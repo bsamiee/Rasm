@@ -101,12 +101,13 @@ Unit declarations each take one row before any edit: name, kind, visibility, and
 Visibility levels narrow without removing capability:
 - File-private: declaration its own file reads alone
 - Package-internal: TypeScript export no package entry lists, C# `internal`, Rust `pub(crate)`, Swift `internal`
-- Public: package entry or exported API, C# `public`, Rust items the crate root reaches, Swift `public`
+- Public: package entry export a reader outside the package reads (code, doc, or skill), C# `public`, Rust items the crate root reaches, Swift `public`
+- Entry-listed: TypeScript export of a file a package entry lists that no outside reader reads, package-internal in substance and public in reach
 
 Readers resolve by symbol identity through each language's compiler tools its reference names, and `rg -nw` finds literals, comments, strings, and non-code mentions (docs, skills, manifests) alone. Readers decide shape:
 - Readers each rebuilding one value (key list, lookup, unwrap) -> declaration holding wrong shape
 - Readers reading one member alone -> shape wider than its use, unless it exposes less authority by design
-- No readers -> no removal reason, as public API, planned capability, and unread code stating its own fact stay, rebuilt to their source
+- No readers -> no removal reason, as public API, planned capability, and unread code stating its own fact stay, rebuilt to their source, an export public only because its file is a package entry counting as no public API
 
 Like work is code doing another declaration's job without reading it, found by behavior (members it calls, literals it spells, fields it declares, clones), sibling projects first. Reasons it skips the declaration are findings of their own, and sessions read both forms with their readers before either stays:
 - Shape too narrow for its second reader, or too wide and driving readers away -> one shape at its contract's width, both readers rebuilt
@@ -192,6 +193,8 @@ Indirection adds no fact, and its body or value belongs at its caller:
 Exports state capability once, under one name per concept, at the narrowest visibility level its readers need:
 - Alias, re-export, or forward -> readers on the declaring module
 - Export no package entry lists -> package-internal, or file-private where its own file reads it alone
+- Entry file holding declarations only its package reads -> those declarations moved to a file no entry lists, the entry keeping what outside readers read
+- Package entries per file whose outside readers each import one or two names -> entries per concept, files of one concept joined
 - Operations exported one by one beside their concept's object -> members of the object, or file-private where one reader holds them
 - Exported constant or string constant -> derived at each reader from its source, or file-private
 - Readers re-deriving unexported type -> type exported once, each re-derivation deleted
@@ -227,7 +230,7 @@ Passes close on green check and whole read of their own diff:
 - Counts: lines, internal members, helpers, exports, and nesting rise nowhere across pass paths, and the category's own count falls
 - Exceptions: names pass holding counts and removing its coined or paired name, nesting pass lowering depth with lines free to rise
 - Exports: one more only where it deletes re-derivations in more than one reader
-- Shuffles: no removed form back under another name, file, wrapper, alias, constant, string, or new type, erased to untyped read, or missing cases
+- Shuffles: no removed form back under another name, file, wrapper, alias, constant, string, or new type, erased to untyped read, or missing cases, a declaration moved to the file its visibility needs counting as a rebuild where entry exports fall
 - Regression in diff -> rebuilt before its pass commits, never left for later passes
 
 Scratch notes go once the session's last pass commits.

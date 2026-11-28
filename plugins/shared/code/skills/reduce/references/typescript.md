@@ -55,6 +55,7 @@ Maps list what each file of the target declares and exports and who reads it, on
 5. Text: sites spelling a member call, key, header, path, or message a declaration holds, and mentions across docs, skills, and manifests
 6. Like work: clone pairs touching the target across `<roots>`, ranked by lines times similarity
 7. Nesting: callback and block depth per site past one level, deepest first
+8. Entries: each `package.json` entry with its file, then every name importers outside the project read from it
 
 ```bash
 ast-grep outline <paths> --items exports --json=stream | jq -r '.path as $p | .items[] | "\($p)\t\(.name)\t\(.symbolType)"'
@@ -72,6 +73,8 @@ jscpd --config .config/jscpd.json --similarity 0.6 --min-nodes 60 --format types
     | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 oxlint -c <dir>/nesting.json --format json <paths> |
     jq -r '.diagnostics[] | select(.code | test("max-(nested-callbacks|depth)")) | [(.message | capture("\\((?<n>[0-9]+)\\)").n), .filename, .labels[0].span.line, .code] | @tsv' | sort -rn
+jq -r '.name as $n | .exports | to_entries[] | select(.value | test("\\.tsx?$")) | "\($n)/\(.key | ltrimstr("./"))\t\(.value)"' <project>/package.json
+rg -oNI --no-filename "from '<package>/[^']+'|import (?:type )?\{[^}]+\} from '<package>/[^']+'" -g '!<project>/**' -g '!**/node_modules/**' . | sort | uniq -c
 ```
 
 Command outputs read by their own rules:
@@ -79,6 +82,7 @@ Command outputs read by their own rules:
 - Shared words: case per type (`ImageAsset`, `PdfAsset`) becomes one tagged union, member per value (`saveRequest`, `deleteRequest`) one keyed member
 - Files: families across files are one concept split apart or a shared word, and reading each file whole decides which
 - Importers: knip prints each importer with the members it reads (`refs: [Action.cases.Shell.make]`), and exits 0 with no finding
+- Entries: knip counts every entry export as used, so names an entry file exports that the outside import lines, docs, and skills never name are exports findings
 - Clones: jscpd exits 1 whenever a pair prints, and the ranking reads its report regardless
 - Nesting: `nesting.json` holds `{"rules": {"max-nested-callbacks": ["error", {"max": 1}], "max-depth": ["error", {"max": 1}]}}`, exit 1 on any site
 - Limits: `.oxlintrc.json` sets `max-nested-callbacks` to 3 and `max-depth` to its default 4, and both count `Effect.gen` and `Effect.fn` generators
@@ -131,6 +135,7 @@ TypeScript keeps separate value and type spaces, merges declarations sharing a n
 [MODULES]:
 - ES modules export nothing by default, and declarations absent from the file's one `export { }` list under `[EXPORTS]` stay file-private
 - Package `exports` in `package.json` decides what other packages import, and module exports no entry lists stay package-internal through `#/` imports
+- Entries list files of public concepts alone, and builders, hook bodies, and dispatch other files of the package read sit in files no entry lists
 
 [EFFECT]:
 - Functions: `Effect.fnUntraced(function* (args) { })` or `Effect.fn('name')` replaces `(args) => Effect.gen(function* () { })`
@@ -145,7 +150,7 @@ TypeScript keeps separate value and type spaces, merges declarations sharing a n
 Host rules apply where a host checks code, each proved by one run of its check over a fresh build:
 - Claude Code mods: `claude plugin validate` follows `$` past an import into a `function` declaration alone, and rejects a `const` bound to an arrow
 - Rejections: `$` passed through a member call (`Draft.build($)`), a parameter, a destructured `const`, or a module `let` fails
-- Builders: services built from `$` keep a `function` builder named by its verb, with shape `ReturnType<typeof makeDraft>`
+- Builders: services built from `$` keep a `function` builder named by its verb, with shape `ReturnType<typeof makeDraft>`, the builder in a file no entry lists and the class in its public file through `import type`
 - Hooks: `on(...)` calls take statement position in a block-bodied thunk, as validate rejects `() => on(...).catch(h)` for returning its value
 - Event names: every `on(...)` event name is a string literal in the call, and registrations stay one thunk per event
 
@@ -167,11 +172,13 @@ TypeScript across the repository repeats patterns below, each a candidate the ma
 |  [10]   | Hand-rolled Effect | `(a) => Effect.gen`, `isSome(x) ? x.value`, call per endpoint   | `fnUntraced`, `Option.match`, contract client     |
 |  [11]   | Swallowed errors   | `Effect.option`, `Effect.ignore`, `orElseSucceed` over all of E | `catchReason` or `catchTag` for its one reason    |
 |  [12]   | Nested callbacks   | Nested `Option.match`, `Effect.flatMap`, generator at limit     | One `pipe` from innermost subject, `Match`        |
+|  [13]   | Entry per file     | Every source file an entry, builders beside public classes      | Concept entries, wiring in files no entry lists   |
 
 Rows hold under conditions below:
 - Row [01] -> families naming different jobs (`runHook` running effects beside type `Hook`) split, and each joined name takes its own job's word
 - Row [02] -> builders taking `$` in a Claude Code mod stay `function` declarations, and builders reading their own tag keep their stated shape
-- Row [03] -> functions taking `$` stay top-level `function` declarations, and functions a host calls by name stay what its registration reads
+- Row [03] -> functions taking `$` stay top-level `function` declarations in files no package entry lists, and functions a host calls by name stay what its registration reads
+- Row [13] -> validate follows `$` into functions imported from the module's own files, so wiring moves out of entry files with no host rule broken
 - Row [04] -> constants more than one reader shares with no source stating them stay, file-private where one file reads them
 - Row [05] -> tables read by a decoded `string` keep `string` keys, as `Record.get` rejects a `string` over literal keys (TS2345)
 - Row [06] -> shapes a host or contract spells keep their fields, and recursive functions keep their stated return type
