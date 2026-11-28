@@ -27,7 +27,7 @@ Event cases:
 ## [02]-[GRAPH]
 
 Job graphs trade a VM start, tool install, and checkout per job against parallel width:
-1. Read `last:` and `start=` of `scripts/runs.py`: `start` waits on upstream jobs, `queue` on a runner
+1. Read `path` and `last` rows and `start=` of `scripts/runs.py`: `path` is the critical path, `start` waits on upstream jobs, `queue` on a runner
 2. Remove each job whose output a step can compute, as every hop adds a runner start and its setup to the critical path
 3. Keep a planner job where its output picks runners or rows, on `ubuntu-slim`
 4. Set `timeout-minutes` on each job at its longest passing run plus a tenth (`max=`), as a p90 bound kills passing runs

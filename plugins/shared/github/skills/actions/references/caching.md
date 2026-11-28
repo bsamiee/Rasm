@@ -63,7 +63,7 @@ Runner choice sets CPU, disk, OS, cost, and what state survives between jobs, sp
 |  [07]   | Linux and Windows larger | 2 to 96 cores, 75 to 2040 GB SSD   | Per minute, Team org     | Disk-bound builds, custom images      |
 |  [08]   | Self-hosted              | Owner's machine                    | Free minutes             | Persistent state, private networks    |
 
-1. Read `runner=`, `p90=`, `queue=`, and `billed=` per job, `billed` summing hosted jobs rounded up to whole minutes as GitHub bills
+1. Read `runner=`, `duration=`, `queue=`, `minutes=`, and `cost=` per job, minutes rounded up per job as GitHub bills, and `image` rows where versions differ
 2. Size tool sets to the 14 GB a standard runner guarantees, as a full disk loses the job's logs
 3. Free preinstalled SDKs a job replaces in a background step (`/usr/local/lib/android`, `/usr/share/dotnet`, `/opt/ghc`), with `df -h /` lines
 4. Keep Windows work, tools, and caches on `D:`, and mount a Dev Drive on larger Windows runners, which lack one

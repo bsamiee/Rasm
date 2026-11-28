@@ -10,6 +10,7 @@ requirements = [
     { name = "anyio" },
     { name = "cyclopts" },
     { name = "duckdb" },
+    { name = "expression" },
     { name = "msgspec" },
 ]
 
@@ -71,6 +72,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/f2/e3/4ed5bddd25e0af85cdd5dcb7b6769f5fd66ac2629f99be38fffc1b6ab4f2/duckdb-2.1.0.dev2611161157-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:e4b9a75fb42296f9118df4800cba923780b8ab81b0abd1d4281427e3bed421f8", size = 26137646, upload-time = "2026-11-16T22:54:33.938Z" },
     { url = "https://files.pythonhosted.org/packages/72/ce/eec0eb27548a4f00accbaaea739e2301b3b0481f10333c368fb0b4f88e55/duckdb-2.1.0.dev2611161157-cp312-abi3-win_amd64.whl", hash = "sha256:b1da8e97363b05704526effd148ac86f5856866e516bbb8348b9621d5c1f4e81", size = 16738013, upload-time = "2026-11-16T22:54:37.25Z" },
     { url = "https://files.pythonhosted.org/packages/78/be/76c4fca0aefadf71549f0aa530a51ffb10f25ab8d925cd37b343ed3aa5ec/duckdb-2.1.0.dev2611161157-cp312-abi3-win_arm64.whl", hash = "sha256:d977ee56f0dc92a1f90ac9a17c3111d9de2fd1a59ef7df6a853d15b7f19d6016", size = 16478964, upload-time = "2026-11-16T22:54:40.314Z" },
+]
+
+[[package]]
+name = "expression"
+version = "6.0.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/61/f0/87887a762d6715ec9bb29a72862b06bdaf61fa4557ccf202bc4560a9cf3e/expression-6.0.1.tar.gz", hash = "sha256:8916493f6e6392a413f13096af2099ec43f8e433022f19862788f61b708b1435", size = 224284, upload-time = "2026-11-12T18:28:54.94Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/22/bc/8ac4520a23c9dde77ad6d8aceb5b390d52752da3d824dda35d99359476c4/expression-6.0.1-py3-none-any.whl", hash = "sha256:65b68f6363fc8a1c5e33d260ad9c2cb9526d098fa53684df554e301cc7860502", size = 87471, upload-time = "2026-11-12T18:28:53.739Z" },
 ]
 
 [[package]]
@@ -164,4 +177,13 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/cf/0e/faf7c7e36630561e3e9611730c47510cd972dd5fde8f95941ff78f76accd/rich_rst-2.2.0.tar.gz", hash = "sha256:b1e6a67f8f694a6f36035624bf73e2b1a0a4be13edaf3ba5e654d9758b61073a", size = 326270, upload-time = "2026-09-27T19:12:42.163Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d1/4e/716b42bf066e180c1235783b46f095a5d871d05dca7006d2295aac29c491/rich_rst-2.2.0-py3-none-any.whl", hash = "sha256:1ea1c43813dc4a8d86475fce27ffb74e0ada3d4656c9f8130ba2a59868055fe9", size = 279274, upload-time = "2026-09-27T19:12:40.548Z" },
+]
+
+[[package]]
+name = "typing-extensions"
+version = "4.16.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f6/cc/6253133b5bb138fc3306cebfbda2c520f545d36b5be2c7255cc528bb45d6/typing_extensions-4.16.0.tar.gz", hash = "sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5", size = 113555, upload-time = "2026-07-02T08:40:05.92Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl", hash = "sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8", size = 45571, upload-time = "2026-07-02T08:40:04.659Z" },
 ]

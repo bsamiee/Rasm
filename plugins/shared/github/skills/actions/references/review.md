@@ -6,30 +6,35 @@ Steps here join `SKILL.md` [STEPS] for grading workflows, reading `scripts/runs.
 
 `scripts/runs.py` fields each answer one question, and each answer names the layer of `SKILL.md` [01] owning its fix:
 
-| [INDEX] | [FIELD]         | [MEANS]                                                  | [DECIDES]                               |
-| :-----: | :-------------- | :------------------------------------------------------- | :-------------------------------------- |
-|  [01]   | `first attempt` | Runs passing with no rerun                               | Flake and defect load a person feels    |
-|  [02]   | `pending`       | Run creation to its first job, the concurrency wait      | Group key and queue setting             |
-|  [03]   | `wall`          | First job created to last job completed                  | Critical path length                    |
-|  [04]   | `last`          | Job finishing last, counted per run                      | Which job's p90 bounds `wall`           |
-|  [05]   | `start`         | Job creation after the run's first job, its `needs` wait | Graph hops on that job's path           |
-|  [06]   | `queue`         | Job creation to runner pickup                            | Runner capacity and concurrency limits  |
-|  [07]   | `p50`, `p90`    | Duration percentiles over the runs read                  | Typical and tail cost                   |
-|  [08]   | `max`           | Longest passing run                                      | `timeout-minutes` at it plus a tenth    |
-|  [09]   | `flaky`         | Failed on attempt 1 in runs a rerun turned green         | Flakes to fix at their cause            |
-|  [10]   | `skipped`       | Runs skipping the job, `n=0` skipping it every time      | Dead paths to delete                    |
-|  [11]   | Step rows       | Steps holding a tenth of their job's p90 or more         | Which step a change targets             |
-|  [12]   | `cold`          | Runs with a cache `miss`, against warm runs              | Whether keys or scope cost time         |
-|  [13]   | `billed`        | Hosted minutes, each job rounded up                      | Cost of a label at its per-minute price |
-|  [14]   | Cache rows      | Entries, size, `other` refs, and outcomes per key shape  | Key design and save gating              |
+| [INDEX] | [FIELD]         | [MEANS]                                                          | [DECIDES]                               |
+| :-----: | :-------------- | :--------------------------------------------------------------- | :-------------------------------------- |
+|  [01]   | `first attempt` | Runs passing on attempt 1, out of runs ending success or failure | Failure load a person feels             |
+|  [02]   | `pending`       | Attempt start to its first job, the concurrency wait             | Group key and queue setting             |
+|  [03]   | `wall`          | First job created to last job completed, clean runs              | Critical path length                    |
+|  [04]   | `to_green`      | Red streak start to the next green run on that branch            | Wait a contributor pays for a failure   |
+|  [05]   | `path`          | Critical path by timestamps, jobs joined by `>`                  | Which jobs bound `wall`                 |
+|  [06]   | `last`          | Job finishing last, counted per run                              | Which job's p90 bounds `wall`           |
+|  [07]   | `failures`      | Failed steps per normalized signature, with runs and branches    | Defects and flakes by load, fixed first |
+|  [08]   | `start`         | Wait after the attempt's first job, its `needs` wait             | Graph hops on that job's path           |
+|  [09]   | `queue`         | Job creation to runner pickup                                    | Runner capacity and concurrency limits  |
+|  [10]   | `duration`      | Percentiles over successful jobs                                 | Typical and tail cost                   |
+|  [11]   | `max`           | Longest passing run                                              | `timeout-minutes` at it plus a tenth    |
+|  [12]   | `flaky`         | Passed on a later attempt, or signature spread over commits      | Flakes to fix at their cause            |
+|  [13]   | `skipped`       | First attempts skipping the job                                  | Dead paths to delete                    |
+|  [14]   | Step rows       | Steps holding a tenth of their job's p90 or more                 | Which step a change targets             |
+|  [15]   | `cold`          | Runs with a cache `miss`, against warm runs                      | Whether keys or scope cost time         |
+|  [16]   | `image`         | Durations per runner image version                               | Image change against code change        |
+|  [17]   | `cost`          | Dollars at each label's SKU rate, every attempt                  | Price of a label or a rerun habit       |
+|  [18]   | Cache rows      | Entries, size, `other` refs, and outcomes per key shape          | Key design and save gating              |
 
 Readings follow distributions:
 - Hosted runners differ in CPU model and image version, inter-runner variation reaching 14%, so single runs prove nothing
 - Changes count past both 20% and 60 seconds on p90 with 20 runs or more per side, the PostHog band, set there on p95 over 7-day windows
-- Durations split by runner image `Version` where one window holds more than one, as hosted images roll weekly over 2 to 3 days
+- Durations split by `image` rows where one window holds more than one version, as hosted images roll weekly over 2 to 3 days
 - Percentiles with p90 at 5 times p50 or more mark a bimodal job (warm and cold, affected and unaffected), split by `cold` and step rows first
 - `last` dominated by one job names the job whose speed moves `wall`, and work elsewhere changes nothing a person waits for
 - `pending` above `wall` means runs wait on each other longer than they run, a concurrency fix ahead of speed work
+- Fork pull requests get no rerun, so `failures` and `to_green` measure their flakes where `flaky` reruns cannot
 - Filtered listings return 1000 runs at most, and run history ends at the repository's retention, 90 days at most on public repositories
 
 ## [02]-[LINT]

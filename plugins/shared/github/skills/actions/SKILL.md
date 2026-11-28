@@ -9,7 +9,7 @@ argument-hint: "[analyze|diagnose|change] [workflow files] [run id or URL]"
 Arguments `$ARGUMENTS` name a mode (`analyze` by default, `diagnose`, or `change`), workflow or action files, and a run in any order, each told by its form, and the request supplies values they lack:
 - Mode: `analyze` measures and grades, `diagnose` explains one run, `change` writes or rebuilds, and a run alone selects `diagnose`
 - Files: paths under `.github/` narrow every step to them and the jobs they reach, every workflow and action when absent
-- Run: a run id or `https://github.com/<owner>/<repo>/actions/runs/<id>` URL, else the newest failed run `scripts/runs.py` names
+- Run: a run id or `https://github.com/<owner>/<repo>/actions/runs/<id>` URL, an `/attempts/<n>` URL for one attempt, else the `last=` run of the top `failures:` row
 
 Work in one category below sends your next call to Read its reference before any edit or run, its steps joining [STEPS] for that category; Read it again after a compaction: triggers, job graphs, matrices, gates, data between jobs, or concurrency -> `references/jobs.md`, caches, state stores, runners, disk, or minutes -> `references/caching.md`, tokens, OIDC, pinning, untrusted events, environments, or publishing -> `references/security.md`, grading, lint findings, trials, or `scripts/runs.py` output -> `references/review.md`.
 
@@ -25,7 +25,7 @@ Work in one category below sends your next call to Read its reference before any
 - [03]-[RELEASE](templates/release.yml): Dispatch release with dry run, serial queue, uncached build, OIDC publishing, and attestations
 
 [SCRIPTS]:
-- [01]-[RUNS](scripts/runs.py): Run history into duckdb, reporting waits, last jobs, percentiles, cache outcomes, and cold jobs, or a run's failures
+- [01]-[RUNS](scripts/runs.py): Run history into duckdb: waits, critical paths, failure signatures, percentiles, cost, caches, or a run's failures
 
 Files and linters read as Claude Code loads this skill, and a Read of this file sends each line as its own parallel call first:
 
@@ -88,9 +88,9 @@ Facts every layer obeys:
 
 ## [02]-[STEPS]
 
-Every mode starts with steps 1 and 2, `analyze` ends after 2 with the report of step 6, `diagnose` adds 3, and `change` adds 4 to 6:
+Every mode starts with step 1, and step 2 where the target workflow has run history, `analyze` ends after 2 with the report of step 6, `diagnose` adds 3, and `change` adds 4 to 6:
 1. Read: every workflow, composite action, and reusable workflow whole, the linter config, and settings the repository records with a reason
-2. Measure: `uv run --locked --script scripts/runs.py <owner/repo> [--workflow <file>] [--runs <n>] [--branch <ref>] [--event <event>]`
+2. Measure: `uv run --locked --script scripts/runs.py <owner/repo> [--workflow <file>] [--runs <n>] [--logs <n>] [--branch <ref>] [--event <event>]`
 3. Diagnose: `uv run --locked --script scripts/runs.py <run URL>`, then the cause case below, then the fix at that cause's layer
 4. Change: the smallest layer of [01] owning the decision, one declaration per fact, a template of [TEMPLATES] as a new file's base
 5. Verify: the repository's lint gate at 0 findings, `jactionlint --profile default` (`--online` with `GH_TOKEN`) findings judged by `references/review.md`, the trial route of the trigger, `gh run watch <id> --exit-status`, then step 3's command
@@ -98,6 +98,8 @@ Every mode starts with steps 1 and 2, `analyze` ends after 2 with the report of 
 
 Each step carries one condition:
 - Measure runs once in the background over many runs, and readings take p50 and p90 by `references/review.md`, never one run
+- Samples follow the question: `--runs 1000` for contributor wait and failure load, `--runs 20` for a trial baseline
+- New workflows take the baseline of the workflow they replace, or report `gap: no history` and set timeouts again after 20 runs
 - Settings recorded with a measured reason change on new evidence alone
 - Removals name what the removed form protected and where that protection now sits
 - Templates hold `<placeholder>` commands (`<plan>` printing matrix JSON, `<task>`, `<install>`, `<build>`, `<publish>`) the repository fills
@@ -130,9 +132,11 @@ Linters read workflow files alone and run before every push, the first one insta
 
 ## [04]-[RUNS]
 
-`scripts/runs.py` writes only its store, `~/.cache/github-actions/<owner>/<repo>/<run>.json` per completed run, so a rerun reads new runs alone:
-- Target: `owner/repo`, or none for the working folder's repository, reports history, and a run id or URL reports that run
-- History reads attempt 1 of each completed run, as later attempts rerun a subset
+`scripts/runs.py` writes only its store, `~/.cache/github-actions/<owner>/<repo>/<run>.json` per completed run, the newest 1000 per repository, so a rerun reads new runs alone:
+- Target: `owner/repo`, or none for the working folder's repository, reports history, and a run id or URL reports that run, exiting 2 on any other form
+- History reads jobs and steps of every attempt for `--runs` runs, and log archives for the newest `--logs` runs, a `cut: logs` line counting the rest
+- Durations and `max` cover successful jobs alone, cost every attempt at each label's SKU rate, standard runners free on public repositories
+- Signatures normalize a failed step's error line, and jobs count as flaky on a later passing attempt or a signature across 2 branches and 2 commits
 - Cache outcomes come from `actions/cache` log lines, so stores logging other lines report none
-- Logs expire with the repository's retention setting, and a `gap:` line counts runs read without them
-- `next:` names the newest failed run's diagnosis
+- `gap:` lines count logs expired or refused, runs with no jobs, jobs with no log, and labels with no price, each with its cause
+- Listing totals past GitHub's 1000-result cap print as `<n>+`, a floor
