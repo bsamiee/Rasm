@@ -42,9 +42,9 @@ const restore = (text: string) => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const skills: Mod<Skills, never, PlatformError.PlatformError> = {
-    layer: Skills.layer,
+    ...Skills.mod,
     hooks: {
-        ...Skills.hooks,
+        ...Skills.mod.hooks,
         'prompt.attachment': (e, next) => (e.type === 'invoked_skills' ? Effect.flatMap(next(e), ({ text }) => Effect.map(text === null ? Effect.succeed(null) : restore(text), (shown) => ({ text: shown }))) : next(e)),
     },
 };

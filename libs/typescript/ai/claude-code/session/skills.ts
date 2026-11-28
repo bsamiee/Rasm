@@ -114,57 +114,59 @@ class Skills extends Context.Service<
             Effect.catchCause((cause) => Effect.logWarning('skills unread', cause).pipe(Effect.annotateLogs({ plugin: e.name, root: e.root }))),
             Effect.when(Path.Path.useSync((path) => path.isAbsolute(e.root))),
         );
-    static readonly layer = Layer.effect(
-        Skills,
-        KeyValueStore.KeyValueStore.useSync((store) => ({
-            state: Ref.get(Skills.#state),
-            text: (name: string) => Effect.map(KeyValueStore.prefix(store, TEXT_PREFIX).get(name), Option.fromUndefinedOr),
-        })),
-    );
-    static readonly hooks: Mod<Skills, never, PlatformError.PlatformError>['hooks'] = {
-        'session.end': (e, next) =>
-            Effect.andThen(
-                Ref.update(Skills.#state, (held) => ({ ...held, loaded: HashMap.empty() })),
-                next(e),
-            ),
-        'plugin.register': (e, next) => Effect.tap(next(e), ({ refuse }) => Effect.when(Skills.#read(e), Effect.succeed(refuse === undefined))),
-        'turn.start': (e, next) =>
-            Effect.andThen(
-                Skills.#load(
-                    Option.fromUndefinedOr(e.agentId),
-                    e.text.matchAll(COMMAND_NAME).flatMap(({ groups }) => Option.toArray(Option.fromUndefinedOr(groups?.['name']))),
+    static readonly mod: Mod<Skills, never, PlatformError.PlatformError> = {
+        layer: Layer.effect(
+            Skills,
+            KeyValueStore.KeyValueStore.useSync((store) => ({
+                state: Ref.get(Skills.#state),
+                text: (name: string) => Effect.map(KeyValueStore.prefix(store, TEXT_PREFIX).get(name), Option.fromUndefinedOr),
+            })),
+        ),
+        hooks: {
+            'session.end': (e, next) =>
+                Effect.andThen(
+                    Ref.update(Skills.#state, (held) => ({ ...held, loaded: HashMap.empty() })),
+                    next(e),
                 ),
-                next(e),
-            ),
-        'agent.register': (e, next) => Effect.tap(next(e), ({ value }) => Effect.forEach(Option.toArray(Option.fromUndefinedOr(value)), ({ agent }) => Ref.update(Skills.#agents, (held) => ({ ...held, [agent]: e.skills ?? [] })), { discard: true })),
-        'agent.spawn': (e, next) =>
-            Effect.tap(next(e), (spawned) =>
-                Effect.gen(function* () {
-                    const [{ loaded }, types] = yield* Effect.all([Ref.get(Skills.#state), Ref.get(Skills.#agents)]);
-                    const preloaded = e.fork ? Option.getOrElse(HashMap.get(loaded, Option.fromUndefinedOr(e.parentAgentId)), HashSet.empty<string>) : (types[e.subagentType] ?? []);
-                    yield* Effect.forEach(Option.toArray(Option.fromUndefinedOr(spawned.agentId)), (agentId) => Skills.#load(Option.some(agentId), preloaded), { discard: true });
-                }),
-            ),
-        'tool.call': (e, next) =>
-            Effect.tap(next(e), (answer) =>
-                Option.match(Schema.decodeUnknownOption(SkillCall)({ ...answer, tool: e.tool, agentId: e.agentId }), {
-                    onNone: () => Effect.void,
-                    onSome: ({ agentId, result }) => Skills.#load(Option.fromUndefinedOr(result.agentId ?? agentId), [result.commandName]),
-                }),
-            ),
-        'skill.prompt': (e, next) =>
-            Effect.tap(next(e), ({ text }) =>
-                Effect.all(
-                    [
-                        Schema.decodeEffect(Frontmatter)(e.frontmatter).pipe(Effect.flatMap((read) => Ref.update(Skills.#state, (held) => ({ ...held, skills: { ...held.skills, [e.skill]: skill(Option.fromUndefinedOr(e.path), read) } })))),
-                        KeyValueStore.KeyValueStore.use((store) => KeyValueStore.prefix(store, TEXT_PREFIX).set(e.skill, text)),
-                    ],
-                    {
-                        concurrency: 'unbounded',
-                        discard: true,
-                    },
-                ).pipe(Effect.catchCause((cause) => Effect.logWarning('skill unrecorded', cause).pipe(Effect.annotateLogs({ skill: e.skill })))),
-            ),
+            'plugin.register': (e, next) => Effect.tap(next(e), ({ refuse }) => Effect.when(Skills.#read(e), Effect.succeed(refuse === undefined))),
+            'turn.start': (e, next) =>
+                Effect.andThen(
+                    Skills.#load(
+                        Option.fromUndefinedOr(e.agentId),
+                        e.text.matchAll(COMMAND_NAME).flatMap(({ groups }) => Option.toArray(Option.fromUndefinedOr(groups?.['name']))),
+                    ),
+                    next(e),
+                ),
+            'agent.register': (e, next) => Effect.tap(next(e), ({ value }) => Effect.forEach(Option.toArray(Option.fromUndefinedOr(value)), ({ agent }) => Ref.update(Skills.#agents, (held) => ({ ...held, [agent]: e.skills ?? [] })), { discard: true })),
+            'agent.spawn': (e, next) =>
+                Effect.tap(next(e), (spawned) =>
+                    Effect.gen(function* () {
+                        const [{ loaded }, types] = yield* Effect.all([Ref.get(Skills.#state), Ref.get(Skills.#agents)]);
+                        const preloaded = e.fork ? Option.getOrElse(HashMap.get(loaded, Option.fromUndefinedOr(e.parentAgentId)), HashSet.empty<string>) : (types[e.subagentType] ?? []);
+                        yield* Effect.forEach(Option.toArray(Option.fromUndefinedOr(spawned.agentId)), (agentId) => Skills.#load(Option.some(agentId), preloaded), { discard: true });
+                    }),
+                ),
+            'tool.call': (e, next) =>
+                Effect.tap(next(e), (answer) =>
+                    Option.match(Schema.decodeUnknownOption(SkillCall)({ ...answer, tool: e.tool, agentId: e.agentId }), {
+                        onNone: () => Effect.void,
+                        onSome: ({ agentId, result }) => Skills.#load(Option.fromUndefinedOr(result.agentId ?? agentId), [result.commandName]),
+                    }),
+                ),
+            'skill.prompt': (e, next) =>
+                Effect.tap(next(e), ({ text }) =>
+                    Effect.all(
+                        [
+                            Schema.decodeEffect(Frontmatter)(e.frontmatter).pipe(Effect.flatMap((read) => Ref.update(Skills.#state, (held) => ({ ...held, skills: { ...held.skills, [e.skill]: skill(Option.fromUndefinedOr(e.path), read) } })))),
+                            KeyValueStore.KeyValueStore.use((store) => KeyValueStore.prefix(store, TEXT_PREFIX).set(e.skill, text)),
+                        ],
+                        {
+                            concurrency: 'unbounded',
+                            discard: true,
+                        },
+                    ).pipe(Effect.catchCause((cause) => Effect.logWarning('skill unrecorded', cause).pipe(Effect.annotateLogs({ skill: e.skill })))),
+                ),
+        },
     };
 }
 
