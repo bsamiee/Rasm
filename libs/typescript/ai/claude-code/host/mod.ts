@@ -7,14 +7,11 @@ import type { ChildProcessSpawner } from 'effect/process';
 import { blockOnce, dispatch, type Hook, type Proceed, route, runHook, stream, type StreamHook } from '#/host/dispatch';
 import { makeEngine, makePlugin } from '#/host/engine';
 import { platform } from '#/host/platform';
+import { closePane, draw, drawComponent, follow, type Held, makeDraft, makePanes, makePlaced, makeTheme, observe, pointer, record } from '#/host/ui';
 import { Engine, Plugin } from '#/session/engine';
 import { Ledger } from '#/session/ledger';
-import { Draft, makeDraft } from '#/ui/draft';
-import { draw } from '#/ui/element';
-import { closePane, makePanes, Panes } from '#/ui/pane';
-import { makePlaced, Placed, record } from '#/ui/placed';
-import { drawComponent, follow, type Held, pointer, type Render } from '#/ui/render';
-import { makeTheme, observe, Theme } from '#/ui/theme';
+import type { Render } from '#/ui/render';
+import { Draft, Panes, Placed, Theme } from '#/ui/screen';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

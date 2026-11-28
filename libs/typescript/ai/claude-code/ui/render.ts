@@ -1,12 +1,15 @@
-import type { EngineInterface, Frozen, Next, PaneOpenArgs, RenderComponent, RenderElement, RenderInput, RenderPropsOf, ThemeScene, UiPointerInput } from 'claude-code';
-import { Effect, Layer, type ManagedRuntime, Match, Option, type PlatformError, Predicate, PubSub, type Record, Ref, Stream } from 'effect';
-import { runHook } from '#/host/dispatch';
-import { call } from '#/host/platform';
-import { Engine } from '#/session/engine';
-import { draw, type Element } from '#/ui/element';
+import type { ElementChildren, ElementName, Elements, Frozen, PaneOpenArgs, RenderChildren, RenderComponent, RenderElement, RenderInput, RenderPropsOf, RenderSurface, ThemeScene, UiPointerInput } from 'claude-code';
+import type { Effect, PlatformError, Record, Stream } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Props<N extends ElementName> = Parameters<{ [S in RenderSurface]: N extends keyof Elements[S] ? Elements[S][N] : never }[RenderSurface]>[0];
+type Child<R, F> = Element<R, F> | Exclude<RenderChildren, readonly RenderChildren[]>;
+type Element<R = never, F = never> = {
+    readonly [N in ElementName]: { readonly _tag: N } & {
+        readonly [K in keyof Props<N>]: K extends keyof ElementChildren ? Child<R, F> | readonly Child<R, F>[] : NonNullable<Props<N>[K]> extends (...args: infer A) => unknown ? (...args: A) => Effect.Effect<unknown, F, R> : Props<N>[K];
+    };
+}[ElementName];
 type Keyed = 'Backdrop' | 'Pane';
 type Redraw<C extends RenderComponent> = (rewrite?: Partial<Frozen<RenderPropsOf[C]>>) => Effect.Effect<RenderElement, PlatformError.PlatformError>;
 type Row<C extends RenderComponent, S, R, F> = (e: Frozen<RenderInput<C>>, state: S, next: Redraw<C>) => Effect.Effect<Element<R, F> | RenderElement, F | PlatformError.PlatformError, R>;
@@ -24,89 +27,7 @@ type Render<S, R, F> = Rows<S, R, F> & {
     readonly Backdrop?: Record.ReadonlyRecord<ThemeScene['scene'], Scene<S, R, F>>;
     readonly Pane?: Record.ReadonlyRecord<PaneOpenArgs['id'], Pane<S, R, F>>;
 };
-type Held<S, R, F> = Option.Option<Render<S, R, F> & { readonly held: Ref.Ref<Option.Option<S>>; readonly drawn: PubSub.PubSub<string> }>;
-type Drawn<C extends RenderComponent> = ((e: Frozen<RenderInput<C>>) => Promise<RenderElement>) & Pick<Next, 'signal'>;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const invalidate = Engine.use((engine) => engine.invalidate('ui.render'));
-const follow = <S, R, F>(table: Held<S, R, F>) =>
-    Option.match(table, {
-        onNone: () => Layer.empty,
-        onSome: ({ held, state }) =>
-            state.pipe(
-                Stream.changes,
-                Stream.runForEach((value) => Effect.andThen(Ref.set(held, Option.some(value)), invalidate)),
-                Effect.catchCause((cause) => Effect.logWarning('state failed', cause)),
-                Effect.forkScoped,
-                Effect.andThen(Effect.addFinalizer(() => Effect.andThen(Ref.set(held, Option.none()), invalidate))),
-                Layer.effectDiscard,
-            ),
-    });
-const pointer = <S, R, E, F>(table: Held<S, R, F>, e: Frozen<UiPointerInput>, next: Next<'ui.pointer'>, runtime: () => ManagedRuntime.ManagedRuntime<NoInfer<R> | Engine, E>) =>
-    Option.match(
-        Option.flatMap(table, (held) => Option.all({ heard: Option.fromUndefinedOr(held.Backdrop?.[e.scene]?.pointer), state: Ref.getUnsafe(held.held) })),
-        {
-            onNone: () => next(e),
-            onSome: ({ heard, state }) =>
-                runHook(
-                    runtime(),
-                    heard(e, state).pipe(
-                        Effect.catchCause((cause) => Effect.logWarning('pointer failed', cause).pipe(Effect.annotateLogs({ scene: e.scene }))),
-                        Effect.andThen(invalidate),
-                        Effect.andThen(call('ui.pointer', e.scene, () => next(e))),
-                    ),
-                    next.signal,
-                ),
-        },
-    );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-function drawRow<C extends RenderComponent, S, R, E, F>($: EngineInterface, row: Row<C, S, R, F> | undefined, state: S, e: Frozen<RenderInput<C>>, next: Drawn<C>, runtime: () => ManagedRuntime.ManagedRuntime<R, E>) {
-    const redraw: Redraw<C> = (rewrite) => call('ui.render', e.requestId, () => next(rewrite === undefined ? e : { ...e, props: { ...e.props, ...rewrite } }));
-    return Option.match(Option.fromUndefinedOr(row), {
-        onNone: () => next(e),
-        onSome: (answer) =>
-            runHook(
-                runtime(),
-                answer(e, state, redraw).pipe(
-                    Effect.map((tree) => (Predicate.hasProperty(tree, '_tag') ? draw($, e, tree, runtime) : tree)),
-                    Effect.catchCause((cause) => Effect.andThen(Effect.logWarning('draw failed', cause).pipe(Effect.annotateLogs({ component: e.component, request: e.requestId })), redraw())),
-                ),
-                next.signal,
-            ),
-    });
-}
-
-function rows<C extends Exclude<RenderComponent, Keyed>, S, R, E, F>($: EngineInterface, table: Rows<S, R, F>, state: S, component: C, e: Frozen<RenderInput<C>>, next: Drawn<C>, runtime: () => ManagedRuntime.ManagedRuntime<R, E>) {
-    return drawRow($, table[component], state, e, next, runtime);
-}
-
-function drawComponent<S, R, E, F>($: EngineInterface, table: Held<S, R, F>, e: Frozen<RenderInput>, next: Drawn<RenderComponent>, runtime: () => ManagedRuntime.ManagedRuntime<R, E>) {
-    runtime();
-    return Option.match(
-        table.pipe(
-            Option.filter(() => !Predicate.hasProperty(e.props, 'plugin') || e.props.plugin === $.plugin.name),
-            Option.flatMap((held) => Option.map(Ref.getUnsafe(held.held), (state) => ({ held, state }))),
-        ),
-        {
-            onNone: () => next(e),
-            onSome: ({ held, state }) =>
-                Match.value(e).pipe(
-                    Match.discriminators('component')({
-                        Backdrop: (drawing) => drawRow($, held.Backdrop?.[drawing.props.scene]?.draw, state, drawing, next, runtime),
-                        Pane: (drawing) =>
-                            drawRow($, held.Pane?.[drawing.requestId]?.draw, state, drawing, next, runtime).finally(() => {
-                                PubSub.publishUnsafe(held.drawn, drawing.requestId);
-                            }),
-                    }),
-                    Match.orElse((drawing) => rows($, held, state, drawing.component, drawing, next, runtime)),
-                ),
-        },
-    );
-}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { drawComponent, follow, type Held, pointer, type Render };
+export type { Element, Render, Row, Rows };

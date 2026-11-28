@@ -1,5 +1,5 @@
-import type { Element } from '@rasm/claude-code/element';
 import { host } from '@rasm/claude-code/host';
+import type { Element } from '@rasm/claude-code/render';
 import type { On } from 'claude-code';
 import { Context, Data, Effect, Layer, Record, Stream, SubscriptionRef } from 'effect';
 

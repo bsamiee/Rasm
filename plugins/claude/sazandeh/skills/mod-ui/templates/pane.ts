@@ -1,6 +1,6 @@
-import type { Element } from '@rasm/claude-code/element';
 import { host } from '@rasm/claude-code/host';
-import { Panes } from '@rasm/claude-code/pane';
+import type { Element } from '@rasm/claude-code/render';
+import { Panes } from '@rasm/claude-code/ui';
 import type { On, RenderPropsOf } from 'claude-code';
 import { Context, Data, Duration, Effect, Layer, Option, type PlatformError, Predicate, Record, Stream, SubscriptionRef } from 'effect';
 

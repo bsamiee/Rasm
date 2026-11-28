@@ -1,7 +1,7 @@
-import type { Element } from '@rasm/claude-code/element';
 import { host } from '@rasm/claude-code/host';
 import { Ledger, type Use } from '@rasm/claude-code/ledger';
-import { Panes } from '@rasm/claude-code/pane';
+import type { Element } from '@rasm/claude-code/render';
+import { Panes } from '@rasm/claude-code/ui';
 import type { On } from 'claude-code';
 import { Array, DateTime, Effect, HashMap, Layer, Option, Order, type PlatformError, Stream, SubscriptionRef } from 'effect';
 

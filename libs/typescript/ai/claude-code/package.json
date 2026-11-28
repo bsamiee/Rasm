@@ -15,12 +15,8 @@
         "./bash": "./session/bash.ts",
         "./enforcement": "./session/enforcement.ts",
         "./ask": "./ui/ask.ts",
-        "./draft": "./ui/draft.ts",
-        "./element": "./ui/element.ts",
-        "./pane": "./ui/pane.ts",
-        "./placed": "./ui/placed.ts",
         "./render": "./ui/render.ts",
-        "./theme": "./ui/theme.ts",
+        "./ui": "./ui/screen.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
