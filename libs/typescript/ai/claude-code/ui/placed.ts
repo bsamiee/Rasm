@@ -1,4 +1,4 @@
-import type { Args, EngineInterface, EventResult, Frozen, OnScreen, RasterProps, RenderInput, RenderSurface, UiBlitArgs } from 'claude-code';
+import type { EngineInterface, Frozen, OnScreen, RasterProps, RenderInput, RenderSurface, UiBlitArgs } from 'claude-code';
 import { Array, Context, Effect, Function, Option, Record, Struct, SubscriptionRef } from 'effect';
 import { call } from '#/engine/services';
 
@@ -29,8 +29,6 @@ const stand = (rows: SubscriptionRef.SubscriptionRef<Record.ReadonlyRecord<strin
         const kept = Option.filter(Record.get(held, id), (row) => row.requestId === requestId);
         return Record.set(held, id, change(Option.getOrElse(kept, (): Row => ({ requestId, onScreen: {}, fullscreen: false }))));
     });
-const prune = (rows: SubscriptionRef.SubscriptionRef<Record.ReadonlyRecord<string, Row>>, e: Frozen<Args<'session.compact'>>, result: EventResult<'session.compact'>) =>
-    Effect.when(SubscriptionRef.update(rows, Record.filter(Struct.get('fullscreen'))), Effect.succeed(e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -53,4 +51,4 @@ function makePlaced($: EngineInterface, rows: SubscriptionRef.SubscriptionRef<Re
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { paint, Placed, makePlaced, prune, type Row, record };
+export { paint, Placed, makePlaced, record };

@@ -9,7 +9,7 @@ import { services } from '#/engine/services';
 import { Draft, makeDraft } from '#/ui/draft';
 import { draw } from '#/ui/element';
 import { closePane, makePanes, Panes } from '#/ui/pane';
-import { makePlaced, Placed, prune, record, type Row } from '#/ui/placed';
+import { makePlaced, Placed, record } from '#/ui/placed';
 import { drawComponent, follow, type Held, pointer, type Render } from '#/ui/render';
 import { makeTheme, observe, Theme } from '#/ui/theme';
 
@@ -35,7 +35,7 @@ interface Instance<A, E, F, S = never> {
     readonly live: MutableRef.MutableRef<Option.Option<ManagedRuntime.ManagedRuntime<A | Provided, E | PlatformError.PlatformError>>>;
     readonly turns: SubscriptionRef.SubscriptionRef<HashSet.HashSet<Option.Option<string>>>;
     readonly theme: Parameters<typeof makeTheme>[1];
-    readonly placed: SubscriptionRef.SubscriptionRef<Record.ReadonlyRecord<string, Row>>;
+    readonly placed: Parameters<typeof makePlaced>[1];
     readonly render: Held<S, A | Provided, F>;
     readonly band: Option.Option<NonNullable<Mod<A, E, F, S>['band']> & { readonly rows: Ref.Ref<Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string>>> }>;
 }
@@ -222,7 +222,7 @@ function host<A, E, F, S = never, const M extends readonly Pick<Mod<never, Error
                 'session.start': (e, next) => next(e),
                 'session.end': (e, next) =>
                     Effect.ensuring(next(e), Effect.all([SubscriptionRef.set(instance.turns, HashSet.empty()), SubscriptionRef.set(instance.placed, {}), Effect.suspend(() => Option.match(MutableRef.getAndSet(instance.live, Option.none()), { onNone: () => Effect.void, onSome: (made) => made.disposeEffect }))])),
-                'session.compact': (e, next) => Effect.tap(next(e), (result) => prune(instance.placed, e, result)),
+                'session.compact': (e, next) => Effect.tap(next(e), (result) => Effect.when(SubscriptionRef.update(instance.placed, Record.filter(Struct.get('fullscreen'))), Effect.succeed(e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined))),
                 'turn.start': (e, next) => Effect.andThen(SubscriptionRef.update(instance.turns, HashSet.add(Option.fromUndefinedOr(e.agentId))), next(e)),
                 'turn.complete': (e, next) => Effect.andThen(SubscriptionRef.update(instance.turns, HashSet.remove(Option.fromUndefinedOr(e.agentId))), next(e)),
             },
@@ -233,7 +233,7 @@ function host<A, E, F, S = never, const M extends readonly Pick<Mod<never, Error
         live: MutableRef.make(Option.none()),
         turns: HashSet.empty<Option.Option<string>>().pipe(SubscriptionRef.make, Effect.runSync),
         theme: Ref.makeUnsafe(Option.none()),
-        placed: Effect.runSync(SubscriptionRef.make<Record.ReadonlyRecord<string, Row>>({})),
+        placed: Effect.runSync(SubscriptionRef.make({})),
         render: Option.map(Option.fromUndefinedOr(mod.render), (table) => ({ ...table, held: Ref.makeUnsafe(Option.none()), drawn: Effect.runSync(PubSub.unbounded<string>()) })),
         band: Option.map(Option.fromUndefinedOr(mod.band), (pressed) => ({ ...pressed, rows: Ref.makeUnsafe({}) })),
     };
