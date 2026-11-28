@@ -2,7 +2,7 @@ import type { Args, Frozen } from 'claude-code';
 import { Array, Context, Effect, FileSystem, Formatter, Glob, HashMap, HashSet, Layer, Option, Path, type PlatformError, Predicate, Record, Ref, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { KeyValueStore } from 'effect/persistence';
-import type { Mod } from '#/engine/host';
+import type { Mod } from '#/host/mod';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -54,7 +54,7 @@ class Skills extends Context.Service<
         readonly state: Effect.Effect<State>;
         readonly text: (skill: string) => Effect.Effect<Option.Option<string>, KeyValueStore.KeyValueStoreError>;
     }
->()('@rasm/claude-code/engine/skills') {
+>()('@rasm/claude-code/session/skills') {
     static readonly #state = Ref.makeUnsafe<State>({ loaded: HashMap.empty(), skills: {} });
     static readonly #agents = Ref.makeUnsafe<Record.ReadonlyRecord<string, readonly string[]>>({});
     static readonly #load = (agent: Option.Option<string>, names: Iterable<string>) => Ref.update(Skills.#state, (held) => ({ ...held, loaded: HashMap.set(held.loaded, agent, HashSet.union(Option.getOrElse(HashMap.get(held.loaded, agent), HashSet.empty<string>), HashSet.fromIterable(names))) }));

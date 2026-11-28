@@ -190,7 +190,7 @@
             }
         },
         {
-            "files": ["**/ai/claude-code/engine/host.ts"], // The engine's validator reads one literal on() per event, each behind the guard keeping an unhooked event off the worker
+            "files": ["**/ai/claude-code/host/mod.ts"], // The engine's validator reads one literal on() per event, each behind the guard keeping an unhooked event off the worker
             "rules": {
                 "complexity": "off"
             }

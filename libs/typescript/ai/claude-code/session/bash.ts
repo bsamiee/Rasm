@@ -3,7 +3,7 @@ import { Array, Cache, Config, Context, Duration, Effect, Exit, type Fiber, Fibe
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import 'sh-syntax/vendors/wasm_exec';
 import { getProcessor } from 'sh-syntax/sync';
-import { Engine } from '#/engine/interface';
+import { Engine } from '#/session/engine';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,7 +29,7 @@ class Bash extends Context.Service<
         >;
         readonly fork: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<Fiber.Fiber<A, E>, never, R>;
     }
->()('@rasm/claude-code/engine/bash', {
+>()('@rasm/claude-code/session/bash', {
     make: Effect.gen(function* () {
         const [engine, shell, fs, processes, path] = yield* Effect.all([Engine, Shell, FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, Path.Path]);
         const [printed, plugin] = yield* Effect.all([processes.string(ChildProcess.make('env', ['-0'])), Config.all({ data: Config.String('CLAUDE_PLUGIN_DATA'), pid: Config.String('CLAUDE_PID'), id: Config.String('CLAUDE_CODE_SESSION_ID') })], { concurrency: 'unbounded' });

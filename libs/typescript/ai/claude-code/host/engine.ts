@@ -1,28 +1,25 @@
 import type { AgentCallArgs, AgentInfo, AgentStatus, EngineInterface, HttpInit, InvalidatableEventName, SessionMessage, UiFocusArgs, UiScrollArgs } from 'claude-code';
-import { Array, ByteSize, Context, Data, Effect, Formatter, HashSet, Match, Option, PlatformError, Record, Ref, Semaphore, Struct, SubscriptionRef } from 'effect';
-import { call } from '#/engine/services';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Notice = Data.TaggedEnum<{
-    Toast: { readonly text: string };
-    Notification: { readonly key: string; readonly text: Option.Option<string> };
-    Band: { readonly group: string; readonly rows: Record.ReadonlyRecord<string, string> };
-    Message: { readonly text: string; readonly agent: Option.Option<string> };
-    Note: { readonly text: string; readonly agent: Option.Option<string> };
-}>;
+import { Array, ByteSize, Effect, Formatter, HashSet, Match, Option, PlatformError, Record, Ref, Result, Semaphore, Struct, SubscriptionRef } from 'effect';
+import type { Agent, Tool } from '#/host/mod';
+import { call } from '#/host/platform';
+import { Notice } from '#/session/engine';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ENDED = { pending: false, running: false, waiting: false, idle: false, completed: true, failed: true, killed: true } as const satisfies Record<AgentStatus, boolean>;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Notice = Data.taggedEnum<Notice>();
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Engine extends Context.Service<Engine, Effect.Success<ReturnType<typeof makeEngine>>>()('@rasm/claude-code/engine/interface/Engine') {}
+const registerAll = <A>(event: 'tool.register' | 'agent.register', declarations: Record.ReadonlyRecord<string, A>, register: (name: string, declaration: A) => Promise<string>) =>
+    Effect.map(
+        Effect.filterMapEffect(Record.toEntries(declarations), ([key, declaration]) =>
+            call(event, key, () => register(key, declaration)).pipe(
+                Effect.map((full) => Result.succeed([key, full] as const)),
+                Effect.catchCause((cause) => Effect.as(Effect.logWarning('register failed', cause).pipe(Effect.annotateLogs({ event, name: key })), Result.failVoid)),
+            ),
+        ),
+        Record.fromEntries,
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -110,6 +107,14 @@ function makeEngine($: EngineInterface, turns: SubscriptionRef.SubscriptionRef<H
     );
 }
 
+function makePlugin<R, F>($: EngineInterface, tools: Record.ReadonlyRecord<string, Tool<R, F>>, agents: Record.ReadonlyRecord<string, Agent>) {
+    return Effect.all({
+        tools: registerAll('tool.register', tools, (name, { run: _run, ...spec }) => $.tool.register({ ...spec, name }).then(({ tool }) => tool)),
+        agents: registerAll('agent.register', agents, (name, { isOffered: _isOffered, ...spec }) => $.agent.register({ ...spec, name }).then(({ agent }) => agent)),
+        blocked: Ref.make(HashSet.empty<readonly [string | undefined, string]>()),
+    }).pipe(Effect.map((registered) => ({ ...registered, name: $.plugin.name })));
+}
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Engine, makeEngine, Notice };
+export { makeEngine, makePlugin };

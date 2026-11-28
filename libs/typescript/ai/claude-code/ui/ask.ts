@@ -1,6 +1,6 @@
 import type { AskOptions } from 'claude-code';
 import { Array, Data, Effect, Match, Option, PlatformError, Record, Result, Schema } from 'effect';
-import { Engine } from '#/engine/interface';
+import { Engine } from '#/session/engine';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

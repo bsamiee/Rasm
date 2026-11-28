@@ -53,7 +53,7 @@ const reveal = (word: CommandLine.Word) => (Redacted.isRedacted(word) ? Redacted
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function services($: EngineInterface) {
+function platform($: EngineInterface) {
     const stat = (path: string, options?: FsStatOptions) => call('fs.stat', path, () => $.fs.stat(path, options));
     const list = (path: string) => call('fs.list', path, () => $.fs.list(path));
     const storeCall = <A>(method: keyof EngineInterface['store'], key: string | undefined, run: () => PromiseLike<A>) =>
@@ -189,4 +189,4 @@ function services($: EngineInterface) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { call, services };
+export { call, platform };

@@ -1,6 +1,6 @@
 import type { EngineInterface, Frozen, OnScreen, RasterProps, RenderInput, RenderSurface, UiBlitArgs } from 'claude-code';
 import { Array, Context, Effect, Function, Option, Record, Struct, SubscriptionRef } from 'effect';
-import { call } from '#/engine/services';
+import { call } from '#/host/platform';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

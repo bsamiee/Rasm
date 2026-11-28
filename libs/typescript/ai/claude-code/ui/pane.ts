@@ -1,7 +1,7 @@
 import type { EngineInterface, EventResult, Frozen, Next, PaneCloseArgs, PaneCloseInput, PaneOpenArgs, UiScrollArgs } from 'claude-code';
 import { Array, Context, Effect, type ManagedRuntime, Option, PlatformError, PubSub, Record, Struct } from 'effect';
-import { runHook } from '#/engine/events';
-import { call } from '#/engine/services';
+import { runHook } from '#/host/dispatch';
+import { call } from '#/host/platform';
 import type { Held, Render } from '#/ui/render';
 
 // --- [SERVICES] ------------------------------------------------------------------------

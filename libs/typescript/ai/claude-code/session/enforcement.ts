@@ -4,11 +4,11 @@ import { Line, Report } from '@rasm/report';
 import { Shell } from '@rasm/shell';
 import type { Frozen, NextBudget, ToolCallInput, ToolCallResult } from 'claude-code';
 import { Cause, Duration, Effect, HashMap, type Layer, Match, type PlatformError, Option, Path, Predicate, Record, Schedule, Schema, SchemaGetter, Struct, SubscriptionRef } from 'effect';
-import { Bash } from '#/engine/bash';
-import type { Proceed } from '#/engine/events';
-import type { Mod } from '#/engine/host';
-import { Engine, Notice } from '#/engine/interface';
-import { Ledger } from '#/engine/ledger';
+import type { Proceed } from '#/host/dispatch';
+import type { Mod } from '#/host/mod';
+import { Bash } from '#/session/bash';
+import { Engine, Notice } from '#/session/engine';
+import { Ledger } from '#/session/ledger';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

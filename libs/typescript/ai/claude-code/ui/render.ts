@@ -1,8 +1,8 @@
 import type { EngineInterface, Frozen, Next, PaneOpenArgs, RenderComponent, RenderElement, RenderInput, RenderPropsOf, ThemeScene, UiPointerInput } from 'claude-code';
 import { Effect, Layer, type ManagedRuntime, Match, Option, type PlatformError, Predicate, PubSub, type Record, Ref, Stream } from 'effect';
-import { runHook } from '#/engine/events';
-import { Engine } from '#/engine/interface';
-import { call } from '#/engine/services';
+import { runHook } from '#/host/dispatch';
+import { call } from '#/host/platform';
+import { Engine } from '#/session/engine';
 import { draw, type Element } from '#/ui/element';
 
 // --- [TYPES] ---------------------------------------------------------------------------

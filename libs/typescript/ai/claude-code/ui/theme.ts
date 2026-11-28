@@ -1,6 +1,6 @@
 import type { Args, EngineInterface, Frozen, GlobNext, ThemeSetArgs } from 'claude-code';
 import { Array, Context, Data, Effect, Option, PlatformError, Ref, Semaphore, Struct, Tuple } from 'effect';
-import { call } from '#/engine/services';
+import { call } from '#/host/platform';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

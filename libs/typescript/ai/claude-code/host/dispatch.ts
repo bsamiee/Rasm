@@ -1,8 +1,8 @@
-import type { Args, Chunk, EngineInterface, EventName, EventResult, Frozen, HookStream, Next, StreamingEventName, StreamNext, ToolCallResult, ToolSpec, TurnStepInput, TurnStepResult } from 'claude-code';
-import { Array, Cause, Channel, Context, Effect, Exit, Formatter, HashSet, type ManagedRuntime, Option, PlatformError, Predicate, Pull, Record, Ref, Result, Schema, Scope } from 'effect';
-import { Tool as AiTool } from 'effect/ai';
-import { SecureRandom } from 'effect/crypto';
-import { call } from '#/engine/services';
+import type { Args, Chunk, EventName, EventResult, Frozen, HookStream, Next, StreamingEventName, StreamNext } from 'claude-code';
+import { Cause, Channel, Effect, Exit, Formatter, HashSet, type ManagedRuntime, Option, PlatformError, Predicate, Pull, Record, Ref, Scope } from 'effect';
+import type { Agent, Tool } from '#/host/mod';
+import { call } from '#/host/platform';
+import { Plugin } from '#/session/engine';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -11,27 +11,6 @@ type Proceed<N extends EventName> = ((input: Frozen<Args<N>>) => Effect.Effect<E
 type Onward<N extends StreamingEventName> = ((input: Frozen<Args<N>>) => Channel.Channel<Chunk<N>, Cause.UnknownError, EventResult<N>>) & Pick<StreamNext<N>, Picked>;
 type Hook<N extends EventName, R, F> = (e: Frozen<Args<N>>, next: Proceed<N>) => Effect.Effect<EventResult<N>, F, R>;
 type StreamHook<N extends StreamingEventName, R, F> = (e: Frozen<Args<N>>, next: Onward<N>) => Channel.Channel<Chunk<N>, F, EventResult<N>, unknown, unknown, unknown, R>;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-interface Tool<R, F> extends Omit<ToolSpec, 'name'> {
-    readonly run: (e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>) => Effect.Effect<ToolCallResult, F | Schema.SchemaError | PlatformError.PlatformError, R>;
-}
-interface Agent extends Omit<Parameters<EngineInterface['agent']['register']>[0], 'name'> {
-    readonly isOffered: boolean;
-}
-
-const Tool = <S extends Schema.Decoder<unknown>, R, F>(
-    input: S,
-    { run, ...spec }: Omit<ToolSpec, 'name' | 'inputSchema'> & { readonly run: (input: S['Type'], e: Frozen<Args<'tool.run'>>, next: Proceed<'tool.run'>) => Effect.Effect<ToolCallResult, F | PlatformError.PlatformError, R> },
-): Tool<R | S['DecodingServices'], F> => {
-    const decode = Schema.decodeUnknownEffect(input);
-    return { ...spec, inputSchema: AiTool.getJsonSchemaFromSchema(input), run: (e, next) => Effect.flatMap(decode(e), (decoded) => run(decoded, e, next)) };
-};
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Plugin extends Context.Service<Plugin, Effect.Success<ReturnType<typeof makePlugin>>>()('@rasm/claude-code/engine/events/Plugin') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -54,24 +33,6 @@ const runHook = <A, E, R, X>(runtime: ManagedRuntime.ManagedRuntime<R, X>, effec
         signal.throwIfAborted();
         throw error;
     });
-const reply = (e: Frozen<TurnStepInput>, { answer, toolUses }: Pick<TurnStepResult, 'answer' | 'toolUses'>) => {
-    const text = answer === '' ? [] : [{ kind: 'text', index: 0, text: answer } as const];
-    const stopReason = Array.isReadonlyArrayNonEmpty(toolUses) ? 'tool_use' : 'end_turn';
-    return Channel.fromIterable<Chunk<'turn.step'>, TurnStepResult>({
-        *[Symbol.iterator]() {
-            yield* text;
-            yield* toolUses.flatMap(
-                ({ name, input }, at) =>
-                    [
-                        { kind: 'tool', index: text.length + at, id: `toolu_${SecureRandom.uuidV7Unsafe().replaceAll('-', '')}`, name },
-                        { kind: 'input', index: text.length + at, json: JSON.stringify(input) },
-                    ] as const,
-            );
-            yield { kind: 'stop', stopReason, usage: null } as const;
-            return { turnId: e.turnId, index: e.index, answer, toolUses, stopReason, usage: null };
-        },
-    });
-};
 const findDeclared = <A>(named: Record.ReadonlyRecord<string, string>, declarations: Record.ReadonlyRecord<string, A>, full: string) =>
     Option.flatMap(
         Record.findFirst(named, (name) => name === full),
@@ -114,16 +75,6 @@ const route = <R, F>(tools: Record.ReadonlyRecord<string, Tool<R, F>>, agents: R
             ),
     } satisfies { readonly [N in 'tool.run' | 'agent.offer']: Hook<N, R | Plugin, PlatformError.PlatformError> },
 });
-const registerAll = <A>(event: 'tool.register' | 'agent.register', declarations: Record.ReadonlyRecord<string, A>, register: (name: string, declaration: A) => Promise<string>) =>
-    Effect.map(
-        Effect.filterMapEffect(Record.toEntries(declarations), ([key, declaration]) =>
-            call(event, key, () => register(key, declaration)).pipe(
-                Effect.map((full) => Result.succeed([key, full] as const)),
-                Effect.catchCause((cause) => Effect.as(Effect.logWarning('register failed', cause).pipe(Effect.annotateLogs({ event, name: key })), Result.failVoid)),
-            ),
-        ),
-        Record.fromEntries,
-    );
 const stream = <N extends StreamingEventName, R, E, F>(e: Frozen<Args<N>>, next: ((input: Frozen<Args<N>>) => HookStream<Chunk<N>, EventResult<N>>) & Pick<StreamNext<N>, Picked | 'event'>, hook: StreamHook<N, R, F>, runtime: ManagedRuntime.ManagedRuntime<R, E>): AsyncGenerator<Chunk<N>, EventResult<N>> => {
     const onward: Onward<N> = carry((input: Frozen<Args<N>>) => Channel.fromAsyncIterable(next(input), (cause) => new Cause.UnknownError(cause, `${next.event} next failed`)), next);
     const scope = Scope.makeUnsafe();
@@ -147,16 +98,6 @@ const stream = <N extends StreamingEventName, R, E, F>(e: Frozen<Args<N>>, next:
     return generator;
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-function makePlugin<R, F>($: EngineInterface, tools: Record.ReadonlyRecord<string, Tool<R, F>>, agents: Record.ReadonlyRecord<string, Agent>) {
-    return Effect.all({
-        tools: registerAll('tool.register', tools, (name, { run: _run, ...spec }) => $.tool.register({ ...spec, name }).then(({ tool }) => tool)),
-        agents: registerAll('agent.register', agents, (name, { isOffered: _isOffered, ...spec }) => $.agent.register({ ...spec, name }).then(({ agent }) => agent)),
-        blocked: Ref.make(HashSet.empty<readonly [string | undefined, string]>()),
-    }).pipe(Effect.map((registered) => ({ ...registered, name: $.plugin.name })));
-}
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Agent, blockOnce, dispatch, type Hook, makePlugin, Plugin, type Proceed, reply, route, runHook, stream, type StreamHook, Tool };
+export { blockOnce, dispatch, type Hook, type Proceed, route, runHook, stream, type StreamHook };

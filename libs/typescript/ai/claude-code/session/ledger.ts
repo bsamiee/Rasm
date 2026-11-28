@@ -95,7 +95,7 @@ class Ledger extends Context.Service<
         readonly track: <E, R>(e: Frozen<ToolCallInput>, asked: Option.Option<Shell>, run: Effect.Effect<ToolCallResult, E, R>) => Effect.Effect<ToolCallResult, E, R>;
         readonly amend: (call: string, patch: Pick<Facts, 'ran' | 'rules'> & { readonly invocations?: readonly Invocation[]; readonly answered?: { readonly tool: string; readonly result: ToolCallResult } }) => Effect.Effect<void>;
     }
->()('@rasm/claude-code/engine/ledger') {
+>()('@rasm/claude-code/session/ledger') {
     static readonly layer = Layer.effect(
         Ledger,
         Effect.gen(function* () {

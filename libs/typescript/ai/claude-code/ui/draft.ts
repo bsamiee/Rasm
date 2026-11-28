@@ -1,6 +1,6 @@
 import type { EngineInterface, PromptBox, PromptDecoration, PromptFillArgs, PromptPainted, PromptSuggestArgs } from 'claude-code';
 import { Context, Effect, type PlatformError } from 'effect';
-import { call } from '#/engine/services';
+import { call } from '#/host/platform';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
