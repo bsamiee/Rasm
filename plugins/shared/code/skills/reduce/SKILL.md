@@ -51,18 +51,18 @@ Skills load before first read of code, every matching line:
 Sessions run one loop, one pass per unit, notes kept in one session scratch folder:
 1. Read: each target file whole, purpose per file (job, readers, how it runs), findings by category with site
 2. Sources: core packages, standard library, and host of the language reference, then its central manifest whole, once per session
-3. Pick: first category in list order holding findings (or `$concern`), then its clearest unit, internal cuts before exports
+3. Pick: cause whose rebuild removes the most code and surface, category list order breaking ties (or `$concern`), then its clearest unit, internal cuts before exports
 4. Map: declarations of picked unit alone, with readers, like work, and sources, as whole-target maps go stale at their first commit
 5. Rebuild: each declaration with every reader, like-work site, and upstream cause in one change, no adapter, alias, old path, or mention left
 6. Check: reference check commands over pass paths, each alone in background, green
 7. Diff: `git diff -- <paths>` read whole under close rules, each regression rebuilt before commit
 8. Commit: pass paths alone staged, subject `refactor(<project>): <unit and category>`
 9. Re-rank: each touched file reread, finished findings struck, exposed findings added, then step 3
-10. Stop: no finding of `$concern` left in `$target`, or next decision belongs to user
+10. Stop: no finding of `$concern` left in `$target` or in the manifests, entries, and readers its causes reach, or next decision belongs to user
 
-Passes stay focused, one category over one unit, and large files reach their smaller form across many passes, each committing working code:
+Passes stay focused, one cause over one unit, and large files reach their smaller form across many passes, each committing working code:
 - Order: clearest and largest cuts first, hand-rolled blocks packages replace going before polish on code inside them
-- Scope: findings of other categories join session findings with their site and wait for their own pass
+- Scope: findings of other causes join session findings with their site and wait for their own pass, and findings of any category one rebuild removes land in that pass
 - Failure: cause read from its diagnostic before next edit, and same failure twice restores pass edits and records evidence new designs need
 
 ## [04]-[UNIT]
@@ -188,13 +188,20 @@ Indirection adds no fact, and its body or value belongs at its caller:
 - Parameter the callee derives, or every caller passes alike with no public contract varying it -> value derived or folded inside it
 - Helper holding type parameter relating its arguments, host constraint, recursion, or value computed once -> kept
 
-### [07.6]-[EXPORTS]
+### [07.6]-[STRUCTURE]
+
+Files and folders hold one concept and one role each, as placement decides what each module exposes and to whom:
+- File mixing a concept's public declarations with wiring only its package reads (builders, hook bodies, dispatch) -> split by role, wiring in a file no entry lists
+- Package entry per file, or entries outside readers import one or two names from -> entries per concept, files of one concept joined
+- Folder mixing roles (hosting beside features beside plumbing) -> one folder per role, each file moved with every reader rebuilt
+- One-declaration file -> merged into the file of its concept
+- Declaration its readers reach only through another concept's module -> moved to the module of its own concept
+
+### [07.7]-[EXPORTS]
 
 Exports state capability once, under one name per concept, at the narrowest visibility level its readers need:
 - Alias, re-export, or forward -> readers on the declaring module
 - Export no package entry lists -> package-internal, or file-private where its own file reads it alone
-- Entry file holding declarations only its package reads -> those declarations moved to a file no entry lists, the entry keeping what outside readers read
-- Package entries per file whose outside readers each import one or two names -> entries per concept, files of one concept joined
 - Operations exported one by one beside their concept's object -> members of the object, or file-private where one reader holds them
 - Exported constant or string constant -> derived at each reader from its source, or file-private
 - Readers re-deriving unexported type -> type exported once, each re-derivation deleted
@@ -202,7 +209,7 @@ Exports state capability once, under one name per concept, at the narrowest visi
 - Export letting readers change module state -> module-private, readers on its operations
 - Dependency row after its last import goes -> removed, catalog row kept
 
-### [07.7]-[NESTING]
+### [07.8]-[NESTING]
 
 Nesting counts levels of logic readers hold open, in any language, up to the project's limit (3 in CLAUDE.md). Data literals, schema declarations, and markup trees count for none, and logic inside their callbacks counts, single-expression closures with no branch or loop counting none. Ragged depth (stepping in, back, and in again) writes step chains as trees, and passes rebuild it below the limit. Each level takes the first rebuild that holds:
 1. Name each level by its verb (decode, look up, choose, apply)
@@ -214,7 +221,7 @@ Nesting counts levels of logic readers hold open, in any language, up to the pro
 
 Rebuilds keep evaluation order, short-circuiting, laziness, errors, cancellation, and resource scope. Bodies moved to helpers, closures bound to names, joined lines, and raised print widths keep their depth.
 
-### [07.8]-[NAMES]
+### [07.9]-[NAMES]
 
 Names state what things are in their field's words, one name per concept, and names hosts, wire formats, or tools resolve stay exact:
 - Pair differing in case, affix, or joined word (`X` and `x`, `makeX`, `XOf`) for one fact -> one name, type and value sharing it where allowed
@@ -222,13 +229,13 @@ Names state what things are in their field's words, one name per concept, and na
 - Joined word naming job other than its pair's (`runHook` beside `Hook`, running effects and no hook) -> name of its own job
 - Word no field documentation uses -> field term, renamed through language tooling in every reference, file, folder, and doc
 - Name restating its module or mechanism -> noun for value, verb for function
-- One-declaration file, folder named by mechanism -> files merged by concept, folder named by concept
+- Folder or file named by mechanism -> named by concept
 
 ## [08]-[CLOSE]
 
 Passes close on green check and whole read of their own diff:
 - Counts: lines, internal members, helpers, exports, and nesting rise nowhere across pass paths, and the category's own count falls
-- Exceptions: names pass holding counts and removing its coined or paired name, nesting pass lowering depth with lines free to rise
+- Exceptions: names pass holding counts and removing its coined or paired name, nesting pass lowering depth with lines free to rise, structure pass lowering entry exports with lines free to hold
 - Exports: one more only where it deletes re-derivations in more than one reader
 - Shuffles: no removed form back under another name, file, wrapper, alias, constant, string, or new type, erased to untyped read, or missing cases, a declaration moved to the file its visibility needs counting as a rebuild where entry exports fall
 - Regression in diff -> rebuilt before its pass commits, never left for later passes
