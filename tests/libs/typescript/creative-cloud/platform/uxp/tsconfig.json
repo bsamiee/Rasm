@@ -9,7 +9,7 @@
             "path": "../../../../../../libs/typescript/creative-cloud/platform/uxp"
         },
         {
-            "path": "../../../../../../libs/typescript/automation/object-model"
+            "path": "../../../../../../libs/typescript/creative-cloud/platform/object-model"
         },
         {
             "path": "../../../../../../libs/typescript/network/rpc"

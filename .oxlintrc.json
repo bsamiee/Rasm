@@ -196,7 +196,7 @@
             }
         },
         {
-            "files": ["**/creative-cloud/*/*/host.ts", "**/*.es5.ts"], // Adobe hosts run ES3 (ExtendScript) or ES5 (Acrobat SpiderMonkey 24), swc lowers syntax alone
+            "files": ["**/*.es5.ts"], // Adobe hosts run ES3 (ExtendScript) or ES5 (Acrobat SpiderMonkey 24), swc lowers syntax alone
             "rules": {
                 "complexity": "off",
                 "guard-for-in": "off",

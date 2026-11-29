@@ -13,8 +13,8 @@ import { FetchHttpClient, Url } from 'effect/http';
 import type { Rpc, RpcGroup } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { imageSize } from 'image-size';
-import { UxpManifest } from '#/manifest';
-import { Dialogs } from '#/requests';
+import { UxpManifest } from '#/manifest.shared';
+import { Dialogs } from '#/requests.shared';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

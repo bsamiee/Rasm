@@ -2,7 +2,7 @@
     "name": "@rasm/typography",
     "version": "0.1.0",
     "private": true,
-    "description": "OpenType typesetting from font faces to composed text, with text styles, character-set coverage, and Arabic-script joining, kashida, join kerning, and verse",
+    "description": "OpenType typesetting of Latin and Perso-Arabic text from font faces to composed lines: text styles, bidi direction, shaping, justification with kashida, outline kerning each face calibrates, character sets, verse, and Quran text",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -19,19 +19,19 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./error": "./error.ts",
-        "./style": "./style.ts",
-        "./coverage": "./coverage.ts",
-        "./font/data": "./font/data.ts",
+        "./style/text": "./style/text.ts",
+        "./font/error": "./font/error.ts",
+        "./font/source": "./font/source.ts",
         "./font/face": "./font/face.ts",
+        "./font/character-sets": "./font/character-sets.ts",
         "./shaping/segmentation": "./shaping/segmentation.ts",
         "./shaping/shaped-text": "./shaping/shaped-text.ts",
-        "./composition/justification": "./composition/justification.ts",
+        "./composition/line": "./composition/line.ts",
+        "./composition/kerning": "./composition/kerning.ts",
         "./composition/text-column": "./composition/text-column.ts",
-        "./scripts/arabic/joining": "./scripts/arabic/joining.ts",
-        "./scripts/arabic/join-kerning": "./scripts/arabic/join-kerning.ts",
-        "./scripts/arabic/kashida": "./scripts/arabic/kashida.ts",
-        "./scripts/arabic/verse": "./scripts/arabic/verse.ts",
+        "./composition/verse": "./composition/verse.ts",
+        "./script-families/perso-arabic/kashida": "./script-families/perso-arabic/kashida.ts",
+        "./script-families/perso-arabic/quran": "./script-families/perso-arabic/quran.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -39,38 +39,49 @@
             "#/*": "./dist/*.js"
         },
         "exports": {
-            "./error": "./dist/error.js",
-            "./style": "./dist/style.js",
-            "./coverage": "./dist/coverage.js",
-            "./font/data": "./dist/font/data.js",
+            "./style/text": "./dist/style/text.js",
+            "./font/error": "./dist/font/error.js",
+            "./font/source": "./dist/font/source.js",
             "./font/face": "./dist/font/face.js",
+            "./font/character-sets": "./dist/font/character-sets.js",
             "./shaping/segmentation": "./dist/shaping/segmentation.js",
             "./shaping/shaped-text": "./dist/shaping/shaped-text.js",
-            "./composition/justification": "./dist/composition/justification.js",
+            "./composition/line": "./dist/composition/line.js",
+            "./composition/kerning": "./dist/composition/kerning.js",
             "./composition/text-column": "./dist/composition/text-column.js",
-            "./scripts/arabic/joining": "./dist/scripts/arabic/joining.js",
-            "./scripts/arabic/join-kerning": "./dist/scripts/arabic/join-kerning.js",
-            "./scripts/arabic/kashida": "./dist/scripts/arabic/kashida.js",
-            "./scripts/arabic/verse": "./dist/scripts/arabic/verse.js",
+            "./composition/verse": "./dist/composition/verse.js",
+            "./script-families/perso-arabic/kashida": "./dist/script-families/perso-arabic/kashida.js",
+            "./script-families/perso-arabic/quran": "./dist/script-families/perso-arabic/quran.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
         "@noble/hashes": "catalog:",
-        "@rasm/matching": "workspace:*",
-        "@rasm/numbering": "workspace:*",
+        "@rasm/search": "workspace:*",
         "fontkit": "catalog:",
         "harfbuzzjs": "catalog:",
         "icu": "catalog:"
     },
     "devDependencies": {
+        "@quran.ws/text": "catalog:",
         "@types/fontkit": "catalog:",
         "@types/node": "catalog:",
-        "effect": "catalog:"
+        "effect": "catalog:",
+        "quran-meta": "catalog:"
     },
     "peerDependencies": {
-        "effect": "catalog:peers"
+        "@quran.ws/text": "catalog:peers",
+        "effect": "catalog:peers",
+        "quran-meta": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@quran.ws/text": {
+            "optional": true
+        },
+        "quran-meta": {
+            "optional": true
+        }
     },
     "engines": {
         "node": ">=27"

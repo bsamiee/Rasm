@@ -15,7 +15,7 @@
             "path": "../../../../../libs/typescript/graphics/typography"
         },
         {
-            "path": "../../../../../libs/typescript/automation/object-model/tsconfig.lib.json"
+            "path": "../../../../../libs/typescript/creative-cloud/platform/object-model/tsconfig.lib.json"
         },
         {
             "path": "../../../../../libs/typescript/creative-cloud/applications/indesign/tsconfig.lib.json"

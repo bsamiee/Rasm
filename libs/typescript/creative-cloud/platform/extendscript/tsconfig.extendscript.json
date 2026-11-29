@@ -3,6 +3,6 @@
     "compilerOptions": {
         "lib": ["es5"]
     },
-    "include": ["host.ts"],
-    "references": [{ "path": "../../../automation/object-model/tsconfig.extendscript.json" }]
+    "include": ["**/*.es5.ts"],
+    "references": [{ "path": "../object-model/tsconfig.extendscript.json" }]
 }

@@ -1,17 +1,16 @@
 import { Buffer } from 'node:buffer';
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Effect, Equal, Function, flow, Match, Number, Option, Predicate, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { create } from 'fontkit';
 import { AxisFlags, Blob, Font, Variation } from 'harfbuzzjs';
-import { TypographyError } from '#/error';
 import { Color } from '#/font/color';
-import type { FontData } from '#/font/data';
+import { TypographyError } from '#/font/error';
 import { Layout } from '#/font/layout';
 import { Member } from '#/font/member';
 import { Metrics } from '#/font/metrics';
 import { Names } from '#/font/names';
-import { Tables } from '#/font/tables';
-import { Tag } from '#/style';
+import type { FontSource } from '#/font/source';
+import { Tables, Tag } from '#/font/tables';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,7 +21,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
         ...Record.map(Struct.omit(Names.ids, ['prefix']), (ids) => Schema.OptionFromOptionalKey(Schema.String.annotate({ description: `Name ID ${Object.values(ids).join(' else ')}, preferring English` }))),
         unitsPerEm: Schema.Int.annotate({ description: 'Font units per em, other lengths in em' }),
         glyphCount: Schema.Int.annotate({ description: 'Includes .notdef' }),
-        coverage: Schema.Int.annotate({ description: 'Unicode code points mapped to glyphs' }),
+        codePoints: Schema.Int.annotate({ description: 'Unicode code points mapped to glyphs' }),
         outlines: Schema.OptionFromOptionalKey(Outlines.annotate({ description: 'Absent for bitmap-only face' })),
         embedding: Schema.OptionFromOptionalKey(
             Schema.Struct({ permission: Schema.Literals(['installable', 'editable', 'preview', 'restricted']), subsetting: Schema.Boolean, outlines: Schema.Boolean }).annotate({
@@ -57,10 +56,10 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
         size: Schema.OptionFromOptionalKey(Schema.Finite.check(Schema.isGreaterThan(0)).annotate({ description: 'Point size for opsz axis, overrides opsz variation' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     });
-    static readonly open = Effect.fn('Face.open')(function* ({ data, postscriptName: selection }: FontData, { coordinates, variations, size }: typeof Face.Instance.Type = Face.Instance.make({})) {
+    static readonly open = Effect.fn('Face.open')(function* ({ data, postscriptName: selection }: FontSource, { coordinates, variations, size }: typeof Face.Instance.Type = Face.Instance.make({})) {
         const container = yield* Effect.try({ try: () => create(Buffer.from(data.buffer, data.byteOffset, data.byteLength)), catch: TypographyError.unreadable(Option.getOrElse(selection, () => 'default face')) });
         const fonts = yield* Match.value(container).pipe(
-            Match.whenOr({ type: 'WOFF' }, { type: 'WOFF2' }, ({ type }) => Effect.fail(TypographyError.unsupported(`${type} container`))),
+            Match.whenOr({ type: 'WOFF' }, { type: 'WOFF2' }, ({ type }) => TypographyError.unsupported(`${type} container`)),
             Match.when({ type: 'TTF' }, (single) => Effect.succeed([single])),
             Match.orElse((collection) => Effect.succeed(collection.fonts)),
         );
@@ -100,7 +99,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             version: chosen.names.find('version'),
             unitsPerEm: chosen.handle.upem,
             glyphCount: chosen.sfnt.numGlyphs,
-            coverage: chosen.handle.collectUnicodes().length,
+            codePoints: chosen.handle.collectUnicodes().length,
             outlines: Array.findFirst(Outlines.literals, (tag) => Predicate.isNotUndefined(chosen.handle.referenceTable(tag))),
             embedding: Option.map(tables['OS/2'], ({ fsType: { noEmbedding, viewOnly, editable, noSubsetting, bitmapOnly } }) => ({
                 permission: Option.match(Record.findFirst({ editable, preview: viewOnly, restricted: noEmbedding }, Function.identity), { onNone: () => 'installable' as const, onSome: ([permission]) => permission }),
@@ -110,7 +109,11 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             ...Record.map({ weight: 'usWeightClass', width: 'usWidthClass' } as const, (field) => Option.map(tables['OS/2'], Struct.get(field))),
             monospace: tables.post.isFixedPitch,
             metrics: Metrics.of({ font, tables, axes }),
-            layout: yield* Layout.of(chosen, tables),
+            layout: yield* Layout.of(
+                chosen,
+                tables,
+                Record.fromIterableWith(axes, ({ tag, value }) => [tag, value]),
+            ),
             color: Color.of(chosen),
             axes,
             namedInstances: chosen.namedInstances.map(({ names: { style, postscriptName }, variations: values }) => ({ style, postscriptName, variations: values })),

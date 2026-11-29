@@ -1,7 +1,7 @@
 import { parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import manifest from '@rasm/mcp/package.json' with { type: 'json' };
-import { Line, Report } from '@rasm/agent-report';
+import { Report, Row } from '@rasm/agent-report';
 import { Link } from '@rasm/rpc/link';
 import { Array, Cause, Context, Data, Effect, FiberMap, Function, Match, Option, Pool, Predicate, pipe, Queue, Record, Ref, Result, Schema, Stream, Struct, Tuple } from 'effect';
 import { McpClient, McpClientError, McpProtocol, McpSchema, McpServer } from 'effect/ai';
@@ -132,7 +132,7 @@ class Upstream extends Data.Class<
                 Option.some({
                     push: false,
                     text: Result.match(event, {
-                        onSuccess: ({ name, target, detail }) => Report.text(new Report({ lines: [new Line({ head: [label(peer), name, ...Option.toArray(target)], rows: Option.match(detail, { onNone: Array.empty, onSome: (held) => Report.of(held).lines }) })] })),
+                        onSuccess: ({ name, target, detail }) => Report.text(new Report({ rows: [new Row({ head: [label(peer), name, ...Option.toArray(target)], rows: Option.match(detail, { onNone: Array.empty, onSome: (held) => Report.of(held).rows }) })] })),
                         onFailure: ({ message }) => `${label(peer)} stopped sending events: ${message}`,
                     }),
                 }),

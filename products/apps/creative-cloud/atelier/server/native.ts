@@ -4,7 +4,7 @@ import type { InstalledProduct } from '@rasm/creative-cloud-installation/registr
 import { readPreferences } from '@rasm/illustrator/preferences/preferences.node';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { Instance } from '@rasm/macos-automation/instance';
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { Endpoint, Upstream } from '@rasm/mcp/upstream';
 import { run } from '@rasm/process';

@@ -1,6 +1,6 @@
 import type { Act } from '@rasm/macos-automation/act';
 import { AutomationServer } from '@rasm/macos-automation/client';
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Handle } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { Report } from '@rasm/agent-report';

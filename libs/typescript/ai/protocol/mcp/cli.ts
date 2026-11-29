@@ -8,7 +8,7 @@ import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { layer as dns } from '@effect/platform-node/NodeDns';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerHttpServices, layerServer } from '@effect/platform-node/NodeHttpServer';
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { layerNodeFromConfig } from '@rasm/telemetry/node';
 import { Array, Cause, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, flow, Layer, Match, Option, Record, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { McpClient, type McpProtocol, McpSchema, type McpServer } from 'effect/ai';

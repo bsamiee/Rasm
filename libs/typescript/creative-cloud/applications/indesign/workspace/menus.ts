@@ -1,5 +1,5 @@
 import { InterfaceDescription, type Source } from '@rasm/macos-automation/interface-description';
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { HostError } from '@rasm/object-model/host-object';
 import { Specifier } from '@rasm/object-model/specifier';
 import type { Panel } from 'adobe:indesign';

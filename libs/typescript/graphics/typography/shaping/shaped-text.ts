@@ -1,9 +1,9 @@
 import { Array, Effect, Equal, Function, Number, Option, Record, Schema, SchemaGetter, SchemaIssue, Struct, Tuple } from 'effect';
 import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, otTagToLanguage, otTagToScript, shape } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
-import { scriptPositioning } from '#/scripts/layout';
+import { Tag } from '#/font/tables';
 import { Span } from '#/shaping/segmentation';
-import { TextStyle, Tag } from '#/style';
+import { TextStyle } from '#/style/text';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             class: GlyphClasses.annotate({ description: 'GDEF glyph class' }),
             flags: Schema.Array(GlyphFlags).annotate({ description: 'HarfBuzz glyph flags, UNSAFE_TO_CONCAT and SAFE_TO_INSERT_TATWEEL with their PRODUCE run flag' }),
         }),
-    ).annotate({ description: 'Visual order, positions in em, marks placed by each script positioning its style offsets' }),
+    ).annotate({ description: 'Visual order, positions in em, mark glyphs moved by the style mark offsets' }),
     missing: Schema.Array(Schema.String).annotate({ description: 'Characters with no glyph, default-ignorables excluded' }),
 }) {
     static readonly Run = Schema.Struct({
@@ -38,7 +38,8 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
         language: Schema.OptionFromOptionalKey(Tag.annotate({ description: 'layout.languageSystems tag (SRB, TRK), script default when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
         script: Schema.OptionFromOptionalKey(Tag.annotate({ description: 'layout.languageSystems script (cyrl, arab), detected from text when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-        direction: Schema.OptionFromOptionalKey(Schema.Literals(Struct.keys(Struct.omit(Direction, ['INVALID']))).annotate({ description: 'Script direction when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+        direction: TextStyle.fields.direction.annotate({ description: 'Character direction, shaping the run alone in it and overriding its bidi levels inside a line, script direction alone and levels in a line when absent' }),
+        vertical: Schema.Boolean.annotate({ description: 'Top to bottom setting, vert and vrt2 applying' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)), Schema.withConstructorDefault(Effect.succeed(false))),
         clusterLevel: Schema.Literals(Struct.keys(Struct.omit(ClusterLevel, ['DEFAULT'])))
             .annotate({ description: 'HarfBuzz cluster level, MONOTONE_CHARACTERS when absent' })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed('MONOTONE_CHARACTERS')), Schema.withConstructorDefault(Effect.succeed('MONOTONE_CHARACTERS' as const))),
@@ -58,7 +59,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
         };
     };
     static readonly of = ({ font, em }: Pick<Face, 'font' | 'em'>, run: typeof ShapedText.Run.Type, settings = TextStyle.make({})) => {
-        const { text, item, features, language, script, direction, clusterLevel, flags } = ShapedText.converted(run, settings);
+        const { text, item, features, language, script, direction, vertical, clusterLevel, flags } = ShapedText.converted(run, settings);
         const buffer = new Buffer();
         const { start, length } = Option.getOrElse(item, () => Span.make({ start: 0, end: text.length }));
         buffer.addText(text, start, length);
@@ -66,7 +67,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
         buffer.setFlags(Number.sumAll(Array.map(flags, (flag) => BufferFlag[flag])));
         Option.match(language, { onNone: Function.constVoid, onSome: (tag) => buffer.setLanguage(otTagToLanguage(tag)) });
         Option.match(script, { onNone: Function.constVoid, onSome: (tag) => buffer.setScript(otTagToScript(tag)) });
-        Option.match(direction, { onNone: Function.constVoid, onSome: (key) => buffer.setDirection(Direction[key]) });
+        Option.match(vertical ? Option.some('TTB' as const) : direction, { onNone: Function.constVoid, onSome: (key) => buffer.setDirection(Direction[key]) });
         buffer.guessSegmentProperties();
         const characters = buffer.getGlyphInfos();
         shape(font, buffer, [...Record.collect(settings.features, (tag, value) => new Feature(tag, value)), ...features]);
@@ -83,7 +84,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
         }));
         return ShapedText.make({
             text,
-            glyphs: scriptPositioning.reduce<ShapedText['glyphs']>((glyphs, position) => position(glyphs, settings), shaped),
+            glyphs: offsetMarks(shaped, settings.marks),
             missing: Array.dedupe(characters.filter(({ cluster }) => unmapped.has(cluster)).map(({ codepoint }) => String.fromCodePoint(codepoint))),
         });
     };
@@ -107,6 +108,15 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
         return Option.map(this.extents, ({ minX, minY, maxX, maxY }) => ({ minX: minX - x, minY: minY - y, maxX: maxX + x, maxY: maxY + y }));
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const offsetMarks = (glyphs: ShapedText['glyphs'], marks: TextStyle['marks']): ShapedText['glyphs'] => {
+    const bases = glyphs.filter((glyph) => glyph.class !== 'MARK').toSorted((left, right) => right.cluster - left.cluster);
+    const center = ({ yOffset, extents }: Pick<ShapedText['glyphs'][number], 'yOffset' | 'extents'>) => Option.map(extents, ({ yBearing, height }) => yOffset + yBearing + height / 2);
+    const below = (glyph: ShapedText['glyphs'][number]) => Option.exists(Option.all([center(glyph), Array.findFirst(bases, ({ cluster }) => cluster <= glyph.cluster).pipe(Option.flatMap(center))]), ([own, base]) => own < base);
+    return glyphs.map((glyph) => (glyph.class === 'MARK' ? { ...glyph, xOffset: glyph.xOffset + marks.x, yOffset: glyph.yOffset + (below(glyph) ? -marks.y : marks.y) } : glyph));
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-import Errors
+import Encoding
 import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/darwin",
     "version": "0.1.0",
-    "description": "Darwin interfaces of the running Node process on macOS through one node:ffi symbol image, reading Core Foundation values, launchd sockets, unified log writes, and network, memory, and task counters",
+    "description": "Darwin interfaces of the running Node process on macOS through one node:ffi symbol image, reading Core Foundation values, launchd sockets, unified log writes, and network, memory, and task counters, with the layer serving them as the system log and system samples telemetry reads",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -24,6 +24,9 @@
             "./package.json": "./package.json"
         },
         "access": "public"
+    },
+    "dependencies": {
+        "@rasm/telemetry": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "catalog:",

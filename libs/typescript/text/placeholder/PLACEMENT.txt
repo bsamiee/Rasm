@@ -1,2 +1,0 @@
-Text capabilities naming no vendor or script join here: segmentation, normalization, collation, transliteration
-Each concept takes a folder of its own beside matching, numbering, and format, named by its field term

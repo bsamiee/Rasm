@@ -1,4 +1,4 @@
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Declaration } from '@rasm/object-model/declaration';
 import { HostError } from '@rasm/object-model/host-object';
 import indesign, {
@@ -36,8 +36,8 @@ import indesign, {
     type XmlStory,
 } from 'adobe:indesign';
 import { Array, Context, Effect, Function, Option, Predicate, PubSub, Record, Result, Schema } from 'effect';
-import { undoStep } from '#/scripting/undo';
-import type { FindChangeMode } from '#/search/records';
+import { undoStep } from '#/scripting/undo.shared';
+import type { FindChangeMode } from '#/search/records.shared';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Cause, Deferred, Duration, Effect, Equal, Exit, Function, Latch, Layer, Match, MutableRef, Option, pipe, Predicate, Record, Ref, Result, Schedule, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { Headers, HttpRouter, HttpServerRequest, HttpServerResponse, Url, type UrlParams } from 'effect/http';
 import { Host, NetAddress } from 'effect/net';

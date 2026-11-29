@@ -13,7 +13,10 @@
             "path": "../../../../libs/typescript/ai/protocol/mcp"
         },
         {
-            "path": "../../../../libs/typescript/macos/runtime"
+            "path": "../../../../libs/typescript/macos/launchd"
+        },
+        {
+            "path": "../../../../libs/typescript/macos/darwin"
         },
         {
             "path": "../../../../libs/typescript/macos/automation"

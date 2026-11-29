@@ -14,7 +14,7 @@ import { toolbar } from '@rasm/indesign/workspace/toolbar';
 import { InterfaceDescription } from '@rasm/macos-automation/interface-description';
 import { LinkedTools } from '@rasm/mcp/linked-tools';
 import { HostError } from '@rasm/object-model/host-object';
-import { TextStyle } from '@rasm/typography/style';
+import { TextStyle } from '@rasm/typography/style/text';
 import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';
 import { Render } from '@rasm/uxp/requests';
 import { createElement, createPicker } from '@rasm/uxp/spectrum';

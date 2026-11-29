@@ -4,7 +4,6 @@ import AsyncAlgorithms
 import CasePathsCore
 import Concurrency
 package import Encoding
-import Errors
 import Files
 package import Processes
 package import System

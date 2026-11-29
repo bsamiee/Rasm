@@ -6,7 +6,6 @@ import Concurrency
 import CoreImage
 import CoreMedia
 import Encoding
-import Errors
 package import Foundation
 import Privacy
 @unsafe @preconcurrency import ScreenCaptureKit

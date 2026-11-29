@@ -3,6 +3,6 @@
     "compilerOptions": {
         "types": ["node"]
     },
-    "include": ["packaging.ts", "vite.ts"],
+    "include": ["**/*.node.ts"],
     "references": [{ "path": "./tsconfig.shared.json" }, { "path": "../../../graphics/icons" }, { "path": "../../../developer/vite" }]
 }

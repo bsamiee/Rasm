@@ -20,9 +20,9 @@
     },
     "exports": {
         "./completion": "./completion.ts",
-        "./host": "./host.ts",
-        "./node": "./node.ts",
-        "./vite": "./vite.ts",
+        "./host": "./reply.es5.ts",
+        "./node": "./declarations.node.ts",
+        "./vite": "./vite.node.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -31,17 +31,17 @@
         },
         "exports": {
             "./completion": "./dist/completion.js",
-            "./host": "./dist/host.js",
-            "./node": "./dist/node.js",
-            "./vite": "./dist/vite.js",
+            "./host": "./dist/reply.es5.js",
+            "./node": "./dist/declarations.node.js",
+            "./vite": "./dist/vite.node.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
-        "@rasm/matching": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/process": "workspace:*",
+        "@rasm/search": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@swc/wasm": "catalog:",
         "acorn": "catalog:",

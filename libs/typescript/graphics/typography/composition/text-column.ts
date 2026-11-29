@@ -1,6 +1,6 @@
 import { Array, Option, Schema, Struct } from 'effect';
 import type { ShapedText } from '#/shaping/shaped-text';
-import type { TextStyle } from '#/style';
+import type { TextStyle } from '#/style/text';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -4,5 +4,5 @@
         "types": ["node"]
     },
     "include": ["**/*.node.ts"],
-    "references": [{ "path": "../../../automation/object-model/tsconfig.lib.json" }, { "path": "../../../text/matching" }]
+    "references": [{ "path": "../../platform/object-model/tsconfig.lib.json" }, { "path": "../../../data/search" }]
 }

@@ -1,6 +1,7 @@
-import { Array, Effect, Function, Option, Record, Schema, SchemaGetter, Struct } from 'effect';
+import { Array, Effect, Function, Number, Option, Predicate, Record, Schema, SchemaGetter, Struct } from 'effect';
+import type { Font } from 'fontkit';
 import { type Face, Feature, type FeatureNameIds } from 'harfbuzzjs';
-import { TypographyError } from '#/error';
+import { TypographyError } from '#/font/error';
 import type { Member } from '#/font/member';
 import type { Names } from '#/font/names';
 import { Lookup, type Tables } from '#/font/tables';
@@ -34,11 +35,16 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
     substitutions: Schema.ReadonlyMap(Schema.String, Substitution)
         .pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded layout omits substitutions'), encode: SchemaGetter.omit() }))
         .annotate({ description: 'GSUB coverage and alternates of aalt, salt, jalt, cvNN and ssNN by tag' }),
+    sfnt: Schema.declare((value): value is Font => Predicate.hasProperty(value, 'layout'))
+        .pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded layout omits the font file'), encode: SchemaGetter.omit() }))
+        .annotate({ description: 'fontkit font at the instance, laying out the pair kerning GPOS or the kern table states' }),
 }) {
+    readonly #kerned = new Map<string, number>();
+    static readonly justificationAlternates = 'jalt';
     static readonly Choice = Schema.Struct({ cluster: Schema.Int, glyph: Schema.Int, feature: Schema.String }).annotate({ description: 'Alternate glyph of one shaped cluster, feature selecting it in run features' });
-    static readonly of = Effect.fn('Layout.of')(function* ({ handle, sfnt, names }: Pick<Member, 'handle' | 'sfnt' | 'names'>, tables: Tables) {
+    static readonly of = Effect.fn('Layout.of')(function* ({ handle, sfnt, names }: Pick<Member, 'handle' | 'sfnt' | 'names'>, tables: Tables, variations: Record.ReadonlyRecord<string, number>) {
         const records = yield* Effect.try({ try: () => featureRecords(handle, names), catch: TypographyError.unreadable('GSUB FeatureParams') });
-        const substituting = records.filter(({ table, tag }) => table === 'GSUB' && (tag === 'jalt' || CHOOSABLE.test(tag) || STYLISTIC.test(tag)));
+        const substituting = records.filter(({ table, tag }) => table === 'GSUB' && (tag === Layout.justificationAlternates || CHOOSABLE.test(tag) || STYLISTIC.test(tag)));
         const indexes = Array.dedupe(substituting.flatMap(Struct.get('lookups')));
         const decoded = yield* Effect.forEach(Option.match(tables.GSUB, { onNone: () => [], onSome: ({ lookupList }) => indexes.map((index) => lookupList.get(index)) }), (table) => Schema.decodeUnknownEffect(Lookup)(table));
         const subtables = new Map(Array.zip(indexes, decoded.map(Struct.get('subTables'))));
@@ -53,6 +59,7 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
             })),
             languageSystems: languageSystems(handle),
             substitutions,
+            sfnt: Record.isEmptyReadonlyRecord(variations) ? sfnt : sfnt.getVariation(variations),
         });
     });
 
@@ -68,6 +75,10 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
     }
     variants(tag: string, glyph: number): readonly number[] {
         return this.substitutions.get(tag)?.alternates.get(glyph) ?? [];
+    }
+    kerning(parts: readonly string[]) {
+        const kerned = (text: string) => this.#kerned.getOrInsertComputed(text, () => this.sfnt.layout(text).advanceWidth - this.sfnt.layout(text, { kern: false }).advanceWidth);
+        return (kerned(parts.join('')) - Number.sumAll(parts.map(kerned))) / this.sfnt.unitsPerEm;
     }
     exclusive(features: Record.ReadonlyRecord<string, number | null>) {
         const rivals = Record.fromIterableWith(this.features, ({ tag, rivals: unset }) => [tag, unset] as const);

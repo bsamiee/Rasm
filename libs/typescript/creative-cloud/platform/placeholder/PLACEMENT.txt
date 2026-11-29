@@ -1,3 +1,3 @@
-Packages stating facts or behavior every Adobe application shares join here, as installation, extendscript, and uxp do
+Packages stating facts or behavior every Adobe application shares join here, as installation, extendscript, object-model, and uxp do
 Each takes a package folder of its own named by its field term
 Platform packages import no application package, and logic one application alone states stays in that application's package

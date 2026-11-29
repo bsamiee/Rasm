@@ -7,7 +7,7 @@
             "path": "../../../libs/typescript/system/shell"
         },
         {
-            "path": "../../../libs/typescript/ai/output/report"
+            "path": "../../../libs/typescript/ai/protocol/report"
         },
         {
             "path": "../../../libs/typescript/system/process"

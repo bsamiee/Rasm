@@ -1,7 +1,7 @@
 {
     "name": "@rasm/telemetry",
     "version": "0.1.0",
-    "description": "Logs, traces, and metrics of Effect programs exported over OTLP, with Node log rotation, the macOS unified log, crash reports, and runtime and host metrics",
+    "description": "Logs, traces, and metrics of Effect programs exported over OTLP, with Node log rotation, crash reports, runtime and host metrics, and the system log and system samples contracts an operating system library implements",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -20,6 +20,7 @@
     "exports": {
         "./otlp": "./otlp.ts",
         "./node": "./node.ts",
+        "./system": "./system.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -29,12 +30,10 @@
         "exports": {
             "./otlp": "./dist/otlp.js",
             "./node": "./dist/node.js",
+            "./system": "./dist/system.js",
             "./package.json": "./package.json"
         },
         "access": "public"
-    },
-    "dependencies": {
-        "@rasm/darwin": "workspace:*"
     },
     "devDependencies": {
         "@effect/opentelemetry": "catalog:",

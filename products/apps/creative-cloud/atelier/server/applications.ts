@@ -8,12 +8,12 @@ import { InstalledProduct, ProductRegistry } from '@rasm/creative-cloud-installa
 import { readShortcuts as illustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { readShortcuts as indesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
 import type { ToolDeclaration } from '@rasm/macos-automation/interface-description';
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { setting } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
 import type { Upstream } from '@rasm/mcp/upstream';
 import { readShortcuts as photoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
-import { Line, Report } from '@rasm/agent-report';
+import { Report, Row } from '@rasm/agent-report';
 import { Link } from '@rasm/rpc/link';
 import { UXP_HOSTS } from '@rasm/uxp/manifest';
 import { Array, Cache, Context, Duration, Effect, Exit, FileSystem, Function, flow, HashMap, Layer, Option, Order, Predicate, Record, Result, Schema, String, Struct, SubscriptionRef } from 'effect';
@@ -62,8 +62,8 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
                 const held = Option.flatMap(targeted, (state) => state.held);
                 const target = Option.flatMap(held, ({ row }) => Array.findFirst(peers, Link.runsIn(row)));
                 const names = Array.dedupe(peers.map(({ application }) => (Predicate.isString(application) ? application : Option.match(Record.get(byBundle(known), application.href), { onNone: () => application.href, onSome: ({ name }) => name }))));
-                const rows = names.map((name) => new Line({ head: [name], call: Target.open(name) }));
-                return yield* Effect.fromOption(target, () => McpSchema.InvalidParams.make({ message: Report.text(new Report({ lines: [new Line({ head: ['target runs no plugin serving this call'] }), new Line({ head: ['serving:'], rows })] })) }));
+                const rows = names.map((name) => new Row({ head: [name], call: Target.open(name) }));
+                return yield* Effect.fromOption(target, () => McpSchema.InvalidParams.make({ message: Report.text(new Report({ rows: [new Row({ head: ['target runs no plugin serving this call'] }), new Row({ head: ['serving:'], rows })] })) }));
             }),
         };
     }),

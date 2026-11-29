@@ -1,11 +1,14 @@
-import { Array, Effect, Predicate, Schema, SchemaGetter, Struct } from 'effect';
+import { Array, Effect, Predicate, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const GLYPH_ID_MASK = 0xff_ff;
+const TAG_LENGTH = 4;
+const PRINTABLE_ASCII = /^[\u{20}-\u{7E}]+$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Tag = Schema.String.check(Schema.isBetweenLength(1, TAG_LENGTH), Schema.isPattern(PRINTABLE_ASCII)).pipe(Schema.decodeTo(Schema.String.check(Schema.isBetweenLength(TAG_LENGTH, TAG_LENGTH)), SchemaTransformation.transform({ decode: String.padEnd(TAG_LENGTH), encode: String.trimEnd })));
 const decoded = <From extends Schema.Top, To extends Schema.Top>(from: From, to: To, decode: (value: From['Type']) => To['Encoded']) => from.pipe(Schema.decodeTo(to, { decode: SchemaGetter.transform(decode), encode: SchemaGetter.forbiddenEncoding }));
 const Glyphs = Schema.Array(Schema.Int);
 const LazyArray = Schema.Struct({ get: Schema.declare((value): value is (index: number) => unknown => Predicate.isFunction(value)), toArray: Schema.declare((value): value is () => readonly unknown[] => Predicate.isFunction(value)) })
@@ -41,4 +44,4 @@ class Lookup extends Schema.Opaque<Lookup, { readonly brand: unique symbol }>()(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Lookup, Tables };
+export { Lookup, Tables, Tag };

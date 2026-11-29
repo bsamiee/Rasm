@@ -1,4 +1,4 @@
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Effect, Option, Record, Ref, Schema, Struct } from 'effect';
 import { McpSchema, McpServer, type Tool, type Toolkit } from 'effect/ai';
 import { RpcGroup } from 'effect/rpc';

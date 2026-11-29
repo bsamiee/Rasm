@@ -1,4 +1,4 @@
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Cause, Effect, Exit, Filter, Formatter, Function, HashMap, HashSet, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct, Tuple } from 'effect';
 import { Rpc, RpcGroup } from 'effect/rpc';
 import { Act } from '#/act';

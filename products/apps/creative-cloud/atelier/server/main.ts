@@ -3,11 +3,12 @@ import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { ApplicationTools } from '@rasm/application-tools/toolkit';
+import { Darwin } from '@rasm/darwin';
 import { Typeset } from '@rasm/indesign/requests/records';
+import { Program } from '@rasm/launchd';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { Installed } from '@rasm/macos-automation/installed';
 import { InterfaceDescription } from '@rasm/macos-automation/interface-description';
-import { Program } from '@rasm/macos-runtime';
 import { serve } from '@rasm/mcp/cli';
 import { LinkedTools } from '@rasm/mcp/linked-tools';
 import { Upstream } from '@rasm/mcp/upstream';
@@ -73,4 +74,4 @@ Effect.gen(function* () {
         tools(identifier).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Layer.provideMerge(Installed.layer(Applications.fromInstallations), Applications.layer))), Layer.provide([layerNodeHttpOptions({ keepAlive: true }), layerDigest]), Layer.provideMerge(application)),
         ended,
     );
-}).pipe(Effect.provide(Layer.provideMerge(Program.layer, layer)), runMain({ teardown }));
+}).pipe(Effect.provide(Layer.provideMerge(Layer.merge(Program.layer, Darwin.layerTelemetry), layer)), runMain({ teardown }));

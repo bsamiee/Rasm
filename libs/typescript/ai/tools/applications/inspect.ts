@@ -2,7 +2,7 @@ import { AutomationServer } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { Event } from '@rasm/macos-automation/event';
 import { Handle, Handles } from '@rasm/mcp/server';
-import { Call, Line, Report } from '@rasm/agent-report';
+import { Call, Report, Row } from '@rasm/agent-report';
 import { Array, Context, Duration, Effect, Fiber, HashSet, Match, Number, Option, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Tool } from 'effect/ai';
 import { Act } from '#/act';
@@ -42,7 +42,7 @@ const tool = Tool.make('inspect', {
 
 const descend = (read: Address, ref: typeof Element.Ref.Type): ReturnType<typeof Address.list> => Option.toArray(Address.get(read, ref)).flatMap((node) => [node, ...node.element.children.flatMap((child) => descend(read, child.ref))]);
 const list = (multi: typeof Element.cases.control.Type) => multi.children.filter(Element.isAnyOf(['control'])).filter((child) => child.kind === 'row');
-const scroll = (multi: string, facts: readonly string[]) => new Line({ head: [multi], facts, call: new Call({ tool: Act.tool.name, given: { steps: [{ pointer: multi, by: [0, -400], button: 'none' }] } }), pinned: true });
+const scroll = (multi: string, facts: readonly string[]) => new Row({ head: [multi], facts, call: new Call({ tool: Act.tool.name, given: { steps: [{ pointer: multi, by: [0, -400], button: 'none' }] } }), pinned: true });
 const Inspect = {
     tool,
     run: Effect.fnUntraced(function* ({ in: within, find: query, kind, after, wait, unopened = false }: Tool.Parameters<typeof tool>) {
@@ -50,7 +50,7 @@ const Inspect = {
         const { row, live } = target;
         if (within === Clipboard.literal) {
             const [subject, clipboard] = yield* Effect.all([Outline.subject(row.name, live), Effect.flatMap(server.pasteboard({ content: true }), (pasteboard) => Outline.clipboard(live.instance, pasteboard, true))]);
-            return new Report({ lines: [...subject, ...clipboard] });
+            return new Report({ rows: [...subject, ...clipboard] });
         }
         const searched = Option.liftPredicate(Record.getSomes({ find: Option.fromUndefinedOr(query), kind: Option.fromUndefinedOr(kind), unopened: Option.liftPredicate<Schema.Json>(unopened, Boolean) }), (given) => !Record.isEmptyRecord(given));
         const before = Option.filter(yield* handle.get(Address.Held), ({ instance }) => instance === live.instance);
@@ -131,7 +131,7 @@ const Inspect = {
                     const under = Option.map(at, (node) => (node.live ? Array.drop(descend(shown, node.element.ref), 1) : Address.recall(merged, node.element.locator)));
                     const among = unopened ? merged.map.coverage.openers.flatMap(({ control }) => Address.locate(merged, control)) : Option.getOrUndefined(under);
                     const found = Address.find(merged, query ?? '', Option.fromUndefinedOr(kind), among);
-                    const none = Array.isReadonlyArrayEmpty(found) ? [new Line({ head: [Outline.nouns.match.other], value: Report.format.count(found.length) })] : [];
+                    const none = Array.isReadonlyArrayEmpty(found) ? [new Row({ head: [Outline.nouns.match.other], value: Report.format.count(found.length) })] : [];
                     return Result.map(Outline.hits(merged, found, { ...given, ...UndefinedOr.map(within, (held) => ({ in: held })) }, resume), Array.appendAll([...none, ...unread]));
                 },
             }),
@@ -167,20 +167,20 @@ const Inspect = {
                         (last) => scroll(token, [`rows after ${last} not loaded`]),
                     ),
                 onSome: (last) =>
-                    Option.liftPredicate(new Line({ head: ['more'], ...UndefinedOr.map(left, (count) => ({ value: Report.format.count(count) })), call: new Call({ tool: tool.name, given: { ...Option.getOrUndefined(searched), in: token, after: Address.refer(last.kind, last.ref) } }), pinned: true }), () =>
+                    Option.liftPredicate(new Row({ head: ['more'], ...UndefinedOr.map(left, (count) => ({ value: Report.format.count(count) })), call: new Call({ tool: tool.name, given: { ...Option.getOrUndefined(searched), in: token, after: Address.refer(last.kind, last.ref) } }), pinned: true }), () =>
                         UndefinedOr.match(left, { onUndefined: () => rows.length >= asked.count, onDefined: (count) => count > 0 }),
                     ),
             });
         });
         const answer = Array.findFirst(Address.list(shown), ({ element }) => (element._tag === 'container' && element.asking ? Option.some(element) : Option.none())).pipe(
             Option.flatMap((held) =>
-                Option.map(Option.fromUndefinedOr(held.default ?? held.cancel), (ref) => new Line({ head: [Address.refer(held.kind, held.ref)], facts: Struct.keys(Struct.pick(held, ['asking'])), call: new Call({ tool: Act.tool.name, given: { steps: [{ at: Address.refer('action', ref) }] } }), pinned: true })),
+                Option.map(Option.fromUndefinedOr(held.default ?? held.cancel), (ref) => new Row({ head: [Address.refer(held.kind, held.ref)], facts: Struct.keys(Struct.pick(held, ['asking'])), call: new Call({ tool: Act.tool.name, given: { steps: [{ at: Address.refer('action', ref) }] } }), pinned: true })),
             ),
         );
         return new Report({
-            lines: [
+            rows: [
                 ...(yield* Outline.subject(row.name, live, { facts: Option.toArray(idle) })),
-                ...(active === undefined && Array.isReadonlyArrayEmpty(pointed) ? [] : [new Line({ head: ['pointer'], facts: pointed, ...(active === undefined ? {} : { value: active }) })]),
+                ...(active === undefined && Array.isReadonlyArrayEmpty(pointed) ? [] : [new Row({ head: ['pointer'], facts: pointed, ...(active === undefined ? {} : { value: active }) })]),
                 ...lines,
                 ...Option.toArray(continuation),
                 ...Option.toArray(answer),

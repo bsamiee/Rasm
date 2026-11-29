@@ -1,2 +1,2 @@
-Agent harness extensions join here: Codex and Antigravity mods
-Each harness takes a folder named for the harness and keeps that name as its package name, as claude-code does
+Agent harness mods join here, beside policy, which holds the harness-neutral policy every mod enforces
+Each harness takes a folder named for the harness and keeps that name as its package name, as claude-code does: Codex and Antigravity mods

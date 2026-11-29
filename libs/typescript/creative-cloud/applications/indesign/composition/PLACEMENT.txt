@@ -1,2 +1,2 @@
-Paragraph and single-line composers, hyphenation, and line breaks join here, mapped onto @rasm/typography composition
-Justification and kashida stay in @rasm/typography, and this folder maps InDesign composer members onto them
+Paragraph and single-line composers, hyphenation, and line breaks join here, mapped onto @rasm/typography composition/line
+Justification stays in @rasm/typography composition and kashida in its script-families/perso-arabic, and this folder maps InDesign composer members onto them

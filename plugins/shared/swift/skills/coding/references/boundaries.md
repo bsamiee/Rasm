@@ -72,7 +72,7 @@ extension AppleEventValue: Decodable {
 `AppleEventValue` is a recursive enum holding `null`, `type(String)`, `file(URL)`, and `specifier(want:seld:from:)`:
 - Nested values decode through `decode(Self.self, forKey:)` on the same decoder, one parse at every depth
 - Hand `init(from:)` also states a fact synthesis loses: `contains(.result)` tells `"result": null` from a missing key, and a cross-field rule throws `dataCorrupted` in the same initializer
-- `EncodedResult(usage)` from `Errors` writes a `Result` field whole, its success or its typed failure, where a success-only `encodeIfPresent` dropped the failure
+- `EncodedResult(usage)` from `Encoding` writes a `Result` field whole, its success or its typed failure, where a success-only `encodeIfPresent` dropped the failure
 - `CaseTagged` and `CaseLabeled` from `Encoding` write a case as `{"_tag": "<case>", <fields>}` and as its label, where synthesis keys the payload by case and nests an unlabeled one under `_0`
 
 ## [02]-[FILES]
@@ -103,12 +103,12 @@ let inode: Inode? = try url.ifPresent { () throws(Errno) in try path.stat().inod
 - Names from outside stat beneath a root descriptor (`name.stat(relativeTo: root, flags: .resolveBeneath)`), and the kernel refuses a name outside the root with `ENOTCAPABLE`
 - Kernel paths (`proc_pidpath`) compare after `realpath` (`URL.canonical()` from `Files`), as `resolvingSymlinksInPath()` drops `/private`
 - Per-user folders read `URL` members (`applicationSupportDirectory`, `cachesDirectory`, `temporaryDirectory`, `libraryDirectory` for `Logs`) under the bundle identifier
-- `Program.current.state` and `Program.current.identity.logs` from `ProgramRuntime` name a process's state and log folders
+- `Program.current.state` and `Program.current.identity.logs` from `Launchd` name a process's state and log folders
 - Bytes read as text through `String(validating: bytes, as: UTF8.self)`, `nil` for invalid UTF-8
 
 ## [03]-[SETTINGS]
 
-Settings read through a swift-configuration `ConfigReader`, and `Program.current.identity.settings` from `ProgramRuntime` reads key `<stem>` from `<NAME>_<STEM>` in the environment, then from the bundle identifier's defaults domain:
+Settings read through a swift-configuration `ConfigReader`, and `Program.current.identity.settings` from `Launchd` reads key `<stem>` from `<NAME>_<STEM>` in the environment, then from the bundle identifier's defaults domain:
 - Values with a rule read as their type (`int(forKey:as:)` over `ExpressibleByConfigInt`, `string(forKey:as:)` over `RawRepresentable<String>`), and the type's `init?` holds the rule
 - Conversion failures reach the reader's `AccessReporter` as `conversionError`, a non-throwing read returns its default, and a `required` read throws
 - Checks beside the reader (a `positive` helper logging its own refusal) open a second rejection path, and the value's type replaces them
@@ -194,7 +194,7 @@ Each metadata interpolation states `privacy:`, an attribute `Privacy` from `Tele
 - `.stringConvertible(<value>)` keeps a number or flag typed in the log file and public in every sink, and a private number goes through the interpolation
 - Messages name the operation and its subject, and a failure that paths share logs once where they join
 - Libraries log through `Logger.current` (bound by `withLogger`) or a `Logger` parameter at `info` and below, and return a failure typed without logging it
-- Process entries alone call `Program.current.identity.telemetry(scopes:)`, which `Telemetry` declares over the identity `ProgramRuntime` builds, and which bootstraps logging, metrics, and tracing and returns the `ServiceGroup` the entry runs
+- Process entries alone call `Program.current.identity.telemetry(scopes:)`, which `Telemetry` declares over the identity `Launchd` builds, and which bootstraps logging, metrics, and tracing and returns the `ServiceGroup` the entry runs
 - Attribute names come from `OTelAttribute` of swift-otel-semantic-conventions (`OTelAttribute.process.pid`), and a deprecated name carries `renamed:` to its successor
 - Typed span setters (`span.attributes.rpc.method`) compile under the package's `Experimental` trait alone, which pins the package to a minor version
 - `withSpan(_:context:ofKind:)` from `Tracing` wraps a boundary operation, and its untyped `rethrows` widens a typed failure to `any Error`, which the caller converts once

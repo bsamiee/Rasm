@@ -5,7 +5,7 @@
             "path": "../../../system/shell"
         },
         {
-            "path": "../../output/report"
+            "path": "../../protocol/report"
         }
     ]
 }

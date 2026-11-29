@@ -1,4 +1,4 @@
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { HostError } from '@rasm/object-model/host-object';
 import { Array, Effect, Option, Record } from 'effect';
 import { AfterEffects } from '#/scripting/application';

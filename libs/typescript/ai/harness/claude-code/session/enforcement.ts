@@ -1,6 +1,6 @@
 import { Action, Decision, type Outcome } from '@rasm/agent-policy/action';
 import type { Policy } from '@rasm/agent-policy/policy';
-import { Line, Report } from '@rasm/agent-report';
+import { Report, Row } from '@rasm/agent-report';
 import { Shell } from '@rasm/shell';
 import type { Frozen, NextBudget, ToolCallInput, ToolCallResult } from 'claude-code';
 import { Cause, Duration, Effect, HashMap, type Layer, Match, type PlatformError, Option, Path, Predicate, Record, Schedule, Schema, SchemaGetter, Struct, SubscriptionRef } from 'effect';
@@ -37,8 +37,8 @@ const ToolCall = Schema.Union([
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const line = ({ subject, reason, values, next }: Outcome) => new Line({ head: [subject], value: reason, facts: Record.collect(values, (label, value) => `${label} ${value}`), ...Option.getOrUndefined(Option.map(next, (call) => ({ call }))) });
-const report = (outcome: Outcome) => Report.text(new Report({ lines: [line(outcome)] }));
+const line = ({ subject, reason, values, next }: Outcome) => new Row({ head: [subject], value: reason, facts: Record.collect(values, (label, value) => `${label} ${value}`), ...Option.getOrUndefined(Option.map(next, (call) => ({ call }))) });
+const report = (outcome: Outcome) => Report.text(new Report({ rows: [line(outcome)] }));
 const attach = (result: ToolCallResult, notes: readonly Outcome[]): ToolCallResult => (result.deny !== undefined || notes.length === 0 ? result : { ...result, context: [...(result.context ?? []), ...notes.map(report)] });
 const decide = (policy: Policy, action: Action, budget: Option.Option<NextBudget>) =>
     Bash.use((bash) => bash.shell(action.agent)).pipe(
@@ -90,7 +90,7 @@ const monitor = Effect.fnUntraced(function* (e: Frozen<ToolCallInput>, command: 
 const judge = Effect.fnUntraced(function* (policy: Policy, e: Frozen<ToolCallInput>, next: Proceed<'tool.call'>, action: Action) {
     const decision = yield* decide(policy, action, Option.some(next.budget));
     const result: ToolCallResult = yield* Decision.$match(decision, {
-        Deny: ({ reasons }) => Effect.succeed<ToolCallResult>({ deny: Report.text(new Report({ lines: [new Line({ head: ['call refused'], facts: ['none of it ran'] }), ...reasons.map(line)] })) }),
+        Deny: ({ reasons }) => Effect.succeed<ToolCallResult>({ deny: Report.text(new Report({ rows: [new Row({ head: ['call refused'], facts: ['none of it ran'] }), ...reasons.map(line)] })) }),
         Allow: () => next(e),
         Rewrite: ({ action: restated, rules }) =>
             Effect.andThen(

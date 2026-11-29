@@ -37,8 +37,8 @@
         "@rasm/agent-report": "workspace:*",
         "@rasm/database": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
-        "@rasm/matching": "workspace:*",
-        "@rasm/mcp": "workspace:*"
+        "@rasm/mcp": "workspace:*",
+        "@rasm/search": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "catalog:",

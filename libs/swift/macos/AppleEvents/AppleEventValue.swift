@@ -2,7 +2,6 @@ import Carbon.OpenScripting
 import CasePathsCore
 import CoreServices
 import Encoding
-import Errors
 package import Foundation
 import OrderedCollections
 

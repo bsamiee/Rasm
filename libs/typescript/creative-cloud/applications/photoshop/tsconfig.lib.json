@@ -9,10 +9,10 @@
             "path": "../../platform/uxp/tsconfig.lib.json"
         },
         {
-            "path": "../../../automation/object-model/tsconfig.lib.json"
+            "path": "../../platform/object-model/tsconfig.lib.json"
         },
         {
-            "path": "../../../text/matching"
+            "path": "../../../data/search"
         },
         {
             "path": "../../../macos/automation"

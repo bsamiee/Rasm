@@ -5,7 +5,7 @@
     },
     "references": [
         {
-            "path": "../../text/matching"
+            "path": "../../data/search"
         }
     ]
 }

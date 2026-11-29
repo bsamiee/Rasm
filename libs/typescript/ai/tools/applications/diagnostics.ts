@@ -4,7 +4,7 @@ import { AutomationServer } from '@rasm/macos-automation/client';
 import { Entry } from '@rasm/macos-automation/installed';
 import { Folders } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
-import { Line, Report } from '@rasm/agent-report';
+import { Report, Row } from '@rasm/agent-report';
 import { Array, Context, DateTime, Effect, Formatter, Option, Order, Predicate, Record, Result, Schema, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { Tool } from 'effect/ai';
 import { Outline } from '#/outline';
@@ -37,7 +37,7 @@ const Logs = Context.Reference<(row: Entry) => Effect.Effect<(typeof AutomationS
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const coalesce = (entries: readonly { readonly at: Option.Option<DateTime.Utc>; readonly text: string }[]): readonly Line[] => {
+const coalesce = (entries: readonly { readonly at: Option.Option<DateTime.Utc>; readonly text: string }[]): readonly Row[] => {
     const split = entries.map(({ at, text }) => ({ at, pieces: String.split(text, /(?<numeral>\p{Nd}+(?:\.\p{Nd}+)?)/u) }));
     const alike = Array.groupBy(split, ({ pieces }) => pieces.filter((_, index) => index % 2 === 0).join('\0'));
     return Record.collect(alike, (_, run) => {
@@ -47,7 +47,7 @@ const coalesce = (entries: readonly { readonly at: Option.Option<DateTime.Utc>; 
             return BY_VALUE(low, high) === 0 ? piece : `${low} to ${high}`;
         });
         const span = Option.map(Option.all([Array.lastNonEmpty(run).at, Array.headNonEmpty(run).at]), (ends) => Array.dedupe(ends.map(DateTime.formatIso)).join(' to '));
-        return new Line({ head: [...Option.toArray(span), ...(run.length > 1 ? [Report.format.count(run.length, { other: 'times' })] : [])], value: text.join('') });
+        return new Row({ head: [...Option.toArray(span), ...(run.length > 1 ? [Report.format.count(run.length, { other: 'times' })] : [])], value: text.join('') });
     });
 };
 const Diagnostics = {
@@ -89,15 +89,15 @@ const Diagnostics = {
             },
         });
         const lines = [
-            ...reports.map((report) => new Line({ head: [report.kind, report.date], value: Report.format.path(report.url), rows: Report.of(Struct.pick(report, ['event', 'exception', 'termination'])).lines })),
-            ...Report.of({ samples: samples.map(Report.format.path), unreadable: unreadable.map(({ message }) => message) }).lines,
+            ...reports.map((report) => new Row({ head: [report.kind, report.date], value: Report.format.path(report.url), rows: Report.of(Struct.pick(report, ['event', 'exception', 'termination'])).rows })),
+            ...Report.of({ samples: samples.map(Report.format.path), unreadable: unreadable.map(({ message }) => message) }).rows,
             ...Record.collect(
                 Array.groupBy(recorded, ({ file }) => file),
-                (file, run) => new Line({ head: ['log'], value: Report.format.path(file), rows: coalesce(run) }),
+                (file, run) => new Row({ head: ['log'], value: Report.format.path(file), rows: coalesce(run) }),
             ),
-            ...logged.map((stated) => new Line({ head: ['unified log'], ...stated })),
+            ...logged.map((stated) => new Row({ head: ['unified log'], ...stated })),
         ];
-        return new Report({ lines: Array.isReadonlyArrayEmpty(lines) ? [new Line({ head: [Outline.nouns.match.other], value: Report.format.count(lines.length) })] : lines });
+        return new Report({ rows: Array.isReadonlyArrayEmpty(lines) ? [new Row({ head: [Outline.nouns.match.other], value: Report.format.count(lines.length) })] : lines });
     }),
 };
 

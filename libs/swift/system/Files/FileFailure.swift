@@ -1,5 +1,5 @@
 package import CasePaths
-package import Errors
+package import Encoding
 package import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------

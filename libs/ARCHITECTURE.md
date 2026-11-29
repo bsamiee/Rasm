@@ -17,7 +17,8 @@ Libraries sit in one tier, and imports point down the table alone:
 | :-----: | :----- | :------------------------------ | :------------------------------------------ |
 |  [01]   | Agent  | `ai/<category>/<package>`       | Agent protocols, harness mods, agent tools  |
 |  [02]   | Host   | `<vendor>/<category>/<package>` | Facts and code of one vendor's applications |
-|  [03]   | Field  | `<field>/<package>`             | Capability of a field, naming no vendor     |
+|  [03]   | OS     | `<os>/<package>`                | Bindings implementing field contracts       |
+|  [04]   | Field  | `<field>/<package>`             | Capability of a field, naming no vendor     |
 
 ## [03]-[NAMES]
 
@@ -56,8 +57,9 @@ Application packages share one folder template, and a concept one host alone sta
 
 ## [06]-[RUNTIMES]
 
-Application package code runs inside its application unless its file suffix names another runtime:
+Packages compiling more than one TypeScript program mark each file's runtime by suffix, and application package code without one runs inside its application:
 - `.node.ts` runs on Node, `.es5.ts` in ExtendScript or Acrobat JavaScript
+- `.shared.ts` runs in every runtime of its package, its program reading no runtime's types
 - Each runtime takes one TypeScript program selecting its files by suffix
 - `uxp` names the UXP platform package alone
 
@@ -80,19 +82,15 @@ libs/typescript/
 ├── ai/
 │   ├── protocol/
 │   │   ├── mcp/                  @rasm/mcp
+│   │   ├── report/               @rasm/agent-report
 │   │   └── placeholder/
 │   ├── harness/
 │   │   ├── claude-code/          @rasm/claude-code
 │   │   ├── policy/               @rasm/agent-policy
 │   │   └── placeholder/
-│   ├── tools/
-│   │   ├── applications/         @rasm/application-tools
-│   │   └── placeholder/
-│   └── output/
-│       └── report/               @rasm/agent-report
-├── automation/
-│   ├── object-model/             @rasm/object-model
-│   └── placeholder/              platform-neutral interface contract, once a second platform server exists
+│   └── tools/
+│       ├── applications/         @rasm/application-tools
+│       └── placeholder/
 ├── creative-cloud/
 │   ├── applications/
 │   │   ├── acrobat/              @rasm/acrobat
@@ -106,11 +104,12 @@ libs/typescript/
 │   └── platform/
 │       ├── installation/         @rasm/creative-cloud-installation
 │       ├── extendscript/         @rasm/extendscript
+│       ├── object-model/         @rasm/object-model
 │       ├── uxp/                  @rasm/uxp
 │       └── placeholder/
 ├── macos/
 │   ├── automation/               @rasm/macos-automation
-│   ├── runtime/                  @rasm/macos-runtime
+│   ├── launchd/                  @rasm/launchd
 │   └── darwin/                   @rasm/darwin
 ├── system/
 │   ├── process/                  @rasm/process
@@ -123,18 +122,13 @@ libs/typescript/
 ├── data/
 │   ├── database/                 @rasm/database
 │   ├── object-storage/           @rasm/object-storage
-│   └── placeholder/
-├── text/
-│   ├── matching/                 @rasm/matching
-│   ├── numbering/                @rasm/numbering
+│   ├── search/                   @rasm/search
 │   ├── format/                   @rasm/format
 │   └── placeholder/
 ├── graphics/
+│   ├── harfbuzz/                 @rasm/harfbuzz
 │   ├── icons/                    @rasm/icons
 │   ├── typography/               @rasm/typography
-│   └── placeholder/
-├── corpora/
-│   ├── quran/                    @rasm/quran
 │   └── placeholder/
 ├── developer/
 │   ├── nx/                       @rasm/nx
@@ -155,8 +149,7 @@ Modules sit at these paths:
 ```text
 libs/swift/
 ├── data/
-│   ├── Encoding/
-│   └── Errors/
+│   └── Encoding/
 ├── network/
 │   ├── RPC/
 │   └── placeholder/
@@ -172,7 +165,7 @@ libs/swift/
 │   └── Updater/
 └── macos/
     ├── SPI/
-    ├── ProgramRuntime/
+    ├── Launchd/
     ├── Privacy/
     ├── AppleEvents/
     ├── Automation/

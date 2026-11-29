@@ -4,7 +4,7 @@ import { isSea } from 'node:sea';
 import { readDocuments } from '@rasm/aftereffects/scripting/declarations.node';
 import type { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
 import { readCoreOmv, readOmv } from '@rasm/extendscript/node';
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Folders } from '@rasm/mcp/cli';
 import { registerResourceTemplate } from '@rasm/mcp/resource';
 import { Handles } from '@rasm/mcp/server';

@@ -37,8 +37,8 @@
         "access": "public"
     },
     "dependencies": {
-        "@rasm/matching": "workspace:*",
         "@rasm/object-model": "workspace:*",
+        "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*"
     },
     "devDependencies": {

@@ -1,4 +1,4 @@
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Schema, SchemaTransformation, String } from 'effect';
 
 // --- [ERRORS] --------------------------------------------------------------------------

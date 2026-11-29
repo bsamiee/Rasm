@@ -1,3 +1,0 @@
-Joins composition/: script-neutral layout of shaped lines into paragraphs, columns, and frames.
-Takes a new file: each composition concept, such as line breaking, hyphenation, area text, or text on a path.
-Script-specific composition rules plug in through scripts/layout.ts, never here.

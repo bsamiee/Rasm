@@ -1,5 +1,5 @@
 import CasePaths
-import Errors
+import Encoding
 import Files
 import Foundation
 import Logging

@@ -45,8 +45,8 @@
     "dependencies": {
         "@rasm/creative-cloud-installation": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
-        "@rasm/matching": "workspace:*",
         "@rasm/object-model": "workspace:*",
+        "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*",
         "ag-psd": "catalog:"
     },

@@ -12,8 +12,9 @@
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/application-tools": "workspace:*",
+        "@rasm/darwin": "workspace:*",
+        "@rasm/launchd": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
-        "@rasm/macos-runtime": "workspace:*",
         "@rasm/mcp": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "effect": "catalog:"

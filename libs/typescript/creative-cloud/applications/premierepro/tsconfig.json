@@ -5,10 +5,10 @@
             "path": "../../platform/uxp"
         },
         {
-            "path": "../../../text/matching"
+            "path": "../../../data/search"
         },
         {
-            "path": "../../../automation/object-model"
+            "path": "../../platform/object-model"
         }
     ]
 }

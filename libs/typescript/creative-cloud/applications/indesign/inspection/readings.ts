@@ -1,19 +1,19 @@
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { HostError } from '@rasm/object-model/host-object';
 import type { Application, Document, InDesignDOMObject, MasterSpread, Spread, Text, TextFrame, TextPath, TextStyleRange } from 'adobe:indesign';
 import { Array, Effect, Function, Match, Option, Predicate, Record, Result, Struct } from 'effect';
-import { Document as DocumentRecord, Page as PageRecord, Spread as SpreadRecord } from '#/document/records';
+import { Document as DocumentRecord, Page as PageRecord, Spread as SpreadRecord } from '#/document/records.shared';
 import { extent } from '#/document/extent';
 import { overset, oversetCharacters } from '#/document/overset';
-import { Application as ApplicationRecord, Inspection, type Slice } from '#/inspection/records';
-import { PreflightProcess as PreflightProcessRecord } from '#/preflight/records';
+import { Application as ApplicationRecord, Inspection, type Slice } from '#/inspection/records.shared';
+import { PreflightProcess as PreflightProcessRecord } from '#/preflight/records.shared';
 import { readAggregated } from '#/preflight/preflight';
 import { InDesign } from '#/scripting/application';
 import { file, pick, picked, properties, read, unavailable } from '#/scripting/properties';
 import { collect, reference, referenceUnsafe } from '#/scripting/specifiers';
 import { overrides, readDiffering, styleRecord } from '#/styles/based-on';
 import { fontRecord } from '#/text/fonts';
-import { Story as StoryRecord, Text as TextRecord } from '#/text/records';
+import { Story as StoryRecord, Text as TextRecord } from '#/text/records.shared';
 import { TextSettings } from '#/text/settings';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -81,15 +81,14 @@ import {
     V8JS_GC_TYPE_VALUE_MINOR,
     V8JS_GC_TYPE_VALUE_WEAKCB,
 } from '@opentelemetry/semantic-conventions/incubating';
-import { Darwin } from '@rasm/darwin';
-import { Array, Cause, Config, Duration, Effect, ErrorReporter, Exit, FileSystem, Formatter, Function, flow, Layer, Logger, LogLevel, Match, Metric, MutableRef, Option, Order, Predicate, Queue, Record, Ref, References, Result, Runtime, Schema, SchemaGetter, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Duration, Effect, ErrorReporter, Exit, FileSystem, Formatter, Function, flow, Layer, Logger, LogLevel, Match, Metric, MutableRef, Option, Order, Predicate, Queue, Record, Ref, References, Result, Runtime, Schema, SchemaGetter, Stream, Struct, UndefinedOr } from 'effect';
 import envPaths from 'env-paths';
 import { errorReporter, exporters, layerMinimumLogLevels, layerWithoutDefaultLogger, logRecord } from '#/otlp';
+import { SystemLog, SystemSamples, TelemetryError } from '#/system';
 
 // --- [TABLES] --------------------------------------------------------------------------
 
 const DIAGNOSTICS = { error: 'Error', warn: 'Warn', info: 'Info', debug: 'Debug', verbose: 'Trace' } as const satisfies Record<keyof DiagLogger, LogLevel.LogLevel>;
-const LOG_TYPES = { Trace: 'debug', Debug: 'debug', Info: 'info', Warn: 'error', Error: 'error', Fatal: 'fault' } as const satisfies Record<LogLevel.Severity, string>;
 const DELAYS = {
     [METRIC_NODEJS_EVENTLOOP_DELAY_MIN]: (histogram: Histogram) => histogram.min,
     [METRIC_NODEJS_EVENTLOOP_DELAY_MAX]: (histogram: Histogram) => histogram.max,
@@ -156,17 +155,6 @@ const Target = Schema.Literals(['file', 'stderr']);
 const GcEntry = Schema.Struct({ detail: Schema.Struct({ kind: Schema.Int }) });
 const Work = Schema.Struct({ enqueued: Schema.Finite, started: Schema.Finite, ended: Schema.Finite });
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-class TelemetryError extends Schema.TaggedError<TelemetryError, { readonly brand: unique symbol }>()('TelemetryError', {
-    reason: Schema.TaggedUnion({ Unavailable: {} }),
-    subject: Schema.String,
-    cause: Schema.optionalKey(Schema.Defect()),
-    message: Schema.String,
-}) {
-    static readonly of = (reason: TelemetryError['reason'], subject: string) => (cause?: unknown) => TelemetryError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, String.toLowerCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag']))].join(' ') });
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const interrupted = <A, E>(exit: Exit.Exit<A, E>) => Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause);
@@ -224,8 +212,8 @@ const toRotatingFile = Effect.fnUntraced(function* <Message>(self: Logger.Logger
         );
     });
 });
-const toUnifiedLog = Effect.fnUntraced(function* (self: ReturnType<typeof logRecord>, subsystem: string, darwin: Darwin['Service']) {
-    const write = yield* darwin.unifiedLog(subsystem);
+const toSystemLog = Effect.fnUntraced(function* (self: ReturnType<typeof logRecord>, subsystem: string, log: SystemLog['Service']) {
+    const write = yield* log.open(subsystem);
     const text = ({ body, attributes }: ReturnType<typeof self.log>) =>
         [
             body,
@@ -240,7 +228,7 @@ const toUnifiedLog = Effect.fnUntraced(function* (self: ReturnType<typeof logRec
             return;
         }
         const record = self.log(entry);
-        write(record.scope ?? subsystem, LOG_TYPES[entry.logLevel], () => text(record));
+        write(record.scope ?? subsystem, entry.logLevel, () => text(record));
     });
 });
 const stderrWarnings = Logger.make((entry: Logger.Options<unknown>) => (LogLevel.isGreaterThanOrEqualTo(entry.logLevel, 'Warn') ? Logger.defaultLogger.log(entry) : undefined));
@@ -271,29 +259,29 @@ const works = Stream.callback<readonly [name: string | symbol, message: unknown]
         ),
     );
 });
-const devices = (table: string): Effect.Success<Darwin['Service']['interfaces']> =>
+const devices = (table: string): Effect.Success<SystemSamples['Service']['interfaces']> =>
     table.split('\n').flatMap((line) => {
         const [name = '', counters = ''] = line.split(':');
         const columns = counters.trim().split(/\s+/u).map(Number);
         return Predicate.isTupleOf(columns, 16) ? [{ name: name.trim(), traffic: { receive: { bytes: columns[0], packets: columns[1], errors: columns[2], dropped: columns[3] }, transmit: { bytes: columns[8], packets: columns[9], errors: columns[10], dropped: columns[11] } } }] : [];
     });
-const sampling = (darwin: Option.Option<Darwin['Service']>, files: FileSystem.FileSystem) => {
-    const interfaces = Option.match(darwin, {
+const sampling = (samples: Option.Option<SystemSamples['Service']>, files: FileSystem.FileSystem) => {
+    const interfaces = Option.match(samples, {
         onNone: () =>
             files.readFileString('/proc/net/dev').pipe(
                 Effect.map(devices),
                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<ReturnType<typeof devices>[number]>())),
             ),
-        onSome: (image) => image.interfaces,
+        onSome: (host) => host.interfaces,
     });
     return Effect.all({
         interfaces,
-        memory: darwin.pipe(
-            Option.map((image) => image.memory),
+        memory: samples.pipe(
+            Option.map((host) => host.memory),
             Effect.transposeOption,
         ),
-        task: darwin.pipe(
-            Option.map((image) => image.task),
+        task: samples.pipe(
+            Option.map((host) => host.task),
             Effect.transposeOption,
         ),
         runtime: Effect.sync(() => ({ processors: cpus(), cpu: process.cpuUsage(), thread: process.threadCpuUsage(), usage: process.resourceUsage(), limit: totalmem(), free: freemem(), parallelism: availableParallelism() })),
@@ -397,7 +385,7 @@ const layerErrorReported = Effect.addFinalizer((exit) =>
 const layerRuntimeMetrics = Effect.gen(function* () {
     const interval = yield* Config.Int('OTEL_METRIC_EXPORT_INTERVAL').pipe(Config.withDefault(60_000));
     const [reading, delay] = yield* Effect.all([
-        Effect.map(Effect.all([Effect.serviceOption(Darwin), FileSystem.FileSystem]), ([darwin, files]) => sampling(darwin, files)),
+        Effect.map(Effect.all([Effect.serviceOption(SystemSamples), FileSystem.FileSystem]), ([samples, files]) => sampling(samples, files)),
         Effect.sync(monitorEventLoopDelay).pipe(
             Effect.tap((histogram) => Effect.sync(() => histogram.enable())),
             Effect.acquireDisposable,
@@ -472,19 +460,18 @@ const layerNode = ({ resource, level, filter, file }: { readonly resource: Param
         reportOnUncaughtException: true,
         ...UndefinedOr.match(file, { onUndefined: () => ({ filename: 'stderr' }), onDefined: ([path]) => ({ directory: dirname(path), filename: `${parse(path).name}.report.json` }) }),
     };
-    const unified = Effect.serviceOption(Darwin).pipe(
+    const system = Effect.serviceOption(SystemLog).pipe(
         Effect.flatMap(
             Option.match({
                 onNone: () => Effect.succeed(Layer.empty),
-                onSome: (darwin) =>
-                    toUnifiedLog(record, resource.serviceName, darwin).pipe(
+                onSome: (log) =>
+                    toSystemLog(record, resource.serviceName, log).pipe(
                         Effect.map((logger) => Layer.merge(Logger.layer([logger], { mergeWithExisting: true }), Layer.succeed(References.MinimumLogLevel, 'Trace'))),
-                        Effect.catch((error) => Effect.as(Effect.logWarning('Unified log unavailable', error), Layer.empty)),
+                        Effect.catch((error) => Effect.as(Effect.logWarning('System log unavailable', error), Layer.empty)),
                     ),
             }),
         ),
         Layer.unwrap,
-        Layer.provideMerge(Darwin.layer.pipe(Layer.catchTag('DarwinError', (error) => Layer.effectDiscard(Effect.logWarning('Darwin interfaces unavailable', error))))),
     );
     const reporting = Effect.acquireRelease(
         Effect.sync(() => {
@@ -495,7 +482,7 @@ const layerNode = ({ resource, level, filter, file }: { readonly resource: Param
         (before) => Effect.sync(() => Object.assign(process.report, before)),
     );
     return Layer.mergeAll(layerUncaughtExceptionMonitor, layerErrorReported, layerRuntimeMetrics, Layer.effectDiscard(reporting)).pipe(
-        Layer.provideMerge(process.platform === 'darwin' ? unified : Layer.empty),
+        Layer.provideMerge(system),
         Layer.provideMerge(layerMinimumLogLevels(level, filter)),
         Layer.provideMerge(layerNodeSdk(resource)),
         Layer.provideMerge([
@@ -541,4 +528,4 @@ const teardown: Runtime.Teardown = (exit, onExit) => (interrupted(exit) ? onExit
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { layerErrorReported, layerFromEnvironment, layerNode, layerNodeFromConfig, layerNodeSdk, layerUncaughtExceptionMonitor, Rotation, TelemetryError, teardown, toRotatingFile };
+export { layerErrorReported, layerFromEnvironment, layerNode, layerNodeFromConfig, layerNodeSdk, layerUncaughtExceptionMonitor, Rotation, teardown, toRotatingFile };

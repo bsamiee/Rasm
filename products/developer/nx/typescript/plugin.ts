@@ -1,9 +1,9 @@
-import { basename, dirname, join, posix } from 'node:path';
-import { type CreateNodes, createNodesFromFiles, detectPackageManager, hashArray, type ProjectConfiguration } from '@nx/devkit';
-import { hashObject } from '@nx/devkit/internal';
+import { basename, dirname, join, posix, relative } from 'node:path';
+import { type CreateDependencies, type CreateNodes, createNodesFromFiles, DependencyType, detectPackageManager, hashArray, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
+import { createProjectRootMappingsFromProjectConfigurations, findProjectForPath, hashObject } from '@nx/devkit/internal';
 import { anchored, fingerprinted, inferring, owned, tagged } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Combiner, Effect, FileSystem, Match, Option, Order, Predicate, Record, type Result, Schema } from 'effect';
+import { Array, Combiner, Effect, FileSystem, Match, Option, Order, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { linted } from '#/eslint';
 import { compiled, CONFIG, programmed } from '#/programs';
 import { installed, loaded, MANIFEST, projected, tarball, worker, WORKER, workspace } from '#/workspace';
@@ -13,6 +13,10 @@ import { installed, loaded, MANIFEST, projected, tarball, worker, WORKER, worksp
 const PROJECT = 'project.json';
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+const Declared = Schema.fromJsonString(Schema.Struct(Struct.Record(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'], Schema.optionalKey(Schema.Record(Schema.String, Schema.String))))).annotate({
+    description: "The dependency fields of a project's package.json, each name linked under the project's node_modules by the package manager",
+});
 
 const Options = Schema.Struct({
     outputPath: Schema.optionalKey(Schema.String),
@@ -63,10 +67,38 @@ const nodes = inferring(Options, run, function* (files, settings, context, cache
     return yield* Effect.promise(() => createNodesFromFiles((file) => run(read(file)), nested, settings, context));
 });
 
+const aliased = Effect.fnUntraced(function* (workspaceRoot: string, projects: Record<string, ProjectConfiguration>) {
+    const fs = yield* FileSystem.FileSystem;
+    const roots = createProjectRootMappingsFromProjectConfigurations(projects);
+    const linked = (source: string, root: string, sourceFile: string) => (name: string) =>
+        fs.realPath(join(workspaceRoot, root, 'node_modules', name)).pipe(
+            Effect.map((real) => {
+                const at = normalizePath(relative(workspaceRoot, real));
+                const target = findProjectForPath(at, roots);
+                return target !== null && target !== name && projects[target]?.root === at ? Result.succeed<RawProjectGraphDependency>({ source, target, type: DependencyType.static, sourceFile }) : Result.failVoid;
+            }),
+            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
+        );
+    const edges = yield* Effect.forEach(
+        Record.toEntries(projects),
+        ([source, { root }]) =>
+            fs.readFileString(join(workspaceRoot, root, MANIFEST)).pipe(
+                Effect.flatMap(Schema.decodeEffect(Declared)),
+                Effect.map((declared) => Array.dedupe(Object.values(declared).flatMap(Record.keys))),
+                Effect.flatMap((names) => Effect.filterMapEffect(names, linked(source, root, posix.join(root, MANIFEST)))),
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([])),
+            ),
+        { concurrency: 'unbounded' },
+    );
+    return edges.flat();
+});
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const createNodes: CreateNodes = [`**/{${CONFIG},${MANIFEST},${WORKER},${PROJECT}}`, nodes];
 
+const createDependencies: CreateDependencies = (_, { projects, workspaceRoot }) => run(aliased(workspaceRoot, projects));
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { createNodes };
+export { createDependencies, createNodes };

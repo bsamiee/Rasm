@@ -20,13 +20,6 @@
     {
       "target": {
         "containerPath": "container:",
-        "identifier": "ErrorsTests",
-        "name": "ErrorsTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:",
         "identifier": "RPCTests",
         "name": "RPCTests"
       }

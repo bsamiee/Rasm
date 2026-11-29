@@ -41,7 +41,7 @@ Combinators take a named function in place of a closure literal restating one ca
 - Case constructors state the meaning a closure body restated: `.aggregated(Reason.die)` replaced `.mapError { error in AggregateError(first: Reason.die(error)) }`, and `map(LogEntry.Source.executable)` removed a tuple subject and the arm that built or omitted the case
 - Generic case constructors name each generic argument the surrounding expression leaves open
 - `@dynamicMemberLookup` on a `@CasePathable` enum turns each case into a key path to its optional associated value, the form `compactMap` and `flatMap` take
-- Closure literals stay where the body passes a second argument or joins calls (`map { file throws(RuntimeFailure) in try Self(file, in: bundle) }`)
+- Closure literals stay where the body passes a second argument or joins calls (`map { file throws(LaunchdFailure) in try Self(file, in: bundle) }`)
 
 ## [03]-[PREDICATE_VALUES]
 

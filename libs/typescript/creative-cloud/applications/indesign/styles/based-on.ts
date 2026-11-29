@@ -5,7 +5,7 @@ import { Array, Effect, Option, Predicate, Record, Result, Schema, Struct } from
 import { InDesign } from '#/scripting/application';
 import { encodeText, pick, properties } from '#/scripting/properties';
 import { resolve } from '#/scripting/specifiers';
-import { ParagraphStyle as ParagraphStyleRecord, Style } from '#/styles/records';
+import { ParagraphStyle as ParagraphStyleRecord, Style } from '#/styles/records.shared';
 import { TextSettings } from '#/text/settings';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

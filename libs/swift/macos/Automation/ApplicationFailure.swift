@@ -1,7 +1,7 @@
 package import AppleEvents
 package import ApplicationServices
 package import CasePaths
-package import Errors
+package import Encoding
 package import Foundation
 package import Privacy
 import Processes

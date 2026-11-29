@@ -1,2 +1,0 @@
-Joins corpora/: one package per text corpus (scripture, lexicon, poetry collection), its sources, selections, and numbering.
-Takes a new folder: each corpus, named for the corpus, reading graphics/typography for faces and styles.

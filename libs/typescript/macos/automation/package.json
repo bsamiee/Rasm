@@ -54,10 +54,10 @@
     "dependencies": {
         "@effect/sql-sqlite-node": "catalog:",
         "@rasm/database": "workspace:*",
-        "@rasm/macos-runtime": "workspace:*",
-        "@rasm/matching": "workspace:*",
+        "@rasm/launchd": "workspace:*",
         "@rasm/process": "workspace:*",
-        "@rasm/rpc": "workspace:*"
+        "@rasm/rpc": "workspace:*",
+        "@rasm/search": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "catalog:",

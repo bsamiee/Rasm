@@ -1,5 +1,5 @@
 import type { InDesignDOMObject } from 'adobe:indesign';
-import { runInUndoStep } from '#/scripting/undo';
+import { runInUndoStep } from '#/scripting/undo.shared';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

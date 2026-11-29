@@ -1,4 +1,4 @@
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { HostError } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/plugin';
 import type { Document, FindChangeTextOption, FindTextPreference, Font } from 'adobe:indesign';
@@ -6,7 +6,7 @@ import { Array, Effect, Equal, Equivalence, Function, Number, Option, Predicate,
 import { InDesign } from '#/scripting/application';
 import { pick, picked } from '#/scripting/properties';
 import { search } from '#/search/find-change';
-import { Font as FontRecord } from '#/text/records';
+import { Font as FontRecord } from '#/text/records.shared';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

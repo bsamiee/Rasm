@@ -19,6 +19,10 @@
         "infra": {
             "project": ["**/*.ts", "!sdks/**"]
         },
+        "libs/typescript/graphics/harfbuzz": {
+            "ignoreBinaries": ["make"],
+            "ignoreDependencies": ["@types/emscripten", "tsdown"]
+        },
         "plugins/claude/sazandeh": {
             "entry": ["skills/*/templates/*.ts", "skills/*/scripts/*/hooks/register.js"],
             "ignoreDependencies": ["@rasm/vite", "vite"]

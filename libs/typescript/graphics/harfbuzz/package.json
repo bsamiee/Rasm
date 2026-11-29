@@ -1,0 +1,121 @@
+{
+    "name": "@rasm/harfbuzz",
+    "version": "0.1.0",
+    "private": true,
+    "description": "HarfBuzz compiled to WebAssembly as the harfbuzzjs module, built from its release source with AAT morx, kerx, and trak, the legacy kern table, fallback shaping, legacy cmap subtables, vertical layout, and layout caches its HB_TINY build leaves out",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/graphics/harfbuzz"
+    },
+    "files": [
+        "dist"
+    ],
+    "type": "module",
+    "sideEffects": [
+        "index.mjs"
+    ],
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.mts",
+            "default": "./dist/index.mjs"
+        },
+        "./dist/*.wasm": "./dist/*.wasm",
+        "./package.json": "./package.json"
+    },
+    "devDependencies": {
+        "@types/emscripten": "catalog:",
+        "@types/node": "catalog:",
+        "tsdown": "catalog:",
+        "typescript": "catalog:"
+    },
+    "engines": {
+        "node": ">=27"
+    },
+    "nx": {
+        "targets": {
+            "build": {
+                "executor": "nx:noop",
+                "dependsOn": [
+                    {
+                        "target": "build--*",
+                        "params": "forward"
+                    }
+                ],
+                "inputs": [
+                    "{projectRoot}/config-override.h",
+                    {
+                        "runtime": "em++ --version"
+                    },
+                    {
+                        "externalDependencies": [
+                            "@types/emscripten",
+                            "@types/node",
+                            "tsdown",
+                            "typescript"
+                        ]
+                    }
+                ]
+            },
+            "build--emscripten": {
+                "executor": "nx:run-commands",
+                "options": {
+                    "commands": [
+                        "rm -rf .cache/harfbuzzjs dist",
+                        "git clone --quiet --depth 1 --branch v1.6.4 --recurse-submodules --shallow-submodules https://github.com/harfbuzz/harfbuzzjs.git .cache/harfbuzzjs",
+                        "git -C .cache/harfbuzzjs checkout --quiet 3f162fa2c6ba68b40839fe2c11502a26632e20df",
+                        "mkdir dist",
+                        "ln -s ../../dist .cache/harfbuzzjs/dist",
+                        "ln -s ../../node_modules .cache/harfbuzzjs/node_modules",
+                        "make --jobs --directory .cache/harfbuzzjs all --old-file node_modules CXX='em++ -I../..'"
+                    ],
+                    "cwd": "{projectRoot}",
+                    "parallel": false
+                },
+                "cache": true,
+                "inputs": [
+                    "{projectRoot}/config-override.h",
+                    {
+                        "runtime": "em++ --version"
+                    },
+                    {
+                        "externalDependencies": [
+                            "@types/emscripten",
+                            "@types/node",
+                            "tsdown",
+                            "typescript"
+                        ]
+                    }
+                ],
+                "outputs": [
+                    "{projectRoot}/dist"
+                ],
+                "metadata": {
+                    "description": "Builds harfbuzzjs at its v1.6.4 release commit with Emscripten through its own make all, HarfBuzz reading config-override.h after the harfbuzzjs override, into a harfbuzzjs dist"
+                }
+            },
+            "clean--emscripten": {
+                "executor": "@rasm/nx:clean",
+                "options": {
+                    "targets": [
+                        "build--emscripten"
+                    ],
+                    "patterns": [
+                        "{projectRoot}/.cache/harfbuzzjs"
+                    ]
+                },
+                "inputs": [
+                    "default",
+                    "^default",
+                    {
+                        "externalDependencies": []
+                    }
+                ],
+                "metadata": {
+                    "description": "Removes the outputs build--emscripten declare and the harfbuzzjs checkout it builds in"
+                }
+            }
+        }
+    }
+}

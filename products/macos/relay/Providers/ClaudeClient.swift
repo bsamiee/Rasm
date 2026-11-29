@@ -1,6 +1,5 @@
 import CasePathsCore
 import Encoding
-import Errors
 import Files
 import Foundation
 import Logging

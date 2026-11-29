@@ -115,6 +115,7 @@ Loggers are the set `Logger.CurrentLoggers` holds, the root rewrites it, and a s
 - `Logger.tracerLogger` writes each log as an event on the current local span, writing none under an external or ended span
 - `Logger.LogToStderr` set `true` moves default and pretty loggers to stderr, and `Logger.withConsoleError(Logger.formatJson)` logs JSON to stderr
 - `Logger.toFile(logger, path)` batches into one file it never rotates, `toRotatingFile` of `@rasm/telemetry/node` rotating by size and age
+- `layerNode` reads services `SystemLog` and `SystemSamples` of `@rasm/telemetry/system` when present, and macOS roots provide `Darwin.layerTelemetry` of `@rasm/darwin` for the unified log and kernel counters
 - `References.MinimumLogLevel` drops lines before any logger runs, so per-scope floors set it to the lowest floor and filter inside each logger
 - `Command.run` parses `--log-level` into `References.MinimumLogLevel`, and a root running no command provides that reference
 - `ErrorReporter.layer([ErrorReporter.make(report)], { mergeWithExisting: true })` receives each reported failure

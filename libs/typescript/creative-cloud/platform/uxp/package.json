@@ -23,12 +23,12 @@
         "#/*.svg": "./*.svg"
     },
     "exports": {
-        "./manifest": "./manifest.ts",
-        "./packaging": "./packaging.ts",
+        "./manifest": "./manifest.shared.ts",
+        "./packaging": "./packaging.node.ts",
         "./plugin": "./plugin.ts",
-        "./requests": "./requests.ts",
+        "./requests": "./requests.shared.ts",
         "./spectrum": "./spectrum.ts",
-        "./vite": "./vite.ts",
+        "./vite": "./vite.node.ts",
         "./tsconfig.base.json": "./tsconfig.base.json",
         "./package.json": "./package.json"
     },
@@ -38,12 +38,12 @@
             "#/*.svg": "./*.svg"
         },
         "exports": {
-            "./manifest": "./dist/manifest.js",
-            "./packaging": "./dist/packaging.js",
+            "./manifest": "./dist/manifest.shared.js",
+            "./packaging": "./dist/packaging.node.js",
             "./plugin": "./dist/plugin.js",
-            "./requests": "./dist/requests.js",
+            "./requests": "./dist/requests.shared.js",
             "./spectrum": "./dist/spectrum.js",
-            "./vite": "./dist/vite.js",
+            "./vite": "./dist/vite.node.js",
             "./tsconfig.base.json": "./tsconfig.base.json",
             "./package.json": "./package.json"
         },
@@ -53,9 +53,9 @@
         "@effect/platform-node": "catalog:",
         "@exodus/bytes": "catalog:",
         "@rasm/icons": "workspace:*",
-        "@rasm/matching": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/rpc": "workspace:*",
+        "@rasm/search": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@rasm/vite": "workspace:*",
         "core-js": "catalog:",

@@ -6,10 +6,7 @@
     },
     "references": [
         {
-            "path": "../../text/matching"
-        },
-        {
-            "path": "../../text/numbering"
+            "path": "../../data/search"
         }
     ]
 }

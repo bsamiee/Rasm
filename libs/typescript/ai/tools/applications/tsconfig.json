@@ -5,10 +5,10 @@
     },
     "references": [
         {
-            "path": "../../../text/matching"
+            "path": "../../../data/search"
         },
         {
-            "path": "../../output/report"
+            "path": "../../protocol/report"
         },
         {
             "path": "../../protocol/mcp"

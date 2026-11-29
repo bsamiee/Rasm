@@ -1,7 +1,6 @@
 import AsyncAlgorithms
 package import CasePaths
 import Encoding
-import Errors
 package import Foundation
 import OTelSemanticConventions
 import Synchronization

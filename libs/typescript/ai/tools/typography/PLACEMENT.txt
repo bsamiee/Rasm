@@ -1,2 +1,2 @@
-Font, kerning, typeset, quran, and symbols tools now in the Atelier server join here over @rasm/typography
+Font, kerning, typeset, quran, and symbols tools now in products/apps/creative-cloud/atelier/server/typography.ts join here over @rasm/typography
 Package @rasm/typography-tools takes this folder once those tools leave the product and a host seam replaces its typesetting requests

@@ -15,9 +15,6 @@
             "path": "./libs/typescript/graphics/typography"
         },
         {
-            "path": "./libs/typescript/corpora/quran"
-        },
-        {
             "path": "./libs/typescript/macos/automation"
         },
         {
@@ -42,13 +39,10 @@
             "path": "./libs/typescript/web/hosting"
         },
         {
-            "path": "./libs/typescript/text/matching"
+            "path": "./libs/typescript/data/search"
         },
         {
-            "path": "./libs/typescript/text/numbering"
-        },
-        {
-            "path": "./libs/typescript/text/format"
+            "path": "./libs/typescript/data/format"
         },
         {
             "path": "./libs/typescript/network/ssh"
@@ -195,7 +189,7 @@
             "path": "./libs/typescript/creative-cloud/platform/extendscript"
         },
         {
-            "path": "./libs/typescript/automation/object-model"
+            "path": "./libs/typescript/creative-cloud/platform/object-model"
         },
         {
             "path": "./libs/typescript/creative-cloud/applications/photoshop"
@@ -219,7 +213,7 @@
             "path": "./products/apps/creative-cloud/photoshop/atelier"
         },
         {
-            "path": "./tests/libs/typescript/automation/object-model"
+            "path": "./tests/libs/typescript/creative-cloud/platform/object-model"
         },
         {
             "path": "./libs/typescript/creative-cloud/platform/installation"
@@ -321,7 +315,7 @@
             "path": "./libs/typescript/ai/harness/claude-code"
         },
         {
-            "path": "./libs/typescript/macos/runtime"
+            "path": "./libs/typescript/macos/launchd"
         },
         {
             "path": "./libs/typescript/ai/tools/applications"
@@ -330,7 +324,7 @@
             "path": "./libs/typescript/macos/darwin"
         },
         {
-            "path": "./libs/typescript/ai/output/report"
+            "path": "./libs/typescript/ai/protocol/report"
         },
         {
             "path": "./plugins/claude/dreamweave"
@@ -342,7 +336,7 @@
             "path": "./plugins/claude/sazandeh"
         },
         {
-            "path": "./tests/libs/typescript/text/format"
+            "path": "./tests/libs/typescript/data/format"
         }
     ]
 }

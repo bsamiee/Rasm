@@ -228,7 +228,7 @@ Step signatures and the dependence between steps select the operator:
 |  [05]   | `[T]` with `T throws(E) -> U`   | `map` with a throwing closure | Stops at the first failure                           |
 |  [06]   | `[T]` with an aggregate step    | `traverse`                    | Runs every step, keeps every success or failure      |
 
-`Errors` declares `AggregateError` with its `combine` and `traverse` members, and `aggregated`, which lifts one step's failure into an aggregate, once for every module:
+`Encoding` declares `AggregateError` with its `combine` and `traverse` members, and `aggregated`, which lifts one step's failure into an aggregate, once for every module:
 - Steps stay in one outcome form through the pipeline
 - Nested optionals and nested results stay nested, and consumers match the inner layer once
 

@@ -34,7 +34,7 @@
         "access": "public"
     },
     "dependencies": {
-        "@rasm/matching": "workspace:*"
+        "@rasm/search": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "catalog:",

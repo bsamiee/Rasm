@@ -51,8 +51,8 @@
         "@opentelemetry/semantic-conventions": "catalog:",
         "@rasm/agent-report": "workspace:*",
         "@rasm/database": "workspace:*",
-        "@rasm/matching": "workspace:*",
         "@rasm/rpc": "workspace:*",
+        "@rasm/search": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "env-paths": "catalog:"
     },

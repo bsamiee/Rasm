@@ -13,22 +13,19 @@
             "path": "../../../../../libs/typescript/graphics/typography"
         },
         {
-            "path": "../../../../../libs/typescript/corpora/quran"
-        },
-        {
             "path": "../../../../../libs/typescript/observability/telemetry"
         },
         {
-            "path": "../../../../../libs/typescript/text/matching"
+            "path": "../../../../../libs/typescript/data/search"
         },
         {
-            "path": "../../../../../libs/typescript/ai/output/report"
+            "path": "../../../../../libs/typescript/ai/protocol/report"
         },
         {
             "path": "../../../../../libs/typescript/system/process"
         },
         {
-            "path": "../../../../../libs/typescript/automation/object-model"
+            "path": "../../../../../libs/typescript/creative-cloud/platform/object-model"
         },
         {
             "path": "../../../../../libs/typescript/ai/protocol/mcp"
@@ -52,7 +49,10 @@
             "path": "../../../../../libs/typescript/creative-cloud/platform/extendscript"
         },
         {
-            "path": "../../../../../libs/typescript/macos/runtime"
+            "path": "../../../../../libs/typescript/macos/launchd"
+        },
+        {
+            "path": "../../../../../libs/typescript/macos/darwin"
         },
         {
             "path": "../../../../../libs/typescript/creative-cloud/platform/installation"

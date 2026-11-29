@@ -2,10 +2,9 @@ import AppKit
 package import Automation
 import CasePathsCore
 import Encoding
-import Errors
 package import Foundation
+import Launchd
 import Logging
-import ProgramRuntime
 import RPC
 import ServiceLifecycle
 import ServiceManagement
@@ -60,14 +59,14 @@ package enum AutomationServer {
         var context = InstrumentationContext.topLevel
         InstrumentationSystem.instrument.extract(ProcessInfo.processInfo.environment, into: &context, using: EnvironmentCarrier())
         let installation = Result { () throws(ApplicationFailure) in try Installation(at: Bundle.main.bundleURL) }
-        let agents = Result { () throws(RuntimeFailure) in try LaunchAgent.declared(in: Bundle.main.bundleURL) }
+        let agents = Result { () throws(LaunchdFailure) in try LaunchAgent.declared(in: Bundle.main.bundleURL) }
         let (lines, received) = AsyncThrowingStream<Data, any Error>.makeStream()
         let registration = ClosureService {
             do {
-                var registered: [Result<Void, RuntimeFailure>] = []
-                for agent in try agents.get() { registered.append(await Result { () async throws(RuntimeFailure) in try await agent.register() }) }
+                var registered: [Result<Void, LaunchdFailure>] = []
+                for agent in try agents.get() { registered.append(await Result { () async throws(LaunchdFailure) in try await agent.register() }) }
                 _ = try AggregateError.traverse(registered) { outcome in outcome.aggregated(\.self) }.get()
-            } catch let refused as AggregateError<RuntimeFailure> where refused.errors.allSatisfy({ failure in failure.reason.is(\.awaitsLoginItemApproval) }) {
+            } catch let refused as AggregateError<LaunchdFailure> where refused.errors.allSatisfy({ failure in failure.reason.is(\.awaitsLoginItemApproval) }) {
                 SMAppService.openSystemSettingsLoginItems()
                 logger.notice("Server agent awaits approval", error: refused)
             }

@@ -1,5 +1,5 @@
 import Darwin
-import Errors
+import Encoding
 import Foundation
 import IOKit.pwr_mgt
 package import System

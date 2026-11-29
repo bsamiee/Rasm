@@ -31,6 +31,7 @@ Root `package.json` and the settings beside it:
 Catalog definitions and where `catalog:` resolves:
 - Default catalog `catalog` holds exact versions for installs, read as `catalog:`
 - Named catalog `peers` holds ranges for peer dependencies, read as `catalog:peers`
+- Rows a workspace package stands in for name it as `workspace:<package>@*`, and imports keep the registry name
 - `catalog` beside `catalogs.default` defines the default catalog twice and fails install
 - `pnpm pack` and `pnpm publish` replace each `catalog:` with its catalog range, and committed manifests hold no version
 - `catalogMode: strict` makes `pnpm add` refuse versions outside a catalog, and hand-written manifest versions pass it

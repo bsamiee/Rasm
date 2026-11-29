@@ -3,9 +3,9 @@ import { AutomationServer } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { Instance } from '@rasm/macos-automation/instance';
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Handle } from '@rasm/mcp/server';
-import { Call, Line, Report } from '@rasm/agent-report';
+import { Call, Report, Row } from '@rasm/agent-report';
 import { Array, Effect, Equal, Function, HashMap, HashSet, Match, Option, Order, Predicate, Record, Result, String, Struct, UndefinedOr } from 'effect';
 import { Address } from '#/address';
 import { Target } from '#/target';
@@ -108,22 +108,22 @@ const nest = (marks: Marks, within: Option.Option<Container>, children: readonly
         ].other;
     return {
         facts: [...Array.fromIterable(common).map((fact) => `all ${noun} ${fact}`), ...(Array.isReadonlyArrayEmpty(bare) ? [] : [`${Report.format.count(bare.length)} unnamed disabled`])],
-        rows: rows.map((each) => new Line({ ...each, facts: (each.facts ?? []).filter((fact) => !common.has(fact)) })),
+        rows: rows.map((each) => new Row({ ...each, facts: (each.facts ?? []).filter((fact) => !common.has(fact)) })),
     };
 };
-const container = (marks: Marks, held: Container): Line => {
+const container = (marks: Marks, held: Container): Row => {
     const { read, gone } = marks;
     const token = Address.refer(held.kind, held.ref);
     const said = new Set((members(read).get(held.ref) ?? []).flatMap(({ name, value }) => [...Option.toArray(name), ...Option.toArray(value)]));
     const below = nest(marks, Option.some(held), held.children);
     const rows = [
         ...below.rows,
-        ...held.text.filter((text) => !said.has(text) && !said.has(Address.print('text')(text))).map((text) => new Line({ head: [], value: Address.print('text')(text), cut: CUTS.indexOf('text') })),
+        ...held.text.filter((text) => !said.has(text) && !said.has(Address.print('text')(text))).map((text) => new Row({ head: [], value: Address.print('text')(text), cut: CUTS.indexOf('text') })),
         ...Array.fromNullishOr(gone.get(held.ref))
             .filter(Array.isReadonlyArrayNonEmpty)
-            .map((tokens) => new Line({ head: ['gone'], value: tokens.join(', ') })),
+            .map((tokens) => new Row({ head: ['gone'], value: tokens.join(', ') })),
     ];
-    return new Line({
+    return new Row({
         head: caption(held.kind, held.ref, held.title),
         facts: [
             ...label({
@@ -145,7 +145,7 @@ const container = (marks: Marks, held: Container): Line => {
         call: inspect({ in: token }),
     });
 };
-const control = (marks: Marks, within: Option.Option<Container>, held: typeof Element.cases.control.Type, whole: boolean): Line => {
+const control = (marks: Marks, within: Option.Option<Container>, held: typeof Element.cases.control.Type, whole: boolean): Row => {
     const { read, changed } = marks;
     const [token, print] = [Address.refer(held.kind, held.ref), Address.print(held.kind)];
     const attribute = Predicate.hasProperty(held.label, 'attribute') ? held.label.attribute : undefined;
@@ -175,10 +175,10 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
     const role = { default: Option.exists(within, (sat) => sat.default === held.ref), cancel: Option.exists(within, (sat) => sat.cancel === held.ref), focused: held.focused, changed: HashSet.has(changed, held.ref) };
     const kept = held.kind === 'multi' ? { cut: CUTS.indexOf('rows'), through: KEPT.rows - 1 } : { cut: CUTS.indexOf('options'), through: listed.findIndex((child) => child._tag === 'option' && child.label === text) + KEPT.options };
     const rows = [
-        ...(held.runs ?? []).map(({ range, text: run, attributes }) => new Line({ head: [], value: print(run), facts: [...label({ range: print({ _tag: 'range', ...range }) }), ...Record.collect(attributes, (key, value) => `${key}: ${print(value)}`)] })),
-        ...below.rows.map((each, at) => (at > kept.through ? new Line({ ...each, cut: kept.cut }) : each)),
+        ...(held.runs ?? []).map(({ range, text: run, attributes }) => new Row({ head: [], value: print(run), facts: [...label({ range: print({ _tag: 'range', ...range }) }), ...Record.collect(attributes, (key, value) => `${key}: ${print(value)}`)] })),
+        ...below.rows.map((each, at) => (at > kept.through ? new Row({ ...each, cut: kept.cut }) : each)),
     ];
-    return new Line({
+    return new Row({
         head: [token, ...classify(held), ...[[...naming, ...inline].join(', ')].filter(String.isNonEmpty)],
         ...Option.getOrUndefined(Option.map(fact, (stated) => ({ value: print(stated) }))),
         facts: [
@@ -237,18 +237,18 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
 };
 const draw =
     (marks: Marks, within: Option.Option<Container>, whole = false, chosen?: string) =>
-    (element: Element): Line =>
+    (element: Element): Row =>
         Element.match(element, {
             container: (held) => container(marks, held),
             control: (held) => control(marks, within, held, whole),
             option: (held) =>
-                new Line({
+                new Row({
                     head: [Address.refer(held._tag, held.ref), Report.format.quoted(held.label)],
                     facts: label({ selected: chosen === held.label, shortcut: UndefinedOr.map(held.shortcut, shortcut), help: help(held.help, held.label, whole) }),
                     pinned: chosen === held.label,
                 }),
         });
-const survey = (marks: Marks): readonly Line[] => {
+const survey = (marks: Marks): readonly Row[] => {
     const { read } = marks;
     const tops = (flag: 'asking' | 'focused') => new Set(Address.list(read).flatMap(({ element, containers }) => (element._tag === 'container' && element[flag] === true ? [Array.headNonEmpty(containers).ref] : [])));
     const [asking, focused] = [tops('asking'), tops('focused')];
@@ -259,12 +259,12 @@ const survey = (marks: Marks): readonly Line[] => {
     );
     return ordered.map((element) => {
         const line = draw(marks, Option.none())(element);
-        return primary.has(element.ref) ? line : new Line({ ...line, rows: (line.rows ?? []).map((row) => new Line({ ...row, cut: CUTS.indexOf('containers') })) });
+        return primary.has(element.ref) ? line : new Row({ ...line, rows: (line.rows ?? []).map((row) => new Row({ ...row, cut: CUTS.indexOf('containers') })) });
     });
 };
 const mention =
     (read: Address, gone = true) =>
-    (node: Node): Line => {
+    (node: Node): Row => {
         const build = Array.head(read.map.application.builds);
         const at = (locator: Option.Option<string>) =>
             locator.pipe(
@@ -295,13 +295,13 @@ const mention =
             ]),
             Match.orElse(Array.empty<string>),
         );
-        return new Line({
+        return new Row({
             head: [...Option.toArray(Option.firstSomeOf(node.live ? [node.token] : [node.token, node.path])), ...classify(node.element), ...(node.live ? Option.toArray(Option.map(node.path, Report.format.quoted)) : [])],
             facts,
             ...(node.live ? Option.getOrUndefined(Option.map(node.value, (value) => ({ value }))) : {}),
         });
     };
-const page = (held: Line, after: Option.Option<Node>): Result.Result<readonly Line[], Unmatched> => {
+const page = (held: Row, after: Option.Option<Node>): Result.Result<readonly Row[], Unmatched> => {
     const rows = held.rows ?? [];
     const start: Result.Result<number, Unmatched> = Option.match(
         Option.flatMap(after, ({ token }) => token),
@@ -317,12 +317,12 @@ const page = (held: Line, after: Option.Option<Node>): Result.Result<readonly Li
                 ),
         },
     );
-    return Result.map(start, (from) => [new Line({ ...held, rows: Array.drop(rows, from).map((each) => new Line(Struct.omit(each, ['cut']))) })]);
+    return Result.map(start, (from) => [new Row({ ...held, rows: Array.drop(rows, from).map((each) => new Row(Struct.omit(each, ['cut']))) })]);
 };
 const render = (read: Address, { in: within = Option.none(), after = Option.none(), changed = HashSet.empty() }: { readonly in?: Option.Option<Node>; readonly after?: Option.Option<Node>; readonly changed?: HashSet.HashSet<typeof Element.Ref.Type> } = {}) => {
     const marks: Marks = { read, changed, gone: new Map() };
-    const held: Result.Result<Line, Unmatched> = Option.match(within, {
-        onNone: () => Result.succeed(new Line({ head: [], rows: survey(marks), call: inspect({}) })),
+    const held: Result.Result<Row, Unmatched> = Option.match(within, {
+        onNone: () => Result.succeed(new Row({ head: [], rows: survey(marks), call: inspect({}) })),
         onSome: (node) =>
             node.live
                 ? Option.match(Address.get(read, node.element.ref), {
@@ -330,7 +330,7 @@ const render = (read: Address, { in: within = Option.none(), after = Option.none
                       onSome: (found) => Result.succeed(draw(marks, Option.some(Array.lastNonEmpty(found.containers)), true)(found.element)),
                   })
                 : Result.succeed(
-                      new Line({
+                      new Row({
                           ...mention(read)(node),
                           ...Option.getOrUndefined(
                               Option.map(
@@ -347,11 +347,11 @@ const hits = (read: Address, found: readonly Node[], given: Call['given'], after
     const rows = found.map((node) => {
         const line = mention(read)(node);
         const openers = Result.match(Address.open(read, node), { onFailure: Array.empty<string>, onSuccess: (chain) => chain.flatMap(({ token }) => Option.toArray(token)) });
-        return new Line({ ...line, facts: [...(line.facts ?? []), ...label({ 'opened by': openers.join(', ') })] });
+        return new Row({ ...line, facts: [...(line.facts ?? []), ...label({ 'opened by': openers.join(', ') })] });
     });
-    return page(new Line({ head: [], rows, call: inspect(given) }), after);
+    return page(new Row({ head: [], rows, call: inspect(given) }), after);
 };
-const changes = (before: Address, after: Address, touched: ReadonlySet<typeof Element.Ref.Type>): readonly Line[] => {
+const changes = (before: Address, after: Address, touched: ReadonlySet<typeof Element.Ref.Type>): readonly Row[] => {
     const steady = (element: Element): readonly (typeof Element.Ref.Type)[] => element.children.flatMap((child) => (child._tag === 'container' || (child._tag === 'control' && child.kind === 'row') ? [] : [child.ref, ...steady(child)]));
     const own = (read: Address, ref: typeof Element.Ref.Type) => new Set(Option.match(Address.get(read, ref), { onNone: Array.empty<typeof Element.Ref.Type>, onSome: ({ element }) => steady(element) }));
     const changed = HashSet.fromIterable(
@@ -373,7 +373,7 @@ const changes = (before: Address, after: Address, touched: ReadonlySet<typeof El
     const closed = Address.list(before).flatMap(({ element, name }) =>
         element._tag === 'container' && !shows(after, element.ref)
             ? [
-                  new Line({
+                  new Row({
                       head: caption(element.kind, element.ref, Option.getOrUndefined(name)),
                       facts: [
                           'closed',
@@ -411,7 +411,7 @@ const clipboard = (instance: Instance['instance'], { locator, types, accessBehav
         }),
         ...(content?._tag === 'withheld' ? [`Paste from Other Apps ${accessBehavior} in System Settings > Privacy & Security`] : []),
     ];
-    return AutomationServer.use((server) => server.intern({ instance, locators: [locator] })).pipe(Effect.map(Array.map((ref) => new Line({ head: [Address.refer('clipboard', ref), 'clipboard'], facts, ...(shown === undefined ? {} : { value: Address.print('text')(shown) }) }))));
+    return AutomationServer.use((server) => server.intern({ instance, locators: [locator] })).pipe(Effect.map(Array.map((ref) => new Row({ head: [Address.refer('clipboard', ref), 'clipboard'], facts, ...(shown === undefined ? {} : { value: Address.print('text')(shown) }) }))));
 };
 const subject = Effect.fnUntraced(function* (name: string, { instance, state }: Pick<Instance, 'instance' | 'state'>, { verb, facts = [], troubled = false, keyed = false }: { readonly verb?: string; readonly facts?: readonly string[]; readonly troubled?: boolean; readonly keyed?: boolean } = {}) {
     const [{ session, pressure }, handle] = yield* Effect.all([AutomationServer, Handle]);
@@ -434,7 +434,7 @@ const subject = Effect.fnUntraced(function* (name: string, { instance, state }: 
         ),
         ...facts,
     ];
-    return verb !== undefined || Array.isReadonlyArrayNonEmpty(departures) || !Option.exists(target.held, (each) => each.instance === instance) ? [new Line({ head: [name, ...Array.fromNullishOr(verb)], facts: departures, pinned: true })] : [];
+    return verb !== undefined || Array.isReadonlyArrayNonEmpty(departures) || !Option.exists(target.held, (each) => each.instance === instance) ? [new Row({ head: [name, ...Array.fromNullishOr(verb)], facts: departures, pinned: true })] : [];
 });
 const Outline = { subject, caption, render, hits, changes, clipboard, scroll, shortcut, nouns: NOUNS, say: SAY, rows: KEPT.rows } as const;
 

@@ -3,6 +3,6 @@
     "compilerOptions": {
         "types": ["node"]
     },
-    "include": ["node.ts", "vite.ts"],
-    "references": [{ "path": "../../../automation/object-model/tsconfig.lib.json" }, { "path": "../../../system/process" }, { "path": "../../../developer/vite" }]
+    "include": ["**/*.node.ts"],
+    "references": [{ "path": "../object-model/tsconfig.lib.json" }, { "path": "../../../system/process" }, { "path": "../../../developer/vite" }]
 }

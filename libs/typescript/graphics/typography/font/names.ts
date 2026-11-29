@@ -1,8 +1,7 @@
 import { sha1 } from '@noble/hashes/legacy.js';
 import { Array, Data, Number, Option, Order, Record, Schema, SchemaGetter } from 'effect';
 import type { Face, NameEntry } from 'harfbuzzjs';
-import type { Tables } from '#/font/tables';
-import { Tag } from '#/style';
+import { type Tables, Tag } from '#/font/tables';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

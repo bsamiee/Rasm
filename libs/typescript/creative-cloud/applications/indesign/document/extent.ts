@@ -1,7 +1,7 @@
 import { HostError } from '@rasm/object-model/host-object';
 import type { Page, PageItem } from 'adobe:indesign';
 import { Array, Effect, Number, Struct } from 'effect';
-import { Extent } from '#/document/records';
+import { Extent } from '#/document/records.shared';
 import { InDesign } from '#/scripting/application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

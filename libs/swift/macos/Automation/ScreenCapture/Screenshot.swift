@@ -3,7 +3,7 @@ import CasePathsCore
 import Concurrency
 package import CoreGraphics
 import CoreImage.CIFilterBuiltins
-import Errors
+import Encoding
 package import Foundation
 import ImageIO
 import Privacy

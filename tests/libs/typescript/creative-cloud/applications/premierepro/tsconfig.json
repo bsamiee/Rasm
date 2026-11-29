@@ -9,10 +9,10 @@
             "path": "../../../../../../libs/typescript/creative-cloud/applications/premierepro"
         },
         {
-            "path": "../../../../../../libs/typescript/automation/object-model"
+            "path": "../../../../../../libs/typescript/creative-cloud/platform/object-model"
         },
         {
-            "path": "../../../../../../libs/typescript/text/matching"
+            "path": "../../../../../../libs/typescript/data/search"
         },
         {
             "path": "../../../../../../libs/typescript/creative-cloud/platform/uxp"

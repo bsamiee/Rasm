@@ -2,12 +2,14 @@ import { Buffer } from 'node:buffer';
 import { constants } from 'node:os';
 import process from 'node:process';
 import { getSystemErrorMessage } from 'node:util';
-import { Array, Context, DateTime, Duration, Effect, Layer, Match, Option, pipe, Record, Result, Schema, String, Struct } from 'effect';
+import { SystemLog, SystemSamples, TelemetryError } from '@rasm/telemetry/system';
+import { Array, Context, DateTime, Duration, Effect, Layer, type LogLevel, Match, Option, pipe, Record, Result, Schema, String, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CF = { kCFStringEncodingUTF8: 0x08_00_01_00, kCFNumberDoubleType: 13, kCFURLPOSIXPathStyle: 0 } as const;
 const OS_LOG = { types: { default: 0x00, info: 0x01, debug: 0x02, error: 0x10, fault: 0x11 }, header: Uint8Array.of(0x02, 0x01, 0x22, 0x08), format: '\0%{public}s\0' } as const;
+const LOG_TYPES = { Trace: 'debug', Debug: 'debug', Info: 'info', Warn: 'error', Error: 'error', Fatal: 'fault' } as const satisfies Record<LogLevel.Severity, keyof typeof OS_LOG.types>;
 const IFMIB = {
     count: [4, 18, 0, 1, 1],
     data: [4, 18, 0, 2, 0, 1],
@@ -188,15 +190,15 @@ class Darwin extends Context.Service<Darwin>()('@rasm/darwin/darwin', {
             }).pipe(
                 Effect.map(({ dso, format }) => {
                     const categories = new Map<string, bigint>();
-                    return (category: string, type: keyof typeof OS_LOG.types, message: () => string) => {
-                        const log = categories.getOrInsertComputed(category, (named) => native.os_log_create(subsystem, named));
-                        if (native.os_log_type_enabled(log, OS_LOG.types[type]) === 0) {
+                    return (category: string, severity: LogLevel.Severity, message: () => string) => {
+                        const [log, type] = [categories.getOrInsertComputed(category, (named) => native.os_log_create(subsystem, named)), OS_LOG.types[LOG_TYPES[severity]]];
+                        if (native.os_log_type_enabled(log, type) === 0) {
                             return;
                         }
                         const argument = Buffer.alloc(OS_LOG.header.length + BigUint64Array.BYTES_PER_ELEMENT);
                         argument.set(OS_LOG.header);
                         argument.writeBigUInt64LE(ffi.getRawPointer(encoder.encode(`${message()}\0`)), OS_LOG.header.length);
-                        logWrite(dso, log, OS_LOG.types[type], format, argument, argument.length);
+                        logWrite(dso, log, type, format, argument, argument.length);
                     };
                 }),
             );
@@ -233,6 +235,12 @@ class Darwin extends Context.Service<Darwin>()('@rasm/darwin/darwin', {
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
+    static readonly layerTelemetry = this.useSync(({ unifiedLog, interfaces, memory, task }) => {
+        const unavailable = (subject: string) => Effect.mapError(TelemetryError.of({ _tag: 'Unavailable' }, subject));
+        return Context.make(SystemLog, { open: (subsystem) => unifiedLog(subsystem).pipe(unavailable(`unified log ${subsystem}`)) }).pipe(
+            Context.add(SystemSamples, { interfaces: interfaces.pipe(unavailable('network interface counters')), memory: memory.pipe(unavailable('virtual memory statistics')), task: task.pipe(unavailable(`task info of process ${process.pid}`)) }),
+        );
+    }).pipe(Layer.effectContext, Layer.provide(this.layer));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

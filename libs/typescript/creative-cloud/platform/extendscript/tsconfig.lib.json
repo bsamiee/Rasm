@@ -3,13 +3,13 @@
     "compilerOptions": {
         "lib": ["es2023"]
     },
-    "exclude": ["dist", "host.ts", "node.ts", "vite.ts"],
+    "exclude": ["dist", "**/*.es5.ts", "**/*.node.ts"],
     "references": [
         {
-            "path": "../../../text/matching"
+            "path": "../../../data/search"
         },
         {
-            "path": "../../../automation/object-model/tsconfig.lib.json"
+            "path": "../object-model/tsconfig.lib.json"
         }
     ],
     "nx": {

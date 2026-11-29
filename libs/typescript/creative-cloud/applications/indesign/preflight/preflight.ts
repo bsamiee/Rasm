@@ -1,8 +1,8 @@
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { HostError } from '@rasm/object-model/host-object';
 import type { Document, PreflightAggregatedError, PreflightProcess } from 'adobe:indesign';
 import { Array, Effect, flow, Option, Predicate, Record, Result, String, Struct } from 'effect';
-import type { Issue } from '#/preflight/records';
+import type { Issue } from '#/preflight/records.shared';
 import { InDesign } from '#/scripting/application';
 import { reference } from '#/scripting/specifiers';
 

@@ -4,6 +4,6 @@
         "lib": ["es2023"],
         "types": []
     },
-    "include": ["manifest.ts", "requests.ts"],
-    "references": [{ "path": "../../../text/matching" }, { "path": "../../../automation/object-model/tsconfig.lib.json" }]
+    "include": ["**/*.shared.ts"],
+    "references": [{ "path": "../../../data/search" }, { "path": "../object-model/tsconfig.lib.json" }]
 }

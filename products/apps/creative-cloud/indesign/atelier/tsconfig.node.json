@@ -12,7 +12,7 @@
             "path": "../../../../../libs/typescript/ai/protocol/mcp"
         },
         {
-            "path": "../../../../../libs/typescript/automation/object-model"
+            "path": "../../../../../libs/typescript/creative-cloud/platform/object-model"
         },
         {
             "path": "../../../../../libs/typescript/creative-cloud/applications/indesign/tsconfig.node.json"

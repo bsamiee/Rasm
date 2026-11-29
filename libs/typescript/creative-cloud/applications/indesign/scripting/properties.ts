@@ -1,8 +1,8 @@
-import { Unmatched } from '@rasm/matching';
 import { type Encoder, encode, isPlain } from '@rasm/object-model/encoding.es5';
 import { HostError } from '@rasm/object-model/host-object';
 import { Reference } from '@rasm/object-model/specifier';
-import { TextStyle } from '@rasm/typography/style';
+import { Unmatched } from '@rasm/search/unmatched';
+import { TextStyle } from '@rasm/typography/style/text';
 import { UxpHost } from '@rasm/uxp/plugin';
 import type { EventListener, FindChangeDropShadowSetting, FindChangeInnerShadowSetting, InDesignDOMObject, MenuAction } from 'adobe:indesign';
 import { Array, Cause, Effect, Function, flow, identity, Match, Number, Option, Predicate, Record, Result, Schema, SchemaAST, Struct } from 'effect';
@@ -116,8 +116,7 @@ const properties = Effect.fnUntraced(function* (object: InDesignDOMObject<unknow
     const [{ fields }, specifier] = [(yield* InDesign).declaration(object.constructorName), object.toSpecifier()];
     return yield* Option.match(unavailable(object, PROPERTIES, false), {
         onNone: () => Effect.try({ try: (): Record.ReadonlyRecord<string, unknown> => object.properties, catch: HostError.refused(`${specifier} ${PROPERTIES}`) }),
-        onSome: () =>
-            Effect.all(Record.filterMap(fields, ({ collection: held }, name) => (Option.isSome(held) || Option.isSome(unavailable(object, name, false)) ? Result.failVoid : Result.succeed(Effect.try({ try: (): unknown => Reflect.get(object, name), catch: HostError.refused(`${specifier} ${name}`) }))))),
+        onSome: () => Effect.all(Record.filterMap(fields, ({ collection: held }, name) => (Option.isSome(held) || Option.isSome(unavailable(object, name, false)) ? Result.failVoid : Result.succeed(Effect.try({ try: (): unknown => Reflect.get(object, name), catch: HostError.refused(`${specifier} ${name}`) }))))),
     });
 });
 const saved = (object: InDesignDOMObject<unknown>) =>

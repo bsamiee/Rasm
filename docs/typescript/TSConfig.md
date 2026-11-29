@@ -82,7 +82,7 @@ Options for one case alone:
 - Application packages map their `adobe:<app>` module in `paths` to their typings package, and each program reading their declarations states the same row, as `with-protocol` declares no application module
 - ExtendScript programs take `lib` `["es5"]`, as their hosts run ES3 with `es5-shim` and `es5-sham` loaded first
 - `UxpManifest.engine` names the Chrome release of the V8 every UXP host embeds, Vite `build.target` and swc `env.targets` both derive from it
-- Files Node and UXP both run take `tsconfig.shared.json`, the UXP base with `lib` `["es2023"]` and no `types`
+- Files Node and UXP both run take the `.shared.ts` suffix and `tsconfig.shared.json`, the UXP base with `lib` `["es2023"]` and no `types`
 - Script bodies check under the UXP base `lib` without `dom`, read from `@rasm/uxp/tsconfig.base.json`
 - `rewriteRelativeImportExtensions` rewrites relative `.ts` specifiers alone and refuses `#/` ones (TS2877), and their rows append the extension
 - `allowImportingTsExtensions` permits `.ts` specifiers in programs emitting no JavaScript, and `rewriteRelativeImportExtensions` implies it

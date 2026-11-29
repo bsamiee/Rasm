@@ -5,7 +5,6 @@ package import CasePaths
 import CasePathsCore
 import Diagnostics
 package import Encoding
-import Errors
 import Processes
 import SPI
 import Subprocess

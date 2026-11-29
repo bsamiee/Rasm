@@ -3,7 +3,7 @@
     "compilerOptions": {
         "paths": { "adobe:indesign": ["${configDir}/node_modules/indesign-uxp-types/flat/module.d.ts"] }
     },
-    "exclude": ["dist", "**/*.node.ts", "**/records.ts", "scripting/undo.ts"],
+    "exclude": ["dist", "**/*.node.ts", "**/*.shared.ts"],
     "references": [
         {
             "path": "../../platform/uxp/tsconfig.lib.json"
@@ -12,16 +12,16 @@
             "path": "../../../graphics/typography"
         },
         {
-            "path": "../../../text/matching"
+            "path": "../../../data/search"
         },
         {
-            "path": "../../../text/numbering"
+            "path": "../../../data/format"
         },
         {
             "path": "../../../macos/automation"
         },
         {
-            "path": "../../../automation/object-model/tsconfig.lib.json"
+            "path": "../../platform/object-model/tsconfig.lib.json"
         },
         {
             "path": "./tsconfig.shared.json"

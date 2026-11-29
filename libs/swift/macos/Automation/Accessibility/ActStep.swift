@@ -7,7 +7,6 @@ import Concurrency
 import CoreGraphics
 package import Diagnostics
 import Encoding
-import Errors
 package import Host
 package import Processes
 import SPI

@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { HostError } from '@rasm/object-model/host-object';
 import { render } from '@rasm/premierepro/export/frame';
 import { Effect } from 'effect';

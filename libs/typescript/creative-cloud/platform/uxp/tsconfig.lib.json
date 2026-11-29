@@ -1,18 +1,18 @@
 {
     "extends": "./tsconfig.base.json",
-    "exclude": ["dist", "manifest.ts", "packaging.ts", "requests.ts", "vite.ts"],
+    "exclude": ["dist", "**/*.shared.ts", "**/*.node.ts"],
     "references": [
         {
             "path": "../../../observability/telemetry"
         },
         {
-            "path": "../../../automation/object-model/tsconfig.lib.json"
+            "path": "../object-model/tsconfig.lib.json"
         },
         {
             "path": "../../../network/rpc"
         },
         {
-            "path": "../../../text/matching"
+            "path": "../../../data/search"
         },
         {
             "path": "./tsconfig.shared.json"

@@ -1,7 +1,7 @@
 import AppKit
 import AsyncAlgorithms
 import CasePathsCore
-import Errors
+import Encoding
 import Files
 package import Foundation
 import OrderedCollections

@@ -9,13 +9,13 @@
             "path": "../../../observability/telemetry"
         },
         {
-            "path": "../../../text/matching"
+            "path": "../../../data/search"
         },
         {
             "path": "../../../network/rpc"
         },
         {
-            "path": "../../output/report"
+            "path": "../report"
         },
         {
             "path": "../../../data/database"

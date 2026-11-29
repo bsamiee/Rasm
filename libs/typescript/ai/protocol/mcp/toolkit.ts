@@ -1,4 +1,4 @@
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Report } from '@rasm/agent-report';
 import { Array, Context, Effect, Formatter, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaAST, SchemaIssue, type Stream, Struct, UndefinedOr } from 'effect';
 import { McpSchema, McpServer, Tool, Toolkit } from 'effect/ai';

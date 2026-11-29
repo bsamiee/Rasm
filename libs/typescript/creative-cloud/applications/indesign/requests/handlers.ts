@@ -1,4 +1,4 @@
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { isPlain } from '@rasm/object-model/encoding.es5';
 import { HostError } from '@rasm/object-model/host-object';
 import { Specifier } from '@rasm/object-model/specifier';
@@ -6,9 +6,9 @@ import type { InDesignDOMObject } from 'adobe:indesign';
 import { Array, Cause, Effect, Function, flow, Match, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { exportable, exportPng } from '#/export/png';
 import { inspectObject, readItems } from '#/inspection/readings';
-import { Inspection } from '#/inspection/records';
+import { Inspection } from '#/inspection/records.shared';
 import { livePreflight, preflight as runPreflight } from '#/preflight/preflight';
-import { Adjust, Call, Change, type FindChange, type FontName, type FontSource, type Inspect, Kerns, type Preflight, type Runs, type Typeset, Value } from '#/requests/records';
+import { Adjust, Call, Change, type FindChange, type FontName, type FontSource, type Inspect, Kerns, type Preflight, type Runs, type Typeset, Value } from '#/requests/records.shared';
 import { InDesign } from '#/scripting/application';
 import { decode, type Failure, member, read, write } from '#/scripting/properties';
 import { locate, reference, resolve } from '#/scripting/specifiers';

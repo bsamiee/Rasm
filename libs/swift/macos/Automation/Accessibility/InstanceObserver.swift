@@ -6,7 +6,6 @@ import CasePathsCore
 import Concurrency
 import Diagnostics
 import Encoding
-import Errors
 import Files
 import OSLog
 import OrderedCollections

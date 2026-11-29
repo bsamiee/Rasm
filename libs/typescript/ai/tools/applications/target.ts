@@ -5,7 +5,7 @@ import { Entry, Installed } from '@rasm/macos-automation/installed';
 import { Instance } from '@rasm/macos-automation/instance';
 import { Handle, Handles } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Call, Line, Report } from '@rasm/agent-report';
+import { Call, Report, Row } from '@rasm/agent-report';
 import { Array, Cause, Context, Data, Effect, Equal, Equivalence, Function, HashSet, Layer, Number, Option, Record, Result, Schema, SchemaGetter, Semaphore, Sink, Stream, String, Struct, SubscriptionRef } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -109,8 +109,8 @@ class Watches extends Context.Service<Watches, Semaphore.Semaphore>()('@rasm/app
                 stream: Stream.fromIterable(gone),
                 route: ({ row, instance }, state) => {
                     const target = Context.get(state, Key);
-                    const line = new Line({ head: [row.name, Instance.State.cases.exited.fields._tag.schema.literal], facts: ['during server restart'] });
-                    return HashSet.has(target.followed, instance) ? Option.some({ text: Report.text(new Report({ lines: [line] })), push: true, state: Context.add(state, Key, target.without([instance])) }) : Option.none();
+                    const line = new Row({ head: [row.name, Instance.State.cases.exited.fields._tag.schema.literal], facts: ['during server restart'] });
+                    return HashSet.has(target.followed, instance) ? Option.some({ text: Report.text(new Report({ rows: [line] })), push: true, state: Context.add(state, Key, target.without([instance])) }) : Option.none();
                 },
             });
             yield* followed.pipe(
@@ -143,17 +143,17 @@ const remember =
 const open = (application: string) => new Call({ tool: 'applications', given: { action: 'open', application } });
 const diagnose = (name: string) => (found: Option.Option<Instance>) => {
     const lines = Option.match(Option.map(found, Struct.get('state')), {
-        onNone: () => [new Line({ head: [name, 'not running'] })],
+        onNone: () => [new Row({ head: [name, 'not running'] })],
         onSome: Instance.State.match({
-            exited: ({ _tag }) => [new Line({ head: [name, _tag], call: open(name) })],
-            failed: Array.empty<Line>,
+            exited: ({ _tag }) => [new Row({ head: [name, _tag], call: open(name) })],
+            failed: Array.empty<Row>,
             running: ({ status, windows }) => [
-                ...windows.filter(Struct.get('asking')).map(({ kind = 'window', title }) => new Line({ head: [name, 'asking', String.noCase()(kind), ...Array.fromNullishOr(title).map(Report.format.quoted)] })),
-                ...Instance.State.Status.matchOrElse(status, { unresponsive: ({ _tag, thread }) => [new Line({ head: [name, _tag], facts: [`main thread ${thread}`] })] }, Array.empty<Line>),
+                ...windows.filter(Struct.get('asking')).map(({ kind = 'window', title }) => new Row({ head: [name, 'asking', String.noCase()(kind), ...Array.fromNullishOr(title).map(Report.format.quoted)] })),
+                ...Instance.State.Status.matchOrElse(status, { unresponsive: ({ _tag, thread }) => [new Row({ head: [name, _tag], facts: [`main thread ${thread}`] })] }, Array.empty<Row>),
             ],
         }),
     });
-    return Array.isReadonlyArrayEmpty(lines) ? Result.failVoid : Result.succeed(Report.text(new Report({ lines })));
+    return Array.isReadonlyArrayEmpty(lines) ? Result.failVoid : Result.succeed(Report.text(new Report({ rows: lines })));
 };
 const track = (running: AutomationServer['Service']['running'], instance: Instance['instance'], name: string, quitting = false) =>
     SubscriptionRef.changes(running).pipe(
@@ -204,8 +204,8 @@ const current = Effect.gen(function* () {
         const [listed, rest] = Array.splitAt(Array.dedupe(shown.flatMap(({ url }) => Option.toArray(Record.get(driven, url.href))).map(Struct.get('name'))), 5);
         const names = Array.isReadonlyArrayEmpty(rest) ? listed : [...listed, Report.format.count(rest.length, { other: 'more' })];
         const report = Option.match(last, {
-            onNone: () => new Report({ lines: [new Line({ head: ['no target'], call: open('<name>') }), ...(Array.isReadonlyArrayEmpty(names) ? [] : [new Line({ head: ['showing'], value: Report.format.list(names) })])] }),
-            onSome: ({ name }) => new Report({ lines: [new Line({ head: ['no target'], facts: [`${name} ${standing}`] })], next: open(name) }),
+            onNone: () => new Report({ rows: [new Row({ head: ['no target'], call: open('<name>') }), ...(Array.isReadonlyArrayEmpty(names) ? [] : [new Row({ head: ['showing'], value: Report.format.list(names) })])] }),
+            onSome: ({ name }) => new Report({ rows: [new Row({ head: ['no target'], facts: [`${name} ${standing}`] })], next: open(name) }),
         });
         return new Cause.NoSuchElementError(Report.text(report));
     });

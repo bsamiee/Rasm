@@ -1,17 +1,18 @@
-import { Unmatched } from '@rasm/matching';
+import { Format } from '@rasm/format';
 import { HostError } from '@rasm/object-model/host-object';
+import { Unmatched } from '@rasm/search/unmatched';
 import type { InsertionPoint, Text, TextDefault, TextStyleRange } from 'adobe:indesign';
 import { Array, Effect, flow, Option, Record, Result, Schema, Struct } from 'effect';
 import { InDesign } from '#/scripting/application';
 import { write } from '#/scripting/properties';
-import type { KerningDeltas, KernRow, Run } from '#/text/records';
+import type { KerningDeltas, KernRow, Run } from '#/text/records.shared';
 import { textRange } from '#/text/runs';
 import { TextSettings, thousandths } from '#/text/settings';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MARK = /^\p{M}+$/v;
-const PLURAL = new Intl.PluralRules('en');
+const FORMAT = new Format({ locales: 'en' });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -21,13 +22,14 @@ const Kerned = Schema.Array(Schema.Struct({ index: Schema.Int, length: Schema.In
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const kerningMethod = (method: 'Manual' | 'Metrics') => InDesign.use(({ app }) => Effect.try({ try: () => app.translateKeyString(`$ID/${method}`), catch: HostError.refused(`$ID/${method}`) }));
+const afterBase = (story: Pick<Text, 'characters'>, index: number) => index - Array.unfold(index - 1, (at) => (at >= 0 && MARK.test(story.characters.item(at).contents.toString()) ? Option.some([at, at - 1] as const) : Option.none())).length;
 const pointAfterBase = (text: Text) =>
     Effect.try({
         try: () => {
             const last = text.insertionPoints.lastItem();
             const container = last.parent;
-            const marks = Array.unfold(last.index - 1, (index) => (index >= 0 && MARK.test(container.characters.item(index).contents.toString()) ? Option.some([index, index - 1] as const) : Option.none()));
-            return last.index > marks.length ? Option.some(container.insertionPoints.item(last.index - marks.length)) : Option.none();
+            const index = afterBase(container, last.index);
+            return index > 0 ? Option.some(container.insertionPoints.item(index)) : Option.none();
         },
         catch: HostError.refused(`base letter before ${text.toSpecifier()}`),
     }).pipe(Effect.flatMap(Effect.fromOption(() => Unmatched.of({ subject: 'base letter', query: Option.some(text.toSpecifier()) }))));
@@ -51,8 +53,8 @@ const kern = Effect.fn('kern')(function* (text: Text, restore: Option.Option<typ
     const kerned = Effect.try({
         try: () => {
             const methods = text.insertionPoints.everyItem().kerningMethod;
-            const kept = rows.filter(({ index }) => methods[index] !== manual || text.insertionPoints.item(index).kerningValue === 0);
-            const points = kept.filter(({ kerning }) => kerning !== 0).map(({ index, kerning }) => [text.insertionPoints.item(index), { kerningValue: kerning }] as const);
+            const kept = rows.map((row) => ({ ...row, point: afterBase(text, row.index) })).filter(({ point }) => methods[point] !== manual || text.insertionPoints.item(point).kerningValue === 0);
+            const points = kept.map(({ point, kerning }) => [text.insertionPoints.item(point), { kerningValue: kerning }] as const);
             const shifts = kept.filter(({ baselineShift }) => baselineShift !== 0).flatMap((row) => Array.map(characters(row).getElements(), (character) => [character, { baselineShift: row.baselineShift * character.pointSize }] as const));
             return { kept: kept.length, members: [...points, ...shifts] };
         },
@@ -61,8 +63,7 @@ const kern = Effect.fn('kern')(function* (text: Text, restore: Option.Option<typ
         Effect.tap(({ members }) => Effect.forEach(members, ([target, values]) => Effect.flatten(write(target, values)), { discard: true })),
         Effect.map(Struct.get('kept')),
     );
-    const runs: Readonly<Partial<Record<Intl.LDMLPluralRule, string>>> & { readonly other: string } = { one: 'run', other: 'runs' };
-    const label = `${Option.isSome(restore) ? 'Restore metrics kerning, kern' : 'Kern'} ${kerns.length} ${runs[PLURAL.select(kerns.length)] ?? runs.other} of ${text.toSpecifier()}`;
+    const label = `${Option.isSome(restore) ? 'Restore metrics kerning, kern' : 'Kern'} ${FORMAT.count(kerns.length, { one: 'run', other: 'runs' })} of ${text.toSpecifier()}`;
     return yield* InDesign.commit(label, Effect.andThen(restored, kerned));
 });
 

@@ -10,10 +10,10 @@ import { AlertSuppression } from '@rasm/illustrator/scripting/alerts.es5';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { Instance } from '@rasm/macos-automation/instance';
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { HostError } from '@rasm/object-model/host-object';
-import { Line, Report } from '@rasm/agent-report';
+import { Report, Row } from '@rasm/agent-report';
 import { Link } from '@rasm/rpc/link';
 import { PluginsInfo, UXP_HOSTS, UxpManifest } from '@rasm/uxp/manifest';
 import { Evaluation } from '@rasm/uxp/requests';
@@ -115,7 +115,7 @@ const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnTy
             const sent: Effect.Effect<Effect.Success<typeof linked | ReturnType<typeof execute>>, HostError | Error> = Route.$match(found, {
                 Linked: () => linked,
                 Unlinked: () =>
-                    new Report({ lines: [new Line({ head: [application.name, 'plugin'], value: 'unlinked', facts: ['script pending'] })] }).pipe(
+                    new Report({ rows: [new Row({ head: [application.name, 'plugin'], value: 'unlinked', facts: ['script pending'] })] }).pipe(
                         Report.text,
                         Effect.succeed,
                         Stream.succeed,

@@ -1,2 +1,2 @@
-Agent protocols a server or client speaks join here: A2A, ACP, once a product speaks one
+Agent protocols a server or client speaks join here: A2A, ACP, once a product speaks one, beside report, the report lines every agent reads
 Each protocol takes a folder named for the protocol and keeps that name as its package name, as mcp does

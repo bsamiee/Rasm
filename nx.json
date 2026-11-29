@@ -104,6 +104,9 @@
                 }
             }
         },
+        "{build,check}--tsc": {
+            "dependsOn": ["...", "^build--emscripten"]
+        },
         "{test,install}--*": [
             {
                 "filter": { "projects": ["tag:host:docker"] },

@@ -1,7 +1,7 @@
 import AsyncAlgorithms
 import CasePathsCore
 package import Concurrency
-import Errors
+import Encoding
 package import Foundation
 import Logging
 import System

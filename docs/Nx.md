@@ -8,6 +8,7 @@ Plugin globs, `targetDefaults` rows, and what Nx does with each:
 - Changed files matching a plugin's `createNodes` glob are a configuration change of the project owning their path, root project `rasm` for unowned files
 - Deleted or renamed matches select every task, as Nx checks only that a matching path is gone, never that it marked a project
 - Plugins read side files inside `createNodes` and hash them into their cache key, as Nx accepts results keyed by a file outside the glob
+- Nx draws no edge for a `workspace:<package>@<range>` alias, as it looks a dependency up by its own name, and `@rasm/nx-typescript` adds the edge from the dependent's `node_modules` link
 - Root files marking a root target (`Cargo.toml`, `uv.lock`, `Workspace.slnx`, `CMakePresets.json`, `package.json`, `pnpm-lock.yaml`) select every root task
 - Root tasks a root file selects restore from cache unless their own inputs changed, as Nx splits no project at `.`
 - Plugin `include` and `exclude` rows of `nx.json` limit the graph alone, as `nx affected` matches changed files against raw `createNodes` globs

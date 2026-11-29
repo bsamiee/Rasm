@@ -4,7 +4,7 @@ import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import type { Instance } from '@rasm/macos-automation/instance';
 import { InterfaceDescription, type Source as DescriptionSource } from '@rasm/macos-automation/interface-description';
 import { InterfaceMap } from '@rasm/macos-automation/interface-map';
-import { Unmatched } from '@rasm/matching';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Handle } from '@rasm/mcp/server';
 import { Report } from '@rasm/agent-report';
 import { Array, Cause, Context, DateTime, Effect, Function, HashMap, HashSet, Match, Option, Order, Predicate, pipe, Record, Result, Schema, String, Struct } from 'effect';
