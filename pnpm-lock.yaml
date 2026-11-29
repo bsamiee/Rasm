@@ -1721,9 +1721,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.1.6(patch_hash=625f56b536dba53a24a986807ccb543cf106458a35b7fd69616d5b043f73fd02)
-      sh-syntax:
-        specifier: 'catalog:'
-        version: 0.8.7
       vite:
         specifier: 'catalog:'
         version: 8.4.0(@types/node@26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -1751,9 +1748,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.1.6(patch_hash=625f56b536dba53a24a986807ccb543cf106458a35b7fd69616d5b043f73fd02)
-      sh-syntax:
-        specifier: 'catalog:'
-        version: 0.8.7
       vite:
         specifier: 'catalog:'
         version: 8.4.0(@types/node@26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)

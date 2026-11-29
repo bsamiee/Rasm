@@ -14,7 +14,6 @@
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "sh-syntax": "catalog:",
         "vite": "catalog:"
     },
     "nx": {
