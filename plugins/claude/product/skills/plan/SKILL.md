@@ -95,7 +95,9 @@ Conductor work follows the memory rules on phased work and briefs:
 - Ids are safe, write sets are repository-relative and disjoint by case-insensitive prefix, and `deps` are acyclic
 - Every `consumes` entry names a unit in its dependency closure that `produces` that name, and each name has one producer
 - Every unit holds a requirement and an acceptance row, and a probe's acceptance proves its restore
-- No acceptance command compiles: a compiled check is a `test` row naming a test written by a unit in the dependency closure
+- No `command` or `ui` row runs a tool the `compile` block names; the compile agent alone compiles, tests, and installs
+- Test rows name a `tests[].id` in `run`, written by a unit in the dependency closure; `ui` rows drive the build `compile.install` installed
+- Performance tests need `compile.performance`, and `ui` rows need `compile.install`
 - Tests number 12 to 20 when present
 
 Fields deciding scheduling:
@@ -122,7 +124,9 @@ Results by status:
 - `blocked-plan` -> the plan row is amended and recorded as a decision
 - `waiting-owner` -> the question joins the owner queue
 - `stopped` with a pass rate under 2/3 -> the briefs or plan rows that layer shared are wrong; fix them before any rerun
-- `review` findings each survived a refuter -> remediation units in the next plan
+- `openFindings` -> review fixes the run reverted or could not close, for the next plan
+- `remediation`, `missingAcceptance` -> plan contract changes and acceptance rows the next plan adds
+- `ownerQueue` -> intent gaps and audit divergences join the owner queue
 
 ## [07]-[FAILURES]
 

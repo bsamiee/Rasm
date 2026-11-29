@@ -29,7 +29,7 @@
         },
         "compile": {
             "type": "object",
-            "description": "Commands the one compile agent runs per layer, in key order",
+            "description": "Commands the one compile agent runs, in key order: build, check, and test every layer, performance when a unit of the set holds a performance test row, install when one holds a ui row",
             "required": ["build"],
             "additionalProperties": false,
             "properties": {
@@ -41,6 +41,14 @@
                 },
                 "test": {
                     "type": "string"
+                },
+                "performance": {
+                    "type": "string",
+                    "description": "Runs the performance test plan"
+                },
+                "install": {
+                    "type": "string",
+                    "description": "Installs the build ui rows drive"
                 }
             }
         },
@@ -255,7 +263,8 @@
                                             "enum": ["command", "ui", "inspect", "test"]
                                         },
                                         "run": {
-                                            "type": "string"
+                                            "type": "string",
+                                            "description": "command: a command naming no tool of the compile block; ui: steps on the installed build; inspect: file and property; test: a tests[].id"
                                         },
                                         "expect": {
                                             "type": "string"

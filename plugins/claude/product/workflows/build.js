@@ -28,7 +28,7 @@ const LENSES = [
     { name: 'reuse', scope: 'hand code a host or package member does, the same logic written in two units' },
     { name: 'surface', scope: 'exports and declarations with no reader, constants and strings an owner states, families one member fits' },
 ];
-const COMPILE_TOOLS = /\b(?:nx (?:build|test|run-many|affected)|swiftc|xcodebuild|swift (?:build|test)|cargo (?:build|test|check)|tsc|vitest|dotnet (?:build|test)|cmake --build)\b/u;
+const COMPILE_ORDER = ['build', 'check', 'test', 'performance', 'install'];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -72,7 +72,7 @@ const VERDICT = obj({
 const COMPILE = obj({
     ran: bool,
     commands: list({ command: str, ran: bool, exit: int }),
-    failures: list({ signature: str, kind: { enum: ['build', 'check', 'test'] }, file: str, line: int, message: str, test: str }),
+    failures: list({ signature: str, kind: { enum: COMPILE_ORDER }, file: str, line: int, message: str, test: str }),
     reportPath: str,
 });
 const EVALUATE = obj({
@@ -80,7 +80,9 @@ const EVALUATE = obj({
     reportPath: str,
 });
 const AUDIT = obj({ divergences: list({ requirement: str, expected: str, observed: str, file: str, line: int }), reportPath: str });
-const FINDINGS = obj({ findings: list({ file: str, line: int, problem: str, scenario: str, fix: str }), reportPath: str });
+const FINDINGS = obj({ findings: list({ file: str, line: int, problem: str, scenario: str, fix: str, route: { enum: ['patch', 'bad_plan', 'intent_gap'] } }), reportPath: str });
+const REVIEW_FIX = obj({ cuts: list({ file: str, line: int, problem: str, fix: str }), rejected: list({ file: str, line: int, problem: str, reason: str }), reportPath: str });
+const RECHECK = obj({ holds: bool, reason: str });
 const REFUTE = obj({ refuted: bool, reason: str });
 const CRITIC = obj({ missing: list({ requirement: str, reason: str }), reportPath: str });
 
@@ -95,6 +97,19 @@ const tests = plan.tests ?? [];
 const byId = new Map(units.map((u) => [u.id, u]));
 const rowsOf = (u) => u.acceptance ?? [];
 const restoreProof = (u) => rowsOf(u).some((a) => /restor/iu.test(`${a.then} ${a.check.expect}`));
+const testOf = new Map(tests.map((t) => [t.id, t]));
+const compileTools = new Set(Object.values(plan.compile).map((c) => c.trim().split(/\s+/u)[0]));
+const compiles = (run) => run.split(/&&|\|\||[;\n|]/u).some((part) => compileTools.has(part.trim().split(/\s+/u)[0]));
+const needs = (us) => ({
+    performance: us.some((u) => rowsOf(u).some((a) => a.check.kind === 'test' && testOf.get(a.check.run)?.kind === 'performance')),
+    install: us.some((u) => rowsOf(u).some((a) => a.check.kind === 'ui')),
+});
+const commandsFor = (us) => {
+    const need = needs(us);
+    return COMPILE_ORDER.filter((k) => plan.compile[k] && need[k] !== false).map((k) => ({ key: k, command: plan.compile[k] }));
+};
+const installed = `installed:${plan.product}`;
+const holdsOf = (u) => [...(u.holds ?? []), ...(needs([u]).install ? [installed] : [])];
 const verified = new Set(input.verified);
 const resolved = new Set(input.resolved);
 const role = (name) => input.roles?.[name] ?? {};
@@ -173,9 +188,11 @@ const validate = () => {
         ...testRows.filter((r) => r.t && ownerOf(r.t.file) && ownerOf(r.t.file).id !== r.u.id && !closure(r.u.id).has(ownerOf(r.t.file).id)).map((r) => `${r.u.id} ${r.a.id} runs ${r.t.id} outside its deps`),
         ...units.flatMap((u) =>
             rowsOf(u)
-                .filter((a) => a.check.kind === 'command' && COMPILE_TOOLS.test(a.check.run))
-                .map((a) => `${u.id} ${a.id} compiles; name it as a test check`),
+                .filter((a) => ['command', 'ui'].includes(a.check.kind) && compiles(a.check.run))
+                .map((a) => `${u.id} ${a.id} runs ${[...compileTools].join(', ')}; the compile agent runs every compile, test, and install`),
         ),
+        ...(needs(units).performance && !plan.compile.performance ? ['performance tests named, compile.performance missing'] : []),
+        ...(needs(units).install && !plan.compile.install ? ['ui rows named, compile.install missing'] : []),
     ];
 };
 
@@ -190,7 +207,7 @@ const depthOf = (id) => {
 const lanes = new Map();
 const hold = (keys, work) => {
     const prior = Promise.all(keys.map((k) => lanes.get(k)));
-    const next = prior.then(work);
+    const next = prior.then(() => work());
     const settled = next.then(() => null).catch(() => null);
     for (const k of keys) {
         lanes.set(k, settled);
@@ -269,9 +286,9 @@ Rows, one entry each, pass or fail:
 ${ROWS.map((r) => `- ${r.row}: ${r.rule}`).join('\n')}
 A failing row quotes its line with file and line; zero failures is a valid result. Write the report to ${report(u.id, 'verdict', round)}.`;
 
-const compilePrompt = (layer, round) => `Run the plan compile commands once each, verbatim, from the repository root, in order, and report; fix nothing.
-${fence('commands', plan.compile)}
-For each failure return kind (build, check, test), file, line, message, test name for a test failure, and signature as \`<file>|<message>\` with line numbers and addresses stripped. Return ran false when a command could not start. Write the full log to ${runs}/layers/${layer}/compile-${round}.md.`;
+const compilePrompt = (layer, round, us) => `Run these commands once each, verbatim, from the repository root, in order, and report; fix nothing. You are the only agent that compiles, tests, or installs.
+${fence('commands', commandsFor(us))}
+For each failure return kind (the command key), file, line, message, test name for a test failure, and signature as \`<file>|<message>\` with line numbers and addresses stripped. Return ran false when a command could not start. Write the full log to ${runs}/layers/${layer}/compile-${round}.md.`;
 
 const fixPrompt = (u, errors, round, prior) => `Fix unit ${u ? u.id : 'outside every unit'} at the cause of each failure below.
 - ${RULES}
@@ -285,7 +302,7 @@ const evaluatePrompt = (u, compileLog, round) => `Evaluate unit ${u.id} against 
 - ${RULES}
 ${loads(u)}
 ${unitBlock(u)}
-Checks by kind: command, run it verbatim; ui, drive the running product through Rasad and save the view image path as evidence; inspect, quote file and line; test, read the compile log ${compileLog} for the test file named in ${fence('tests', tests)}.
+Checks by kind: command, run it verbatim; ui, drive the build the compile agent installed (log ${compileLog}) through Rasad, building and installing nothing, and save the view image path as evidence; inspect, quote file and line; test, read the compile log ${compileLog} for the test named in ${fence('tests', tests)}, a performance test under its performance command.
 Route each failure: patch (a fix inside the unit), bad_plan (the plan row is wrong), intent_gap (the owner must decide). Builder report, read last as claims: ${report(u.id, u.kind === 'probe' ? 'probe' : 'build', 0)}.
 Write the report to ${report(u.id, 'evaluate', round)}.`;
 
@@ -303,7 +320,20 @@ Paths: ${fence(
     built.flatMap((u) => u.paths),
 )}
 Lens ${lens.name}: ${lens.scope}
-Each finding: file, line, problem, a concrete failure scenario, fix. Zero findings is valid. Write the report to ${runs}/review-${lens.name}.md.`;
+Each finding: file, line, problem, a concrete failure scenario, fix, and route: patch (fixable inside one unit's write set without changing its produces or consumes), bad_plan (the fix changes a plan contract), intent_gap (the owner must decide). Zero findings is valid. Write the report to ${runs}/review-${lens.name}.md.`;
+
+const snapshot = (u, round) => `${runs}/${u}/verified/${round}`;
+const reviewFixPrompt = (u, findings, round) => `Fix unit ${u.id} at the cause of each review finding below.
+- ${RULES}
+${loads(u)}
+${unitBlock(u)}
+Findings: ${fence('findings', findings)}
+Before the first edit, copy every file of the write set to ${snapshot(u.id, round)} under its repository path. A fix needing a path outside the write set or a change to produces or consumes is not made: return its finding in rejected with the reason.
+Mode: code:rebuild behind a writer, base commit ${baseline}; read each file whole and its consumers first. Write the report to ${report(u.id, 'review-fix', round)}.`;
+const revertPrompt = (u, round) => `Restore unit ${u.id}: copy each file under ${snapshot(u.id, round)} back to its repository path, delete files of the write set the snapshot lacks, and change nothing else.
+${unitBlock(u)}`;
+const recheckPrompt = (f) => `Read the code this finding names as it stands now and decide whether the finding still holds; holds true when unsure.
+${fence('finding', f)}`;
 
 const refutePrompt = (f) => `Try to refute this finding by reading the code it names; default refuted true when the quote or scenario does not hold.
 ${fence('finding', f)}`;
@@ -365,8 +395,8 @@ const probeChain = (u) =>
         return blocker ? { u, status: 'blocked', reason: blocker, firstPass: false } : { u, status: 'built', files: u.paths, firstPass: true, measurements: p.measurements };
     });
 
-const compileLoop = async (layer, baselineSigs, round = 0, tried = new Map()) => {
-    const c = await agent(compilePrompt(layer, round), { label: `compile:${layer}:${round}`, phase: 'Compile', schema: COMPILE, effort: 'low' });
+const compileLoop = async (layer, baselineSigs, us, round = 0, tried = new Map()) => {
+    const c = await hold(needs(us).install ? [installed] : [], () => agent(compilePrompt(layer, round, us), { label: `compile:${layer}:${round}`, phase: 'Compile', schema: COMPILE, effort: 'low' }));
     if (!c?.ran) {
         return { ran: false, failing: new Set(), log: c ? c.reportPath : 'missing' };
     }
@@ -378,7 +408,7 @@ const compileLoop = async (layer, baselineSigs, round = 0, tried = new Map()) =>
     log(`layer ${layer}: ${fresh.length} new compile failures over ${groups.size} owners, round ${round + 1}`);
     const fixes = await pipeline([...groups], ([id, errors]) => agent(fixPrompt(byId.get(id), errors, round, tried.get(id) ?? []), { label: `fix:${id}:${layer}:${round}`, phase: 'Compile', schema: REBUILD }).then((r) => [id, r ? r.cuts : []]));
     const next = new Map([...tried, ...fixes.filter(Boolean).map(([id, cuts]) => [id, [...(tried.get(id) ?? []), ...cuts]])]);
-    return compileLoop(layer, baselineSigs, round + 1, next);
+    return compileLoop(layer, baselineSigs, us, round + 1, next);
 };
 
 const judge = (r, round) => {
@@ -399,7 +429,7 @@ const judge = (r, round) => {
 };
 
 const acceptLoop = async (layer, pending, baselineSigs, compileLog, round = 0, outcome = new Map()) => {
-    const evals = await pipeline(pending, (u) => hold(u.holds ?? [], () => agent(evaluatePrompt(u, compileLog, round), { label: `evaluate:${u.id}:${round}`, phase: 'Accept', schema: EVALUATE, ...role('evaluator') })).then((e) => ({ u, e })));
+    const evals = await pipeline(pending, (u) => hold(holdsOf(u), () => agent(evaluatePrompt(u, compileLog, round), { label: `evaluate:${u.id}:${round}`, phase: 'Accept', schema: EVALUATE, ...role('evaluator') })).then((e) => ({ u, e })));
     const judged = evals.filter(Boolean).map((r) => ({ u: r.u, verdict: judge(r, round) }));
     const patch = judged.filter((j) => j.verdict.status === 'patch');
     const settled = new Map([...outcome, ...judged.filter((j) => j.verdict.status !== 'patch').map((j) => [j.u.id, j.verdict])]);
@@ -407,7 +437,11 @@ const acceptLoop = async (layer, pending, baselineSigs, compileLog, round = 0, o
         return settled;
     }
     await pipeline(patch, (p) => agent(fixPrompt(p.u, p.verdict.rows, `accept-${round}`, []), { label: `patch:${p.u.id}:${round}`, phase: 'Accept', schema: REBUILD }));
-    const c = await compileLoop(`${layer}-accept-${round}`, baselineSigs);
+    const c = await compileLoop(
+        `${layer}-accept-${round}`,
+        baselineSigs,
+        patch.map((p) => p.u),
+    );
     const broken = new Map(patch.filter((p) => c.failing.has(p.u.id)).map((p) => [p.u.id, { status: 'failed', reason: 'compile after patch' }]));
     const retry = patch.map((p) => p.u).filter((u) => !c.failing.has(u.id));
     return acceptLoop(layer, retry, baselineSigs, c.log, round + 1, new Map([...settled, ...broken]));
@@ -444,7 +478,7 @@ const runLayer = async (layer, ctx) => {
     }
     const built = results.filter((r) => r.status === 'built').map((r) => r.u);
     phase('Compile');
-    const c = built.some((u) => u.kind !== 'probe') ? await compileLoop(layer, baselineSigs) : { ran: true, failing: new Set(), log: base.reportPath, unowned: [] };
+    const c = built.some((u) => u.kind !== 'probe') ? await compileLoop(layer, baselineSigs, built) : { ran: true, failing: new Set(), log: base.reportPath, unowned: [] };
     if (!c.ran) {
         return { layer, reason: 'compile could not run', log: c.log };
     }
@@ -465,6 +499,32 @@ const runLayer = async (layer, ctx) => {
         status.set(id, v);
     }
     return null;
+};
+
+const findingKey = (f) => `${f.file}:${f.line}`;
+
+const reviewLoop = async (open, baselineSigs, round = 0, rejected = []) => {
+    const groups = [...Map.groupBy(open, (f) => ownerOf(f.file)?.id ?? 'shared')].filter(([id]) => byId.has(id));
+    if (!groups.length || round >= maxRounds) {
+        return { open, rejected };
+    }
+    const fixed = await pipeline(groups, ([id, fs]) => agent(reviewFixPrompt(byId.get(id), fs, round), { label: `review-fix:${id}:${round}`, phase: 'Review', schema: REVIEW_FIX }));
+    const declined = fixed.filter(Boolean).flatMap((r) => r.rejected);
+    const fixUnits = groups.map(([id]) => byId.get(id));
+    const c = await compileLoop(`review-${round}`, baselineSigs, fixUnits);
+    const compiled = c.ran ? fixUnits.filter((u) => !c.failing.has(u.id)) : [];
+    const accepted = await acceptLoop(`review-${round}`, compiled, baselineSigs, c.log);
+    const kept = new Set(compiled.filter((u) => accepted.get(u.id)?.status === 'verified').map((u) => u.id));
+    const reverted = fixUnits.filter((u) => !kept.has(u.id));
+    await pipeline(reverted, (u) => agent(revertPrompt(u, round), { label: `revert:${u.id}:${round}`, phase: 'Review', schema: REBUILD, effort: 'low' }));
+    if (reverted.length) {
+        log(`review round ${round + 1}: ${reverted.length} units reverted to their verified files, findings kept open`);
+    }
+    const declinedKeys = new Set(declined.map((d) => findingKey(d)));
+    const keptOpen = open.filter((f) => kept.has(ownerOf(f.file)?.id) && !declinedKeys.has(findingKey(f)));
+    const rechecked = await pipeline(keptOpen, (f) => agent(recheckPrompt(f), { label: `recheck:${f.file}:${f.line}:${round}`, phase: 'Review', schema: RECHECK, effort: 'high' }).then((v) => (v && !v.holds ? null : f)));
+    const still = [...open.filter((f) => !kept.has(ownerOf(f.file)?.id) && !declinedKeys.has(findingKey(f))), ...rechecked.filter(Boolean)];
+    return reviewLoop(still, baselineSigs, round + 1, [...rejected, ...declined]);
 };
 
 const runLayers = async ([layer, ...rest], ctx) => (layer === undefined ? null : ((await runLayer(layer, ctx)) ?? runLayers(rest, ctx)));
@@ -498,12 +558,13 @@ const status = new Map([...verified].map((id) => [id, { status: 'verified', evid
 for (const id of waitingRuling) {
     status.set(id, { status: 'waiting-owner', rulings: byId.get(id).rulings?.filter((r) => !resolved.has(r)) ?? [] });
 }
-const base = await agent(compilePrompt('baseline', 0), { label: 'compile:baseline', phase: 'Validate', schema: COMPILE, effort: 'low' });
+const base = await agent(compilePrompt('baseline', 0, []), { label: 'compile:baseline', phase: 'Validate', schema: COMPILE, effort: 'low' });
 if (!base?.ran) {
     return { status: 'compile-unavailable', log: base ? base.reportPath : 'missing' };
 }
 const touched = [];
-const stopped = await runLayers(layers, { todo, status, gaps: [], touched, baselineSigs: new Set(base.failures.map((f) => f.signature)), base });
+const baselineSigs = new Set(base.failures.map((f) => f.signature));
+const stopped = await runLayers(layers, { todo, status, gaps: [], touched, baselineSigs, base });
 
 for (const u of todo.filter((x) => !status.has(x.id))) {
     status.set(u.id, stopped ? { status: 'unrun', reason: stopped.reason } : { status: 'blocked', reason: 'not scheduled' });
@@ -528,6 +589,9 @@ const review = done.length
       ])
     : [null, null, []];
 const [audit, critic, lensFindings] = review;
+const confirmed = (lensFindings ?? []).filter(Boolean).flat().filter(Boolean);
+const routed = Map.groupBy(confirmed, (f) => f.route);
+const fixes = await reviewLoop(routed.get('patch') ?? [], baselineSigs);
 
 const rows = units.map((u) => ({ unit: u.id, ...status.get(u.id) }));
 const named = (...states) => rows.filter((r) => states.includes(r.status)).map((r) => r.unit);
@@ -542,7 +606,8 @@ return {
     unrun: named('unrun'),
     units: rows,
     touched,
-    intent: audit ? audit.divergences : 'audit-missing',
-    missing: critic ? critic.missing : 'critic-missing',
-    review: (lensFindings ?? []).filter(Boolean).flat().filter(Boolean),
+    ownerQueue: { intentGaps: routed.get('intent_gap') ?? [], divergences: audit ? audit.divergences : 'audit-missing' },
+    remediation: [...(routed.get('bad_plan') ?? []), ...fixes.rejected.map((r) => ({ ...r, route: 'bad_plan' }))],
+    missingAcceptance: critic ? critic.missing.map((m) => ({ ...m, route: 'bad_plan' })) : 'critic-missing',
+    openFindings: fixes.open,
 };
