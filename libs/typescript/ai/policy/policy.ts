@@ -241,7 +241,11 @@ const compileProgram = (rule: string, { program, aliases = [], path = [], ...row
             Match.tag('External', 'Builtin', ({ name }) => names.has(name)),
             Match.orElse(() => false),
         );
-        return Option.liftPredicate(stated, () => running && path.every((part, at) => Option.exists(Array.get(stated, at), (word) => word.spells(part))));
+        const anchor = Option.flatMap(
+            Option.orElse(Array.get(stated, path.length - 1), () => Array.head(invocation.words)),
+            ({ node }) => node,
+        );
+        return Option.liftPredicate({ invocation, anchor }, () => running && path.every((part, at) => Option.exists(Array.get(stated, at), (word) => word.spells(part))));
     };
     const decide = Match.value(row).pipe(
         Match.when({ decide: Predicate.isFunction }, (given) => given.decide),
@@ -252,27 +256,12 @@ const compileProgram = (rule: string, { program, aliases = [], path = [], ...row
         Match.orElse((flagEdit) => () => [flagEdit]),
     );
     return (call) =>
-        Effect.map(
-            Effect.forEach(
-                Array.filterMap(
-                    call.invocations,
-                    Filter.fromPredicateOption((invocation) => Option.map(select(invocation), (stated) => ({ invocation, stated }))),
-                ),
-                ({ invocation, stated }) =>
-                    Effect.map(
-                        toTally(() => decide(invocation, call)),
-                        flagEdits(
-                            rule,
-                            invocation,
-                            Option.flatMap(
-                                Option.orElse(Array.get(stated, path.length - 1), () => Array.head(invocation.words)),
-                                ({ node }) => node,
-                            ),
-                        ),
-                    ),
+        Effect.forEach(Array.filterMap(call.invocations, Filter.fromPredicateOption(select)), ({ invocation, anchor }) =>
+            Effect.map(
+                toTally(() => decide(invocation, call)),
+                flagEdits(rule, invocation, anchor),
             ),
-            Tally.combineAll,
-        );
+        ).pipe(Effect.map(Tally.combineAll));
 };
 const compileScript = (rule: string, row: ScriptRow): Compiled['shell'][number] => {
     const [decide, toTally] = ['decide' in row ? row.decide : () => [row], evaluate(rule)];
