@@ -1,7 +1,7 @@
 import { parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import manifest from '@rasm/mcp/package.json' with { type: 'json' };
 import { Report, Row } from '@rasm/agent-report';
+import manifest from '@rasm/mcp/package.json' with { type: 'json' };
 import { Link } from '@rasm/rpc/link';
 import { Array, Cause, Context, Data, Effect, FiberMap, Function, Match, Option, Pool, Predicate, pipe, Queue, Record, Ref, Result, Schema, Stream, Struct, Tuple } from 'effect';
 import { McpClient, McpClientError, McpProtocol, McpSchema, McpServer } from 'effect/ai';
@@ -165,16 +165,18 @@ class Upstream extends Data.Class<
         return links.changes.pipe(
             Stream.mapAccumEffect(
                 (): ReadonlyMap<Link, Upstream> => new Map(),
-                (held, peers) =>
-                    pipe(
+                (held, peers) => {
+                    const kept = Array.filterMap(peers, (peer) => Result.map(Result.fromNullishOr(held.get(peer), Function.constVoid), (source) => [peer, source] as const));
+                    return pipe(
                         Array.filter(peers, (peer) => !held.has(peer)),
                         Effect.partition(connect, { concurrency: 'unbounded' }),
                         Effect.tap(([, refused]) => Effect.forEach(refused, (cause) => Effect.logError('Linked plugin listed no tools', cause), { discard: true })),
                         Effect.map(([joined]) => {
-                            const current: ReadonlyMap<Link, Upstream> = new Map([...peers.flatMap((peer) => Array.map(Array.fromNullishOr(held.get(peer)), (source) => [peer, source] as const)), ...joined]);
+                            const current: ReadonlyMap<Link, Upstream> = new Map([...kept, ...joined]);
                             return [current, [current.values().toArray()]] as const;
                         }),
-                    ),
+                    );
+                },
             ),
         );
     };
