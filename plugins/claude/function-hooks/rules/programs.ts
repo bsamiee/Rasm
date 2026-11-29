@@ -21,7 +21,6 @@ const SED_SUBSTITUTION = /^s(?<mark>[^\w\s\\]).*\k<mark>.*\k<mark>[gpiI\d]*$/su;
 const SYSTEM_TEMPORARY = /^(?:\/private)?\/tmp(?=\/(?!claude-))/u;
 const SHELL_SYNTAX = /[$|&;<>()`]|^\w+=/u;
 const SHELL_WRAPPER = /^(?:\S*\/)?(?:ba|z|da|k)?sh -c$/u;
-const JSON_PARSE = /\bjson\.loads?\(|\bJSON\.parse\(/u;
 const stringLiteral = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/gu;
 const statuses = ['nx', 'uv', 'dotnet', 'xcodebuild', 'swift', 'npm', 'pnpm', 'cargo', 'curl', 'pytest', 'vitest'];
 const altering: ReadonlySet<string> = new Set(['tied', 'readonly', 'association']);
@@ -68,7 +67,7 @@ const languages = {
     python: {
         aliases: ['python3'],
         idioms: [[/^\s*(?:import time\s*[;\n]\s*time|__import__\(['"]time['"]\))\.sleep\(\s*(?<seconds>\d+(?:\.\d+)?)\s*\)\s*;?\s*$/u, sleep]],
-        effects: /\bsubprocess\.|\bshutil\.rmtree\(|\bos\.(?:system|popen|exec\w*|spawn\w*|remove|removedirs)\(|\.(?:unlink|rmdir)\(/u,
+        effects: /\bshutil\.rmtree\(|\bos\.(?:system|popen|remove|removedirs)\(|\.(?:unlink|rmdir)\(/u,
     },
     node: {
         aliases: [],
@@ -123,10 +122,9 @@ const judgeCode = (name: keyof typeof languages) => {
         );
         const written = Option.getOrElse(inline, () => '');
         const command = Array.findFirst(idioms, ([pattern, restate]) => Option.flatMap(Option.fromNullishOr(pattern.exec(Option.match(source, { onNone: () => written, onSome: String.trim }))), ({ groups = {} }) => restate(groups, invocation)));
-        return Match.value({ command: Option.getOrUndefined(command), inPlace: inPlace === true && invocation.has('-i'), json: JSON_PARSE.test(written), effects: effects?.test(written.replaceAll(stringLiteral, '""')) === true }).pipe(
+        return Match.value({ command: Option.getOrUndefined(command), inPlace: inPlace === true && invocation.has('-i'), effects: effects?.test(written.replaceAll(stringLiteral, '""')) === true }).pipe(
             Match.when({ command: Match.defined }, ({ command: words }) => rewrite(invocation, words)),
             Match.when({ inPlace: true }, () => [{ subject: `${name} -i`, deny: 'edits files in place where the hook cannot judge the change', values: { instead: 'edit them with sd where one pattern covers every change, else with your file edit tool' } }]),
-            Match.when({ json: true }, () => [{ subject: `${name} inline code`, deny: 'parses JSON', values: { instead: 'read it with jq' } }]),
             Match.when({ effects: true }, () => [{ subject: `${name} inline code`, deny: 'runs commands or deletes files where the hook cannot judge them', values: { instead: 'run each as its own shell command' } }]),
             Match.orElse(() => []),
         );
