@@ -1,11 +1,12 @@
 import { Shell } from '@rasm/shell';
 import type { Script } from '@rasm/shell/script';
-import { Array, Combiner, ConfigProvider, Duration, Effect, Equal, Exit, HashSet, Match, Number, Option, Predicate, Record, Ref, Stream, Struct } from 'effect';
-import { Action, byRun, Decision, Outcome, Scope, scopes } from '#/action';
+import { Array, Combiner, ConfigProvider, Data, Duration, Effect, Equal, Exit, HashSet, Match, Number, Option, Predicate, Record, Ref, Stream, Struct } from 'effect';
+import { Action, byRun, Decision, Outcome } from '#/action';
 import { type Call, Compiled, compile, message, type Requirements, type Table, Tally } from '#/rule';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Scope = Data.TaggedEnum<{ Session: object; Agent: Pick<Action, 'agent'>; Call: object }>;
 type Environment = Required<Pick<Parameters<Shell['Service']['read']>[1], 'cwd' | 'dialect'>>;
 type Settled = Pick<Tally, 'faults' | 'move' | 'notes' | 'reasons'> & { readonly script: Script; readonly rules: readonly string[] };
 interface Progress extends Pick<Tally, 'faults' | 'move' | 'notes'> {
@@ -21,6 +22,11 @@ interface Result extends Pick<Tally, 'faults' | 'notes' | 'reasons'> {
     readonly instead: Option.Option<Action>;
     readonly rules: readonly string[];
 }
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Scope = Data.taggedEnum<Scope>();
+const scopes: Record<Tally['notes'][number]['once'], (heard: Pick<Action, 'agent'>) => Scope> = { session: () => Scope.Session(), agent: Scope.Agent, call: () => Scope.Call() };
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

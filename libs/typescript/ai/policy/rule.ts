@@ -5,7 +5,7 @@ import type { Invocation } from '@rasm/shell/invocation';
 import type { Script } from '@rasm/shell/script';
 import { Array, Cause, Combiner, Duration, Effect, Equal, type FileSystem, Filter, Match, Option, Ordering, type Path, Predicate, Record, Reducer, Struct } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
-import { Action, byRun, Outcome, type scopes } from '#/action';
+import { Action, byRun, Outcome } from '#/action';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ interface Edit {
 }
 interface Note extends Said {
     readonly note: string;
-    readonly once: keyof typeof scopes;
+    readonly once: 'session' | 'agent' | 'call';
 }
 interface Heard {
     readonly outcome: Outcome;

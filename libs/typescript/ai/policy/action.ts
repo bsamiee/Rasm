@@ -4,7 +4,6 @@ import { type Array, Data, Number, Option, Order, Schema } from 'effect';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Action = typeof Action.Type;
-type Scope = Data.TaggedEnum<{ Session: object; Agent: Pick<Action, 'agent'>; Call: object }>;
 interface Told {
     readonly notes: readonly Outcome[];
     readonly faults: readonly string[];
@@ -39,14 +38,8 @@ class Outcome extends Data.Class<{
     static readonly of = (rules: Array.NonEmptyReadonlyArray<string>, { subject, reason, values = {}, next }: Pick<Outcome, 'subject' | 'reason'> & { readonly values?: Outcome['values']; readonly next?: Call }) => new Outcome({ rules, subject, reason, values, next: Option.fromUndefinedOr(next) });
 }
 const Decision = Data.taggedEnum<Decision>();
-const Scope = Data.taggedEnum<Scope>();
 const byRun = Order.mapInput(Number.Order, (run: (typeof Action.cases.Shell.Type)['run']) => Action.cases.Shell.fields.run.literals.indexOf(run));
-const scopes = {
-    session: (): Scope => Scope.Session(),
-    agent: ({ agent }: Pick<Action, 'agent'>): Scope => Scope.Agent({ agent }),
-    call: (): Scope => Scope.Call(),
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Action, byRun, Decision, Outcome, Scope, scopes };
+export { Action, byRun, Decision, Outcome };
