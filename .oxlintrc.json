@@ -252,13 +252,21 @@
             }
         },
         {
-            "files": ["**/*.js"], // Classic scripts a host runs as written (Flamenco job types), as TypeScript holds every module
+            "files": ["**/*.js"], // Scripts a host runs as written (Flamenco job types, Claude Code workflows), as TypeScript holds every module
             "rules": {
                 "import/unambiguous": "off", // Classic scripts, no modules
+                "typescript/no-unsafe-argument": "off", // Scripts pass untyped host globals (`job`, `args`, `agent` results)
                 "typescript/no-unsafe-assignment": "off", // Scripts read untyped host globals (`job`)
                 "typescript/no-unsafe-call": "off", // Scripts read untyped host globals (`job`)
                 "typescript/no-unsafe-member-access": "off", // Scripts read untyped host globals (`job`)
                 "typescript/no-unsafe-return": "off" // Scripts read untyped host globals (`job`)
+            }
+        },
+        {
+            "files": ["plugins/claude/*/workflows/*.js"], // Claude Code workflow scripts: the host reads `meta` as the first statement and runs the body as one async function
+            "rules": {
+                "import/exports-last": "off", // `export const meta` opens the script
+                "unicorn/prefer-module": "off" // The body's top-level `return` is the run's result
             }
         },
         {

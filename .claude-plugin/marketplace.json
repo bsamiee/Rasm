@@ -111,6 +111,11 @@
             }
         },
         {
+            "name": "product",
+            "source": "./plugins/claude/product",
+            "category": "Coding"
+        },
+        {
             "name": "python",
             "source": "./plugins/shared/python",
             "category": "Coding"
