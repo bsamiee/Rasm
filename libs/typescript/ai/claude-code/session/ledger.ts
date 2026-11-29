@@ -1,12 +1,12 @@
 import type { Action } from '@rasm/policy/action';
-import type { Shell as Parser } from '@rasm/shell';
+import type { Shell } from '@rasm/shell';
 import type { Frozen, ToolCallInput, ToolCallResult } from 'claude-code';
 import { Context, Data, DateTime, Effect, Exit, HashMap, Layer, Match, Option, Schema, SubscriptionRef } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Shell = Pick<typeof Action.cases.Shell.Type, 'command' | 'run'>;
-type Invocation = Effect.Success<Effect.Success<ReturnType<Parser['Service']['read']>>['invocations']>[number];
+type Command = Pick<typeof Action.cases.Shell.Type, 'command' | 'run'>;
+type Invocation = Effect.Success<Effect.Success<ReturnType<Shell['Service']['read']>>['invocations']>[number];
 type Facts = Partial<Pick<Use, 'end' | 'ran' | 'rules' | 'task' | 'output' | 'commit' | 'programs' | 'changes'>>;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -17,8 +17,8 @@ class Use extends Data.Class<{
     readonly call: string;
     readonly agent: Option.Option<string>;
     readonly tool: string;
-    readonly asked: Option.Option<Shell>;
-    readonly ran: Option.Option<Shell>;
+    readonly asked: Option.Option<Command>;
+    readonly ran: Option.Option<Command>;
     readonly rules: readonly string[];
     readonly start: DateTime.Utc;
     readonly end: Option.Option<DateTime.Utc>;
@@ -94,7 +94,7 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-code/session/ledger
         const settle = (call: string, facts: Facts) => Effect.flatMap(DateTime.now, (end) => apply(call, { ...facts, end: Option.some(end) }));
         return {
             uses,
-            track: Effect.fnUntraced(function* <E, R>(e: Frozen<ToolCallInput>, asked: Option.Option<Shell>, run: Effect.Effect<ToolCallResult, E, R>) {
+            track: Effect.fnUntraced(function* <E, R>(e: Frozen<ToolCallInput>, asked: Option.Option<Command>, run: Effect.Effect<ToolCallResult, E, R>) {
                 const use = new Use({ call: e.tool_use_id, agent: Option.fromUndefinedOr(e.agentId), tool: e.tool, asked, ran: asked, rules: [], start: yield* DateTime.now, end: Option.none(), task: Option.none(), output: Option.none(), commit: Option.none(), programs: [], changes: [] });
                 yield* SubscriptionRef.update(uses, HashMap.set(use.call, use));
                 return yield* Effect.onExit(run, (exit) => settle(use.call, read(e.tool, Exit.getSuccess(exit))));
