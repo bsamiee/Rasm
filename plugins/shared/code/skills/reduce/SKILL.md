@@ -227,7 +227,8 @@ Names state what things are in their field's words, one name per concept, and na
 
 Files and folders hold one concept and one role each, as placement decides what each module exposes and to whom:
 - File mixing public declarations with wiring its package alone reads (builders, hook bodies, dispatch) -> wiring in a file no entry lists
-- Package entry per file, or entries outside readers import a name or so from -> entries per concept, files of one concept joined
+- Package entry per file, or entries outside readers import a name or so from -> entries per concept, joined only where the value graph stays acyclic
+- Entry exporting a name another file declares (`export { X } from`, an exported import) -> entry on the declaring file, never a forward
 - Folder mixing roles (hosting beside features beside plumbing) -> one folder per role, each file moved with every reader rebuilt
 - One-declaration file -> merged into the file of its concept
 - Declaration its readers reach only through another concept's module -> moved to the module of its own concept

@@ -142,7 +142,7 @@ TypeScript keeps separate value and type spaces, merges declarations sharing a n
 - ES modules export nothing by default, and declarations absent from the file's one `export { }` list under `[EXPORTS]` stay file-private
 - Package `exports` in `package.json` decides what other packages import, and module exports no entry lists stay package-internal through `#/` imports
 - Entries list files of public concepts alone, and builders, hook bodies, and dispatch other files of the package read sit in files no entry lists
-- Modules in an import cycle read no imported value at top level (`const invalidate = Engine.use(...)`), as ESM leaves the binding uninitialized until its module evaluates
+- `import/no-cycle` refuses value import cycles and skips `import type`, so a tag deriving its shape from a builder in another file keeps a type edge alone
 
 [EFFECT]:
 - Functions: `Effect.fnUntraced(function* (args) { })` or `Effect.fn('name')` replaces `(args) => Effect.gen(function* () { })`
