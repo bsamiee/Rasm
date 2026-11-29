@@ -2,7 +2,12 @@ import { Context, type Effect, type LogLevel, Record, Schema, String, Struct } f
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Traffic = { readonly bytes: number; readonly packets: number; readonly errors: number; readonly dropped: number };
+interface Traffic {
+    readonly bytes: number;
+    readonly packets: number;
+    readonly errors: number;
+    readonly dropped: number;
+}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -13,6 +18,7 @@ class TelemetryError extends Schema.TaggedError<TelemetryError, { readonly brand
     message: Schema.String,
 }) {
     static readonly of = (reason: TelemetryError['reason'], subject: string) => (cause?: unknown) => TelemetryError.make({ reason, subject, ...(cause === undefined ? {} : { cause }), message: [subject, String.toLowerCase(reason._tag), ...Record.values(Struct.omit(reason, ['_tag']))].join(' ') });
+    static readonly unavailable = (subject: string) => TelemetryError.of({ _tag: 'Unavailable' }, subject);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

@@ -352,7 +352,7 @@ const started = Effect.fnUntraced(function* (named: Config.Success<typeof export
         ...(Array.isReadonlyArrayEmpty(named.logs) ? { logRecordProcessors: [] } : {}),
     };
     return yield* Effect.acquireRelease(Effect.sync(() => startNodeSdk(options)).pipe(Effect.tap(() => Effect.sync(() => diag.setLogger(diagnostics, { logLevel: level, suppressOverrideMessage: true })))), (sdk) =>
-        Effect.tryPromise({ try: () => sdk.shutdown(), catch: TelemetryError.of({ _tag: 'Unavailable' }, 'OpenTelemetry SDK shutdown') }).pipe(Effect.ignore({ log: 'Warn' }), Effect.andThen(Effect.sync(() => diag.disable()))),
+        Effect.tryPromise({ try: () => sdk.shutdown(), catch: TelemetryError.unavailable('OpenTelemetry SDK shutdown') }).pipe(Effect.ignore({ log: 'Warn' }), Effect.andThen(Effect.sync(() => diag.disable()))),
     );
 });
 

@@ -235,12 +235,15 @@ class Darwin extends Context.Service<Darwin>()('@rasm/darwin/darwin', {
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
-    static readonly layerTelemetry = this.useSync(({ unifiedLog, interfaces, memory, task }) => {
-        const unavailable = (subject: string) => Effect.mapError(TelemetryError.of({ _tag: 'Unavailable' }, subject));
-        return Context.make(SystemLog, { open: (subsystem) => unifiedLog(subsystem).pipe(unavailable(`unified log ${subsystem}`)) }).pipe(
-            Context.add(SystemSamples, { interfaces: interfaces.pipe(unavailable('network interface counters')), memory: memory.pipe(unavailable('virtual memory statistics')), task: task.pipe(unavailable(`task info of process ${process.pid}`)) }),
-        );
-    }).pipe(Layer.effectContext, Layer.provide(this.layer));
+    static readonly layerTelemetry = this.useSync(({ unifiedLog, interfaces, memory, task }) =>
+        Context.make(SystemLog, { open: (subsystem) => unifiedLog(subsystem).pipe(Effect.mapError(TelemetryError.unavailable(`unified log ${subsystem}`))) }).pipe(
+            Context.add(SystemSamples, {
+                interfaces: interfaces.pipe(Effect.mapError(TelemetryError.unavailable('network interface counters'))),
+                memory: memory.pipe(Effect.mapError(TelemetryError.unavailable('virtual memory statistics'))),
+                task: task.pipe(Effect.mapError(TelemetryError.unavailable(`task info of process ${process.pid}`))),
+            }),
+        ),
+    ).pipe(Layer.effectContext, Layer.provide(this.layer));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
