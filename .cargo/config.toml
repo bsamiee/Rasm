@@ -51,6 +51,7 @@ rasm-dependency-graph = { rustflags = ["-Aclippy::expect_used"] }
 
 [resolver]
 feature-unification = "workspace"
+lockfile-path       = ".config/Cargo.lock"
 
 # --- [TARGET] ---------------------------------------------------------------------------
 
