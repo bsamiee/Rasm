@@ -2,7 +2,7 @@ import type { Table, Verdict } from '@rasm/policy/policy';
 import type { Invocation } from '@rasm/shell/invocation';
 import { Array, Effect, FileSystem, HashSet, Match, Option, String } from 'effect';
 import type { Word } from 'sh-syntax';
-import { covers, patternOf, roots } from '#/rules/rule';
+import { covers, folderOf, patternOf, roots } from '#/rules/rule';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,7 +45,7 @@ const refuse =
         const args = Option.toArray(invocation.node).flatMap(({ cmd }) => (cmd?.type === 'CallExpr' ? cmd.args.slice(1) : []));
         const emptied = Array.getSomes(args.map(literal)).flatMap((text) => {
             const cut = text.lastIndexOf('/', text.search(WILDCARD)) + 1;
-            const folder = `${cwd}/${text.slice(0, cut)}`.replaceAll(/\/(?:\.\/)+/gu, '/');
+            const folder = `${folderOf(invocation, cwd)}/${text.slice(0, cut)}`.replaceAll(/\/(?:\.\/)+/gu, '/');
             return recursive && removes && WILDCARD.test(text) && !ALPHANUMERIC.test(text.slice(cut)) && covers(folder, cwd) ? [{ subject: `${subject} ${text}`, deny: `empties the working folder ${cwd}`, values: eachPath }] : [];
         });
         const judge = (field: Field): readonly Denial[] => {

@@ -97,7 +97,7 @@ const readsInput = (invocation: Invocation) => {
     return !opaque && Option.exists(input, ({ roles }) => roles.includes('read') || roles.includes('shell')) && !positional.some(({ slot }) => slot.tree) && !valued && !exempt;
 };
 const closes = (invocation: Invocation) => invocation.runs('head') || (invocation.runs('grep', 'rg') && invocation.has('-q', '--quiet', '-m', '--max-count', '-l', '--files-with-matches'));
-const writesBefore = (invocations: readonly Invocation[], reader: Invocation, path: string) => invocations.some((other) => other.start < reader.start && other.writes.some(({ text }) => Option.contains(text, path)));
+const writesBefore = (invocations: readonly Invocation[], reader: Invocation, path: string) => invocations.some((other) => other.start < reader.start && (other.arguments.opaque || other.writes.some(({ text }) => Option.contains(text, path))));
 const isInstalled = Effect.fnUntraced(function* (invocation: Invocation, { dialect }: Script) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const folders = (dialect.environment['PATH'] ?? '').split(':');
