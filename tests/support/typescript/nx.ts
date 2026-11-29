@@ -292,14 +292,18 @@ class Workspace {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const entered = () => {
-    const [previous, workspace] = [{ cwd: cwd(), root: workspaceRoot }, new Workspace()];
+    const [previous, workspace] = [{ cwd: cwd(), root: workspaceRoot, pixi: Record.filter(env, (value, name): value is string => Predicate.isString(value) && name.startsWith('PIXI_')) }, new Workspace()];
     chdir(workspace.root);
     setWorkspaceRoot(workspace.root);
+    Record.keys(previous.pixi).forEach((name) => {
+        Reflect.deleteProperty(env, name);
+    });
     return {
         workspace,
         close: () => {
             chdir(previous.cwd);
             setWorkspaceRoot(previous.root);
+            Object.assign(env, previous.pixi);
             const registered = readdirSync(workspace.root, { recursive: true, withFileTypes: true })
                 .filter((entry) => entry.isFile() && entry.name === 'registered-launchservices.txt')
                 .flatMap((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf-8').split('\n').filter(Boolean).map(resolved));
