@@ -71,13 +71,12 @@ Values come from the code, host, or package that already states them:
 ## [04]-[CODE_QUALITY]
 
 Architecture: no flat folders, no tiny or oversized files, no `.d.ts`, no `src/`, no coined names (`writing:prose`):
+- Rebuild code with its consumers
+- Reduce surface (internal and external), lines, and logic by removing content and folding its capability into a smaller surface, never into nesting
 - Category folders name a field outliving their members, never a mechanism, a project is one capability, and its folders group files of one concept
-- Growth lives in names, categories, and general shapes, never in speculative code, exports, constants, types, or folders today's work lacks
 - Libraries solve their field's problem once in general form, callers pick paths, policy, runtime, and transport, and products adapt to them
 - Products keep only logic no other product needs, extend a field's library in its general form, and never import, call, or stand in for another
 - Checkers report defects: a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
-- Rebuild code with its consumers, never move, alias, re-export, forward, wrap, or extract helpers, and leave no adapter or old path
-- Reduce surface (internal and external), lines, and logic by removing content and folding its capability into a smaller surface, never into nesting
 - Public API and capability a plan names never go for lacking readers, reader count folds private declarations alone, weak API is rebuilt in place
 - New code adds a capability the existing code lacked, at the depth and quality of the code it joins
 
