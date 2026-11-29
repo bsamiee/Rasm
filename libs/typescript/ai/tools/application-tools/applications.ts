@@ -121,7 +121,7 @@ const describe = Effect.fnUntraced(function* (given: string) {
                 return new Line({ head: ['map', ...(Record.size(languages) > 1 ? [language] : [])], value: Format.list(kinds), facts: gaps });
             }),
             ...meant.map((each) => {
-                const usage = Array.fromNullishOr(each.usage).flatMap(Result.match({ onFailure: (failure) => [unread('usage', failure)], onSuccess: ({ footprint, cpu }) => [`memory ${Format.bytes(ByteSize.bytes(footprint))}`, `processor time ${Format.duration(cpu)}`] }));
+                const usage = Array.fromNullishOr(each.usage).flatMap(Result.match({ onFailure: (failure) => [unread('usage', failure)], onSuccess: ({ footprint, cpu }) => [`memory ${ByteSize.format(ByteSize.bytes(footprint))}`, `processor time ${Format.duration(cpu)}`] }));
                 return new Line({ head: [each.state._tag], facts: [...print(row, held, each), ...usage, ...Array.fromNullishOr(each.launchDate).map((launched) => `up ${Format.duration(DateTime.distance(launched, now))}`)] });
             }),
         ],

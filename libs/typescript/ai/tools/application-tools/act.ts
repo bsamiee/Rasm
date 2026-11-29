@@ -243,7 +243,7 @@ const diagnose = ({ usage, load }: NonNullable<(typeof Wire.Outcome.Type)['diagn
             return new Line({
                 head: ['usage'],
                 value: cause,
-                facts: [Format.duration(duration), ...Record.collect(kept, (key, held) => `${String.noCase()(key)}: ${Duration.isDuration(held) ? Format.duration(held) : Format.bytes(ByteSize.bytes(held))}`), ...(Array.isReadonlyArrayEmpty(asserted) ? [] : [`power assertions: ${Format.list(asserted)}`])],
+                facts: [Format.duration(duration), ...Record.collect(kept, (key, held) => `${String.noCase()(key)}: ${Duration.isDuration(held) ? Format.duration(held) : ByteSize.format(ByteSize.bytes(held))}`), ...(Array.isReadonlyArrayEmpty(asserted) ? [] : [`power assertions: ${Format.list(asserted)}`])],
             });
         },
     }),

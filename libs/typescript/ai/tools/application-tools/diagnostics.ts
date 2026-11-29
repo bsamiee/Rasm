@@ -46,7 +46,7 @@ const coalesce = (entries: readonly { readonly at: Option.Option<DateTime.Utc>; 
             const [low, high] = [Array.min(spelled, BY_VALUE), Array.max(spelled, BY_VALUE)];
             return BY_VALUE(low, high) === 0 ? piece : `${low} to ${high}`;
         });
-        const span = Option.map(Option.all([Array.lastNonEmpty(run).at, Array.headNonEmpty(run).at]), (ends) => Array.dedupe(ends.map(Format.instant)).join(' to '));
+        const span = Option.map(Option.all([Array.lastNonEmpty(run).at, Array.headNonEmpty(run).at]), (ends) => Array.dedupe(ends.map(DateTime.formatIso)).join(' to '));
         return new Line({ head: [...Option.toArray(span), ...(run.length > 1 ? [Format.count(run.length, { other: 'times' })] : [])], value: text.join('') });
     });
 };

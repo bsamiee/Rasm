@@ -1,4 +1,4 @@
-import { Array, ByteSize, Data, DateTime, Duration, Effect, Function, Match, Number, Option, Order, Path, Predicate, Record, Result, Schema, SchemaGetter, String } from 'effect';
+import { Array, Data, Duration, Effect, Function, Match, Number, Option, Order, Path, Predicate, Record, Result, Schema, SchemaGetter, String } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -54,9 +54,7 @@ const Format = {
             Match.orElse(() => units.format({ days, hours, minutes, seconds })),
         );
     },
-    bytes: ByteSize.format,
     percent: PERCENT.format,
-    instant: DateTime.formatIso,
     path: (url: string | URL) => Path.Path.use((path) => path.fromFileUrl(new URL(url))).pipe(Effect.provide(Path.layer), Effect.runSync),
     quoted: (text: string) => (AMBIGUOUS.test(text) ? `"${text}"` : text),
     list: (items: Iterable<string>) => LIST.format(items),

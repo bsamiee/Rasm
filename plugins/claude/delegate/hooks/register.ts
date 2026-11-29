@@ -173,7 +173,7 @@ const readAnswers = Effect.fnUntraced(function* (files: readonly string[], start
     return yield* Effect.forEach(fresh, ({ file, size }) => {
         const relative = path.relative(cwd, file);
         const shown = Option.getOrElse(Option.as(path.resolveWithin(cwd, relative), relative), () => file);
-        return Effect.map(ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes) ? Effect.asSome(fs.readFileString(file)) : Effect.succeedNone, (text) => new Line({ head: ['answer'], value: shown, facts: [Format.bytes(size)], rows: Option.match(text, { onNone: Array.empty, onSome: summarize }) }));
+        return Effect.map(ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes) ? Effect.asSome(fs.readFileString(file)) : Effect.succeedNone, (text) => new Line({ head: ['answer'], value: shown, facts: [ByteSize.format(size)], rows: Option.match(text, { onNone: Array.empty, onSome: summarize }) }));
     });
 });
 const execute = Effect.fnUntraced(function* (run: typeof Run.Type, agent: string) {
@@ -210,7 +210,7 @@ const execute = Effect.fnUntraced(function* (run: typeof Run.Type, agent: string
         Quiet: ({ sample: { cpu, write } }) =>
             Effect.succeed({
                 state: 'ended quiet',
-                rows: [new Line({ head: ['cpu'], value: Format.duration(cpu), facts: [`unchanged over ${Format.duration(QUIET.after)}`] }), ...Option.toArray(Option.map(write, ({ path: file, modified }) => new Line({ head: ['last write'], value: Format.instant(modified), facts: [file] })))],
+                rows: [new Line({ head: ['cpu'], value: Format.duration(cpu), facts: [`unchanged over ${Format.duration(QUIET.after)}`] }), ...Option.toArray(Option.map(write, ({ path: file, modified }) => new Line({ head: ['last write'], value: DateTime.formatIso(modified), facts: [file] })))],
             }),
     });
     return report(new Line({ head: ['run'], value: command.label, facts: [state, Format.duration(DateTime.distance(start, end))], rows: [...Option.toArray(Option.map(command.model, (model) => new Line({ head: ['model'], value: model }))), ...rows] }));
