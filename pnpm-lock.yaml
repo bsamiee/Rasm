@@ -997,9 +997,6 @@ importers:
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model
-      '@rasm/search':
-        specifier: workspace:*
-        version: link:../../../data/search
       '@rasm/uxp':
         specifier: workspace:*
         version: link:../../platform/uxp
