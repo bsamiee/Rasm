@@ -7,7 +7,7 @@
     "include": ["**/*", "package.json"],
     "references": [
         {
-            "path": "../../../../../libs/typescript/creative-cloud/uxp"
+            "path": "../../../../../libs/typescript/creative-cloud/platform/uxp"
         },
         {
             "path": "../../../../../libs/typescript/graphics/typography"
@@ -25,25 +25,25 @@
             "path": "../../../../../libs/typescript/system/process"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/object-model"
+            "path": "../../../../../libs/typescript/creative-cloud/platform/object-model"
         },
         {
             "path": "../../../../../libs/typescript/ai/mcp"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/indesign"
+            "path": "../../../../../libs/typescript/creative-cloud/applications/indesign"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/illustrator"
+            "path": "../../../../../libs/typescript/creative-cloud/applications/illustrator"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/extendscript"
+            "path": "../../../../../libs/typescript/creative-cloud/platform/extendscript"
         },
         {
             "path": "../../../../../libs/typescript/macos/current-process"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/desktop"
+            "path": "../../../../../libs/typescript/creative-cloud/platform/desktop"
         },
         {
             "path": "../../../../../libs/typescript/macos/applications"
@@ -52,7 +52,7 @@
             "path": "../../../../../libs/typescript/ai/tools/application-tools"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/acrobat"
+            "path": "../../../../../libs/typescript/creative-cloud/applications/acrobat"
         },
         {
             "path": "../../../../../libs/typescript/web/vite"

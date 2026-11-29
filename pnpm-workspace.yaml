@@ -2,7 +2,7 @@
 
 packages:
     - 'libs/typescript/*/*'
-    - 'libs/typescript/ai/tools/*'
+    - 'libs/typescript/*/*/*'
     - 'products/**'
     - 'tests/**'
     - 'plugins/*/*'

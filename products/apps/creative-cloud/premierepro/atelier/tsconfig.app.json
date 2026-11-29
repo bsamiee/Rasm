@@ -1,15 +1,15 @@
 {
-    "extends": "../../../../../libs/typescript/creative-cloud/uxp/tsconfig.base.json",
+    "extends": "../../../../../libs/typescript/creative-cloud/platform/uxp/tsconfig.base.json",
     "compilerOptions": {
         "noEmit": true
     },
     "exclude": ["vite.config.ts"],
     "references": [
         {
-            "path": "../../../../../libs/typescript/creative-cloud/uxp/tsconfig.lib.json"
+            "path": "../../../../../libs/typescript/creative-cloud/platform/uxp/tsconfig.lib.json"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/premierepro"
+            "path": "../../../../../libs/typescript/creative-cloud/applications/premierepro"
         }
     ]
 }

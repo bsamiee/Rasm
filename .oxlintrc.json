@@ -196,7 +196,7 @@
             }
         },
         {
-            "files": ["**/creative-cloud/*/host.ts"], // Adobe hosts run ES3 (ExtendScript) or ES5 (Acrobat SpiderMonkey 24), swc lowers syntax alone
+            "files": ["**/creative-cloud/*/*/host.ts"], // Adobe hosts run ES3 (ExtendScript) or ES5 (Acrobat SpiderMonkey 24), swc lowers syntax alone
             "rules": {
                 "complexity": "off",
                 "guard-for-in": "off",
@@ -230,7 +230,7 @@
             }
         },
         {
-            "files": ["**/creative-cloud/*/plugin.ts"], // UXP plugin runtime, its `execute_script` evaluates caller source
+            "files": ["**/creative-cloud/*/*/plugin.ts"], // UXP plugin runtime, `Uxp.evaluate` runs caller source
             "rules": { "typescript/no-implied-eval": "off", "typescript/no-unsafe-call": "off" }
         },
         {

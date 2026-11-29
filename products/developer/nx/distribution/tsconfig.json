@@ -6,7 +6,7 @@
     "include": ["**/*", "package.json"],
     "references": [
         {
-            "path": "../../../../libs/typescript/creative-cloud/uxp"
+            "path": "../../../../libs/typescript/creative-cloud/platform/uxp"
         },
         {
             "path": "../../../../libs/typescript/system/process"

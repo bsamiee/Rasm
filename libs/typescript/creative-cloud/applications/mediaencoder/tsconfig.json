@@ -1,0 +1,11 @@
+{
+    "extends": "../../platform/uxp/tsconfig.base.json",
+    "references": [
+        {
+            "path": "../../platform/uxp"
+        },
+        {
+            "path": "../../platform/object-model"
+        }
+    ]
+}

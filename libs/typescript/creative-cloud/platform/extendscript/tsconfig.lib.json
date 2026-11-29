@@ -1,0 +1,20 @@
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "lib": ["es2023"]
+    },
+    "exclude": ["dist", "host.ts", "node.ts", "vite.ts"],
+    "references": [
+        {
+            "path": "../../../data/search"
+        },
+        {
+            "path": "../object-model/tsconfig.lib.json"
+        }
+    ],
+    "nx": {
+        "sync": {
+            "ignoredDependencies": ["@rasm/process", "@rasm/vite"]
+        }
+    }
+}

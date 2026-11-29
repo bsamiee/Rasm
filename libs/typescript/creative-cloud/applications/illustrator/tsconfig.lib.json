@@ -1,0 +1,20 @@
+{
+    "extends": "../../platform/uxp/tsconfig.base.json",
+    "exclude": ["dist", "script.ts"],
+    "references": [
+        {
+            "path": "../../platform/uxp/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../data/search"
+        },
+        {
+            "path": "../../platform/object-model/tsconfig.lib.json"
+        }
+    ],
+    "nx": {
+        "sync": {
+            "ignoredDependencies": ["@rasm/extendscript"]
+        }
+    }
+}

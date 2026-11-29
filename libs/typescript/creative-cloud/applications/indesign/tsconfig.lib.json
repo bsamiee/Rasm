@@ -1,0 +1,24 @@
+{
+    "extends": "../../platform/uxp/tsconfig.base.json",
+    "include": ["uxp/**/*"],
+    "references": [
+        {
+            "path": "../../platform/uxp/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../graphics/typography"
+        },
+        {
+            "path": "../../../data/search"
+        },
+        {
+            "path": "../../../macos/applications"
+        },
+        {
+            "path": "../../platform/object-model/tsconfig.lib.json"
+        },
+        {
+            "path": "./tsconfig.shared.json"
+        }
+    ]
+}

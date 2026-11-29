@@ -1,5 +1,5 @@
 {
-    "extends": "../../../../../libs/typescript/creative-cloud/uxp/tsconfig.base.json",
+    "extends": "../../../../../libs/typescript/creative-cloud/platform/uxp/tsconfig.base.json",
     "compilerOptions": {
         "composite": false,
         "noEmit": true,
@@ -8,16 +8,16 @@
     "exclude": ["vite.config.ts"],
     "references": [
         {
-            "path": "../../../../../libs/typescript/creative-cloud/uxp/tsconfig.lib.json"
+            "path": "../../../../../libs/typescript/creative-cloud/platform/uxp/tsconfig.lib.json"
         },
         {
             "path": "../../../../../libs/typescript/graphics/typography"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/object-model/tsconfig.lib.json"
+            "path": "../../../../../libs/typescript/creative-cloud/platform/object-model/tsconfig.lib.json"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/indesign/tsconfig.lib.json"
+            "path": "../../../../../libs/typescript/creative-cloud/applications/indesign/tsconfig.lib.json"
         },
         {
             "path": "../../../../../libs/typescript/macos/applications"

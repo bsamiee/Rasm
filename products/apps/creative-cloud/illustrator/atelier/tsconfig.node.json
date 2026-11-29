@@ -6,7 +6,7 @@
     "include": ["vite.config.ts"],
     "references": [
         {
-            "path": "../../../../../libs/typescript/creative-cloud/uxp/tsconfig.node.json"
+            "path": "../../../../../libs/typescript/creative-cloud/platform/uxp/tsconfig.node.json"
         }
     ]
 }

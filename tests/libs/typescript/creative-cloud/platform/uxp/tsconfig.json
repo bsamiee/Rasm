@@ -1,0 +1,21 @@
+{
+    "extends": "../../../../../../libs/typescript/creative-cloud/platform/uxp/tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "types": ["node", "@adobe-uxp-types/uxp/with-protocol"]
+    },
+    "references": [
+        {
+            "path": "../../../../../../libs/typescript/creative-cloud/platform/uxp"
+        },
+        {
+            "path": "../../../../../../libs/typescript/creative-cloud/platform/object-model"
+        },
+        {
+            "path": "../../../../../../libs/typescript/ai/mcp"
+        },
+        {
+            "path": "../../../../../../libs/typescript/macos/applications"
+        }
+    ]
+}
