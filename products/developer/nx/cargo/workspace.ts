@@ -134,8 +134,9 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
         ],
         { concurrency: 'unbounded' },
     );
+    const stated = Array.findFirst(Array.zip(settings, layers), ([file, { resolver }]) => Option.map(Option.fromUndefinedOr(resolver['lockfile-path']), (at) => resolve(workspaceRoot, posix.dirname(posix.dirname(file)), at)));
     const lock = Option.map(relocated, (at) => resolve(metadata.workspace_root, at)).pipe(
-        Option.orElse(() => Array.findFirst(Array.zip(settings, layers), ([file, layer]) => Option.map(Option.fromUndefinedOr(layer.resolver['lockfile-path']), (at) => resolve(workspaceRoot, posix.dirname(posix.dirname(file)), at)))),
+        Option.orElse(() => stated),
         Option.getOrElse(() => join(metadata.workspace_root, LOCK)),
     );
     const enabled = Option.orElse(gated, () => Array.findFirst(layers, ({ unstable }) => Record.get(unstable, 'feature-unification'))).pipe(Option.contains<unknown>(true));
