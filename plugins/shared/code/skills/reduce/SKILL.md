@@ -28,9 +28,6 @@ Target `$target` (first argument, else path named in request) sets what sessions
 - Folder or project -> every file whole, then units in category order across them
 - Folder of projects -> each project as its own target
 - Symbol -> declaring file whole and every reader site
-- Suite -> suite and code under test whole, each unit one fixture or helper form across suite
-- Commit range -> changed paths at both revisions, each live file whole, each unit one category the range introduced
-- Empty target -> `sazandeh:ask` with candidates from `git status --short` and `git log -5 --stat`
 - Empty concern -> every category in list order, one per pass
 - Target spanning languages -> one sequence per language, contracts crossing them rebuilt on every side in one pass
 - Language with no reference -> its coding skill, `search:code` for declarations, and its central manifest
