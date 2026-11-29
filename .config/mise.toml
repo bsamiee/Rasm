@@ -48,6 +48,10 @@ _.path = "node_modules/.bin"
 ARTIFACTS_DIR = "{{config_root}}/.artifacts"
 CACHE_DIR     = "{{config_root}}/.cache"
 
+# --- [MANIFESTS]
+
+PIXI_WORKSPACE_MANIFEST = "{{config_root}}/.config/pixi.toml"
+
 # --- [ARTIFACTS]
 
 DOTNET_DbgMiniDumpName = "{{ env.ARTIFACTS_DIR }}/dotnet/dumps/%e-%p.dmp"
