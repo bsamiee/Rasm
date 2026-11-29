@@ -21,7 +21,7 @@
         },
         "wireframe": {
             "type": "string",
-            "description": "Folder of wireframe parts, one <part>.html per view id prefix"
+            "description": "Folder of wireframe pages; each views entry names one data-view section in one of its pages"
         },
         "memoryRoot": {
             "type": "string",
