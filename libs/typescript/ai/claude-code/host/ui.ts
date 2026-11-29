@@ -33,7 +33,7 @@ import { Array, Data, Effect, Function, Layer, type ManagedRuntime, Match, Optio
 import { settle } from '#/host/dispatch';
 import { call } from '#/host/platform';
 import { Engine } from '#/session/engine';
-import type { Element, Render, Row, Rows } from '#/ui/render';
+import type { Element, Render, Row } from '#/ui/render';
 import { Panes } from '#/ui/screen';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -149,7 +149,7 @@ function drawRow<C extends RenderComponent, S, R, E, F>($: EngineInterface, row:
     });
 }
 
-function drawByComponent<C extends keyof Rows<S, R, F>, S, R, E, F>($: EngineInterface, table: Rows<S, R, F>, state: S, component: C, e: Frozen<RenderInput<C>>, next: Drawn<C>, runtime: () => ManagedRuntime.ManagedRuntime<R, E>) {
+function drawByComponent<C extends RenderComponent, S, R, E, F>($: EngineInterface, table: { readonly [K in C]?: Row<K, S, R, F> }, state: S, component: C, e: Frozen<RenderInput<C>>, next: Drawn<C>, runtime: () => ManagedRuntime.ManagedRuntime<R, E>) {
     return drawRow($, table[component], state, e, next, runtime);
 }
 

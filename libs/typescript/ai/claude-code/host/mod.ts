@@ -15,13 +15,11 @@ import { Draft, Panes, Placed, Theme } from '#/ui/screen';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Hosted = keyof ReturnType<typeof registerHooks>;
-type Provided = Engine | Ledger | Draft | Panes | Placed | Plugin | Theme | FileSystem.FileSystem | KeyValueStore.KeyValueStore | ChildProcessSpawner.ChildProcessSpawner | Path.Path;
 type Table<R, F> = { readonly [N in Exclude<EventName, StreamingEventName>]?: Hook<N, R, F> };
-type Hooks<R, F> = Pick<Table<R, F>, Hosted> & { readonly 'turn.step'?: StreamHook<'turn.step', R, F> };
+type Provided = Engine | Ledger | Draft | Panes | Placed | Plugin | Theme | FileSystem.FileSystem | KeyValueStore.KeyValueStore | ChildProcessSpawner.ChildProcessSpawner | Path.Path;
 interface Mod<A, E, F, S = never> {
     readonly layer: Layer.Layer<A, E, Provided>;
-    readonly hooks: Hooks<A | Provided, F>;
+    readonly hooks: Pick<Table<A | Provided, F>, keyof ReturnType<typeof registerHooks>> & { readonly 'turn.step'?: StreamHook<'turn.step', A | Provided, F> };
     readonly tools?: Record.ReadonlyRecord<string, Tool<A | Provided, F>>;
     readonly agents?: Record.ReadonlyRecord<string, Agent>;
     readonly band?: { readonly press: (key: string) => Effect.Effect<unknown, F, A | Provided> };
@@ -33,11 +31,11 @@ interface Instance<A, E, F, S = never> {
     readonly tools: Record.ReadonlyRecord<string, Tool<A | Provided, F>>;
     readonly agents: Record.ReadonlyRecord<string, Agent>;
     readonly live: MutableRef.MutableRef<Option.Option<ManagedRuntime.ManagedRuntime<A | Provided, E | PlatformError.PlatformError>>>;
-    readonly turns: SubscriptionRef.SubscriptionRef<HashSet.HashSet<Option.Option<string>>>;
+    readonly turns: Parameters<typeof makeEngine>[1];
     readonly theme: Parameters<typeof makeTheme>[1];
     readonly placed: Parameters<typeof makePlaced>[1];
     readonly render: Mounted<S, A | Provided, F>;
-    readonly band: Option.Option<NonNullable<Mod<A, E, F, S>['band']> & { readonly rows: Ref.Ref<Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string>>> }>;
+    readonly band: Option.Option<NonNullable<Mod<A, E, F, S>['band']> & { readonly rows: Option.Option.Value<Parameters<typeof makeEngine>[2]> }>;
 }
 
 // --- [MODELS] --------------------------------------------------------------------------

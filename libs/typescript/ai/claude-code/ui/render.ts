@@ -10,24 +10,13 @@ type Element<R = never, F = never> = {
         readonly [K in keyof Props<N>]: K extends keyof ElementChildren ? Child<R, F> | readonly Child<R, F>[] : NonNullable<Props<N>[K]> extends (...args: infer A) => unknown ? (...args: A) => Effect.Effect<unknown, F, R> : Props<N>[K];
     };
 }[ElementName];
-type Keyed = 'Backdrop' | 'Pane';
-type Redraw<C extends RenderComponent> = (rewrite?: Partial<Frozen<RenderPropsOf[C]>>) => Effect.Effect<RenderElement, PlatformError.PlatformError>;
-type Row<C extends RenderComponent, S, R, F> = (e: Frozen<RenderInput<C>>, state: S, next: Redraw<C>) => Effect.Effect<Element<R, F> | RenderElement, F | PlatformError.PlatformError, R>;
-type Rows<S, R, F> = { readonly [C in Exclude<RenderComponent, Keyed>]?: Row<C, S, R, F> };
-interface Scene<S, R, F> {
-    readonly draw: Row<'Backdrop', S, R, F>;
-    readonly pointer?: (e: Frozen<UiPointerInput>, state: S) => Effect.Effect<unknown, F, R>;
-}
-interface Pane<S, R, F> extends Omit<PaneOpenArgs, 'id'> {
-    readonly draw: Row<'Pane', S, R, F>;
-    readonly closes?: Effect.Effect<boolean, F, R>;
-}
-type Render<S, R, F> = Rows<S, R, F> & {
+type Row<C extends RenderComponent, S, R, F> = (e: Frozen<RenderInput<C>>, state: S, next: (rewrite?: Partial<Frozen<RenderPropsOf[C]>>) => Effect.Effect<RenderElement, PlatformError.PlatformError>) => Effect.Effect<Element<R, F> | RenderElement, F | PlatformError.PlatformError, R>;
+type Render<S, R, F> = { readonly [C in Exclude<RenderComponent, 'Backdrop' | 'Pane'>]?: Row<C, S, R, F> } & {
     readonly state: Stream.Stream<S, F, R>;
-    readonly Backdrop?: Record.ReadonlyRecord<ThemeScene['scene'], Scene<S, R, F>>;
-    readonly Pane?: Record.ReadonlyRecord<PaneOpenArgs['id'], Pane<S, R, F>>;
+    readonly Backdrop?: Record.ReadonlyRecord<ThemeScene['scene'], { readonly draw: Row<'Backdrop', S, R, F>; readonly pointer?: (e: Frozen<UiPointerInput>, state: S) => Effect.Effect<unknown, F, R> }>;
+    readonly Pane?: Record.ReadonlyRecord<PaneOpenArgs['id'], Omit<PaneOpenArgs, 'id'> & { readonly draw: Row<'Pane', S, R, F>; readonly closes?: Effect.Effect<boolean, F, R> }>;
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export type { Element, Render, Row, Rows };
+export type { Element, Render, Row };
