@@ -322,9 +322,6 @@
         },
         {
             "path": "./plugins/claude/sazandeh"
-        },
-        {
-            "path": "./tests/plugins/claude/function-hooks"
         }
     ]
 }
