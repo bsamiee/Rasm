@@ -1005,6 +1005,26 @@ url = "https://download.docker.com/linux/static/test/x86_64/docker-cli_29.10.1.t
 checksum = "sha256:16bb7878c5bf13dd8c25575bcb0328aec7781200e3442e15ddaa20c14f276be9"
 url = "https://download.docker.com/mac/static/test/aarch64/docker-cli_29.10.1.tgz"
 
+[[tools."http:emsdk"]]
+version = "4.0.13"
+backend = "http:emsdk"
+specifiers = ["4.0.13"]
+
+[tools."http:emsdk".options]
+strip_components = "1"
+
+[tools."http:emsdk"."platforms.linux-x64"]
+checksum = "sha256:83b6443aa3c1af248a960e2ab29cf90954a84400a93a5ce595a6c3c602e865bf"
+url = "https://github.com/emscripten-core/emsdk/archive/refs/tags/4.0.13.tar.gz"
+
+[tools."http:emsdk"."platforms.macos-arm64"]
+checksum = "sha256:83b6443aa3c1af248a960e2ab29cf90954a84400a93a5ce595a6c3c602e865bf"
+url = "https://github.com/emscripten-core/emsdk/archive/refs/tags/4.0.13.tar.gz"
+
+[tools."http:emsdk"."platforms.windows-x64"]
+checksum = "sha256:83b6443aa3c1af248a960e2ab29cf90954a84400a93a5ce595a6c3c602e865bf"
+url = "https://github.com/emscripten-core/emsdk/archive/refs/tags/4.0.13.tar.gz"
+
 [[tools."http:error-prone"]]
 version = "2.53.0"
 backend = "http:error-prone"
