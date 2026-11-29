@@ -22,6 +22,10 @@
     },
     "exports": {
         ".": "./shell.ts",
+        "./script": "./syntax/script.ts",
+        "./invocation": "./analysis/invocation.ts",
+        "./dialect": "./syntax/dialect.ts",
+        "./edit": "./syntax/edit.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {

@@ -1,7 +1,8 @@
 import { tasks as projectGraph } from '@rasm/nx/graph';
 import type { Table, Verdict } from '@rasm/policy/rule';
 import { Call } from '@rasm/report';
-import type { Invocation, Script } from '@rasm/shell';
+import type { Invocation } from '@rasm/shell/invocation';
+import type { Script } from '@rasm/shell/script';
 import { Array, Effect, Equal, FileSystem, Function, Match, Option, Path, Predicate, Record, Schema, String } from 'effect';
 import { RedirOperator, type Stmt, type Word } from 'sh-syntax';
 import { covers, execute, findUp } from '#/rules/rule';

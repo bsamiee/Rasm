@@ -5,7 +5,7 @@ import type { Action } from '@rasm/policy/action';
 import { Policy } from '@rasm/policy/policy';
 import type { Table, Verdict } from '@rasm/policy/rule';
 import { Call } from '@rasm/report';
-import type { Invocation } from '@rasm/shell';
+import type { Invocation } from '@rasm/shell/invocation';
 import type { On } from 'claude-code';
 import { Array, Config, Duration, Effect, Equal, FileSystem, Glob, HashSet, Layer, Match, Option, Path, Predicate, Record, Ref, Schema, Semaphore, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';

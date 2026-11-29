@@ -1,5 +1,8 @@
 import type { Call as Next } from '@rasm/report';
-import type { Editor, Invocation, Script, Shell } from '@rasm/shell';
+import type { Shell } from '@rasm/shell';
+import type { Editor } from '@rasm/shell/edit';
+import type { Invocation } from '@rasm/shell/invocation';
+import type { Script } from '@rasm/shell/script';
 import { Array, Cause, Combiner, Duration, Effect, Equal, type FileSystem, Filter, Match, Option, Ordering, type Path, Predicate, Record, Reducer, Struct } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import { Action, byRun, Outcome, type scopes } from '#/action';

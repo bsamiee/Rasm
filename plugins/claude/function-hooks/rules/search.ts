@@ -1,5 +1,5 @@
 import type { FlagEdit, Table, Verdict } from '@rasm/policy/rule';
-import type { Invocation } from '@rasm/shell';
+import type { Invocation } from '@rasm/shell/invocation';
 import { Array, Cause, Effect, FileSystem, Match, Option, Record } from 'effect';
 import type { Word } from 'sh-syntax';
 import { covers, execute, findUp, patternOf, rewrite, roots } from '#/rules/rule';

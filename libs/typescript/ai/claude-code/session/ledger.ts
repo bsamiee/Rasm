@@ -1,5 +1,5 @@
 import type { Action } from '@rasm/policy/action';
-import type { Invocation } from '@rasm/shell';
+import type { Invocation } from '@rasm/shell/invocation';
 import type { Frozen, ToolCallInput, ToolCallResult } from 'claude-code';
 import { Context, Data, DateTime, Effect, Exit, HashMap, Layer, Match, Option, Schema, SubscriptionRef } from 'effect';
 

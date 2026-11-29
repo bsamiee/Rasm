@@ -1,4 +1,5 @@
-import { type Script, Shell } from '@rasm/shell';
+import { Shell } from '@rasm/shell';
+import type { Script } from '@rasm/shell/script';
 import { Array, Combiner, ConfigProvider, Duration, Effect, Equal, Exit, HashSet, Match, Number, Option, Predicate, Record, Ref, Stream, Struct } from 'effect';
 import { Action, byRun, Decision, Outcome, Scope, scopes } from '#/action';
 import { type Call, Compiled, compile, message, type Requirements, type Table, Tally } from '#/rule';

@@ -1,5 +1,6 @@
 import type { Call, Table, Verdict } from '@rasm/policy/rule';
-import type { Invocation, Script } from '@rasm/shell';
+import type { Invocation } from '@rasm/shell/invocation';
+import type { Script } from '@rasm/shell/script';
 import { Array, Effect, Equal, FileSystem, Match, Option, Path, Record, String } from 'effect';
 import { RedirOperator } from 'sh-syntax';
 import { covers, execute, rewrite } from '#/rules/rule';

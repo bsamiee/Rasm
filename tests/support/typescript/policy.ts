@@ -1,6 +1,7 @@
 import { layer as platform } from '@effect/platform-node/NodeServices';
 import type { Action } from '@rasm/policy/action';
-import { type Dialect, Shell } from '@rasm/shell';
+import { Shell } from '@rasm/shell';
+import type { Dialect } from '@rasm/shell/dialect';
 import { Effect, FileSystem, Layer, Option, Path, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';

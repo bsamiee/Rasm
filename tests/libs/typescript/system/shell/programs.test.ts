@@ -1,5 +1,6 @@
 import { assert, it } from '@effect/vitest';
-import { type Invocation, Shell } from '@rasm/shell';
+import { Shell } from '@rasm/shell';
+import type { Invocation } from '@rasm/shell/invocation';
 import { Array, Effect, FileSystem, Option, Order, Path, Result, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
