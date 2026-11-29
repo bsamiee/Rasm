@@ -20,7 +20,6 @@ interface Found {
 const COMMAND_NAME = /^<command-name>\/(?<name>[^<]+)<\/command-name>$/gmu;
 const FRONTMATTER = /^---\r?\n(?<yaml>[^]*?)\r?\n---(?:\r?\n|$)/u;
 const PATTERN_SEPARATOR = /\s*,\s*(?![^{]*\})/u;
-const MANIFEST = '.claude-plugin/plugin.json';
 const TEXT_PREFIX = 'skill:';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -60,7 +59,7 @@ class Skills extends Context.Service<
     static readonly #read = (e: Frozen<Args<'plugin.register'>>) =>
         Effect.gen(function* () {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const { skills: folders = [], agents: files } = yield* fs.readFileString(path.join(e.root, MANIFEST)).pipe(
+            const { skills: folders = [], agents: files } = yield* fs.readFileString(path.join(e.root, '.claude-plugin', 'plugin.json')).pipe(
                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('{}')),
                 Effect.flatMap(Schema.decodeEffect(Manifest)),
             );

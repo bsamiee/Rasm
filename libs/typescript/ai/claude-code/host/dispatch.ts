@@ -37,10 +37,6 @@ const findDeclared = <A>(named: Record.ReadonlyRecord<string, string>, declarati
         Record.findFirst(named, (name) => name === full),
         ([key]) => Option.map(Record.get(declarations, key), (declaration) => [key, declaration] as const),
     );
-const explain = (cause: Cause.Cause<unknown>) => {
-    const squashed = Cause.squash(cause);
-    return Predicate.isError(squashed) ? squashed.message : Formatter.format(squashed);
-};
 const blockOnce =
     <N extends 'classic.Stop' | 'classic.SubagentStop', R, F>(hook: Hook<N, R, F>, blocked: Ref.Ref<HashSet.HashSet<readonly [string | undefined, string]>>): Hook<N, R, F | PlatformError.PlatformError> =>
     (e, next) =>
@@ -62,7 +58,11 @@ const route = <R, F>(tools: Record.ReadonlyRecord<string, Tool<R, F>>, agents: R
             Plugin.use(({ tools: named }) =>
                 Option.match(findDeclared(named, tools, e.tool), {
                     onNone: () => next(e),
-                    onSome: ([key, tool]) => Effect.catchCause(tool.run(e, next), (cause) => Effect.as(Effect.logWarning('tool failed', cause).pipe(Effect.annotateLogs({ tool: key })), { deny: `${key}: ${explain(cause)}` })),
+                    onSome: ([key, tool]) =>
+                        Effect.catchCause(tool.run(e, next), (cause) => {
+                            const squashed = Cause.squash(cause);
+                            return Effect.as(Effect.logWarning('tool failed', cause).pipe(Effect.annotateLogs({ tool: key })), { deny: `${key}: ${Predicate.isError(squashed) ? squashed.message : Formatter.format(squashed)}` });
+                        }),
                 }),
             ),
         'agent.offer': (e, next) =>
