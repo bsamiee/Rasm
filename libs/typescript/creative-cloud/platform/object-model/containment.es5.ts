@@ -91,6 +91,7 @@ const specify = (containment: Containment, value: object): Step[] | undefined =>
     return undefined;
 };
 const Containment = {
+    parent: ({ parent }: { readonly parent: unknown }) => parent,
     kind: <O extends object, T extends object, const F extends Keys<F, T> = Record<never, never>>(
         row: { readonly is?: (value: object) => value is T; owner?(value: NoInfer<T>): unknown } & (
             | {

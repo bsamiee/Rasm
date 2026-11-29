@@ -18,12 +18,6 @@ const ModalState = Schema.Struct({
 class Notifications extends Context.Service<Notifications>()('@rasm/photoshop/events/notifications', {
     make: Effect.gen(function* () {
         const entered = yield* SubscriptionRef.make<Record.ReadonlyRecord<string, string>>({});
-        const toEvent = (name: string, descriptor: unknown) =>
-            Effect.succeedSome({
-                name,
-                target: Option.map(Schema.decodeUnknownOption(DocumentEvent)(descriptor), ({ documentID }) => format({ steps: [{ separator: '/', kind: 'document' satisfies keyof Photoshop['Service']['containment']['kinds'], selector: { _tag: 'Key', key: 'id', value: documentID } }] })),
-                detail: Option.none(),
-            });
         const track = (name: string, descriptor: unknown) =>
             Option.match(
                 Option.flatMap(Schema.decodeUnknownOption(ModalState)(descriptor), ({ level, kind, title }) => Option.map(Option.fromUndefinedOr(UndefinedOr.map(kind, Struct.get('_value')) ?? title), (operation) => ({ level, operation }))),
@@ -49,6 +43,15 @@ class Notifications extends Context.Service<Notifications>()('@rasm/photoshop/ev
     static readonly layer = Layer.effect(this, this.make);
     static readonly events = Stream.unwrap(Notifications.useSync(Struct.get('events')));
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const toEvent = (name: string, descriptor: unknown) =>
+    Effect.succeedSome({
+        name,
+        target: Option.map(Schema.decodeUnknownOption(DocumentEvent)(descriptor), ({ documentID }) => format({ steps: [{ separator: '/', kind: 'document' satisfies keyof Photoshop['Service']['containment']['kinds'], selector: { _tag: 'Key', key: 'id', value: documentID } }] })),
+        detail: Option.none(),
+    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -22,24 +22,23 @@ const ActiveTool = Schema.Struct({ key: Schema.String, title: Schema.String, cla
 
 class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/application/Photoshop', {
     make: Effect.sync(() => {
-        const documentOf = ({ parent }: { readonly parent: Document }) => parent;
-        const channel = Containment.kind({ items: (document: Document) => document.channels, key: Schema.Struct({ name: Schema.String }), by: { name: (document, name) => document.channels.getByName(String(name)) }, owner: documentOf });
+        const channel = Containment.kind({ items: (document: Document) => document.channels, key: { fields: { name: Schema.String } }, by: { name: (document, name) => document.channels.getByName(String(name)) }, owner: Containment.parent });
         return {
             containment: {
                 root: app,
                 kinds: {
                     document: Containment.kind({ items: (photoshop: typeof app) => photoshop.documents, key: Identified }),
-                    textFont: Containment.kind({ items: (photoshop: typeof app) => photoshop.fonts, key: Schema.Struct({ postScriptName: Schema.String }), by: { postScriptName: (photoshop, name) => photoshop.fonts.getByName(String(name)) } }),
+                    textFont: Containment.kind({ items: (photoshop: typeof app) => photoshop.fonts, key: { fields: { postScriptName: Schema.String } }, by: { postScriptName: (photoshop, name) => photoshop.fonts.getByName(String(name)) } }),
                     layer: Containment.kind({ items: (owner: Document | Document['layers'][number]) => owner.layers, key: Identified, nested: true, owner: ({ document }) => document }),
                     artboard: Containment.kind({ items: (document: Document) => document.artboards, key: Identified }),
                     componentChannel: channel,
                     alphaChannel: channel,
-                    colorSampler: Containment.kind({ items: (document: Document) => document.colorSamplers, owner: documentOf }),
+                    colorSampler: Containment.kind({ items: (document: Document) => document.colorSamplers, owner: Containment.parent }),
                     countItem: Containment.kind({ items: (document: Document) => document.countItems, owner: ({ parent }) => parent.parent }),
-                    guide: Containment.kind({ items: (document: Document) => document.guides, key: Identified, owner: documentOf }),
-                    historyState: Containment.kind({ items: (document: Document) => document.historyStates, key: Identified, owner: documentOf }),
-                    layerComp: Containment.kind({ items: (document: Document) => document.layerComps, key: Identified, owner: documentOf }),
-                    pathItem: Containment.kind({ items: (document: Document) => document.pathItems, key: Identified, owner: documentOf }),
+                    guide: Containment.kind({ items: (document: Document) => document.guides, key: Identified, owner: Containment.parent }),
+                    historyState: Containment.kind({ items: (document: Document) => document.historyStates, key: Identified, owner: Containment.parent }),
+                    layerComp: Containment.kind({ items: (document: Document) => document.layerComps, key: Identified, owner: Containment.parent }),
+                    pathItem: Containment.kind({ items: (document: Document) => document.pathItems, key: Identified, owner: Containment.parent }),
                 },
             } satisfies Containment,
         };
@@ -57,15 +56,15 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/
         Photoshop.play(Array.map(Struct.keys(reply.fields), (_property) => ({ _obj: 'get', _target: [{ _property }, { _ref, _enum: 'ordinal', _value: 'targetEnum' }] }))).pipe(Effect.flatMap((replies) => Schema.decodeUnknownEffect(reply)(Object.assign({}, ...replies))));
     static readonly application = Effect.map(Photoshop.property(Hosted), Struct.get('hostName'));
     static readonly activeTool = Effect.tryPromise({ try: () => core.getActiveTool(), catch: HostError.refused('active tool') }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(ActiveTool)));
+    static readonly #cancelled = (context: ExecutionContext) =>
+        Effect.callback<never>((resume) => {
+            Object.assign(context, { onCancel: () => resume(Effect.interrupt) });
+            return Effect.sync(() => Object.assign(context, { onCancel: undefined }));
+        });
     static readonly modal = Effect.fnUntraced(function* <A, E, R>(commandName: string, body: (context: ExecutionContext) => Effect.Effect<A, E, R>) {
         const services = yield* Effect.context<R>();
-        const cancelled = (context: ExecutionContext) =>
-            Effect.callback<never>((resume) => {
-                Object.assign(context, { onCancel: () => resume(Effect.interrupt) });
-                return Effect.sync(() => Object.assign(context, { onCancel: undefined }));
-            });
         const settled = yield* Effect.tryPromise({
-            try: (signal): Promise<unknown> => core.executeAsModal((context) => Effect.runPromiseExitWith(services)(Effect.raceFirst(body(context), cancelled(context)), { signal }), { commandName }),
+            try: (signal): Promise<unknown> => core.executeAsModal((context) => Effect.runPromiseExitWith(services)(Effect.raceFirst(body(context), Photoshop.#cancelled(context)), { signal }), { commandName }),
             catch: (cause) => Option.match(Schema.decodeUnknownOption(Rejected)(cause), { onNone: () => HostError.refused(commandName)(cause), onSome: ({ number: _tag }) => HostError.of({ _tag }, commandName)(cause) }),
         });
         return yield* yield* Effect.orDie(Schema.decodeUnknownEffect(Schema.declare((value: unknown): value is Exit.Exit<A, E> => Exit.isExit(value)))(settled));
@@ -81,7 +80,14 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/
             body,
         );
     static readonly suppressDialogs = UxpHost.preserve(app, { displayDialogs: constants.DialogModes.ERROR });
-    static readonly execute = (code: string, label: string) => Photoshop.modal(label, (context) => Photoshop.history(label, context, Photoshop.use(({ containment }) => UxpHost.execute(containment, code))));
+    static readonly execute = (code: string, label: string) =>
+        Photoshop.modal(label, (context) =>
+            Photoshop.history(
+                label,
+                context,
+                Photoshop.use(({ containment }) => UxpHost.execute(containment, code)),
+            ),
+        );
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
