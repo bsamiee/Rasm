@@ -112,22 +112,22 @@ class Policy {
         this.#compiled = Compiled.combineAll(Record.collect(rules, compile));
     }
 
-    appliesTo(kind: Action['_tag']): boolean {
+    appliesTo(kind: Action['_tag']) {
         return this.#compiled.kinds.includes(kind);
     }
 
-    forget(agent: Action['agent']): Effect.Effect<void> {
+    forget(agent: Action['agent']) {
         return Ref.update(
             this.#told,
             HashSet.filter(({ scope }) => !Equal.equals(scope, Scope.Agent({ agent }))),
         );
     }
 
-    clear(): Effect.Effect<void> {
+    clear() {
         return Ref.set(this.#told, HashSet.empty());
     }
 
-    decide<E, R>(action: Action, environment: Effect.Effect<Environment, E, R>): Effect.Effect<Decision, E | Effect.Error<Script['invocations']>, Requirements | R> {
+    decide<E, R>(action: Action, environment: Effect.Effect<Environment, E, R>) {
         const { shell, others } = this.#compiled;
         const decideOther = (other: Action) =>
             Effect.map(
@@ -153,7 +153,7 @@ class Policy {
         );
     }
 
-    #fresh(agent: Action['agent'], notes: Tally['notes']): Effect.Effect<readonly Outcome[]> {
+    #fresh(agent: Action['agent'], notes: Tally['notes']) {
         return Ref.modify(this.#told, (heard) => {
             const keyed = notes.map(({ outcome, once }) => ({ outcome, key: { said: Struct.omit(outcome, ['rules']), scope: scopes[once]({ agent }) } }));
             const fresh = Array.dedupeWith(keyed, (left, right) => Equal.equals(left.key.said, right.key.said)).filter(({ key }) => !HashSet.has(heard, key));
