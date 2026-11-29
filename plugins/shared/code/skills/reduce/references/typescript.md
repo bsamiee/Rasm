@@ -82,7 +82,7 @@ Command outputs read by their own rules:
 - Shared words: case per type (`ImageAsset`, `PdfAsset`) becomes one tagged union, member per value (`saveRequest`, `deleteRequest`) one keyed member
 - Files: families across files are one concept split apart or a shared word, and reading each file whole decides which
 - Importers: knip prints each importer with the members it reads (`refs: [Action.cases.Shell.make]`), and exits 0 with no finding
-- Entries: knip counts every entry export as used, so names an entry file exports that the outside import lines, docs, and skills never name are exports findings
+- Entries: knip counts every entry export as used, so entry names no outside import line, doc, or skill reads are exports findings
 - Clones: jscpd exits 1 whenever a pair prints, and the ranking reads its report regardless
 - Nesting: `nesting.json` holds `{"rules": {"max-nested-callbacks": ["error", {"max": 1}], "max-depth": ["error", {"max": 1}]}}`, exit 1 on any site
 - Limits: `.oxlintrc.json` sets `max-nested-callbacks` to 3 and `max-depth` to its default 4, and both count `Effect.gen` and `Effect.fn` generators
@@ -119,10 +119,16 @@ TypeScript keeps separate value and type spaces, merges declarations sharing a n
 - `as const satisfies Record<HostUnion, V>` proves every union case present and keeps each literal, where `: Record<string, V>` erases keys
 - `satisfies` over a record of handlers (`{ readonly [N in Events]: Hook<N> }`) types each handler by its key, in place of a stated type per handler
 - `const` type parameters (`<const L extends string>`) infer literal object fields and tuples from an argument, and callers drop `as const`
-- `Data.TaggedEnum.WithGenerics<1>` declares one generic tagged enum (`Answer<L>`), in place of one enum per element type
+- `Data.TaggedEnum.WithGenerics<1>` declares one generic tagged enum (`Answer<L>`) in place of one enum per element type
+- Generic enums keep alias `Answer<L>` beside definition interface `Answers`, as `this['A']` resolves only directly in `taggedEnum` (TS2526)
 - Stated return and local types restate inference, except on recursion, where an unannotated self-reference fails TS7023 or TS7024
 - Derived types inferring one member as `never` take one stated type there, and a helper tying a key to its value type stays
 - Rest parameters of generic tuple type can collapse inference to their constraint, and a first parameter typed apart (`mod, ...mods`) keeps it
+- Inferred shapes naming a type no export reaches fail TS2883 (dependency internal) or TS4020 (another file's private type)
+- Stated shapes and exports those errors need stay until the type's owner exports it
+- Parameters typed `{ readonly [K in C]?: Row<K> }` read `table[c]` as `Row<C>`, and an intersection holding that mapped type fails TS2345
+- Distributive host types (`RenderInput<C>`) read their discriminant as the whole union under a generic `C`, so a helper taking `c: C` beside the input stays
+- Optional tuple elements (`[A, A, A?, A?]`) type each element `A | undefined` when iterated, so a length range keeps its tuple union
 
 [SCHEMA]:
 - Unions: `Schema.TaggedUnion` gives `cases`, `guards`, `isAnyOf`, `match`, and `matchOrElse`, and `Schema.toTaggedUnion` adds them to a `Union`
@@ -136,6 +142,7 @@ TypeScript keeps separate value and type spaces, merges declarations sharing a n
 - ES modules export nothing by default, and declarations absent from the file's one `export { }` list under `[EXPORTS]` stay file-private
 - Package `exports` in `package.json` decides what other packages import, and module exports no entry lists stay package-internal through `#/` imports
 - Entries list files of public concepts alone, and builders, hook bodies, and dispatch other files of the package read sit in files no entry lists
+- Modules in an import cycle read no imported value at top level (`const invalidate = Engine.use(...)`), as ESM leaves the binding uninitialized until its module evaluates
 
 [EFFECT]:
 - Functions: `Effect.fnUntraced(function* (args) { })` or `Effect.fn('name')` replaces `(args) => Effect.gen(function* () { })`
@@ -150,7 +157,8 @@ TypeScript keeps separate value and type spaces, merges declarations sharing a n
 Host rules apply where a host checks code, each proved by one run of its check over a fresh build:
 - Claude Code mods: `claude plugin validate` follows `$` past an import into a `function` declaration alone, and rejects a `const` bound to an arrow
 - Rejections: `$` passed through a member call (`Draft.build($)`), a parameter, a destructured `const`, or a module `let` fails
-- Builders: services built from `$` keep a `function` builder named by its verb, with shape `ReturnType<typeof makeDraft>`, the builder in a file no entry lists and the class in its public file through `import type`
+- Builders: services built from `$` keep a `function` builder named by its verb, with shape `ReturnType<typeof makeDraft>`
+- Placement: builders sit in files no entry lists, and their class reads them in its public file through `import type`
 - Hooks: `on(...)` calls take statement position in a block-bodied thunk, as validate rejects `() => on(...).catch(h)` for returning its value
 - Event names: every `on(...)` event name is a string literal in the call, and registrations stay one thunk per event
 
@@ -173,12 +181,15 @@ TypeScript across the repository repeats patterns below, each a candidate the ma
 |  [11]   | Swallowed errors   | `Effect.option`, `Effect.ignore`, `orElseSucceed` over all of E | `catchReason` or `catchTag` for its one reason    |
 |  [12]   | Nested callbacks   | Nested `Option.match`, `Effect.flatMap`, generator at limit     | One `pipe` from innermost subject, `Match`        |
 |  [13]   | Entry per file     | Every source file an entry, builders beside public classes      | Concept entries, wiring in files no entry lists   |
+|  [14]   | Single-use types   | Alias, interface, or table type one declaration reads           | Type inline in that declaration                   |
 
 Rows hold under conditions below:
-- Row [01] -> families naming different jobs (`runHook` running effects beside type `Hook`) split, and each joined name takes its own job's word
-- Row [02] -> builders taking `$` in a Claude Code mod stay `function` declarations, and builders reading their own tag keep their stated shape
-- Row [03] -> functions taking `$` stay top-level `function` declarations in files no package entry lists, and functions a host calls by name stay what its registration reads
-- Row [13] -> validate follows `$` into functions imported from the module's own files, so wiring moves out of entry files with no host rule broken
+- Row [01] -> families naming different jobs (`runHook` running effects beside type `Hook`) split, each taking its own job's word
+- Row [01] -> pairs an API forces (generic tagged enum alias and definition) stay
+- Row [02] -> builders taking `$` in a Claude Code mod stay `function` declarations
+- Row [02] -> builders reading their own tag, or naming a type their dependency never exports, keep their stated shape
+- Row [03] -> functions taking `$` stay top-level `function` declarations in files no package entry lists
+- Row [03] -> functions a host calls by name stay what its registration reads
 - Row [04] -> constants more than one reader shares with no source stating them stay, file-private where one file reads them
 - Row [05] -> tables read by a decoded `string` keep `string` keys, as `Record.get` rejects a `string` over literal keys (TS2345)
 - Row [06] -> shapes a host or contract spells keep their fields, and recursive functions keep their stated return type
@@ -187,6 +198,8 @@ Rows hold under conditions below:
 - Row [09] -> host values no schema decodes (callback arguments a host passes) keep `??` at their one read
 - Row [11] -> finalizer cleanup and best-effort steps logged through `Effect.ignore(effect, { log })` stay
 - Row [12] -> generators at the `max-nested-callbacks` limit keep curried members or generator statements, neither adding a level
+- Row [13] -> validate follows `$` into functions imported from the module's own files, so wiring moves out of entry files with no host rule broken
+- Row [14] -> a type correlating a generic key with its value, or read again by a stated shape a compiler needs, stays
 
 ## [06]-[CHECK]
 

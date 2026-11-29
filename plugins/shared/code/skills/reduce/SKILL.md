@@ -28,7 +28,7 @@ Target `$target` (first argument, else path named in request) sets what sessions
 - Folder or project -> every file whole, then units in category order across them
 - Folder of projects -> each project as its own target
 - Symbol -> declaring file whole and every reader site
-- Empty concern -> every category in list order, one per pass
+- Empty concern -> categories in list order, each repeating until it holds no finding
 - Target spanning languages -> one sequence per language, contracts crossing them rebuilt on every side in one pass
 - Language with no reference -> its coding skill, `search:code` for declarations, and its central manifest
 
@@ -45,31 +45,32 @@ Skills load before first read of code, every matching line:
 
 ## [03]-[SEQUENCE]
 
-Sessions run one loop, one pass per unit, notes kept in one session scratch folder:
-1. Read: each target file whole, purpose per file (job, readers, how it runs), findings by category with site
+Sessions run one loop of small passes, notes kept in one session scratch folder:
+1. Read: each target file whole, then its readers and imports, purpose per file (job, readers, how it runs)
 2. Sources: core packages, standard library, and host of the language reference, then its central manifest whole, once per session
-3. Pick: cause whose rebuild removes the most code and surface, category list order breaking ties (or `$concern`), then its clearest unit, internal cuts before exports
-4. Map: declarations of picked unit alone, with readers, like work, and sources, as whole-target maps go stale at their first commit
+3. Pick: earliest category in list order holding a finding (or `$concern`), then its easiest form, every target file holding that form in one pass
+4. Map: declarations of picked form alone, with readers, like work, and sources, as whole-target maps go stale at their first commit
 5. Rebuild: each declaration with every reader, like-work site, and upstream cause in one change, no adapter, alias, old path, or mention left
 6. Check: reference check commands over pass paths, each alone in background, green
 7. Diff: `git diff -- <paths>` read whole under close rules, each regression rebuilt before commit
-8. Commit: pass paths alone staged, subject `refactor(<project>): <unit and category>`
-9. Re-rank: each touched file reread, finished findings struck, exposed findings added, then step 3
+8. Commit: pass paths alone staged, subject `refactor(<project>): <form and category>`
+9. Re-rank: each touched file reread, finished findings struck, exposed findings added, then step 3 from the first category
 10. Stop: no finding of `$concern` left in `$target` or in the manifests, entries, and readers its causes reach, or next decision belongs to user
 
-Passes stay focused, one cause over one unit, and large files reach their smaller form across many passes, each committing working code:
-- Order: clearest and largest cuts first, hand-rolled blocks packages replace going before polish on code inside them
-- Scope: findings of other causes join session findings with their site and wait for their own pass, and findings of any category one rebuild removes land in that pass
+Passes start once the read ends, and large files reach their smaller form across many passes, each committing working code:
+- Order: internal declarations before exports, exports before structure, as exporting or moving junk spends a pass a later cut repeats
+- Easiest: forms one reread proves (alias read once, name pair, wrapper, unread field) before rebuilds needing a package read
+- Owner: questions wait for the pass whose fork needs them, never a findings report or layout question before the first commit
+- Scope: findings of other categories wait in session notes with their site, and any finding one rebuild removes lands in that pass
 - Failure: cause read from its diagnostic before next edit, and same failure twice restores pass edits and records evidence new designs need
 
 ## [04]-[UNIT]
 
 Units hold one cause and every declaration, reader, and contract that must change to remove it, at sizes one whole read keeps in view and one check proves:
-- Size: one file, or one declaration with every reader and like-work site, files of one contract staying in one unit
-- Floor: findings of one category in one file joining one unit, never passes too small to move counts
+- Size: one form of finding (aliases read once, name pairs, wrappers) across every target file, with every reader and like-work site
 - Upstream: causes upstream move their unit there, every consumer rebuilt in one pass before any downstream change
 - Products: like work in more than one product goes to one member of their field's library, never one product importing another
-- Forks: representations decided by intended capability, policy, or preference no source states go to `sazandeh:ask` with each option's cost
+- Forks: representations only capability, policy, or preference decides go to `sazandeh:ask` with each option's cost once their pass begins
 - Delegation: one agent and map per unit, units sharing one declaration or manifest running in turn
 
 ## [05]-[READ]
@@ -104,7 +105,8 @@ Visibility levels narrow without removing capability:
 Readers resolve by symbol identity through each language's compiler tools its reference names, and `rg -nw` finds literals, comments, strings, and non-code mentions (docs, skills, manifests) alone. Readers decide shape:
 - Readers each rebuilding one value (key list, lookup, unwrap) -> declaration holding wrong shape
 - Readers reading one member alone -> shape wider than its use, unless it exposes less authority by design
-- No readers -> no removal reason, as public API, planned capability, and unread code stating its own fact stay, rebuilt to their source, an export public only because its file is a package entry counting as no public API
+- No readers -> public API, planned capability, and unread code stating its own fact stay unreported, rebuilt to their source
+- Entry-listed export with no outside reader -> no public API, narrowed by an exports pass
 
 Like work is code doing another declaration's job without reading it, found by behavior (members it calls, literals it spells, fields it declares, clones), sibling projects first. Reasons it skips the declaration are findings of their own, and sessions read both forms with their readers before either stays:
 - Shape too narrow for its second reader, or too wide and driving readers away -> one shape at its contract's width, both readers rebuilt
@@ -123,7 +125,7 @@ Constraints divide by their source:
 
 ## [07]-[CATEGORIES]
 
-Categories run in list order, most code deleted first, and no pass polishes code later passes delete. Each category is one concern value covering whole target, and its list names its forms, never its limit. Findings belong to the category naming their cause, and rebuilds come from their unit's map, as one finding's rebuild can differ from previous ones.
+Categories run in list order, junk inside modules first and exports, names, and placement last, as internal junk decides what a module exports and where it sits, and no pass polishes code later passes delete. Each category is one concern value covering whole target, and its list names its forms, never its limit. Findings belong to the category naming their cause, and rebuilds come from their unit's map, as one finding's rebuild can differ from previous ones.
 
 ### [07.1]-[REDUNDANT_CODE]
 
@@ -137,7 +139,34 @@ Redundant code repeats another declaration, or states facts no sink receives (an
 - Error variant restating source error -> source error passed through
 - Attribute, macro, or derive with generated members no reader reads -> removed with them, as generated members are declarations
 
-### [07.2]-[DUPLICATED_LOGIC]
+### [07.2]-[TYPES]
+
+Types follow states listed first, independent facts forming product types, exclusive states sum types, and behavior differing by parameter one parameterized type. Fewer, richer objects replace many weak ones, and passes rebuild consumers to their shape:
+- Type alias or interface read once, or read only to build another type (`Rows` read by `Render` alone) -> inlined into its reader
+- One concept under a name pair (`X` beside `Xs`, `x`, `makeX`, `XOf`) -> one declaration sharing type and value name, its builder a static
+- Pair a host or API keeps apart, proved by one compiler or validator run -> kept, its builder named by its verb and its type derived from it
+- Struct or interface per variant, or booleans encoding exclusive modes -> one tagged union over valid states, each case's data as its fields
+- Optional fields set together -> one optional record
+- Hand-written type restating value, builder, host, or package declaration -> type derived from its source, boundary decode where none exists
+- Types of one concept in more than one form -> one type, narrower forms derived at their reader
+- Wrapper type holding no rule, string type standing for closed set -> its value type, union of set
+- Readers narrowing wide shapes each time -> shape narrowed at construction
+- Interface or trait with one implementation -> concrete type, inherent members, or plain functions, method syntax alone being no reason
+- Implementations beyond one, public contract callers elsewhere fill, or public blanket `<Trait>Ext` continuing method chains -> interface kept
+- Nominal or stated type holding identity, invariant, public contract, or correlation inference loses -> kept
+
+### [07.3]-[PASS_THROUGH]
+
+Indirection adds no fact, and its body or value belongs at its caller:
+- Helper with one caller -> body moved into its caller, parameters bound to the caller's values, no copy left
+- Helper with more than one caller -> removed by rebuilding callers and their upstream, never by copying its body into each
+- Helper restating host, package, or tree member -> duplicated-logic finding, never inlined first
+- Wrapper calling one member unchanged -> direct call to the member
+- Local read once restating value or name -> value at its reader
+- Parameter the callee derives, or every caller passes alike with no public contract varying it -> value derived or folded inside it
+- Helper holding type parameter relating its arguments, host constraint, recursion, or value computed once -> kept
+
+### [07.4]-[DUPLICATED_LOGIC]
 
 Logic standard libraries, hosts, packages, or the tree hold goes to their member, rebuilds ordered by lines removed, largest first:
 - Parser, codec, retry, formatter, or host operation (process, path, dialog) written by hand -> package or host member doing the job
@@ -147,20 +176,7 @@ Logic standard libraries, hosts, packages, or the tree hold goes to their member
 - Member compilers or generators write -> attribute, derive, or record form with identical serialization
 - Walk repeated over one input, or parallel tables keyed by one discriminator -> one walk with keyed lookups, one keyed table
 
-### [07.3]-[TYPES]
-
-Types follow states listed first, independent facts forming product types, exclusive states sum types, and behavior differing by parameter one parameterized type. Fewer, richer objects replace many weak ones, and passes rebuild consumers to their shape:
-- Struct or interface per variant, or booleans encoding exclusive modes -> one tagged union over valid states, each case's data as its fields
-- Optional fields set together -> one optional record
-- Hand-written type restating value, builder, host, or package declaration -> type derived from its source, boundary decode where none exists
-- Types of one concept in more than one form -> one type, narrower forms derived at their reader
-- Wrapper type holding no rule, string type standing for closed set, alias read once -> its value type, union of set, type inline
-- Readers narrowing wide shapes each time -> shape narrowed at construction
-- Interface or trait with one implementation -> concrete type, inherent members, or plain functions, method syntax alone being no reason
-- Implementations beyond one, public contract callers elsewhere fill, or public blanket `<Trait>Ext` continuing method chains -> interface kept
-- Nominal or stated type holding identity, invariant, public contract, or correlation inference loses -> kept
-
-### [07.4]-[LITERALS]
+### [07.5]-[LITERALS]
 
 Literals and facts with no source chosen take one or go, never through constants, strings, or enums renaming them:
 - Constant read once, renaming its value alone -> value inline at its reader
@@ -174,25 +190,17 @@ Literals and facts with no source chosen take one or go, never through constants
 - Product fact inside library (rule table, name, path) -> product passing it as caller data, library taking its general form
 - Constant shared by readers with no source stating it, or value compiled once at module scope (pattern, schema, formatter) -> kept
 
-### [07.5]-[PASS_THROUGH]
+### [07.6]-[NESTING]
 
-Indirection adds no fact, and its body or value belongs at its caller:
-- Helper with one caller -> body moved into its caller, parameters bound to the caller's values, no copy left
-- Helper with more than one caller -> removed by rebuilding callers and their upstream, never by copying its body into each
-- Helper restating host, package, or tree member -> duplicated-logic finding, never inlined first
-- Wrapper calling one member unchanged -> direct call to the member
-- Local read once restating value or name -> value at its reader
-- Parameter the callee derives, or every caller passes alike with no public contract varying it -> value derived or folded inside it
-- Helper holding type parameter relating its arguments, host constraint, recursion, or value computed once -> kept
+Nesting counts levels of logic readers hold open, in any language, up to the project's limit (3 in CLAUDE.md). Data literals, schema declarations, and markup trees count for none, and logic inside their callbacks counts, single-expression closures with no branch or loop counting none. Ragged depth (stepping in, back, and in again) writes step chains as trees, and passes rebuild it below the limit. Each level takes the first rebuild that holds:
+1. Name each level by its verb (decode, look up, choose, apply)
+2. Remove steps changing no value later steps read and no observable effect
+3. Replace level with member performing it
+4. Restate dependent steps (unwrap inside unwrap, failure handling per step) as one flat chain, and combine independent steps
+5. Turn decisions over more than one evaluated value into one tuple match, inner conditions into arm guards, loops in loops into one pipeline
+6. Move decisions every caller repeats into callee signature, and rebuild each caller
 
-### [07.6]-[STRUCTURE]
-
-Files and folders hold one concept and one role each, as placement decides what each module exposes and to whom:
-- File mixing a concept's public declarations with wiring only its package reads (builders, hook bodies, dispatch) -> split by role, wiring in a file no entry lists
-- Package entry per file, or entries outside readers import one or two names from -> entries per concept, files of one concept joined
-- Folder mixing roles (hosting beside features beside plumbing) -> one folder per role, each file moved with every reader rebuilt
-- One-declaration file -> merged into the file of its concept
-- Declaration its readers reach only through another concept's module -> moved to the module of its own concept
+Rebuilds keep evaluation order, short-circuiting, laziness, errors, cancellation, and resource scope. Bodies moved to helpers, closures bound to names, joined lines, and raised print widths keep their depth.
 
 ### [07.7]-[EXPORTS]
 
@@ -206,35 +214,33 @@ Exports state capability once, under one name per concept, at the narrowest visi
 - Export letting readers change module state -> module-private, readers on its operations
 - Dependency row after its last import goes -> removed, catalog row kept
 
-### [07.8]-[NESTING]
-
-Nesting counts levels of logic readers hold open, in any language, up to the project's limit (3 in CLAUDE.md). Data literals, schema declarations, and markup trees count for none, and logic inside their callbacks counts, single-expression closures with no branch or loop counting none. Ragged depth (stepping in, back, and in again) writes step chains as trees, and passes rebuild it below the limit. Each level takes the first rebuild that holds:
-1. Name each level by its verb (decode, look up, choose, apply)
-2. Remove steps changing no value later steps read and no observable effect
-3. Replace level with member performing it
-4. Restate dependent steps (unwrap inside unwrap, failure handling per step) as one flat chain, and combine independent steps
-5. Turn decisions over more than one evaluated value into one tuple match, inner conditions into arm guards, loops in loops into one pipeline
-6. Move decisions every caller repeats into callee signature, and rebuild each caller
-
-Rebuilds keep evaluation order, short-circuiting, laziness, errors, cancellation, and resource scope. Bodies moved to helpers, closures bound to names, joined lines, and raised print widths keep their depth.
-
-### [07.9]-[NAMES]
+### [07.8]-[NAMES]
 
 Names state what things are in their field's words, one name per concept, and names hosts, wire formats, or tools resolve stay exact:
-- Pair differing in case, affix, or joined word (`X` and `x`, `makeX`, `XOf`) for one fact -> one name, type and value sharing it where allowed
-- Pair host constraints keep apart, proved by probe of host check -> builder named by its verb, its type derived from it
 - Joined word naming job other than its pair's (`runHook` beside `Hook`, running effects and no hook) -> name of its own job
 - Word no field documentation uses -> field term, renamed through language tooling in every reference, file, folder, and doc
 - Name restating its module or mechanism -> noun for value, verb for function
 - Folder or file named by mechanism -> named by concept
+- File or folder repeating its parent's word (`mod/mod.ts`) -> parent's word dropped
+
+### [07.9]-[STRUCTURE]
+
+Files and folders hold one concept and one role each, as placement decides what each module exposes and to whom:
+- File mixing public declarations with wiring its package alone reads (builders, hook bodies, dispatch) -> wiring in a file no entry lists
+- Package entry per file, or entries outside readers import a name or so from -> entries per concept, files of one concept joined
+- Folder mixing roles (hosting beside features beside plumbing) -> one folder per role, each file moved with every reader rebuilt
+- One-declaration file -> merged into the file of its concept
+- Declaration its readers reach only through another concept's module -> moved to the module of its own concept
+- Move creating an import cycle -> declaration both sides read moved up into the module upstream of both, or deleted whole, never a lazy wrapper
 
 ## [08]-[CLOSE]
 
 Passes close on green check and whole read of their own diff:
 - Counts: lines, internal members, helpers, exports, and nesting rise nowhere across pass paths, and the category's own count falls
-- Exceptions: names pass holding counts and removing its coined or paired name, nesting pass lowering depth with lines free to rise, structure pass lowering entry exports with lines free to hold
+- Exceptions: names passes hold counts, nesting passes lower depth as lines rise, and structure passes lower entry exports as lines hold
 - Exports: one more only where it deletes re-derivations in more than one reader
-- Shuffles: no removed form back under another name, file, wrapper, alias, constant, string, or new type, erased to untyped read, or missing cases, a declaration moved to the file its visibility needs counting as a rebuild where entry exports fall
+- Shuffles: no removed form back under another name, file, wrapper, alias, constant, string, new type, untyped read, or missing case
+- Moves: a declaration moved to the file its visibility needs counts as a rebuild where entry exports fall
 - Regression in diff -> rebuilt before its pass commits, never left for later passes
 
 Scratch notes go once the session's last pass commits.
