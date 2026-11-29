@@ -89,3 +89,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 export { Shell };
+export type { Invocation } from '#/analysis/invocation';
+export type { Dialect } from '#/syntax/dialect';
+export type { Editor } from '#/syntax/edit';
+export type { Script, ShellError } from '#/syntax/script';

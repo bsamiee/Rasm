@@ -1,14 +1,11 @@
 import type { Call as Next } from '@rasm/report';
-import type { Shell } from '@rasm/shell';
+import type { Editor, Invocation, Script, Shell } from '@rasm/shell';
 import { Array, Cause, Combiner, Duration, Effect, Equal, type FileSystem, Filter, Match, Option, Ordering, type Path, Predicate, Record, Reducer, Struct } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import { Action, byRun, Outcome, type scopes } from '#/action';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Script = Effect.Success<ReturnType<Shell['Service']['read']>>;
-type Editor = Parameters<Parameters<Shell['Service']['edit']>[1]>[0];
-type Invocation = Effect.Success<Script['invocations']>[number];
 type Kind = Action['_tag'];
 type NonShell = Exclude<Kind, 'Shell'>;
 type Requirements = Shell | FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner;
@@ -216,4 +213,4 @@ const compile = (rule: string, row: NonNullable<Table[string]>): Compiled =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Call, compile, Compiled, type FlagEdit, type Invocation, message, type ProgramRow, type Requirements, type Script, type Table, Tally, type Verdict };
+export { type Call, compile, Compiled, type FlagEdit, message, type ProgramRow, type Requirements, type Table, Tally, type Verdict };

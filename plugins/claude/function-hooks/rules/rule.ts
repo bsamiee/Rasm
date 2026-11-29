@@ -1,5 +1,6 @@
-import type { Invocation, Verdict } from '@rasm/policy/rule';
+import type { Verdict } from '@rasm/policy/rule';
 import { run } from '@rasm/process';
+import type { Invocation } from '@rasm/shell';
 import { Array, Effect, FileSystem, Function, Option, Path } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -1739,6 +1739,9 @@ importers:
       '@rasm/report':
         specifier: workspace:*
         version: link:../../../libs/typescript/ai/report
+      '@rasm/shell':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/system/shell
       '@rasm/vite':
         specifier: workspace:*
         version: link:../../../libs/typescript/web/vite
@@ -1772,6 +1775,9 @@ importers:
       '@rasm/report':
         specifier: workspace:*
         version: link:../../../libs/typescript/ai/report
+      '@rasm/shell':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/system/shell
       '@rasm/vite':
         specifier: workspace:*
         version: link:../../../libs/typescript/web/vite

@@ -1,12 +1,11 @@
 import type { Action } from '@rasm/policy/action';
-import type { Shell } from '@rasm/shell';
+import type { Invocation } from '@rasm/shell';
 import type { Frozen, ToolCallInput, ToolCallResult } from 'claude-code';
 import { Context, Data, DateTime, Effect, Exit, HashMap, Layer, Match, Option, Schema, SubscriptionRef } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Command = Pick<typeof Action.cases.Shell.Type, 'command' | 'run'>;
-type Invocation = Effect.Success<Effect.Success<ReturnType<Shell['Service']['read']>>['invocations']>[number];
 type Facts = Partial<Pick<Use, 'end' | 'ran' | 'rules' | 'task' | 'output' | 'commit' | 'programs' | 'changes'>>;
 
 // --- [MODELS] --------------------------------------------------------------------------

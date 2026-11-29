@@ -1,11 +1,10 @@
-import { Shell } from '@rasm/shell';
+import { type Script, Shell } from '@rasm/shell';
 import { Array, Combiner, ConfigProvider, Duration, Effect, Equal, Exit, HashSet, Match, Number, Option, Predicate, Record, Ref, Stream, Struct } from 'effect';
 import { Action, byRun, Decision, Outcome, Scope, scopes } from '#/action';
 import { type Call, Compiled, compile, message, type Requirements, type Table, Tally } from '#/rule';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Script = Call['script'];
 type Environment = Required<Pick<Parameters<Shell['Service']['read']>[1], 'cwd' | 'dialect'>>;
 type Settled = Pick<Tally, 'faults' | 'move' | 'notes' | 'reasons'> & { readonly script: Script; readonly rules: readonly string[] };
 interface Progress extends Pick<Tally, 'faults' | 'move' | 'notes'> {

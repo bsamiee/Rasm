@@ -1,14 +1,11 @@
 import { assert, it } from '@effect/vitest';
-import { Shell } from '@rasm/shell';
+import { type Invocation, Shell } from '@rasm/shell';
 import { Array, Effect, FileSystem, Option, Order, Path, Result, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
 import { Dialects, Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-type Read = Effect.Success<ReturnType<Shell['Service']['read']>>;
-type Invocation = Effect.Success<Read['invocations']>[number];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

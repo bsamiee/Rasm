@@ -1,4 +1,5 @@
-import type { Invocation, Table, Verdict } from '@rasm/policy/rule';
+import type { Table, Verdict } from '@rasm/policy/rule';
+import type { Invocation } from '@rasm/shell';
 import { Array, Effect, FileSystem, HashSet, Match, Option, String } from 'effect';
 import type { Word } from 'sh-syntax';
 import { covers, patternOf, roots } from '#/rules/rule';

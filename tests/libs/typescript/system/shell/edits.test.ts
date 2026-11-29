@@ -1,13 +1,11 @@
 import { assert, it } from '@effect/vitest';
-import { Shell } from '@rasm/shell';
+import { type Editor, type Script, Shell } from '@rasm/shell';
 import { Array, Effect, Option } from 'effect';
 import { createSourceIndex, type Node, walk } from 'sh-syntax';
 import { Dialects, Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Script = Effect.Success<ReturnType<Shell['Service']['read']>>;
-type Editor = Parameters<Parameters<Shell['Service']['edit']>[1]>[0];
 type Within = Parameters<Parameters<Shell['Service']['edit']>[1]>[1];
 type Scripts = Readonly<Record<'pair' | 'one' | 'single' | 'double', Script>>;
 type Found = <T extends Node['type']>(type: T, written: string) => Extract<Node, { readonly type: T }>;

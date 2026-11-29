@@ -1,4 +1,5 @@
-import type { Call, Invocation, Table } from '@rasm/policy/rule';
+import type { Call, Table } from '@rasm/policy/rule';
+import type { Invocation } from '@rasm/shell';
 import { Array, Effect, FileSystem, Glob, Option, Path, Record } from 'effect';
 import type { Assign, Stmt } from 'sh-syntax';
 import { findUp } from '#/rules/rule';

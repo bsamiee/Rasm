@@ -16,6 +16,7 @@
         "@rasm/policy": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/report": "workspace:*",
+        "@rasm/shell": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

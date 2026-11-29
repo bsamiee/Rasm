@@ -1,13 +1,11 @@
 import { assert, it } from '@effect/vitest';
-import { Shell } from '@rasm/shell';
+import { type Invocation, Shell } from '@rasm/shell';
 import { Array, Effect, Equal, Match, Option, Path, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';
 import { Dialects, Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Script = Effect.Success<ReturnType<Shell['Service']['read']>>;
-type Invocation = Effect.Success<Script['invocations']>[number];
 type Recorded = Effect.Success<ReturnType<Oracle['Service']['run']>>['records'][number];
 type Origin = Extract<Invocation['words'][number]['field']['pieces'][number], { readonly _tag: 'Unknown' }>['origin'];
 

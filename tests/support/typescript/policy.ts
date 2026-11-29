@@ -1,6 +1,6 @@
 import { layer as platform } from '@effect/platform-node/NodeServices';
 import type { Action } from '@rasm/policy/action';
-import { Shell } from '@rasm/shell';
+import { type Dialect, Shell } from '@rasm/shell';
 import { Effect, FileSystem, Layer, Option, Path, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
@@ -16,7 +16,7 @@ const variables = { PATH: '/usr/bin:/bin', GIT_CONFIG_GLOBAL: '/dev/null', GIT_C
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const services = Layer.provideMerge(Layer.effect(Shell, Shell.make({ processor })), platform);
-const environment = (cwd: string = import.meta.dirname): Effect.Effect<{ readonly dialect: Effect.Success<Probe>; readonly cwd: string }, Effect.Error<Probe>, Shell> =>
+const environment = (cwd: string = import.meta.dirname): Effect.Effect<{ readonly dialect: Dialect; readonly cwd: string }, Effect.Error<Probe>, Shell> =>
     Effect.map(
         Shell.use((shell) => shell.dialect({ shell: '/bin/bash', environment: { PATH: variables.PATH }, timeout: '1 minute' })),
         (dialect) => ({ dialect, cwd }),

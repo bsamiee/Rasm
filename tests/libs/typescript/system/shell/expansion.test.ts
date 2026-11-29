@@ -1,12 +1,11 @@
 import { assert, it } from '@effect/vitest';
-import { Shell } from '@rasm/shell';
+import { type Script, Shell } from '@rasm/shell';
 import { Arbitrary, Array, Effect, FileSystem, Formatter, Match, Option, Path, Record, Redacted, Schema, Struct } from 'effect';
 import { walk, type Word } from 'sh-syntax';
 import { charsets, Dialects, Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Script = Effect.Success<ReturnType<Shell['Service']['read']>>;
 type Expansion = ReturnType<Script['expand']>[0];
 type Field = Extract<Expansion, { readonly _tag: 'Expanded' }>['fields'][number];
 type Recorded = Effect.Success<ReturnType<Oracle['Service']['run']>>['records'][number];
