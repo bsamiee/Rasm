@@ -13,9 +13,7 @@ interface Progress extends Pick<Tally, 'faults' | 'move' | 'notes'> {
     readonly trail: Array.NonEmptyReadonlyArray<{ readonly script: Script; readonly by: readonly string[] }>;
     readonly written: Option.Option<Pick<Tally, 'move' | 'notes'>>;
 }
-interface Edits extends Pick<Tally, 'faults'> {
-    readonly edits: readonly Tally['edits'][number]['edit'][];
-    readonly rules: readonly string[];
+interface Edits extends Pick<Tally, 'edits' | 'faults'> {
     readonly script: Option.Option<Script>;
 }
 interface Result extends Pick<Tally, 'faults' | 'notes' | 'reasons'> {
@@ -95,15 +93,15 @@ const decideShell = Effect.fnUntraced(function* <E, R>(action: Call['action'], r
     const [shell, { dialect, cwd }] = yield* Effect.all([Shell, environment]);
     const written = yield* shell.read(action.command, { dialect, cwd });
     const [asked, words] = [{ run: action.run, notes: [] }, Number.sumAll((yield* written.invocations).flatMap(({ leaves }) => leaves).map((invocation) => invocation.words.length))];
-    const attempt = (script: Script, edits: Edits['edits']) => Effect.exit(shell.edit(script, (editor, within) => edits.flatMap((each) => each(editor, within))));
+    const attempt = (script: Script, edits: Edits['edits']) => Effect.exit(shell.edit(script, (editor, within) => edits.flatMap(({ edit }) => edit(editor, within))));
     const apply = (script: Script) =>
-        Effect.fnUntraced(function* (held: Edits, { rule, edit }: Tally['edits'][number]) {
+        Effect.fnUntraced(function* (held: Edits, edit: Edits['edits'][number]) {
             const joined = yield* attempt(script, [...held.edits, edit]);
-            const alone = Exit.isFailure(joined) && Array.isReadonlyArrayNonEmpty(held.rules) ? yield* attempt(script, [edit]) : joined;
+            const alone = Exit.isFailure(joined) && Array.isReadonlyArrayNonEmpty(held.edits) ? yield* attempt(script, [edit]) : joined;
             return Match.value({ joined, alone, idle: Option.exists(held.script, ({ source }) => source === script.source) }).pipe(
-                Match.when({ joined: Exit.isSuccess }, ({ joined: { value } }): Edits => ({ ...held, edits: [...held.edits, edit], rules: [...held.rules, rule], script: Option.some(value) })),
-                Match.when({ alone: Exit.isSuccess, idle: true }, ({ alone: { value } }): Edits => ({ ...held, edits: [edit], rules: [rule], script: Option.some(value) })),
-                Match.when({ alone: Exit.isFailure }, ({ alone: { cause } }): Edits => ({ ...held, faults: [...held.faults, `${rule}: its rewrite could not apply, so the call ran without it: ${message(cause)}`] })),
+                Match.when({ joined: Exit.isSuccess }, ({ joined: { value } }): Edits => ({ ...held, edits: [...held.edits, edit], script: Option.some(value) })),
+                Match.when({ alone: Exit.isSuccess, idle: true }, ({ alone: { value } }): Edits => ({ ...held, edits: [edit], script: Option.some(value) })),
+                Match.when({ alone: Exit.isFailure }, ({ alone: { cause } }): Edits => ({ ...held, faults: [...held.faults, `${edit.rule}: its rewrite could not apply, so the call ran without it: ${message(cause)}`] })),
                 Match.orElse(() => held),
             );
         });
@@ -111,9 +109,9 @@ const decideShell = Effect.fnUntraced(function* <E, R>(action: Call['action'], r
         const { script } = Array.lastNonEmpty(trail);
         const invocations = (yield* script.invocations).flatMap(({ leaves }) => leaves);
         const sum = Tally.combineAll(yield* Effect.forEach(rounds, (decide) => decide({ action, script, invocations, cwd, shell, run: reached.run })));
-        const edited = yield* Effect.reduce(Array.isReadonlyArrayNonEmpty(sum.reasons) ? [] : sum.edits, (): Edits => ({ edits: [], rules: [], script: Option.none(), faults: [] }), apply(script));
-        const before = Array.dedupe(trail.flatMap(({ by }) => by));
-        const editors = Array.dedupe([...before, ...edited.rules]);
+        const edited = yield* Effect.reduce(Array.isReadonlyArrayNonEmpty(sum.reasons) ? [] : sum.edits, (): Edits => ({ edits: [], script: Option.none(), faults: [] }), apply(script));
+        const [before, by] = [Array.dedupe(trail.flatMap((seen) => seen.by)), edited.edits.map((each) => each.rule)];
+        const editors = Array.dedupe([...before, ...by]);
         const held = { move: byRun(sum.move.run, reached.run) === 1 ? sum.move : reached, notes: [...told, ...sum.notes], faults: [...failed, ...sum.faults, ...edited.faults] };
         const kept = Option.getOrElse(first, () => ({ move: held.move, notes: held.notes }));
         const rewritten = Option.filter(edited.script, ({ source }) => source !== script.source);
@@ -126,7 +124,7 @@ const decideShell = Effect.fnUntraced(function* <E, R>(action: Call['action'], r
             ),
             Match.when({ rewritten: Match.defined, cycled: true }, () => revert(`undo each other (${sources.join(' then ')})`)),
             Match.when({ rewritten: Match.defined, endless: true }, () => revert(`never settle (${trail.length} rounds, the last ${sources.at(-1)})`)),
-            Match.when({ rewritten: Match.defined }, ({ rewritten: next }) => [[], Option.some({ ...held, written: Option.some(kept), trail: Array.append(trail, { script: next, by: edited.rules }) })] as const),
+            Match.when({ rewritten: Match.defined }, ({ rewritten: next }) => [[], Option.some({ ...held, written: Option.some(kept), trail: Array.append(trail, { script: next, by }) })] as const),
             Match.when({ moved: true }, () => [[], Option.some({ ...held, written: Option.some(kept), trail })] as const),
             Match.orElse(() => [[{ ...held, script, rules: before, reasons: [] }], Option.none()] as const),
         );
