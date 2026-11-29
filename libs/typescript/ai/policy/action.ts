@@ -38,7 +38,7 @@ class Outcome extends Data.Class<{
     static readonly of = (rules: Array.NonEmptyReadonlyArray<string>, { subject, reason, values = {}, next }: Pick<Outcome, 'subject' | 'reason'> & { readonly values?: Outcome['values']; readonly next?: Call }) => new Outcome({ rules, subject, reason, values, next: Option.fromUndefinedOr(next) });
 }
 const Decision = Data.taggedEnum<Decision>();
-const byRun = Order.mapInput(Number.Order, (run: (typeof Action.cases.Shell.Type)['run']) => Action.cases.Shell.fields.run.literals.indexOf(run));
+const byRun = Order.mapInput(Number.Order, ({ run }: Pick<typeof Action.cases.Shell.Type, 'run'>) => Action.cases.Shell.fields.run.literals.indexOf(run));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

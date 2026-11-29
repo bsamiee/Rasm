@@ -1,6 +1,6 @@
 import { Shell } from '@rasm/shell';
 import type { Script } from '@rasm/shell/script';
-import { Array, Combiner, ConfigProvider, Data, Duration, Effect, Equal, Exit, HashSet, Match, Number, Option, Predicate, Record, Ref, Stream, Struct } from 'effect';
+import { Array, Combiner, ConfigProvider, Data, Duration, Effect, Equal, Exit, HashSet, Match, Number, Option, Order, Predicate, Record, Ref, Stream, Struct } from 'effect';
 import { Action, byRun, Decision, Outcome } from '#/action';
 import { type Call, Compiled, compile, message, type Requirements, type Table, Tally } from '#/rule';
 
@@ -112,7 +112,7 @@ const decideShell = Effect.fnUntraced(function* <E, R>(action: Call['action'], r
         const edited = yield* Effect.reduce(Array.isReadonlyArrayNonEmpty(sum.reasons) ? [] : sum.edits, (): Edits => ({ edits: [], script: Option.none(), faults: [] }), apply(script));
         const [before, by] = [Array.dedupe(trail.flatMap((seen) => seen.by)), edited.edits.map((each) => each.rule)];
         const editors = Array.dedupe([...before, ...by]);
-        const held = { move: byRun(sum.move.run, reached.run) === 1 ? sum.move : reached, notes: [...told, ...sum.notes], faults: [...failed, ...sum.faults, ...edited.faults] };
+        const held = { move: Order.max<Tally['move']>(byRun)(reached, sum.move), notes: [...told, ...sum.notes], faults: [...failed, ...sum.faults, ...edited.faults] };
         const kept = Option.getOrElse(first, () => ({ move: held.move, notes: held.notes }));
         const rewritten = Option.filter(edited.script, ({ source }) => source !== script.source);
         const sources = [...trail.map((seen) => seen.script.source), ...Option.toArray(rewritten).map(({ source }) => source)];

@@ -69,7 +69,7 @@ const Tally = Struct.makeReducer({
     notes: Array.getReadonlyReducerConcat<Heard>(),
     faults: Array.getReadonlyReducerConcat<string>(),
     edits: Array.getReadonlyReducerConcat<Edit & { readonly rule: string }>(),
-    move: Reducer.make<Move>((self, that) => Ordering.match(byRun(self.run, that.run), { onLessThan: () => that, onEqual: () => ({ ...self, notes: [...self.notes, ...that.notes] }), onGreaterThan: () => self }), { run: 'foreground', notes: [] }),
+    move: Reducer.make<Move>((self, that) => Ordering.match(byRun(self, that), { onLessThan: () => that, onEqual: () => ({ ...self, notes: [...self.notes, ...that.notes] }), onGreaterThan: () => self }), { run: 'foreground', notes: [] }),
     watch: Reducer.make<Watch>((self, that) => Ordering.match(Duration.Order(self.again, that.again), { onLessThan: () => self, onEqual: () => ({ ...self, rules: [...self.rules, ...that.rules] }), onGreaterThan: () => that }), { again: Duration.infinity, rules: [] }),
     drop: Array.getReadonlyReducerConcat<string>(),
     rename: Record.makeReducerUnion<string, string>(Combiner.last()),
