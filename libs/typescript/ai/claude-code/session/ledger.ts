@@ -8,11 +8,6 @@ import { Context, Data, DateTime, Effect, Exit, HashMap, Layer, Match, Option, S
 type Shell = Pick<typeof Action.cases.Shell.Type, 'command' | 'run'>;
 type Invocation = Effect.Success<Effect.Success<ReturnType<Parser['Service']['read']>>['invocations']>[number];
 type Facts = Partial<Pick<Use, 'end' | 'ran' | 'rules' | 'task' | 'output' | 'commit' | 'programs' | 'changes'>>;
-interface State {
-    readonly uses: HashMap.HashMap<string, Use>;
-    readonly tasks: HashMap.HashMap<string, string>;
-    readonly paths: HashMap.HashMap<string, string>;
-}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -88,47 +83,30 @@ const parse = (invocations: readonly Invocation[]): Facts => ({
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Ledger extends Context.Service<
-    Ledger,
-    {
-        readonly state: SubscriptionRef.SubscriptionRef<State>;
-        readonly track: <E, R>(e: Frozen<ToolCallInput>, asked: Option.Option<Shell>, run: Effect.Effect<ToolCallResult, E, R>) => Effect.Effect<ToolCallResult, E, R>;
-        readonly amend: (call: string, patch: Pick<Facts, 'ran' | 'rules'> & { readonly invocations?: readonly Invocation[]; readonly answered?: { readonly tool: string; readonly result: ToolCallResult } }) => Effect.Effect<void>;
-    }
->()('@rasm/claude-code/session/ledger') {
-    static readonly layer = Layer.effect(
-        Ledger,
-        Effect.gen(function* () {
-            const state = yield* SubscriptionRef.make<State>({ uses: HashMap.empty(), tasks: HashMap.empty(), paths: HashMap.empty() });
-            const apply = (call: string, facts: Facts) =>
-                SubscriptionRef.update(state, (held) =>
-                    Option.match(HashMap.get(held.uses, call), {
-                        onNone: () => held,
-                        onSome: (was) => {
-                            const use = new Use({ ...was, ...facts, changes: [...was.changes, ...(facts.changes ?? [])] });
-                            return {
-                                uses: HashMap.set(held.uses, call, use),
-                                tasks: Option.match(use.task, { onNone: () => held.tasks, onSome: (id) => HashMap.set(held.tasks, id, call) }),
-                                paths: HashMap.union(held.paths, HashMap.fromIterable((facts.changes ?? []).map(({ path }) => [path, call] as const))),
-                            };
-                        },
-                    }),
-                );
-            const settle = (call: string, facts: Facts) => Effect.flatMap(DateTime.now, (end) => apply(call, { ...facts, end: Option.some(end) }));
-            return {
-                state,
-                track: Effect.fnUntraced(function* <E, R>(e: Frozen<ToolCallInput>, asked: Option.Option<Shell>, run: Effect.Effect<ToolCallResult, E, R>) {
-                    const use = new Use({ call: e.tool_use_id, agent: Option.fromUndefinedOr(e.agentId), tool: e.tool, asked, ran: asked, rules: [], start: yield* DateTime.now, end: Option.none(), task: Option.none(), output: Option.none(), commit: Option.none(), programs: [], changes: [] });
-                    yield* SubscriptionRef.update(state, (held) => ({ ...held, uses: HashMap.set(held.uses, use.call, use) }));
-                    return yield* Effect.onExit(run, (exit) => settle(use.call, read(e.tool, Exit.getSuccess(exit))));
-                }),
-                amend: (call, { invocations, answered, ...facts }) => {
-                    const [answer, parsed]: readonly [Facts, Facts] = [answered === undefined ? {} : read(answered.tool, Option.some(answered.result)), invocations === undefined ? {} : parse(invocations)];
-                    return apply(call, { ...facts, ...answer, ...parsed, changes: [...(answer.changes ?? []), ...(parsed.changes ?? [])] });
-                },
-            };
-        }),
-    );
+class Ledger extends Context.Service<Ledger>()('@rasm/claude-code/session/ledger', {
+    make: Effect.gen(function* () {
+        const uses = yield* SubscriptionRef.make(HashMap.empty<string, Use>());
+        const apply = (call: string, facts: Facts) =>
+            SubscriptionRef.update(
+                uses,
+                HashMap.modify(call, (was) => new Use({ ...was, ...facts, changes: [...was.changes, ...(facts.changes ?? [])] })),
+            );
+        const settle = (call: string, facts: Facts) => Effect.flatMap(DateTime.now, (end) => apply(call, { ...facts, end: Option.some(end) }));
+        return {
+            uses,
+            track: Effect.fnUntraced(function* <E, R>(e: Frozen<ToolCallInput>, asked: Option.Option<Shell>, run: Effect.Effect<ToolCallResult, E, R>) {
+                const use = new Use({ call: e.tool_use_id, agent: Option.fromUndefinedOr(e.agentId), tool: e.tool, asked, ran: asked, rules: [], start: yield* DateTime.now, end: Option.none(), task: Option.none(), output: Option.none(), commit: Option.none(), programs: [], changes: [] });
+                yield* SubscriptionRef.update(uses, HashMap.set(use.call, use));
+                return yield* Effect.onExit(run, (exit) => settle(use.call, read(e.tool, Exit.getSuccess(exit))));
+            }),
+            amend: (call: string, { invocations, answered, ...facts }: Pick<Facts, 'ran' | 'rules'> & { readonly invocations?: readonly Invocation[]; readonly answered?: { readonly tool: string; readonly result: ToolCallResult } }) => {
+                const [answer, parsed]: readonly [Facts, Facts] = [answered === undefined ? {} : read(answered.tool, Option.some(answered.result)), invocations === undefined ? {} : parse(invocations)];
+                return apply(call, { ...facts, ...answer, ...parsed, changes: [...(answer.changes ?? []), ...(parsed.changes ?? [])] });
+            },
+        };
+    }),
+}) {
+    static readonly layer = Layer.effect(this, this.make);
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

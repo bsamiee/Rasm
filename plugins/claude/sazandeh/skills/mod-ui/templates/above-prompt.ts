@@ -33,8 +33,8 @@ function register(on: On) {
             'tool.call': (e, next) => Ledger.use((ledger) => ledger.track(e, Option.none(), next(e))),
         },
         render: {
-            state: Stream.unwrap(Ledger.use(({ state }) => Effect.succeed(state.pipe(SubscriptionRef.changes)))).pipe(
-                Stream.map(({ uses }) =>
+            state: Stream.unwrap(Ledger.use(({ uses }) => Effect.succeed(uses.pipe(SubscriptionRef.changes)))).pipe(
+                Stream.map((uses) =>
                     uses.pipe(
                         HashMap.toValues,
                         Array.filter((use) => Option.isNone(use.end)),

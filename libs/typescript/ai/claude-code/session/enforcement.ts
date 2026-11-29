@@ -116,7 +116,7 @@ const inspect = (policy: Policy, e: Frozen<ToolCallInput>, budget: NextBudget, r
     });
 const trace = Effect.fnUntraced(function* (policy: Policy, action: typeof Action.cases.Shell.Type) {
     const [ledger, bash, shell] = yield* Effect.all([Ledger, Bash, Shell]);
-    const use = HashMap.get((yield* SubscriptionRef.get(ledger.state)).uses, action.call);
+    const use = HashMap.get(yield* SubscriptionRef.get(ledger.uses), action.call);
     const { environment, path } = yield* bash.shell(action.agent);
     yield* Effect.forEach(
         Option.toArray(Option.flatMap(use, Struct.get('ran'))),
