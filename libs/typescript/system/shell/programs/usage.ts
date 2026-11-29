@@ -5,8 +5,8 @@ import { Array, Effect, Equal, Filter, Function, HashMap, Option, Predicate, Rec
 interface Encoded {
     readonly name: string;
     readonly aliases?: readonly string[];
-    readonly flags?: readonly (typeof Flag.Encoded)[];
-    readonly inherited?: readonly (typeof Flag.Encoded)[];
+    readonly flags?: readonly (typeof FlagFromTuple.Encoded)[];
+    readonly inherited?: readonly (typeof FlagFromTuple.Encoded)[];
     readonly values?: Readonly<Record<string, typeof Slot.Encoded>>;
     readonly operands?: readonly (typeof Slot.Encoded)[];
     readonly input?: typeof Slot.Encoded;
@@ -29,31 +29,36 @@ const Slot = Schema.Struct({
     when: List(Schema.String),
     unless: List(Schema.String),
 });
-const Flag = Schema.TupleWithRest(Schema.Tuple([Arity, Schema.String]), [Schema.String]).pipe(
-    Schema.decodeTo(Schema.Struct({ spellings: Schema.NonEmptyArray(Schema.String), arity: Arity }), {
+class Flag extends Schema.Class<Flag, { readonly brand: unique symbol }>('@rasm/shell/Flag')({ spellings: Schema.NonEmptyArray(Schema.String), arity: Arity }) {
+    spells(...names: readonly string[]): boolean {
+        return this.spellings.some((spelling) => names.includes(spelling));
+    }
+}
+const FlagFromTuple = Schema.TupleWithRest(Schema.Tuple([Arity, Schema.String]), [Schema.String]).pipe(
+    Schema.decodeTo(Flag, {
         decode: SchemaGetter.transform(([arity, first, ...rest]) => ({ spellings: Array.make(first, ...rest), arity })),
         encode: SchemaGetter.transform(({ spellings, arity }) => [arity, ...spellings] as const),
     }),
 );
 
-const overlay = (base: readonly (typeof Flag.Type)[], over: readonly (typeof Flag.Type)[], absorbs: boolean) =>
+const overlay = (base: readonly Flag[], over: readonly Flag[], absorbs: boolean) =>
     over.reduce((flags, flag) => {
         const [cut, whole] = Array.partition(
-            flags.map((held) => ({ held, apart: held.spellings.filter((spelling) => !flag.spellings.includes(spelling)) })),
+            flags.map((held) => ({ held, apart: held.spellings.filter((spelling) => !flag.spells(spelling)) })),
             Filter.fromPredicate(({ held, apart }) => apart.length < held.spellings.length),
         );
-        const kept = cut.flatMap(({ held, apart }) => (Array.isArrayNonEmpty(apart) ? [{ ...held, spellings: apart }] : []));
+        const kept = cut.flatMap(({ held, apart }) => (Array.isArrayNonEmpty(apart) ? [Flag.make({ arity: held.arity, spellings: apart })] : []));
         return [
             ...whole.map(({ held }) => held),
             ...(absorbs
                 ? [
-                      {
-                          ...flag,
+                      Flag.make({
+                          arity: flag.arity,
                           spellings: Array.appendAll(
                               flag.spellings,
                               kept.flatMap(({ spellings }) => spellings),
                           ),
-                      },
+                      }),
                   ]
                 : [...kept, flag]),
         ];
@@ -63,8 +68,8 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
     Schema.Struct({
         name: Schema.String,
         aliases: List(Schema.String),
-        flags: List(Flag),
-        inherited: List(Flag),
+        flags: List(FlagFromTuple),
+        inherited: List(FlagFromTuple),
         values: Default(Schema.Record(Schema.String, Slot), {}),
         operands: Slot.pipe(Schema.Array, Schema.OptionFromOptionalKey),
         input: Schema.OptionFromOptionalKey(Slot),
@@ -81,7 +86,7 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
 ) {
     // --- [READING]
 
-    flag(spelling: string): Option.Option<Usage['flags'][number]> {
+    flag(spelling: string): Option.Option<Flag> {
         const { spellings } = index(this);
         const abbreviates = Option.getOrElse(this.abbreviates, () => false) && spelling.startsWith('--');
         return Option.orElse(Trie.get(spellings, spelling), () => Option.map(Option.liftPredicate(abbreviates ? Array.dedupe(Trie.valuesWithPrefix(spellings, spelling)) : [], Predicate.isTupleOf(1)), Array.headNonEmpty));
@@ -92,7 +97,7 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
         return Option.map(HashMap.get(commands, word), descend);
     }
 
-    value(flag: Usage['flags'][number]): Option.Option<typeof Slot.Type> {
+    value(flag: Flag): Option.Option<typeof Slot.Type> {
         return Array.findFirst(flag.spellings, (spelling) => Record.get(this.values, spelling));
     }
 
@@ -102,7 +107,7 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
         const spelled = new Set(this.inherited.flatMap(({ spellings }) => spellings));
         const [persistent, local] = Array.partition(
             over.flags,
-            Filter.fromPredicate(({ spellings }: Usage['flags'][number]) => !spelled.isDisjointFrom(new Set(spellings))),
+            Filter.fromPredicate(({ spellings }: Flag) => !spelled.isDisjointFrom(new Set(spellings))),
         );
         return Usage.make({
             name: this.name,

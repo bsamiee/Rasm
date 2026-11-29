@@ -36,7 +36,7 @@ const parseExec = ({ words }: Invocation, { spelled, values }: Invocation['flags
     return { program, trailing, batches: trailing && BATCHABLE.has(program), alone: trailing && rest.length === holes, terminator };
 };
 const results = Effect.fnUntraced(function* (invocation: Invocation, cwd: string, { execs, nul, capped }: (typeof walkers)[keyof typeof walkers]) {
-    const among = (names: readonly string[]) => invocation.flags.filter(({ flag }) => flag.spellings.some((spelling) => names.includes(spelling)));
+    const among = (names: readonly string[]) => invocation.flags.filter(({ flag }) => flag.spells(...names));
     const dropped = new Set([...among(execs).flatMap((bound) => [bound.spelled, ...bound.values, ...Option.toArray(parseExec(invocation, bound, false).terminator)]), ...among(nul).map(({ spelled }) => spelled)]);
     const words = Option.filter(Option.all(invocation.words.filter((word) => !dropped.has(word)).map(({ text }) => text)), Array.isArrayNonEmpty);
     const folder = Option.filter(invocation.place._tag === 'Local' ? Option.some(Option.getOrElse(invocation.place.cwd.text, () => cwd)) : Option.none(), () => !invocation.has('-delete', '-ok', '-okdir', '-fprint', '-fprint0', '-fls'));
@@ -67,7 +67,7 @@ const search: Table = {
         aliases: ['fdfind'],
         decide: Effect.fnUntraced(function* (fd, { cwd }) {
             const clauses = fd.flags
-                .filter(({ flag }) => flag.spellings.includes('--exec'))
+                .filter(({ flag }) => flag.spells('--exec'))
                 .map((bound) => {
                     const parsed = parseExec(fd, bound, true);
                     const format = Option.filter(Record.get(printers, parsed.program), () => parsed.alone);
@@ -96,7 +96,7 @@ const search: Table = {
         aliases: ['gfind'],
         decide: Effect.fnUntraced(function* (find, { cwd }) {
             const clauses = find.flags
-                .filter(({ flag }) => flag.spellings.includes('-exec') || flag.spellings.includes('-execdir'))
+                .filter(({ flag }) => flag.spells('-exec', '-execdir'))
                 .map((bound) => {
                     const parsed = parseExec(find, bound, false);
                     return {
@@ -125,7 +125,7 @@ const search: Table = {
         aliases: ['gfind'],
         decide: (find, { invocations }) => {
             const piped = invocations.some((next) => next.runs('xargs') && find.feeds(next));
-            const excluded = find.flags.flatMap(({ flag }, at) => (flag.spellings.includes('-not') && Option.exists(Array.get(find.flags, at + 1), (next) => next.flag.spellings.includes('-path') && next.values.every((value) => value.test(MODULES.path))) ? [at, at + 1] : []));
+            const excluded = find.flags.flatMap(({ flag }, at) => (flag.spells('-not') && Option.exists(Array.get(find.flags, at + 1), (next) => next.flag.spells('-path') && next.values.every((value) => value.test(MODULES.path))) ? [at, at + 1] : []));
             const options = Option.all(find.flags.map(({ flag, values }, at) => (excluded.includes(at) ? Option.some<readonly string[]>([]) : Option.map(Option.all([Option.fromUndefinedOr(fdOptions[flag.spellings[0]]), Option.all(values.map(({ text }) => text))]), ([spelling, given]) => [...spelling, ...given]))));
             const folders = Option.filter(Option.all(find.operands.map(({ word }) => word.text)), (given) => given.every((folder) => !/^[-(!]/u.test(folder)));
             const simple = find.inner.length === 0 && !piped && find.values('-name', '-iname').length <= 1;
@@ -145,7 +145,7 @@ const search: Table = {
                 const unmatched = Option.exists(spelled.field.matching, (matching) => matching._tag === 'Paths' && matching.unmatched._tag === 'Kept') && entries.every((entry) => Option.contains(spelled.field.matches(entry), false));
                 const attached = Option.filter(Array.head(values), ({ node }) => Option.isNone(node));
                 const glob = Option.flatMap(attached, ({ field }) => patternOf(field.pieces));
-                return flag.spellings.includes('--include') && unmatched ? Option.toArray(Option.all([spelled.node, glob])) : [];
+                return flag.spells('--include') && unmatched ? Option.toArray(Option.all([spelled.node, glob])) : [];
             });
             const literal = grep.has('--extended-regexp', '--fixed-strings');
             const written = [...grep.operands.filter(({ roles }) => !roles.includes('read')).map(({ word }) => word), ...grep.values('--regexp')];
@@ -173,7 +173,7 @@ const search: Table = {
         decide: Effect.fnUntraced(function* (invocation, { cwd }) {
             const { repository, ignored } = yield* ignores(invocation, cwd);
             const exclusions = invocation.flags
-                .filter(({ flag, values }) => flag.spellings.some((spelling) => spelling === '--exclude' || spelling === '--glob' || spelling === '--iglob') && values.every((value) => value.test(MODULES.exclusion)))
+                .filter(({ flag, values }) => flag.spells('--exclude', '--glob', '--iglob') && values.every((value) => value.test(MODULES.exclusion)))
                 .flatMap(({ spelled, values }) => {
                     const value = Option.flatMap(Array.last(values), ({ node }) => node);
                     return Option.toArray(Option.orElse<Word | readonly [Word, Word], Word>(Option.all([spelled.node, value]), () => spelled.node));

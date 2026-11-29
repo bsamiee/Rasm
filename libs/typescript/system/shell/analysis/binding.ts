@@ -1,11 +1,10 @@
 import { Array, Data, Equal, Function, Glob, Match, Option, Record } from 'effect';
 import { Written } from '#/analysis/invocation';
 import { Field, Matching, Origin, Piece, Unmatched } from '#/evaluation/value';
-import { Usage } from '#/programs/usage';
+import { Flag, Usage } from '#/programs/usage';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Flag = Usage['flags'][number];
 type Slot = Usage['values'][string];
 interface Argument {
     readonly slot: Slot;
@@ -112,7 +111,7 @@ class Arguments extends Data.Class<{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const meets = (flags: Arguments['flags']) => {
-    const spelled = (names: readonly string[]) => flags.some(({ flag }) => flag.spellings.some((spelling) => names.includes(spelling)));
+    const spelled = (names: readonly string[]) => flags.some(({ flag }) => flag.spells(...names));
     return (slot: Slot) => (Array.isReadonlyArrayEmpty(slot.when) || spelled(slot.when)) && !spelled(slot.unless);
 };
 const reach =
@@ -143,7 +142,7 @@ const open = (state: Reading, flag: Flag, spelling: string, spelled: Written, at
     const ends = Option.match(state.usage.value(flag), { onNone: () => [], onSome: (slot) => slot.ends });
     return { ...state, flags: [...state.flags, { flag, spelling, spelled, values }], taking: arities[flag.arity].following - values.length, ends };
 };
-const doubt = (state: Reading, spelled: Written, name: string, attached: Option.Option<Written>): Reading => ({ ...open(state, { spellings: Array.of(name), arity: 'optional' }, name, spelled, attached), doubted: Option.isNone(attached) });
+const doubt = (state: Reading, spelled: Written, name: string, attached: Option.Option<Written>): Reading => ({ ...open(state, Flag.make({ spellings: Array.of(name), arity: 'optional' }), name, spelled, attached), doubted: Option.isNone(attached) });
 const fill = (state: Reading, word: Written): Reading => (word.spells(...state.ends) ? { ...state, taking: 0 } : { ...state, taking: state.taking - 1, flags: state.flags.map((held, at) => (at === state.flags.length - 1 ? { ...held, values: [...held.values, word] } : held)) });
 const place = (state: Reading, word: Written): Reading =>
     Option.match(

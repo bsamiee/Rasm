@@ -84,7 +84,7 @@ const languages = {
     osascript: { aliases: [], idioms: [[/^\s*delay\s+(?<seconds>\d+(?:\.\d+)?)\s*$/u, sleep]] },
 } satisfies Record<string, Language>;
 const codeOf = (invocation: Invocation) => invocation.arguments.collect('code').flatMap(({ words }) => Array.take(words, 1));
-const takesScript = ({ flag, values }: Invocation['flags'][number]) => flag.spellings.includes('-i') && values.some((value) => value.test(/^-/u) || value.test(SED_SUBSTITUTION));
+const takesScript = ({ flag, values }: Invocation['flags'][number]) => flag.spells('-i') && values.some((value) => value.test(/^-/u) || value.test(SED_SUBSTITUTION));
 const readsInput = (invocation: Invocation) => {
     const { input, positional, opaque } = invocation.arguments;
     const valued = invocation.flags.some(({ flag }) =>
@@ -294,7 +294,7 @@ const programs: Table = {
     'hyperfine.shell': {
         program: 'hyperfine',
         decide: (hyperfine) => {
-            const shells = hyperfine.flags.filter(({ flag, values }) => flag.spellings.includes('--shell') && values.some((value) => value.test(SHELL_WRAPPER)));
+            const shells = hyperfine.flags.filter(({ flag, values }) => flag.spells('--shell') && values.some((value) => value.test(SHELL_WRAPPER)));
             const stray = hyperfine.has('-S', '-N') && hyperfine.operands.length > 1 ? hyperfine.operands.filter(({ word }) => word.test(SHELL_WRAPPER)).flatMap(({ word }) => Option.toArray(word.node)) : [];
             const scripted = hyperfine.operands.some(({ word }) => word.test(SHELL_SYNTAX));
             return [
@@ -328,7 +328,7 @@ const programs: Table = {
     'hyperfine.input': {
         program: 'hyperfine',
         decide: Effect.fnUntraced(function* (hyperfine, { script, shell }) {
-            const inputs = hyperfine.flags.filter(({ flag }) => flag.spellings.includes('--input'));
+            const inputs = hyperfine.flags.filter(({ flag }) => flag.spells('--input'));
             const candidates = inputs.flatMap(({ spelled, values }) =>
                 Option.match(
                     Option.flatMap(Array.head(values), ({ node }) => node),
@@ -360,7 +360,7 @@ const programs: Table = {
                 Array.findFirst(base64.operands, ({ roles }) => roles.includes('read')),
                 ({ word }) => word.node,
             );
-            const named = Option.exists(base64.usage, (usage) => Option.exists(usage.flag('-i'), ({ spellings }) => spellings.includes('--input')));
+            const named = Option.exists(base64.usage, (usage) => Option.exists(usage.flag('-i'), (flag) => flag.spells('--input')));
             return Option.toArray(Option.filter(file, () => named && !base64.has('-i'))).map((word) => ({ edit: (editor) => [editor.before(word, ['-i'])] }));
         },
     },

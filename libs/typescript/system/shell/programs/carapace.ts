@@ -25,7 +25,7 @@ const Pflag = Schema.Struct({ Longhand: Schema.optionalKey(Schema.String), Short
             const valued = declared.NoOptDefVal === undefined ? ('one' as const) : ('optional' as const);
             return Array.match([...Array.fromNullishOr(declared.Longhand).map((name) => `--${name}`), ...Array.fromNullishOr(declared.Shorthand).map((name) => `-${name}`)], {
                 onEmpty: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'a carapace flag names a long or short spelling' }, declared)),
-                onNonEmpty: (spellings) => Effect.succeed({ spellings, arity: switches.has(declared.Type) ? ('none' as const) : valued }),
+                onNonEmpty: (spellings) => Effect.succeed(Flag.make({ spellings, arity: switches.has(declared.Type) ? 'none' : valued })),
             });
         }),
         encode: SchemaGetter.forbidden(() => 'carapace exports are read, never written'),

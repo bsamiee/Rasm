@@ -165,7 +165,6 @@ class Policy {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const message = <E>(cause: Cause.Cause<E>) => Cause.prettyErrors(cause).map(Struct.get('message')).join('; ');
-const hasSpelling = (names: readonly string[]) => (bound: Invocation['flags'][number]) => bound.flag.spellings.some((spelling) => names.includes(spelling));
 const evaluate = (rule: string) => {
     const lift = Match.type<Verdict<Kind> | FlagEdit>().pipe(
         Match.when({ deny: Match.string }, ({ deny, ...said }): Partial<Tally> => ({ reasons: [Outcome.of([rule], { ...said, reason: deny })] })),
@@ -195,7 +194,7 @@ const flagEdits =
         const respelled = (Array.isReadonlyArrayNonEmpty(placed) ? Array.groupWith(placed, (left, right) => Equal.equals(left.word, right.word)) : []).flatMap((group) => {
             const { word, bound: first } = Array.headNonEmpty(group);
             const parts = Array.map(group, ({ bound }) => {
-                const to = Array.findFirst(Record.toEntries(said.rename), ([from, name]) => (bound.flag.spellings.includes(from) && name !== bound.spelling ? Option.some(name) : Option.none()));
+                const to = Array.findFirst(Record.toEntries(said.rename), ([from, name]) => (bound.flag.spells(from) && name !== bound.spelling ? Option.some(name) : Option.none()));
                 const [name, value] = [
                     Option.getOrElse(to, () => bound.spelling),
                     Option.toArray(
@@ -205,7 +204,7 @@ const flagEdits =
                         ),
                     ),
                 ];
-                return Match.value({ dropped: hasSpelling(said.drop)(bound), short: !bound.spelling.startsWith('--') && !name.startsWith('--'), long: name.startsWith('--') }).pipe(
+                return Match.value({ dropped: bound.flag.spells(...said.drop), short: !bound.spelling.startsWith('--') && !name.startsWith('--'), long: name.startsWith('--') }).pipe(
                     Match.when({ dropped: true }, () => ({ changed: true, name, letters: '', words: Array.empty<string>(), gone: Array.getSomes(bound.values.map(Struct.get('node'))) })),
                     Match.when({ short: true }, () => ({ changed: Option.isSome(to), name, letters: [name.slice(1), ...value].join(''), words: [], gone: [] })),
                     Match.when({ long: true }, () => ({ changed: Option.isSome(to), name, letters: '', words: [[name, ...value].join('=')], gone: [] })),
@@ -223,7 +222,7 @@ const flagEdits =
                 Option.filter(Array.head(word.parts), (part) => part.type === 'Lit' && part.value === `${first.spelling}=`),
                 (part) => (editor: Editor) => editor.replace(part, [name.startsWith('--') ? `${name}=` : name]),
             );
-            return Match.value({ changed: parts.some(Struct.get('changed')), literal: Option.isSome(first.spelled.text), dropped: hasSpelling(said.drop)(first) }).pipe(
+            return Match.value({ changed: parts.some(Struct.get('changed')), literal: Option.isSome(first.spelled.text), dropped: first.flag.spells(...said.drop) }).pipe(
                 Match.when({ changed: false }, () => []),
                 Match.whenOr({ literal: true }, { dropped: true }, () => [written]),
                 Match.orElse(() => Option.toArray(prefixed)),
@@ -250,7 +249,7 @@ const compileProgram = (rule: string, { program, aliases = [], path = [], ...row
     const decide = Match.value(row).pipe(
         Match.when({ decide: Predicate.isFunction }, (given) => given.decide),
         Match.when({ deny: Match.string }, ({ when = [], unless = [], ...denial }) => (invocation: Invocation) => {
-            const flags = Array.dedupe(invocation.flags.filter(hasSpelling(when)).flatMap(({ spelled }) => Option.toArray(spelled.text)));
+            const flags = Array.dedupe(invocation.flags.filter(({ flag }) => flag.spells(...when)).flatMap(({ spelled }) => Option.toArray(spelled.text)));
             return (Array.isReadonlyArrayEmpty(when) || invocation.has(...when)) && !invocation.has(...unless) ? [{ ...denial, subject: [...Option.toArray(invocation.name), ...(invocation.path.length < path.length ? path : invocation.path), ...flags].join(' ') }] : [];
         }),
         Match.orElse((flagEdit) => () => [flagEdit]),
