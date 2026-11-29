@@ -249,8 +249,9 @@ const compileProgram = (rule: string, { program, aliases = [], path = [], ...row
     const decide = Match.value(row).pipe(
         Match.when({ decide: Predicate.isFunction }, (given) => given.decide),
         Match.when({ deny: Match.string }, ({ when = [], unless = [], ...denial }) => (invocation: Invocation) => {
-            const flags = Array.dedupe(invocation.flags.filter(({ flag }) => flag.spells(...when)).flatMap(({ spelled }) => Option.toArray(spelled.text)));
-            return (Array.isReadonlyArrayEmpty(when) || invocation.has(...when)) && !invocation.has(...unless) ? [{ ...denial, subject: [...Option.toArray(invocation.name), ...(invocation.path.length < path.length ? path : invocation.path), ...flags].join(' ') }] : [];
+            const own = invocation.flags.filter(({ depth }) => depth >= path.length);
+            const flags = Array.dedupe(own.filter(({ flag }) => flag.spells(...when)).flatMap(({ spelled }) => Option.toArray(spelled.text)));
+            return (Array.isReadonlyArrayEmpty(when) || own.some(({ flag }) => flag.spells(...when))) && !own.some(({ flag }) => flag.spells(...unless)) ? [{ ...denial, subject: [...Option.toArray(invocation.name), ...(invocation.path.length < path.length ? path : invocation.path), ...flags].join(' ') }] : [];
         }),
         Match.orElse((flagEdit) => () => [flagEdit]),
     );

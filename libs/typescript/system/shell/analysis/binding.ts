@@ -33,7 +33,7 @@ const valued = /^--[^=]+=/u;
 class Arguments extends Data.Class<{
     readonly usage: Option.Option<Usage>;
     readonly subcommands: readonly Written[];
-    readonly flags: readonly { readonly flag: Flag; readonly spelling: string; readonly spelled: Written; readonly values: readonly Written[] }[];
+    readonly flags: readonly { readonly flag: Flag; readonly spelling: string; readonly spelled: Written; readonly values: readonly Written[]; readonly depth: number }[];
     readonly positional: readonly Argument[];
     readonly extras: readonly Written[];
     readonly rest: readonly Written[];
@@ -140,7 +140,7 @@ const touch = Function.memoize((held: Arguments) => Record.map(effects, (roles) 
 const open = (state: Reading, flag: Flag, spelling: string, spelled: Written, attached: Option.Option<Written>): Reading => {
     const values = Array.take(Option.toArray(attached), arities[flag.arity].attached);
     const ends = Option.match(state.usage.value(flag), { onNone: () => [], onSome: (slot) => slot.ends });
-    return { ...state, flags: [...state.flags, { flag, spelling, spelled, values }], taking: arities[flag.arity].following - values.length, ends };
+    return { ...state, flags: [...state.flags, { flag, spelling, spelled, values, depth: state.subcommands.length }], taking: arities[flag.arity].following - values.length, ends };
 };
 const doubt = (state: Reading, spelled: Written, name: string, attached: Option.Option<Written>): Reading => ({ ...open(state, Flag.make({ spellings: Array.of(name), arity: 'optional' }), name, spelled, attached), doubted: Option.isNone(attached) });
 const fill = (state: Reading, word: Written): Reading => (word.spells(...state.ends) ? { ...state, taking: 0 } : { ...state, taking: state.taking - 1, flags: state.flags.map((held, at) => (at === state.flags.length - 1 ? { ...held, values: [...held.values, word] } : held)) });
