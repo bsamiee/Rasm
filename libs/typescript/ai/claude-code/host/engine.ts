@@ -111,7 +111,6 @@ function makePlugin<R, F>($: EngineInterface, tools: Record.ReadonlyRecord<strin
     return Effect.all({
         tools: registerAll('tool.register', tools, (name, { run: _run, ...spec }) => $.tool.register({ ...spec, name }).then(({ tool }) => tool)),
         agents: registerAll('agent.register', agents, (name, { isOffered: _isOffered, ...spec }) => $.agent.register({ ...spec, name }).then(({ agent }) => agent)),
-        blocked: Ref.make(HashSet.empty<readonly [string | undefined, string]>()),
     }).pipe(Effect.map((registered) => ({ ...registered, name: $.plugin.name })));
 }
 

@@ -251,18 +251,27 @@ function registerHooks<A, E, F, S>(on: On, instance: Instance<A, E, F, S>) {
 
 function host<A, E, F, S = never, const M extends readonly Pick<Mod<never, Error, F>, 'layer'>[] = []>(on: On, mod: Mod<A, E, F, S>, ...mods: M & { readonly [K in keyof M]: Omit<Mod<Layer.Success<M[K]['layer']>, Layer.Error<M[K]['layer']>, F>, 'band' | 'render'> }) {
     const all: readonly Omit<Mod<A | Layer.Success<M[number]['layer']>, unknown, F, S>, 'layer'>[] = [mod, ...mods];
+    const blocked: Parameters<typeof blockOnce>[1] = Ref.makeUnsafe(HashSet.empty());
     const instance: Instance<A | Layer.Success<M[number]['layer']>, E | Layer.Error<M[number]['layer']>, F, S> = {
         layer: Layer.mergeAll(mod.layer, ...mods.map((each): M[number]['layer'] => each.layer)),
         tables: [
             {
                 'session.start': (e, next) => next(e),
                 'session.end': (e, next) =>
-                    Effect.ensuring(next(e), Effect.all([SubscriptionRef.set(instance.turns, HashSet.empty()), SubscriptionRef.set(instance.placed, {}), Effect.suspend(() => Option.match(MutableRef.getAndSet(instance.live, Option.none()), { onNone: () => Effect.void, onSome: (made) => made.disposeEffect }))])),
+                    Effect.ensuring(
+                        next(e),
+                        Effect.all([
+                            SubscriptionRef.set(instance.turns, HashSet.empty()),
+                            SubscriptionRef.set(instance.placed, {}),
+                            Ref.set(blocked, HashSet.empty()),
+                            Effect.suspend(() => Option.match(MutableRef.getAndSet(instance.live, Option.none()), { onNone: () => Effect.void, onSome: (made) => made.disposeEffect })),
+                        ]),
+                    ),
                 'session.compact': (e, next) => Effect.tap(next(e), (result) => Effect.when(SubscriptionRef.update(instance.placed, Record.filter(Struct.get('fullscreen'))), Effect.succeed(e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined))),
                 'turn.start': (e, next) => Effect.andThen(SubscriptionRef.update(instance.turns, HashSet.add(Option.fromUndefinedOr(e.agentId))), next(e)),
                 'turn.complete': (e, next) => Effect.andThen(SubscriptionRef.update(instance.turns, HashSet.remove(Option.fromUndefinedOr(e.agentId))), next(e)),
             },
-            ...all.map(({ hooks }) => Struct.evolve(hooks, { 'classic.Stop': (hook) => hook && blockOnce(hook), 'classic.SubagentStop': (hook) => hook && blockOnce(hook) })),
+            ...all.map(({ hooks }) => Struct.evolve(hooks, { 'classic.Stop': (hook) => hook && blockOnce(hook, blocked), 'classic.SubagentStop': (hook) => hook && blockOnce(hook, blocked) })),
         ],
         tools: Record.fromEntries(all.flatMap(({ tools = {} }) => Record.toEntries(tools))),
         agents: Record.fromEntries(all.flatMap(({ agents = {} }) => Record.toEntries(agents))),

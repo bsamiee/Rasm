@@ -111,4 +111,4 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-code/session/ledger
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Change, Ledger, Program, Use };
+export { Ledger, Use };

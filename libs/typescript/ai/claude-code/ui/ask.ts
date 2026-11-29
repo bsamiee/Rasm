@@ -60,4 +60,4 @@ const ask = Effect.fnUntraced(function* <const L extends string>(question: Quest
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Answer, ask, type Question };
+export { Answer, ask };

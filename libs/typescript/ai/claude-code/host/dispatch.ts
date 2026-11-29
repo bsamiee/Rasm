@@ -42,12 +42,12 @@ const explain = (cause: Cause.Cause<unknown>) => {
     return Predicate.isError(squashed) ? squashed.message : Formatter.format(squashed);
 };
 const blockOnce =
-    <N extends 'classic.Stop' | 'classic.SubagentStop', R, F>(hook: Hook<N, R, F>): Hook<N, R | Plugin, F | PlatformError.PlatformError> =>
+    <N extends 'classic.Stop' | 'classic.SubagentStop', R, F>(hook: Hook<N, R, F>, blocked: Ref.Ref<HashSet.HashSet<readonly [string | undefined, string]>>): Hook<N, R, F | PlatformError.PlatformError> =>
     (e, next) =>
         e.stop_hook_active
             ? next(e)
             : Effect.gen(function* () {
-                  const [result, { blocked }] = yield* Effect.all([hook(e, next), Plugin]);
+                  const result = yield* hook(e, next);
                   const { block } = result;
                   const fresh = block === undefined || (yield* Ref.modify(blocked, (held) => [!HashSet.has(held, [e.agent_id, block]), HashSet.add(held, [e.agent_id, block])] as const));
                   return fresh ? result : yield* next(e);
