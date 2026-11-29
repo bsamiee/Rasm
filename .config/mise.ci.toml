@@ -7,6 +7,7 @@ disable = ["blender", "darkroom", "playwright", "uv"]
 
 [settings]
 enable_tools = [
+    "carapace",
     "cargo:svg_to_ico",
     "conda:openssh",
     "doppler",
@@ -18,6 +19,7 @@ enable_tools = [
     "hk",
     "http:blender-ext",
     "http:docker-cli",
+    "http:emsdk",
     "http:yak",
     "jq",
     "jscpd",
