@@ -1,4 +1,4 @@
-import { join, posix, relative } from 'node:path';
+import { join, posix, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -6,7 +6,7 @@ import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, d
 import { combineGlobPatterns, emitPluginWorkerLog, quoteShellArg } from '@nx/devkit/internal';
 import { above, type Anchor, aggregated, anchored, EXEC, EXECUTORS, inferring, inside, manifested, namedInput, removable, tagged, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Config, Duration, Effect, FileSystem, Formatter, Function, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Config, Duration, Effect, FileSystem, Formatter, Function, Option, pipe, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 import { FOLDERS, HOSTS, type Host, routed } from '#/host-packages';
 import plugin from '#/package.json' with { type: 'json' };
@@ -19,6 +19,7 @@ const ANNOTATED = Config.withDefault(Config.Boolean('GITHUB_ACTIONS'), false);
 const FAILED: ReadonlySet<TaskResult['status']> = new Set(['failure', 'stopped']);
 const PACKAGE = 'package.json';
 const MISE = '.config/mise.toml';
+const LOCK = 'pixi.lock';
 const FILES = combineGlobPatterns(Array.dedupe([...HOSTS.map(({ manifest }) => `**/${manifest}`), `**/${PACKAGE}`]));
 const UPSTREAM = { dependentTasksOutputFiles: '**/*' } as const;
 const RECEIVED: NonNullable<TargetConfiguration['inputs']> = [UPSTREAM, { externalDependencies: [] }];
@@ -78,37 +79,6 @@ const ACTIONS: Verbs = {
         },
     },
 };
-const PIXI: Verbs = {
-    clean: {
-        pixi: {
-            executor: EXECUTORS.clean,
-            configurations: { cache: { commands: [['pixi', 'clean']] } },
-            inputs: [{ externalDependencies: [] }],
-            metadata: {
-                technologies: ['pixi'],
-                description: 'Under configuration cache, removes the installed Pixi environments and the caches of the .pixi folder of the workspace with pixi clean',
-                help: { command: 'pixi clean --help', example: { args: ['--activation-cache'] } },
-            },
-        },
-    },
-    upgrade: {
-        pixi: {
-            executor: EXECUTORS.upgrade,
-            options: { cwd: '.', commands: [{ apply: ['pixi', 'update'], preview: ['pixi', 'update', '--dry-run'] }] },
-            inputs: ['{projectRoot}/pixi.toml', '{projectRoot}/pyproject.toml', '{projectRoot}/pixi.lock', { externalDependencies: [] }],
-            metadata: {
-                technologies: ['pixi'],
-                description: 'Moves every package of the Pixi environments to the newest release its requirement allows and rewrites pixi.lock with pixi update',
-                help: { command: 'pixi update --help', example: { options: { dryRun: true } } },
-            },
-        },
-    },
-};
-const HELD = [
-    [MISE, ROOT],
-    ['.github/workflows', ACTIONS],
-    ['pixi.lock', PIXI],
-] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -129,6 +99,39 @@ const Member = Schema.fromJsonString(Schema.Struct({ name: Schema.String, depend
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const PIXI = (manifests: Array.NonEmptyReadonlyArray<string>): readonly [string, Verbs] => {
+    const lock = posix.join(posix.dirname(Array.headNonEmpty(manifests)), LOCK);
+    return [
+        lock,
+        {
+            clean: {
+                pixi: {
+                    executor: EXECUTORS.clean,
+                    configurations: { cache: { commands: [['pixi', 'clean']] } },
+                    inputs: [{ externalDependencies: [] }],
+                    metadata: {
+                        technologies: ['pixi'],
+                        description: 'Under configuration cache, removes the installed Pixi environments and the caches of the .pixi folder of the workspace with pixi clean',
+                        help: { command: 'pixi clean --help', example: { args: ['--activation-cache'] } },
+                    },
+                },
+            },
+            upgrade: {
+                pixi: {
+                    executor: EXECUTORS.upgrade,
+                    options: { cwd: '.', commands: [{ apply: ['pixi', 'update'], preview: ['pixi', 'update', '--dry-run'] }] },
+                    inputs: [...[...manifests, lock].map((file) => posix.join('{workspaceRoot}', file)), { externalDependencies: [] }],
+                    metadata: {
+                        technologies: ['pixi'],
+                        description: 'Moves every package of the Pixi environments to the newest release its requirement allows and rewrites pixi.lock with pixi update',
+                        help: { command: 'pixi update --help', example: { options: { dryRun: true } } },
+                    },
+                },
+            },
+        },
+    ];
+};
 
 const read = Effect.fnUntraced(function* (files: readonly string[], anchor: Anchor, context: CreateNodesContext) {
     const fs = yield* FileSystem.FileSystem;
@@ -304,8 +307,14 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
 };
 
 const workspace = Effect.fnUntraced(function* (files: readonly string[], anchor: Anchor) {
-    const fs = yield* FileSystem.FileSystem;
-    const held = yield* Effect.filter(HELD, ([at]) => fs.exists(join(anchor.workspaceRoot, at)));
+    const [fs, manifest] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('PIXI_WORKSPACE_MANIFEST').pipe(Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST'))))]);
+    const pixi = pipe(
+        manifest,
+        Option.match({ onNone: () => Array.map(['pixi.toml', 'pyproject.toml'] as const, (file) => join(anchor.workspaceRoot, file)), onSome: (at) => Array.of(resolve(anchor.workspaceRoot, at)) }),
+        Option.liftPredicate(Array.every(inside(anchor.workspaceRoot))),
+        Option.map(Array.map((at) => normalizePath(relative(anchor.workspaceRoot, at)))),
+    );
+    const held = yield* Effect.filter([[MISE, ROOT], ['.github/workflows', ACTIONS], ...Option.toArray(Option.map(pixi, PIXI))] as const, ([at]) => fs.exists(join(anchor.workspaceRoot, at)));
     const verbs = held.reduce<Verbs>((all, [, more]) => Record.union(all, more, Struct.assign<Verbs[string], Verbs[string]>), {});
     return yield* Effect.forEach(Record.isEmptyRecord(verbs) ? [] : files.filter((file) => file === PACKAGE), (file) => Effect.map(manifested(anchor.workspaceRoot, '.'), (stated) => [file, { projects: { '.': { root: '.', targets: aggregated(verbs, stated, 'mise', anchor) } } }] as const));
 });
