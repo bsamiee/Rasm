@@ -1,4 +1,3 @@
-import type { Call as Next } from '@rasm/report';
 import type { Shell } from '@rasm/shell';
 import type { Editor } from '@rasm/shell/edit';
 import type { Invocation } from '@rasm/shell/invocation';
@@ -13,11 +12,7 @@ type Kind = Action['_tag'];
 type NonShell = Exclude<Kind, 'Shell'>;
 type Requirements = Shell | FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner;
 type Verdicts<V> = readonly V[] | Effect.Effect<readonly V[], Cause.YieldableError, Requirements>;
-interface Said {
-    readonly subject: string;
-    readonly values?: Outcome['values'];
-    readonly next?: Next;
-}
+type Said = Omit<Parameters<typeof Outcome.of>[1], 'reason'>;
 interface Denial extends Said {
     readonly deny: string;
 }
