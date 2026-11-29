@@ -100,7 +100,7 @@ nx affected -t check --files=<paths> --exclude=rasm
 <host validator over a fresh build>
 ```
 
-- Scope: passes exclude root project `rasm`, as its repository-wide checks fail on other work in a shared tree
+- Scope: passes exclude root project `rasm`, as its repository-wide checks report findings outside pass paths
 - Build: `check` runs <targets> of each project a change reaches, dependents included
 - Manifest: `<paths>` holding `<manifest>` or `<lock>` -> same `nx affected` line without `--exclude=rasm`
 - Host: `<host>` code in `<paths>` -> validator over its fresh build

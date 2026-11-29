@@ -219,7 +219,7 @@ hk fix <paths>
 nx affected -t check --files=<paths> --exclude=rasm
 ```
 
-- Scope: passes exclude root project `rasm`, as its repository-wide checks (jscpd, knip, NuGet restore) fail on other work in a shared tree
+- Scope: passes exclude root project `rasm`, as its repository-wide checks (jscpd, knip, NuGet restore) report findings outside pass paths
 - Build: `check--dotnet-build` compiles with warnings as errors under every analyzer, the repository's `RASM` rules included
 - Format: `check--dotnet-format` checks style, and codelens `get_diagnostics` runs analyzers with no option values and decides nothing
 - Manifest: `<paths>` holding `.csproj`, `.props`, `.targets`, or `packages.lock.json` -> same `nx affected` line without `--exclude=rasm`

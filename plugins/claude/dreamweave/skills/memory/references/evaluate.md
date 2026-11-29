@@ -68,7 +68,7 @@ Rebuilds run raw content before judgment and general memories before specifics, 
 13. Links: bare `Related:` lists replaced by link clauses or deleted, then `scripts/index.py <scratch>/memory <project-root>` checks each resolves
 14. Check: reading 5 of `[01]` over every changed file, a request its line misses sending the file back to step 12
 15. Return: `git -C <memory-dir> pull --ff-only --no-tags <scratch>/memory main`
-16. Refusal: a refused pull means another session wrote, so the clone rebases on it, rereads the new commits, and reruns step 14
+16. Refusal: a refused pull means the memory folder moved past the clone, so the clone rebases on it, rereads the new commits, and reruns step 14
 17. Final: the `[08]` report, tag `evaluate-<YYYYMMDDTHHMMZ>`, and clone and ledgers deleted
 
 Extraction deletes absorbed rows in the same pass, as a general memory beside unchanged specifics states every fact twice.
@@ -86,7 +86,7 @@ Structural moves follow from the ledger, never from stem resemblance:
 |  [05]   | Rename  | Stem misnaming kept content, or failing `[05]`   | New stem, harness fields kept, links and row owners repointed   |
 |  [06]   | Delete  | No row kept, or every row moved                  | File deleted, links repointed or removed, rows moved or deleted |
 
-Harness fields of a merge come from the file whose stem survives, else from the largest source. Renames apply last, once `git -C <memory-dir> log --since=1.hour --format='%(trailers:key=Session,valueonly)'` names no other session, as running sessions keep their old index by `SKILL.md` `[01]`.
+Harness fields of a merge come from the file whose stem survives, else from the largest source. Renames apply last.
 
 ## [05]-[NAMES]
 

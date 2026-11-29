@@ -151,7 +151,7 @@ Memory approval comes before any write to the memory folder:
 2. Ask: `- {changes: <scratch>/memory, into: <memory-dir>, noun: memory, keys: [description, metadata.type, triggers], group: true, paths: ["*.md", ":!MEMORY.md"]}`
 3. Write: the `runs` row of each approving answer and each picked file, general memories first
 4. Check: `scripts/index.py <memory-dir> <project-root>` of `dreamweave:memory`, each refusal it reports fixed in the clone and asked again
-5. Refusal: a refused `git apply` means another session wrote, so the clone takes `git -C <scratch>/memory pull --rebase` and the ask reruns
+5. Refusal: a refused `git apply` means the memory folder moved past the clone, so the clone takes `git -C <scratch>/memory pull --rebase` and the ask reruns
 6. Close: the clone deleted
 
 ## [06]-[RUN]

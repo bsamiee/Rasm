@@ -14,7 +14,6 @@ type Steps = (typeof Hooks.Type)['steps'];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DAEMON = { instead: 'leave it running; nx reset --only-cache empties the cache alone' };
 const LAUNCHERS: ReadonlySet<string> = new Set(['', 'pnpm exec', 'npx', 'uv run', 'mise exec', 'pixi run', 'npm exec']);
 const LAUNCHER_PROGRAMS: ReadonlySet<string> = new Set([...LAUNCHERS].flatMap((launcher) => launcher.split(' ').slice(0, 1).filter(String.isNonEmpty)));
 const BOUNDED_PROGRAMS: ReadonlySet<string> = new Set([...LAUNCHER_PROGRAMS, 'timeout']);
@@ -235,25 +234,6 @@ const resolveCrates = Effect.fnUntraced(function* (cargo: Invocation, cwd: strin
 
 const tasks: Table = {
     'nx.publish': { program: 'nx', decide: (nx) => (nx.words.some((word) => word.test(/(?:^|[:,=])nx-release-publish(?:,|$)/u)) ? [{ subject: 'nx-release-publish', deny: 'publishes dependencies for real', next: new Call({ tool: 'Bash', given: { command: 'nx release' } }) }] : []) },
-    'nx.daemon': {
-        program: 'nx',
-        decide: (nx, { invocations }) => {
-            const verb = Option.getOrElse(nx.operand(), () => '');
-            const stops = (verb === 'daemon' && nx.has('--stop')) || (verb === 'reset' && nx.has('--only-daemon'));
-            const later = invocations.some((other) => other.start > nx.end && other.runs('nx') && !Option.exists(other.operand(), (next) => next === 'daemon' || next === 'reset'));
-            const spoken = Option.match(nx.argv, { onNone: () => `nx ${verb}`, onSome: Array.join(' ') });
-            return Match.value({ stops, stmt: Option.getOrUndefined(Option.filter(nx.node, () => later)) }).pipe(
-                Match.when({ stops: false }, () => []),
-                Match.when({ stmt: Match.defined }, ({ stmt }): readonly Verdict<'Shell'>[] => [{ edit: (editor) => [editor.remove(stmt)] }, { subject: spoken, note: 'left the call, as every session shares the daemon', once: 'call' as const }]),
-                Match.orElse(() => [{ subject: spoken, deny: 'stops the daemon every session shares', values: DAEMON }]),
-            );
-        },
-    },
-    'nx.reset': {
-        program: 'nx',
-        path: ['reset'],
-        decide: (nx) => (nx.has('--only-workspace-data') || !nx.has('--only-cache', '--only-daemon') ? [{ subject: 'nx reset', deny: 'stops the daemon and deletes the workspace data every session shares', next: new Call({ tool: 'Bash', given: { command: 'nx reset --only-cache' } }) }] : []),
-    },
     'nx.skip-sync': {
         program: 'nx',
         decide: Effect.fnUntraced(function* (nx, { shell, script }) {

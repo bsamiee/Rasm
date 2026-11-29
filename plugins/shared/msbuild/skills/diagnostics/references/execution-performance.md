@@ -6,7 +6,7 @@ Covers target execution, project scheduling, and task cost in build duration. Fi
 
 Change the input or setting under measurement alone. Hold command, properties, node count, node reuse, restore state, and build server state constant across both captures. Binary logging has its own cost and stays on for both.
 
-Captures build into their own artifacts folder, which no other session's build writes:
+Captures build into their own artifacts folder:
 
 ```bash
 nx run <project>:build--dotnet --skip-nx-cache -- --artifacts-path=<dir>/<capture> -bl:<dir>/<capture>.binlog

@@ -25,7 +25,7 @@ chrome-devtools status | rg -q -- --auto-connect || chrome-devtools start --auto
 
 ## [02]-[PAGES]
 
-Page commands take `pageId` from `list_pages`, and every session sharing the daemon sees every page:
+Page commands take `pageId` from `list_pages`, which lists every page the daemon holds:
 - `new_page <url> --background` opens a tab behind the owner's work, and `close_page <pageId>` closes each tab a session opened before its final message
 - `take_snapshot <pageId>` prints element `uid`s that `click <pageId> <uid>`, `fill`, `hover`, and `evaluate_script --args` take
 - `evaluate_script '<source>' --pageId <pageId>` takes `async () => ...` source and returns JSON values

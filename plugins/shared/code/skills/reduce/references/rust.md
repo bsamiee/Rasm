@@ -209,7 +209,7 @@ nx affected -t check --files=<paths> --exclude=rasm
 cargo clippy --locked -p <package> --all-targets --all-features --target x86_64-unknown-linux-gnu
 ```
 
-- Scope: root project `rasm` runs repository-wide checks that fail on other work in a shared tree, and passes exclude it
+- Scope: root project `rasm` runs repository-wide checks that report findings outside pass paths, and passes exclude it
 - Manifest: `<paths>` holding `Cargo.toml` or `Cargo.lock` -> same `nx affected` line without `--exclude=rasm`, as project `rasm` runs `cargo deny`
 - Targets: `check` runs `check--clippy`, `check--dylint`, and `check--rustdoc` of each package a change reaches, dependents included
 - Platform: units holding `cfg` arms -> Linux line, as macOS checks compile macOS arms alone

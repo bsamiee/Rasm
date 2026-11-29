@@ -26,7 +26,6 @@ Claude Code recalls memory in an index mode or a selector mode, and every file s
 - Body: selector mode injects a picked file cut at 4096 bytes, so the lead and the facts most requests need come first in every file
 - Links: neither mode resolves `[[<stem>]]`, and a session Reads a linked file only when the link clause names what that file answers
 - Caching: each session and its subagents, against the docs, keep their starting index until compaction, `/clear`, or the plugin's refresh (tried 2026-11-26)
-- Other sessions: running sessions keep their own copy, so a rename strands their links until they restart, and renames wait for a quiet pass
 - Outside writers: harness save steps, dream, and extraction write memory without this skill, and the plugin restores the index after each
 - Triggers: subagents load no index, so a memory reaches one through the `triggers` its calls match by `[08]`, and through its brief
 

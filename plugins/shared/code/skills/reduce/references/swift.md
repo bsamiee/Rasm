@@ -239,5 +239,5 @@ nx test Rasm-Package -- -only-testing:<Target>[/<Suite>]
 - Log: build logs read at "The following build commands failed" and "Please submit a bug report", never at `error:` lines alone
 - Stale: failed modules leave importers on a stale interface, and importer errors can be false until the first cause is fixed
 - Suites: pass changing a suite or code under test -> test line naming its target, its other forms in `swift:testing`
-- Scope: passes exclude root project `rasm`, as its repository-wide knip and jscpd fail on other work in a shared tree
+- Scope: passes exclude root project `rasm`, as its repository-wide knip and jscpd report findings outside pass paths
 - Analyzer: `products/developer/nx/apple/analyzer` is a SwiftPM root outside `Rasm-Package`, checked as `@rasm/nx-apple-darwin-arm64`

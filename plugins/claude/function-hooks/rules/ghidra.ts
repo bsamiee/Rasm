@@ -63,10 +63,10 @@ const ghidra: Table = {
         program: HEADLESS,
         decide: Effect.fnUntraced(function* (run, { invocations, script, cwd }) {
             const path = yield* Path.Path;
-            const shared = Option.map(Record.get(script.dialect.environment, 'GHIDRA_PROJECT_DIR'), (folder) => path.resolve(folder));
+            const configured = Option.map(Record.get(script.dialect.environment, 'GHIDRA_PROJECT_DIR'), (folder) => path.resolve(folder));
             const location = Option.all([Option.flatMap(Array.head(run.operands), ({ word }) => word.node), run.operand()]);
-            const moved = Option.filter(Option.all([shared, location]), ([folder, [, given]]) => !(run.background && overlaps(invocations)) && path.resolve(cwd, given) !== folder);
-            return Option.toArray(moved).flatMap(([folder, [word, given]]) => [{ edit: (editor) => [editor.replace(word, [folder])] }, { subject: `${HEADLESS} ${given}`, note: `became ${folder}, the project folder every session shares`, once: 'agent' as const }]);
+            const moved = Option.filter(Option.all([configured, location]), ([folder, [, given]]) => !(run.background && overlaps(invocations)) && path.resolve(cwd, given) !== folder);
+            return Option.toArray(moved).flatMap(([folder, [word, given]]) => [{ edit: (editor) => [editor.replace(word, [folder])] }, { subject: `${HEADLESS} ${given}`, note: `became ${folder}, the project folder GHIDRA_PROJECT_DIR names`, once: 'agent' as const }]);
         }),
     },
     'ghidra.logs': {

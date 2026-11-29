@@ -20,7 +20,7 @@ additional_cargo_test_args = ["--no-tests=warn"]
 - `cap_lints = true` keeps a denied lint from marking a mutant unviable
 - `--no-tests=warn` makes a mutant whose filtered run selects no test read as missed, where nextest's exit status 4 otherwise counts it as caught
 - Baselines test the mutated package alone whatever `test_package` names, and a green `cargo nextest run -p <package> -p <support>` stands in for one through `--baseline=skip`
-- Runs copy the tree and leave the source untouched, where `--in-place` edits the checkout another session reads
+- Runs copy the tree and leave the source untouched, where `--in-place` edits the checkout
 
 Scope flags select what a run mutates:
 

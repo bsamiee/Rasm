@@ -212,7 +212,7 @@ nx run <plugin>:build
 claude plugin validate .artifacts/vite/<plugin> --json
 ```
 
-- Scope: passes exclude root project `rasm`, as its repository-wide knip and jscpd fail on other work in a shared tree
+- Scope: passes exclude root project `rasm`, as its repository-wide knip and jscpd report findings outside pass paths
 - Manifest: `<paths>` holding `package.json` or `pnpm-lock.yaml` -> same `nx affected` line without `--exclude=rasm`
 - Plugin: Claude Code plugin or a library it bundles in `<paths>` -> validator over its fresh build, `<plugin>` as `nx show projects` prints it
 - Validate: `.success` holds the result, and each error prints a `message` naming bundle chunk and broken rule
