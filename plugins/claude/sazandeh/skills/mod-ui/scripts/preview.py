@@ -62,7 +62,7 @@ class _Settled(StrEnum):
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_RECORDER = Path(__file__).resolve().parent / "recorder"
+_RECORDER = Path(__file__).resolve().parent / "preview-recorder"
 _REMOTE = ("desktop", "vscode", "mobile")
 _SURFACES = ("terminal", *_REMOTE)
 _LOGIN = ("HOME", "LANG", "LOGNAME", "PATH", "SHELL", "TMPDIR", "USER")
@@ -76,7 +76,7 @@ _FAILED = frozenset({"caught", "expired", "kept", "rejected", "skipped"})
 _REPLY = "PREVIEW-REPLY"
 _ENTRY = re.compile(r'\d{4}-\d\d-\d\dT\S+ \[(?P<level>[A-Z]+)\] (?:(?P<quoted>"(?:[^"\\]|\\.)*")\n?$|(?P<text>.*))', re.DOTALL)
 _START = re.compile(r"\n(?=\d{4}-\d\d-\d\dT)")
-_RECORD = re.compile(r"\[preview-recorder\] \$\.ui\.log \(to debug\): PREVIEW (?P<order>\d+) (?P<more>[01]) (?P<chunk>.*)", re.DOTALL)
+_RECORD = re.compile(rf"\[{_RECORDER.name}\] \$\.ui\.log \(to debug\): PREVIEW (?P<order>\d+) (?P<more>[01]) (?P<chunk>.*)", re.DOTALL)
 _MODULE = re.compile(r"hooks module (?P<plugin>\S+)@inline (?P<verdict>(?:loaded|failed to load|reloaded).*)", re.DOTALL)
 _STARTED = re.compile(r"session\.start: raised|hooks modules not loaded")
 _LOGGED = re.compile(r"^\$\.ui\.log(?: \(to (?P<to>debug)\))?: ")
@@ -284,7 +284,7 @@ class _Plan(msgspec.Struct, frozen=True):
         return {"LANG": "en_US.UTF-8", **login, "CLAUDE_CODE_SANDBOXED": "1", "ANTHROPIC_BASE_URL": self.model}
 
     def flags(self, log: Path, /) -> tuple[str, ...]:
-        plugins = (part for folder in (self.work / "recorder", self.copy) for part in ("--plugin-dir", str(folder)))
+        plugins = (part for folder in (self.work / _RECORDER.name, self.copy) for part in ("--plugin-dir", str(folder)))
         return ("--setting-sources", "project", "--strict-mcp-config", "--settings", str(self.work / "settings.json"), *plugins, "--debug-file", str(log))
 
 
@@ -851,7 +851,7 @@ async def _live(plan: _Plan, layout: _Layout, /) -> _Live:
     )
     if process.stdin is None or process.stdout is None:
         raise ValueError(process)
-    log = _Log(path, (plan.name, "preview-recorder"))
+    log = _Log(path, (plan.name, _RECORDER.name))
     terminal, states, pid, watched, ended = _Tmux(process.stdin, process.stdout, log), list[_State](), 0, None, _EXIT
     async with anyio.create_task_group() as group:
         group.start_soon(terminal.read)
@@ -983,7 +983,7 @@ async def _interrupted(scope: anyio.CancelScope, /) -> None:
 
 async def _staged(plan: _Plan, validation: _Validation, layouts: tuple[_Layout, ...], source: Path, bodies: list[bytes], /) -> tuple[_Fact, ...] | None:
     shutil.copytree(source, plan.copy)
-    shutil.copytree(_RECORDER, plan.work / "recorder")
+    shutil.copytree(_RECORDER, plan.work / _RECORDER.name)
     (plan.work / "settings.json").write_bytes(msgspec.json.encode({**_SETTINGS, "showTurnDuration": any(component == "TurnDuration" for component, _ in validation.sites(plan.raised))}))
     async with anyio.create_task_group() as group:
         group.start_soon(_interrupted, group.cancel_scope)
