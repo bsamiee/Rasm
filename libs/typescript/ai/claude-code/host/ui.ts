@@ -31,9 +31,8 @@ import type {
 import { Array, Data, Effect, Function, Layer, type ManagedRuntime, Match, Option, PlatformError, Predicate, PubSub, Record, Ref, Semaphore, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
 import { settle } from '#/host/dispatch';
 import { call } from '#/host/platform';
-import { Engine } from '#/session/engine';
-import type { Element, Render, Row } from '#/ui/render';
-import { Panes } from '#/ui/screen';
+import type { Element, Render, Row } from '#/mod';
+import { Panes } from '#/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -76,37 +75,6 @@ const lower = <R, E, F>(table: Partial<Record.ReadonlyRecord<ElementName, Make>>
             Match.orElse(() => ({})),
         ),
     });
-const invalidate = Engine.use((engine) => engine.invalidate('ui.render'));
-const follow = <S, R, F>(table: Mounted<S, R, F>) =>
-    Option.match(table, {
-        onNone: () => Layer.empty,
-        onSome: ({ latest, state }) =>
-            state.pipe(
-                Stream.changes,
-                Stream.runForEach((value) => Effect.andThen(Ref.set(latest, Option.some(value)), invalidate)),
-                Effect.catchCause((cause) => Effect.logWarning('state failed', cause)),
-                Effect.forkScoped,
-                Effect.andThen(Effect.addFinalizer(() => Effect.andThen(Ref.set(latest, Option.none()), invalidate))),
-                Layer.effectDiscard,
-            ),
-    });
-const pointer = <S, R, E, F>(table: Mounted<S, R, F>, e: Frozen<UiPointerInput>, next: Next<'ui.pointer'>, runtime: () => ManagedRuntime.ManagedRuntime<NoInfer<R> | Engine, E>) =>
-    Option.match(
-        Option.flatMap(table, (held) => Option.all({ heard: Option.fromUndefinedOr(held.Backdrop?.[e.scene]?.pointer), state: Ref.getUnsafe(held.latest) })),
-        {
-            onNone: () => next(e),
-            onSome: ({ heard, state }) =>
-                settle(
-                    runtime(),
-                    heard(e, state).pipe(
-                        Effect.catchCause((cause) => Effect.logWarning('pointer failed', cause).pipe(Effect.annotateLogs({ scene: e.scene }))),
-                        Effect.andThen(invalidate),
-                        Effect.andThen(call('ui.pointer', e.scene, () => next(e))),
-                    ),
-                    next.signal,
-                ),
-        },
-    );
 const closePane = <S, R, E, F>(rows: NonNullable<Render<S, R, F>['Pane']>, e: Frozen<PaneCloseInput>, next: Next<'ui.close'>, runtime: () => ManagedRuntime.ManagedRuntime<NoInfer<R> | Panes, E>) =>
     Option.match(Option.flatMapNullishOr(Record.get(rows, e.id), Struct.get('closes')), {
         onNone: () => next(e),
@@ -127,6 +95,41 @@ const stand = (rows: SubscriptionRef.SubscriptionRef<Record.ReadonlyRecord<strin
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+function follow<S, R, F>($: EngineInterface, table: Mounted<S, R, F>) {
+    const invalidate = Effect.sync(() => $.ui.invalidate('ui.render'));
+    return Option.match(table, {
+        onNone: () => Layer.empty,
+        onSome: ({ latest, state }) =>
+            state.pipe(
+                Stream.changes,
+                Stream.runForEach((value) => Effect.andThen(Ref.set(latest, Option.some(value)), invalidate)),
+                Effect.catchCause((cause) => Effect.logWarning('state failed', cause)),
+                Effect.forkScoped,
+                Effect.andThen(Effect.addFinalizer(() => Effect.andThen(Ref.set(latest, Option.none()), invalidate))),
+                Layer.effectDiscard,
+            ),
+    });
+}
+
+function pointer<S, R, E, F>($: EngineInterface, table: Mounted<S, R, F>, e: Frozen<UiPointerInput>, next: Next<'ui.pointer'>, runtime: () => ManagedRuntime.ManagedRuntime<NoInfer<R>, E>) {
+    return Option.match(
+        Option.flatMap(table, (held) => Option.all({ heard: Option.fromUndefinedOr(held.Backdrop?.[e.scene]?.pointer), state: Ref.getUnsafe(held.latest) })),
+        {
+            onNone: () => next(e),
+            onSome: ({ heard, state }) =>
+                settle(
+                    runtime(),
+                    heard(e, state).pipe(
+                        Effect.catchCause((cause) => Effect.logWarning('pointer failed', cause).pipe(Effect.annotateLogs({ scene: e.scene }))),
+                        Effect.andThen(Effect.sync(() => $.ui.invalidate('ui.render'))),
+                        Effect.andThen(call('ui.pointer', e.scene, () => next(e))),
+                    ),
+                    next.signal,
+                ),
+        },
+    );
+}
 
 function drawRow<C extends RenderComponent, S, R, E, F>($: EngineInterface, row: Row<C, S, R, F> | undefined, state: S, e: Frozen<RenderInput<C>>, next: Drawn<C>, runtime: () => ManagedRuntime.ManagedRuntime<R, E>) {
     const redraw: Parameters<Row<C, S, R, F>>[2] = (rewrite) => call('ui.render', e.requestId, () => next(rewrite === undefined ? e : { ...e, props: { ...e.props, ...rewrite } }));
@@ -292,4 +295,4 @@ function makeTheme($: EngineInterface, standing: Ref.Ref<Option.Option<Standing>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { closePane, drawComponent, follow, lower, type Mounted, makeDraft, makePanes, makePlaced, makeTheme, observe, type PlacedRow, pointer, record };
+export { closePane, drawComponent, follow, lower, makeDraft, makePanes, makePlaced, makeTheme, type Mounted, observe, type PlacedRow, pointer, record };

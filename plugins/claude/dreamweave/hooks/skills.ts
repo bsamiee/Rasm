@@ -1,4 +1,4 @@
-import type { Mod } from '@rasm/claude-code/host';
+import type { Mod } from '@rasm/claude-code/mod';
 import { Skills } from '@rasm/claude-code/skills';
 import { Array, Effect, Option, type PlatformError } from 'effect';
 

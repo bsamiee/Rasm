@@ -3,7 +3,7 @@ import { Array, Cache, Config, Context, Duration, Effect, Exit, FiberSet, FileSy
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import 'sh-syntax/vendors/wasm_exec';
 import { getProcessor } from 'sh-syntax/sync';
-import { Engine } from '#/session/engine';
+import { Engine } from '#/engine';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

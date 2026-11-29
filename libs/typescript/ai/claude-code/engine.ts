@@ -17,8 +17,8 @@ const Notice = Data.taggedEnum<Notice>();
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Engine extends Context.Service<Engine, Effect.Success<ReturnType<typeof makeEngine>>>()('@rasm/claude-code/session/engine') {}
-class Plugin extends Context.Service<Plugin, Effect.Success<ReturnType<typeof makePlugin>>>()('@rasm/claude-code/session/engine/Plugin') {}
+class Engine extends Context.Service<Engine, Effect.Success<ReturnType<typeof makeEngine>>>()('@rasm/claude-code/engine') {}
+class Plugin extends Context.Service<Plugin, Effect.Success<ReturnType<typeof makePlugin>>>()('@rasm/claude-code/engine/Plugin') {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

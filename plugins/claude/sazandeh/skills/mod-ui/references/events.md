@@ -34,7 +34,7 @@ Hooks run under engine budgets and inside one shared worker:
 
 ## [04]-[TOOLS]
 
-`tools` declares model-callable tools, each `Tool(schema, { description, isDeferred, run })` from `@rasm/claude-code/host`:
+`tools` declares model-callable tools, each `Tool(schema, { description, isDeferred, run })` from `@rasm/claude-code/mod`:
 - JSON schemas derive from the Effect `Schema`, and `run(input, e, next)` gets the decoded input and the call (`e.tool_use_id`, `e.agentId`)
 - Tools take the name `mcp__<plugin>__<key>` at registration, drawn as `<plugin> - <key> (MCP)`; `Plugin.tools` maps each key to that name for rows and agents that read it
 - `isDeferred: false` puts the schema in the prompt's tool list, and absent it waits behind ToolSearch

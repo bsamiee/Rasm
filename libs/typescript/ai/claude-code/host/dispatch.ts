@@ -1,8 +1,8 @@
 import type { Args, Chunk, EventName, EventResult, Frozen, HookStream, Next, StreamingEventName, StreamNext } from 'claude-code';
 import { Cause, Channel, Effect, Exit, Formatter, HashSet, type ManagedRuntime, Option, PlatformError, Predicate, Pull, Record, Ref, Scope } from 'effect';
-import type { Agent, Tool } from '#/host/mod';
+import { Plugin } from '#/engine';
 import { call } from '#/host/platform';
-import { Plugin } from '#/session/engine';
+import type { Agent, Tool } from '#/mod';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

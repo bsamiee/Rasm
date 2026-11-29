@@ -1,6 +1,5 @@
-import { Answer, ask } from '@rasm/claude-code/ask';
-import { host } from '@rasm/claude-code/host';
-import type { Element } from '@rasm/claude-code/render';
+import { type Element, host } from '@rasm/claude-code/mod';
+import { Answer, ask } from '@rasm/claude-code/ui';
 import type { On } from 'claude-code';
 import { Context, Duration, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from 'effect';
 

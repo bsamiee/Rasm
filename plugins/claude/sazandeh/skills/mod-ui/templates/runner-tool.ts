@@ -1,6 +1,5 @@
 import { Engine, Plugin } from '@rasm/claude-code/engine';
-import { host, Tool } from '@rasm/claude-code/host';
-import type { Element } from '@rasm/claude-code/render';
+import { type Element, host, Tool } from '@rasm/claude-code/mod';
 import type { AgentReportInput, On } from 'claude-code';
 import { Context, Effect, Layer, Option, Record, Schema, Stream, SubscriptionRef } from 'effect';
 

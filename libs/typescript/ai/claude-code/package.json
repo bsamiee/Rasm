@@ -8,15 +8,13 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./host": "./host/mod.ts",
-        "./engine": "./session/engine.ts",
+        "./mod": "./mod.ts",
+        "./engine": "./engine.ts",
+        "./ui": "./ui.ts",
         "./ledger": "./session/ledger.ts",
         "./skills": "./session/skills.ts",
         "./bash": "./session/bash.ts",
         "./enforcement": "./session/enforcement.ts",
-        "./ask": "./ui/ask.ts",
-        "./render": "./ui/render.ts",
-        "./ui": "./ui/screen.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

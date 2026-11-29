@@ -2,7 +2,7 @@ import type { Args, Frozen } from 'claude-code';
 import { Array, Context, Data, Effect, FileSystem, Formatter, Glob, HashMap, HashSet, Layer, Option, Path, type PlatformError, Predicate, Record, Ref, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { KeyValueStore } from 'effect/persistence';
-import type { Mod } from '#/host/mod';
+import type { Mod } from '#/mod';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,5 +1,5 @@
 import { enforce } from '@rasm/claude-code/enforcement';
-import { host } from '@rasm/claude-code/host';
+import { host } from '@rasm/claude-code/mod';
 import { Policy } from '@rasm/policy/policy';
 import type { On } from 'claude-code';
 import { ghidra } from '#/rules/ghidra';

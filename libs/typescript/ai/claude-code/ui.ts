@@ -1,6 +1,7 @@
-import type { AskOptions } from 'claude-code';
-import { Array, Data, Effect, Match, Option, PlatformError, Record, Result, Schema } from 'effect';
-import { Engine } from '#/session/engine';
+import type { AskOptions, RasterProps } from 'claude-code';
+import { Array, Context, Data, Effect, Match, Option, PlatformError, Record, Result, Schema } from 'effect';
+import { Engine } from '#/engine';
+import type { makeDraft, makePanes, makePlaced, makeTheme } from '#/host/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,6 +27,7 @@ interface Answers extends Data.TaggedEnum.WithGenerics<1> {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const UNSET = 0x01_00_00_00;
 const PARTS = /(?<=^|, )(?:"(?:[^"\\]|\\.)*"(?=, |$)|(?:(?!, )[^])*)/gu;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -33,6 +35,18 @@ const PARTS = /(?<=^|, )(?:"(?:[^"\\]|\\.)*"(?=, |$)|(?:(?!, )[^])*)/gu;
 const Answer = Data.taggedEnum<Answers>();
 const Answered = Schema.Struct({ answers: Schema.Record(Schema.String, Schema.String), annotations: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ notes: Schema.optionalKey(Schema.String), unanswered: Schema.optionalKey(Schema.String) }))) });
 const Quoted = Schema.fromJsonString(Schema.String);
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Draft extends Context.Service<Draft, ReturnType<typeof makeDraft>>()('@rasm/claude-code/ui/Draft') {}
+class Panes extends Context.Service<Panes, ReturnType<typeof makePanes>>()('@rasm/claude-code/ui/Panes') {}
+class Placed extends Context.Service<Placed, ReturnType<typeof makePlaced>>()('@rasm/claude-code/ui/Placed') {
+    static readonly paint = (props: Omit<RasterProps, 'cells'>, cell: (column: number, row: number) => { readonly glyph: string; readonly foreground?: number; readonly background?: number }): RasterProps => ({
+        ...props,
+        cells: new Uint8Array(Uint32Array.from(Array.makeBy(props.columns * props.rows, (index) => cell(index % props.columns, Math.trunc(index / props.columns))).flatMap(({ glyph, foreground = UNSET, background = UNSET }) => [glyph.codePointAt(0) ?? 0, foreground, background])).buffer).toBase64(),
+    });
+}
+class Theme extends Context.Service<Theme, ReturnType<typeof makeTheme>>()('@rasm/claude-code/ui/Theme') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -60,4 +74,4 @@ const ask = Effect.fnUntraced(function* <const L extends string>(question: Quest
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Answer, ask };
+export { Answer, ask, Draft, Panes, Placed, Theme };

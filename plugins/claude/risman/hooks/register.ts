@@ -1,5 +1,5 @@
 import { Engine, Notice } from '@rasm/claude-code/engine';
-import { host } from '@rasm/claude-code/host';
+import { host } from '@rasm/claude-code/mod';
 import { Handles } from '@rasm/mcp/handles';
 import type { On, ToolMcpServer } from 'claude-code';
 import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Function, HashMap, HashSet, Layer, Option, Record, Ref, Result, Schema, Stream, Struct, SynchronizedRef } from 'effect';

@@ -1,6 +1,6 @@
 import { enforce } from '@rasm/claude-code/enforcement';
 import { Engine, Notice } from '@rasm/claude-code/engine';
-import { host } from '@rasm/claude-code/host';
+import { host } from '@rasm/claude-code/mod';
 import type { Action } from '@rasm/policy/action';
 import { Policy } from '@rasm/policy/policy';
 import type { Table, Verdict } from '@rasm/policy/rule';

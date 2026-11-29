@@ -1,8 +1,8 @@
 import type { AgentCallArgs, AgentInfo, AgentStatus, EngineInterface, HttpInit, InvalidatableEventName, SessionMessage, UiFocusArgs, UiScrollArgs } from 'claude-code';
 import { Array, ByteSize, Effect, Formatter, HashSet, Match, Option, PlatformError, Record, Ref, Result, Semaphore, Struct, SubscriptionRef } from 'effect';
-import type { Agent, Tool } from '#/host/mod';
+import { Notice } from '#/engine';
 import { call } from '#/host/platform';
-import { Notice } from '#/session/engine';
+import type { Agent, Tool } from '#/mod';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
