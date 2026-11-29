@@ -6,9 +6,9 @@ import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layer as services } from '@effect/platform-node/NodeServices';
 import { PgClient } from '@effect/sql-pg';
 import { assert, layer } from '@effect/vitest';
-import { WebApp } from '@rasm/web-hosting/app';
 import { containers } from '@rasm/testing/containers';
 import { routed } from '@rasm/testing/playwright';
+import { WebApp } from '@rasm/web-hosting/app';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
 import { Cause, DateTime, Effect, Layer, Redacted, Schedule, Schema } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest } from 'effect/http';
@@ -52,7 +52,12 @@ const receiver = Layer.unwrap(
                 (socket) => Effect.sync(() => socket.close()),
             ),
         ]);
-        const server = yield* ChildProcess.make(process.execPath, [join(bundle, WebApp.bundle.environment, `${WebApp.bundle.entry}.js`)], { env: { [WebApp.bundle.portVariable]: `${port}`, POSTGRES_URL: database.getConnectionUri(), TAILSCALE_WEBHOOK_SECRET: sender.secret }, extendEnv: true, stdout: 'ignore', stderr: 'ignore' });
+        const server = yield* ChildProcess.make(process.execPath, [join(bundle, WebApp.bundle.environment, `${WebApp.bundle.entry}.js`)], {
+            env: { [WebApp.bundle.portVariable]: `${port}`, POSTGRES_URL: database.getConnectionUri(), TAILSCALE_WEBHOOK_SECRET: sender.secret },
+            extendEnv: true,
+            stdout: 'ignore',
+            stderr: 'ignore',
+        });
         const client = HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(`http://127.0.0.1:${port}`));
         const exited = Effect.flatMap(server.exitCode, (code) => new Cause.UnknownError(code, `@rasm/hooks exits ${code} before it answers ${WebApp.bundle.readiness}`));
         yield* Effect.timeout(HttpClient.filterStatusOk(client).get(WebApp.bundle.readiness), '1 second').pipe(

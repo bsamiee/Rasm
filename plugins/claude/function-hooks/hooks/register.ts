@@ -1,6 +1,6 @@
+import { Policy } from '@rasm/agent-policy/policy';
 import { enforce } from '@rasm/claude-code/enforcement';
 import { host } from '@rasm/claude-code/mod';
-import { Policy } from '@rasm/agent-policy/policy';
 import type { On } from 'claude-code';
 import { ghidra } from '#/rules/ghidra';
 import { git } from '#/rules/git';

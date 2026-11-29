@@ -1,14 +1,14 @@
 import { homedir } from 'node:os';
+import { Report } from '@rasm/agent-report';
 import { Target } from '@rasm/application-tools/target';
 import type { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
 import { readPreferences } from '@rasm/illustrator/preferences/preferences.node';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { Instance } from '@rasm/macos-automation/instance';
-import { Unmatched } from '@rasm/search/unmatched';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { Endpoint, Upstream } from '@rasm/mcp/upstream';
 import { run } from '@rasm/process';
-import { Report } from '@rasm/agent-report';
+import { Unmatched } from '@rasm/search/unmatched';
 import { UXP_HOSTS } from '@rasm/uxp/manifest';
 import { Array, Data, Effect, Equivalence, FileSystem, Function, Glob, Option, Order, Path, Predicate, Record, Result, Schema, Stream, SubscriptionRef, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';

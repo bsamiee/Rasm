@@ -1088,7 +1088,8 @@ extension ActStep {
                         do { try await clock.sleep(until: started.advanced(by: limit), tolerance: nil) } catch { throw ApplicationFailure(subject: "the \(kind)", reason: .cancelled) }
                         return .nothing
                     }
-                    let sight = { @Sendable (shown: (events: AsyncStream<InstanceObserver.Message>, frames: AsyncStream<StreamOutput.Frame>?), limit: Duration) async throws(ApplicationFailure) -> Evidence in
+                    let sight = {
+                        @Sendable (shown: (events: AsyncStream<InstanceObserver.Message>, frames: AsyncStream<StreamOutput.Frame>?), limit: Duration) async throws(ApplicationFailure) -> Evidence in
                         try await Task.race(
                             { () async throws(ApplicationFailure) -> Evidence in try await heard(shown.events, limit) },
                             against: { () async throws(ApplicationFailure) -> Evidence in try await painted(shown.frames, limit) },

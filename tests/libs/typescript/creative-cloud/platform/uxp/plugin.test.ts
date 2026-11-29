@@ -142,10 +142,7 @@ it.live(
         yield* client('describe', {});
         yield* client('events', undefined).pipe(Stream.runDrain, Effect.forkScoped);
         yield* subscribed;
-        assert.deepStrictEqual(
-            [evaluated, between, yield* seen, host.level, Array.map(yield* links.peers, Struct.get('requests'))],
-            [{ result: Option.some('suppressed') }, 'interactive', ['suppressed', 'suppressed', 'interactive'], 'interactive', [new Set(['evaluate', 'describe', 'operate'])]],
-        );
+        assert.deepStrictEqual([evaluated, between, yield* seen, host.level, Array.map(yield* links.peers, Struct.get('requests'))], [{ result: Option.some('suppressed') }, 'interactive', ['suppressed', 'suppressed', 'interactive'], 'interactive', [new Set(['evaluate', 'describe', 'operate'])]]);
     }, Effect.scoped),
 );
 

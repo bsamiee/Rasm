@@ -40,14 +40,7 @@ const built = Effect.fnUntraced(function* (manifest: object, main: string) {
     const folder = yield* fs.makeTempDirectoryScoped();
     yield* fs.makeDirectory(path.join(folder, 'icons'));
     const json = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-    yield* Effect.all(
-        [
-            fs.writeFileString(path.join(folder, 'manifest.json'), yield* json(manifest)),
-            fs.writeFileString(path.join(folder, 'main.ts'), main),
-            fs.writeFileString(path.join(folder, 'icons', `${PANEL.id}.svg`), GLYPH),
-        ],
-        { discard: true },
-    );
+    yield* Effect.all([fs.writeFileString(path.join(folder, 'manifest.json'), yield* json(manifest)), fs.writeFileString(path.join(folder, 'main.ts'), main), fs.writeFileString(path.join(folder, 'icons', `${PANEL.id}.svg`), GLYPH)], { discard: true });
     const out = path.join(folder, 'out');
     yield* Effect.tryPromise({
         try: () => build(mergeConfig(uxpBuild({ link: new URL(LINK.url) }), { configFile: false, root: folder, logLevel: 'silent', build: { outDir: out } })),

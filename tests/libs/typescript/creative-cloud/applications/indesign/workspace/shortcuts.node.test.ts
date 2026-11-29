@@ -13,11 +13,19 @@ const INDESIGN = { url: pathToFileURL(`${FIXTURES}Applications/Adobe InDesign 20
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const declared = readShortcuts(INDESIGN).pipe(Effect.provide(layer));
-const stated = (tool: string) => Effect.map(declared, ({ rows }) => Option.getOrUndefined(Option.map(Array.findFirst(rows, ([key]) => key === tool), ([, held]) => held)));
+const stated = (tool: string) =>
+    Effect.map(declared, ({ rows }) =>
+        Option.getOrUndefined(
+            Option.map(
+                Array.findFirst(rows, ([key]) => key === tool),
+                ([, held]) => held,
+            ),
+        ),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('readShortcuts', () => {
+describe(readShortcuts, () => {
     it.effect.each([
         { tool: '24350', action: 'kPageToolActionID 0x5F00 + 30', expected: { shortcut: { key: 'p', modifiers: ['shift'] } } },
         { tool: '22786', action: 'kGoBackActionID 0x5900 + 2', expected: { shortcut: { key: 'pageUp', modifiers: ['command'] } } },

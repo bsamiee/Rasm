@@ -1,5 +1,5 @@
-import { Unmatched } from '@rasm/search/unmatched';
 import { HostError } from '@rasm/object-model/host-object';
+import { Unmatched } from '@rasm/search/unmatched';
 import { UxpHost } from '@rasm/uxp/plugin';
 import type { Document, FindChangeTextOption, FindTextPreference, Font } from 'adobe:indesign';
 import { Array, Effect, Equal, Equivalence, Function, Number, Option, Predicate, Record, Result, Schema, Struct } from 'effect';

@@ -14,11 +14,7 @@ UxpPlugin.serve({
     layer: UxpPlugin.dial({
         application: UxpHost.application,
         group: Evaluation.Rpcs.merge(Render.Rpcs, InterfaceDescription.Rpcs),
-        handlers: Layer.mergeAll(
-            Evaluation.Rpcs.toLayer({ evaluate: ({ code, label }) => Effect.map(execute(code, label), (result) => ({ result })) }),
-            Render.Rpcs.toLayer({ render: (request) => UxpHost.renderFile((file) => render(request, file)) }),
-            described.handlers,
-        ),
+        handlers: Layer.mergeAll(Evaluation.Rpcs.toLayer({ evaluate: ({ code, label }) => Effect.map(execute(code, label), (result) => ({ result })) }), Render.Rpcs.toLayer({ render: (request) => UxpHost.renderFile((file) => render(request, file)) }), described.handlers),
         events: described.pointer,
         dialogs: suppressDialogs,
     }).pipe(Layer.provide(AfterEffects.layer)),

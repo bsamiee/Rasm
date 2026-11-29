@@ -593,7 +593,12 @@ const expand = (word: Word, scope: Scope, dialect: Dialect, at: { readonly brace
         onSome: (alternatives) => {
             const [next, words] = Array.mapAccum(alternatives, scope, (from, parts) => {
                 const [to, chunks] = expandParts(parts, from, frame, true);
-                const trailing = Option.exists(Array.last(parts), quotes) && !Option.exists(Array.findLast(parts, (part) => !quotes(part)), positional);
+                const trailing =
+                    Option.exists(Array.last(parts), quotes) &&
+                    !Option.exists(
+                        Array.findLast(parts, (part) => !quotes(part)),
+                        positional,
+                    );
                 const made = site.single ? { fields: [gather(chunks)], exact: true } : split(chunks, separators(to), dialect, trailing);
                 return [to, { ...made, fields: kept && Array.isReadonlyArrayEmpty(made.fields) ? [{ ...blank, certain: true }] : made.fields, chunks }] as const;
             });

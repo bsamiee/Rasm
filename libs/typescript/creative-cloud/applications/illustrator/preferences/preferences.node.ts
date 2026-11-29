@@ -15,9 +15,7 @@ const TOKEN = /\/(?<name>(?:\\.|[^\s\\/{}[\]<>])*)|(?<open>\{)|(?<close>\})|\[\s
 
 const Dictionary = Schema.String.pipe(
     Schema.decodeTo(Schema.Unknown, {
-        decode: SchemaGetter.transformEffect((text: string) =>
-            Effect.try({ try: () => entries(text.matchAll(TOKEN)), catch: (cause) => new SchemaIssue.InvalidValue({ expected: 'an Illustrator dictionary', message: `Expected an Illustrator dictionary: ${Formatter.format(cause)}` }, text) }),
-        ),
+        decode: SchemaGetter.transformEffect((text: string) => Effect.try({ try: () => entries(text.matchAll(TOKEN)), catch: (cause) => new SchemaIssue.InvalidValue({ expected: 'an Illustrator dictionary', message: `Expected an Illustrator dictionary: ${Formatter.format(cause)}` }, text) })),
         encode: SchemaGetter.forbiddenEncoding,
     }),
 );

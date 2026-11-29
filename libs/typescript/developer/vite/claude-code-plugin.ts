@@ -2,9 +2,9 @@ import { Buffer } from 'node:buffer';
 import { glob } from 'node:fs/promises';
 import { basename, dirname, join, posix, relative } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
-import { checks } from '#/checks';
 import { Array, Effect, FileSystem, Option, Record, Schema } from 'effect';
 import { normalizePath, type UserConfig, type UserConfigFnPromise } from 'vite';
+import { checks } from '#/checks';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

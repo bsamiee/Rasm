@@ -16,7 +16,7 @@ const read = (product: Parameters<typeof readPreferences>[0]) => readPreferences
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('readPreferences', () => {
+describe(readPreferences, () => {
     it.effect('reads the MCP server token and the shortcut set the preferences of an Illustrator build name', () =>
         Effect.map(read(ILLUSTRATOR), (held) => {
             assert.deepStrictEqual(Array.map(held, Struct.get('plugin')), [{ AIMCPServer: { AuthToken: 'ilst_test' }, KBSCShortcutFile: { IsPreset: true, FileName: 'Illustrator Defaults' } }]);

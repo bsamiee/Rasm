@@ -79,7 +79,7 @@ extension Environment {
         }
         return Dictionary(
             printed[start...].split(separator: "\0").lazy.compactMap { variable in
-                guard let equals = variable.firstIndex(of: "="), let key = Environment.Key(rawValue: String(variable[..<equals])) else { return nil }
+                guard let equals = variable.firstIndex(of: "="), let key = Self.Key(rawValue: String(variable[..<equals])) else { return nil }
                 return (key, String(variable[variable.index(after: equals)...]))
             }
         ) { first, _ in first }

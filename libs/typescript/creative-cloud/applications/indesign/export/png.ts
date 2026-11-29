@@ -14,7 +14,10 @@ const POINTS_PER_INCH = 72;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const exportable = (host: InDesign['Service']) => (value: unknown): value is Exported => host.document(value) || (host.page(value) && host.spread(value.parent)) || host.spread(value) || host.item(value);
+const exportable =
+    (host: InDesign['Service']) =>
+    (value: unknown): value is Exported =>
+        host.document(value) || (host.page(value) && host.spread(value.parent)) || host.spread(value) || host.item(value);
 const exportPng = Effect.fn('exportPng')(function* (found: Exported, path: string) {
     const [host, { fs }] = yield* Effect.all([InDesign, UxpHost]);
     const { app, ExportFormat, PNGExportRangeEnum, PNGColorSpaceEnum, PNGQualityEnum } = host;

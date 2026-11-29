@@ -30,7 +30,8 @@ package actor InstanceObservers {
             return try WindowServerConnection()
         }
         do {
-            let tables: [URL] = try InstanceObserver.tables.ifPresent { () throws -> [URL] in try FileManager.default.contentsOfDirectory(at: InstanceObserver.tables, includingPropertiesForKeys: nil) } ?? []
+            let tables: [URL] =
+                try InstanceObserver.tables.ifPresent { () throws -> [URL] in try FileManager.default.contentsOfDirectory(at: InstanceObserver.tables, includingPropertiesForKeys: nil) } ?? []
             for table in tables where ProcessInstance(rawValue: table.lastPathComponent)?.hasExited != false { try FileManager.default.removeItem(at: table) }
             swept = nil
         } catch {

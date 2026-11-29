@@ -1,4 +1,4 @@
-import { Record, Schema, SchemaTransformation, Struct } from 'effect';
+import { type Record, Schema, SchemaTransformation, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

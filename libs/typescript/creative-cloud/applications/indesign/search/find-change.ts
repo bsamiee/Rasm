@@ -1,5 +1,5 @@
-import { Unmatched } from '@rasm/search/unmatched';
 import { HostError } from '@rasm/object-model/host-object';
+import { Unmatched } from '@rasm/search/unmatched';
 import { UxpHost } from '@rasm/uxp/plugin';
 import type { InDesignDOMObject, PageItem, Text } from 'adobe:indesign';
 import { Array, Effect, Formatter, Function, identity, Match, Number, Option, Predicate, Record, Struct } from 'effect';

@@ -61,7 +61,8 @@ package struct Lockfile: Sendable {
                 }
                 guard let watched = try opened.mapError(Failure.lock).get() else { return }
                 for await event in FileEvent.events(of: watched, eventMask: [.delete, .rename]) {
-                    guard event.isEmpty, try Result(catching: { () throws(FileFailure) in try FileFailure.ifPresent(blocked) { try path.stat(followTargetSymlink: false) } != nil }).mapError(Failure.lock).get()
+                    guard event.isEmpty,
+                        try Result(catching: { () throws(FileFailure) in try FileFailure.ifPresent(blocked) { try path.stat(followTargetSymlink: false) } != nil }).mapError(Failure.lock).get()
                     else { return }
                 }
                 throw .cancelled

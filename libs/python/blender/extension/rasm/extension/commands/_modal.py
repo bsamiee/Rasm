@@ -275,11 +275,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
             run.workspace.status_text_set(partial(hinted, operator))
             for handle in self.event.to_list():
                 return handle(context, run.state, event).map(following)
-            action = (
-                root_in(bpy.types.Preferences, context)
-                .bind(lambda preferences: active(context, _STANDARD).filter(partial(_matched, preferences.inputs, event, held)).try_head())
-                .map(proposed)
-            )
+            action = root_in(bpy.types.Preferences, context).bind(lambda preferences: active(context, _STANDARD).filter(partial(_matched, preferences.inputs, event, held)).try_head()).map(proposed)
             match action.to_optional(), event.type:
                 case "CANCEL", _:
                     return Ok("CANCELLED")

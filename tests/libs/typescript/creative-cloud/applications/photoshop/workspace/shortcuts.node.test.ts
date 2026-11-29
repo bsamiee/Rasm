@@ -30,7 +30,7 @@ const folded = Effect.fnUntraced(function* (current: { readonly id: string; read
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('readShortcuts', () => {
+describe(readShortcuts, () => {
     it.effect.each([
         { tool: '$lmvr', expected: { label: 'Move Tool', shortcut: { key: 'v', modifiers: [] } } },
         { tool: '$slbr', expected: { label: 'Selection Brush Tool', shortcut: { key: 'l', modifiers: [] } } },

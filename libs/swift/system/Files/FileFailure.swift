@@ -30,7 +30,7 @@ package struct FileFailure: ModuleError {
 }
 
 extension FileFailure {
-    package static func ifPresent<Value>(_ file: URL, _ read: () throws -> Value) throws(FileFailure) -> Value? {
+    package static func ifPresent<Value>(_ file: URL, _ read: () throws -> Value) throws(Self) -> Value? {
         do { return try file.ifPresent(read) } catch { throw FileFailure(file: file, reason: .filesystem(error)) }
     }
 }

@@ -9,8 +9,8 @@ use rustc_data_structures::fx::FxIndexMap;
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::{AmbigArg, Item, ItemKind, Ty, TyKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty;
+use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_span::Span;
 
 use crate::{expanded_externally, exported};

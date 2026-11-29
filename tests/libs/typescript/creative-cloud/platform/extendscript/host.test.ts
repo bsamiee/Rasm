@@ -1,8 +1,8 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Completion } from '@rasm/extendscript/completion';
 import { assign, preserve, reply, stringify } from '@rasm/extendscript/host';
-import { Unmatched } from '@rasm/search/unmatched';
 import { HostError } from '@rasm/object-model/host-object';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Arbitrary, Cause, Effect, flow, Option, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

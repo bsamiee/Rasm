@@ -20,9 +20,9 @@ path = "main.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-futures      = { workspace = true }
-derive_more  = { workspace = true }
-assert_fs    = { workspace = true }
+futures     = { workspace = true }
+derive_more = { workspace = true }
+assert_fs   = { workspace = true }
 
 [dev-dependencies]
 tokio  = { workspace = true }

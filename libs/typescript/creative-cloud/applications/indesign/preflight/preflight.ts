@@ -1,5 +1,5 @@
-import { Unmatched } from '@rasm/search/unmatched';
 import { HostError } from '@rasm/object-model/host-object';
+import { Unmatched } from '@rasm/search/unmatched';
 import type { Document, PreflightAggregatedError, PreflightProcess } from 'adobe:indesign';
 import { Array, Effect, flow, Option, Predicate, Record, Result, String, Struct } from 'effect';
 import type { Issue } from '#/preflight/records.shared';
@@ -18,7 +18,16 @@ const nestIssues = (rows: readonly PreflightAggregatedError[]): readonly Issue[]
     }));
 };
 const readAggregated = (process: PreflightProcess) => Result.try(() => nestIssues(process.aggregatedResults[2]));
-const livePreflight = InDesign.use(({ app }) => Effect.try({ try: () => app.documents.everyItem().getElements().filter((each) => !each.preflightOptions.preflightOff), catch: HostError.refused('live preflight of open documents') }));
+const livePreflight = InDesign.use(({ app }) =>
+    Effect.try({
+        try: () =>
+            app.documents
+                .everyItem()
+                .getElements()
+                .filter((each) => !each.preflightOptions.preflightOff),
+        catch: HostError.refused('live preflight of open documents'),
+    }),
+);
 const preflight = Effect.fn('preflight')(function* (targets: readonly Document[], profile: Option.Option<string>) {
     const { app } = yield* InDesign;
     return yield* Effect.forEach(

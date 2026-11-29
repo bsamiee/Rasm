@@ -4,13 +4,13 @@ import { type Handle, Handles } from '@rasm/mcp/server';
 import { Array, Context, Effect, Layer, Record } from 'effect';
 import { Toolkit } from 'effect/ai';
 import { Act } from '#/act';
+import { Address } from '#/address';
 import { Applications } from '#/applications';
 import { Diagnostics } from '#/diagnostics';
 import { ExecuteScript } from '#/execute-script';
-import { Address } from '#/address';
+import { Inspect } from '#/inspect';
 import { Notices } from '#/notices';
 import { Target } from '#/target';
-import { Inspect } from '#/inspect';
 import { View } from '#/view';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

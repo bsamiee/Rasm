@@ -8,9 +8,9 @@ import minio from '@pulumi/minio';
 import { all, type CustomResourceOptions, getProject, type Input, interpolate, jsonStringify, output, secret } from '@pulumi/pulumi';
 import { getDeviceOutput } from '@pulumi/tailscale';
 import { Secret } from '@pulumiverse/doppler';
+import { containers } from '@rasm/testing/containers';
 import type { deploy } from '@rasm/web-hosting/deploy';
 import { Identity } from '@rasm/web-hosting/identity';
-import { containers } from '@rasm/testing/containers';
 import { Array, Data, Duration, Effect, Function, Option, Predicate, Record, String, Struct, UndefinedOr } from 'effect';
 import type { configs, identified } from '#/repository-stack';
 

@@ -1,6 +1,6 @@
-import { Unmatched } from '@rasm/search/unmatched';
 import { HostError } from '@rasm/object-model/host-object';
 import { Reference, Selector, Specifier } from '@rasm/object-model/specifier';
+import { Unmatched } from '@rasm/search/unmatched';
 import type { InDesignDOMObject } from 'adobe:indesign';
 import { Array, Effect, Equal, flow, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { InDesign, type Owned, owning } from '#/scripting/application';

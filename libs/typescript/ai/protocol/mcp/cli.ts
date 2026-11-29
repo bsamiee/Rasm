@@ -20,7 +20,10 @@ import { Handles } from '#/server';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Kind = { readonly name: string; readonly platform: readonly [keyof Paths, ...string[]] };
+interface Kind {
+    readonly name: string;
+    readonly platform: readonly [keyof Paths, ...string[]];
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

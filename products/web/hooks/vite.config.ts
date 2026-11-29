@@ -1,5 +1,5 @@
-import { nodeBundle } from '@rasm/web-hosting/bundle';
 import { checks } from '@rasm/vite/checks';
+import { nodeBundle } from '@rasm/web-hosting/bundle';
 import { defineConfig } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

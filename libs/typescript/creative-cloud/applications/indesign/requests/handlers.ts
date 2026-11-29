@@ -1,7 +1,7 @@
-import { Unmatched } from '@rasm/search/unmatched';
 import { isPlain } from '@rasm/object-model/encoding.es5';
 import { HostError } from '@rasm/object-model/host-object';
 import { Specifier } from '@rasm/object-model/specifier';
+import { Unmatched } from '@rasm/search/unmatched';
 import type { InDesignDOMObject } from 'adobe:indesign';
 import { Array, Cause, Effect, Function, flow, Match, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { exportable, exportPng } from '#/export/png';
@@ -69,7 +69,14 @@ const call = Effect.fn('call')(function* (request: Call) {
     const parameters = Option.getOrElse(Record.get(methods, method), Array.empty<readonly string[]>);
     const positioned = yield* Effect.forEach(request.arguments, (value, index) => Effect.flatMap(native(value), decode(found, Option.getOrElse(Array.get(parameters, index), Array.empty<string>))));
     const supplied = yield* Effect.transposeOption(Option.map(request.properties, nativeFields));
-    const properties = Option.map(supplied, (values) => flow(Array.ensure<unknown>, Array.findFirst(host.domObject), Effect.fromOption(Function.constant(new Cause.IllegalArgumentError(`${kind} ${method} returned no object for properties`))), Effect.flatMap((returned: InDesignDOMObject<unknown>) => Effect.flatten(write(returned, values)))));
+    const properties = Option.map(supplied, (values) =>
+        flow(
+            Array.ensure<unknown>,
+            Array.findFirst(host.domObject),
+            Effect.fromOption(Function.constant(new Cause.IllegalArgumentError(`${kind} ${method} returned no object for properties`))),
+            Effect.flatMap((returned: InDesignDOMObject<unknown>) => Effect.flatten(write(returned, values))),
+        ),
+    );
     return yield* InDesign.commit(
         request.label,
         Effect.try({ try: (): unknown => Reflect.apply(invoked, receiver, positioned), catch: refused }).pipe(

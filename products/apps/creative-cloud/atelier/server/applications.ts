@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Report, Row } from '@rasm/agent-report';
 import { Target } from '@rasm/application-tools/target';
 import { readCatalogs } from '@rasm/creative-cloud-installation/catalogs.node';
 import { PreferencesFolder } from '@rasm/creative-cloud-installation/preferences.node';
@@ -8,13 +9,12 @@ import { InstalledProduct, ProductRegistry } from '@rasm/creative-cloud-installa
 import { readShortcuts as illustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { readShortcuts as indesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
 import type { ToolDeclaration } from '@rasm/macos-automation/interface-description';
-import { Unmatched } from '@rasm/search/unmatched';
 import { setting } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
 import type { Upstream } from '@rasm/mcp/upstream';
 import { readShortcuts as photoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
-import { Report, Row } from '@rasm/agent-report';
 import { Link } from '@rasm/rpc/link';
+import { Unmatched } from '@rasm/search/unmatched';
 import { UXP_HOSTS } from '@rasm/uxp/manifest';
 import { Array, Cache, Context, Duration, Effect, Exit, FileSystem, Function, flow, HashMap, Layer, Option, Order, Predicate, Record, Result, Schema, String, Struct, SubscriptionRef } from 'effect';
 import { McpSchema } from 'effect/ai';

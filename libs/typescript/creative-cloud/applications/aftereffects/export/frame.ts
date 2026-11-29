@@ -1,6 +1,6 @@
-import { Unmatched } from '@rasm/search/unmatched';
 import { Callable, HostError, HostObject } from '@rasm/object-model/host-object';
 import { Specifier } from '@rasm/object-model/specifier';
+import { Unmatched } from '@rasm/search/unmatched';
 import { UxpHost } from '@rasm/uxp/plugin';
 import type { Render } from '@rasm/uxp/requests';
 import type { File } from 'adobe:uxp';

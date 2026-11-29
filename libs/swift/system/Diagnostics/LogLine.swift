@@ -45,7 +45,9 @@ extension LogLine {
         let floor = earliest ?? .distantPast
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
         let listed = folders.map { folder in
-            Result { () throws(FileFailure) in try folder.match(FileFailure.ifPresent(folder.url) { try FileManager.default.contentsOfDirectory(at: folder.url, includingPropertiesForKeys: Array(keys)) } ?? []) }
+            Result { () throws(FileFailure) in
+                try folder.match(FileFailure.ifPresent(folder.url) { try FileManager.default.contentsOfDirectory(at: folder.url, includingPropertiesForKeys: Array(keys)) } ?? [])
+            }
         }
         var (ranked, failures): ([(line: Self, at: Date)], [FileFailure]) = ([], listed.compactMap { listing in listing[case: \.failure] })
         for file in listed.flatMap({ listing in listing[case: \.success] ?? [] }) {
@@ -112,7 +114,8 @@ extension LogLine {
             held.found = []
             for file in listed[case: \.success] ?? [] {
                 do throws(FileFailure) {
-                    guard let descriptor = try FileFailure.ifPresent(file, { try FileDescriptor.open(FilePath(file.path(percentEncoded: false)), .readOnly, options: [.nonBlocking, .closeOnExec]) }) else {
+                    guard let descriptor = try FileFailure.ifPresent(file, { try FileDescriptor.open(FilePath(file.path(percentEncoded: false)), .readOnly, options: [.nonBlocking, .closeOnExec]) })
+                    else {
                         continue
                     }
                     let handle = FileHandle(fileDescriptor: descriptor.rawValue, closeOnDealloc: true)

@@ -1,6 +1,6 @@
-import { Unmatched } from '@rasm/search/unmatched';
 import { HostError } from '@rasm/object-model/host-object';
 import { Reference, Specifier } from '@rasm/object-model/specifier';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Cause, Option, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc';
 

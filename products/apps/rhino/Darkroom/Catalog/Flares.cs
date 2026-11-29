@@ -84,8 +84,8 @@ internal sealed record LensFlare(
             Terms(state, context, point).Bind(terms => terms is [] ? unit
                 : (Visible: occlusion.Map(occluder => occluder.Visible(point, (float)state.HotspotSize.Pixels(context.Extent))).IfNone(1f),
                     Light: terms.Aggregate(new Func<Vector2, Vector3>(static _ => Vector3.Zero), static (sum, term) => q => sum(q) + term(q))) switch {
-                    var lit => state.Layer.Run(DistanceField.Fill(FieldPlacement.Default.Frame(context.Extent), q => new Vector4(lit.Visible * lit.Light(q), 1f)), frame, progress),
-                }));
+                        var lit => state.Layer.Run(DistanceField.Fill(FieldPlacement.Default.Frame(context.Extent), q => new Vector4(lit.Visible * lit.Light(q), 1f)), frame, progress),
+                    }));
 
     private static Fin<Func<Vector2, Vector3>[]> Terms(LensFlare state, PassContext context, Vector2 source) {
         (float side, Iris iris, PixelExtent extent) = (context.Extent.ShortSide, state.Aperture, context.Extent);

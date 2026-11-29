@@ -188,32 +188,4 @@ const aggregated = (verbs: Verbs, stated: Stated, technology: string, { workspac
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export {
-    above,
-    aggregated,
-    type Anchor,
-    anchored,
-    below,
-    EXEC,
-    EXECUTORS,
-    extended,
-    fingerprinted,
-    inferring,
-    inside,
-    manifested,
-    Named,
-    namedInput,
-    owned,
-    parsed,
-    type Pass,
-    PLATFORM,
-    recalled,
-    removable,
-    required,
-    Stated,
-    stamped,
-    tagged,
-    tokened,
-    type Verbs,
-    within,
-};
+export { above, aggregated, type Anchor, anchored, below, EXEC, EXECUTORS, extended, fingerprinted, inferring, inside, manifested, Named, namedInput, owned, parsed, type Pass, PLATFORM, recalled, removable, required, Stated, stamped, tagged, tokened, type Verbs, within };

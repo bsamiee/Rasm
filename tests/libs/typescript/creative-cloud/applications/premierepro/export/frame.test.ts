@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
-import { Unmatched } from '@rasm/search/unmatched';
 import { HostError } from '@rasm/object-model/host-object';
 import { render } from '@rasm/premierepro/export/frame';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Effect } from 'effect';
 import { vi } from 'vitest';
 import { FRAME, hosted, requested, WRITTEN } from '#/fixtures';

@@ -12,11 +12,19 @@ const ILLUSTRATOR = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Illustra
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const declared = (product: typeof PHOTOSHOP, tool: string) => Effect.map(readCatalogs(product).pipe(Effect.provide(layer)), (rows) => Option.getOrUndefined(Option.map(Array.findFirst(rows, ([key]) => key === tool), ([, held]) => held)));
+const declared = (product: typeof PHOTOSHOP, tool: string) =>
+    Effect.map(readCatalogs(product).pipe(Effect.provide(layer)), (rows) =>
+        Option.getOrUndefined(
+            Option.map(
+                Array.findFirst(rows, ([key]) => key === tool),
+                ([, held]) => held,
+            ),
+        ),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('readCatalogs', () => {
+describe(readCatalogs, () => {
     it.effect.each([
         { product: PHOTOSHOP, tool: 'paintbrushTool', expected: { label: 'Brush Tool', help: 'https://helpx.adobe.com/photoshop/using/tool-techniques/brush-tool.html' } },
         { product: PHOTOSHOP, tool: 'rulerTool', expected: { label: 'Ruler Tool' } },
