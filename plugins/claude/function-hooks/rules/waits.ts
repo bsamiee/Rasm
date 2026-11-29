@@ -1,4 +1,4 @@
-import type { Table, Verdict } from '@rasm/policy/rule';
+import type { Table, Verdict } from '@rasm/policy/policy';
 import { Writer } from '@rasm/process/tree';
 import { Call } from '@rasm/report';
 import type { Invocation } from '@rasm/shell/invocation';

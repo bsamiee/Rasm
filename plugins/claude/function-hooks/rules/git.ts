@@ -1,4 +1,4 @@
-import type { ProgramRow, Table } from '@rasm/policy/rule';
+import type { ProgramRow, Table } from '@rasm/policy/policy';
 import { Option, Record } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

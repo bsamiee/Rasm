@@ -1,5 +1,5 @@
 import { tasks as projectGraph } from '@rasm/nx/graph';
-import type { Table, Verdict } from '@rasm/policy/rule';
+import type { Table, Verdict } from '@rasm/policy/policy';
 import { Call } from '@rasm/report';
 import type { Invocation } from '@rasm/shell/invocation';
 import type { Script } from '@rasm/shell/script';

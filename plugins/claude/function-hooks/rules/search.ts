@@ -1,4 +1,4 @@
-import type { FlagEdit, Table, Verdict } from '@rasm/policy/rule';
+import type { FlagEdit, Table, Verdict } from '@rasm/policy/policy';
 import type { Invocation } from '@rasm/shell/invocation';
 import { Array, Cause, Effect, FileSystem, Match, Option, Record } from 'effect';
 import type { Word } from 'sh-syntax';

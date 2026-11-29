@@ -1,7 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { Outcome } from '@rasm/policy/action';
-import { Policy } from '@rasm/policy/policy';
-import type { Table } from '@rasm/policy/rule';
+import { Policy, type Table } from '@rasm/policy/policy';
 import { environment, folder, printed, services, shell } from '@rasm/testing/policy';
 import { Array, Cause, Deferred, Duration, Effect, Exit, Fiber, MutableRef, Option } from 'effect';
 

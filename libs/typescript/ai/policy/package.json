@@ -21,7 +21,6 @@
     "exports": {
         "./policy": "./policy.ts",
         "./action": "./action.ts",
-        "./rule": "./rule.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -31,7 +30,6 @@
         "exports": {
             "./policy": "./dist/policy.js",
             "./action": "./dist/action.js",
-            "./rule": "./dist/rule.js",
             "./package.json": "./package.json"
         },
         "access": "public"
