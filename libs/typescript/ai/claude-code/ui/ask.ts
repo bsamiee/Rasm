@@ -9,12 +9,12 @@ interface Choice<L extends string> {
     readonly description?: string;
     readonly preview?: string;
 }
-type Question<L extends string = string> = Required<Pick<AskOptions, 'header'>> &
+type Question<L extends string> = Required<Pick<AskOptions, 'header'>> &
     Pick<AskOptions, 'multiSelect'> & {
         readonly question: string;
         readonly options: readonly [Choice<L>, Choice<L>] | readonly [Choice<L>, Choice<L>, Choice<L>] | readonly [Choice<L>, Choice<L>, Choice<L>, Choice<L>];
     };
-type Answer<L = string> = Data.TaggedEnum<{
+type Answer<L> = Data.TaggedEnum<{
     Picked: { readonly labels: Array.NonEmptyReadonlyArray<L>; readonly other: Option.Option<string>; readonly notes: Option.Option<string> };
     Other: { readonly text: string };
     Noted: { readonly notes: string };

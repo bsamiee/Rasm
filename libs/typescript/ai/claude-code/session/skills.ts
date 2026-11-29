@@ -1,15 +1,11 @@
 import type { Args, Frozen } from 'claude-code';
-import { Array, Context, Effect, FileSystem, Formatter, Glob, HashMap, HashSet, Layer, Option, Path, type PlatformError, Predicate, Record, Ref, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import { Array, Context, Data, Effect, FileSystem, Formatter, Glob, HashMap, HashSet, Layer, Option, Path, type PlatformError, Predicate, Record, Ref, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { KeyValueStore } from 'effect/persistence';
 import type { Mod } from '#/host/mod';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Skill {
-    readonly path: Option.Option<string>;
-    readonly paths: readonly Glob.Glob[];
-}
 interface State {
     readonly loaded: HashMap.HashMap<Option.Option<string>, HashSet.HashSet<string>>;
     readonly skills: Record.ReadonlyRecord<string, Skill>;
@@ -44,6 +40,9 @@ const Definition = Schema.String.pipe(
     }),
     Schema.decodeTo(Frontmatter),
 );
+class Skill extends Data.Class<{ readonly path: Option.Option<string>; readonly paths: readonly Glob.Glob[] }> {
+    static readonly of = (path: Option.Option<string>, { paths = [] }: typeof Frontmatter.Type) => new Skill({ path, paths: (Predicate.isString(paths) ? paths.split(PATTERN_SEPARATOR) : paths).map((pattern) => Glob.make(pattern)) });
+}
 const SkillCall = Schema.Struct({ tool: Schema.Literal('Skill'), agentId: Schema.String.pipe(Schema.optional), result: Schema.Struct({ success: Schema.Literal(true), commandName: Schema.String, agentId: Schema.String.pipe(Schema.optional) }) });
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -108,7 +107,7 @@ class Skills extends Context.Service<
                 ],
                 { concurrency: 'unbounded' },
             );
-            yield* Ref.update(Skills.#state, (held) => ({ ...held, skills: { ...held.skills, ...Record.fromEntries(skills.map(([name, at, read]) => [name, skill(Option.some(at), read)])) } }));
+            yield* Ref.update(Skills.#state, (held) => ({ ...held, skills: { ...held.skills, ...Record.fromEntries(skills.map(([name, at, read]) => [name, Skill.of(Option.some(at), read)])) } }));
             yield* Ref.update(Skills.#agents, (held) => ({ ...held, ...Record.fromEntries(types.map(([name, , { skills: preloaded = [] }]) => [name, preloaded])) }));
         }).pipe(
             Effect.catchCause((cause) => Effect.logWarning('skills unread', cause).pipe(Effect.annotateLogs({ plugin: e.name, root: e.root }))),
@@ -157,7 +156,7 @@ class Skills extends Context.Service<
                 Effect.tap(next(e), ({ text }) =>
                     Effect.all(
                         [
-                            Schema.decodeEffect(Frontmatter)(e.frontmatter).pipe(Effect.flatMap((read) => Ref.update(Skills.#state, (held) => ({ ...held, skills: { ...held.skills, [e.skill]: skill(Option.fromUndefinedOr(e.path), read) } })))),
+                            Schema.decodeEffect(Frontmatter)(e.frontmatter).pipe(Effect.flatMap((read) => Ref.update(Skills.#state, (held) => ({ ...held, skills: { ...held.skills, [e.skill]: Skill.of(Option.fromUndefinedOr(e.path), read) } })))),
                             KeyValueStore.KeyValueStore.use((store) => KeyValueStore.prefix(store, TEXT_PREFIX).set(e.skill, text)),
                         ],
                         {
@@ -169,10 +168,6 @@ class Skills extends Context.Service<
         },
     };
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const skill = (path: Option.Option<string>, { paths = [] }: typeof Frontmatter.Type): Skill => ({ path, paths: (Predicate.isString(paths) ? paths.split(PATTERN_SEPARATOR) : paths).map((pattern) => Glob.make(pattern)) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
