@@ -11,7 +11,7 @@ import { CLIPPY, CONFIG, DENY, Links, MANIFEST, type Member, NEXTEST, placed, ty
 
 const CONFIGURED = [...CONFIG, ...CLIPPY, NEXTEST, ...Object.values(DENY).flat()].map((file) => `**/${file}`);
 const LAYOUT = ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'] as const;
-const VARIABLES = ['CARGO_TARGET_DIR', 'CARGO_BUILD_TARGET_DIR', 'CARGO_BUILD_TARGET', 'CARGO_RESOLVER_FEATURE_UNIFICATION', 'CARGO_UNSTABLE_FEATURE_UNIFICATION', 'CLIPPY_CONF_DIR'] as const;
+const VARIABLES = ['CARGO_TARGET_DIR', 'CARGO_BUILD_TARGET_DIR', 'CARGO_BUILD_TARGET', 'CARGO_RESOLVER_FEATURE_UNIFICATION', 'CARGO_RESOLVER_LOCKFILE_PATH', 'CARGO_UNSTABLE_FEATURE_UNIFICATION', 'CLIPPY_CONF_DIR'] as const;
 const OWN = fingerprinted(import.meta.dirname);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -23,7 +23,7 @@ const inferred = Effect.fnUntraced(function* (context: CreateNodesContext, ancho
     const projects = Record.fromIterableWith(present, ([[root, member], manifest]): [string, ProjectConfiguration] => {
         const declared = Option.flatMapNullishOr(member, (held) => held.crate.metadata?.nx?.targets).pipe(Option.getOrElse(Record.empty));
         const stated = Record.union(declared, Option.getOrElse(manifest, Record.empty), (own, written) => mergeTargetConfigurations(written, own));
-        const delivery = Option.map(member, (held) => released(held, workspace.root));
+        const delivery = Option.map(member, (held) => released(held, workspace));
         const targets = Record.union(projectTargets(workspace, member, stated, anchor, Option.match(delivery, { onNone: () => ({}), onSome: Struct.get('targets') })), declared, (derived, own) => mergeTargetConfigurations(own, derived));
         const crate = Option.zipWith(member, delivery, (held, shipped) => {
             const { default: sources } = getNamedInputs(root, context);

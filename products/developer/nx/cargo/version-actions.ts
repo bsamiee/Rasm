@@ -1,8 +1,8 @@
-import { dirname, join, posix } from 'node:path';
+import { dirname, join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { type ProjectGraph, readCachedProjectGraph, type Tree } from '@nx/devkit';
 import { spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, FileSystem, flow, Option, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, flow, Option, pipe, Record, Schema, String, Struct } from 'effect';
 import { type AfterAllProjectsVersioned, VersionActions } from 'nx/release';
 import { ACTIONS, MANIFEST, parsed, run, Table } from '#/workspace';
 
@@ -12,7 +12,7 @@ const TABLES = ['dependencies', 'dev-dependencies', 'build-dependencies'];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({ lock: Schema.String, registry: Schema.optionalKey(Schema.String) });
+const Options = Schema.Struct({ workspace: Schema.String, lock: Schema.String, registry: Schema.optionalKey(Schema.String) });
 const Unlocked = Schema.Struct({ skipLockFileUpdate: Schema.optionalKey(Schema.Boolean) });
 const Requirement = Schema.Union([Schema.String, Schema.Struct({ version: Schema.optionalKey(Schema.String), package: Schema.optionalKey(Schema.String), workspace: Schema.optionalKey(Schema.Boolean) })]);
 const Dependencies = Schema.Record(Schema.String, Requirement);
@@ -70,7 +70,7 @@ class CargoVersionActions extends VersionActions {
 
     get stated() {
         const manifest = `${this.projectGraphNode.data.root}/${MANIFEST}`;
-        return Effect.map(Schema.decodeUnknownEffect(Options)(this.finalConfigForProject.versionActionsOptions), ({ lock, registry }) => ({ manifest, registry, shared: posix.join(posix.dirname(lock), MANIFEST) }));
+        return Effect.map(Schema.decodeUnknownEffect(Options)(this.finalConfigForProject.versionActionsOptions), ({ workspace, registry }) => ({ manifest, registry, shared: workspace }));
     }
 
     override validate(tree: Tree) {
@@ -162,9 +162,13 @@ class CargoVersionActions extends VersionActions {
 const afterAllProjectsVersioned = Effect.fnUntraced(function* (cwd: string, { dryRun, rootVersionActionsOptions }: Parameters<AfterAllProjectsVersioned>[1]) {
     const [fs, { skipLockFileUpdate }] = yield* Effect.all([FileSystem.FileSystem, Schema.decodeEffect(Unlocked)(rootVersionActionsOptions ?? {})]);
     const owned = dryRun === true || skipLockFileUpdate === true ? [] : Object.values((yield* Effect.sync(readCachedProjectGraph)).nodes).filter(({ data }) => data.release?.version?.versionActions === ACTIONS);
-    const locks = Array.dedupe(Array.filterMap(owned, ({ data }) => Result.map(Schema.decodeUnknownResult(Options)(data.release?.version?.versionActionsOptions), Struct.get('lock'))));
-    const changedFiles = yield* Effect.filter(locks, (lock) => Effect.zipWith(fs.readFileString(join(cwd, lock)), Effect.andThen(spawned(['cargo', 'update', '--workspace'], { cwd: join(cwd, dirname(lock)) }), fs.readFileString(join(cwd, lock))), (before, after) => before !== after));
-    return { changedFiles, deletedFiles: [] };
+    const locks = pipe(
+        owned,
+        Array.filterMap(({ data }) => Schema.decodeUnknownResult(Options)(data.release?.version?.versionActionsOptions)),
+        Array.dedupeWith((left, right) => left.lock === right.lock),
+    );
+    const changed = yield* Effect.filter(locks, ({ workspace, lock }) => Effect.zipWith(fs.readFileString(join(cwd, lock)), Effect.andThen(spawned(['cargo', 'update', '--workspace'], { cwd: join(cwd, dirname(workspace)) }), fs.readFileString(join(cwd, lock))), (before, after) => before !== after));
+    return { changedFiles: changed.map(Struct.get('lock')), deletedFiles: [] };
 }, run) satisfies AfterAllProjectsVersioned;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

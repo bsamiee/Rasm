@@ -4,7 +4,7 @@ import { type Anchor, aggregated, EXECUTORS, removable, type Verbs } from '@rasm
 import { Array, Option, Record } from 'effect';
 import type { Cargo, Command } from '#/executors/cargo/executor';
 import plugin from '#/package.json' with { type: 'json' };
-import { ACTIONS, LOCK, MANIFEST, type Member, Target, tokened, type Workspace } from '#/workspace';
+import { ACTIONS, MANIFEST, type Member, Target, tokened, type Workspace } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -36,7 +36,7 @@ const crateInputs = (workspace: Workspace, { crate, root }: Member, stated: Targ
     const folders = Array.dedupe(crate.targets.map(({ src_path }) => normalizePath(relative(dirname(crate.manifest_path), dirname(src_path)))));
     return [
         ...(stated ?? (folders.includes('') ? ['{projectRoot}/**/*'] : [posix.join('{projectRoot}', MANIFEST), ...[...folders.map((at) => posix.join(at, '**/*')), ...Array.fromNullishOr(crate.readme)].map((at) => tokened(posix.join(root, at)))])),
-        tokened(posix.join(workspace.root, LOCK)),
+        tokened(workspace.lock),
         tokened(posix.join(workspace.root, MANIFEST)),
         ...workspace.unified,
         ...workspace.configs,
@@ -121,7 +121,7 @@ const crateTargets = (workspace: Workspace, { crate, root, linted }: Member): Ve
 };
 
 const workspaceTargets = (workspace: Workspace): Verbs => {
-    const graph = [...[...Array.dedupe([...workspace.members.map((member) => member.manifest), posix.join(workspace.root, MANIFEST)]), posix.join(workspace.root, LOCK)].map(tokened), ...workspace.configs];
+    const graph = [...[...Array.dedupe([...workspace.members.map((member) => member.manifest), posix.join(workspace.root, MANIFEST)]), workspace.lock].map(tokened), ...workspace.configs];
     const check = Record.fromIterableWith(
         workspace.deny.flatMap(({ files, tables }) => DENIED.map((row) => ({ ...row, files, selected: Array.intersection(row.checks, tables) }))).filter(({ selected }) => selected.length > 0),
         ({ tool, files, selected }): readonly [string, TargetConfiguration] => [
@@ -199,7 +199,7 @@ const projectTargets = (workspace: Workspace, member: Option.Option<Member>, sta
     );
 };
 
-const released = ({ crate, versioned, packages }: Member, cwd: string) => {
+const released = ({ crate, versioned, packages }: Member, { root: cwd, lock }: Workspace) => {
     const [registry, ...others] = crate.publish ?? [];
     const named = registry === undefined || others.length > 0 || registry === 'crates-io' ? {} : { registry };
     const published: Record<string, TargetConfiguration> =
@@ -214,7 +214,7 @@ const released = ({ crate, versioned, packages }: Member, cwd: string) => {
                       metadata: { technologies: ['rust'], description: `Publishes ${crate.name} with cargo publish at the version nx release tagged at the checked-out commit, skipping a version cargo info finds in its registry`, help: { command: 'cargo publish --help', example: { options: { dryRun: true } } } },
                   },
               };
-    return versioned ? { tags: ['release'], release: { version: { versionActions: ACTIONS, versionActionsOptions: { lock: posix.join(cwd, LOCK), ...named } } }, targets: published } : { targets: {} };
+    return versioned ? { tags: ['release'], release: { version: { versionActions: ACTIONS, versionActionsOptions: { workspace: posix.join(cwd, MANIFEST), lock, ...named } } }, targets: published } : { targets: {} };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -28,7 +28,7 @@ const KEYS = {
     BUILD: ['TARGET', 'RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'RUSTDOC', 'RUSTFLAGS', 'RUSTDOCFLAGS'],
     TARGET: ['LINKER', 'RUSTFLAGS'],
     PROFILE: ['INHERITS', 'OPT_LEVEL', 'DEBUG', 'SPLIT_DEBUGINFO', 'STRIP', 'DEBUG_ASSERTIONS', 'OVERFLOW_CHECKS', 'LTO', 'PANIC', 'CODEGEN_UNITS', 'RPATH', 'TRIM_PATHS', 'CODEGEN_BACKEND'],
-    RESOLVER: ['FEATURE_UNIFICATION'],
+    RESOLVER: ['FEATURE_UNIFICATION', 'LOCKFILE_PATH'],
 } as const;
 const NEXTEST = '.config/nextest.toml';
 const DENY = Record.map({ config: 'deny', exceptions: 'deny.exceptions' }, (stem) => [`${stem}.toml`, `.${stem}.toml`, `.cargo/${stem}.toml`, `.config/${stem}.toml`]);
@@ -79,10 +79,10 @@ const Settings = Schema.Struct({
     env: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ value: Schema.optionalKey(Schema.String), force: Schema.optionalKey(Schema.Boolean), relative: Schema.optionalKey(Schema.Boolean) })])).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     unstable: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     build: Schema.Struct({ target: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
-    resolver: Schema.Struct({ 'feature-unification': Schema.optionalKey(Unification) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+    resolver: Schema.Struct({ 'feature-unification': Schema.optionalKey(Unification), 'lockfile-path': Schema.optionalKey(Schema.String) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 }).annotate({
     description:
-        'The [env], [unstable], [build], and [resolver] tables of a Cargo configuration file, an [env] table row merging field by field across layers and yielding to the process environment unless force = true, an [env] value with relative = true and a build.target spec file resolving against the folder holding its .cargo folder',
+        'The [env], [unstable], [build], and [resolver] tables of a Cargo configuration file, an [env] table row merging field by field across layers and yielding to the process environment unless force = true, an [env] value with relative = true, a build.target spec file, and a resolver.lockfile-path resolving against the folder holding its .cargo folder',
 });
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -119,7 +119,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
     const types = Array.difference(Array.dedupe(metadata.packages.flatMap(({ targets }) => targets.flatMap((target) => target.crate_types))), ['lib', 'rlib']);
     const found = (stems: readonly string[]) => above(root).flatMap((at) => stems.map((stem) => posix.join(at, stem)).filter((file) => files.has(file)));
     const settings = found(SETTINGS);
-    const [{ profile }, host, toolchain, denied, layers, exported, resolving, gated, directed] = yield* Effect.all(
+    const [{ profile }, host, toolchain, denied, layers, exported, resolving, gated, directed, relocated] = yield* Effect.all(
         [
             toml(Profiles, join(metadata.workspace_root, MANIFEST)),
             Effect.map(spawned(['rustc', '--print', 'host-tuple'], { cwd: metadata.workspace_root }), String.trim),
@@ -130,8 +130,13 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
             Config.option(Config.Literals(Unification.literals, 'CARGO_RESOLVER_FEATURE_UNIFICATION')),
             Config.option(Config.Boolean('CARGO_UNSTABLE_FEATURE_UNIFICATION')),
             Config.option(Config.String('CLIPPY_CONF_DIR')),
+            Config.option(Config.String('CARGO_RESOLVER_LOCKFILE_PATH')),
         ],
         { concurrency: 'unbounded' },
+    );
+    const lock = Option.map(relocated, (at) => resolve(metadata.workspace_root, at)).pipe(
+        Option.orElse(() => Array.findFirst(Array.zip(settings, layers), ([file, layer]) => Option.map(Option.fromUndefinedOr(layer.resolver['lockfile-path']), (at) => resolve(workspaceRoot, posix.dirname(posix.dirname(file)), at)))),
+        Option.getOrElse(() => join(metadata.workspace_root, LOCK)),
     );
     const enabled = Option.orElse(gated, () => Array.findFirst(layers, ({ unstable }) => Record.get(unstable, 'feature-unification'))).pipe(Option.contains<unknown>(true));
     const configured = Array.findFirst(Array.zip(settings, layers), ([file, layer]) => Option.map(Option.fromUndefinedOr(layer.build.target), (targets) => ({ targets: Array.ensure(targets), from: join(workspaceRoot, posix.dirname(posix.dirname(file))) })));
@@ -152,6 +157,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
         host,
         toolchain,
         configs: found(CONFIG),
+        lock: normalizePath(relative(workspaceRoot, lock)),
         clippy: Option.toArray(Option.map(clippy, (at) => normalizePath(relative(workspaceRoot, at)) || '.')),
         unstable: Array.dedupe(layers.flatMap(({ unstable }) => Record.keys(unstable))),
         unification: Option.orElse(resolving, () => Array.findFirst(layers, ({ resolver }) => Option.fromUndefinedOr(resolver['feature-unification']))).pipe(
@@ -182,7 +188,7 @@ const placed = (workspaceRoot: string) => ({ stored: (reading: Reading) => moved
 
 const variable = (key: string) => key.toUpperCase().replaceAll(/[-.]/gu, '_');
 
-const resolved = (workspaceRoot: string, { metadata, profile, host, toolchain, configs, clippy, unstable, unification, layouts, deny }: Reading, files: ReadonlySet<string>) => {
+const resolved = (workspaceRoot: string, { metadata, profile, host, toolchain, configs, lock, clippy, unstable, unification, layouts, deny }: Reading, files: ReadonlySet<string>) => {
     const within = (at: string) => normalizePath(relative(workspaceRoot, at)) || '.';
     const root = within(metadata.workspace_root);
     const profiles = Record.keys(Record.filter(profile, ({ inherits }) => inherits !== undefined));
@@ -212,6 +218,7 @@ const resolved = (workspaceRoot: string, { metadata, profile, host, toolchain, c
             return [...included.map((at) => tokened(posix.join(at, '**/*'))), ...excluded.map((at) => `!${tokened(posix.join(at, '**/*'))}`)];
         }),
         configs: configs.map(tokened),
+        lock,
         toolchain: toolchain.map((name) => `+${name}`),
         unification,
         unified: unification === 'workspace' ? crates.map(({ manifest }) => tokened(manifest)) : [],
@@ -252,4 +259,4 @@ const run = runner(Links.layer);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ACTIONS, CLIPPY, CONFIG, Crate, DENY, Links, LOCK, MANIFEST, type Member, NEXTEST, parsed, placed, type Reading, resolved, run, Table, Target, tokened, toml, Unification, type Workspace, workspaces };
+export { ACTIONS, CLIPPY, CONFIG, Crate, DENY, Links, MANIFEST, type Member, NEXTEST, parsed, placed, type Reading, resolved, run, Table, Target, tokened, toml, Unification, type Workspace, workspaces };

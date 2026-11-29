@@ -36,7 +36,7 @@ describe('Windows path separators', () => {
 
         expect(Object.keys(graph.nodes).toSorted()).toStrictEqual(['api_checker_core', 'cli', 'core_kit', 'root']);
         expect(unportable(graph)).toStrictEqual([]);
-        expect(graph.nodes['cli']?.data.release?.version?.versionActionsOptions).toStrictEqual({ lock: 'rust/Cargo.lock' });
+        expect(graph.nodes['cli']?.data.release?.version?.versionActionsOptions).toStrictEqual({ workspace: 'rust/Cargo.toml', lock: 'rust/Cargo.lock' });
     });
 
     it('links each path dependency as a static edge from its manifest, the root crate and a parent-relative path included', async ({ workspace }) => {

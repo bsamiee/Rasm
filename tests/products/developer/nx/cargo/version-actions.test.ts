@@ -15,7 +15,7 @@ vi.mock(import('@nx/devkit'), async (actual) => ({
     ...(await actual()),
     readCachedProjectGraph: vi.fn<typeof readCachedProjectGraph>(() => ({
         nodes: {
-            'my-lib': { name: 'my-lib', type: 'lib', data: { root: 'packages/my-lib', release: { version: { versionActions: '@rasm/nx-cargo/release/version-actions', versionActionsOptions: { lock: 'Cargo.lock' } } } } },
+            'my-lib': { name: 'my-lib', type: 'lib', data: { root: 'packages/my-lib', release: { version: { versionActions: '@rasm/nx-cargo/release/version-actions', versionActionsOptions: { workspace: 'Cargo.toml', lock: 'Cargo.lock' } } } } },
             'py-lib': { name: 'py-lib', type: 'lib', data: { root: 'python/py-lib', release: { version: { versionActions: '@rasm/nx-uv/release/version-actions', versionActionsOptions: { lock: 'python/uv.lock' } } } } },
         },
         dependencies: {},
@@ -87,7 +87,7 @@ describe('requirement edits', () => {
         Effect.fnUntraced(function* ({ padding, comment }) {
             const before = requiring(padding, comment);
             const tree = written({ 'packages/dependency/Cargo.toml': '[package]\nname = "dependency"\nversion = "1.0.0"\n', [MANIFEST]: before });
-            const actions = yield* Effect.promise(() => actioned(tree, { lock: 'Cargo.lock' }));
+            const actions = yield* Effect.promise(() => actioned(tree, { workspace: 'Cargo.toml', lock: 'Cargo.lock' }));
 
             yield* Effect.promise(() => actions.updateProjectDependencies(tree, graph, { dependency: '2.0.0' }));
 
@@ -105,7 +105,7 @@ describe('package versions', () => {
         Effect.fnUntraced(function* ({ parts, prerelease }) {
             const version = [parts.join('.'), ...(prerelease.length === 0 ? [] : [prerelease.join('.')])].join('-');
             const tree = written({ 'Cargo.toml': '[workspace]\nmembers = ["packages/*"]\n', [MANIFEST]: '# kept\n[package]\nname = "my-lib"\nversion = "1.0.0"\n\n[dependencies]\nserde = "1.0.0"\n' });
-            const actions = yield* Effect.promise(() => actioned(tree, { lock: 'Cargo.lock' }));
+            const actions = yield* Effect.promise(() => actioned(tree, { workspace: 'Cargo.toml', lock: 'Cargo.lock' }));
 
             yield* Effect.promise(() => actions.updateProjectVersion(tree, version));
 
@@ -115,7 +115,7 @@ describe('package versions', () => {
 
     it('reads the version a crate inherits from the workspace manifest, and refuses an independent release group for it', async () => {
         const tree = written({ 'Cargo.toml': '[workspace]\nmembers = ["packages/*"]\n\n[workspace.package]\nversion = "3.2.1"\n', [MANIFEST]: '[package]\nname = "my-lib"\nversion.workspace = true\n' });
-        const actions = await actioned(tree, { lock: 'Cargo.lock' });
+        const actions = await actioned(tree, { workspace: 'Cargo.toml', lock: 'Cargo.lock' });
 
         await expect(actions.readCurrentVersionFromSourceManifest(tree)).resolves.toStrictEqual({ manifestPath: 'Cargo.toml', currentVersion: '3.2.1' });
         await expect(actions.validate(tree)).rejects.toThrow(`${MANIFEST}: inherits the version in Cargo.toml, which every inheriting member shares, so my-lib needs a fixed release group in place of the independent group crates`);
