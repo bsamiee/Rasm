@@ -1000,6 +1000,9 @@ importers:
       '@rasm/uxp':
         specifier: workspace:*
         version: link:../../platform/uxp
+      '@rasm/search':
+        specifier: workspace:*
+        version: link:../../../data/search
     devDependencies:
       '@adobe-uxp-types/uxp':
         specifier: 'catalog:'

@@ -19,6 +19,9 @@
         "infra": {
             "project": ["**/*.ts", "!sdks/**"]
         },
+        "libs/typescript/creative-cloud/applications/mediaencoder": {
+            "ignoreDependencies": ["@rasm/search"]
+        },
         "libs/typescript/graphics/harfbuzz": {
             "ignoreBinaries": ["make"],
             "ignoreDependencies": ["@types/emscripten", "tsdown"]
