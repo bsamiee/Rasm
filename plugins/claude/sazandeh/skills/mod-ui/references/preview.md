@@ -5,7 +5,7 @@
 ## [01]-[MOUNT]
 
 Templates and draft modules become mod bundles in a scratch kit under the repository's ignored `.cache/`, never committed:
-1. Kit: `.cache/mod-preview/<name>/` holding `.claude-plugin/plugin.json` (`name`, `version`, `description`), `hooks/hooks.json` (`{ "modules": ["./register.ts"] }`), `hooks/register.ts` (the module), `package.json` (`name`, `private`, `type: module`), and `vite.config.ts` exporting `defineConfig(claude(import.meta.dirname))` from `@rasm/vite/claude`
+1. Kit: `.cache/mod-preview/<name>/` holding `.claude-plugin/plugin.json` (`name`, `version`, `description`), `hooks/hooks.json` (`{ "modules": ["./register.ts"] }`), `hooks/register.ts` (the module), `package.json` (`name`, `private`, `type: module`), and `vite.config.ts` exporting `defineConfig(claudeCodePlugin(import.meta.dirname))` from `@rasm/vite/claude-code-plugin`
 2. Link: `ln -s ../../../plugins/claude/sazandeh/node_modules <kit>/node_modules`, as the plugin's `node_modules` holds `@rasm/claude-code`, `@rasm/vite`, `effect`, and `vite`
 3. Build: `node_modules/.bin/vite build --outDir dist --emptyOutDir` inside the kit
 4. Validate: `claude plugin validate <kit>/dist`, whose `author` warning changes nothing for a local mod

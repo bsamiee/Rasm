@@ -44,10 +44,10 @@ extension RotatingFile {
     private func rotate(adding count: Int, before expiry: Duration) throws -> (descriptor: FileDescriptor, stat: Stat) {
         let locked = try open(.exclusiveLock)
         try locked.descriptor.closeAfter {
-            guard needsRotation(locked.stat, adding: count, before: expiry), try ifPresent({ () throws(Errno) in try path.stat().inode }) == locked.stat.inode else { return }
+            guard needsRotation(locked.stat, adding: count, before: expiry), try url.ifPresent({ () throws(Errno) in try path.stat().inode }) == locked.stat.inode else { return }
             for index in stride(from: backups, through: 0, by: -1) {
                 let source = file(index).path(percentEncoded: false)
-                let kept = try index < backups && ifPresent({ () throws(Errno) in try FilePath(source).stat().st_mtim }).map { modified in Duration(modified) > expiry } == true
+                let kept = try index < backups && file(index).ifPresent({ () throws(Errno) in try FilePath(source).stat().st_mtim }).map { modified in Duration(modified) > expiry } == true
                 if unsafe (kept ? rename(source, file(index + 1).path(percentEncoded: false)) : unlink(source)) != 0, errno != ENOENT { throw Errno(rawValue: errno) }
             }
         }
@@ -58,7 +58,7 @@ extension RotatingFile {
         let expiry: Duration = .seconds(now.timeIntervalSince1970) - age
         try state.withLock { held -> Result<Void, FileFailure> in
             let outcome = Result { () throws in
-                let found = try ifPresent { () throws(Errno) in try path.stat() }
+                let found = try url.ifPresent { () throws(Errno) in try path.stat() }
                 let opened: (descriptor: FileDescriptor, stat: Stat) =
                     switch (held.writer.take(), found) {
                         case (let writer?, let stat?) where writer.inode == stat.inode: (writer.descriptor, stat)

@@ -6,7 +6,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { getOutputsForTargetAndConfiguration, readCachedProjectGraph, readJsonFile, workspaceRoot } from '@nx/devkit';
 import { interpolate, readNxJsonFromDisk } from '@nx/devkit/internal';
 import { type BrowserContext, chromium, defineConfig, expect, type Page, test, type TestInfo, type Worker } from '@playwright/test';
-import { Brand } from '@rasm/vite/chrome';
+import { Brand } from '@rasm/vite/chrome-extension';
 import { Array, Cause, Duration, Effect, FileSystem, Function, Option, Predicate, Record, Schema, type Scope, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -1,0 +1,29 @@
+{
+    "name": "@rasm/test-mcp",
+    "private": true,
+    "description": "@rasm/mcp suites over its HTTP handler, transports, upstream proxies, linked plugin tools, and official MCP conformance scenarios",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/mcp": "workspace:*",
+        "@rasm/rpc": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    },
+    "nx": {
+        "targets": {
+            "test--vitest": {
+                "inputs": [
+                    "...",
+                    "{workspaceRoot}/.config/mise/locks/npm-modelcontextprotocol-conformance/**/*"
+                ]
+            }
+        }
+    }
+}

@@ -1,0 +1,13 @@
+{
+    "name": "@rasm/test-aftereffects",
+    "private": true,
+    "description": "@rasm/aftereffects suites over declarations read from scripting reference rows",
+    "type": "module",
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@rasm/aftereffects": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

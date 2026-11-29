@@ -9,10 +9,10 @@
             "path": "../../../../../libs/typescript/creative-cloud/platform/uxp/tsconfig.lib.json"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/platform/object-model/tsconfig.lib.json"
+            "path": "../../../../../libs/typescript/creative-cloud/applications/mediaencoder/tsconfig.lib.json"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/applications/mediaencoder"
+            "path": "../../../../../libs/typescript/ai/protocol/mcp"
         }
     ]
 }

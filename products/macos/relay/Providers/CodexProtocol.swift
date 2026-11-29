@@ -1,8 +1,9 @@
-import CurrentProcess
 import Encoding
+import Errors
 import Files
 import Foundation
-import Results
+import ProgramRuntime
+import Telemetry
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -25,9 +26,9 @@ nonisolated enum CodexProtocol {
 
     struct InitializeParams: Encodable, Sendable {
         struct ClientInfo: Encodable, Sendable {
-            let name: String = Program.current.identifier
+            let name: String = Program.current.identity.identifier
             let title: String? = Bundle.main.object(forInfoDictionaryKey: kCFBundleNameKey as String) as? String
-            let version: String? = Program.current.version
+            let version: String? = Program.current.identity.version
         }
 
         struct Capabilities: Encodable, Sendable {
@@ -79,7 +80,7 @@ nonisolated enum CodexProtocol {
                 throw AccountFailure(subject: "Codex \(RateLimitSnapshot.codexLimitID) rate limits", reason: .missing)
             }
             let weekly: [RateLimitWindow] = [limits.primary, limits.secondary].compactMap(\.self).filter { window in (window.windowDurationMins ?? 0) >= 7 * 24 * 60 }
-            let windows = try traverse(weekly) { window in
+            let windows = try AggregateError.traverse(weekly) { window in
                 Result { () throws(AccountFailure) in
                     try Relay.RateLimitWindow(kind: .weekly, percent: window.usedPercent, resetsAt: window.resetsAt.map { seconds in Date(timeIntervalSince1970: TimeInterval(seconds)) })
                 }

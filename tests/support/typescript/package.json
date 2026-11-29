@@ -52,8 +52,8 @@
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@playwright/test": "catalog:",
+        "@rasm/agent-policy": "workspace:*",
         "@rasm/nx": "workspace:*",
-        "@rasm/policy": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/shell": "workspace:*",
         "@storybook/addon-a11y": "catalog:",
@@ -69,8 +69,8 @@
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
         "@playwright/test": "catalog:peers",
+        "@rasm/agent-policy": "workspace:*",
         "@rasm/nx": "workspace:*",
-        "@rasm/policy": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/shell": "workspace:*",
         "@storybook/addon-a11y": "catalog:peers",
@@ -88,10 +88,10 @@
         "@playwright/test": {
             "optional": true
         },
-        "@rasm/nx": {
+        "@rasm/agent-policy": {
             "optional": true
         },
-        "@rasm/policy": {
+        "@rasm/nx": {
             "optional": true
         },
         "@rasm/process": {

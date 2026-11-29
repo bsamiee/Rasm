@@ -43,7 +43,7 @@ class Access extends Schema.Class<Access, { readonly brand: unique symbol }>('Ac
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Identity extends Context.Service<Identity, Effect.Effect<Option.Option<User>, HttpApiError.ServiceUnavailable, HttpServerRequest.HttpServerRequest>>()('@rasm/hosting/app/identity') {
+class Identity extends Context.Service<Identity, Effect.Effect<Option.Option<User>, HttpApiError.ServiceUnavailable, HttpServerRequest.HttpServerRequest>>()('@rasm/web-hosting/app/identity') {
     static readonly paths = { signin: '/signin', signout: '/signout' } as const;
     static readonly href = (action: keyof typeof Identity.paths, target: string) => `${Identity.paths[action]}?${UrlParams.toString(UrlParams.fromInput(ReturnTo.make({ return_to: target })))}`;
     static readonly back = Effect.gen(function* () {
@@ -112,7 +112,7 @@ class Identity extends Context.Service<Identity, Effect.Effect<Option.Option<Use
     static readonly routes = Layer.unwrap(Effect.map(Identity.source, Struct.get('routes')));
 }
 
-class Enrollment extends Context.Service<Enrollment, readonly string[]>()('@rasm/hosting/app/identity/Enrollment') {
+class Enrollment extends Context.Service<Enrollment, readonly string[]>()('@rasm/web-hosting/app/identity/Enrollment') {
     static readonly variable = 'ALLOWED';
     static readonly Session = Schema.Literals(['signedOut', 'signedIn', 'allowed']);
     static readonly layer = (allowed: readonly string[]) => Layer.effect(Enrollment, Config.schema(Addresses, Enrollment.variable).pipe(Config.withDefault(allowed)));

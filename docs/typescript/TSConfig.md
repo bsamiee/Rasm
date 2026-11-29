@@ -25,7 +25,7 @@ tsconfig files and what each holds:
 |  [02]   | Root `tsconfig.json`      | `extends` base, `"include": []`, `references` to each project                                               |
 |  [03]   | Package `tsconfig.json`   | `extends` base, `references`, runtime `types` and `lib`                                                     |
 |  [04]   | Root `tsconfig.node.json` | `noEmit: true` over root `vitest.config.ts` and `.config/stylelint.config.ts`, `references` to test support |
-|  [05]   | UXP `tsconfig.base.json`  | `extends` root base, UXP `lib`, `module`, `types`, and `paths`, in `@rasm/uxp`                              |
+|  [05]   | UXP `tsconfig.base.json`  | `extends` root base, UXP `lib`, `module`, and `types`, in `@rasm/uxp`                                       |
 |  [06]   | Hook `tsconfig.base.json` | `extends` root base, `module`, and Claude Code engine declarations as `files`, in `@rasm/claude-code`       |
 
 Programs and their emit:
@@ -79,6 +79,7 @@ Options that stay unwritten:
 Options for one case alone:
 - UXP programs take `lib` `es2023`, `dom`, and every `es2024` library except `es2024.promise`, as V8 11.8 of every UXP host lacks `Promise.withResolvers`
 - UXP programs take `types` `["node", "@adobe-uxp-types/uxp/with-protocol"]`, as `with-protocol` declares each `adobe:` module by re-exporting a Node one
+- Application packages map their `adobe:<app>` module in `paths` to their typings package, and each program reading their declarations states the same row, as `with-protocol` declares no application module
 - ExtendScript programs take `lib` `["es5"]`, as their hosts run ES3 with `es5-shim` and `es5-sham` loaded first
 - `UxpManifest.engine` names the Chrome release of the V8 every UXP host embeds, Vite `build.target` and swc `env.targets` both derive from it
 - Files Node and UXP both run take `tsconfig.shared.json`, the UXP base with `lib` `["es2023"]` and no `types`

@@ -1,0 +1,15 @@
+{
+    "extends": "../../platform/uxp/tsconfig.base.json",
+    "exclude": ["dist", "**/*.node.ts"],
+    "references": [
+        {
+            "path": "../../platform/uxp/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../automation/object-model/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../text/matching"
+        }
+    ]
+}

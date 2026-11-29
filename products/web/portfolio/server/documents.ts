@@ -1,6 +1,6 @@
 import { Rows } from '@rasm/database/engine';
-import { Enrollment } from '@rasm/hosting/identity';
-import { Template } from '@rasm/hosting/template';
+import { Enrollment } from '@rasm/web-hosting/identity';
+import { Template } from '@rasm/web-hosting/template';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Array, Effect, Function, Match, Schema, SchemaGetter } from 'effect';
 import { HttpRouter } from 'effect/http';
@@ -10,7 +10,7 @@ import { Api, PlacementConflict, PreconditionFailed } from '#/model/api';
 import { AssetId, type ImageAsset } from '#/model/asset';
 import { Portfolio, PortfolioData, type StoredPortfolio } from '#/model/portfolio';
 import { documents, projectedPaths, references, unavailable } from '#/server/catalog';
-import { shell } from '#/site/shell.tsx';
+import { sitePage } from '#/site/page.tsx';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -102,7 +102,7 @@ const page = HttpRouter.add(
     Effect.fn('page')(
         function* () {
             const [{ data: published }, session, { origin }] = yield* Effect.all([readDocument('published'), Enrollment.session, ObjectStorage.use(({ endpoint }) => endpoint)], { concurrency: 'unbounded' });
-            return yield* Template.render(shell, { published, session }, { 'connect-src': [origin] });
+            return yield* Template.render(sitePage, { published, session }, { 'connect-src': [origin] });
         },
         Effect.catchTag('ObjectStorageError', unavailable),
         Effect.map(Enrollment.unshared),

@@ -1,4 +1,4 @@
-import type { Call, Table } from '@rasm/policy/policy';
+import type { Call, Table } from '@rasm/agent-policy/policy';
 import type { Invocation } from '@rasm/shell/invocation';
 import { Array, Effect, FileSystem, Glob, Option, Path, Record } from 'effect';
 import type { Assign, Stmt } from 'sh-syntax';

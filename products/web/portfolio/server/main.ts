@@ -1,5 +1,5 @@
 import { Catalog } from '@rasm/database/catalog';
-import { serve } from '@rasm/hosting/server';
+import { serve } from '@rasm/web-hosting/server';
 import { Layer } from 'effect';
 import hosting from '#/hosting.config';
 import { app } from '#/server/app';

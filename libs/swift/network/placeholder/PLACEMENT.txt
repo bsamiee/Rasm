@@ -1,0 +1,2 @@
+Transport modules naming no product join here, as RPC carries the Effect RPC line protocol over any byte stream
+Each transport takes a module folder of its own beside RPC, named by its field term (a WebSocket peer link, XPC)

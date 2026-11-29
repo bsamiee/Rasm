@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import { layer as served } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, it } from '@effect/vitest';
-import { dial, listen } from '@rasm/rpc';
+import { dial, listen } from '@rasm/rpc/transport';
 import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Function, Layer, MutableRef, Number, Option, Queue, Ref, Schema, Scope, Stream, Struct } from 'effect';
 import { HttpRouter, HttpServer } from 'effect/http';
 import { Rpc, RpcGroup } from 'effect/rpc';

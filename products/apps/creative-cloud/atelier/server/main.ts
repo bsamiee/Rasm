@@ -3,18 +3,19 @@ import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { ApplicationTools } from '@rasm/application-tools/toolkit';
-import { Catalog } from '@rasm/applications/catalog';
-import { Description } from '@rasm/applications/description';
-import { ApplicationServer } from '@rasm/applications/server/client';
-import { Program } from '@rasm/current-process';
-import { TypesettingRpcs } from '@rasm/indesign/typesetting';
+import { Typeset } from '@rasm/indesign/requests/records';
+import { AutomationServer } from '@rasm/macos-automation/client';
+import { Installed } from '@rasm/macos-automation/installed';
+import { InterfaceDescription } from '@rasm/macos-automation/interface-description';
+import { Program } from '@rasm/macos-runtime';
 import { serve } from '@rasm/mcp/cli';
-import { Link } from '@rasm/mcp/link';
+import { LinkedTools } from '@rasm/mcp/linked-tools';
 import { Upstream } from '@rasm/mcp/upstream';
-import { Specifier } from '@rasm/object-model/model';
-import { Dialogs, EvaluationRpcs, Failure, RenderRpcs } from '@rasm/object-model/rpcs';
+import { Specifier } from '@rasm/object-model/specifier';
+import { Link } from '@rasm/rpc/link';
 import { teardown } from '@rasm/telemetry/node';
 import { UxpManifest } from '@rasm/uxp/manifest';
+import { Dialogs, Evaluation, Render } from '@rasm/uxp/requests';
 import { Effect, Layer, Predicate, Schema } from 'effect';
 import { Applications } from '#/applications';
 import { Declarations, declarations } from '#/declarations';
@@ -26,7 +27,7 @@ import { typography } from '#/typography';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const tools = Effect.fnUntraced(function* (identifier: string) {
-    const links = yield* Link.listen(EvaluationRpcs.merge(RenderRpcs, TypesettingRpcs, Description.Rpcs.failing(Failure), Link.Rpcs.omit('tools/list', 'events')).middleware(Dialogs), UxpManifest.origin);
+    const links = yield* Link.listen(Evaluation.Rpcs.merge(Render.Rpcs, Typeset.Rpcs, InterfaceDescription.Rpcs, LinkedTools.Rpcs).middleware(Dialogs), UxpManifest.origin);
     const applications = yield* Applications;
     yield* Upstream.serve([Upstream.fromLinks(links), Native.upstreams], { route: applications.route });
     yield* declarations;
@@ -42,11 +43,11 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
                 run: (yield* scripts(links, identifier)).run,
             },
             render: Effect.fnUntraced(function* (row, id) {
-                const [target, client] = yield* Effect.all([Schema.decodeEffect(Specifier.FromString)(id), links.call(Predicate.and(Link.runsIn(row), Link.serves(RenderRpcs)), `linked plugin of ${row.name} rendering objects`)]);
+                const [target, client] = yield* Effect.all([Schema.decodeEffect(Specifier.FromString)(id), links.call(Predicate.and(Link.runsIn(row), Link.serves(Render.Rpcs)), `linked plugin of ${row.name} rendering objects`)]);
                 return { image: (yield* client('render', { target })).image, title: target.leaf };
             }),
             logs: applications.logs,
-            source: (row) => Effect.map(links.call(Predicate.and(Link.runsIn(row), Link.serves(Description.Rpcs)), `linked plugin of ${row.name} describing its interface`), (client) => ({ describe: (payload) => client('describe', payload), operate: (operation) => client('operate', operation) })),
+            source: (row) => Effect.map(links.call(Predicate.and(Link.runsIn(row), Link.serves(InterfaceDescription.Rpcs)), `linked plugin of ${row.name} describing its interface`), (client) => ({ describe: (payload) => client('describe', payload), operate: (operation) => client('operate', operation) })),
             toolbar: applications.toolbar,
         }),
         yield* typography(links),
@@ -54,7 +55,7 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
 }, Layer.unwrap);
 Effect.gen(function* () {
     const { identifier, version, address, descriptors, share, preferences } = yield* Program;
-    const { layer: application, ended } = yield* ApplicationServer.fromBundle;
+    const { layer: application, ended } = yield* AutomationServer.fromBundle;
     return yield* serve(
         { name: manifest.name, description: manifest.description, version, identifier },
         {
@@ -69,7 +70,7 @@ Effect.gen(function* () {
             settings: [...ApplicationTools.settings, Applications.Registry],
         },
         { address, descriptors, share, provider: preferences },
-        tools(identifier).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Layer.provideMerge(Catalog.layer(Applications.catalog), Applications.layer))), Layer.provide([layerNodeHttpOptions({ keepAlive: true }), layerDigest]), Layer.provideMerge(application)),
+        tools(identifier).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Layer.provideMerge(Installed.layer(Applications.fromInstallations), Applications.layer))), Layer.provide([layerNodeHttpOptions({ keepAlive: true }), layerDigest]), Layer.provideMerge(application)),
         ended,
     );
 }).pipe(Effect.provide(Layer.provideMerge(Program.layer, layer)), runMain({ teardown }));

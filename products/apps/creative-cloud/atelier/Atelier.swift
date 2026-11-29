@@ -1,5 +1,5 @@
-import ApplicationServer
-import Applications
+import Automation
+import AutomationServer
 import Foundation
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -18,5 +18,5 @@ enum Atelier {
 
     // --- [ENTRY]
 
-    @MainActor static func main() { ApplicationServer.main(cachedDefinition: cachedDefinition) }
+    @MainActor static func main() { AutomationServer.main(cachedDefinition: cachedDefinition) }
 }

@@ -15,7 +15,10 @@
             "path": "./libs/typescript/graphics/typography"
         },
         {
-            "path": "./libs/typescript/macos/applications"
+            "path": "./libs/typescript/corpora/quran"
+        },
+        {
+            "path": "./libs/typescript/macos/automation"
         },
         {
             "path": "./libs/typescript/creative-cloud/platform/uxp"
@@ -33,13 +36,19 @@
             "path": "./libs/typescript/data/database"
         },
         {
-            "path": "./libs/typescript/graphics/mark"
+            "path": "./libs/typescript/graphics/icons"
         },
         {
             "path": "./libs/typescript/web/hosting"
         },
         {
-            "path": "./libs/typescript/data/search"
+            "path": "./libs/typescript/text/matching"
+        },
+        {
+            "path": "./libs/typescript/text/numbering"
+        },
+        {
+            "path": "./libs/typescript/text/format"
         },
         {
             "path": "./libs/typescript/network/ssh"
@@ -51,10 +60,10 @@
             "path": "./plugins/claude/function-hooks"
         },
         {
-            "path": "./libs/typescript/ai/mcp"
+            "path": "./libs/typescript/ai/protocol/mcp"
         },
         {
-            "path": "./libs/typescript/web/ui"
+            "path": "./libs/typescript/web/react-controls"
         },
         {
             "path": "./infra"
@@ -75,10 +84,10 @@
             "path": "./tests/libs/typescript/network/ssh"
         },
         {
-            "path": "./tests/libs/typescript/ai/mcp"
+            "path": "./tests/libs/typescript/ai/protocol/mcp"
         },
         {
-            "path": "./tests/libs/typescript/web/ui"
+            "path": "./tests/libs/typescript/web/react-controls"
         },
         {
             "path": "./tests/support/typescript"
@@ -186,7 +195,7 @@
             "path": "./libs/typescript/creative-cloud/platform/extendscript"
         },
         {
-            "path": "./libs/typescript/creative-cloud/platform/object-model"
+            "path": "./libs/typescript/automation/object-model"
         },
         {
             "path": "./libs/typescript/creative-cloud/applications/photoshop"
@@ -210,10 +219,10 @@
             "path": "./products/apps/creative-cloud/photoshop/atelier"
         },
         {
-            "path": "./tests/libs/typescript/creative-cloud/platform/object-model"
+            "path": "./tests/libs/typescript/automation/object-model"
         },
         {
-            "path": "./libs/typescript/creative-cloud/platform/desktop"
+            "path": "./libs/typescript/creative-cloud/platform/installation"
         },
         {
             "path": "./tests/libs/typescript/creative-cloud/platform/extendscript"
@@ -231,19 +240,22 @@
             "path": "./products/apps/chrome/mezrab"
         },
         {
-            "path": "./tests/libs/typescript/web/vite"
+            "path": "./tests/libs/typescript/developer/vite"
         },
         {
-            "path": "./libs/typescript/web/vite"
+            "path": "./libs/typescript/developer/vite"
         },
         {
-            "path": "./tests/libs/typescript/graphics/mark"
+            "path": "./tests/libs/typescript/graphics/icons"
         },
         {
             "path": "./tests/libs/typescript/creative-cloud/platform/uxp"
         },
         {
             "path": "./tests/libs/typescript/creative-cloud/applications/mediaencoder"
+        },
+        {
+            "path": "./tests/libs/typescript/creative-cloud/applications/aftereffects"
         },
         {
             "path": "./tests/libs/typescript/web/hosting"
@@ -270,19 +282,25 @@
             "path": "./libs/typescript/system/shell"
         },
         {
-            "path": "./tests/libs/typescript/ai/policy"
+            "path": "./tests/libs/typescript/ai/harness/policy"
         },
         {
-            "path": "./libs/typescript/ai/policy"
+            "path": "./libs/typescript/ai/harness/policy"
         },
         {
             "path": "./products/macos/rasad/server"
         },
         {
-            "path": "./tests/libs/typescript/macos/applications"
+            "path": "./tests/libs/typescript/macos/automation"
         },
         {
-            "path": "./tests/libs/typescript/creative-cloud/platform/desktop"
+            "path": "./tests/libs/typescript/creative-cloud/platform/installation"
+        },
+        {
+            "path": "./tests/libs/typescript/creative-cloud/applications/photoshop"
+        },
+        {
+            "path": "./tests/libs/typescript/creative-cloud/applications/illustrator"
         },
         {
             "path": "./plugins/claude/risman"
@@ -300,19 +318,19 @@
             "path": "./libs/typescript/creative-cloud/applications/acrobat"
         },
         {
-            "path": "./libs/typescript/ai/claude-code"
+            "path": "./libs/typescript/ai/harness/claude-code"
         },
         {
-            "path": "./libs/typescript/macos/current-process"
+            "path": "./libs/typescript/macos/runtime"
         },
         {
-            "path": "./libs/typescript/ai/tools/application-tools"
+            "path": "./libs/typescript/ai/tools/applications"
         },
         {
             "path": "./libs/typescript/macos/darwin"
         },
         {
-            "path": "./libs/typescript/ai/report"
+            "path": "./libs/typescript/ai/output/report"
         },
         {
             "path": "./plugins/claude/dreamweave"
@@ -322,6 +340,9 @@
         },
         {
             "path": "./plugins/claude/sazandeh"
+        },
+        {
+            "path": "./tests/libs/typescript/text/format"
         }
     ]
 }

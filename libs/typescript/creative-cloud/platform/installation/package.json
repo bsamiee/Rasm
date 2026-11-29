@@ -1,0 +1,55 @@
+{
+    "name": "@rasm/creative-cloud-installation",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Creative Cloud installations, each installation the automation server lists joined to the Creative Cloud registry for its product, channel, and build, with the settings folders each build writes, the tools its curated catalogs name, and the shortcut notation Adobe shortcut sets write",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/creative-cloud/platform/installation"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./catalogs.node": "./catalogs.node.ts",
+        "./preferences.node": "./preferences.node.ts",
+        "./registry.node": "./registry.node.ts",
+        "./shortcut-notation": "./shortcut-notation.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./catalogs.node": "./dist/catalogs.node.js",
+            "./preferences.node": "./dist/preferences.node.js",
+            "./registry.node": "./dist/registry.node.js",
+            "./shortcut-notation": "./dist/shortcut-notation.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@rasm/database": "workspace:*",
+        "@rasm/macos-automation": "workspace:*"
+    },
+    "devDependencies": {
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27"
+    }
+}

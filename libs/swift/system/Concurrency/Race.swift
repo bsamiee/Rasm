@@ -1,0 +1,48 @@
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Task where Success == Never, Failure == Never {
+    package static func race<Value: Sendable, E: Error>(
+        _ work: @escaping @Sendable () async throws(E) -> Value,
+        against rival: @escaping @Sendable () async throws(E) -> Value,
+    ) async throws(E) -> Value {
+        try await race(work) { await Result(catching: rival) }
+    }
+
+    package static func withTimeout<Value: Sendable, E: Error>(
+        _ timeout: Duration,
+        expired: E,
+        clock: some Clock<Duration> = SuspendingClock(),
+        _ work: @escaping @Sendable () async throws(E) -> Value,
+    ) async throws(E) -> Value {
+        try await race(work) { (try? await clock.sleep(for: timeout)).map { .failure(expired) } }
+    }
+
+    package static func withTimeout<Value: Sendable, E: Error>(
+        _ timeout: Duration,
+        expired: E,
+        cancelled: E,
+        clock: some Clock<Duration> = SuspendingClock(),
+        _ work: @escaping @Sendable (_ completionHandler: @escaping @Sendable (Result<Value, E>) -> Void) -> Void,
+    ) async throws(E) -> Value {
+        try await withTimeout(timeout, expired: expired, clock: clock) { () async throws(E) -> Value in
+            let (outcomes, outcome) = AsyncStream<Result<Value, E>>.makeStream(bufferingPolicy: .bufferingOldest(1))
+            if !Task<Never, Never>.isCancelled { work { completed in outcome.yield(completed) } }
+            for await completed in outcomes { return try completed.get() }
+            throw cancelled
+        }
+    }
+
+    private static func race<Value: Sendable, E: Error>(
+        _ work: @escaping @Sendable () async throws(E) -> Value,
+        against rival: @escaping @Sendable () async -> Result<Value, E>?,
+    ) async throws(E) -> Value {
+        try await withTaskGroup(of: Result<Value, E>?.self) { group in
+            group.addTask(name: "work") { await Result(catching: work) }
+            group.addTask(name: "rival") { await rival() }
+            defer { group.cancelAll() }
+            for await case let outcome? in group { return outcome }
+            preconditionFailure("Task group ended without a work outcome")
+        }
+        .get()
+    }
+}

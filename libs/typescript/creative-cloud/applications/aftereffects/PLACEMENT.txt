@@ -1,0 +1,5 @@
+Root holds package.json, tsconfig files, and this file alone.
+Code joins the folder naming its After Effects concept: scripting, events, document, text, export, workspace, preferences, requests.
+An After Effects concept no other application states (expressions, shape layers) takes a new folder here.
+A concept two Adobe applications share joins creative-cloud/platform, a concept naming no vendor a field library.
+File suffix .node.ts runs on Node, .es5.ts in the ExtendScript engine, no suffix inside After Effects.

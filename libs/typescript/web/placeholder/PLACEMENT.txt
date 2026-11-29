@@ -1,0 +1,2 @@
+Browser and web-server capabilities naming no vendor join here: forms, maps, charts, routing
+Each concept takes a folder of its own beside hosting, react-controls, and media, and a @rasm/web-<concept> name where another category can claim the word

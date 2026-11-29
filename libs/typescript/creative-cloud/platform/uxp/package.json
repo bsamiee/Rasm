@@ -1,7 +1,7 @@
 {
     "name": "@rasm/uxp",
     "version": "0.1.0",
-    "description": "UXP manifests and the hosts that load them, plugin and script runtimes, Spectrum panel controls, and Vite plugin builds",
+    "description": "UXP manifests and the hosts that load them, plugin and script runtimes linking a plugin to a server, evaluate and render requests a plugin serves, Spectrum panel controls, Vite plugin builds, and .ccx packing and per-user installs",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -24,7 +24,9 @@
     },
     "exports": {
         "./manifest": "./manifest.ts",
+        "./packaging": "./packaging.ts",
         "./plugin": "./plugin.ts",
+        "./requests": "./requests.ts",
         "./spectrum": "./spectrum.ts",
         "./vite": "./vite.ts",
         "./tsconfig.base.json": "./tsconfig.base.json",
@@ -37,7 +39,9 @@
         },
         "exports": {
             "./manifest": "./dist/manifest.js",
+            "./packaging": "./dist/packaging.js",
             "./plugin": "./dist/plugin.js",
+            "./requests": "./dist/requests.js",
             "./spectrum": "./dist/spectrum.js",
             "./vite": "./dist/vite.js",
             "./tsconfig.base.json": "./tsconfig.base.json",
@@ -48,11 +52,10 @@
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@exodus/bytes": "catalog:",
-        "@rasm/applications": "workspace:*",
-        "@rasm/mark": "workspace:*",
-        "@rasm/mcp": "workspace:*",
+        "@rasm/icons": "workspace:*",
+        "@rasm/matching": "workspace:*",
         "@rasm/object-model": "workspace:*",
-        "@rasm/search": "workspace:*",
+        "@rasm/rpc": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@rasm/vite": "workspace:*",
         "core-js": "catalog:",

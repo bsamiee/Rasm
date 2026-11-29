@@ -13,7 +13,7 @@
             "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json"
         },
         {
-            "path": "../../../libs/typescript/web/vite"
+            "path": "../../../libs/typescript/developer/vite"
         }
     ]
 }

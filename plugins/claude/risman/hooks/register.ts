@@ -1,6 +1,6 @@
-import { Engine, Notice } from '@rasm/claude-code/engine';
+import { Engine, Delivery } from '@rasm/claude-code/engine';
 import { host } from '@rasm/claude-code/mod';
-import { Handles } from '@rasm/mcp/handles';
+import { HandlesApi } from '@rasm/mcp/handles';
 import type { On, ToolMcpServer } from 'claude-code';
 import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Function, HashMap, HashSet, Layer, Option, Record, Ref, Result, Schema, Stream, Struct, SynchronizedRef } from 'effect';
 import { HttpStatus } from 'effect/http';
@@ -12,19 +12,19 @@ import { Host, NetAddress } from 'effect/net';
 interface Follower {
     readonly binding: Binding;
     readonly handle: string;
-    readonly urls: HttpApiClient.UrlBuilder<typeof Handles>;
+    readonly urls: HttpApiClient.UrlBuilder<typeof HandlesApi>;
     readonly after: Ref.Ref<number>;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const HTTP_FETCH_LIMIT = Duration.seconds(30);
-const { endpoints } = Handles.groups.handles;
+const { endpoints } = HandlesApi.groups.handles;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Claimed = Schema.Struct({ ok: Schema.Literal(true), text: Schema.fromJsonString(Handles.Binding) });
-const Answered = Schema.Struct({ ok: Schema.Literal(true), text: Schema.fromJsonString(Handles.Polled) });
+const Claimed = Schema.Struct({ ok: Schema.Literal(true), text: Schema.fromJsonString(HandlesApi.Binding) });
+const Answered = Schema.Struct({ ok: Schema.Literal(true), text: Schema.fromJsonString(HandlesApi.Polled) });
 
 class Binding extends Data.Class<{ readonly origin: string; readonly agent: Option.Option<string> }> {}
 
@@ -44,10 +44,10 @@ class Link extends Context.Service<
         Effect.gen(function* () {
             const engine = yield* Engine;
             const send = (name: keyof typeof endpoints, url: string) => engine.fetch(url, { method: endpoints[name].method });
-            const show = (handle: string, rows: Record.ReadonlyRecord<string, string>) => Effect.catchCause(engine.deliver(Notice.Band({ group: handle, rows })), Effect.logWarning);
+            const show = (handle: string, rows: Record.ReadonlyRecord<string, string>) => Effect.catchCause(engine.deliver(Delivery.Band({ group: handle, rows })), Effect.logWarning);
             const [origins, residents, held, polls] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, string>>({}), Ref.make<Record.ReadonlyRecord<string, boolean>>({}), SynchronizedRef.make(HashMap.empty<Binding, Follower>()), FiberMap.make<string>()]);
             const forget = (follower: Follower) => SynchronizedRef.update(held, (known) => (Option.exists(HashMap.get(known, follower.binding), (kept) => kept === follower) ? HashMap.remove(known, follower.binding) : known));
-            const take = Effect.fnUntraced(function* (follower: Follower, revision: number, polled: typeof Handles.Polled.Type) {
+            const take = Effect.fnUntraced(function* (follower: Follower, revision: number, polled: typeof HandlesApi.Polled.Type) {
                 const rows = Record.fromIterableWith(polled.rows.items, ({ key, text }) => [follower.urls.press({ params: { handle: follower.handle, key } }), text]);
                 yield* Effect.when(show(follower.handle, rows), Effect.succeed(polled.rows.revision !== revision));
                 const idle = !(yield* engine.isRunning(follower.binding.agent));
@@ -55,7 +55,7 @@ class Link extends Context.Service<
                     Option.filter(() => !idle || polled.notices.some(Struct.get('wake'))),
                     Option.match({
                         onNone: () => Effect.void,
-                        onSome: ({ sequence }) => engine.deliver(Notice.Message({ agent: follower.binding.agent, text: Array.map(polled.notices, Struct.get('text')).join('\n') })).pipe(Effect.andThen(Ref.set(follower.after, sequence))),
+                        onSome: ({ sequence }) => engine.deliver(Delivery.Message({ agent: follower.binding.agent, text: Array.map(polled.notices, Struct.get('text')).join('\n') })).pipe(Effect.andThen(Ref.set(follower.after, sequence))),
                     }),
                 );
                 return polled.rows.revision;
@@ -66,7 +66,7 @@ class Link extends Context.Service<
                 const turned = engine.turns.pipe(
                     Stream.filter((running) => HashSet.has(running, agent) === idle),
                     Stream.runHead,
-                    Effect.as(Option.none<typeof Handles.Polled.Type>()),
+                    Effect.as(Option.none<typeof HandlesApi.Polled.Type>()),
                 );
                 const query = { after: yield* Ref.get(follower.after), rows: revision, idle, wait: Duration.toSeconds(HTTP_FETCH_LIMIT) / 2 };
                 const polled = yield* send('poll', follower.urls.poll({ params: { handle: follower.handle }, query })).pipe(
@@ -90,7 +90,7 @@ class Link extends Context.Service<
                     Effect.annotateLogs({ origin: follower.binding.origin, handle: follower.handle }),
                 );
             const claim = Effect.fnUntraced(function* (binding: Binding, bindings: HashMap.HashMap<Binding, Follower>) {
-                const urls = HttpApiClient.urlBuilder(Handles, { baseUrl: binding.origin });
+                const urls = HttpApiClient.urlBuilder(HandlesApi, { baseUrl: binding.origin });
                 const answer = yield* send('bind', urls.bind());
                 const claimed = yield* Effect.result(Schema.decodeUnknownEffect(Claimed)(answer));
                 yield* Effect.when(

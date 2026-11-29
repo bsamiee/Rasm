@@ -13,8 +13,8 @@
     {
       "target": {
         "containerPath": "container:",
-        "identifier": "FilesPerformanceTests",
-        "name": "FilesPerformanceTests"
+        "identifier": "DiagnosticsPerformanceTests",
+        "name": "DiagnosticsPerformanceTests"
       }
     }
   ],

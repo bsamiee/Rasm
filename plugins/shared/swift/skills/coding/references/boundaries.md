@@ -72,7 +72,7 @@ extension AppleEventValue: Decodable {
 `AppleEventValue` is a recursive enum holding `null`, `type(String)`, `file(URL)`, and `specifier(want:seld:from:)`:
 - Nested values decode through `decode(Self.self, forKey:)` on the same decoder, one parse at every depth
 - Hand `init(from:)` also states a fact synthesis loses: `contains(.result)` tells `"result": null` from a missing key, and a cross-field rule throws `dataCorrupted` in the same initializer
-- `EncodedResult(usage)` from `Results` writes a `Result` field whole, its success or its typed failure, where a success-only `encodeIfPresent` dropped the failure
+- `EncodedResult(usage)` from `Errors` writes a `Result` field whole, its success or its typed failure, where a success-only `encodeIfPresent` dropped the failure
 - `CaseTagged` and `CaseLabeled` from `Encoding` write a case as `{"_tag": "<case>", <fields>}` and as its label, where synthesis keys the payload by case and nests an unlabeled one under `_0`
 
 ## [02]-[FILES]
@@ -80,33 +80,35 @@ extension AppleEventValue: Decodable {
 File work runs through System (`FilePath`, `FileDescriptor`, `Stat`, `Errno`) and `URL`. Reads go to the file and match its missing-file error as absence, as a `fileExists` check before the read races a writer:
 
 ```swift
-func ifPresent<Value, Failure: Error>(_ read: () throws(Failure) -> Value) throws(Failure) -> Value? {
-    do {
-        return try read()
-    } catch {
-        return switch error as any Error {
-            case CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile, .noSuchFileOrDirectory as Errno: nil
-            default: throw error
+extension URL {
+    package func ifPresent<Value, Failure: Error>(_ read: () throws(Failure) -> Value) throws(Failure) -> Value? {
+        do {
+            return try read()
+        } catch {
+            return switch error as any Error {
+                case CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile, .noSuchFileOrDirectory as Errno: nil
+                default: throw error
+            }
         }
     }
 }
 
-let inode: Inode? = try ifPresent { () throws(Errno) in try path.stat().inode }
+let inode: Inode? = try url.ifPresent { () throws(Errno) in try path.stat().inode }
 ```
 
-`Files` declares `ifPresent`, and `path` is a `FilePath`:
+`Files` declares `URL.ifPresent(_:)` and `FileFailure.ifPresent(_:_:)`, which wraps a failure as `.filesystem` of the file, and `path` is the `FilePath` of `url`:
 - `FilePath.stat` and `Stat.init` throw `Errno` typed, and `FileDescriptor.open`, `read`, and `write` throw untyped holding an `Errno`
 - `Stat.inode` names a file across renames, and a descriptor whose inode differs from its path's lost the path to another writer
 - `.exclusiveLock` (`O_EXLOCK`) on `open` serializes writers across processes
 - Names from outside stat beneath a root descriptor (`name.stat(relativeTo: root, flags: .resolveBeneath)`), and the kernel refuses a name outside the root with `ENOTCAPABLE`
 - Kernel paths (`proc_pidpath`) compare after `realpath` (`URL.canonical()` from `Files`), as `resolvingSymlinksInPath()` drops `/private`
 - Per-user folders read `URL` members (`applicationSupportDirectory`, `cachesDirectory`, `temporaryDirectory`, `libraryDirectory` for `Logs`) under the bundle identifier
-- `Program.current.directory(_:)` from `CurrentProcess` names a process's state, log, and media folders
+- `Program.current.state` and `Program.current.identity.logs` from `ProgramRuntime` name a process's state and log folders
 - Bytes read as text through `String(validating: bytes, as: UTF8.self)`, `nil` for invalid UTF-8
 
 ## [03]-[SETTINGS]
 
-Settings read through a swift-configuration `ConfigReader`, and `Program.current.settings` from `CurrentProcess` reads key `<stem>` from `<NAME>_<STEM>` in the environment, then from the bundle identifier's defaults domain:
+Settings read through a swift-configuration `ConfigReader`, and `Program.current.identity.settings` from `ProgramRuntime` reads key `<stem>` from `<NAME>_<STEM>` in the environment, then from the bundle identifier's defaults domain:
 - Values with a rule read as their type (`int(forKey:as:)` over `ExpressibleByConfigInt`, `string(forKey:as:)` over `RawRepresentable<String>`), and the type's `init?` holds the rule
 - Conversion failures reach the reader's `AccessReporter` as `conversionError`, a non-throwing read returns its default, and a `required` read throws
 - Checks beside the reader (a `positive` helper logging its own refusal) open a second rejection path, and the value's type replaces them
@@ -142,7 +144,7 @@ func history(_ arguments: [String], limit: Int) async throws(ProcessFailure) -> 
 - Arguments reach the child as separate values, and `.inherit.updating([...])` changes variables for one run, `nil` removing one
 - Children starting processes of their own run under `createSession` with a `.gracefulShutDown(toProcessGroup: true, …)` teardown step (`PlatformOptions.session` from `Processes`)
 - Teardown runs when the caller is cancelled or the body throws, sends `SIGTERM` to the group, then `SIGKILL`, and without a session the group holds the caller
-- Subprocess sets no deadline, and a run with a budget races it through `withTimeout` from `Results` into a `timedOut` reason
+- Subprocess sets no deadline, and a run with a budget races it through `Task.withTimeout` from `Concurrency` into a `timedOut` reason
 
 Processes the caller did not start are named by pid and kernel start time (`proc_pid_rusage` `ri_proc_start_abstime`), as a later process reuses a pid:
 - `ProcessInstance` from `Processes` holds both, and exit watches, signals, and crash report matches take the instance
@@ -192,7 +194,7 @@ Each metadata interpolation states `privacy:`, an attribute `Privacy` from `Tele
 - `.stringConvertible(<value>)` keeps a number or flag typed in the log file and public in every sink, and a private number goes through the interpolation
 - Messages name the operation and its subject, and a failure that paths share logs once where they join
 - Libraries log through `Logger.current` (bound by `withLogger`) or a `Logger` parameter at `info` and below, and return a failure typed without logging it
-- Process entries alone call `Program.current.telemetry(scopes:)` from `CurrentProcess`, which bootstraps logging, metrics, and tracing and returns the `ServiceGroup` the entry runs
+- Process entries alone call `Program.current.identity.telemetry(scopes:)`, which `Telemetry` declares over the identity `ProgramRuntime` builds, and which bootstraps logging, metrics, and tracing and returns the `ServiceGroup` the entry runs
 - Attribute names come from `OTelAttribute` of swift-otel-semantic-conventions (`OTelAttribute.process.pid`), and a deprecated name carries `renamed:` to its successor
 - Typed span setters (`span.attributes.rpc.method`) compile under the package's `Experimental` trait alone, which pins the package to a minor version
 - `withSpan(_:context:ofKind:)` from `Tracing` wraps a boundary operation, and its untyped `rethrows` widens a typed failure to `any Error`, which the caller converts once

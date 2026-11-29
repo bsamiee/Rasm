@@ -27,7 +27,7 @@ import {
 import { local } from '@pulumi/command';
 import { type CustomResourceOptions, jsonStringify, type Output, output, type Resource, secret } from '@pulumi/pulumi';
 import { Array, Cause, Config, Duration, Effect, flow, Match, Predicate, Record, Redacted, Result, Schema, String, Struct, UndefinedOr } from 'effect';
-import { App, type Binding } from '#/app/app';
+import { type Binding, WebApp } from '#/app/app';
 import { Access, Identity } from '#/app/identity';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -150,14 +150,14 @@ const deployed = Effect.fnUntraced(function* (
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const deploy = {
-    Cloudflare: Effect.fn('deploy.Cloudflare')(function* ({ app, mode, root }: { readonly app: App; readonly mode: keyof typeof App.modes; readonly root: string }) {
+    Cloudflare: Effect.fn('deploy.Cloudflare')(function* ({ app, mode, root }: { readonly app: WebApp; readonly mode: keyof typeof WebApp.modes; readonly root: string }) {
         const [{ accountId, token }, context] = yield* Effect.all([Config.all({ accountId: Config.String('CLOUDFLARE_ACCOUNT_ID'), token: Config.Redacted('CLOUDFLARE_API_TOKEN') }), Effect.context<never>()]);
-        const [name, { kept, suffix }] = [App.resource(app, mode), App.modes[mode]];
+        const [name, { kept, suffix }] = [WebApp.resource(app, mode), WebApp.modes[mode]];
         const named = (configured: string) => `${configured}${suffix}`;
         const options = { provider: new Provider(name, { apiToken: Redacted.value(token) }) };
-        const pooled = yield* Effect.forEach(Record.keys(Record.filter(app.env, App.Binding.$is('postgres'))), (variable) =>
+        const pooled = yield* Effect.forEach(Record.keys(Record.filter(app.env, WebApp.Binding.$is('postgres'))), (variable) =>
             Effect.map(Config.URL(variable), ({ hostname, port, pathname, username, password }) => {
-                const [store, origin] = [App.resource(app, mode, variable), { scheme: 'postgres', host: hostname, ...(port !== '' && { port: Number(port) }), database: pathname.slice(1), user: decodeURIComponent(username), password: secret(decodeURIComponent(password)) }];
+                const [store, origin] = [WebApp.resource(app, mode, variable), { scheme: 'postgres', host: hostname, ...(port !== '' && { port: Number(port) }), database: pathname.slice(1), user: decodeURIComponent(username), password: secret(decodeURIComponent(password)) }];
                 return [variable, { type: 'hyperdrive', id: new HyperdriveConfig(store, { accountId, name: store, origin }, options).id }] as const;
             }),
         );
@@ -172,14 +172,14 @@ const deploy = {
             const resources = JSON.stringify(Record.fromIterableWith(buckets, ([bucket]) => [`com.cloudflare.edge.r2.bucket.${accountId}_${jurisdiction}_${named(bucket)}`, '*']));
             const granted = new AccountToken(name, { accountId, name, policies: [{ effect: 'allow', permissionGroups: writing.apply(Array.map(({ id }) => ({ id }))), resources }] }, options);
             return {
-                [App.bundle.signing.endpoint]: { type: 'plain_text', text: `https://${accountId}${jurisdiction === 'default' ? '' : `.${jurisdiction}`}.r2.cloudflarestorage.com` },
-                [App.bundle.signing.region]: { type: 'plain_text', text: 'auto' },
-                [App.bundle.signing.key]: { type: 'secret_text', text: granted.id },
-                [App.bundle.signing.secret]: { type: 'secret_text', text: secret(granted.value.apply((value) => hash('sha256', value))) },
+                [WebApp.bundle.signing.endpoint]: { type: 'plain_text', text: `https://${accountId}${jurisdiction === 'default' ? '' : `.${jurisdiction}`}.r2.cloudflarestorage.com` },
+                [WebApp.bundle.signing.region]: { type: 'plain_text', text: 'auto' },
+                [WebApp.bundle.signing.key]: { type: 'secret_text', text: granted.id },
+                [WebApp.bundle.signing.secret]: { type: 'secret_text', text: secret(granted.value.apply((value) => hash('sha256', value))) },
             };
         });
         const bindings = (hosts: Output<readonly string[]>) => ({
-            [App.bundle.mode]: { type: 'plain_text', text: mode },
+            [WebApp.bundle.mode]: { type: 'plain_text', text: mode },
             ...Record.fromEntries(pooled),
             ...signing,
             ...Array.match(app.allowed, {
@@ -206,9 +206,9 @@ const deploy = {
         };
         const workers = yield* Effect.all(Record.map(built.workers, (worker, directory) => deployed({ accountId, production: kept, named, bindings, options }, stores, worker, directory)));
         yield* Effect.forEach(
-            Record.toEntries(Record.filter(app.env, App.Binding.$is('bucket'))),
+            Record.toEntries(Record.filter(app.env, WebApp.Binding.$is('bucket'))),
             Effect.fnUntraced(function* ([variable, { abort, expire, infrequentAccess, cors }]) {
-                const [stated, store] = [App.resource(app, 'production', variable), App.resource(app, mode, variable)];
+                const [stated, store] = [WebApp.resource(app, 'production', variable), WebApp.resource(app, mode, variable)];
                 const bucket = yield* Effect.fromOption(Record.get(stores.r2, stated), () => new Cause.NoSuchElementError(`Build Output of ${root} binds no bucket ${stated}, the store ${variable} of ${app.name}`));
                 const rules = [
                     { id: 'abort', enabled: true, conditions: { prefix: '' }, abortMultipartUploadsTransition: aged(abort) },
@@ -223,30 +223,30 @@ const deploy = {
         );
         return workers;
     }),
-    Machine: Effect.fn('deploy.Machine')(function* ({ app, mode, port, bundle }: { readonly app: App; readonly mode: keyof typeof App.modes; readonly port: number; readonly bundle: string }) {
+    Machine: Effect.fn('deploy.Machine')(function* ({ app, mode, port, bundle }: { readonly app: WebApp; readonly mode: keyof typeof WebApp.modes; readonly port: number; readonly bundle: string }) {
         const variables = yield* Effect.all(
             Record.map(app.env, (binding, variable) =>
                 Match.value<Binding>(binding).pipe(
                     Match.tag('sqlite', () => Effect.succeedSome(join(MOUNT, variable, 'database.sqlite'))),
-                    Match.tag('bucket', () => Effect.succeedSome(App.resource(app, mode, variable))),
+                    Match.tag('bucket', () => Effect.succeedSome(WebApp.resource(app, mode, variable))),
                     Match.tag('postgres', 'secret', () => Effect.asSome(Config.Redacted(variable))),
                     Match.tag('text', 'json', () => Effect.succeedNone),
                     Match.exhaustive,
                 ),
             ),
         );
-        const volumes = Record.collect(Record.filter(app.env, App.Binding.$is('sqlite')), (variable) => ({ name: App.resource(app, mode, variable), target: join(MOUNT, variable) }));
+        const volumes = Record.collect(Record.filter(app.env, WebApp.Binding.$is('sqlite')), (variable) => ({ name: WebApp.resource(app, mode, variable), target: join(MOUNT, variable) }));
         const release = `${process.release.name}-${process.version}-linux`;
         const archives = Record.collect({ amd64: 'x64', arm64: 'arm64' }, (platform, arch) => `FROM scratch AS ${platform}\nADD --unpack=true ${new URL(`${release}-${arch}.tar.xz`, process.release.sourceUrl).href} /\n`).join('');
         return {
             image: {
-                dockerfile: `# syntax=docker/dockerfile:1\n${archives}FROM \${TARGETARCH} AS release\nFROM debian:trixie-slim\nRUN apt-get update && apt-get install --yes --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/* && useradd --uid 1000 --user-group node && install -d -o node -g node ${[MOUNT, ...volumes.map(({ target }) => target)].join(' ')}\nCOPY --from=release /${release}-*/bin/node /usr/local/bin/\nUSER node\nWORKDIR /app\nCOPY . .\nENTRYPOINT ["node"]\nCMD ["${App.bundle.entry}.js"]\n`,
+                dockerfile: `# syntax=docker/dockerfile:1\n${archives}FROM \${TARGETARCH} AS release\nFROM debian:trixie-slim\nRUN apt-get update && apt-get install --yes --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/* && useradd --uid 1000 --user-group node && install -d -o node -g node ${[MOUNT, ...volumes.map(({ target }) => target)].join(' ')}\nCOPY --from=release /${release}-*/bin/node /usr/local/bin/\nUSER node\nWORKDIR /app\nCOPY . .\nENTRYPOINT ["node"]\nCMD ["${WebApp.bundle.entry}.js"]\n`,
                 context: { location: bundle },
             },
-            healthcheck: ['CMD', 'node', '--input-type=module', '--eval', `const response = await fetch('http://127.0.0.1:${port}${App.bundle.readiness}'); if (response.status !== 204) throw new Error('HTTP ' + response.status);`],
-            env: { ...Record.getSomes<string, string | Redacted.Redacted>(variables), [App.bundle.portVariable]: `${port}` },
+            healthcheck: ['CMD', 'node', '--input-type=module', '--eval', `const response = await fetch('http://127.0.0.1:${port}${WebApp.bundle.readiness}'); if (response.status !== 204) throw new Error('HTTP ' + response.status);`],
+            env: { ...Record.getSomes<string, string | Redacted.Redacted>(variables), [WebApp.bundle.portVariable]: `${port}` },
             volumes,
-            buckets: Record.mapEntries(Record.filter(app.env, App.Binding.$is('bucket')), ({ abort, expire, cors }, variable) => [App.resource(app, mode, variable), { kept: App.modes[mode].kept, abort, expire: expire[mode], cors }]),
+            buckets: Record.mapEntries(Record.filter(app.env, WebApp.Binding.$is('bucket')), ({ abort, expire, cors }, variable) => [WebApp.resource(app, mode, variable), { kept: WebApp.modes[mode].kept, abort, expire: expire[mode], cors }]),
         };
     }),
 } as const;

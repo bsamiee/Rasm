@@ -1,9 +1,9 @@
 import { enforce } from '@rasm/claude-code/enforcement';
-import { Engine, Notice } from '@rasm/claude-code/engine';
+import { Engine, Delivery } from '@rasm/claude-code/engine';
 import { host } from '@rasm/claude-code/mod';
-import type { Action } from '@rasm/policy/action';
-import { Policy, type Table, type Verdict } from '@rasm/policy/policy';
-import { Call } from '@rasm/report';
+import type { Action } from '@rasm/agent-policy/action';
+import { Policy, type Table, type Verdict } from '@rasm/agent-policy/policy';
+import { Call } from '@rasm/agent-report';
 import type { Invocation } from '@rasm/shell/invocation';
 import type { On } from 'claude-code';
 import { Array, Config, Duration, Effect, Equal, FileSystem, Glob, HashSet, Layer, Match, Option, Path, Predicate, Record, Ref, Schema, Semaphore, Stream } from 'effect';
@@ -180,7 +180,7 @@ function register(on: On) {
                         return answer;
                     }
                     const { report } = yield* refreshed(root);
-                    yield* Engine.use((engine) => engine.deliver(Notice.Note({ text: report, agent: Option.none() })));
+                    yield* Engine.use((engine) => engine.deliver(Delivery.Note({ text: report, agent: Option.none() })));
                     return answer;
                 }),
             },

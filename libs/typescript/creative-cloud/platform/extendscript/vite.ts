@@ -11,7 +11,7 @@ const Quoted = Schema.fromJsonString(Schema.String);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const extendscript = (): Rolldown.Plugin => ({ name: 'extendscript', renderChunk: (code) => Effect.runPromise(lower(code, lower.extendscript)) });
-const inlineScript = (entry: string, name: string): Plugin => {
+const inlineExtendScript = (entry: string, name: string): Plugin => {
     const compiled = Effect.tryPromise({
         try: () =>
             build({
@@ -39,4 +39,4 @@ const inlineScript = (entry: string, name: string): Plugin => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { extendscript, inlineScript };
+export { extendscript, inlineExtendScript };

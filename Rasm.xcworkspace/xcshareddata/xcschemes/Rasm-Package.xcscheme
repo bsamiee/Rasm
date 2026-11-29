@@ -6,10 +6,13 @@
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Encoding" BuildableName="Encoding" BlueprintName="Encoding" ReferencedContainer="container:"/>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Results" BuildableName="Results" BlueprintName="Results" ReferencedContainer="container:"/>
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Errors" BuildableName="Errors" BlueprintName="Errors" ReferencedContainer="container:"/>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="JSONRPC" BuildableName="JSONRPC" BlueprintName="JSONRPC" ReferencedContainer="container:"/>
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="RPC" BuildableName="RPC" BlueprintName="RPC" ReferencedContainer="container:"/>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Concurrency" BuildableName="Concurrency" BlueprintName="Concurrency" ReferencedContainer="container:"/>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Files" BuildableName="Files" BlueprintName="Files" ReferencedContainer="container:"/>
@@ -18,22 +21,31 @@
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Processes" BuildableName="Processes" BlueprintName="Processes" ReferencedContainer="container:"/>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Diagnostics" BuildableName="Diagnostics" BlueprintName="Diagnostics" ReferencedContainer="container:"/>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Host" BuildableName="Host" BlueprintName="Host" ReferencedContainer="container:"/>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Telemetry" BuildableName="Telemetry" BlueprintName="Telemetry" ReferencedContainer="container:"/>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Updater" BuildableName="Updater" BlueprintName="Updater" ReferencedContainer="container:"/>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Privacy" BuildableName="Privacy" BlueprintName="Privacy" ReferencedContainer="container:"/>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ProgramRuntime" BuildableName="ProgramRuntime" BlueprintName="ProgramRuntime" ReferencedContainer="container:"/>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="AppleEvents" BuildableName="AppleEvents" BlueprintName="AppleEvents" ReferencedContainer="container:"/>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Applications" BuildableName="Applications" BlueprintName="Applications" ReferencedContainer="container:"/>
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Automation" BuildableName="Automation" BlueprintName="Automation" ReferencedContainer="container:"/>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="CurrentProcess" BuildableName="CurrentProcess" BlueprintName="CurrentProcess" ReferencedContainer="container:"/>
-            </BuildActionEntry>
-            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ApplicationServer" BuildableName="ApplicationServer" BlueprintName="ApplicationServer" ReferencedContainer="container:"/>
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="AutomationServer" BuildableName="AutomationServer" BlueprintName="AutomationServer" ReferencedContainer="container:"/>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Atelier" BuildableName="Atelier" BlueprintName="Atelier" ReferencedContainer="container:"/>

@@ -2,8 +2,9 @@
     "extends": "../../platform/uxp/tsconfig.base.json",
     "compilerOptions": {
         "lib": ["es2023"],
+        "paths": { "adobe:indesign": ["${configDir}/node_modules/indesign-uxp-types/flat/module.d.ts"] },
         "types": []
     },
-    "exclude": ["dist", "uxp"],
-    "references": [{ "path": "../../platform/object-model/tsconfig.lib.json" }, { "path": "../../../graphics/typography" }]
+    "include": ["**/records.ts", "scripting/undo.ts"],
+    "references": [{ "path": "../../../automation/object-model/tsconfig.lib.json" }, { "path": "../../platform/uxp/tsconfig.shared.json" }, { "path": "../../../graphics/typography" }]
 }

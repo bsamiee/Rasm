@@ -1,8 +1,8 @@
 import { useAtomSet, useAtomValue } from '@effect/atom-react';
-import { Choice } from '@rasm/ui/choice';
-import { Field } from '@rasm/ui/field';
-import { ModalDialog } from '@rasm/ui/modal-dialog';
-import { ReorderableList } from '@rasm/ui/reorderable-list';
+import { Choice } from '@rasm/react-controls/choice';
+import { Field } from '@rasm/react-controls/field';
+import { ModalDialog } from '@rasm/react-controls/modal-dialog';
+import { ReorderableList } from '@rasm/react-controls/reorderable-list';
 import { Array, Optic, Option, Struct } from 'effect';
 import { type Ref, useState } from 'react';
 import { Button } from 'react-aria-components';
@@ -25,7 +25,7 @@ const EntryList = ({ entries, selected, onSelect, onRemove }: { readonly entries
     };
     return (
         <ReorderableList
-            actions={(keys) => <ModalDialog.Confirm {...confirmation} isDisabled={locked(keys)} label={format.quantity(keys.size, { one: (count) => `Remove ${count} selected entry`, other: (count) => `Remove ${count} selected entries` })} onConfirm={() => remove(keys)} />}
+            actions={(keys) => <ModalDialog.Confirm {...confirmation} isDisabled={locked(keys)} label={`Remove ${format.count(keys.size, { one: 'selected entry', other: 'selected entries' })}`} onConfirm={() => remove(keys)} />}
             aria-label="Projects and studies"
             className="editor-sequence"
             items={entries}
@@ -37,7 +37,7 @@ const EntryList = ({ entries, selected, onSelect, onRemove }: { readonly entries
                 <div className="entry-row">
                     <Button aria-pressed={Option.contains(selected, item.id)} onPress={() => onSelect(item.id)}>
                         {entryTitle(item)}
-                        <span className="meta-line">{format.quantity(item.compositions.length, { one: (count) => `${count} composition`, other: (count) => `${count} compositions` })}</span>
+                        <span className="meta-line">{format.count(item.compositions.length, { one: 'composition', other: 'compositions' })}</span>
                     </Button>
                     <ModalDialog.Confirm {...confirmation} isDisabled={locked(new Set([item.id]))} label="Remove entry" onConfirm={() => remove(new Set([item.id]))} />
                 </div>

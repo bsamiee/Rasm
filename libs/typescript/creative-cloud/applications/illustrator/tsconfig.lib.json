@@ -1,20 +1,20 @@
 {
     "extends": "../../platform/uxp/tsconfig.base.json",
-    "exclude": ["dist", "script.ts"],
+    "exclude": ["dist", "**/*.node.ts", "**/*.es5.ts"],
     "references": [
         {
             "path": "../../platform/uxp/tsconfig.lib.json"
         },
         {
-            "path": "../../../data/search"
+            "path": "../../../text/matching"
         },
         {
-            "path": "../../platform/object-model/tsconfig.lib.json"
+            "path": "../../../automation/object-model/tsconfig.lib.json"
         }
     ],
     "nx": {
         "sync": {
-            "ignoredDependencies": ["@rasm/extendscript"]
+            "ignoredDependencies": ["@rasm/creative-cloud-installation", "@rasm/extendscript", "@rasm/macos-automation"]
         }
     }
 }

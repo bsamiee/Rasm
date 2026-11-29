@@ -3,8 +3,8 @@ import { runInNewContext } from 'node:vm';
 import { layerDigest } from '@effect/platform-node/NodeCrypto';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { lower, originalLine, readCoreOmv } from '@rasm/extendscript/node';
-import { inlineScript } from '@rasm/extendscript/vite';
+import { lower, originalLine, readCoreOmv, readOmv } from '@rasm/extendscript/node';
+import { inlineExtendScript } from '@rasm/extendscript/vite';
 import { parse } from 'acorn';
 import { Array, Cause, Effect, FileSystem, Formatter, Layer, Match, Option, Path, PlatformError, Predicate, Ref, Schema, Sink, Stream, Struct } from 'effect';
 import { Zip } from 'effect/encoding';
@@ -41,6 +41,22 @@ const MODERN = [
 ] as const;
 const PAYLOAD = 'payloads/AdobeExtendScriptToolkit_4_LS22/AdobeExtendScriptToolkit_4_LS22.zip';
 const DECLARATIONS = ['Assets2/xplat/CommonOMV/javascript.xml', 'Assets2/xplat/CommonOMV/scriptui.xml'] as const;
+const CORE = `<dictionary><package>
+<classdef name="File" dynamic="true">
+    <elements type="constructor"><method name="File"><parameters><parameter name="path" optional="true"><datatype><type>String</type></datatype></parameter></parameters></method></elements>
+    <elements type="instance">
+        <property name="length" rwaccess="readonly"><datatype><type>Number</type></datatype></property>
+        <method name="write"><parameters><parameter name="text"><datatype><type>String</type></datatype><datatype><type>Number</type><array size="4"/></datatype></parameter></parameters><datatype><type>Boolean</type></datatype></method>
+    </elements>
+</classdef>
+<classdef name="Math" dynamic="true"><elements type="class"><property name="PI" rwaccess="readonly"><datatype><type>Number</type></datatype></property></elements></classdef>
+<classdef name="Point" dynamic="true"><elements type="instance"><property name="left"><datatype><type>Number</type></datatype></property></elements></classdef>
+</package></dictionary>`;
+const HOST = `<dictionary><package>
+<classdef name="Point" dynamic="true"><elements type="class"><property name="anchor"><datatype><type>Number</type><array/></datatype></property></elements></classdef>
+<classdef name="Layer" dynamic="true"><elements type="instance"><property name="name"><datatype><type>String</type></datatype></property></elements></classdef>
+<classdef name="BlendMode" enumeration="true"><elements type="class"><property name="MULTIPLY"><datatype><type>number</type><value>2</value></datatype></property></elements></classdef>
+</package></dictionary>`;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -92,6 +108,13 @@ const mounting = (requested: Ref.Ref<readonly string[]>, mount: (at: string) => 
         }),
     );
 const unspawned = (requested: Ref.Ref<readonly string[]>, refused: PlatformError.PlatformError) => ChildProcessSpawner.make((command) => Effect.andThen(Ref.update(requested, Array.append(commandLine(command).join(' '))), refused));
+const readDefinition = Effect.fnUntraced(function* (texts: Array.NonEmptyReadonlyArray<string>, name: string) {
+    const { definition } = yield* readOmv(texts);
+    const found = yield* definition(name);
+    return found._tag === 'Class'
+        ? { constructible: found.constructible, fields: Array.map(found.fields, Struct.get('name')), methods: Array.map(found.methods, ({ name: method, parameters }) => [method, ...Array.map(parameters, ({ type }) => Option.getOrUndefined(type))]) }
+        : { members: Array.map(found.members, ({ name: member, value }) => [member, Option.getOrUndefined(value)]) };
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -137,13 +160,13 @@ describe(lower, () => {
     );
 });
 
-describe(inlineScript, () => {
+describe(inlineExtendScript, () => {
     it.effect(
         'builds the host script as a strict ES3 script whose writer answers JSON',
         Effect.fnUntraced(function* () {
             const host = fileURLToPath(import.meta.resolve('@rasm/extendscript/host'));
             const built = yield* Effect.tryPromise({
-                try: () => build({ configFile: false, logLevel: 'silent', plugins: [inlineScript(host, 'host')], build: { write: false, rolldownOptions: { input: `${host}?inline`, preserveEntrySignatures: 'exports-only', output: { format: 'es' } } } }),
+                try: () => build({ configFile: false, logLevel: 'silent', plugins: [inlineExtendScript(host, 'host')], build: { write: false, rolldownOptions: { input: `${host}?inline`, preserveEntrySignatures: 'exports-only', output: { format: 'es' } } } }),
                 catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)),
             });
             const { code } = Array.headNonEmpty((yield* Schema.decodeUnknownEffect(Inlined)(built)).output);
@@ -152,6 +175,16 @@ describe(inlineScript, () => {
             assert.strictEqual(runInNewContext(`${script.default}\nhost.stringify({ ink: [1, "two"] });`), '{"ink":[1,"two"]}');
         }),
     );
+});
+
+describe(readOmv, () => {
+    it.effect.each([
+        { behavior: 'reads a class with a constructor group as constructible, keeps its constructor out of its methods, and joins the datatypes a parameter states', texts: [CORE], name: 'File', definition: { constructible: true, fields: ['length'], methods: [['write', 'String | Number[]']] } },
+        { behavior: 'reads a class without a constructor group as not constructible in a file stating constructors', texts: [CORE], name: 'Math', definition: { constructible: false, fields: ['PI'], methods: [] } },
+        { behavior: 'reads a class with an instance group as not constructible in a file stating no constructor', texts: [HOST], name: 'Layer', definition: { constructible: false, fields: ['name'], methods: [] } },
+        { behavior: 'takes a class two dictionaries declare from the later one, constructible there for lacking an instance group', texts: [CORE, HOST], name: 'Point', definition: { constructible: true, fields: ['anchor'], methods: [] } },
+        { behavior: 'reads an enumeration with each member and its value', texts: [HOST], name: 'BlendMode', definition: { members: [['MULTIPLY', '2']] } },
+    ] as const)('$behavior', ({ texts, name, definition }) => Effect.map(readDefinition(texts, name), (found) => assert.deepStrictEqual<unknown>(found, definition)));
 });
 
 it.layer(Layer.mergeAll(layer, layerDigest))('core declarations', (methods) => {

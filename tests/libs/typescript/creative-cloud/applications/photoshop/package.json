@@ -1,0 +1,16 @@
+{
+    "name": "@rasm/test-photoshop",
+    "private": true,
+    "description": "@rasm/photoshop suites over trimmed copies of the shortcut set and toolbar settings a Photoshop build keeps, read alone and folded into a toolbar description",
+    "type": "module",
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/creative-cloud-installation": "workspace:*",
+        "@rasm/macos-automation": "workspace:*",
+        "@rasm/photoshop": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

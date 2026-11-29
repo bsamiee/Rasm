@@ -2,7 +2,7 @@ import { Bash } from '@rasm/claude-code/bash';
 import { Engine, Plugin } from '@rasm/claude-code/engine';
 import { host, reply, Tool } from '@rasm/claude-code/mod';
 import { ProcessTree, Writer } from '@rasm/process/tree';
-import { Format, Line, Report } from '@rasm/report';
+import { Line, Report } from '@rasm/agent-report';
 import { Shell } from '@rasm/shell';
 import type { AgentReportResult, Frozen, On, SessionMessage, ToolCallInput, ToolCallResult, TurnStepInput } from 'claude-code';
 import { Array, ByteSize, Cache, type Cause, Channel, Config, Context, Data, DateTime, Duration, Effect, Equal, Exit, Fiber, FileSystem, Layer, Match, Option, Path, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
@@ -144,9 +144,9 @@ const watchQuiet = (pid: number) =>
 const describe = (held: Readonly<Record<string, Schema.Json>>, outer: boolean): readonly string[] =>
     Record.collect(held, (key, value) =>
         Match.value(value).pipe(
-            Match.when(Match.string, (text) => [`${key} ${ANSWER.token.exec(text)?.groups?.['word'] ?? Format.count(text.length, { one: 'char', other: 'chars' })}`]),
-            Match.when(globalThis.Array.isArray, (items) => [`${key} ${Format.count(items.length, { one: 'item', other: 'items' })}`]),
-            Match.when(Schema.is(Fields), (inner) => (outer ? describe(inner, false).map((field) => `${key}.${field}`) : [`${key} ${Format.count(Record.size(inner), { one: 'key', other: 'keys' })}`])),
+            Match.when(Match.string, (text) => [`${key} ${ANSWER.token.exec(text)?.groups?.['word'] ?? Report.format.count(text.length, { one: 'char', other: 'chars' })}`]),
+            Match.when(globalThis.Array.isArray, (items) => [`${key} ${Report.format.count(items.length, { one: 'item', other: 'items' })}`]),
+            Match.when(Schema.is(Fields), (inner) => (outer ? describe(inner, false).map((field) => `${key}.${field}`) : [`${key} ${Report.format.count(Record.size(inner), { one: 'key', other: 'keys' })}`])),
             Match.orElse((scalar) => [`${key} ${JSON.stringify(scalar)}`]),
         ),
     ).flat();
@@ -157,7 +157,7 @@ const summarize = (text: string): readonly Line[] =>
         Match.orElse(() =>
             Array.match(
                 text.split('\n').filter((line) => line.trim() !== ''),
-                { onEmpty: Array.empty, onNonEmpty: (lines) => [new Line({ head: ['lines'], value: Format.count(lines.length) })] },
+                { onEmpty: Array.empty, onNonEmpty: (lines) => [new Line({ head: ['lines'], value: Report.format.count(lines.length) })] },
             ),
         ),
     );
@@ -210,10 +210,10 @@ const execute = Effect.fnUntraced(function* (run: typeof Run.Type, agent: string
         Quiet: ({ sample: { cpu, write } }) =>
             Effect.succeed({
                 state: 'ended quiet',
-                rows: [new Line({ head: ['cpu'], value: Format.duration(cpu), facts: [`unchanged over ${Format.duration(QUIET.after)}`] }), ...Option.toArray(Option.map(write, ({ path: file, modified }) => new Line({ head: ['last write'], value: DateTime.formatIso(modified), facts: [file] })))],
+                rows: [new Line({ head: ['cpu'], value: Report.format.duration(cpu), facts: [`unchanged over ${Report.format.duration(QUIET.after)}`] }), ...Option.toArray(Option.map(write, ({ path: file, modified }) => new Line({ head: ['last write'], value: DateTime.formatIso(modified), facts: [file] })))],
             }),
     });
-    return report(new Line({ head: ['run'], value: command.label, facts: [state, Format.duration(DateTime.distance(start, end))], rows: [...Option.toArray(Option.map(command.model, (model) => new Line({ head: ['model'], value: model }))), ...rows] }));
+    return report(new Line({ head: ['run'], value: command.label, facts: [state, Report.format.duration(DateTime.distance(start, end))], rows: [...Option.toArray(Option.map(command.model, (model) => new Line({ head: ['model'], value: model }))), ...rows] }));
 }, Effect.scoped);
 const answer = Effect.fnUntraced(function* (e: Frozen<TurnStepInput>, agent: string) {
     const [engine, { tool }] = yield* Effect.all([Engine, Runner]);
@@ -242,7 +242,7 @@ const closeRecord = Effect.fnUntraced(function* (agent: string) {
     const record = path.join(runs, `${agent}.json`);
     const held = yield* fs.readFileString(record).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Started.json)), Effect.option);
     yield* fs.remove(record, { force: true });
-    return Option.map(held, ({ command, pid, start }) => report(new Line({ head: ['run'], value: command.label, facts: ['stopped', Format.duration(DateTime.distance(start, now))], rows: [new Line({ head: ['pid'], value: `${pid}` })] })));
+    return Option.map(held, ({ command, pid, start }) => report(new Line({ head: ['run'], value: command.label, facts: ['stopped', Report.format.duration(DateTime.distance(start, now))], rows: [new Line({ head: ['pid'], value: `${pid}` })] })));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -275,7 +275,7 @@ function register(on: On) {
         },
         tools: {
             run: Tool(Run, {
-                description: `Runs one outside agent command (codex exec, agy -p, any one-command CLI agent) as a background agent of the calling loop and answers at once with its agent id. The agent reports the exit, time, model, files the run wrote with their fields, and the last stderr line of a failed run. A run ends at its limit, or once its program uses no CPU and writes none of its files for ${Format.duration(QUIET.after)}, and TaskStop with the agent id ends it and its program`,
+                description: `Runs one outside agent command (codex exec, agy -p, any one-command CLI agent) as a background agent of the calling loop and answers at once with its agent id. The agent reports the exit, time, model, files the run wrote with their fields, and the last stderr line of a failed run. A run ends at its limit, or once its program uses no CPU and writes none of its files for ${Report.format.duration(QUIET.after)}, and TaskStop with the agent id ends it and its program`,
                 isDeferred: true,
                 run: Effect.fnUntraced(function* (input: typeof Run.Type, e: Frozen<ToolCallInput>) {
                     const held = yield* Runner.use(({ runner }) => runner(Option.fromUndefinedOr(e.agentId)));

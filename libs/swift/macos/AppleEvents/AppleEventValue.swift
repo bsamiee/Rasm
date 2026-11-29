@@ -2,9 +2,9 @@ import Carbon.OpenScripting
 import CasePathsCore
 import CoreServices
 import Encoding
+import Errors
 package import Foundation
 import OrderedCollections
-import Results
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -278,12 +278,12 @@ extension AppleEventValue {
                     case .some, .none: NSAppleEventDescriptor(string: text)
                 }
             case .list(let items):
-                return try traverse(items) { item in makeDescriptor(item, as: types) }.get().reduce(into: .list()) { list, descriptor in list.insert(descriptor, at: 0) }
+                return try AggregateError.traverse(items) { item in makeDescriptor(item, as: types) }.get().reduce(into: .list()) { list, descriptor in list.insert(descriptor, at: 0) }
             case .record(let type, let fields):
                 let classed = fields.lazy.filter { key, _ in ScriptingDictionary.resolve(key, in: [dictionary.properties])[case: \.success]?.code == FourCharCode(pClass) }
                     .min { left, right in left.key < right.key }?.value
                 let scopes = dictionary.scope(classed.flatMap(dictionary.classCode(of:)) ?? type)
-                let entries = try traverse(fields.sorted { left, right in left.key < right.key }) { label, value in
+                let entries = try AggregateError.traverse(fields.sorted { left, right in left.key < right.key }) { label, value in
                     let term = ScriptingDictionary.resolve(label, in: scopes)[case: \.success]
                     return makeDescriptor(value, as: term?.types ?? []).map { descriptor in (keyword: term?.code, label: label, descriptor: descriptor) }
                 }
@@ -332,7 +332,7 @@ extension AppleEventValue {
                         default:
                             makeDescriptor(seld, as: ["integer"])
                     }
-                let (desiredClass, data, container) = try combine(desired, key, makeDescriptor(from)).get()
+                let (desiredClass, data, container) = try AggregateError.combine(desired, key, makeDescriptor(from)).get()
                 let fields: KeyValuePairs<Int, NSAppleEventDescriptor> = [
                     keyAEDesiredClass: NSAppleEventDescriptor(typeCode: desiredClass), keyAEContainer: container, keyAEKeyForm: NSAppleEventDescriptor(enumCode: form.code),
                     keyAEKeyData: data,

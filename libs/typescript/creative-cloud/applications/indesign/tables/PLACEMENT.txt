@@ -1,0 +1,2 @@
+Tables, rows, columns, cells, and their text join here
+Table and cell styles stay in styles/

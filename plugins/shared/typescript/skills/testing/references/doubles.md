@@ -13,7 +13,7 @@ Doubles enter where code under test reads its dependency, first matching row win
 |  [05]   | Member of a global object | `vi.spyOn(object, member)`                                                       |
 |  [06]   | Callback parameter        | `vi.fn<Signature>()`                                                             |
 
-Effect `Config` reads ignore `vi.stubEnv` after a file's first read: the default `ConfigProvider` is `fromEnv()`, built once per module instance, and `fromEnv` copies `process.env` at its first lookup. `graph.test.ts` (`tests/libs/typescript/developer/nx/`) stubs each Nx variable for Nx's own `workspaceDataDirectoryForWorkspace`, the reference oracle reading `process.env`, and passes the same record to the code under test through `ConfigProvider.fromUnknown`.
+Effect `Config` reads ignore `vi.stubEnv` after a file's first read: the default `ConfigProvider` is `fromEnv()`, built once per module instance, and `fromEnv` copies `process.env` at its first lookup. `project-graph.test.ts` (`tests/libs/typescript/developer/nx/`) stubs each Nx variable for Nx's own `workspaceDataDirectoryForWorkspace`, the reference oracle reading `process.env`, and passes the same record to the code under test through `ConfigProvider.fromUnknown`.
 
 ## [02]-[PLATFORM]
 
@@ -28,7 +28,7 @@ Platform services take their own constructor, and members a double leaves out ta
 |  [05]   | `ChildProcessSpawner` | `ChildProcessSpawner.make(spawn)`     | `exitCode`, `string`, `lines`, `streamString`, `streamLines` |
 |  [06]   | `Path`                | `Path.layer`, real POSIX paths        | None                                                         |
 
-`makeNoop` alone derives nothing: beside a given `readFile` its `readFileString` fails `NotFound`, and beside a given `access` its `exists` answers `false`. Spread under the given members into `FileSystem.make`, it fills every member the run never reaches, and `make` replaces `exists`, `glob`, `readFileString`, `stream`, `sink`, and `writeFileString` with forms reading the given primitives. `tasks` of `@rasm/nx/graph` reads Nx's cached graph through both services:
+`makeNoop` alone derives nothing: beside a given `readFile` its `readFileString` fails `NotFound`, and beside a given `access` its `exists` answers `false`. Spread under the given members into `FileSystem.make`, it fills every member the run never reaches, and `make` replaces `exists`, `glob`, `readFileString`, `stream`, `sink`, and `writeFileString` with forms reading the given primitives. `tasks` of `@rasm/nx/project-graph` reads Nx's cached graph through both services:
 
 ```ts
 const served = (files: ReadonlyMap<string, Uint8Array>) =>

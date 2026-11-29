@@ -38,7 +38,7 @@ it('confirms through an alert dialog titled by its label, focusing cancel first'
 
 ## [02]-[STORYBOOK]
 
-Packages listing `@storybook/addon-vitest` keep stories beside their components (`libs/typescript/web/ui/*.stories.tsx`), and `storybookTest({ configDir })` runs each story as a test:
+Packages listing `@storybook/addon-vitest` keep stories beside their components (`libs/typescript/web/react-controls/*.stories.tsx`), and `storybookTest({ configDir })` runs each story as a test:
 - `.storybook/main.ts` spreads `main` of `@rasm/testing/storybook` into `defineMain` with `framework` and `stories`, and `main` adds the vitest, a11y, and docs addons, turns telemetry off, and merges `react`
 - `.storybook/preview.ts` spreads `preview` of `@rasm/testing/storybook-preview` into `definePreview` with `addons: [addonA11y(), addonDocs()]`, and extends `parameters` by spread (`layout: 'fullscreen'` in portfolio)
 - `preview` sets `a11y.test: 'error'` over `runOnly` tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`, and `best-practice`, so an axe violation fails its story

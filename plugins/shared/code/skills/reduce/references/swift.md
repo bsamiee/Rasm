@@ -120,7 +120,7 @@ Command outputs read by their own rules:
 - Levels: libraries write no `public` and export at `package`, and graph `public` rows are macro output (`@CasePathable`'s `AllCasePaths`)
 - Graph: private declarations have no source location, per-file counts of them come from the outline, and graph counts are per module
 - Dropped: symbol graphs omit `package` protocols refining a protocol of a `package import` module (`ModuleError`), and step 4 reads source
-- Build: symbol graphs read last build, and modules the extractor aborts on below `public` (`JSONRPC`) take their map from outline
+- Build: symbol graphs read last build, and modules the extractor aborts on below `public` (`RPC`) take their map from outline
 - Wide access: compiler rejects narrowings a wider signature exposes, and each printed row is a candidate a build of its narrowed form proves
 - Unread: macro and wrapper storage (`_name`, `_$observationRegistrar`, `$name`) lacks source text, and count 1 keeps hand-written declarations alone
 - Witnesses: stored fields a synthesized coder reads, cases a raw value decodes, and members a host calls by protocol have readers no text shows

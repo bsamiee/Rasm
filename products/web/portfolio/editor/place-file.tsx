@@ -1,6 +1,6 @@
 import { useAtomSet } from '@effect/atom-react';
-import { Field } from '@rasm/ui/field';
-import { MenuButton } from '@rasm/ui/menu-button';
+import { Field } from '@rasm/react-controls/field';
+import { MenuButton } from '@rasm/react-controls/menu-button';
 import { Array, Function, Option, Record, Result, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { useState } from 'react';
@@ -46,9 +46,9 @@ const PlaceFile = ({
                 {Option.match(file, { onNone: () => 'Select file', onSome: Struct.get('name') })}
             </MenuButton>
             <div className="place-summary">
-                <p className="hint">{joinDetails([format.quantity(chosen.length, { other: (count) => `${count} selected` }), pages.length > 0 ? format.quantity(pages.length, { one: (count) => `${count} sheet`, other: (count) => `${count} sheets` }) : undefined])}</p>
+                <p className="hint">{joinDetails([format.count(chosen.length, { other: 'selected' }), pages.length > 0 ? format.count(pages.length, { one: 'sheet', other: 'sheets' }) : undefined])}</p>
                 <button className="button button-outline" disabled={chosen.length === 0} onClick={add} type="button">
-                    {format.quantity(chosen.length, { one: (count) => `Add ${count} composition`, other: (count) => `Add ${count} compositions` })}
+                    Add {format.count(chosen.length, { one: 'composition', other: 'compositions' })}
                 </button>
             </div>
             {pages.length > 0 ? (

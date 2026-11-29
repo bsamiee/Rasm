@@ -19,7 +19,7 @@ func information<Info: BitwiseCopyable>(of process: pid_t, _ flavor: Int32, _ em
 
 ## [02]-[FAILURE_PARAMETERS]
 
-Members that never construct a failure take `Failure: Error` and pass their body's failure through (`race`, `withTimeout`, `ifPresent`). Typed throws admits one error type, so a scoped member whose own failures join its body's declares each constructor it calls as a protocol requirement, and the caller's module error conforms through its own reason cases. `Lockfile.withLocks<Value, Failure: LockFailure>` throws the body's `Failure` for a held file, a cancelled wait, and a failed release:
+Members that never construct a failure take `Failure: Error` and pass their body's failure through (`Task.race`, `Task.withTimeout`, `URL.ifPresent`). Typed throws admits one error type, so a scoped member whose own failures join its body's declares each constructor it calls as a protocol requirement, and the caller's module error conforms through its own reason cases. `Lockfile.withLocks<Value, Failure: LockFailure>` throws the body's `Failure` for a held file, a cancelled wait, and a failed release:
 
 ```swift
 public protocol LockFailure: Error {

@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
 import { joinPathFragments, type ProjectGraph, readCachedProjectGraph, type Tree } from '@nx/devkit';
-import { run, spawned } from '@rasm/nx/inference';
+import { run, spawned } from '@rasm/nx/runtime';
 import { clean, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
 import { Array, Cause, Effect, FileSystem, Function, Option, Predicate, Record, Schema, SemVer, Stream, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';

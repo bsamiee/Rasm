@@ -1,15 +1,22 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Target } from '@rasm/application-tools/handle/target';
-import { Application, Registry } from '@rasm/creative-cloud-desktop/application';
-import { Preferences, Tools } from '@rasm/creative-cloud-desktop/tools';
+import { Target } from '@rasm/application-tools/target';
+import { readCatalogs } from '@rasm/creative-cloud-installation/catalogs.node';
+import { PreferencesFolder } from '@rasm/creative-cloud-installation/preferences.node';
+import { InstalledProduct, ProductRegistry } from '@rasm/creative-cloud-installation/registry.node';
+import { readShortcuts as illustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
+import { readShortcuts as indesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
+import type { ToolDeclaration } from '@rasm/macos-automation/interface-description';
+import { Unmatched } from '@rasm/matching';
 import { setting } from '@rasm/mcp/cli';
-import { Link } from '@rasm/mcp/link';
 import { Handle } from '@rasm/mcp/server';
-import { Line, Report } from '@rasm/report';
-import { Unmatched } from '@rasm/search/unmatched';
-import { Array, Context, Effect, FileSystem, Function, flow, Layer, Option, Order, Predicate, Record, Result, Schema, String, Struct, SubscriptionRef } from 'effect';
+import type { Upstream } from '@rasm/mcp/upstream';
+import { readShortcuts as photoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
+import { Line, Report } from '@rasm/agent-report';
+import { Link } from '@rasm/rpc/link';
+import { UXP_HOSTS } from '@rasm/uxp/manifest';
+import { Array, Cache, Context, Duration, Effect, Exit, FileSystem, Function, flow, HashMap, Layer, Option, Order, Predicate, Record, Result, Schema, String, Struct, SubscriptionRef } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Flag } from 'effect/cli';
 
@@ -17,29 +24,42 @@ import { Flag } from 'effect/cli';
 
 const WORDS = new Intl.Segmenter('en', { granularity: 'word' });
 
+// --- [TABLES] --------------------------------------------------------------------------
+
+const SHORTCUTS: Record.ReadonlyRecord<string, typeof photoshopShortcuts | typeof illustratorShortcuts | typeof indesignShortcuts> = { [UXP_HOSTS.PS.product]: photoshopShortcuts, [UXP_HOSTS.AI.product]: illustratorShortcuts, [UXP_HOSTS.ID.product]: indesignShortcuts };
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
+class ToolDeclarations extends Context.Service<ToolDeclarations, (product: InstalledProduct) => Effect.Effect<ToolDeclaration, Effect.Error<ReturnType<typeof read>>>>()('@rasm/atelier/applications/ToolDeclarations') {
+    static readonly layer = Layer.effect(
+        ToolDeclarations,
+        Effect.map(
+            Cache.makeWith((product: InstalledProduct) => read(product), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) }),
+            (cache) => (product: InstalledProduct) => Cache.get(cache, product),
+        ),
+    );
+}
 class Applications extends Context.Service<Applications>()('@rasm/atelier/applications', {
     make: Effect.gen(function* () {
-        const [installed, tools, files] = yield* Effect.all([SubscriptionRef.make<readonly Application[]>([]), Tools, FileSystem.FileSystem]);
+        const [installed, tools, files] = yield* Effect.all([SubscriptionRef.make<readonly InstalledProduct[]>([]), ToolDeclarations, FileSystem.FileSystem]);
         const folder = join(homedir(), 'Library', 'Logs', 'Adobe');
-        const byBundle = Function.memoize((rows: readonly Application[]) => Record.fromIterableBy(rows, ({ url }) => url.href));
-        const find = ({ url, name }: Pick<Application, 'url' | 'name'>) =>
+        const byBundle = Function.memoize((rows: readonly InstalledProduct[]) => Record.fromIterableBy(rows, ({ url }) => url.href));
+        const find = ({ url, name }: Pick<InstalledProduct, 'url' | 'name'>) =>
             Effect.flatMap(SubscriptionRef.get(installed), (rows) => Effect.fromOption(Record.get(byBundle(rows), url.href), () => Unmatched.of({ subject: 'installed Adobe application', query: Option.some(name), candidates: rows.map(Struct.get('name')) })));
         return {
             installed,
             find,
             toolbar: flow(find, Effect.flatMap(tools)),
-            logs: Effect.fnUntraced(function* ({ name }: Pick<Application, 'name'>) {
+            logs: Effect.fnUntraced(function* ({ name }: Pick<InstalledProduct, 'name'>) {
                 const held = yield* files.readDirectory(folder).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
                 const named = words(name);
                 const matching = held.filter((each) => words(each).isSubsetOf(named));
                 return Array.match(matching, { onEmpty: () => [], onNonEmpty: (folders) => [{ url: pathToFileURL(`${join(folder, Array.max(folders, Order.mapInput(Order.Number, String.length)))}/`), glob: 'UXPLogs_*.log' }] });
             }),
-            route: Effect.fnUntraced(function* (peers: Array.NonEmptyReadonlyArray<Link>) {
+            route: Effect.fnUntraced(function* (peers: Array.NonEmptyReadonlyArray<Upstream['peer']>) {
                 const [handle, known] = yield* Effect.all([Handle.current, SubscriptionRef.get(installed)]);
-                const aim = yield* Effect.transposeOption(Option.map(handle, (state) => state.get(Target)));
-                const held = Option.flatMap(aim, (state) => state.held);
+                const targeted = yield* Effect.transposeOption(Option.map(handle, (state) => state.get(Target)));
+                const held = Option.flatMap(targeted, (state) => state.held);
                 const target = Option.flatMap(held, ({ row }) => Array.findFirst(peers, Link.runsIn(row)));
                 const names = Array.dedupe(peers.map(({ application }) => (Predicate.isString(application) ? application : Option.match(Record.get(byBundle(known), application.href), { onNone: () => application.href, onSome: ({ name }) => name }))));
                 const rows = names.map((name) => new Line({ head: [name], call: Target.open(name) }));
@@ -49,16 +69,22 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
     }),
 }) {
     static readonly Registry = setting('registry', Schema.String, Flag.withDefault('/Library/Application Support/Adobe/caps/hdpim.db'), 'Creative Cloud registry database listing the Adobe applications it installed');
-    static readonly catalog = flow(
-        Application.fromInstallations,
+    static readonly fromInstallations = flow(
+        InstalledProduct.fromInstallations,
         Effect.tap((rows) => Applications.use(({ installed }) => SubscriptionRef.set(installed, rows))),
         Effect.map(Array.map(({ url, identifier, name, product, channel, version, build }) => ({ url, identifier, name, product, aliases: [], facts: { product, channel, version, ...Record.getSomes({ build }) } }))),
     );
-    static readonly layer = Layer.effect(Applications, Applications.make).pipe(Layer.provide(Tools.layer), Layer.provideMerge([Layer.effect(Registry, Applications.Registry), Layer.succeed(Preferences, join(homedir(), 'Library', 'Preferences'))]));
+    static readonly layer = Layer.effect(Applications, Applications.make).pipe(Layer.provide(ToolDeclarations.layer), Layer.provideMerge([Layer.effect(ProductRegistry, Applications.Registry), Layer.succeed(PreferencesFolder, join(homedir(), 'Library', 'Preferences'))]));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const read = Effect.fnUntraced(function* (product: InstalledProduct) {
+    const [shortcuts, catalogued] = yield* Effect.all([Effect.transposeOption(Option.map(Record.get(SHORTCUTS, product.product), (reader) => reader(product))), readCatalogs(product)], { concurrency: 'unbounded' });
+    const { rows, toolbar } = Option.getOrElse(shortcuts, () => ({ rows: [], toolbar: [] }));
+    const declaration: ToolDeclaration = { tools: Array.reduce([...rows, ...catalogued], HashMap.empty<string, HashMap.HashMap.Value<ToolDeclaration['tools']>>(), (held, [key, tool]) => HashMap.set(held, key, { ...tool, ...Option.getOrUndefined(HashMap.get(held, key)) })), toolbar };
+    return declaration;
+});
 const words = (text: string) => new Set(Array.filterMap(WORDS.segment(text), ({ isWordLike, segment }) => (isWordLike === true ? Result.succeed(segment) : Result.failVoid)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -77,7 +77,7 @@ Schemas state a domain once for the code under test and its generator:
 - ClickHouse `Bounds` refines a struct of literal bounds through `makeFilter`, so draws with unordered bounds or no common integer type discard
 - `Arbitrary.filter` holds a condition no schema check states, `filterMap` transforms and rejects in one step, and each rejected root spends `maxDiscards`
 - Narrowed ranges state their reason in `annotate({ description })`, as code files hold no comments
-- Union members take equal shares of draws, uniform inside a nested `Literals`, so a `Schema.Literals(HOSTILE)` member holds a stated share (`Step` in `object-model/host.test.ts`)
+- Union members take equal shares of draws, uniform inside a nested `Literals`, so a `Schema.Literals(HOSTILE)` member holds a stated share (`Step` in `object-model/containment.es5.test.ts`)
 - `Arbitrary.flatMap` callbacks are synchronous and deterministic, run again on shrink and replay, so a schema derived inside one derives again per call
 - `Arbitrary.schema` throws when it cannot compile a schema or find a finite route through a recursive one, and `array` throws `RangeError` on invalid bounds
 
@@ -103,7 +103,7 @@ Draws favor limits, early attempts most:
 
 - Patterns without `^` or flag `y` take printable ASCII before their match, and patterns without `$` after it
 - Patterns without flag `u` draw code points below `0x10000` alone
-- Strings holding more than one pattern build from a random one and filter through the rest (`key` of `Step` in `object-model/host.test.ts`)
+- Strings holding more than one pattern build from a random one and filter through the rest (`key` of `Step` in `object-model/containment.es5.test.ts`)
 - String lengths reach at most `max(minLength, shortest match, size)` under `maxLength`, so a match longer than `size` never draws until `size` covers it
 - Filter-only patterns discard until `maxDiscards`, and `Exhausted` names each as `UnsupportedPattern` with its path from the schema root
 

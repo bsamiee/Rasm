@@ -36,7 +36,7 @@ Emit and bundle rules:
 - `@rasm/telemetry` maps each logged stack frame through `module.SourceMap`, read on the first error
 - `--enable-source-maps` stays off, as it parses the whole map at start and Effect reads stacks at module load
 
-Single executables `@rasm/vite/executable` builds:
+Single executables `@rasm/vite/single-executable` builds:
 - Generated `main.mjs` enables the compile cache per package under `NODE_COMPILE_CACHE`, else the temp folder, and flushes it after import
 - `strip -x` drops local symbols between `--build-sea` and `codesign`, and the `NODE_SEA` segment survives
 - Targets reading another package's `dist` depend on its build (`^build`)

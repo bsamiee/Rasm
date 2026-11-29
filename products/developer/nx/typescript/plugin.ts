@@ -1,7 +1,8 @@
 import { basename, dirname, join, posix } from 'node:path';
 import { type CreateNodes, createNodesFromFiles, detectPackageManager, hashArray, type ProjectConfiguration } from '@nx/devkit';
 import { hashObject } from '@nx/devkit/internal';
-import { anchored, fingerprinted, inferring, owned, run, tagged } from '@rasm/nx/inference';
+import { anchored, fingerprinted, inferring, owned, tagged } from '@rasm/nx/inference';
+import { run } from '@rasm/nx/runtime';
 import { Array, Combiner, Effect, FileSystem, Match, Option, Order, Predicate, Record, type Result, Schema } from 'effect';
 import { linted } from '#/eslint';
 import { compiled, CONFIG, programmed } from '#/programs';

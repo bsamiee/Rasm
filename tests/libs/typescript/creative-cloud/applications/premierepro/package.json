@@ -3,12 +3,16 @@
     "private": true,
     "description": "@rasm/premierepro suites over sequence references, frame exports, and refused exports against a host module double",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
         "@effect/vitest": "catalog:",
+        "@rasm/matching": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/premierepro": "workspace:*",
-        "@rasm/search": "workspace:*",
+        "@rasm/uxp": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

@@ -1,4 +1,4 @@
-import { executor, Words } from '@rasm/nx/inference';
+import { executor, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, Path, Schema } from 'effect';
 import { HOSTS, located } from '#/host-packages';
 

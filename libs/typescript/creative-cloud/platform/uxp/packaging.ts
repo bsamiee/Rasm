@@ -1,0 +1,43 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { platform } from 'node:process';
+import { Array, Cause, Config, Effect, FileSystem, Option, Path, Schema, SemVer, Struct } from 'effect';
+import { applyEdits, modify } from 'jsonc-parser';
+import { PluginsInfo, UXP_HOSTS, type UxpManifest } from '#/manifest';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const ADOBE: Partial<Record<NodeJS.Platform, Config.Config<string>>> = {
+    darwin: Config.succeed(join(homedir(), 'Library', 'Application Support', 'Adobe')),
+    win32: Config.map(Config.String('APPDATA'), (roaming) => join(roaming, 'Adobe')),
+};
+const UNLISTED = '{"plugins":[]}';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const placement = Effect.fnUntraced(function* ({ id, name, version, host }: typeof UxpManifest.Package.Type) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* Effect.mapError(Effect.flatten(Effect.fromNullishOr(ADOBE[platform])), (cause) => new Cause.UnknownError(cause, `${platform} holds no per-user Adobe folder`));
+    const [registry, external, folder] = [path.join(root, ...PluginsInfo.file(host.app)), path.join(root, 'UXP', 'Plugins', 'External'), `${id}_${SemVer.format(version)}`];
+    const before = yield* fs.readFileString(registry).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(UNLISTED)));
+    const folders = yield* fs.readDirectory(external).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
+    const { plugins: rows } = yield* Effect.mapError(Schema.decodeEffect(PluginsInfo)(before), (cause) => new Cause.UnknownError(cause, `${registry} holds no plugins array`));
+    const held = rows.findIndex(({ pluginId }) => pluginId === id);
+    const target = path.join(external, folder);
+    const row = { ...rows[held], hostMinVersion: SemVer.format(host.minVersion), name, path: `$localPlugins/External/${folder}`, pluginId: id, status: 'enabled', type: 'uxp', versionString: SemVer.format(version) };
+    const earlier = [...folders.filter((each) => each.startsWith(`${id}_`)).map((each) => path.join(external, each)), ...Array.fromNullishOr(rows[held]?.path).map((at) => at.replace('$localPlugins', path.dirname(external))), path.join(root, 'CEP', 'extensions', id)];
+    return {
+        target,
+        registry: UXP_HOSTS[host.app].pluginsInfo ? Option.some({ file: registry, text: applyEdits(before, modify(before, ['plugins', held === -1 ? rows.length : held], row, {})) }) : Option.none(),
+        earlier: Array.dedupe(earlier).filter((at) => path.relative(at, target) !== ''),
+    };
+});
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const UxpPackage = { archive: '.ccx', platforms: Struct.keys(ADOBE), placement } as const;
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { UxpPackage };

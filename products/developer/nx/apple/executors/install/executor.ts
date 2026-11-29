@@ -1,5 +1,5 @@
-import { installed } from '@rasm/nx/executor';
-import { executor, spawned, Words } from '@rasm/nx/inference';
+import { installed } from '@rasm/nx/release';
+import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Config, Effect, Path, Schema } from 'effect';
 import { commands, configured } from '#/executors/run/executor';
 import { SIGNED, SWIFTPM } from '#/targets';

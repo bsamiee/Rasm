@@ -2,5 +2,5 @@
     "extends": "./tsconfig.json",
     "compilerOptions": { "types": ["node"] },
     "include": ["vite.config.ts"],
-    "references": [{ "path": "../../../libs/typescript/web/vite" }]
+    "references": [{ "path": "../../../libs/typescript/developer/vite" }]
 }

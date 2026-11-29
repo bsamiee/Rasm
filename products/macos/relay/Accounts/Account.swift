@@ -1,10 +1,10 @@
 import CasePaths
+import Errors
 import Files
 import Foundation
-import JSONRPC
 import Logging
 import Processes
-import Results
+import RPC
 import Security
 import Subprocess
 import Telemetry
@@ -88,7 +88,7 @@ nonisolated struct AccountIdentity: Codable, Equatable, Sendable {
             value.map { value in value.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { value in value.isEmpty ? nil : value }.map(Result.success)
                 ?? .failure(AggregateError(first: AccountFailure(subject: field.stringValue, reason: .missing)))
         }
-        (self.accountID, self.email, self.organizationID) = try combine(
+        (self.accountID, self.email, self.organizationID) = try AggregateError.combine(
             require(accountID, .accountID),
             require(email, .email),
             organizationID.map { value in require(value, .organizationID).map(Optional.some) } ?? .success(nil),
@@ -182,7 +182,7 @@ nonisolated struct AccountFailure: LocalizedError, CustomNSError, LockFailure {
         case filesystem(any Error)
         case notInstalled
         case process(ProcessFailure)
-        case rpc(JSONRPCFailure)
+        case rpc(RPCFailure)
         case lock(FileFailure)
         case timedOut(Duration)
         case cancelled

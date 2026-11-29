@@ -1,12 +1,12 @@
 import AppKit
 import CasePathsCore
+import Concurrency
 import Encoding
 import Files
 import Foundation
-import JSONRPC
 import Logging
 import Processes
-import Results
+import RPC
 import Subprocess
 import System
 import Telemetry
@@ -20,7 +20,7 @@ private nonisolated struct CodexPackage: Decodable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 actor CodexClient: ProviderClient {
-    typealias Connection = JSONRPCConnection<CodexProtocol.Method, AccountFailure>
+    typealias Connection = RPCConnection<CodexProtocol.Method, AccountFailure>
 
     // --- [STATE]
 
@@ -94,7 +94,7 @@ actor CodexClient: ProviderClient {
                 case .account(let account, let isActive): (home(for: account, isActive: isActive), account.identity)
             }
         let connection = try await connection(for: home)
-        try await withTimeout(.seconds(300), expired: AccountFailure(subject: "OpenAI sign-in", reason: .timedOut(.seconds(300)))) { () async throws(AccountFailure) in
+        try await Task.withTimeout(.seconds(300), expired: AccountFailure(subject: "OpenAI sign-in", reason: .timedOut(.seconds(300)))) { () async throws(AccountFailure) in
             let completions = connection.subscribe(.accountLoginCompleted, to: CodexProtocol.LoginCompleted.self)
             let started = try await connection.request(.accountLoginStart, params: CodexProtocol.LoginStartParams(), returning: CodexProtocol.LoginStarted.self)
             guard started.authUrl.scheme == "https", started.authUrl.host(percentEncoded: false) != nil else { throw AccountFailure(subject: "OpenAI sign-in page", reason: .missing) }
@@ -190,7 +190,7 @@ actor CodexClient: ProviderClient {
                         reading: execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"]), bufferingPolicy: .unbounded).map { line in Data(line.utf8) },
                         writing: { line in _ = try await execution.standardInputWriter.write(line) },
                         timeout: .seconds(60),
-                        handler: { _, _ throws(JSONRPCError) in throw JSONRPCError(code: -32601, message: "Relay provides no agent tools") },
+                        handler: { _, _ throws(RPCError) in throw RPCError(code: -32601, message: "Relay provides no agent tools") },
                         failure: { failure in
                             AccountFailure(subject: subject, reason: failure.reason.is(\.cancelled) ? .cancelled : .rpc(failure))
                         },

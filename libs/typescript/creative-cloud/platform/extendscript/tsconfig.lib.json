@@ -6,10 +6,10 @@
     "exclude": ["dist", "host.ts", "node.ts", "vite.ts"],
     "references": [
         {
-            "path": "../../../data/search"
+            "path": "../../../text/matching"
         },
         {
-            "path": "../object-model/tsconfig.lib.json"
+            "path": "../../../automation/object-model/tsconfig.lib.json"
         }
     ],
     "nx": {

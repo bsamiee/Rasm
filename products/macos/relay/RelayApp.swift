@@ -1,10 +1,11 @@
 import AppKit
 import CasePathsCore
-import CurrentProcess
 import Logging
 import Observation
 import Processes
+import ProgramRuntime
 import ServiceLifecycle
+import Subprocess
 import SwiftUI
 import Telemetry
 import Updater
@@ -56,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @ObservationIgnored private var running: Task<Void, Never>?
 
     override init() {
-        let telemetry = Program.current.telemetry(scopes: [AppDelegate.self], age: .seconds(45 * 86_400))
+        let telemetry = Program.current.identity.telemetry(scopes: [AppDelegate.self], age: .seconds(45 * 86_400))
         logger = Logger(label: String(reflecting: AppDelegate.self))
         services = ServiceGroup(services: [telemetry, MetricKitReports(to: logger)], logger: logger)
         super.init()
@@ -68,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do { try await services.run() } catch { logger.error("Telemetry services failed", error: error) }
         }
         launch = Task(name: "Launch Relay") { [self] in
-            switch await Result(catching: { () async throws(ProcessFailure) in try await readLoginShellEnvironment(within: .seconds(5)) }).map(AccountStore.init(environment:)) {
+            switch await Result(catching: { () async throws(ProcessFailure) in try await Subprocess.Environment.loginShell(within: .seconds(5)) }).map(AccountStore.init(environment:)) {
                 case .failure(let failure) where failure.reason.is(\.cancelled): logger.info("Quit canceled launch during login shell read")
                 case .failure(let failure):
                     store = .failure(failure)

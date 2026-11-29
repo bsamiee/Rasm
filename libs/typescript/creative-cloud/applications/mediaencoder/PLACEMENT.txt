@@ -1,0 +1,5 @@
+Root holds package.json, tsconfig files, and this file alone.
+Code joins the folder naming its Media Encoder concept: scripting, events, document, text, export, workspace, preferences, requests.
+A Media Encoder concept no other application states (encoder presets, file stitching) takes a new folder here.
+A concept two Adobe applications share joins creative-cloud/platform, a concept naming no vendor a field library.
+File suffix .node.ts runs on Node, no suffix inside Media Encoder.

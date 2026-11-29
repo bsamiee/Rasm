@@ -4,7 +4,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { type CreateNodes, type CreateNodesContext, createNodesFromFiles, hashArray, normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { getReadyCheckReadyWhen, hashObject, quoteShellArg } from '@nx/devkit/internal';
-import { type Anchor, aggregated, anchored, below, EXECUTORS, extended, fingerprinted, inferring, manifested, namedInput, NxError, owned, packaged, parsed, type Pass, request, run, tokened, within } from '@rasm/nx/inference';
+import { aggregated, type Anchor, anchored, below, EXECUTORS, extended, fingerprinted, inferring, manifested, namedInput, owned, parsed, type Pass, required, tokened, within } from '@rasm/nx/inference';
+import { NxError, request, run } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
 import type { parseSync } from 'vite';
 
@@ -46,7 +47,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, o
     );
     const [resolution, vite] = yield* Effect.all([resolved, Effect.tryPromise({ try: (): Promise<{ readonly parseSync: typeof parseSync }> => import(pathToFileURL(createRequire(at).resolve('vite')).href), catch: (cause) => new Cause.UnknownError(cause, `${file} resolves no vite`) })], { concurrency: 'unbounded' });
     const loaded = Array.dedupe([file, ...resolution.dependencies.map(local)]).filter(within);
-    const { packages } = yield* packaged(yield* parsed(vite.parseSync, workspaceRoot, loaded));
+    const { packages } = yield* required(yield* parsed(vite.parseSync, workspaceRoot, loaded));
     const emitted = yield* Effect.forEach(
         packages.filter((name) => name === CLOUDFLARE.plugin),
         Effect.fnUntraced(function* (name) {

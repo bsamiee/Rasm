@@ -1,0 +1,2 @@
+Illustrator type authoring joins here: character and paragraph attributes mapped onto @rasm/typography TextStyle, fonts, kerning, and text runs
+Shaping, justification, and kashida stay in @rasm/typography, and this folder maps Illustrator members onto them

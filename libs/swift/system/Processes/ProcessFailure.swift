@@ -1,6 +1,6 @@
 package import CasePaths
+package import Errors
 package import Foundation
-package import Results
 package import Subprocess
 package import System
 

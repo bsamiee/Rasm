@@ -3,9 +3,9 @@ import Carbon.OpenScripting
 import CasePathsCore
 package import CoreServices
 import Encoding
+package import Errors
 package import Foundation
 import OrderedCollections
-package import Results
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -363,7 +363,7 @@ extension ScriptingDictionary {
             returnID: AEReturnID(kAutoGenerateReturnID),
             transactionID: AETransactionID(kAnyTransactionID),
         )
-        return try await NSAppleEventDescriptor.send(request, within: replyDeadline) { reply in (reply.coerce(toDescriptorType: DescType(typeUTF8Text)) ?? reply).data }
+        return try await NSAppleEventDescriptor.send(request, within: NSAppleEventDescriptor.replyDeadline) { reply in (reply.coerce(toDescriptorType: DescType(typeUTF8Text)) ?? reply).data }
     }
 
     @concurrent
@@ -594,7 +594,7 @@ extension ScriptingDictionary {
         _ query: Command.Query?,
         arguments: [String: AppleEventValue],
         target: sending NSAppleEventDescriptor,
-        within deadline: Duration = replyDeadline,
+        within deadline: Duration = NSAppleEventDescriptor.replyDeadline,
     ) async throws(AggregateError<AppleEventFailure>) -> AppleEventValue {
         let command = try Result { () throws(Unmatched) in try command(query, taking: Set(arguments.keys)) }
             .aggregated { miss in AppleEventFailure(subject: query?.description ?? miss.subject, reason: .unmatched(miss)) }.get()
@@ -603,7 +603,7 @@ extension ScriptingDictionary {
     }
 
     func record(_ fields: [String: AppleEventValue], in scopes: [Scope], into descriptor: NSAppleEventDescriptor) throws(AggregateError<AppleEventFailure>) -> NSAppleEventDescriptor {
-        try traverse(fields.sorted { left, right in left.key < right.key }) { key, value in
+        try AggregateError.traverse(fields.sorted { left, right in left.key < right.key }) { key, value in
             Result { () throws(AggregateError<AppleEventFailure>) in
                 let term = try Self.resolve(key, in: scopes).get()
                 return (term.code, try value.descriptor(as: term.types, in: self))

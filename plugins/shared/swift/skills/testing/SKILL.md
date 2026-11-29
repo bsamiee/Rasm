@@ -84,7 +84,7 @@ Each fact takes the expectation that states it:
 Async tests await each event they assert and observe absence by ending its source:
 - `confirmation(_:expectedCount:)` takes an `Int`, a range, or `0`, and counts confirmations before its body returns, so the body awaits a later callback
 - Spies are `AsyncStream.makeStream()` continuations a double yields to, finished after the act and reduced, so a count of zero is exact (`startsNoCallbackOnceTheCallerIsCancelled` in `ResultsTests`)
-- Work that must not finish on its own sleeps an hour and yields to a stream once cancelled (`pending` in `ResultsTests`), making cancellation an asserted event
+- Work that must not finish on its own sleeps an hour and yields to a stream once cancelled (`pending` in `ConcurrencyTests`), making cancellation an asserted event
 - Members that wait take `some Clock<Duration>`: `ImmediateClock` returns each sleep at once and advances `now`, `TestClock` moves through `advance(by:)`
 - Asserted instants prove which path ran: `expiresAtTheTimeoutAndCancelsTheWork` expects `ImmediateClock<Duration>.Instant(offset: .seconds(5))`
 

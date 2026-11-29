@@ -1,0 +1,12 @@
+{
+    "name": "@rasm/test-format",
+    "private": true,
+    "description": "@rasm/format suites over sizes, plural counts, and padded numerals in more than one locale",
+    "type": "module",
+    "devDependencies": {
+        "@rasm/format": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

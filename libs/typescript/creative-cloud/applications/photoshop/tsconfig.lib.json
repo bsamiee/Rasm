@@ -1,0 +1,26 @@
+{
+    "extends": "../../platform/uxp/tsconfig.base.json",
+    "compilerOptions": {
+        "paths": { "adobe:photoshop": ["${configDir}/node_modules/@types/photoshop/index.d.ts"] }
+    },
+    "exclude": ["dist", "**/*.node.ts", "**/*.es5.ts"],
+    "references": [
+        {
+            "path": "../../platform/uxp/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../automation/object-model/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../text/matching"
+        },
+        {
+            "path": "../../../macos/automation"
+        }
+    ],
+    "nx": {
+        "sync": {
+            "ignoredDependencies": ["@rasm/creative-cloud-installation"]
+        }
+    }
+}

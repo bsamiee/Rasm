@@ -1,9 +1,9 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { ApplicationTools } from '@rasm/application-tools/toolkit';
-import { Catalog } from '@rasm/applications/catalog';
-import { ApplicationServer } from '@rasm/applications/server/client';
-import { Program } from '@rasm/current-process';
+import { AutomationServer } from '@rasm/macos-automation/client';
+import { Installed } from '@rasm/macos-automation/installed';
+import { Program } from '@rasm/macos-runtime';
 import { serve } from '@rasm/mcp/cli';
 import { teardown } from '@rasm/telemetry/node';
 import { Effect, Layer } from 'effect';
@@ -13,7 +13,7 @@ import manifest from '#/package.json' with { type: 'json' };
 
 Effect.gen(function* () {
     const { identifier, version, address, descriptors, share, preferences } = yield* Program;
-    const { layer: application, ended } = yield* ApplicationServer.fromBundle;
+    const { layer: application, ended } = yield* AutomationServer.fromBundle;
     return yield* serve(
         { name: manifest.name, description: manifest.description, version, identifier },
         {
@@ -21,7 +21,7 @@ Effect.gen(function* () {
             settings: ApplicationTools.settings,
         },
         { address, descriptors, share, provider: preferences },
-        ApplicationTools.layer().pipe(Layer.provideMerge(Catalog.layer(Catalog.fromInstallations)), Layer.provideMerge(application)),
+        ApplicationTools.layer().pipe(Layer.provideMerge(Installed.layer(Installed.fromInstallations)), Layer.provideMerge(application)),
         ended,
     );
 }).pipe(Effect.provide(Layer.provideMerge(Program.layer, layer)), runMain({ teardown }));

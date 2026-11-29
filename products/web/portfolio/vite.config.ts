@@ -1,7 +1,7 @@
 import { cloudflare } from '@cloudflare/vite-plugin';
 import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
-import { nodeBundle, worker } from '@rasm/hosting/bundle';
-import { siteHead } from '@rasm/hosting/head';
+import { nodeBundle, worker } from '@rasm/web-hosting/bundle';
+import { siteHead } from '@rasm/web-hosting/head';
 import { pdfjs } from '@rasm/media/vite';
 import { checks } from '@rasm/vite/checks';
 import react from '@vitejs/plugin-react';

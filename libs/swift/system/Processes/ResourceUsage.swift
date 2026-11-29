@@ -1,7 +1,7 @@
 import Darwin
+import Errors
 import Foundation
 import IOKit.pwr_mgt
-import Results
 package import System
 
 // --- [MODELS] --------------------------------------------------------------------------

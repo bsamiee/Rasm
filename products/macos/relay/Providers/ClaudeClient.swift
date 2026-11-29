@@ -1,10 +1,10 @@
 import CasePathsCore
 import Encoding
+import Errors
 import Files
 import Foundation
 import Logging
 import Processes
-import Results
 import Subprocess
 import System
 import Telemetry
@@ -55,7 +55,7 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
 
     func usage(observedAt: Date, signInExpiresAt: Date?) throws(AccountFailure) -> AccountUsage {
         guard let limits = rateLimits?.limits else { throw AccountFailure(subject: Provider.claude.tool, reason: .usageUnavailable) }
-        let windows = try traverse(limits.compactMap { limit in limit.rateLimitKind.map { kind in (kind, limit) } }) { kind, limit in
+        let windows = try AggregateError.traverse(limits.compactMap { limit in limit.rateLimitKind.map { kind in (kind, limit) } }) { kind, limit in
             Result { () throws(AccountFailure) in try RateLimitWindow(kind: kind, percent: limit.percent, resetsAt: limit.resetsAt) }.aggregated(\.self)
         }
         .mapError { causes in AccountFailure(subject: "Claude usage", reason: .invalid(causes)) }

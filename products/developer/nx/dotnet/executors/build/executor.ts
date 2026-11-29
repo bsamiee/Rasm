@@ -1,6 +1,6 @@
 import type { TaskGraph } from '@nx/devkit';
 import type { TaskResult } from '@nx/devkit/internal';
-import { batched, executor, spawned, Words } from '@rasm/nx/inference';
+import { batched, executor, spawned, Words } from '@rasm/nx/runtime';
 import { run } from '@rasm/process';
 import { Array, Console, DateTime, Effect, Equal, FileSystem, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';

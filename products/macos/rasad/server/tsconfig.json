@@ -10,19 +10,19 @@
             "path": "../../../../libs/typescript/observability/telemetry"
         },
         {
-            "path": "../../../../libs/typescript/ai/mcp"
+            "path": "../../../../libs/typescript/ai/protocol/mcp"
         },
         {
-            "path": "../../../../libs/typescript/macos/current-process"
+            "path": "../../../../libs/typescript/macos/runtime"
         },
         {
-            "path": "../../../../libs/typescript/macos/applications"
+            "path": "../../../../libs/typescript/macos/automation"
         },
         {
-            "path": "../../../../libs/typescript/ai/tools/application-tools"
+            "path": "../../../../libs/typescript/ai/tools/applications"
         },
         {
-            "path": "../../../../libs/typescript/web/vite"
+            "path": "../../../../libs/typescript/developer/vite"
         }
     ]
 }

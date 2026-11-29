@@ -3,9 +3,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream } from '@exodus/bytes/encoding-lite.js';
-import { paint } from '@rasm/mark';
+import { paint } from '@rasm/icons';
 import { checks } from '@rasm/vite/checks';
-import { Array, Cause, Effect, FileSystem, Option, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Record, Result, Schema, String, Struct } from 'effect';
 import { applyEdits, type JSONPath, modify } from 'jsonc-parser';
 import { defaultClientConditions, defaultServerConditions, type Plugin, type UserConfig } from 'vite';
 import { ICON_SIZES, THEMES, UxpManifest } from '#/manifest';
@@ -15,10 +15,6 @@ import { ICON_SIZES, THEMES, UxpManifest } from '#/manifest';
 const HOST_MODULE = /^adobe:/u;
 const SCALES = [1, 2];
 const TONES = Array.groupBy(Struct.keys(THEMES), (theme): string => THEMES[theme]);
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Harness = Schema.Struct({ default: Schema.Struct({ mcpServers: Schema.Record(Schema.String, Schema.Struct({ url: Schema.optionalKey(Schema.URLFromString) })) }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,14 +26,8 @@ const drawIcons = (app: UxpManifest['host']['app'], species: keyof typeof ICON_S
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const pluginConfig = (server: { readonly harness: URL; readonly name: string }): UserConfig => {
-    const domain = Effect.tryPromise({ try: (): Promise<unknown> => import(server.harness.href, { with: { type: 'json' } }), catch: (cause) => new Cause.UnknownError(cause, `${fileURLToPath(server.harness)} unread`) }).pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(Harness)),
-        Effect.flatMap(({ default: { mcpServers } }) => Effect.fromOption(Option.fromNullishOr(mcpServers[server.name]?.url), () => new Cause.NoSuchElementError(`${fileURLToPath(server.harness)} states no url for MCP server ${server.name}`))),
-        Effect.map(({ origin }) => origin.replace(/^http/u, 'ws')),
-        Effect.cached,
-        Effect.runSync,
-    );
+const uxpBuild = ({ link }: { readonly link: URL }): UserConfig => {
+    const domain = link.origin.replace(/^http/u, 'ws');
     return {
         build: {
             ssr: 'main.ts',
@@ -55,7 +45,6 @@ const pluginConfig = (server: { readonly harness: URL; readonly name: string }):
             checks(),
             {
                 name: 'uxp',
-                config: () => domain.pipe(Effect.asVoid, Effect.runPromise),
                 resolveId: {
                     order: 'pre',
                     handler(id, importer) {
@@ -77,7 +66,7 @@ const pluginConfig = (server: { readonly harness: URL; readonly name: string }):
                             ...Array.map(panels, ({ index, icons }): readonly [JSONPath, unknown] => [['entrypoints', index, 'icons'], Array.map(icons, Struct.get('row'))]),
                             [['host', 'data', 'loadEvent'], 'startup'],
                             [['featureFlags', 'unhandledRejection'], true],
-                            [['requiredPermissions', 'network', 'domains'], [yield* domain]],
+                            [['requiredPermissions', 'network', 'domains'], [domain]],
                         ];
                         const icons = yield* Effect.forEach([...plugin, ...Array.flatMap(panels, Struct.get('icons'))], Struct.get('files'), { concurrency: 'unbounded' });
                         this.emitFile({ type: 'asset', fileName: UxpManifest.file, source: edits.reduce((text, [path, value]) => applyEdits(text, modify(text, path, value, { formattingOptions: { insertSpaces: true, tabSize: 4 } })), source) });
@@ -93,4 +82,4 @@ const pluginConfig = (server: { readonly harness: URL; readonly name: string }):
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { pluginConfig };
+export { uxpBuild };

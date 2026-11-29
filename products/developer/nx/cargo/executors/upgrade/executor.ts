@@ -1,4 +1,4 @@
-import { dried, executor, spawned } from '@rasm/nx/inference';
+import { dried, executor, spawned } from '@rasm/nx/runtime';
 import { Array, DateTime, Effect, Option, Order, Path, Record, Result, Schema, SchemaGetter, SemVer, SemVerRange, String } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { MANIFEST, toml } from '#/workspace';

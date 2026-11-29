@@ -1,0 +1,9 @@
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "paths": { "adobe:indesign": ["${configDir}/node_modules/indesign-uxp-types/flat/module.d.ts"] },
+        "types": ["node"]
+    },
+    "include": ["**/*.node.ts"],
+    "references": [{ "path": "./tsconfig.shared.json" }, { "path": "../../platform/installation" }, { "path": "../../../macos/automation" }, { "path": "../../../automation/object-model/tsconfig.node.json" }]
+}

@@ -3,7 +3,8 @@ import { getOutputsForTargetAndConfiguration } from '@nx/devkit';
 import { createTaskId, globWithWorkspaceContext, workspaceDataDirectory } from '@nx/devkit/internal';
 import { Array, Config, Effect, FileSystem, Filter, Glob, Order, Path, Record, Schema } from 'effect';
 import { getFilesForOutputsBatch } from 'nx/src/native';
-import { above, below, executor, inside, NxError, spawned, Words } from '#/inference';
+import { above, below, inside } from '#/inference';
+import { executor, NxError, spawned, Words } from '#/runtime';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

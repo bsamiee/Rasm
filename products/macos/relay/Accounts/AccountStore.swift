@@ -1,13 +1,13 @@
 import AppKit
 import AsyncAlgorithms
 import CasePathsCore
-import CurrentProcess
+import Concurrency
 import Files
 import Foundation
 import Logging
 import Network
 import Observation
-import Results
+import ProgramRuntime
 import ServiceManagement
 import Subprocess
 import SwiftUI
@@ -59,7 +59,7 @@ final class AccountStore {
     private let claude: ClaudeClient
     private let codex: CodexClient
     private let logger = Logging.Logger(label: String(reflecting: AccountStore.self))
-    private let signposter = OSSignposter(subsystem: Program.current.identifier, category: String(reflecting: AccountStore.self))
+    private let signposter = OSSignposter(subsystem: Program.current.identity.identifier, category: String(reflecting: AccountStore.self))
     private let saves: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let coding: (decoder: JSONDecoder, encoder: JSONEncoder) = {
         let (decoder, encoder) = (JSONDecoder(), JSONEncoder())
@@ -179,7 +179,7 @@ final class AccountStore {
             let known = Set(accounts.map(\.account.id) + [authentication?.id].compactMap(\.self))
             let entries: [URL]
             do {
-                entries = try ifPresent { try FileManager.default.contentsOfDirectory(at: locations.accountsDirectory, includingPropertiesForKeys: []) } ?? []
+                entries = try locations.accountsDirectory.ifPresent { try FileManager.default.contentsOfDirectory(at: locations.accountsDirectory, includingPropertiesForKeys: []) } ?? []
             } catch {
                 logger.error("Accounts directory listing failed", error: error)
                 return
@@ -222,7 +222,7 @@ final class AccountStore {
             do {
                 for try await _ in FileEvent.events(of: [file]).map({ batch in
                     _ = try batch.get()
-                    return try ifPresent { try Data(contentsOf: file) }
+                    return try file.ifPresent { try Data(contentsOf: file) }
                 }).removeDuplicates().dropFirst().debounce(for: .milliseconds(300)) {
                     logger.debug("Active store changed", metadata: fields)
                     let before = Dictionary(uniqueKeysWithValues: accounts.map { model in (model.account.id, model.isActive) })
@@ -279,7 +279,7 @@ final class AccountStore {
                 let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
                 refreshWake = wake
                 let slept = await Result {
-                    try await race {
+                    try await Task.race {
                         try await Task.sleep(for: delay)
                         return true
                     } against: {
@@ -299,7 +299,7 @@ final class AccountStore {
         authenticationTask?.cancel()
         for model in accounts { model.running?.task.cancel() }
         do throws(Errno) {
-            try await withTimeout(.seconds(5), expired: .timedOut) { @MainActor [self] () async throws(Errno) in
+            try await Task.withTimeout(.seconds(5), expired: .timedOut) { @MainActor [self] () async throws(Errno) in
                 await root?.value
                 await authenticationTask?.value
                 for model in accounts { await model.running?.task.value }

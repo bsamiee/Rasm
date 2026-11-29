@@ -20,15 +20,22 @@
     {
       "target": {
         "containerPath": "container:",
-        "identifier": "ResultsTests",
-        "name": "ResultsTests"
+        "identifier": "ErrorsTests",
+        "name": "ErrorsTests"
       }
     },
     {
       "target": {
         "containerPath": "container:",
-        "identifier": "JSONRPCTests",
-        "name": "JSONRPCTests"
+        "identifier": "RPCTests",
+        "name": "RPCTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:",
+        "identifier": "ConcurrencyTests",
+        "name": "ConcurrencyTests"
       }
     },
     {
@@ -43,6 +50,20 @@
         "containerPath": "container:",
         "identifier": "ProcessesTests",
         "name": "ProcessesTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:",
+        "identifier": "DiagnosticsTests",
+        "name": "DiagnosticsTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:",
+        "identifier": "HostTests",
+        "name": "HostTests"
       }
     },
     {
@@ -69,8 +90,8 @@
     {
       "target": {
         "containerPath": "container:",
-        "identifier": "ApplicationsTests",
-        "name": "ApplicationsTests"
+        "identifier": "AutomationTests",
+        "name": "AutomationTests"
       }
     }
   ],

@@ -1,0 +1,23 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "types": ["node"]
+    },
+    "references": [
+        {
+            "path": "../../text/matching"
+        },
+        {
+            "path": "../../network/rpc"
+        },
+        {
+            "path": "../../system/process"
+        },
+        {
+            "path": "../../data/database"
+        },
+        {
+            "path": "../runtime"
+        }
+    ]
+}

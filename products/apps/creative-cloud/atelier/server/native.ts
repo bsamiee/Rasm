@@ -1,16 +1,15 @@
 import { homedir } from 'node:os';
-import { Target } from '@rasm/application-tools/handle/target';
-import { ApplicationServer } from '@rasm/applications/server/client';
-import { Instance } from '@rasm/applications/server/instance';
-import type { Application } from '@rasm/creative-cloud-desktop/application';
-import { Preferences } from '@rasm/creative-cloud-desktop/tools';
-import { Link } from '@rasm/mcp/link';
+import { Target } from '@rasm/application-tools/target';
+import type { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
+import { readPreferences } from '@rasm/illustrator/preferences/preferences.node';
+import { AutomationServer } from '@rasm/macos-automation/client';
+import { Instance } from '@rasm/macos-automation/instance';
+import { Unmatched } from '@rasm/matching';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Upstream } from '@rasm/mcp/upstream';
+import { Endpoint, Upstream } from '@rasm/mcp/upstream';
 import { run } from '@rasm/process';
-import { Format } from '@rasm/report';
-import { Unmatched } from '@rasm/search/unmatched';
-import { HOSTS } from '@rasm/uxp/manifest';
+import { Report } from '@rasm/agent-report';
+import { UXP_HOSTS } from '@rasm/uxp/manifest';
 import { Array, Data, Effect, Equivalence, FileSystem, Function, Glob, Option, Order, Path, Predicate, Record, Result, Schema, Stream, SubscriptionRef, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 import { Host, NetAddress } from 'effect/net';
@@ -49,8 +48,8 @@ const McpPreferences = Schema.Struct({
 // --- [TABLES] --------------------------------------------------------------------------
 
 const NATIVE: Record.ReadonlyRecord<string, NativeServer> = {
-    [HOSTS.AI.product]: { prefix: 'illustrator_', server: NetAddress.ipv4Loopback, ports: Array.range(18_412, 18_422), path: 'v1/mcp', authenticated: true, store: Store.IllustratorPrefs() },
-    [HOSTS.aftereffects.product]: {
+    [UXP_HOSTS.AI.product]: { prefix: 'illustrator_', server: NetAddress.ipv4Loopback, ports: Array.range(18_412, 18_422), path: 'v1/mcp', authenticated: true, store: Store.IllustratorPrefs() },
+    [UXP_HOSTS.aftereffects.product]: {
         prefix: 'aftereffects_',
         server: NetAddress.ipv4Loopback,
         ports: [3100, 3000],
@@ -58,7 +57,7 @@ const NATIVE: Record.ReadonlyRecord<string, NativeServer> = {
         authenticated: false,
         store: Store.PremiereData({ root: ['Library', 'Preferences', 'Adobe'], folder: 'After Effects', file: 'Adobe After Effects * MC Prefs' }),
     },
-    [HOSTS.premierepro.product]: {
+    [UXP_HOSTS.premierepro.product]: {
         prefix: 'premiere_',
         server: NetAddress.ipv4Loopback,
         ports: [3000],
@@ -66,7 +65,7 @@ const NATIVE: Record.ReadonlyRecord<string, NativeServer> = {
         authenticated: true,
         store: Store.PremiereData({ root: ['Documents', 'Adobe'], folder: 'Premiere Pro', file: 'Profile-*/Adobe Premiere Pro* Prefs' }),
     },
-    [HOSTS.ame.product]: {
+    [UXP_HOSTS.ame.product]: {
         prefix: 'mediaencoder_',
         server: NetAddress.ipv6Loopback,
         ports: [3001],
@@ -78,11 +77,11 @@ const NATIVE: Record.ReadonlyRecord<string, NativeServer> = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readStore = (row: Application, entry: NativeServer) =>
+const readStore = (row: InstalledProduct, entry: NativeServer) =>
     Store.$match(entry.store, {
         IllustratorPrefs: () => ({
             settings: Effect.succeed(entry),
-            token: Effect.flatMap(Preferences.illustrator(row), (held) =>
+            token: Effect.flatMap(readPreferences(row), (held) =>
                 Effect.fromOption(
                     Array.findFirst(held, ({ plugin }) => Option.fromUndefinedOr(plugin.AIMCPServer?.AuthToken)),
                     () => Unmatched.of({ subject: `AIMCPServer AuthToken in the preferences of ${row.name}` }),
@@ -109,17 +108,17 @@ const readStore = (row: Application, entry: NativeServer) =>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Native = {
-    instruction: `A running application's own MCP server adds its tools under its prefix, one of ${Format.list(Record.values(NATIVE).map(({ prefix }) => prefix))}.`,
+    instruction: `A running application's own MCP server adds its tools under its prefix, one of ${Report.format.list(Record.values(NATIVE).map(({ prefix }) => prefix))}.`,
     upstreams: Stream.unwrap(
         Effect.gen(function* () {
-            const [{ installed }, server] = yield* Effect.all([Applications, ApplicationServer]);
-            const proxy = ([row, entry]: readonly [Application, NativeServer]) => {
+            const [{ installed }, server] = yield* Effect.all([Applications, AutomationServer]);
+            const proxy = ([row, entry]: readonly [InstalledProduct, NativeServer]) => {
                 const { settings, token } = readStore(row, entry);
                 const ports = (instances: readonly Instance[]) => Result.transposeMapOption(Array.findFirst(instances, Instance.runs(row)), ({ listeningPorts }) => listeningPorts);
                 const port = (open: Option.Option<readonly number[]>, stated: Pick<NativeServer, 'ports'>) => Option.flatMap(open, (held) => Array.head(Array.intersection(stated.ports, held)));
-                const early = ToolCall.use(({ returnEarly }) => Target.blocking(row).pipe(Effect.provideService(ApplicationServer, server), Effect.flatMap(returnEarly)));
+                const early = ToolCall.use(({ returnEarly }) => Target.blocking(row).pipe(Effect.provideService(AutomationServer, server), Effect.flatMap(returnEarly)));
                 return Upstream.fromHttp({
-                    peer: Link.make({ application: row.url, plugin: 'mcp' }),
+                    peer: Endpoint.make({ application: row.url, path: entry.path }),
                     prefix: entry.prefix,
                     endpoint: Effect.gen(function* () {
                         const [instances, stated] = yield* Effect.all([SubscriptionRef.get(server.running), settings]);
@@ -138,8 +137,8 @@ const Native = {
                 }).pipe(Stream.map(Array.map((each) => new Upstream({ ...each, call: (name, given) => Effect.andThen(early, each.call(name, given)) }))));
             };
             return SubscriptionRef.changes(installed).pipe(
-                Stream.map(Array.filterMap((row: Application) => Option.match(Record.get(NATIVE, row.product), { onNone: () => Result.failVoid, onSome: (entry) => Result.succeed([row, entry] as const) }))),
-                Stream.changesWith(Array.makeEquivalence(Equivalence.mapInput(Equivalence.Struct({ url: Equivalence.mapInput(Equivalence.String, (url: URL) => url.href), version: Equivalence.String }), ([row]: readonly [Application, NativeServer]) => row))),
+                Stream.map(Array.filterMap((row: InstalledProduct) => Option.match(Record.get(NATIVE, row.product), { onNone: () => Result.failVoid, onSome: (entry) => Result.succeed([row, entry] as const) }))),
+                Stream.changesWith(Array.makeEquivalence(Equivalence.mapInput(Equivalence.Struct({ url: Equivalence.mapInput(Equivalence.String, (url: URL) => url.href), version: Equivalence.String }), ([row]: readonly [InstalledProduct, NativeServer]) => row))),
                 Stream.switchMap((served) => Array.match(Array.map(served, proxy), { onEmpty: () => Stream.succeed([]), onNonEmpty: (upstreams) => Stream.map(Stream.zipLatestAll(...upstreams), Array.flatten) })),
             );
         }),

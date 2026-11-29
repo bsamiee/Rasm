@@ -1,10 +1,10 @@
 import CasePaths
+import Concurrency
 import CryptoKit
 import Encoding
 import Files
 import Foundation
 import Processes
-import Results
 import Security
 import Subprocess
 import System
@@ -142,7 +142,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         try await Lockfile.withLocks([Lockfile(file.appendingPathExtension("lock"), retries: retry)]) { () async throws(AccountFailure) in
             let fields = try Self.read(file)?.fields ?? [:]
             let mode: FilePermissions?
-            do { mode = try ifPresent { () throws(Errno) in try FilePath(file.path(percentEncoded: false)).stat().permissions } } catch {
+            do { mode = try file.ifPresent { () throws(Errno) in try FilePath(file.path(percentEncoded: false)).stat().permissions } } catch {
                 throw AccountFailure(subject: file.lastPathComponent, reason: .filesystem(error))
             }
             try await JSONEncoder()

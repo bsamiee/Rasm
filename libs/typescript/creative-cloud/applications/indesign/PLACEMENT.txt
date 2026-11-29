@@ -1,0 +1,5 @@
+Root holds package.json, tsconfig files, and this file alone.
+Code joins the folder naming its InDesign concept: scripting, events, document, text, export, workspace, preferences, requests, and the InDesign folders styles, color, search, preflight, inspection.
+An InDesign concept no other application states takes a new folder here, composition, grids, columns, and tables standing ready.
+A concept two Adobe applications share joins creative-cloud/platform, a concept naming no vendor a field library.
+File suffix .node.ts runs on Node, no suffix inside InDesign, and records.ts files and scripting/undo.ts in both through tsconfig.shared.json.

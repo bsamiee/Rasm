@@ -19,7 +19,7 @@ Hooks, declared tools, and agent types share one `host` call and one runtime. Te
 - Tables chain in argument order, the first outermost, so each mod's `next(e)` reaches the next mod's hook before the engine
 - Layers merge into one runtime, and hooks, `turn.step` streams, tools, and agent types merge across mods
 - The first mod alone declares `render` or `band`, and a later mod declaring either fails to type-check
-- `enforce(policy)` from `@rasm/claude-code/enforcement` is a mod: it judges tool calls and their output by a `@rasm/policy` policy, its refusals and notes in report lines
+- `enforce(policy)` from `@rasm/claude-code/enforcement` is a mod: it judges tool calls and their output by a `@rasm/agent-policy` policy, its refusals and notes in report lines
 
 ## [03]-[BUDGETS]
 

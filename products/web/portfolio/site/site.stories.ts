@@ -5,7 +5,7 @@ import { Bootstrap } from '#/model/api';
 import { AssetId, ImageAsset } from '#/model/asset';
 import { Composition } from '#/model/placement';
 import { Entry, Portfolio } from '#/model/portfolio';
-import { shell } from '#/site/shell.tsx';
+import { sitePage } from '#/site/page.tsx';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -69,7 +69,7 @@ const played = (steps: readonly (() => unknown)[]) => Effect.runPromise(Effect.f
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const meta = preview.meta({
-    render: shell.render,
+    render: sitePage.render,
     args: {
         session: 'signedOut',
         published: {

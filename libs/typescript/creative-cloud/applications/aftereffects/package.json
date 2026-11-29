@@ -2,7 +2,7 @@
     "name": "@rasm/aftereffects",
     "version": "0.1.0",
     "private": true,
-    "description": "After Effects object model for UXP plugins, with dialog suppression, undo groups, script evaluation, frame renders, and the active tool",
+    "description": "After Effects object model for UXP plugins, with dialog suppression, undo groups, script evaluation, frame renders, the active tool, and declarations read from its scripting reference rows",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -15,20 +15,32 @@
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
-        "./uxp": "./uxp.ts",
+        "./scripting/application": "./scripting/application.ts",
+        "./scripting/declarations.node": "./scripting/declarations.node.ts",
+        "./export/frame": "./export/frame.ts",
+        "./workspace/toolbar": "./workspace/toolbar.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
         "exports": {
-            "./uxp": "./dist/uxp.js",
+            "./scripting/application": "./dist/scripting/application.js",
+            "./scripting/declarations.node": "./dist/scripting/declarations.node.js",
+            "./export/frame": "./dist/export/frame.js",
+            "./workspace/toolbar": "./dist/workspace/toolbar.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
+        "@rasm/matching": "workspace:*",
         "@rasm/object-model": "workspace:*",
-        "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*"
     },
     "devDependencies": {

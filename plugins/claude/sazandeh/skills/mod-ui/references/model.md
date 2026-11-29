@@ -18,9 +18,9 @@ Everything a mod draws reaches the person alone, and the model reads only hook a
 - `render.AskUserQuestion` decorates the dialog with the evidence (`Box[evidence, next()]`), in at most 12 rows on the terminal and 48 elsewhere
 - Every plugin's and the model's dialogs raise `AskUserQuestion`, so the row gates on the mod's own state
 
-## [02]-[NOTICES]
+## [02]-[DELIVERIES]
 
-`Engine.deliver(notice)` sends one `Notice` case, each picked by who reads it, how long it lasts, and whether it interrupts:
+`Engine.deliver(delivery)` sends one `Delivery` case, each picked by who reads it, how long it lasts, and whether it interrupts:
 
 | [INDEX] | [CASE]         | [READER] | [LIFETIME]                          | [USE_WHEN]                                    |
 | :-----: | :------------- | :------- | :---------------------------------- | :-------------------------------------------- |

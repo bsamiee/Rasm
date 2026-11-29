@@ -3,10 +3,7 @@ import Carbon.OpenScripting
 import CoreServices
 import Encoding
 package import Foundation
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-package let replyDeadline: Duration = .seconds(120)
+import Privacy
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -15,6 +12,8 @@ let appleEventQueue: DispatchQueue = .init(label: "AppleEvents", attributes: .co
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension NSAppleEventDescriptor {
+    package static let replyDeadline: Duration = .seconds(120)
+
     package static func send<Value: Sendable>(
         _ event: sending NSAppleEventDescriptor,
         within deadline: Duration?,

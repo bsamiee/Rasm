@@ -1,0 +1,3 @@
+Joins scripts/: one folder per writing system holding its style fields, positioning, and justification mechanisms.
+Takes a new folder: each script model (latin, hebrew, devanagari), its style listed in scripts/styles.ts and its layout in scripts/layout.ts.
+General files under font/, shaping/, and composition/ name no script.

@@ -5,11 +5,11 @@ import { Base64 } from 'effect/encoding';
 import { HttpServerResponse } from 'effect/http';
 import { renderToReadableStream } from 'react-dom/server';
 import { HostingError } from '#/app/error';
-import type { Shell } from '#/rendering/shell';
+import type { Page } from '#/rendering/page';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Template extends Context.Service<Template, Effect.Effect<{ readonly lang: string; readonly head: string }, HostingError>>()('@rasm/hosting/rendering/template') {
+class Template extends Context.Service<Template, Effect.Effect<{ readonly lang: string; readonly head: string }, HostingError>>()('@rasm/web-hosting/rendering/template') {
     static readonly layer = (assets: { readonly fetch: (request: Request) => Promise<Response> }) =>
         Layer.effect(
             Template,
@@ -24,22 +24,22 @@ class Template extends Context.Service<Template, Effect.Effect<{ readonly lang: 
                 Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
             ),
         );
-    static readonly render = Effect.fn('Template.render')(function* <S extends Schema.Codec<unknown, unknown>>(shell: Shell<S>, value: S['Type'], sources: Record.ReadonlyRecord<string, readonly string[]> = {}) {
-        const [document, context, json, random] = yield* Effect.all([Effect.flatten(Template), Effect.context<never>(), Effect.orDie(Schema.encodeEffect(shell.data.json)(value)), SecureRandom.SecureRandom]);
+    static readonly render = Effect.fn('Template.render')(function* <S extends Schema.Codec<unknown, unknown>>(page: Page<S>, value: S['Type'], sources: Record.ReadonlyRecord<string, readonly string[]> = {}) {
+        const [document, context, json, random] = yield* Effect.all([Effect.flatten(Template), Effect.context<never>(), Effect.orDie(Schema.encodeEffect(page.data.json)(value)), SecureRandom.SecureRandom]);
         const nonce = Base64.encode(yield* random.randomBytes(16));
         const rendered = yield* Effect.promise((signal) =>
-            renderToReadableStream(shell.page(value, json, document), {
+            renderToReadableStream(page.document(value, json, document), {
                 signal,
                 nonce,
                 onError: (error) => Cause.die(error).pipe(Effect.logError, Effect.runSyncWith(context)<void, never>),
             }),
         );
-        const page = HttpServerResponse.stream(Stream.fromReadableStream<Uint8Array, HostingError>({ evaluate: Function.constant(rendered), onError: HostingError.of('Template', 'render') }), { contentType: 'text/html; charset=utf-8' });
-        return UndefinedOr.match(shell.policy, {
-            onUndefined: () => page,
+        const streamed = HttpServerResponse.stream(Stream.fromReadableStream<Uint8Array, HostingError>({ evaluate: Function.constant(rendered), onError: HostingError.of('Template', 'render') }), { contentType: 'text/html; charset=utf-8' });
+        return UndefinedOr.match(page.policy, {
+            onUndefined: () => streamed,
             onDefined: (policy) => {
                 const merged = [sources, { 'script-src': [`'nonce-${nonce}'`] }].reduce((stated, added) => Record.union(stated, added, (held: readonly string[], more: readonly string[]) => Array.appendAll(held, more)), policy);
-                return HttpServerResponse.setHeader(page, 'Content-Security-Policy', Record.collect(merged, (directive, allowed) => `${directive} ${Array.dedupe(allowed).join(' ')}`).join('; '));
+                return HttpServerResponse.setHeader(streamed, 'Content-Security-Policy', Record.collect(merged, (directive, allowed) => `${directive} ${Array.dedupe(allowed).join(' ')}`).join('; '));
             },
         });
     });

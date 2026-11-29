@@ -1,0 +1,12 @@
+{
+    "name": "creative-cloud",
+    "description": "Adobe application code and app control through Atelier and Adobe MCP servers",
+    "author": {
+        "name": "Bardia Samiee"
+    },
+    "interface": {
+        "displayName": "Creative Cloud",
+        "shortDescription": "Adobe application code and app control through Atelier and Adobe MCP servers",
+        "brandColor": "#090909"
+    }
+}

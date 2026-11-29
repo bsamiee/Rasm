@@ -39,13 +39,14 @@
         "access": "public"
     },
     "dependencies": {
+        "@rasm/matching": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/process": "workspace:*",
-        "@rasm/search": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@swc/wasm": "catalog:",
         "acorn": "catalog:",
-        "acorn-walk": "catalog:"
+        "acorn-walk": "catalog:",
+        "fast-xml-parser": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",

@@ -1,0 +1,60 @@
+{
+    "name": "@rasm/object-model",
+    "version": "0.1.0",
+    "description": "Object model of scriptable applications: object specifiers, containment of host objects, host value encoding, host object schemas and errors, and class and enumeration catalogs read from declarations, TypeScript packages included",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/automation/object-model"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./containment.es5": "./containment.es5.ts",
+        "./declaration": "./declaration.ts",
+        "./encoding.es5": "./encoding.es5.ts",
+        "./host-object": "./host-object.ts",
+        "./specifier": "./specifier.ts",
+        "./specifier.es5": "./specifier.es5.ts",
+        "./typescript-declarations.node": "./typescript-declarations.node.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./containment.es5": "./dist/containment.es5.js",
+            "./declaration": "./dist/declaration.js",
+            "./encoding.es5": "./dist/encoding.es5.js",
+            "./host-object": "./dist/host-object.js",
+            "./specifier": "./dist/specifier.js",
+            "./specifier.es5": "./dist/specifier.es5.js",
+            "./typescript-declarations.node": "./dist/typescript-declarations.node.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@rasm/matching": "workspace:*",
+        "@typescript/native": "catalog:"
+    },
+    "devDependencies": {
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27"
+    }
+}

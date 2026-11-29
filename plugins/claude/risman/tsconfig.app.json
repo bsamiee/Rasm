@@ -1,13 +1,13 @@
 {
-    "extends": "../../../libs/typescript/ai/claude-code/tsconfig.base.json",
+    "extends": "../../../libs/typescript/ai/harness/claude-code/tsconfig.base.json",
     "compilerOptions": { "noEmit": true },
     "exclude": ["vite.config.ts"],
     "references": [
         {
-            "path": "../../../libs/typescript/ai/mcp"
+            "path": "../../../libs/typescript/ai/protocol/mcp"
         },
         {
-            "path": "../../../libs/typescript/ai/claude-code"
+            "path": "../../../libs/typescript/ai/harness/claude-code"
         }
     ],
     "nx": {

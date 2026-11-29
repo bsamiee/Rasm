@@ -1,4 +1,4 @@
-import { chrome } from '@rasm/vite/chrome';
+import { chrome } from '@rasm/vite/chrome-extension';
 import { defineConfig } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

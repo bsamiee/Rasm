@@ -1,6 +1,6 @@
-import { claude } from '@rasm/vite/claude';
+import { claudeCodePlugin } from '@rasm/vite/claude-code-plugin';
 import { defineConfig } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig(claude(import.meta.dirname));
+export default defineConfig(claudeCodePlugin(import.meta.dirname));

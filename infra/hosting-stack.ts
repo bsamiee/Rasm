@@ -2,9 +2,9 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getOutputsForTargetAndConfiguration, type ProjectGraphProjectNode, workspaceRoot } from '@nx/devkit';
 import { all, getOrganization, getProject, secret, StackReference } from '@pulumi/pulumi';
-import { App } from '@rasm/hosting/app';
-import { deploy } from '@rasm/hosting/deploy';
-import { Access, Enrollment } from '@rasm/hosting/identity';
+import { WebApp } from '@rasm/web-hosting/app';
+import { deploy } from '@rasm/web-hosting/deploy';
+import { Access, Enrollment } from '@rasm/web-hosting/identity';
 import { Array, ByteSize, Cause, ConfigProvider, Effect, Option, Record, Redacted, Schema, Struct } from 'effect';
 import type { Plugin } from 'vite';
 import manifest from '#/package.json' with { type: 'json' };
@@ -21,15 +21,15 @@ const hostingStacks = Effect.fnUntraced(function* (node: ProjectGraphProjectNode
     const app = yield* Effect.tryPromise({ try: () => import(pathToFileURL(join(workspaceRoot, config)).href), catch: (cause) => new Cause.UnknownError(cause, `Cannot load ${config}`) }).pipe(
         Effect.map(Struct.get('default')),
         Effect.filterOrFail(
-            (declared): declared is App => declared instanceof App,
-            (declared) => new Cause.UnknownError(declared, `${config} exports no App by default`),
+            (declared): declared is WebApp => declared instanceof WebApp,
+            (declared) => new Cause.UnknownError(declared, `${config} exports no WebApp by default`),
         ),
     );
     const provided = Effect.provide(ConfigProvider.layerAdd(ConfigProvider.fromUnknown(Option.match(released, { onNone: () => ({}), onSome: Struct.get('rows') })), { asPrimary: true }));
-    const machined = (mode: keyof typeof App.modes, host: string, owner: Option.Option<string>) => ({
-        stackName: `${App.resource(app, mode)}.${host}`,
+    const machined = (mode: keyof typeof WebApp.modes, host: string, owner: Option.Option<string>) => ({
+        stackName: `${WebApp.resource(app, mode)}.${host}`,
         program: Effect.gen(function* () {
-            const [port, name, reference] = [8080, App.resource(app, mode), new StackReference(`${getOrganization()}/${getProject()}/${host}`)];
+            const [port, name, reference] = [8080, WebApp.resource(app, mode), new StackReference(`${getOrganization()}/${getProject()}/${host}`)];
             const [machine, storage] = [Machine.on(host, Option.some(reference.requireOutput('network'))), reference.requireOutput('storage').apply(Schema.decodeUnknownPromise(Stored))];
             const [outputs, { resolveConfig }] = yield* Effect.all([
                 Effect.try({ try: () => getOutputsForTargetAndConfiguration({ project, target: 'build--vite' }, {}, node), catch: (cause) => new Cause.UnknownError(cause, `${project} states no build--vite outputs`) }),
@@ -43,7 +43,7 @@ const hostingStacks = Effect.fnUntraced(function* (node: ProjectGraphProjectNode
                     }),
                 catch: (cause) => new Cause.UnknownError(cause, `${project} holds no Vite config that resolves`),
             });
-            const server = yield* Effect.fromOption(Record.get(environments, App.bundle.environment), () => new Cause.NoSuchElementError(`${project} builds no ${App.bundle.environment} environment`));
+            const server = yield* Effect.fromOption(Record.get(environments, WebApp.bundle.environment), () => new Cause.NoSuchElementError(`${project} builds no ${WebApp.bundle.environment} environment`));
             const [projected, access] = yield* Effect.all([deploy.Machine({ app, mode, port, bundle: resolve(root, server.build.outDir) }), Effect.orDie(Schema.encodeEffect(Access.json)(Access.make({ source: { _tag: 'Forwarded', ...Machine.forwarded }, logout: `https://${Machine.guard}.${machine.zone}/logout` })))]);
             const { address, named, labels } = machine.routed(name, port, { [`traefik.http.routers.${name}.middlewares`]: Machine.guard });
             const serving = machine.contained(
@@ -59,7 +59,7 @@ const hostingStacks = Effect.fnUntraced(function* (node: ProjectGraphProjectNode
                     }).apply(Record.collect((variable, value) => `${variable}=${value}`)),
                     cpus: `${app.limits.cpus}`,
                     memory: ByteSize.toUnit(app.limits.memory, 'MiB'),
-                    mounts: projected.volumes.map(({ name: volume, target }) => ({ type: 'volume', source: machine.kept(volume, { protect: App.modes[mode].kept }), target })),
+                    mounts: projected.volumes.map(({ name: volume, target }) => ({ type: 'volume', source: machine.kept(volume, { protect: WebApp.modes[mode].kept }), target })),
                     labels,
                 },
                 { dependsOn: named },
@@ -71,8 +71,8 @@ const hostingStacks = Effect.fnUntraced(function* (node: ProjectGraphProjectNode
     const apps = Record.filter(hosts, ({ roles }) => roles.some(Role.$is('Apps')));
     const targeted = Effect.forEach(
         app.targets,
-        App.Target.$match({
-            Cloudflare: () => Effect.succeed({ stackName: `${App.resource(app, mode)}.cloudflare`, program: provided(deploy.Cloudflare({ app, mode, root: join(workspaceRoot, node.data.root) })) }),
+        WebApp.Target.$match({
+            Cloudflare: () => Effect.succeed({ stackName: `${WebApp.resource(app, mode)}.cloudflare`, program: provided(deploy.Cloudflare({ app, mode, root: join(workspaceRoot, node.data.root) })) }),
             Machine: ({ host }) => Effect.fromOption(Option.as(Record.get(apps, host), machined(mode, host, Option.none())), () => new Cause.NoSuchElementError(`${app.name} deploys to ${host}, machines with role Apps are ${Record.keys(apps).join(', ')}`)),
         }),
     );

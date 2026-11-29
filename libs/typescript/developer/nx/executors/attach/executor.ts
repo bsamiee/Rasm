@@ -1,7 +1,7 @@
 import { Effect, Option, Record, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
-import { Dry, forwarded, packaged, released } from '#/executor';
-import { dried, executor, spawned, Words } from '#/inference';
+import { Dry, forwarded, packaged, released } from '#/release';
+import { dried, executor, spawned, Words } from '#/runtime';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

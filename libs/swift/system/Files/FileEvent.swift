@@ -51,7 +51,7 @@ package struct FileEvent: Sendable {
 
     package static func presence(of file: URL) -> some AsyncSequence<Result<Bool, FileFailure>, Never> & Sendable {
         events(of: [file]).map { batch in
-            batch.flatMap { _ in Result { () throws(FileFailure) in try ifPresent(file) { try FilePath(file.path(percentEncoded: false)).stat(followTargetSymlink: false) } != nil } }
+            batch.flatMap { _ in Result { () throws(FileFailure) in try FileFailure.ifPresent(file) { try FilePath(file.path(percentEncoded: false)).stat(followTargetSymlink: false) } != nil } }
         }
     }
 
@@ -71,7 +71,7 @@ package struct FileEvent: Sendable {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey]
         var document = document
         document.removeAllCachedResourceValues()
-        return try ifPresent(document) { () throws -> [URL: Date?] in
+        return try FileFailure.ifPresent(document) { () throws -> [URL: Date?] in
             let root = try document.resourceValues(forKeys: keys.union([.isPackageKey]))
             var failure: (any Error)?
             let enumerator =

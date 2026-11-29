@@ -24,7 +24,7 @@
             "path": "../../../libs/typescript/data/object-storage/tsconfig.lib.json"
         },
         {
-            "path": "../../../libs/typescript/web/ui/tsconfig.lib.json"
+            "path": "../../../libs/typescript/web/react-controls/tsconfig.lib.json"
         }
     ]
 }

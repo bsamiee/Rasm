@@ -1,10 +1,6 @@
 package import CasePaths
+package import Errors
 package import Foundation
-package import Results
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-package let privacySettings: String = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
 
 // --- [ERRORS] --------------------------------------------------------------------------
 

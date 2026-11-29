@@ -6,7 +6,7 @@ import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layer as services } from '@effect/platform-node/NodeServices';
 import { PgClient } from '@effect/sql-pg';
 import { assert, layer } from '@effect/vitest';
-import { App } from '@rasm/hosting/app';
+import { WebApp } from '@rasm/web-hosting/app';
 import { containers } from '@rasm/testing/containers';
 import { routed } from '@rasm/testing/playwright';
 import { PostgreSqlContainer } from '@testcontainers/postgresql';
@@ -52,12 +52,12 @@ const receiver = Layer.unwrap(
                 (socket) => Effect.sync(() => socket.close()),
             ),
         ]);
-        const server = yield* ChildProcess.make(process.execPath, [join(bundle, App.bundle.environment, `${App.bundle.entry}.js`)], { env: { [App.bundle.portVariable]: `${port}`, POSTGRES_URL: database.getConnectionUri(), TAILSCALE_WEBHOOK_SECRET: sender.secret }, extendEnv: true, stdout: 'ignore', stderr: 'ignore' });
+        const server = yield* ChildProcess.make(process.execPath, [join(bundle, WebApp.bundle.environment, `${WebApp.bundle.entry}.js`)], { env: { [WebApp.bundle.portVariable]: `${port}`, POSTGRES_URL: database.getConnectionUri(), TAILSCALE_WEBHOOK_SECRET: sender.secret }, extendEnv: true, stdout: 'ignore', stderr: 'ignore' });
         const client = HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(`http://127.0.0.1:${port}`));
-        const exited = Effect.flatMap(server.exitCode, (code) => new Cause.UnknownError(code, `@rasm/hooks exits ${code} before it answers ${App.bundle.readiness}`));
-        yield* Effect.timeout(HttpClient.filterStatusOk(client).get(App.bundle.readiness), '1 second').pipe(
+        const exited = Effect.flatMap(server.exitCode, (code) => new Cause.UnknownError(code, `@rasm/hooks exits ${code} before it answers ${WebApp.bundle.readiness}`));
+        yield* Effect.timeout(HttpClient.filterStatusOk(client).get(WebApp.bundle.readiness), '1 second').pipe(
             Effect.retry({ schedule: Schedule.spaced('100 millis') }),
-            Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => Effect.fail(new Cause.UnknownError(port, `@rasm/hooks never answered ${App.bundle.readiness} on port ${port} within 30 seconds`)) }),
+            Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => Effect.fail(new Cause.UnknownError(port, `@rasm/hooks never answered ${WebApp.bundle.readiness} on port ${port} within 30 seconds`)) }),
             Effect.raceFirst(exited),
         );
         return Layer.merge(Layer.succeed(HttpClient.HttpClient, client), PgClient.layer({ url: Redacted.make(database.getConnectionUri()) }));

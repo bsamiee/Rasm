@@ -1,5 +1,6 @@
 import type { TaskResult } from '@nx/devkit/internal';
-import { batched, executor, inside, Words } from '@rasm/nx/inference';
+import { inside } from '@rasm/nx/inference';
+import { batched, executor, Words } from '@rasm/nx/runtime';
 import { run } from '@rasm/process';
 import { Array, Clock, Console, Effect, FileSystem, flow, Option, Order, Path, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';

@@ -4,5 +4,5 @@
         "lib": ["es5"]
     },
     "include": ["host.ts"],
-    "references": [{ "path": "../object-model/tsconfig.extendscript.json" }]
+    "references": [{ "path": "../../../automation/object-model/tsconfig.extendscript.json" }]
 }

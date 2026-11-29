@@ -1,6 +1,6 @@
 import { useAtom, useAtomMount, useAtomValue } from '@effect/atom-react';
-import { Choice } from '@rasm/ui/choice';
-import { MenuButton } from '@rasm/ui/menu-button';
+import { Choice } from '@rasm/react-controls/choice';
+import { MenuButton } from '@rasm/react-controls/menu-button';
 import { useUppyState } from '@uppy/react';
 import Dashboard from '@uppy/react/dashboard';
 import { Array, Predicate, Result, String, Struct } from 'effect';

@@ -29,6 +29,11 @@
             "category": "Coding"
         },
         {
+            "name": "creative-cloud",
+            "source": "./plugins/shared/creative-cloud",
+            "category": "Coding"
+        },
+        {
             "name": "delegate",
             "source": {
                 "source": "archive",
@@ -170,11 +175,6 @@
         {
             "name": "typescript",
             "source": "./plugins/shared/typescript",
-            "category": "Coding"
-        },
-        {
-            "name": "uxp",
-            "source": "./plugins/shared/uxp",
             "category": "Coding"
         },
         {

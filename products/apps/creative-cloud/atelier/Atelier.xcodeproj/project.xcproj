@@ -51,7 +51,7 @@
           "input-paths": [
             "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/server",
             "$(SRCROOT)/$(CODE_SIGN_ENTITLEMENTS)",
-            "$(SRCROOT)/../../../../plugins/shared/uxp/.mcp.json",
+            "$(SRCROOT)/../../../../plugins/shared/creative-cloud/.mcp.json",
           ],
           "output-paths": [
             "$(DERIVED_FILE_DIR)/server.entitlements",

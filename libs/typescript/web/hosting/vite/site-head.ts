@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { basename, join } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
-import { paint } from '@rasm/mark';
+import { paint } from '@rasm/icons';
 import { generateManifestIconsEntry } from '@vite-pwa/assets-generator/api/generate-manifest-icons-entry';
 import { instructions } from '@vite-pwa/assets-generator/api/instructions';
 import { minimal2023Preset } from '@vite-pwa/assets-generator/presets/minimal-2023';
@@ -108,7 +108,7 @@ const siteHead = (stated: Head): Plugin => {
         Effect.runSync,
     );
     return {
-        name: '@rasm/hosting:head',
+        name: '@rasm/web-hosting:head',
         applyToEnvironment: ({ config: { consumer } }) => consumer === 'client',
         configResolved: (resolved) => {
             Deferred.doneUnsafe(config, Effect.succeed(resolved));

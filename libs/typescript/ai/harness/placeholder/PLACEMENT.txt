@@ -1,0 +1,2 @@
+Agent harness extensions join here: Codex and Antigravity mods
+Each harness takes a folder named for the harness and keeps that name as its package name, as claude-code does

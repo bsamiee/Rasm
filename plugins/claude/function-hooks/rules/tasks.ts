@@ -1,6 +1,6 @@
-import { tasks as projectGraph } from '@rasm/nx/graph';
-import type { Table, Verdict } from '@rasm/policy/policy';
-import { Call } from '@rasm/report';
+import { tasks as projectGraph } from '@rasm/nx/project-graph';
+import type { Table, Verdict } from '@rasm/agent-policy/policy';
+import { Call } from '@rasm/agent-report';
 import type { Invocation } from '@rasm/shell/invocation';
 import type { Script } from '@rasm/shell/script';
 import { Array, Effect, Equal, FileSystem, Function, Match, Option, Path, Predicate, Record, Schema, String } from 'effect';

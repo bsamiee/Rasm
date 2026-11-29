@@ -53,7 +53,7 @@ Built-in generators each pair a draw with a shrinker:
 - Built-ins combined through `zip` and `map` combine their shrinkers, and `Generator(run:)` declares a value with none, so a record maps from a `zip`
 - Strings shrink by length alone, as character generators hold no shrinker
 - Uniform draws reach a limit rarely, and `Gen.frequency` rows of `Gen.always(<limit>)` give limits and hostile values a stated share of draws
-- `rows` in `ResultsTests` weights an empty refusal list `2` against `1`, so 2 draws in 3 take the success path
+- `rows` in `ErrorsTests` weights an empty refusal list `2` against `1`, so 2 draws in 3 take the success path
 - `Gen.letterOrNumber` draws ASCII letters and digits alone, `Gen.character(in:)` one scalar per character, so combining marks enter as `Gen.always` rows
 - Sets and dictionaries hold at most their count, fewer as draws collide (`Gen<Modifier>.case.set(ofAtMost: 0...3)` over five cases)
 - No member counts which partition a check reached; a test drawing values through `Generator.run(using:)` from a seeded `Xoshiro` counts them

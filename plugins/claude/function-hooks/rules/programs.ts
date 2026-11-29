@@ -1,4 +1,4 @@
-import type { Call, Table, Verdict } from '@rasm/policy/policy';
+import type { Call, Table, Verdict } from '@rasm/agent-policy/policy';
 import type { Invocation } from '@rasm/shell/invocation';
 import type { Script } from '@rasm/shell/script';
 import { Array, Effect, Equal, FileSystem, Match, Option, Path, Record, String } from 'effect';

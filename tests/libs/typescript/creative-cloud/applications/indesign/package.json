@@ -1,13 +1,15 @@
 {
     "name": "@rasm/test-indesign",
     "private": true,
-    "description": "@rasm/indesign suites over do script bodies run through the built host runtime against a host double",
+    "description": "@rasm/indesign suites over do script bodies run through the built host runtime against a host double, and the Default shortcut set of a trimmed InDesign preset folder",
     "type": "module",
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/extendscript": "workspace:*",
         "@rasm/indesign": "workspace:*",
+        "@rasm/macos-automation": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "indesign-uxp-types": "catalog:",

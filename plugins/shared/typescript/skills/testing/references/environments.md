@@ -97,7 +97,7 @@ Programs implementing a contract independently serve as reference oracles, each 
 
 | [INDEX] | [PROGRAM]                   | [PIN]                                  | [SUITE]              |
 | :-----: | :-------------------------- | :------------------------------------- | :------------------- |
-|  [01]   | `conformance` MCP scenarios | Lock of a mise `npm:` row              | `ai/mcp`             |
+|  [01]   | `conformance` MCP scenarios | Lock of a mise `npm:` row              | `ai/protocol/mcp`    |
 |  [02]   | Vendor webhook libraries    | Catalog `devDependencies` of the suite | `messaging/webhooks` |
 |  [03]   | `sh`, `bash`, `zsh`, `dash` | Host OS                                | `system/shell`       |
 

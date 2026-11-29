@@ -1,8 +1,8 @@
-import ApplicationServer
+import AutomationServer
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 @main
 enum Rasad {
-    @MainActor static func main() { ApplicationServer.main() }
+    @MainActor static func main() { AutomationServer.main() }
 }

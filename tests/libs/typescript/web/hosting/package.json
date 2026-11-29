@@ -1,11 +1,11 @@
 {
-    "name": "@rasm/test-hosting",
+    "name": "@rasm/test-web-hosting",
     "private": true,
-    "description": "@rasm/hosting suites over streamed server rendering, head tags, request data, and script nonces",
+    "description": "@rasm/web-hosting suites over streamed server rendering, head tags, request data, and script nonces",
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
-        "@rasm/hosting": "workspace:*",
+        "@rasm/web-hosting": "workspace:*",
         "@types/node": "catalog:",
         "@types/react": "catalog:",
         "effect": "catalog:",

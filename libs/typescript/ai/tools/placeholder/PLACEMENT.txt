@@ -1,0 +1,2 @@
+Agent tool families over a field or host library join here, one per field they drive
+Each family takes a folder named for its field and a @rasm/<field>-tools name, as applications does

@@ -1,5 +1,5 @@
 {
-    "name": "@rasm/hosting",
+    "name": "@rasm/web-hosting",
     "version": "0.1.0",
     "private": true,
     "description": "Web apps declared once and hosted on Node or Cloudflare Workers, with bindings, request identity, deployment, and streamed server rendering",
@@ -25,11 +25,11 @@
         "./head": "./vite/site-head.ts",
         "./hydrate": "./rendering/hydrate.ts",
         "./identity": "./app/identity.ts",
+        "./page": "./rendering/page.ts",
         "./server": {
             "workerd": "./server/workerd.ts",
             "default": "./server/node.ts"
         },
-        "./shell": "./rendering/shell.ts",
         "./template": "./rendering/template.ts",
         "./package.json": "./package.json"
     },
@@ -44,11 +44,11 @@
             "./head": "./dist/vite/site-head.js",
             "./hydrate": "./dist/rendering/hydrate.js",
             "./identity": "./dist/app/identity.js",
+            "./page": "./dist/rendering/page.js",
             "./server": {
                 "workerd": "./dist/server/workerd.js",
                 "default": "./dist/server/node.js"
             },
-            "./shell": "./dist/rendering/shell.js",
             "./template": "./dist/rendering/template.js",
             "./package.json": "./package.json"
         },
@@ -66,7 +66,7 @@
         "@pulumi/command": "catalog:",
         "@pulumi/pulumi": "catalog:",
         "@rasm/database": "workspace:*",
-        "@rasm/mark": "workspace:*",
+        "@rasm/icons": "workspace:*",
         "@rasm/object-storage": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@types/culori": "catalog:",
@@ -92,7 +92,7 @@
         "@pulumi/command": "catalog:peers",
         "@pulumi/pulumi": "catalog:peers",
         "@rasm/database": "workspace:^",
-        "@rasm/mark": "workspace:^",
+        "@rasm/icons": "workspace:^",
         "@rasm/object-storage": "workspace:^",
         "@rasm/telemetry": "workspace:^",
         "@vite-pwa/assets-generator": "catalog:peers",
@@ -128,7 +128,7 @@
         "@rasm/database": {
             "optional": true
         },
-        "@rasm/mark": {
+        "@rasm/icons": {
             "optional": true
         },
         "@rasm/object-storage": {

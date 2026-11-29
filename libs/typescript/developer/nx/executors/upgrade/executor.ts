@@ -1,7 +1,7 @@
 import { Effect, Option, Path, Schema, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
-import { Dry } from '#/executor';
-import { dried, executor, spawned } from '#/inference';
+import { Dry } from '#/release';
+import { dried, executor, spawned } from '#/runtime';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

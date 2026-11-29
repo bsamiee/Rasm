@@ -1,6 +1,6 @@
 import { useAtom, useAtomMount, useAtomRefresh, useAtomSet, useAtomSubscribe, useAtomValue } from '@effect/atom-react';
-import { Issues } from '@rasm/ui/issues';
-import { ModalDialog } from '@rasm/ui/modal-dialog';
+import { Issues } from '@rasm/react-controls/issues';
+import { ModalDialog } from '@rasm/react-controls/modal-dialog';
 import { Array, Filter, Function, Match, Option, Predicate, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { AsyncResult, Atom } from 'effect/reactivity';
@@ -159,7 +159,7 @@ const DraftEditor = (state: Atom.Success<typeof draft>) => {
                     .orNull()}
                 {pending.length > 0 && (
                     <p id={uploadsId}>
-                        {format.quantity(pending.length, { one: (count) => `${count} file not uploaded`, other: (count) => `${count} files not uploaded` })}. Upload or remove before publishing or reloading{' '}
+                        {format.count(pending.length, { one: 'file not uploaded', other: 'files not uploaded' })}. Upload or remove before publishing or reloading{' '}
                         <button className="quiet-link" onClick={() => setTab('files')} type="button">
                             View uploads
                         </button>

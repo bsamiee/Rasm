@@ -5,7 +5,8 @@ import { type CreateNodes, type CreateNodesContext, createNodesFromFiles, normal
 import { quoteShellArg } from '@nx/devkit/internal';
 import { getRootTsConfigFileName } from '@nx/js';
 import web from '@nx/web/package.json' with { type: 'json' };
-import { type Anchor, aggregated, anchored, EXECUTORS, extended, fingerprinted, inferring, inside, manifested, namedInput, NxError, owned, packaged, type Pass, request, run, tokened, type Verbs, within } from '@rasm/nx/inference';
+import { aggregated, type Anchor, anchored, EXECUTORS, extended, fingerprinted, inferring, inside, manifested, namedInput, owned, type Pass, required, tokened, type Verbs, within } from '@rasm/nx/inference';
+import { NxError, request, run } from '@rasm/nx/runtime';
 import { Array, Effect, Option, Predicate, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -39,7 +40,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
     );
     const local = Option.liftThrowable((url: string) => normalizePath(relative(workspaceRoot, fileURLToPath(url))));
     const imported = Array.getSomes(loaded.map(([, specifier, parent]) => Option.as(Option.filter(local(parent), within), [specifier, parent] as const)));
-    const [{ packages: framed, linked }, { packages: reached }] = yield* Effect.all([packaged(named.map((name) => [name, main] as const)), packaged(imported)]);
+    const [{ packages: framed, linked }, { packages: reached }] = yield* Effect.all([required(named.map((name) => [name, main] as const)), required(imported)]);
     return {
         packages: [...framed, ...reached],
         linked,

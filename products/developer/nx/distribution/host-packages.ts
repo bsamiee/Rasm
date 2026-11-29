@@ -1,16 +1,18 @@
 import { hash } from 'node:crypto';
 import { constants, openAsBlob } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, posix, resolve } from 'node:path';
+import { basename, dirname, posix, resolve } from 'node:path';
 import { arch, argv, platform } from 'node:process';
 import { patch } from '@decimalturn/toml-patch';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import type { ExecutorContext } from '@nx/devkit';
 import { globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
-import { installed, packaged } from '@rasm/nx/executor';
-import { above, below, PLATFORM, spawned } from '@rasm/nx/inference';
-import { PluginsInfo, HOSTS as UXP } from '@rasm/uxp/manifest';
+import { above, below, PLATFORM } from '@rasm/nx/inference';
+import { installed, packaged } from '@rasm/nx/release';
+import { spawned } from '@rasm/nx/runtime';
+import { UxpManifest } from '@rasm/uxp/manifest';
+import { UxpPackage } from '@rasm/uxp/packaging';
 import { Array, Cause, Config, Console, Duration, Effect, FileSystem, Glob, Option, Path, pipe, Record, Result, Schedule, Schema, SemVer, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Ini, Toml, Yaml, Zip } from 'effect/encoding';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
@@ -87,10 +89,6 @@ const ANALYSIS = ['-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-Dis
 const FOLDERS = { build: 'package', test: 'report', pack: 'archive' } as const;
 const CREDENTIALS = { blender: 'BLENDER_EXTENSIONS_TOKEN', yak: 'YAK_TOKEN', chrome: 'CHROME_WEB_STORE_TOKEN' } as const;
 const WEBSTORE = { api: 'https://chromewebstore.googleapis.com', publisher: 'CHROME_WEB_STORE_PUBLISHER', poll: Duration.seconds(2), upload: Duration.minutes(5) } as const;
-const ADOBE: Partial<Record<NodeJS.Platform, Config.Config<string>>> = {
-    darwin: Config.succeed(join(homedir(), 'Library', 'Application Support', 'Adobe')),
-    win32: Config.map(Config.String('APPDATA'), (roaming) => join(roaming, 'Adobe')),
-};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -99,7 +97,6 @@ const Extension = Schema.Struct({ schema_version: Schema.String, id: Schema.Stri
 const Listed = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, platforms: Platforms })) });
 const Yak = Schema.Struct({ name: Schema.String, version: Schema.String, authors: Schema.Array(Schema.String), description: Schema.String });
 const Pushed = Schema.Struct({ distributions: Schema.Array(Schema.Struct({ filename: Schema.String })) });
-const Uxp = Schema.fromJsonString(Schema.Struct({ manifestVersion: Schema.Finite, id: Schema.String, name: Schema.String, version: Schema.String, host: Schema.Struct({ app: Schema.Literals(Struct.keys(UXP)), minVersion: Schema.String }) }));
 const Chrome = Schema.fromJsonString(Schema.Struct({ manifest_version: Schema.Literal(3), version: Schema.String, key: Schema.optionalKey(Schema.Uint8ArrayFromBase64) }));
 const Claude = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }));
 const Revision = Schema.Struct({ distributionChannels: Schema.Array(Schema.Struct({ crxVersion: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
@@ -341,43 +338,32 @@ const HOSTS: readonly Host[] = [
     {
         manifest: 'manifest.json',
         technology: 'uxp',
-        archive: '.ccx',
+        archive: UxpPackage.archive,
         output: '.',
-        read: (text) => Effect.succeed(Option.map(Schema.decodeOption(Uxp)(text), ({ id, version }) => ({ name: id, version }))),
+        read: (text) => Effect.succeed(Option.map(Schema.decodeOption(UxpManifest.Package)(text), ({ id, version }) => ({ name: id, version: SemVer.format(version) }))),
         write: exact,
         build: { executor: 'package', command: 'a zip archive named .ccx', pack: zipped },
         install: {
             command: "a copy swapped into the per-user UXP plug-in folder, with the plug-in's row swapped into the PluginsInfo registry of a host that reads one, then the removal of its earlier folders and CEP extension",
-            platforms: Object.keys(ADOBE),
+            platforms: UxpPackage.platforms,
             unpacked: true,
             run: Effect.fnUntraced(function* (found) {
-                const [fs, path, root] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.mapError(Effect.flatten(Effect.fromNullishOr(ADOBE[platform])), (cause) => new Cause.UnknownError(cause, `${platform} holds no per-user Adobe folder`))]);
-                const { id, name, version, host } = yield* Effect.mapError(Schema.decodeEffect(Uxp)(found.text), (cause) => new Cause.UnknownError(cause, `${found.at} holds no UXP manifest`));
-                const [registry, external, placed] = [path.join(root, ...PluginsInfo.file(host.app)), path.join(root, 'UXP', 'Plugins', 'External'), `$localPlugins/External/${id}_${version}`];
-                const before = yield* fs.readFileString(registry).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('{"plugins":[]}')));
-                const folders = yield* fs.readDirectory(external).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
-                const rows = (yield* Effect.mapError(Schema.decodeEffect(PluginsInfo)(before), (cause) => new Cause.UnknownError(cause, `${registry} holds no plugins array`))).plugins;
-                const held = rows.findIndex(({ pluginId }) => pluginId === id);
-                const row = { ...rows[held], hostMinVersion: host.minVersion, name, path: placed, pluginId: id, status: 'enabled', type: 'uxp', versionString: version };
-                const [target, plugin] = [path.join(external, `${id}_${version}`), yield* fs.makeTempDirectoryScoped()];
-                const earlier = [...folders.filter((folder) => folder.startsWith(`${id}_`)).map((folder) => path.join(external, folder)), ...Array.fromNullishOr(rows[held]?.path).map((at) => at.replace('$localPlugins', path.dirname(external))), path.join(root, 'CEP', 'extensions', id)];
+                const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+                const manifest = yield* Effect.mapError(Schema.decodeEffect(UxpManifest.Package)(found.text), (cause) => new Cause.UnknownError(cause, `${found.at} holds no UXP manifest`));
+                const [{ target, registry, earlier }, plugin] = yield* Effect.all([UxpPackage.placement(manifest), fs.makeTempDirectoryScoped()]);
                 yield* Effect.forEach(
                     found.names.map((file) => [path.join(found.at, file), path.join(plugin, file)] as const),
                     ([from, to]) => Effect.andThen(fs.makeDirectory(path.dirname(to), { recursive: true }), fs.copyFile(from, to)),
                     { discard: true },
                 );
-                const listed = yield* Effect.forEach(UXP[host.app].pluginsInfo ? [registry] : [], (to) =>
+                const listed = yield* Effect.forEach(Option.toArray(registry), ({ file, text }) =>
                     Effect.map(
-                        Effect.tap(fs.makeTempFileScoped(), (file) => fs.writeFileString(file, applyEdits(before, modify(before, ['plugins', held === -1 ? rows.length : held], row, {})))),
-                        (file) => [file, to] as const,
+                        Effect.tap(fs.makeTempFileScoped(), (written) => fs.writeFileString(written, text)),
+                        (written) => [written, file] as const,
                     ),
                 );
                 yield* installed([[plugin, target], ...listed]);
-                yield* Effect.forEach(
-                    Array.dedupe(earlier).filter((at) => path.relative(at, target) !== ''),
-                    (at) => fs.remove(at, { recursive: true, force: true }),
-                    { discard: true },
-                );
+                yield* Effect.forEach(earlier, (at) => fs.remove(at, { recursive: true, force: true }), { discard: true });
             }, Effect.scoped),
         },
     },

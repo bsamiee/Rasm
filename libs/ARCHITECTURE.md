@@ -1,89 +1,79 @@
 # [ARCHITECTURE]
 
-Library tiers, names, folders, and growth slots under `libs/`, every language alike.
+Library tiers, names, and folders under `libs/`, every language alike.
 
 ## [01]-[LIBRARIES]
 
 Libraries solve one problem of their field once, in general form, for every product that can read them:
-- Libraries state capability and take policy (paths, rule tables, names, URLs, runtimes, transports) as caller data
-- Libraries name no product and no agent harness, and their files, members, and descriptions word the field's concept
-- Host operations take typed host objects and return records, and addressing a host from another process is a concept of its own
-- Products keep logic no other product needs, and logic a second product needs moves into a library before a copy exists
+- Libraries state capability and take policy as caller data, naming no product
+- Host operations take typed host objects, and addressing a host from another process is a concept of its own
+- Logic a second product needs moves into a library before a copy exists
 
 ## [02]-[TIERS]
 
 Libraries sit in one tier, and imports point down the table alone:
 
-| [INDEX] | [TIER] | [FOLDER]                        | [HOLDS]                                            |
-| :-----: | :----- | :------------------------------ | :------------------------------------------------- |
-|  [01]   | Agent  | `ai/<category>/<package>`       | Agent protocols, harness mods, agent tools, output |
-|  [02]   | Host   | `<vendor>/<category>/<package>` | Facts and code of one vendor's applications        |
-|  [03]   | Field  | `<field>/<package>`             | Capability of a field, naming no vendor            |
-
-Host and field libraries import no `ai/` package and no `effect/ai` module, and field libraries import no host library.
+| [INDEX] | [TIER] | [FOLDER]                        | [HOLDS]                                     |
+| :-----: | :----- | :------------------------------ | :------------------------------------------ |
+|  [01]   | Agent  | `ai/<category>/<package>`       | Agent protocols, harness mods, agent tools  |
+|  [02]   | Host   | `<vendor>/<category>/<package>` | Facts and code of one vendor's applications |
+|  [03]   | Field  | `<field>/<package>`             | Capability of a field, naming no vendor     |
 
 ## [03]-[NAMES]
 
-Names take a bare field term only when their unit holds that field's concept whole, in general form:
-- Units holding one kind of N take that kind's qualifier: vendor, platform, tool, runtime, script, or format
-- Units pass when no sibling of another kind could sit beside them and claim the same name
-- Package names are global under `@rasm` and take their category as qualifier where another category can claim the word
-- Swift `package` declarations share one namespace across every module, so the test runs across modules
-- Folders and files name the concept they hold, never a mechanism (`rpcs`, `operations`, `host`), a plugin format, or a runtime
+Names take a bare field term only when their unit holds that field whole, in general form:
+- Units holding one kind of N take that kind's qualifier
+- Names state the concept a unit holds, never its mechanism, plugin format, or runtime
 - Names a host, wire format, or tool resolves stay exact
 
 ## [04]-[FOLDERS]
 
 Categories name a field outliving their members, and packages hold one concept of it:
 - Category folders hold categories or packages, never both
-- Package roots hold manifests, program configuration, and `PLACEMENT.txt`, and code sits in concept folders
-- `PLACEMENT.txt` states in at most 5 lines what joins the folder and what takes a new one
-- Growth slots are `placeholder/` folders holding `.gitkeep` and `PLACEMENT.txt`, one in each category expecting more members
-- Template folders a package holds no code for yet keep `.gitkeep`
+- Packages holding more than one concept keep code in concept folders under a root `PLACEMENT.txt`
+- `placeholder/` folders mark where siblings join a category, holding `PLACEMENT.txt` alone
+- Empty template folders keep `.gitkeep`
 
 ## [05]-[HOST_LIBRARIES]
 
 Vendors hold `applications/<application>` packages beside `platform/<package>` packages:
-- Application packages import platform and field packages, never another application package
-- Platform packages import no application package
-- Logic more than one application needs joins a platform package
-- Logic a reader outside the vendor can use joins a field library each application package adapts
-- Typesetting shows the rule: shaping, justification, and kashida sit in `graphics/typography`, and each application maps its own members onto its style type
-- Each application ships one plugin per product, and plugin identity, panels, and tools belong to that product
+- Application packages import platform and field packages, never one another
+- Logic more than one application needs joins a platform package, and logic any reader can use joins a field library
+- Products own their plugins, and libraries own no plugin identity, panel, or tool
 
-Application packages share one folder template, and a concept one host alone states takes a folder in that host's package:
+Application packages share one folder template, and a concept one host alone states takes its own folder:
 
-| [INDEX] | [FOLDER]       | [HOLDS]                                                                                   |
-| :-----: | :------------- | :---------------------------------------------------------------------------------------- |
-|  [01]   | `scripting/`   | Application service, object access, specifiers, guarded reads and writes, undo, envelopes |
-|  [02]   | `events/`      | Host events and notifications as streams                                                  |
-|  [03]   | `document/`    | Document model and its records                                                            |
-|  [04]   | `text/`        | Text, fonts, style mapping onto `graphics/typography`, kerning, runs                      |
-|  [05]   | `export/`      | Renders and file output                                                                   |
-|  [06]   | `workspace/`   | Panels, menus, tools, tool options, canvas input, shortcut sets                           |
-|  [07]   | `preferences/` | Preference files and preference objects                                                   |
-|  [08]   | `requests/`    | Records another process sends, keyed by specifier, with their handlers                    |
+| [INDEX] | [FOLDER]       | [HOLDS]                                                    |
+| :-----: | :------------- | :--------------------------------------------------------- |
+|  [01]   | `scripting/`   | Application service, object access, undo, script envelopes |
+|  [02]   | `events/`      | Host events as streams                                     |
+|  [03]   | `document/`    | Document model and its records                             |
+|  [04]   | `text/`        | Text and fonts mapped onto `graphics/typography`           |
+|  [05]   | `export/`      | Renders and file output                                    |
+|  [06]   | `workspace/`   | Panels, menus, tools, canvas input, shortcut sets          |
+|  [07]   | `preferences/` | Preference files and preference objects                    |
+|  [08]   | `requests/`    | Records another process sends, keyed by specifier          |
 
 ## [06]-[RUNTIMES]
 
 Application package code runs inside its application unless its file suffix names another runtime:
-- `.node.ts` runs outside the application on Node
-- `.es5.ts` runs in the ExtendScript or Acrobat JavaScript engine
-- Each runtime takes one TypeScript program selecting its files by suffix, as `*.workers.test.ts` selects the workerd program
-- `uxp` names the UXP platform package alone: manifests, plugin runtime, Spectrum controls, builds, packaging, and installs
+- `.node.ts` runs on Node, `.es5.ts` in ExtendScript or Acrobat JavaScript
+- Each runtime takes one TypeScript program selecting its files by suffix
+- `uxp` names the UXP platform package alone
 
 ## [07]-[PLACEMENT]
 
-Each new declaration goes to the first owner that states its subject:
-- Fact or behavior of one application -> `<vendor>/applications/<application>/<concept>`
-- Fact or behavior every application of a vendor shares -> `<vendor>/platform/<package>`
-- Behavior whose definition names no vendor -> field library
-- Tool schema, tool description, MCP resource, or agent instruction -> `ai/` package or product
-- Name, path, URL, port, or rule table of one product -> product, passed as caller data
+Each declaration goes to the first owner that states its subject:
+- Fact of one application -> its application package
+- Fact every application of a vendor shares -> that vendor's platform package
+- Behavior naming no vendor -> field library
+- Build of a target format -> its build tool's package, or the vendor platform package whose code it needs
+- Agent tool, resource, or instruction -> `ai/` package or product
+- Value of one product -> that product, passed as caller data
 
 ## [08]-[TYPESCRIPT]
 
-Packages sit at these paths, and each `placeholder/` marks a slot for the next member:
+Packages sit at these paths:
 
 ```text
 libs/typescript/
@@ -97,7 +87,6 @@ libs/typescript/
 │   │   └── placeholder/
 │   ├── tools/
 │   │   ├── applications/         @rasm/application-tools
-│   │   ├── typography/           @rasm/typography-tools
 │   │   └── placeholder/
 │   └── output/
 │       └── report/               @rasm/agent-report
@@ -123,12 +112,9 @@ libs/typescript/
 │   ├── automation/               @rasm/macos-automation
 │   ├── runtime/                  @rasm/macos-runtime
 │   └── darwin/                   @rasm/darwin
-├── linux/placeholder/
-├── windows/placeholder/
 ├── system/
 │   ├── process/                  @rasm/process
-│   ├── shell/                    @rasm/shell
-│   └── placeholder/
+│   └── shell/                    @rasm/shell
 ├── network/
 │   ├── rpc/                      @rasm/rpc
 │   └── ssh/                      @rasm/ssh
@@ -152,8 +138,7 @@ libs/typescript/
 │   └── placeholder/
 ├── developer/
 │   ├── nx/                       @rasm/nx
-│   ├── vite/                     @rasm/vite
-│   └── placeholder/
+│   └── vite/                     @rasm/vite
 ├── messaging/
 │   └── webhooks/                 @rasm/webhooks
 └── web/
@@ -165,7 +150,7 @@ libs/typescript/
 
 ## [09]-[SWIFT]
 
-Modules sit at these paths, and each `placeholder/` marks a slot for the next member:
+Modules sit at these paths:
 
 ```text
 libs/swift/
@@ -185,14 +170,13 @@ libs/swift/
 │   └── Telemetry/
 ├── distribution/
 │   └── Updater/
-├── macos/
-│   ├── SPI/
-│   ├── Runtime/
-│   ├── Privacy/
-│   ├── AppleEvents/
-│   ├── Automation/
-│   └── AutomationServer/
-└── creative-cloud/placeholder/
+└── macos/
+    ├── SPI/
+    ├── ProgramRuntime/
+    ├── Privacy/
+    ├── AppleEvents/
+    ├── Automation/
+    └── AutomationServer/
 ```
 
 Use `docs/typescript/Workspace.md` for manifests, entries, and imports.

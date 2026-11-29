@@ -2,10 +2,10 @@ import { createRequire, findPackageJSON } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
-import { inlineScript } from '@rasm/extendscript/vite';
+import { inlineExtendScript } from '@rasm/extendscript/vite';
 import { run } from '@rasm/process';
 import { checks } from '@rasm/vite/checks';
-import { singleExecutable } from '@rasm/vite/executable';
+import { singleExecutable } from '@rasm/vite/single-executable';
 import { Array, Effect, FileSystem, Struct } from 'effect';
 import type { Plugin, Rolldown, UserConfigFnPromise } from 'vite';
 
@@ -58,10 +58,10 @@ export default Effect.fnUntraced(
             plugins: [
                 checks(),
                 declarations,
-                inlineScript(resolved('@rasm/extendscript/host'), 'host'),
-                inlineScript(resolved('@rasm/acrobat/host'), 'dialogs'),
-                inlineScript(resolved('es5-shim'), 'shim'),
-                inlineScript(resolved('es5-shim/es5-sham.js'), 'sham'),
+                inlineExtendScript(resolved('@rasm/extendscript/host'), 'host'),
+                inlineExtendScript(resolved('@rasm/acrobat/scripting/dialogs.es5'), 'dialogs'),
+                inlineExtendScript(resolved('es5-shim'), 'shim'),
+                inlineExtendScript(resolved('es5-shim/es5-sham.js'), 'sham'),
                 yield* singleExecutable(join(directory, 'main.ts'), 'server'),
             ],
         };

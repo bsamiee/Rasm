@@ -1,11 +1,11 @@
-import { App } from '@rasm/hosting/app';
+import { WebApp } from '@rasm/web-hosting/app';
 import { ByteSize } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const hosting = new App({
+const hosting = new WebApp({
     name: 'hooks',
-    env: { POSTGRES_URL: App.Binding.postgres(), TAILSCALE_WEBHOOK_SECRET: App.Binding.secret() },
+    env: { POSTGRES_URL: WebApp.Binding.postgres(), TAILSCALE_WEBHOOK_SECRET: WebApp.Binding.secret() },
     allowed: [],
     targets: [],
     limits: { cpus: 1, memory: ByteSize.mebibytes(512) },

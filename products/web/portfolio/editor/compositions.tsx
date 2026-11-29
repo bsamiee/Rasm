@@ -1,8 +1,8 @@
 import { useAtomSet } from '@effect/atom-react';
-import { Choice } from '@rasm/ui/choice';
-import { MenuButton } from '@rasm/ui/menu-button';
-import { ModalDialog } from '@rasm/ui/modal-dialog';
-import { ReorderableList } from '@rasm/ui/reorderable-list';
+import { Choice } from '@rasm/react-controls/choice';
+import { MenuButton } from '@rasm/react-controls/menu-button';
+import { ModalDialog } from '@rasm/react-controls/modal-dialog';
+import { ReorderableList } from '@rasm/react-controls/reorderable-list';
 import { Array, Optic, Option, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { type Ref, useState } from 'react';
@@ -93,7 +93,7 @@ const Compositions = ({
         <>
             <div className="actions">
                 <h3 className="sequence-heading">
-                    Sequence <span>{format.quantity(entry.compositions.length, { one: (count) => `${count} composition`, other: (count) => `${count} compositions` })}</span>
+                    Sequence <span>{format.count(entry.compositions.length, { one: 'composition', other: 'compositions' })}</span>
                 </h3>
                 <button className="button button-outline" onClick={onUpload} type="button">
                     Add files
@@ -111,7 +111,7 @@ const Compositions = ({
                         actions={(keys) => (
                             <ModalDialog.Confirm
                                 {...confirmation}
-                                label={format.quantity(keys.size, { one: (count) => `Remove ${count} selected composition`, other: (count) => `Remove ${count} selected compositions` })}
+                                label={`Remove ${format.count(keys.size, { one: 'selected composition', other: 'selected compositions' })}`}
                                 onConfirm={() => setDraft(updateEntry(entry.id, Struct.evolve({ compositions: Array.filter((candidate) => !keys.has(candidate.id)) })))}
                             />
                         )}

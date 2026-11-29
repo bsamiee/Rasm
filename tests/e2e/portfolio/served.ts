@@ -4,8 +4,8 @@ import process from 'node:process';
 import { DatabaseSync } from 'node:sqlite';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
-import { App } from '@rasm/hosting/app';
-import { Access, Enrollment } from '@rasm/hosting/identity';
+import { WebApp } from '@rasm/web-hosting/app';
+import { Access, Enrollment } from '@rasm/web-hosting/identity';
 import { Presigned } from '@rasm/object-storage/storage';
 import { routed } from '@rasm/testing/playwright';
 import { Cause, Effect, FileSystem, Function, Layer, Schedule, Schema } from 'effect';
@@ -92,15 +92,15 @@ const served = Effect.gen(function* () {
     ]);
     const origin = `http://127.0.0.1:${port}`;
     const database = join(state, 'portfolio.sqlite');
-    const server = yield* ChildProcess.make(process.execPath, [join(bundle, App.bundle.environment, `${App.bundle.entry}.js`)], {
+    const server = yield* ChildProcess.make(process.execPath, [join(bundle, WebApp.bundle.environment, `${WebApp.bundle.entry}.js`)], {
         env: {
-            [App.bundle.portVariable]: `${port}`,
+            [WebApp.bundle.portVariable]: `${port}`,
             DB: database,
             BUCKET: STORAGE.bucket,
-            [App.bundle.signing.endpoint]: new URL(CorePaths.R2_S3, stored).href,
-            [App.bundle.signing.region]: 'auto',
-            [App.bundle.signing.key]: STORAGE.accessKeyId,
-            [App.bundle.signing.secret]: STORAGE.secretAccessKey,
+            [WebApp.bundle.signing.endpoint]: new URL(CorePaths.R2_S3, stored).href,
+            [WebApp.bundle.signing.region]: 'auto',
+            [WebApp.bundle.signing.key]: STORAGE.accessKeyId,
+            [WebApp.bundle.signing.secret]: STORAGE.secretAccessKey,
             [Access.variable]: access,
             [Enrollment.variable]: allowed,
         },
@@ -109,9 +109,9 @@ const served = Effect.gen(function* () {
         stderr: 'ignore',
     });
     yield* Effect.raceFirst(
-        Effect.retry(Effect.timeout(HttpClient.filterStatusOk(client).get(new URL(App.bundle.readiness, origin)), '1 second'), { schedule: Schedule.spaced('100 millis') }),
-        Effect.flatMap(server.exitCode, (code) => new Cause.UnknownError(code, `${product} exits ${code} before it answers ${App.bundle.readiness}`)),
-    ).pipe(Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`${product} answers no ${App.bundle.readiness} at ${origin} within 20 seconds`) }));
+        Effect.retry(Effect.timeout(HttpClient.filterStatusOk(client).get(new URL(WebApp.bundle.readiness, origin)), '1 second'), { schedule: Schedule.spaced('100 millis') }),
+        Effect.flatMap(server.exitCode, (code) => new Cause.UnknownError(code, `${product} exits ${code} before it answers ${WebApp.bundle.readiness}`)),
+    ).pipe(Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`${product} answers no ${WebApp.bundle.readiness} at ${origin} within 20 seconds`) }));
     const reset = Effect.gen(function* () {
         const held = yield* Effect.acquireDisposable(Effect.sync(() => new DatabaseSync(database, { timeout: 5000 })));
         const { script } = yield* Schema.decodeUnknownEffect(Cleared)(held.prepare(`SELECT group_concat(format('DELETE FROM "%w"', name), ';') AS script FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'`).get());

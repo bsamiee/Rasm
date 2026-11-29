@@ -6,7 +6,7 @@ One `RpcGroup` of schema-typed procedures is the contract servers, clients, prot
 
 ```ts
 const Failure = Schema.Union([Unmatched, Schema.ErrorInstance()]);
-const ApplicationRpcs = RpcGroup.make(
+const AutomationRpcs = RpcGroup.make(
     Rpc.make('events', { payload: { identifiers: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey) }, success: Event, stream: true }),
     Rpc.make('pressure', { success: Schema.Result(Pressure, Schema.ErrorInstance()), stream: true }),
     Rpc.make('act', { payload: { instance: ProcessInstance, ...Act.fields }, success: Act.Result, error: Failure }),

@@ -182,7 +182,7 @@ steps {
     }
     diagnostic_format = "gcc"
   }
-  local claudeCode = List("libs/typescript/ai/claude-code", "plugins/claude")
+  local claudeCode = List("libs/typescript/ai/harness/claude-code", "plugins/claude")
   ["oxlint"] = (Builtins.ox_lint) {
     depends = "ast-grep"
     exclude = claudeCode

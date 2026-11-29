@@ -1,0 +1,72 @@
+{
+    "name": "@rasm/macos-automation",
+    "version": "0.1.0",
+    "description": "Wire contract and Node client of the macOS automation server watching installed and running apps, with the installed-application listing, interface map, and plug-in interface description contract",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/macos/automation"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./client": "./client.ts",
+        "./element": "./element.ts",
+        "./act": "./act.ts",
+        "./capture": "./capture.ts",
+        "./event": "./event.ts",
+        "./instance": "./instance.ts",
+        "./installation": "./installation.ts",
+        "./failure": "./failure.ts",
+        "./installed": "./installed.ts",
+        "./interface-description": "./interface-description.ts",
+        "./interface-map": "./interface-map.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./client": "./dist/client.js",
+            "./element": "./dist/element.js",
+            "./act": "./dist/act.js",
+            "./capture": "./dist/capture.js",
+            "./event": "./dist/event.js",
+            "./instance": "./dist/instance.js",
+            "./installation": "./dist/installation.js",
+            "./failure": "./dist/failure.js",
+            "./installed": "./dist/installed.js",
+            "./interface-description": "./dist/interface-description.js",
+            "./interface-map": "./dist/interface-map.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@effect/sql-sqlite-node": "catalog:",
+        "@rasm/database": "workspace:*",
+        "@rasm/macos-runtime": "workspace:*",
+        "@rasm/matching": "workspace:*",
+        "@rasm/process": "workspace:*",
+        "@rasm/rpc": "workspace:*"
+    },
+    "devDependencies": {
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27"
+    }
+}

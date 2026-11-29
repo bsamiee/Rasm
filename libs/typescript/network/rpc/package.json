@@ -1,7 +1,7 @@
 {
     "name": "@rasm/rpc",
     "version": "0.1.0",
-    "description": "Effect RPC transports over a child process's standard streams and over redialing WebSocket links between peers and a server",
+    "description": "Effect RPC transports over a child process's standard streams and over redialing WebSocket links between peers and a server, with the identity, host events, and link path of a plugin inside an application",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -14,19 +14,27 @@
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
-        ".": "./transport.ts",
+        "./link": "./link.ts",
+        "./transport": "./transport.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
         "exports": {
-            ".": "./dist/transport.js",
+            "./link": "./dist/link.js",
+            "./transport": "./dist/transport.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
-        "@rasm/search": "workspace:*"
+        "@rasm/matching": "workspace:*"
     },
     "devDependencies": {
         "@types/node": "catalog:",

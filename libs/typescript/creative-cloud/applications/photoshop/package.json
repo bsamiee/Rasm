@@ -2,7 +2,7 @@
     "name": "@rasm/photoshop",
     "version": "0.1.0",
     "private": true,
-    "description": "Photoshop object model for UXP plugins, with modal scopes, history suspension, script evaluation, rendering, notifications of documents, tools, and modal states, and the current tool as an interface facet",
+    "description": "Photoshop object model inside the application, with modal scopes, history suspension, descriptor plays, script evaluation, PNG renders, notifications of documents, tools, and modal states, the current tool and its options as interface controls, canvas input, and on Node the tool names, shortcuts, and toolbar slots its shortcut sets and toolbar settings declare",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -15,22 +15,40 @@
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
-        "./uxp": "./uxp.ts",
+        "./events/notifications": "./events/notifications.ts",
+        "./export/png": "./export/png.ts",
+        "./scripting/application": "./scripting/application.ts",
+        "./workspace/canvas": "./workspace/canvas.ts",
+        "./workspace/shortcuts.node": "./workspace/shortcuts.node.ts",
+        "./workspace/toolbar": "./workspace/toolbar.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
         "exports": {
-            "./uxp": "./dist/uxp.js",
+            "./events/notifications": "./dist/events/notifications.js",
+            "./export/png": "./dist/export/png.js",
+            "./scripting/application": "./dist/scripting/application.js",
+            "./workspace/canvas": "./dist/workspace/canvas.js",
+            "./workspace/shortcuts.node": "./dist/workspace/shortcuts.node.js",
+            "./workspace/toolbar": "./dist/workspace/toolbar.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
-        "@rasm/applications": "workspace:*",
+        "@rasm/creative-cloud-installation": "workspace:*",
+        "@rasm/macos-automation": "workspace:*",
+        "@rasm/matching": "workspace:*",
         "@rasm/object-model": "workspace:*",
-        "@rasm/search": "workspace:*",
-        "@rasm/uxp": "workspace:*"
+        "@rasm/uxp": "workspace:*",
+        "ag-psd": "catalog:"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",

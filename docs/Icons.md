@@ -21,9 +21,9 @@ Builds derive every host form from masters into build output, and no painted or 
 - `resvg` rasterizes and `usvg` writes themed SVG, CLIs mise builds from their crates on Linux, as release binaries require their build runner's glibc
 - Release archives supply both CLIs on macOS and Windows
 - Build theming writes each host tone over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
-- `@rasm/mark` paints a `Tone` into a wrapper SVG placing a canvas at a whole pixel scale or artwork inside a padding for `resvg`
-- Tones come from a host library (`HOSTS` of `@rasm/uxp/manifest`, `Rasm.Rhino.props`), a web app's theme, or a product's own value (Chrome `config.brand`)
-- `@rasm/hosting/head` rasterizes web favicons, touch icons, and PWA icons through `@vite-pwa/assets-generator`
+- `@rasm/icons` paints a `Tone` into a wrapper SVG placing a canvas at a whole pixel scale or artwork inside a padding for `resvg`
+- Tones come from a host library (`UXP_HOSTS` of `@rasm/uxp/manifest`, `Rasm.Rhino.props`), a web app's theme, or a product's own value (Chrome `config.brand`)
+- `@rasm/web-hosting/head` rasterizes web favicons, touch icons, and PWA icons through `@vite-pwa/assets-generator`
 - `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size, from a release archive on Windows and its crate elsewhere
 - Hosts theming at run time (Blender preview tint, Apple template rendering) read an untinted master
 
@@ -36,8 +36,8 @@ Each host form, its build owner, and files it writes:
 |  [03]   | Rhino         | `Rasm.Rhino.targets`, `products/apps/rhino/Directory.Build.targets` | Theme pairs, `PlugIn.ico`, `icon.png`, `.rui`     |
 |  [04]   | Grasshopper 2 | `Rasm.Grasshopper.targets`                                          | Embedded `<TypeName>.ghicon` and `mark.ghicon`    |
 |  [05]   | Blender       | `rasm.extension.ui` at load and draw                                | Previews tinted per place, turned variants        |
-|  [06]   | Chrome        | `@rasm/vite/chrome`                                                 | Manifest PNG sizes                                |
-|  [07]   | Web           | `@rasm/hosting/head`                                                | ICO, touch and PWA icons, painted SVG, head links |
+|  [06]   | Chrome        | `@rasm/vite/chrome-extension`                                       | Manifest PNG sizes                                |
+|  [07]   | Web           | `@rasm/web-hosting/head`                                            | ICO, touch and PWA icons, painted SVG, head links |
 
 ## [03]-[APPLE]
 
@@ -57,7 +57,7 @@ UXP plugins draw every icon in Spectrum 2 outline, whatever set a host's own gly
 - Marks draw on Spectrum 2's 20-unit canvas inside its 1-unit safe area, panel glyphs on the host's 23-unit grid around it
 - Plugin list icons are `pluginList` PNGs at 24 and 48 pixels of the mark, its 20-unit canvas centred at 1 and 2 pixels per unit
 - Panel icons are `toolbar` PNGs at 23 and 46 pixels from `icons/<entrypoint id>.svg` of the plugin package, and a panel without one fails its build
-- Icons paint black for light themes and white for dark themes at the opacity of each host's own glyphs, stated in `HOSTS` of `@rasm/uxp/manifest`
+- Icons paint black for light themes and white for dark themes at the opacity of each host's own glyphs, stated in `UXP_HOSTS` of `@rasm/uxp/manifest`
 - Brand tiles, colored list icons, and copies of host glyphs stay out of every host form
 - Acrobat add-ons run no UXP and register one 20 x 20 ARGB outline glyph per `app.addToolButton`, gray between theme icons `0x6F6F6F` and `0xC2C2C2`
 

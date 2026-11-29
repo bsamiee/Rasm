@@ -1,4 +1,4 @@
-import { type Encoder, encode, isList, isPlain, isRecord, read } from '@rasm/object-model/host';
+import { type Encoder, encode, isList, isPlain, isRecord, read } from '@rasm/object-model/encoding.es5';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

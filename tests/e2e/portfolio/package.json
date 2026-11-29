@@ -13,9 +13,9 @@
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@playwright/test": "catalog:",
-        "@rasm/hosting": "workspace:*",
         "@rasm/object-storage": "workspace:*",
         "@rasm/testing": "workspace:*",
+        "@rasm/web-hosting": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "miniflare": "catalog:"

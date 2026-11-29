@@ -1,0 +1,14 @@
+{
+    "name": "@rasm/test-object-model",
+    "private": true,
+    "description": "@rasm/object-model suites over object specifiers, containment, host value encoding, and TypeScript declaration reading",
+    "type": "module",
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/object-model": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

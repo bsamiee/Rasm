@@ -4,11 +4,11 @@
 
 Closure parameters take the annotations the place their callee runs them demands. Root `Package.swift` enables `NonisolatedNonsendingByDefault`, so a nonisolated async function runs on its caller's actor:
 
-| [INDEX] | [CALLEE_RUNS_IT]                           | [ANNOTATION]                     | [SITE]                                         |
-| :-----: | :----------------------------------------- | :------------------------------- | :--------------------------------------------- |
-|  [01]   | In its own isolation before it returns     | None beyond `async`, `throws(E)` | `Watch.presenting(_:clock:_:)`, `Watch.spaced` |
-|  [02]   | Inside an actor the caller stands outside  | `@Sendable`, `Value: Sendable`   | `Watch.perform(on:_:)`                         |
-|  [03]   | In a child task, or after the call returns | `@escaping @Sendable`            | `race(_:against:)`, `Lockfile.withLocks`       |
+| [INDEX] | [CALLEE_RUNS_IT]                           | [ANNOTATION]                     | [SITE]                                                               |
+| :-----: | :----------------------------------------- | :------------------------------- | :------------------------------------------------------------------- |
+|  [01]   | In its own isolation before it returns     | None beyond `async`, `throws(E)` | `InstanceObserver.presenting(_:clock:_:)`, `InstanceObserver.spaced` |
+|  [02]   | Inside an actor the caller stands outside  | `@Sendable`, `Value: Sendable`   | `InstanceObserver.perform(on:_:)`                                    |
+|  [03]   | In a child task, or after the call returns | `@escaping @Sendable`            | `Task.race(_:against:)`, `Lockfile.withLocks`                        |
 
 Actors owning host handles run a caller's body beside them, and only its `Sendable` result leaves:
 
@@ -19,7 +19,7 @@ public func perform<Value: Sendable>(on ref: Int?, _ body: @Sendable (AXUIElemen
 }
 ```
 
-`perform` is a `Watch` member, and `resolve(_:)` reads the element a ref names from the actor's handle table:
+`perform` is an `InstanceObserver` member, and `resolve(_:)` reads the element a ref names from the actor's handle table:
 - `presenting` is `nonisolated`, so its body runs on the caller's actor, holds non-`Sendable` `SCWindow` and `SCContentFilter` values, and returns an unconstrained `Value`
 - Scoped members are generic over the body's `Value` and keep its typed error, as `Clock.measure` takes a `Void` closure and rethrows untyped
 - Scopes that learn a fact return it beside the value (`(value: Value, presentation: Presentation?)`)
@@ -41,7 +41,7 @@ Combinators take a named function in place of a closure literal restating one ca
 - Case constructors state the meaning a closure body restated: `.aggregated(Reason.die)` replaced `.mapError { error in AggregateError(first: Reason.die(error)) }`, and `map(LogEntry.Source.executable)` removed a tuple subject and the arm that built or omitted the case
 - Generic case constructors name each generic argument the surrounding expression leaves open
 - `@dynamicMemberLookup` on a `@CasePathable` enum turns each case into a key path to its optional associated value, the form `compactMap` and `flatMap` take
-- Closure literals stay where the body passes a second argument or joins calls (`map { file throws(ApplicationFailure) in try LaunchAgent(file, in: url) }`)
+- Closure literals stay where the body passes a second argument or joins calls (`map { file throws(RuntimeFailure) in try Self(file, in: bundle) }`)
 
 ## [03]-[PREDICATE_VALUES]
 
@@ -72,7 +72,7 @@ private static func metadataForm(of predicate: NSPredicate) -> NSPredicate? {
 - Refusals print the rule a caller passed through `predicateFormat`, and `NSCompoundPredicate` joins a library's clause with the caller's
 - `NSPredicate` declares no `Sendable` conformance, so a library shared across tasks takes a `@Sendable () -> NSPredicate` factory
 - Checks run per element keep each verdict by key in a `Mutex<[String: Bool]>` in place of parsing a predicate format per element
-- One fact holds one interval: `Model.swift` and `Watch.swift` each declared a modal window band and disagreed on utility and dock windows
+- One fact holds one interval: `InterfaceModel.swift` and `InstanceObserver.swift` each declared a modal window band and disagreed on utility and dock windows
 
 ## [04]-[DEPENDENCIES]
 
@@ -89,8 +89,8 @@ Libraries own their host calls and take as parameters what an application decide
 
 Function parameters that callers fill alike are the callee's own logic:
 
-| [INDEX] | [FORM]                            | [REPLACEMENT]                                           | [SITE]                                     |
-| :-----: | :-------------------------------- | :------------------------------------------------------ | :----------------------------------------- |
-|  [01]   | Closure every caller writes alike | Callee calls the member, merging targets a split forced | `Watches(recognize:)` to `Watches()`       |
-|  [02]   | Closure one caller wrote          | Plain value the callee's expression reads               | `close(interrupting:)` to `close(failed:)` |
-|  [03]   | Parameter no caller sets          | Deleted with every reader                               | `serve(…extra:)` and `Call<Extra>`         |
+| [INDEX] | [FORM]                            | [REPLACEMENT]                                           | [SITE]                                                   |
+| :-----: | :-------------------------------- | :------------------------------------------------------ | :------------------------------------------------------- |
+|  [01]   | Closure every caller writes alike | Callee calls the member, merging targets a split forced | `InstanceObservers(recognize:)` to `InstanceObservers()` |
+|  [02]   | Closure one caller wrote          | Plain value the callee's expression reads               | `close(interrupting:)` to `close(failed:)`               |
+|  [03]   | Parameter no caller sets          | Deleted with every reader                               | `serve(…extra:)` and `Call<Extra>`                       |

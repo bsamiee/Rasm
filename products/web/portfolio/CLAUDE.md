@@ -36,7 +36,7 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 
 ## [03]-[WORKER]
 
-[HANDLERS]: Worker is one Effect `Layer` graph, `serve` of `@rasm/hosting/server` under the `workerd` condition builds it once per isolate on its first invocation:
+[HANDLERS]: Worker is one Effect `Layer` graph, `serve` of `@rasm/web-hosting/server` under the `workerd` condition builds it once per isolate on its first invocation:
 - Operations are `Effect.fn` spans, `Effect.catchTag` turns SQL, schema, and platform failures into a logged `ServiceUnavailable`
 - `SqlClient` stores complete encoded documents and assets as JSON, object storage holds media bytes
 - Store reads decode joined JSON documents and asset collections through `PortfolioData` at store boundaries
@@ -124,11 +124,11 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 
 ## [07]-[HOSTING]
 
-[DECLARATION]: `hosting.config.ts` declares the app once as an `App`, and every runtime, projection, and deployment reads it:
+[DECLARATION]: `hosting.config.ts` declares the app once as a `WebApp`, and every runtime, projection, and deployment reads it:
 - `DB` is a `sqlite` store and `BUCKET` a `bucket` with its lifecycle rules and the CORS rule direct uploads need
 - `allowed` holds the addresses a sign-in accepts, `limits` the CPU count and memory of a container
 - `targets` holds `Cloudflare` alone
-- `cloudflare({ config: worker(hosting, config) })` in `vite.config.ts` projects the `App`, adding the assets binding and `MODE`
+- `cloudflare({ config: worker(hosting, config) })` in `vite.config.ts` projects the `WebApp`, adding the assets binding and `MODE`
 - `AWS_*` text bindings sign against miniflare route `CorePaths.R2_S3`, and deploy replaces them with an issued R2 token
 - Worker and Node load the same `server/main.ts`, which imports `hosting.config.ts` directly
 - `tsconfig.json` references one program per runtime: `tsconfig.app.json` browser code, `tsconfig.node.json` tool configs
@@ -140,7 +140,7 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 - Stack `<app>.cloudflare` creates each D1 database and R2 bucket a binding names, bucket lifecycle rules, and an Access application on the sign-in path
 - `--operation=destroy` on a disposable stack empties its bucket and removes every resource, reading the Build Output `build--vite` wrote
 
-[SERVERS]: `server/main.ts` passes the `App` and its routes to `serve` of `@rasm/hosting/server`, whose `workerd` condition serves the Worker and default condition the Node bundle:
+[SERVERS]: `server/main.ts` passes the `WebApp` and its routes to `serve` of `@rasm/web-hosting/server`, whose `workerd` condition serves the Worker and default condition the Node bundle:
 - Routes receive each binding by name: `DB` a database engine layer over D1 or Node SQLite, `BUCKET` an `ObjectStorage` layer over the R2 binding or S3
 - `ObjectStorage.sign` presigns through the `AWS_*` variables, resolving the endpoint against the served request and `S3_PUBLIC_ENDPOINT_URL` where browsers reach the bucket elsewhere
 - Workers write one JSON log record per console line, record each span in the Workers trace, and export at invocation end
@@ -148,10 +148,10 @@ Portfolio publishes architectural projects and studies as one server-rendered pa
 - Each server exports each signal its `OTEL_<SIGNAL>_EXPORTER` variable names
 - `.storybook/main.ts` sets `viteConfigPath: null` and takes the React plugin from `@rasm/testing/storybook`, so no `vite.config.ts` plugin runs
 - `siteHead` takes `icons/mark.svg` and `site/theme.css` tokens, emitting the ICO, Apple touch icon, painted SVG, `theme-color`, and `color-scheme`
-- `site/shell.tsx` states the content security policy of a production build, and the page adds the storage origin to `connect-src`
-- `Template.render` adds one nonce per response to `script-src` for scripts React streams, and sets no header for a shell with no policy
+- `site/page.tsx` states the content security policy of a production build, and the page adds the storage origin to `connect-src`
+- `Template.render` adds one nonce per response to `script-src` for scripts React streams, and sets no header for a page with no policy
 
-[IDENTITY]: Views and handlers read the signed-in user of each request through `Identity` of `@rasm/hosting/identity`, which owns the sign-in and sign-out paths:
+[IDENTITY]: Views and handlers read the signed-in user of each request through `Identity` of `@rasm/web-hosting/identity`, which owns the sign-in and sign-out paths:
 - `ACCESS` holds one `Access` as JSON, source `Forwarded` reading headers a proxy sets
 - `Access` source `Cloudflare` verifies a Cloudflare Access token from its header or `CF_Authorization` cookie
 - `vite dev` with no `ACCESS` serves a development sign-in page, and a production build with no `ACCESS` signs every request out

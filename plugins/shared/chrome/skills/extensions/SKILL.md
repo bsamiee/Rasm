@@ -30,7 +30,7 @@ Extensions are products at `products/apps/chrome/<name>/`, a private `@rasm/<nam
 
 Code calls `browser.<api>`, the same objects `chrome.<api>` names, and type names keep `chrome.` (`chrome.runtime.PlatformInfo`).
 
-`vite.config.ts` exports `chrome(import.meta.dirname)` of `@rasm/vite/chrome`, which builds an extension from its `manifest.json`:
+`vite.config.ts` exports `chrome(import.meta.dirname)` of `@rasm/vite/chrome-extension`, which builds an extension from its `manifest.json`:
 - Entries are the service worker `background.service_worker` names and each page `action.default_popup`, `side_panel.default_path`, and `options_ui.page` name
 - `build.target` is `chrome<minimum_chrome_version>`, and each entry writes at build root under the name its manifest key holds
 - `manifest.json` and each `_locales` file emit unchanged

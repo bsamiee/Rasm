@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
-import { packaged, released } from '@rasm/nx/executor';
-import { dried, executor, spawned, Words } from '@rasm/nx/inference';
+import { packaged, released } from '@rasm/nx/release';
+import { dried, executor, spawned, Words } from '@rasm/nx/runtime';
 import cf from 'cf/package.json' with { type: 'json' };
 import { Array, Cause, Config, Effect, FileSystem, Function, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
 import { APPCAST, NOTARY } from '#/targets';

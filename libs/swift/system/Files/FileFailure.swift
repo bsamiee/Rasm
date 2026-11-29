@@ -1,6 +1,6 @@
 package import CasePaths
-import Foundation
-package import Results
+package import Errors
+package import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -16,7 +16,7 @@ package struct FileFailure: ModuleError {
     package let subject: String
     package let reason: Reason
 
-    init(file: URL, reason: Reason) {
+    package init(file: URL, reason: Reason) {
         subject = file.path(percentEncoded: false)
         self.reason = reason
     }
@@ -26,5 +26,11 @@ package struct FileFailure: ModuleError {
             case .filesystem(let error): [NSUnderlyingErrorKey: error]
             case .unwatched, .held, .compromised: [:]
         }
+    }
+}
+
+extension FileFailure {
+    package static func ifPresent<Value>(_ file: URL, _ read: () throws -> Value) throws(FileFailure) -> Value? {
+        do { return try file.ifPresent(read) } catch { throw FileFailure(file: file, reason: .filesystem(error)) }
     }
 }

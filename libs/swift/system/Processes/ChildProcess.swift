@@ -1,5 +1,5 @@
+import Concurrency
 import Foundation
-import Results
 package import Subprocess
 import System
 
@@ -15,7 +15,7 @@ extension PlatformOptions {
 }
 
 extension Configuration {
-    func run<Input: InputProtocol, Output: OutputProtocol>(
+    package func run<Input: InputProtocol, Output: OutputProtocol>(
         input: Input,
         output: Output,
         body: (Execution<Input, Output, StringOutput<UTF8>>) async throws -> Void = { _ in },
@@ -37,49 +37,51 @@ extension Configuration {
         within timeout: Duration,
         input: some InputProtocol = .none,
     ) async throws(ProcessFailure) -> Output.OutputType {
-        try await withTimeout(timeout, expired: ProcessFailure(subject: "\(executable) \(arguments)", reason: .timedOut(timeout))) { () async throws(ProcessFailure) in
+        try await Task.withTimeout(timeout, expired: ProcessFailure(subject: "\(executable) \(arguments)", reason: .timedOut(timeout))) { () async throws(ProcessFailure) in
             try await run(input: input, output: output)
         }
     }
 }
 
-package func readLoginShellEnvironment(within timeout: Duration) async throws(ProcessFailure) -> [Environment.Key: String] {
-    let uid = getuid()
-    let subject = "User database entry of uid \(uid)"
-    let entry: (user: String, home: String, login: String)?
-    do throws(Errno) {
-        entry = try withUnsafeTemporaryAllocation(of: CChar.self, capacity: sysconf(_SC_GETPW_R_SIZE_MAX)) {
-            (buffer: UnsafeMutableBufferPointer<CChar>) throws(Errno) -> (user: String, home: String, login: String)? in
-            var record = unsafe passwd()
-            var found: UnsafeMutablePointer<passwd>?
-            let status = unsafe getpwuid_r(uid, &record, buffer.baseAddress, buffer.count, &found)
-            guard status == 0 else { throw Errno(rawValue: status) }
-            return unsafe found == nil ? nil : (String(cString: record.pw_name), String(cString: record.pw_dir), String(cString: record.pw_shell))
+extension Environment {
+    package static func loginShell(within timeout: Duration) async throws(ProcessFailure) -> [Key: String] {
+        let uid = getuid()
+        let subject = "User database entry of uid \(uid)"
+        let entry: (user: String, home: String, login: String)?
+        do throws(Errno) {
+            entry = try withUnsafeTemporaryAllocation(of: CChar.self, capacity: sysconf(_SC_GETPW_R_SIZE_MAX)) {
+                (buffer: UnsafeMutableBufferPointer<CChar>) throws(Errno) -> (user: String, home: String, login: String)? in
+                var record = unsafe passwd()
+                var found: UnsafeMutablePointer<passwd>?
+                let status = unsafe getpwuid_r(uid, &record, buffer.baseAddress, buffer.count, &found)
+                guard status == 0 else { throw Errno(rawValue: status) }
+                return unsafe found == nil ? nil : (String(cString: record.pw_name), String(cString: record.pw_dir), String(cString: record.pw_shell))
+            }
+        } catch {
+            throw ProcessFailure(subject: subject, reason: .system(error))
         }
-    } catch {
-        throw ProcessFailure(subject: subject, reason: .system(error))
-    }
-    guard case (let user, let home, let login)? = entry else { throw ProcessFailure(subject: subject, reason: .notFound) }
-    let shell = FilePath(login.isEmpty ? _PATH_BSHELL : login)
-    let marker = UUID().uuidString
-    let printed = try await Configuration(
-        executable: .path(shell),
-        arguments: ["-lc", "printf %s \(marker); exec /usr/bin/env -0"],
-        environment: .custom(["HOME": home, "LOGNAME": user, "PATH": _PATH_DEFPATH, "SHELL": shell.string, "USER": user]),
-        workingDirectory: FilePath(home),
-        platformOptions: .session,
-    )
-    .run(output: .string(limit: sysconf(_SC_ARG_MAX)), within: timeout)
-    guard let start = printed.firstRange(of: marker)?.upperBound else {
-        throw ProcessFailure(
-            subject: "Login shell \(shell.string) output",
-            DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "the marker printed before the environment is missing")),
+        guard case (let user, let home, let login)? = entry else { throw ProcessFailure(subject: subject, reason: .notFound) }
+        let shell = FilePath(login.isEmpty ? _PATH_BSHELL : login)
+        let marker = UUID().uuidString
+        let printed = try await Configuration(
+            executable: .path(shell),
+            arguments: ["-lc", "printf %s \(marker); exec /usr/bin/env -0"],
+            environment: .custom(["HOME": home, "LOGNAME": user, "PATH": _PATH_DEFPATH, "SHELL": shell.string, "USER": user]),
+            workingDirectory: FilePath(home),
+            platformOptions: .session,
         )
-    }
-    return Dictionary(
-        printed[start...].split(separator: "\0").lazy.compactMap { variable in
-            guard let equals = variable.firstIndex(of: "="), let key = Environment.Key(rawValue: String(variable[..<equals])) else { return nil }
-            return (key, String(variable[variable.index(after: equals)...]))
+        .run(output: .string(limit: sysconf(_SC_ARG_MAX)), within: timeout)
+        guard let start = printed.firstRange(of: marker)?.upperBound else {
+            throw ProcessFailure(
+                subject: "Login shell \(shell.string) output",
+                DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "the marker printed before the environment is missing")),
+            )
         }
-    ) { first, _ in first }
+        return Dictionary(
+            printed[start...].split(separator: "\0").lazy.compactMap { variable in
+                guard let equals = variable.firstIndex(of: "="), let key = Environment.Key(rawValue: String(variable[..<equals])) else { return nil }
+                return (key, String(variable[variable.index(after: equals)...]))
+            }
+        ) { first, _ in first }
+    }
 }

@@ -1,6 +1,7 @@
 import { basename, dirname, join, posix, relative, resolve } from 'node:path';
 import { normalizePath } from '@nx/devkit';
-import { above, below, inside, runner, Stated, spawned } from '@rasm/nx/inference';
+import { above, below, inside, Stated } from '@rasm/nx/inference';
+import { runner, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Context, Effect, Equivalence, FileSystem, Function, Graph, Layer, Option, Predicate, pipe, Record, Result, Schema, String, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import plugin from '#/package.json' with { type: 'json' };

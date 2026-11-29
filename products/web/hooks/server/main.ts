@@ -1,6 +1,6 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { PgClient } from '@effect/sql-pg';
-import { serve } from '@rasm/hosting/server';
+import { serve } from '@rasm/web-hosting/server';
 import { Layer } from 'effect';
 import { PersistedQueue } from 'effect/persistence';
 import hosting from '#/hosting.config';

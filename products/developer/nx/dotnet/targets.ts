@@ -2,7 +2,8 @@ import { basename, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RawProjectGraphDependency, TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { below, EXECUTORS, PLATFORM, removable, runner, tokened, type Verbs } from '@rasm/nx/inference';
+import { below, EXECUTORS, PLATFORM, removable, tokened, type Verbs } from '@rasm/nx/inference';
+import { runner } from '@rasm/nx/runtime';
 import { Array, Context, Layer, Option, Record, Ref, Schema } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 

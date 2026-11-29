@@ -1,6 +1,6 @@
-import { Choice } from '@rasm/ui/choice';
-import { Field } from '@rasm/ui/field';
-import { MenuButton } from '@rasm/ui/menu-button';
+import { Choice } from '@rasm/react-controls/choice';
+import { Field } from '@rasm/react-controls/field';
+import { MenuButton } from '@rasm/react-controls/menu-button';
 import { Match, Option, Record, String, Struct } from 'effect';
 import type { ReactNode } from 'react';
 import { choiceLayout, descriptionLabel, joinDetails, sheetLabel } from '#/media/labels';

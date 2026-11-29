@@ -1,8 +1,9 @@
 import { posix } from 'node:path';
 import { runExecutor } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { installed } from '@rasm/nx/executor';
-import { executor, inside, spawned, Words } from '@rasm/nx/inference';
+import { inside } from '@rasm/nx/inference';
+import { installed } from '@rasm/nx/release';
+import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Equivalence, FileSystem, Function, Option, Path, Predicate, pipe, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { ANALYSIS, engine, FOLDERS, Linked, zipped } from '#/host-packages';

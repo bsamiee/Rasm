@@ -2,25 +2,25 @@
 
 ## [01]-[ACCUMULATION]
 
-Independent steps all run, and the caller receives every rejection at once. Module `Results` declares the accumulating forms once:
+Independent steps all run, and the caller receives every rejection at once. Module `Errors` declares the accumulating forms once:
 
-| [INDEX] | [MEMBER]                  | [STATES]                                                            |
-| :-----: | :------------------------ | :------------------------------------------------------------------ |
-|  [01]   | `AggregateError<Element>` | `first` beside `remaining`, at least one failure by construction    |
-|  [02]   | `AggregateError(_:)`      | `nil` for an empty collection, the one path to no aggregate         |
-|  [03]   | `errors`, `map(_:)`       | Every failure in order, every failure retyped                       |
-|  [04]   | `Result.aggregated(_:)`   | One step's failure as a one-element aggregate through a transform   |
-|  [05]   | `combine(_:)`             | Pack of aggregate results to a tuple of successes, or every failure |
-|  [06]   | `traverse(_:_:)`          | One pass over a sequence to an array of successes, or every failure |
+| [INDEX] | [MEMBER]                        | [STATES]                                                            |
+| :-----: | :------------------------------ | :------------------------------------------------------------------ |
+|  [01]   | `AggregateError<Element>`       | `first` beside `remaining`, at least one failure by construction    |
+|  [02]   | `AggregateError(_:)`            | `nil` for an empty collection, the one path to no aggregate         |
+|  [03]   | `errors`, `map(_:)`             | Every failure in order, every failure retyped                       |
+|  [04]   | `Result.aggregated(_:)`         | One step's failure as a one-element aggregate through a transform   |
+|  [05]   | `AggregateError.combine(_:)`    | Pack of aggregate results to a tuple of successes, or every failure |
+|  [06]   | `AggregateError.traverse(_:_:)` | One pass over a sequence to an array of successes, or every failure |
 
 `Program.require()` requests each missing privacy grant, then reports every grant still missing beside a failed read of the app's designated requirement:
 
 ```swift
 let missing = Grant.allCases.filter { grant in !grant.isHeld }
-_ = try combine(identified, traverse(missing) { grant in Result(catching: grant.check).aggregated(\.self) }).get()
+_ = try AggregateError.combine(identified, AggregateError.traverse(missing) { grant in Result(catching: grant.check).aggregated(\.self) }).get()
 ```
 
-`identified` is a `Result<Data, AggregateError<ApplicationFailure>>`, and `check()` throws `ApplicationFailure`. A loop throwing at the first missing grant left every later grant unrequested:
+`identified` is a `Result<Data, AggregateError<RuntimeFailure>>`, and `check()` throws `PrivacyFailure`, which `aggregated` wraps in `RuntimeFailure`. A loop throwing at the first missing grant left every later grant unrequested:
 - `Result(catching:)` takes a typed throwing method by reference, synchronous or async, and keeps its error type
 - `aggregated` takes `\.self` to keep the module error, a case constructor to wrap it (`Reason.die`), or a closure filing a package refusal
 - Dependent steps of one element run in one closure returning an aggregate, and `traverse` still reports every element
@@ -82,18 +82,18 @@ public func send(_ query: String?, arguments: [String: AppleEventValue], target:
 `Task` declares its throwing initializers for `Failure == any Error` alone, throwing groups fix their failure to `any Error`, and `async let` has no typed form. Children return a typed `Result` through the async `Result(catching:)`, and the parent decides once:
 
 ```swift
-func register(_ agents: [LaunchAgent]) async throws(AggregateError<ApplicationFailure>) {
-    let registered: [Result<Void, ApplicationFailure>] = await withTaskGroup { group in
+func register(_ agents: [LaunchAgent]) async throws(AggregateError<RuntimeFailure>) {
+    let registered: [Result<Void, RuntimeFailure>] = await withTaskGroup { group in
         for agent in agents { group.addTask { await Result(catching: agent.register) } }
         return await Array(group)
     }
-    _ = try traverse(registered) { outcome in outcome.aggregated(\.self) }.get()
+    _ = try AggregateError.traverse(registered) { outcome in outcome.aggregated(\.self) }.get()
 }
 ```
 
-`register()` is a `@concurrent` method throwing `ApplicationFailure`. AsyncAlgorithms builds the `Array` from the group in completion order, every registration runs, and `traverse` reports each failed one:
-- Fixed counts bind each `async let` to a `Result` and read every binding in one `combine`
-- `race(_:against:)` and `withTimeout(_:expired:clock:_:)` from `Results` keep `Failure` typed through their task group
+`register()` is a `@concurrent` method throwing `RuntimeFailure`. AsyncAlgorithms builds the `Array` from the group in completion order, every registration runs, and `traverse` reports each failed one:
+- Fixed counts bind each `async let` to a `Result` and read every binding in one `AggregateError.combine`
+- `Task.race(_:against:)` and `Task.withTimeout(_:expired:clock:_:)` from `Concurrency` keep the failure typed through their task group
 
 ## [05]-[ENTRY_POINTS]
 

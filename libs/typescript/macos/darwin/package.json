@@ -15,12 +15,12 @@
     "type": "module",
     "sideEffects": false,
     "exports": {
-        ".": "./image.ts",
+        ".": "./darwin.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
         "exports": {
-            ".": "./dist/image.js",
+            ".": "./dist/darwin.js",
             "./package.json": "./package.json"
         },
         "access": "public"

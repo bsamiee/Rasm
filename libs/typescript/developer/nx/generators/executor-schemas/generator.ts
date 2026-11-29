@@ -1,7 +1,7 @@
 import { formatFiles, getProjects, readJson, type Tree, writeJson } from '@nx/devkit';
 import { loadTsFile, resolveImplementation, type SyncGeneratorResult } from '@nx/devkit/internal';
 import { Array, Effect, Equal, JsonSchema, Option, Path, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
-import { NxError, run } from '#/inference';
+import { NxError, run } from '#/runtime';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

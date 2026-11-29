@@ -1,16 +1,16 @@
-import { events, execute, MediaEncoder } from '@rasm/mediaencoder/uxp';
-import { EvaluationRpcs } from '@rasm/object-model/rpcs';
-import { Plugin, Uxp } from '@rasm/uxp/plugin';
+import { events } from '@rasm/mediaencoder/events/queue';
+import { execute, MediaEncoder } from '@rasm/mediaencoder/scripting/application';
+import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';
+import { Evaluation } from '@rasm/uxp/requests';
 import { Effect, Layer } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-Plugin.serve({
-    link: Plugin.dial({
-        application: Uxp.application,
-        group: EvaluationRpcs,
-        handlers: EvaluationRpcs.toLayer({ evaluate: ({ code }) => Effect.map(execute(code), (result) => ({ result })) }),
+UxpPlugin.serve({
+    layer: UxpPlugin.dial({
+        application: UxpHost.application,
+        group: Evaluation.Rpcs,
+        handlers: Evaluation.Rpcs.toLayer({ evaluate: ({ code }) => Effect.map(execute(code), (result) => ({ result })) }),
         events,
-        dialogs: Effect.void,
     }).pipe(Layer.provide(MediaEncoder.layer)),
 });

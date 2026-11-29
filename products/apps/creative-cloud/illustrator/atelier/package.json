@@ -4,13 +4,14 @@
     "description": "UXP plugin linking Illustrator to Atelier's MCP server",
     "type": "module",
     "dependencies": {
-        "@rasm/applications": "workspace:*",
         "@rasm/illustrator": "workspace:*",
+        "@rasm/macos-automation": "workspace:*",
         "@rasm/uxp": "workspace:*",
         "effect": "catalog:"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@rasm/mcp": "workspace:*",
         "@types/node": "catalog:",
         "vite": "catalog:"
     }

@@ -7,9 +7,9 @@
     ],
     "type": "module",
     "devDependencies": {
+        "@rasm/agent-report": "workspace:*",
         "@rasm/claude-code": "workspace:*",
         "@rasm/process": "workspace:*",
-        "@rasm/report": "workspace:*",
         "@rasm/shell": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",

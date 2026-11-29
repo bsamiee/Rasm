@@ -16,17 +16,14 @@
     "type": "module",
     "sideEffects": false,
     "exports": {
-        "./host": "./host.ts",
-        "./script": "./script.ts",
+        "./scripting/dialogs.es5": "./scripting/dialogs.es5.ts",
+        "./scripting/envelope.node": "./scripting/envelope.node.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
         "exports": {
-            "./host": "./dist/host.js",
-            "./script": "./dist/script.js",
+            "./scripting/dialogs.es5": "./dist/scripting/dialogs.es5.js",
+            "./scripting/envelope.node": "./dist/scripting/envelope.node.js",
             "./package.json": "./package.json"
         },
         "access": "public"

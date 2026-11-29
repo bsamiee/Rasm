@@ -2,7 +2,7 @@
     "name": "@rasm/illustrator",
     "version": "0.1.0",
     "private": true,
-    "description": "Illustrator object model for UXP plugins and do javascript scripts, with alert suppression, script evaluation, and PNG renders",
+    "description": "Illustrator object model inside the application, with dialog suppression, script evaluation, PNG captures, and the current tool, in ExtendScript the alert suppression around do javascript bodies, and on Node the preferences each build writes and the tool shortcuts its active shortcut set declares",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -15,23 +15,39 @@
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
-        "./script": "./script.ts",
-        "./uxp": "./uxp.ts",
+        "./export/capture": "./export/capture.ts",
+        "./preferences/preferences.node": "./preferences/preferences.node.ts",
+        "./scripting/alerts.es5": "./scripting/alerts.es5.ts",
+        "./scripting/application": "./scripting/application.ts",
+        "./workspace/shortcuts.node": "./workspace/shortcuts.node.ts",
+        "./workspace/toolbar": "./workspace/toolbar.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
         "exports": {
-            "./script": "./dist/script.js",
-            "./uxp": "./dist/uxp.js",
+            "./export/capture": "./dist/export/capture.js",
+            "./preferences/preferences.node": "./dist/preferences/preferences.node.js",
+            "./scripting/alerts.es5": "./dist/scripting/alerts.es5.js",
+            "./scripting/application": "./dist/scripting/application.js",
+            "./workspace/shortcuts.node": "./dist/workspace/shortcuts.node.js",
+            "./workspace/toolbar": "./dist/workspace/toolbar.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
+        "@rasm/creative-cloud-installation": "workspace:*",
         "@rasm/extendscript": "workspace:*",
+        "@rasm/macos-automation": "workspace:*",
+        "@rasm/matching": "workspace:*",
         "@rasm/object-model": "workspace:*",
-        "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*"
     },
     "devDependencies": {

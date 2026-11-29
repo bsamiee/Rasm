@@ -64,35 +64,37 @@ let ended: Result<Void, any Error>? = await withTaskGroup(of: Result<Void, any E
 
 ## [03]-[DEADLINES]
 
-Steps with a time budget race the work against a sleep in one group, and the first outcome decides. `Results` declares the race once for every module:
+Steps with a time budget race the work against a sleep in one group, and the first outcome decides. `Concurrency` declares the race once for every module, as static members of `Task`:
 
 ```swift
-public func withTimeout<Value: Sendable, Failure: Error>(
-    _ timeout: Duration,
-    expired: Failure,
-    clock: some Clock<Duration> = ContinuousClock(),
-    _ work: @escaping @Sendable () async throws(Failure) -> Value,
-) async throws(Failure) -> Value {
-    try await race(work) { (try? await clock.sleep(for: timeout)).map { .failure(expired) } }
-}
-
-private func race<Value: Sendable, Failure: Error>(
-    _ work: @escaping @Sendable () async throws(Failure) -> Value,
-    against rival: @escaping @Sendable () async -> Result<Value, Failure>?,
-) async throws(Failure) -> Value {
-    try await withTaskGroup(of: Result<Value, Failure>?.self) { group in
-        group.addTask(name: "work") { await Result(catching: work) }
-        group.addTask(name: "rival") { await rival() }
-        defer { group.cancelAll() }
-        for await case let outcome? in group { return outcome }
-        preconditionFailure("Task group ended without a work outcome")
+extension Task where Success == Never, Failure == Never {
+    package static func withTimeout<Value: Sendable, E: Error>(
+        _ timeout: Duration,
+        expired: E,
+        clock: some Clock<Duration> = SuspendingClock(),
+        _ work: @escaping @Sendable () async throws(E) -> Value,
+    ) async throws(E) -> Value {
+        try await race(work) { (try? await clock.sleep(for: timeout)).map { .failure(expired) } }
     }
-    .get()
+
+    private static func race<Value: Sendable, E: Error>(
+        _ work: @escaping @Sendable () async throws(E) -> Value,
+        against rival: @escaping @Sendable () async -> Result<Value, E>?,
+    ) async throws(E) -> Value {
+        try await withTaskGroup(of: Result<Value, E>?.self) { group in
+            group.addTask(name: "work") { await Result(catching: work) }
+            group.addTask(name: "rival") { await rival() }
+            defer { group.cancelAll() }
+            for await case let outcome? in group { return outcome }
+            preconditionFailure("Task group ended without a work outcome")
+        }
+        .get()
+    }
 }
 ```
 
 `expired` is the caller's own failure (`ProcessFailure(subject: subject, reason: .timedOut(timeout))`), its reason holding the budget. `cancelAll()` stops the losing child, and the group returns once that child ends, so work that never suspends holds the group until it checks cancellation. Cancelling the caller ends the sleep with no outcome, and the cancelled work's own outcome decides. The work child always yields, and a fallback outcome naming `expired` in place of `preconditionFailure` reports a timeout that never happened:
-- Public `race(_:against:)` takes a rival ending only by failing (a lock heartbeat), and the work's outcome ends the rival
+- Package `Task.race(_:against:)` takes a rival ending only by failing (a lock heartbeat), and the work's outcome ends the rival
 - Waits for one event pass the event's stream as the work (`replies.first { _ in true }`), in place of a `merge` with a timer mapped to `nil`
 - Deadlines handed down a call tree are one `C.Instant` every nested step sleeps `until:`, and a step with its own budget takes a `Duration`
 

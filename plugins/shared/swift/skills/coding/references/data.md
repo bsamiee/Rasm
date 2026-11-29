@@ -72,11 +72,11 @@ enum AppleEventValue: Sendable {
             case .number(let value): .success((types.contains("integer") ? Int32(exactly: value) : nil).map(NSAppleEventDescriptor.init(int32:)) ?? NSAppleEventDescriptor(double: value))
             case .text(let text): .success(NSAppleEventDescriptor(string: text))
             case .list(let items):
-                traverse(items) { item in item.descriptor(as: types) }.map { items in
+                AggregateError.traverse(items) { item in item.descriptor(as: types) }.map { items in
                     items.reduce(into: NSAppleEventDescriptor.list()) { list, item in list.insert(item, at: list.numberOfItems + 1) }
                 }
             case .specifier(let want, let key, let from):
-                combine(key.descriptor(as: ["integer"]), from.descriptor(as: [])).flatMap { key, container in
+                AggregateError.combine(key.descriptor(as: ["integer"]), from.descriptor(as: [])).flatMap { key, container in
                     [(keyAEDesiredClass, NSAppleEventDescriptor(typeCode: want)), (keyAEKeyData, key), (keyAEContainer, container)]
                         .reduce(into: NSAppleEventDescriptor.record()) { record, field in record.setDescriptor(field.1, forKeyword: AEKeyword(field.0)) }
                         .coerce(toDescriptorType: DescType(typeObjectSpecifier))

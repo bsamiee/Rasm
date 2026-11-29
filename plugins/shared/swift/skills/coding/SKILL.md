@@ -57,7 +57,7 @@ Function types state each effect of a call on the function that performs it:
 Functions are total when every input they accept reaches a declared outcome. Narrow input to a validated type or widen outcome to an `Optional` or typed throw:
 - Failable `init?` constructs a value whose only failure is absence, `init(_:) throws(E)` constructs one whose failure has a reason
 - Narrower input types delete a throwing path: `ElementAction.set` takes the four cases of `Fact.Scalar` in place of `JSONValue`, and its `malformed` reason left the error
-- Higher-order functions are generic over their closure's error, taking `(T) throws(E) -> U` and throwing `E` themselves (`withTimeout(_:expired:clock:_:)` from `Results`)
+- Higher-order functions are generic over their closure's error, taking `(T) throws(E) -> U` and throwing `E` themselves (`Task.withTimeout(_:expired:clock:_:)` from `Concurrency`)
 - Closure literals that throw state `throws(E)`, an unannotated one infers `any Error`, and one that never throws binds `E` to `Never`
 
 `map`, `filter`, `count(where:)`, `Optional.map`, and `Optional.flatMap` keep `E`. Rethrowing members (`reduce`, `compactMap`, `first(where:)`, `contains(where:)`, `allSatisfy`, `sorted(by:)`) widen `E` to `any Error`. Typed steps run through a typed member, and the rethrowing member takes the non-throwing remainder.
@@ -228,7 +228,7 @@ Step signatures and the dependence between steps select the operator:
 |  [05]   | `[T]` with `T throws(E) -> U`   | `map` with a throwing closure | Stops at the first failure                           |
 |  [06]   | `[T]` with an aggregate step    | `traverse`                    | Runs every step, keeps every success or failure      |
 
-`Results` declares `AggregateError`, `combine`, `traverse`, and `aggregated`, which lifts one step's failure into an aggregate, once for every module:
+`Errors` declares `AggregateError` with its `combine` and `traverse` members, and `aggregated`, which lifts one step's failure into an aggregate, once for every module:
 - Steps stay in one outcome form through the pipeline
 - Nested optionals and nested results stay nested, and consumers match the inner layer once
 

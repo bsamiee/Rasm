@@ -1,0 +1,68 @@
+{
+    "name": "@rasm/vite",
+    "version": "0.1.0",
+    "description": "Vite plugins and configs failing a build on Rolldown warnings that break output, building Chrome extensions from manifest.json, Claude Code plugins from hooks/hooks.json, and a signed Node single executable from one entry",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/developer/vite"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./checks": "./checks.ts",
+        "./chrome-extension": "./chrome-extension.ts",
+        "./claude-code-plugin": "./claude-code-plugin.ts",
+        "./single-executable": "./single-executable.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./checks": "./dist/checks.js",
+            "./chrome-extension": "./dist/chrome-extension.js",
+            "./claude-code-plugin": "./dist/claude-code-plugin.js",
+            "./single-executable": "./dist/single-executable.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/icons": "workspace:*",
+        "@rasm/process": "workspace:*"
+    },
+    "devDependencies": {
+        "@types/culori": "catalog:",
+        "@types/node": "catalog:",
+        "culori": "catalog:",
+        "effect": "catalog:",
+        "vite": "catalog:"
+    },
+    "peerDependencies": {
+        "culori": "catalog:peers",
+        "effect": "catalog:peers",
+        "vite": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "culori": {
+            "optional": true
+        },
+        "effect": {
+            "optional": true
+        }
+    },
+    "engines": {
+        "node": ">=27"
+    }
+}

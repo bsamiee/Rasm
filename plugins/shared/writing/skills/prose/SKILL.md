@@ -203,7 +203,7 @@ Code files hold section dividers and tool directives alone, laid out by the file
 - Commit and pull request bodies state past facts
 - Commit types mark behavior: `feat` adds, `fix` corrects, `refactor` reworks, and `perf` improves performance
 - Changes with no product behavior use `build`, `ci`, `docs`, `test`, `style`, or `chore`
-- Commit scopes are the exact name `nx show projects` prints (`@rasm/ui`, never `ui`), changes across projects omit scope, and the commit-msg hook refuses others
+- Commit scopes are the exact name `nx show projects` prints (`@rasm/react-controls`, never `ui`), changes across projects omit scope, and the commit-msg hook refuses others
 - Comments warning of a wrong call result go; calls use parameters or forms that return the required result
 
 ## [06]-[PROCESS]

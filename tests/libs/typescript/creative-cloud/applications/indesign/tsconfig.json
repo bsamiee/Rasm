@@ -2,9 +2,13 @@
     "extends": "../../../../../../libs/typescript/creative-cloud/platform/uxp/tsconfig.base.json",
     "compilerOptions": {
         "noEmit": true,
+        "paths": { "adobe:indesign": ["${configDir}/node_modules/indesign-uxp-types/flat/module.d.ts"] },
         "types": ["node", "@adobe-uxp-types/uxp/with-protocol"]
     },
     "references": [
+        {
+            "path": "../../../../../../libs/typescript/macos/automation"
+        },
         {
             "path": "../../../../../../libs/typescript/creative-cloud/applications/indesign"
         },

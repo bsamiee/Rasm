@@ -1,4 +1,4 @@
-import type { Verdict } from '@rasm/policy/policy';
+import type { Verdict } from '@rasm/agent-policy/policy';
 import { run } from '@rasm/process';
 import type { Invocation } from '@rasm/shell/invocation';
 import { Array, Effect, FileSystem, Function, Option, Path } from 'effect';

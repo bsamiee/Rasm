@@ -3,7 +3,8 @@ import { basename, delimiter, join, posix, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { normalizePath } from '@nx/devkit';
-import { below, inside, runner } from '@rasm/nx/inference';
+import { below, inside } from '@rasm/nx/inference';
+import { runner } from '@rasm/nx/runtime';
 import { Array, Cause, Combiner, Context, Effect, Equal, FileSystem, Function, Graph, Layer, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, SemVer } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 

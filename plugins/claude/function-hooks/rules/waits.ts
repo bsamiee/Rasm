@@ -1,6 +1,6 @@
-import type { Table, Verdict } from '@rasm/policy/policy';
+import type { Table, Verdict } from '@rasm/agent-policy/policy';
 import { Writer } from '@rasm/process/tree';
-import { Call } from '@rasm/report';
+import { Call } from '@rasm/agent-report';
 import type { Invocation } from '@rasm/shell/invocation';
 import { Array, Duration, Effect, Function, Match, Option, Path, Result } from 'effect';
 import { Host, NetAddress } from 'effect/net';

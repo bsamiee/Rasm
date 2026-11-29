@@ -1,16 +1,18 @@
 import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { isSea } from 'node:sea';
-import type { Application } from '@rasm/creative-cloud-desktop/application';
-import { readCoreOmv } from '@rasm/extendscript/node';
-import { Output } from '@rasm/mcp/cli';
+import { readDocuments } from '@rasm/aftereffects/scripting/declarations.node';
+import type { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
+import { readCoreOmv, readOmv } from '@rasm/extendscript/node';
+import { Unmatched } from '@rasm/matching';
+import { Folders } from '@rasm/mcp/cli';
 import { registerResourceTemplate } from '@rasm/mcp/resource';
-import { Server } from '@rasm/mcp/server';
+import { Handles } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Declaration } from '@rasm/object-model/model';
-import { readDocuments, readManifest, readOmv, readTypeScript } from '@rasm/object-model/node';
-import { Unmatched } from '@rasm/search/unmatched';
-import { HOSTS } from '@rasm/uxp/manifest';
+import { readManifest } from '@rasm/mediaencoder/scripting/declarations.node';
+import { Declaration } from '@rasm/object-model/declaration';
+import { readTypeScript } from '@rasm/object-model/typescript-declarations.node';
+import { UXP_HOSTS } from '@rasm/uxp/manifest';
 import base from '@rasm/uxp/tsconfig.base.json' with { type: 'json' };
 import { Array, Cause, Context, Duration, Effect, Exit, FileSystem, Layer, Option, Order, Path, Record, Schema, Scope, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { McpSchema } from 'effect/ai';
@@ -22,11 +24,12 @@ type Finding = Effect.Success<ReturnType<Effect.Success<ReturnType<Effect.Succes
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const DECLARATIONS = { name: 'declarations', platform: ['cache', 'declarations'] } as const;
 const UXP = { types: ['@adobe/cc-ext-uxp-types/uxp'], lib: base.compilerOptions.lib.filter((name) => name !== 'dom') };
 const CHECKED = {
-    photoshop: { product: HOSTS.PS.product, root: '@types/photoshop', ...UXP, preamble: "declare function require(id: 'photoshop'): typeof import('photoshop');\ndeclare function resolve(specifier: string): unknown;", enumeration: Option.none<string>() },
-    premierepro: { product: HOSTS.premierepro.product, root: '@adobe/premierepro', ...UXP, preamble: "declare function require(id: 'premierepro'): import('@adobe/premierepro').premierepro;\ndeclare function resolve(specifier: string): unknown;", enumeration: Option.none<string>() },
-    indesign: { product: HOSTS.ID.product, root: 'indesign-uxp-types/flat', ...UXP, types: [...UXP.types, 'indesign-uxp-types'], preamble: "declare function require(id: 'indesign'): typeof import('indesign');", enumeration: Option.some('Enumeration') },
+    photoshop: { product: UXP_HOSTS.PS.product, root: '@types/photoshop', ...UXP, preamble: "declare function require(id: 'photoshop'): typeof import('photoshop');\ndeclare function resolve(specifier: string): unknown;", enumeration: Option.none<string>() },
+    premierepro: { product: UXP_HOSTS.premierepro.product, root: '@adobe/premierepro', ...UXP, preamble: "declare function require(id: 'premierepro'): import('@adobe/premierepro').premierepro;\ndeclare function resolve(specifier: string): unknown;", enumeration: Option.none<string>() },
+    indesign: { product: UXP_HOSTS.ID.product, root: 'indesign-uxp-types/flat', ...UXP, types: [...UXP.types, 'indesign-uxp-types'], preamble: "declare function require(id: 'indesign'): typeof import('indesign');", enumeration: Option.some('Enumeration') },
 } as const;
 const PRODUCTS = Record.fromIterableWith(Record.toEntries(CHECKED), ([host, { product }]) => [product, host] as const);
 
@@ -38,8 +41,8 @@ const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffe
 
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
-        const [{ installed: rows }, server, { folder: stored }, files, posix, scope] = yield* Effect.all([Applications, Server, Output, FileSystem.FileSystem, Path.Path, Effect.scope]);
-        const shared = Effect.provideContext(readCoreOmv(stored('ExtendScript', 'declarations')), yield* Effect.context<Effect.Services<ReturnType<typeof readCoreOmv>>>());
+        const [{ installed: rows }, server, { folder: stored }, files, posix, scope] = yield* Effect.all([Applications, Handles, Folders, FileSystem.FileSystem, Path.Path, Effect.scope]);
+        const shared = Effect.provideContext(readCoreOmv(stored('ExtendScript', DECLARATIONS)), yield* Effect.context<Effect.Services<ReturnType<typeof readCoreOmv>>>());
         const opened = yield* Effect.cached(Scope.provide(readTypeScript(Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea), join(import.meta.dirname, 'node_modules')), scope));
         const compiled = yield* Effect.all(Record.map(CHECKED, (row) => Effect.cached(Effect.flatMap(opened, (open) => open(Struct.omit(row, ['product']))))));
         const installed = Effect.gen(function* () {
@@ -56,19 +59,19 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
             Effect.cached(Effect.flatMap(installed, (text) => readOmv([text]))),
         ]);
         const illustrator = whole.pipe(
-            Effect.tapCause((cause) => Effect.logWarning('Illustrator pages lack the core ExtendScript classes', cause)),
+            Effect.tapCause((cause) => Effect.logWarning('Illustrator declarations lack the core ExtendScript classes', cause)),
             Effect.catchCause(() => partial),
         );
         const mediaencoder = Effect.gen(function* () {
             const { url } = yield* Effect.fromOption(
-                Array.findFirst(yield* SubscriptionRef.get(rows), (row) => row.product === HOSTS.ame.product),
-                () => new Cause.NoSuchElementError(`No installed application with product code ${HOSTS.ame.product}`),
+                Array.findFirst(yield* SubscriptionRef.get(rows), (row) => row.product === UXP_HOSTS.ame.product),
+                () => new Cause.NoSuchElementError(`No installed application with product code ${UXP_HOSTS.ame.product}`),
             );
             return yield* readManifest(yield* files.readFileString(yield* posix.fromFileUrl(new URL('Contents/Resources/json/ScriptingAPIManifest.json', url))));
         });
-        const paged = { illustrator, ...(yield* Effect.all({ mediaencoder: Effect.cached(mediaencoder), aftereffects: files.stream(join(import.meta.dirname, 'aftereffects.jsonl')).pipe(readDocuments, Effect.cached) })) };
-        const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<typeof paged.illustrator>, Effect.Error<(typeof paged)[keyof typeof paged]>>> = { ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))), ...paged };
-        const refuse = Effect.fnUntraced(function* (row: Application, line: (at: number) => Option.Option<number>, host: keyof typeof CHECKED, listed: Array.NonEmptyReadonlyArray<Finding>) {
+        const catalogs = { illustrator, ...(yield* Effect.all({ mediaencoder: Effect.cached(mediaencoder), aftereffects: files.stream(join(import.meta.dirname, 'aftereffects.jsonl')).pipe(readDocuments, Effect.cached) })) };
+        const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<typeof catalogs.illustrator>, Effect.Error<(typeof catalogs)[keyof typeof catalogs]>>> = { ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))), ...catalogs };
+        const refuse = Effect.fnUntraced(function* (row: InstalledProduct, line: (at: number) => Option.Option<number>, host: keyof typeof CHECKED, listed: Array.NonEmptyReadonlyArray<Finding>) {
             const { index } = yield* resolved[host];
             const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(listed, Struct.get('declared')))), [...index.classes, ...index.enumerations]);
             const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}`, description: `Declaration of ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model`, description: 'Every class and enumeration the declarations state' }];
@@ -78,7 +81,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                 [`${row.name} declarations refuse the body before it runs:`, ...Array.map(listed, (each) => Option.match(Option.flatMap(each.line, line), { onNone: () => each.text, onSome: (at) => `line ${at}: ${each.text}` })), `Read ${Array.map(linked, Struct.get('uri')).join(', ')}`].join('\n'),
             );
         });
-        const check = (row: Application, program: string, line: (at: number) => Option.Option<number>) =>
+        const check = (row: InstalledProduct, program: string, line: (at: number) => Option.Option<number>) =>
             Option.match(Record.get(PRODUCTS, row.product), {
                 onNone: () => Effect.void,
                 onSome: (host) =>
@@ -87,7 +90,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                         Effect.flatMap(Array.match({ onEmpty: () => Effect.void, onNonEmpty: (listed) => refuse(row, line, host, listed) })),
                     ),
             });
-        return { index: (host: typeof Host.Type) => Effect.map(resolved[host], Struct.get('index')), page: (host: typeof Host.Type, name: string) => Effect.flatMap(resolved[host], (held) => held.page(name)), check };
+        return { index: (host: typeof Host.Type) => Effect.map(resolved[host], Struct.get('index')), definition: (host: typeof Host.Type, name: string) => Effect.flatMap(resolved[host], (held) => held.definition(name)), check };
     }),
 }) {
     static readonly layer = Layer.effect(Declarations, Declarations.make);
@@ -98,7 +101,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const declarations = Effect.gen(function* () {
-    const { index, page } = yield* Declarations;
+    const { index, definition } = yield* Declarations;
     const names = (input: string, host: typeof Host.Type | undefined) =>
         UndefinedOr.match(host, {
             onUndefined: () => Effect.succeed(Array.empty<string>()),
@@ -118,7 +121,7 @@ const declarations = Effect.gen(function* () {
         schema: Declaration,
         changes: Stream.empty,
         completion: { host: () => Effect.succeed([...Host.literals]), name: (input, { host }) => names(input, host) },
-        content: (_, host, name) => page(host, name),
+        content: (_, host, name) => definition(host, name),
     });
 });
 

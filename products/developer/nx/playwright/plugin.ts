@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { type CreateNodes, type CreateNodesContext, createNodesFromFiles, hashArray, normalizePath } from '@nx/devkit';
 import { emitPluginWorkerLog, getDaemonClientEnvGeneration, globWithWorkspaceContext, hashObject, quoteShellArg } from '@nx/devkit/internal';
-import { type Anchor, aggregated, anchored, EXECUTORS, extended, fingerprinted, inferring, manifested, namedInput, NxError, owned, packaged, type Pass, PLATFORM, request, run, tokened, within } from '@rasm/nx/inference';
+import { aggregated, type Anchor, anchored, EXECUTORS, extended, fingerprinted, inferring, manifested, namedInput, owned, type Pass, PLATFORM, required, tokened, within } from '@rasm/nx/inference';
+import { NxError, request, run } from '@rasm/nx/runtime';
 import { Array, Effect, Filter, flow, Option, Record, Result, Schema, String, Struct } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 
@@ -60,7 +61,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, r
             Filter.fromPredicateOption(([url]) => workspaced(url)),
         ),
     ]);
-    const { packages } = yield* packaged(
+    const { packages } = yield* required(
         Array.filterMap(
             edges,
             Filter.fromPredicateOption(([, specifier, parent]) => Option.as(workspaced(parent), [specifier, parent] as const)),

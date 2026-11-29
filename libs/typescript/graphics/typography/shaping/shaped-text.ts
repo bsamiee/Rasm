@@ -1,8 +1,9 @@
 import { Array, Effect, Equal, Function, Number, Option, Record, Schema, SchemaGetter, SchemaIssue, Struct, Tuple } from 'effect';
 import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, otTagToLanguage, otTagToScript, shape } from 'harfbuzzjs';
-import { Settings, Tag } from '#/settings';
-import type { Face } from '#/shaping/face';
-import { Span } from '#/shaping/word';
+import type { Face } from '#/font/face';
+import { scriptPositioning } from '#/scripts/layout';
+import { Span } from '#/shaping/segmentation';
+import { TextStyle, Tag } from '#/style';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -26,7 +27,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             class: GlyphClasses.annotate({ description: 'GDEF glyph class' }),
             flags: Schema.Array(GlyphFlags).annotate({ description: 'HarfBuzz glyph flags, UNSAFE_TO_CONCAT and SAFE_TO_INSERT_TATWEEL with their PRODUCE run flag' }),
         }),
-    ).annotate({ description: 'Visual order, positions in em, marks moved by settings mark offset away from their base' }),
+    ).annotate({ description: 'Visual order, positions in em, marks placed by each script positioning its style offsets' }),
     missing: Schema.Array(Schema.String).annotate({ description: 'Characters with no glyph, default-ignorables excluded' }),
 }) {
     static readonly Run = Schema.Struct({
@@ -47,7 +48,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
     });
     static readonly enclosing = (boxes: readonly Record.ReadonlyRecord<'minX' | 'minY' | 'maxX' | 'maxY', number>[]) =>
         Option.map(Option.liftPredicate(boxes, Array.isReadonlyArrayNonEmpty), (enclosed) => enclosed.reduce((box, each) => ({ minX: Math.min(box.minX, each.minX), minY: Math.min(box.minY, each.minY), maxX: Math.max(box.maxX, each.maxX), maxY: Math.max(box.maxY, each.maxY) })));
-    static readonly converted = (run: typeof ShapedText.Run.Type, settings: Settings) => {
+    static readonly converted = (run: typeof ShapedText.Run.Type, settings: TextStyle) => {
         const offset = (at: number) => (at > run.text.length ? at : settings.digits(run.text.slice(0, at)).length);
         return {
             ...run,
@@ -56,7 +57,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             features: run.features.map(({ tag, value, start, end }) => new Feature(tag, value, offset(start), offset(end))),
         };
     };
-    static readonly of = ({ font, em }: Pick<Face, 'font' | 'em'>, run: typeof ShapedText.Run.Type, settings = Settings.make({})) => {
+    static readonly of = ({ font, em }: Pick<Face, 'font' | 'em'>, run: typeof ShapedText.Run.Type, settings = TextStyle.make({})) => {
         const { text, item, features, language, script, direction, clusterLevel, flags } = ShapedText.converted(run, settings);
         const buffer = new Buffer();
         const { start, length } = Option.getOrElse(item, () => Span.make({ start: 0, end: text.length }));
@@ -80,19 +81,9 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             class: Option.getOrThrow(Option.map(Record.findFirst(GlyphClass, Equal.equals(font.face.getGlyphClass(codepoint))), Tuple.get(0))),
             flags: GlyphFlags.literals.filter((flag) => (glyphFlags & GlyphFlag[flag]) !== 0),
         }));
-        const bases = shaped.filter((glyph) => glyph.class !== 'MARK').toSorted((left, right) => right.cluster - left.cluster);
-        const center = ({ yOffset, extents }: Pick<ShapedText['glyphs'][number], 'yOffset' | 'extents'>) => Option.map(extents, ({ yBearing, height }) => yOffset + yBearing + height / 2);
         return ShapedText.make({
             text,
-            glyphs: shaped.map((glyph) =>
-                glyph.class === 'MARK'
-                    ? {
-                          ...glyph,
-                          xOffset: glyph.xOffset + settings.marks.x,
-                          yOffset: glyph.yOffset + (Option.exists(Option.all([center(glyph), Array.findFirst(bases, ({ cluster }) => cluster <= glyph.cluster).pipe(Option.flatMap(center))]), ([own, base]) => own < base) ? -settings.marks.y : settings.marks.y),
-                      }
-                    : glyph,
-            ),
+            glyphs: scriptPositioning.reduce<ShapedText['glyphs']>((glyphs, position) => position(glyphs, settings), shaped),
             missing: Array.dedupe(characters.filter(({ cluster }) => unmapped.has(cluster)).map(({ codepoint }) => String.fromCodePoint(codepoint))),
         });
     };

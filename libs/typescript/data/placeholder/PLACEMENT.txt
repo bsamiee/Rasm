@@ -1,0 +1,2 @@
+Stored-data capabilities naming no vendor join here: caches, queues, key-value stores, file-backed records
+Each concept takes a folder of its own beside database and object-storage, named by its field term

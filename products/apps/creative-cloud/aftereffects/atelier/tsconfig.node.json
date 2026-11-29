@@ -7,6 +7,9 @@
     "references": [
         {
             "path": "../../../../../libs/typescript/creative-cloud/platform/uxp/tsconfig.node.json"
+        },
+        {
+            "path": "../../../../../libs/typescript/ai/protocol/mcp"
         }
     ]
 }

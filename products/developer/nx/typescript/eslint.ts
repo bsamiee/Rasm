@@ -3,7 +3,7 @@ import { join, posix, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { hashArray, normalizePath, type PackageManager, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getFilesInDirectoryUsingContext, getLockFileName, isRelativePath, PluginCache, workspaceDataDirectory } from '@nx/devkit/internal';
-import { above, EXEC, packaged, stamped } from '@rasm/nx/inference';
+import { above, EXEC, required, stamped } from '@rasm/nx/inference';
 import { Array, Cause, Effect, Filter, Option, Record, Result, Schema, Stream } from 'effect';
 import type { ESLint } from 'eslint';
 import { connected } from '#/programs';
@@ -37,7 +37,7 @@ const imported = Effect.fnUntraced(function* (workspaceRoot: string, compiler: s
         Effect.fnUntraced(function* (config) {
             const visited = yield* Stream.paginate({ pending: [config], seen: new Set([config]) }, reached).pipe(Stream.runCollect);
             const files = visited.map(([file]) => file);
-            const { packages, linked, folders } = yield* packaged(visited.flatMap(([, imports]) => imports));
+            const { packages, linked, folders } = yield* required(visited.flatMap(([, imports]) => imports));
             return [config, { config, files, packages: Array.dedupe(['eslint', ...packages]), linked, read: [...files, ...folders.map((folder) => posix.join(normalizePath(relative(workspaceRoot, folder)), '**/*'))] }] as const;
         }),
     );

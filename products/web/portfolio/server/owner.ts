@@ -1,4 +1,4 @@
-import { Enrollment } from '@rasm/hosting/identity';
+import { Enrollment } from '@rasm/web-hosting/identity';
 import { Effect, Equal, Layer } from 'effect';
 import type { HttpServerRequest } from 'effect/http';
 import { HttpApiError } from 'effect/http-api';

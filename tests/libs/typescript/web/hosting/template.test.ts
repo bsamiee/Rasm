@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
-import { Shell } from '@rasm/hosting/shell';
-import { Template } from '@rasm/hosting/template';
+import { Page } from '@rasm/web-hosting/page';
+import { Template } from '@rasm/web-hosting/template';
 import { Array, Cause, Deferred, Effect, Function, Option, pipe, Predicate, Record, Schema, Sink, Stream, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpEffect, HttpServerResponse } from 'effect/http';
@@ -10,17 +10,17 @@ import { createElement, Suspense, use } from 'react';
 
 const Sheet = ({ drawn }: { readonly drawn: Promise<string> }) => createElement('p', null, use(drawn));
 const served = Effect.fn('served')(
-    function* (drawn: Effect.Effect<string>, policy?: Shell<typeof Schema.String>['policy']) {
+    function* (drawn: Effect.Effect<string>, policy?: Page<typeof Schema.String>['policy']) {
         const sheet = Effect.runPromiseWith(yield* Effect.context<never>())(drawn);
-        const shell = new Shell({
+        const page = new Page({
             name: 'drawings',
             schema: Schema.String,
             render: (title) => createElement('main', null, createElement('title', null, title), createElement('meta', { name: 'description', content: 'Sections and plans' }), createElement(Suspense, { fallback: 'Drawing sheet' }, createElement(Sheet, { drawn: sheet }))),
             ...(policy !== undefined && { policy }),
         });
-        const response = HttpServerResponse.toWeb(yield* Template.render(shell, '</script><script>alert(1)</script>', { 'connect-src': ['https://bucket.example'] }));
+        const response = HttpServerResponse.toWeb(yield* Template.render(page, '</script><script>alert(1)</script>', { 'connect-src': ['https://bucket.example'] }));
         const body = yield* Effect.fromNullishOr(response.body);
-        return { shell, headers: response.headers, text: Stream.fromReadableStream({ evaluate: () => body.pipeThrough(new TextDecoderStream()), onError: (error) => new Cause.UnknownError(error, 'response body read') }) };
+        return { page, headers: response.headers, text: Stream.fromReadableStream({ evaluate: () => body.pipeThrough(new TextDecoderStream()), onError: (error) => new Cause.UnknownError(error, 'response body read') }) };
     },
     Effect.provide([
         Template.layer({ fetch: HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.html('<!doctype html><html lang="fa"><head><meta charset="UTF-8"><link rel="icon" href="/favicon.ico"><script type="module" src="/assets/main-4f2a.js"></script></head><body></body></html>'))) }),
@@ -65,12 +65,12 @@ it.effect(
 it.effect(
     'carries request data in a script no value closes, decoding to the value served',
     Effect.fnUntraced(function* () {
-        const { shell, text } = yield* served(Effect.succeed('Sheet A-101'));
-        const page = yield* Stream.mkString(text);
-        const open = `<script id="${shell.data.id}" type="application/json">`;
-        const data = page.slice(page.indexOf(open) + open.length);
+        const { page, text } = yield* served(Effect.succeed('Sheet A-101'));
+        const html = yield* Stream.mkString(text);
+        const open = `<script id="${page.data.id}" type="application/json">`;
+        const data = html.slice(html.indexOf(open) + open.length);
         const json = data.slice(0, data.indexOf('</script>'));
-        assert.deepStrictEqual({ scripts: page.split('<script>alert(1)').length - 1, value: Schema.decodeOption(Schema.fromJsonString(Schema.Unknown))(json) }, { scripts: 0, value: Option.some('</script><script>alert(1)</script>') });
+        assert.deepStrictEqual({ scripts: html.split('<script>alert(1)').length - 1, value: Schema.decodeOption(Schema.fromJsonString(Schema.Unknown))(json) }, { scripts: 0, value: Option.some('</script><script>alert(1)</script>') });
     }),
 );
 
@@ -94,7 +94,7 @@ it.effect(
 );
 
 it.effect(
-    'sets no content security policy for a shell stating none',
+    'sets no content security policy for a page stating none',
     Effect.fnUntraced(function* () {
         const { headers } = yield* served(Effect.succeed('Sheet A-101'));
         assert.isFalse(headers.has('content-security-policy'));

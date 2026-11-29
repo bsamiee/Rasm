@@ -1,0 +1,23 @@
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "types": ["node"]
+    },
+    "references": [
+        {
+            "path": "../../../text/matching"
+        },
+        {
+            "path": "../../output/report"
+        },
+        {
+            "path": "../../protocol/mcp"
+        },
+        {
+            "path": "../../../data/database"
+        },
+        {
+            "path": "../../../macos/automation"
+        }
+    ]
+}

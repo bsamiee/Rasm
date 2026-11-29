@@ -1,0 +1,4 @@
+Photoshop code joins the template folder its subject names (libs/ARCHITECTURE.md [05]): scripting, events, document, text, export, workspace, preferences, requests
+A concept Photoshop alone states and no template folder holds takes a new folder named for that concept
+Files without a runtime suffix run inside Photoshop, `.node.ts` files on Node, and `.es5.ts` files in ExtendScript, each runtime one program selecting its files by suffix
+Logic another Adobe application needs joins a platform package, and logic naming no vendor joins a field library

@@ -1,0 +1,52 @@
+import { reference } from '@rasm/object-model/containment.es5';
+import { Callable, HostError, HostObject } from '@rasm/object-model/host-object';
+import { Array, Effect, Exit, Option, Predicate, Schema, Stream, Struct } from 'effect';
+import { MediaEncoder } from '#/scripting/application';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Emitter = HostObject({ subscribeToEvent: Callable, addEventListener: Callable, removeEventListener: Callable });
+const Payload = Schema.Struct({ jobId: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Int), isOkToMoveFile: Schema.optionalKey(Schema.Boolean) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const toEvent = ({ containment, RenderQueue }: MediaEncoder['Service'], name: string, { jobId, ...detail }: typeof Payload.Type) => ({
+    name,
+    target: Option.fromUndefinedOr(jobId).pipe(
+        Option.flatMap(Option.liftThrowable((id: string): unknown => RenderQueue.getJob(id))),
+        Option.filter(Predicate.isObject),
+        Option.flatMapNullishOr((job) => reference(containment, job)?.specifier),
+    ),
+    detail: Option.liftPredicate(detail, (held) => Array.isReadonlyArrayNonEmpty(Struct.keys(held))),
+});
+const listen = (select: (service: MediaEncoder['Service']) => readonly [() => unknown, Array.NonEmptyReadonlyArray<string>]) =>
+    Stream.unwrap(
+        MediaEncoder.use(
+            Effect.fnUntraced(function* (service) {
+                const [instance, names] = select(service);
+                const emitter = yield* Effect.try({ try: instance, catch: HostError.refused(`event source of ${names.join(', ')}`) }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Emitter)));
+                yield* Effect.forEach(names, (name) => {
+                    const refused = HostError.refused(`subscribeToEvent ${name}`);
+                    return Effect.try({ try: (): unknown => emitter.subscribeToEvent(name), catch: refused }).pipe(
+                        Effect.filterOrFail(
+                            (subscribed) => subscribed === true,
+                            () => refused(),
+                        ),
+                        Effect.exit,
+                    );
+                }).pipe(Effect.flatMap(Exit.asVoidAll));
+                return Stream.mergeAll(
+                    Array.map(names, (name) => Stream.map(Stream.fromEventListener(emitter, name), (event) => [name, event] as const)),
+                    { concurrency: 'unbounded' },
+                ).pipe(Stream.mapEffect(([name, event]) => Effect.map(Schema.decodeUnknownEffect(Payload)(event), (payload) => toEvent(service, name, payload))));
+            }),
+        ),
+    );
+const events = Stream.merge(
+    listen(({ RenderQueue }) => [() => RenderQueue.getInstance(), [RenderQueue.RENDER_QUEUE_STATUS_CHANGED, RenderQueue.NEXT_JOB_ENCODING_EVENT, RenderQueue.MEDIA_ITEM_CREATED_EVENT, RenderQueue.ENCODE_COMPLETE_EVENT]]),
+    listen(({ WatchFolder }) => [() => WatchFolder.getInstance(), [WatchFolder.WATCH_FOLDER_ENCODER_STATUS_CHANGED]]),
+);
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { events };

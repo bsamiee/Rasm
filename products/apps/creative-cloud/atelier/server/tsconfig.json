@@ -13,22 +13,28 @@
             "path": "../../../../../libs/typescript/graphics/typography"
         },
         {
+            "path": "../../../../../libs/typescript/corpora/quran"
+        },
+        {
             "path": "../../../../../libs/typescript/observability/telemetry"
         },
         {
-            "path": "../../../../../libs/typescript/data/search"
+            "path": "../../../../../libs/typescript/text/matching"
         },
         {
-            "path": "../../../../../libs/typescript/ai/report"
+            "path": "../../../../../libs/typescript/ai/output/report"
         },
         {
             "path": "../../../../../libs/typescript/system/process"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/platform/object-model"
+            "path": "../../../../../libs/typescript/automation/object-model"
         },
         {
-            "path": "../../../../../libs/typescript/ai/mcp"
+            "path": "../../../../../libs/typescript/ai/protocol/mcp"
+        },
+        {
+            "path": "../../../../../libs/typescript/network/rpc"
         },
         {
             "path": "../../../../../libs/typescript/creative-cloud/applications/indesign"
@@ -37,25 +43,34 @@
             "path": "../../../../../libs/typescript/creative-cloud/applications/illustrator"
         },
         {
+            "path": "../../../../../libs/typescript/creative-cloud/applications/aftereffects"
+        },
+        {
+            "path": "../../../../../libs/typescript/creative-cloud/applications/mediaencoder"
+        },
+        {
             "path": "../../../../../libs/typescript/creative-cloud/platform/extendscript"
         },
         {
-            "path": "../../../../../libs/typescript/macos/current-process"
+            "path": "../../../../../libs/typescript/macos/runtime"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/platform/desktop"
+            "path": "../../../../../libs/typescript/creative-cloud/platform/installation"
         },
         {
-            "path": "../../../../../libs/typescript/macos/applications"
+            "path": "../../../../../libs/typescript/creative-cloud/applications/photoshop"
         },
         {
-            "path": "../../../../../libs/typescript/ai/tools/application-tools"
+            "path": "../../../../../libs/typescript/macos/automation"
+        },
+        {
+            "path": "../../../../../libs/typescript/ai/tools/applications"
         },
         {
             "path": "../../../../../libs/typescript/creative-cloud/applications/acrobat"
         },
         {
-            "path": "../../../../../libs/typescript/web/vite"
+            "path": "../../../../../libs/typescript/developer/vite"
         }
     ]
 }

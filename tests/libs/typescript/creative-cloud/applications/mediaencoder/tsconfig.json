@@ -9,7 +9,7 @@
             "path": "../../../../../../libs/typescript/creative-cloud/applications/mediaencoder"
         },
         {
-            "path": "../../../../../../libs/typescript/creative-cloud/platform/object-model"
+            "path": "../../../../../../libs/typescript/automation/object-model"
         }
     ]
 }

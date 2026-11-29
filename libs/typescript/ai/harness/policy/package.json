@@ -1,0 +1,50 @@
+{
+    "name": "@rasm/agent-policy",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Decisions on what an agent attempts by named rule tables, answered as allow, deny, or rewrite",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/bsamiee/Rasm.git",
+        "directory": "libs/typescript/ai/harness/policy"
+    },
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./policy": "./policy.ts",
+        "./action": "./action.ts",
+        "./package.json": "./package.json"
+    },
+    "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js"
+        },
+        "exports": {
+            "./policy": "./dist/policy.js",
+            "./action": "./dist/action.js",
+            "./package.json": "./package.json"
+        },
+        "access": "public"
+    },
+    "dependencies": {
+        "@rasm/agent-report": "workspace:*",
+        "@rasm/shell": "workspace:*"
+    },
+    "devDependencies": {
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    },
+    "engines": {
+        "node": ">=27"
+    }
+}

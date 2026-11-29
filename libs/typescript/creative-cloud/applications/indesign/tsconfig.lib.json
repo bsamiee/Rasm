@@ -1,6 +1,9 @@
 {
     "extends": "../../platform/uxp/tsconfig.base.json",
-    "include": ["uxp/**/*"],
+    "compilerOptions": {
+        "paths": { "adobe:indesign": ["${configDir}/node_modules/indesign-uxp-types/flat/module.d.ts"] }
+    },
+    "exclude": ["dist", "**/*.node.ts", "**/records.ts", "scripting/undo.ts"],
     "references": [
         {
             "path": "../../platform/uxp/tsconfig.lib.json"
@@ -9,16 +12,24 @@
             "path": "../../../graphics/typography"
         },
         {
-            "path": "../../../data/search"
+            "path": "../../../text/matching"
         },
         {
-            "path": "../../../macos/applications"
+            "path": "../../../text/numbering"
         },
         {
-            "path": "../../platform/object-model/tsconfig.lib.json"
+            "path": "../../../macos/automation"
+        },
+        {
+            "path": "../../../automation/object-model/tsconfig.lib.json"
         },
         {
             "path": "./tsconfig.shared.json"
         }
-    ]
+    ],
+    "nx": {
+        "sync": {
+            "ignoredDependencies": ["@rasm/creative-cloud-installation"]
+        }
+    }
 }

@@ -9,10 +9,13 @@
             "path": "../../../../../libs/typescript/creative-cloud/platform/uxp/tsconfig.lib.json"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/applications/aftereffects"
+            "path": "../../../../../libs/typescript/macos/automation"
         },
         {
-            "path": "../../../../../libs/typescript/macos/applications"
+            "path": "../../../../../libs/typescript/creative-cloud/applications/aftereffects/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../../../libs/typescript/ai/protocol/mcp"
         }
     ]
 }

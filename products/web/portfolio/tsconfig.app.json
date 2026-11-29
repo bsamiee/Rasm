@@ -8,7 +8,10 @@
     "include": ["site", "editor", "media", "model", ".storybook/preview.ts"],
     "references": [
         {
-            "path": "../../../libs/typescript/web/ui/tsconfig.lib.json"
+            "path": "../../../libs/typescript/web/react-controls/tsconfig.lib.json"
+        },
+        {
+            "path": "../../../libs/typescript/text/format"
         },
         {
             "path": "../../../libs/typescript/data/object-storage/tsconfig.lib.json"
@@ -20,7 +23,7 @@
             "path": "../../../libs/typescript/web/hosting/tsconfig.lib.json"
         },
         {
-            "path": "../../../libs/typescript/web/vite"
+            "path": "../../../libs/typescript/developer/vite"
         },
         {
             "path": "../../../tests/support/typescript"

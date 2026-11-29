@@ -1,8 +1,9 @@
 import AsyncAlgorithms
 import CasePathsCore
+package import Concurrency
+import Errors
 package import Foundation
 import Logging
-package import Results
 import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -36,7 +37,7 @@ package struct Lockfile: Sendable {
         let holder: Holder<Failure> = try await acquire(lockfiles, clock: clock)
         let outcome = await Result { () async throws(Failure) -> Value in
             guard let interval = lockfiles.map(\.update).min() else { return try await body() }
-            return try await race(body) { () async throws(Failure) -> Value in try await holder.heartbeat(every: interval, clock: clock) }
+            return try await Task.race(body) { () async throws(Failure) -> Value in try await holder.heartbeat(every: interval, clock: clock) }
         }
         let released: Result<Void, Failure> = release(await holder.locks)
         return try outcome.mapError { error in error.releasing(released) }.flatMap { value in released.map { _ in value } }.get()
@@ -52,15 +53,15 @@ package struct Lockfile: Sendable {
             let (blocked, released): (URL, Result<Void, Failure>) = (lockfiles[locks.count].url, release(locks))
             guard failure.reason.is(\.held), case .success = released, let delay = delays[locks.count].next() else { throw Failure.lock(failure).releasing(released) }
             Logger.current.debug("Waiting for held lock", metadata: ["lock": .string(blocked.path(percentEncoded: false)), "delay": .stringConvertible(delay)])
-            try await race {
+            try await Task.race {
                 () async throws(Failure) in
                 let path = FilePath(blocked.path(percentEncoded: false))
                 let opened = Result { () throws(FileFailure) in
-                    try ifPresent(blocked) { try FileHandle(fileDescriptor: FileDescriptor.open(path, .readOnly, options: [.eventOnly, .closeOnExec]).rawValue, closeOnDealloc: true) }
+                    try FileFailure.ifPresent(blocked) { try FileHandle(fileDescriptor: FileDescriptor.open(path, .readOnly, options: [.eventOnly, .closeOnExec]).rawValue, closeOnDealloc: true) }
                 }
                 guard let watched = try opened.mapError(Failure.lock).get() else { return }
                 for await event in FileEvent.events(of: watched, eventMask: [.delete, .rename]) {
-                    guard event.isEmpty, try Result(catching: { () throws(FileFailure) in try ifPresent(blocked) { try path.stat(followTargetSymlink: false) } != nil }).mapError(Failure.lock).get()
+                    guard event.isEmpty, try Result(catching: { () throws(FileFailure) in try FileFailure.ifPresent(blocked) { try path.stat(followTargetSymlink: false) } != nil }).mapError(Failure.lock).get()
                     else { return }
                 }
                 throw .cancelled
@@ -112,7 +113,7 @@ private struct Lock: Equatable, Sendable {
 
     func update() throws(FileFailure) -> Self {
         guard try Self.read(url) == self else { throw FileFailure(file: url, reason: .compromised) }
-        _ = try ifPresent(url) { guard unsafe utimes(url.path(percentEncoded: false), nil) == 0 else { throw Errno(rawValue: errno) } }
+        _ = try FileFailure.ifPresent(url) { guard unsafe utimes(url.path(percentEncoded: false), nil) == 0 else { throw Errno(rawValue: errno) } }
         guard let current = try Self.read(url), current.inode == inode else { throw FileFailure(file: url, reason: .compromised) }
         return current
     }
@@ -123,7 +124,7 @@ private struct Lock: Equatable, Sendable {
     }
 
     private static func read(_ url: URL) throws(FileFailure) -> Self? {
-        try ifPresent(url) { try FilePath(url.path(percentEncoded: false)).stat() }.map { stat throws(FileFailure) in
+        try FileFailure.ifPresent(url) { try FilePath(url.path(percentEncoded: false)).stat() }.map { stat throws(FileFailure) in
             guard stat.type == .directory else { throw FileFailure(file: url, reason: .compromised) }
             return Self(url: url, inode: stat.inode, modified: Duration(stat.st_mtim))
         }
@@ -136,7 +137,7 @@ private struct Lock: Equatable, Sendable {
     }
 
     private static func remove(_ url: URL) throws(FileFailure) {
-        _ = try ifPresent(url) { guard unsafe rmdir(url.path(percentEncoded: false)) == 0 else { throw Errno(rawValue: errno) } }
+        _ = try FileFailure.ifPresent(url) { guard unsafe rmdir(url.path(percentEncoded: false)) == 0 else { throw Errno(rawValue: errno) } }
     }
 }
 

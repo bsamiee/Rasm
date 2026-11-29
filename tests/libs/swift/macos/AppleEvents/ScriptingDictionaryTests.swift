@@ -2,8 +2,8 @@ import CasePathsCore
 import CoreServices
 import CustomDump
 import Encoding
+import Errors
 import Foundation
-import Results
 import Testing
 
 @testable import AppleEvents

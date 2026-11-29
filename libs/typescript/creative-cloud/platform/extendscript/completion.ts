@@ -1,5 +1,5 @@
-import { HostError } from '@rasm/object-model/model';
-import { Unmatched } from '@rasm/search/unmatched';
+import { Unmatched } from '@rasm/matching';
+import { HostError } from '@rasm/object-model/host-object';
 import { Cause, Effect, Option, Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------

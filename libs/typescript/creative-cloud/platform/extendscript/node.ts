@@ -1,12 +1,14 @@
 import { SourceMap } from 'node:module';
 import { ZipFile } from 'node:zlib';
-import { HostError } from '@rasm/object-model/model';
+import { Declaration } from '@rasm/object-model/declaration';
+import { HostError } from '@rasm/object-model/host-object';
 import { run } from '@rasm/process';
 import { type EnvConfig, transformSync } from '@swc/wasm';
 import { parse, type Token, tokTypes } from 'acorn';
 import { simple } from 'acorn-walk';
-import { Array, Cause, Effect, FileSystem, Function, Option, Order, Path, PlatformError, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Function, Option, Order, Path, PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
+import { XMLParser } from 'fast-xml-parser';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,6 +21,8 @@ const CORE = {
     },
 } as const;
 const ASSUMED = { assumptions: { iterableIsArray: true } };
+const ARRAY_TAGS = new Set(['classdef', 'elements', 'property', 'method', 'parameter', 'datatype']);
+const PARSER = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '', textNodeName: 'text', parseTagValue: false, parseAttributeValue: false, isArray: (name) => ARRAY_TAGS.has(name) });
 const RESERVED =
     /^(?:abstract|boolean|break|byte|case|catch|char|class|const|continue|debugger|default|delete|do|double|else|enum|export|extends|false|final|finally|float|for|function|goto|if|implements|import|in|instanceof|int|interface|long|native|new|null|package|private|protected|public|return|short|static|super|switch|synchronized|this|throw|throws|transient|true|try|typeof|var|void|volatile|while|with)$/u;
 
@@ -37,6 +41,17 @@ const Mapping = Schema.fromJsonString(
     }),
 );
 const Entry = Schema.Struct({ generatedLine: Schema.Int, originalLine: Schema.Int });
+const Text = Schema.Union([Schema.String, Schema.Struct({ text: Schema.String }).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({ decode: Struct.get('text'), encode: (text) => ({ text }) })))]);
+const Datatype = Schema.Struct({ type: Text, array: Schema.optionalKey(Schema.Union([Schema.String, Schema.Struct({ size: Schema.String })])), value: Schema.optionalKey(Text), ...Struct.Record(['min', 'max'], Schema.optionalKey(Schema.FiniteFromString)) });
+const DescriptionFields = { name: Schema.String, shortdesc: Schema.optionalKey(Text), datatype: Schema.optionalKey(Schema.NonEmptyArray(Datatype).annotate({ description: 'Alternatives where a value takes more than one type' })) };
+class Argument extends Schema.Opaque<Argument, { readonly brand: unique symbol }>()(Schema.Struct({ ...DescriptionFields, optional: Schema.optionalKey(Schema.Literal('true').transform(true)) })) {}
+const Property = Schema.Struct({ ...DescriptionFields, rwaccess: Schema.optionalKey(Schema.Literal('readonly').transform(true)) });
+const MethodElement = Schema.Struct({ ...DescriptionFields, parameters: Schema.optionalKey(Schema.Struct({ parameter: Schema.Array(Argument) })) });
+const Elements = Schema.Struct({ type: Schema.Literals(['instance', 'class', 'constructor', 'event']), property: Property.pipe(Schema.Array, Schema.optionalKey), method: MethodElement.pipe(Schema.Array, Schema.optionalKey) });
+class Classdef extends Schema.Opaque<Classdef, { readonly brand: unique symbol }>()(
+    Schema.Struct({ ...DescriptionFields, enumeration: Schema.optionalKey(Schema.Literal('true').transform(true)), superclass: Schema.optionalKey(Text), elements: Schema.Array(Elements).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }),
+) {}
+class Omv extends Schema.Opaque<Omv, { readonly brand: unique symbol }>()(Schema.Struct({ dictionary: Schema.Struct({ package: Schema.Struct({ classdef: Schema.Array(Classdef) }) }) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -105,7 +120,38 @@ const readCoreOmv = Effect.fn('readCoreOmv')(function* (folder: string) {
     const bytes = yield* Effect.catch(Effect.all(Record.map(CORE.members, (member, key) => verify(member, fs.readFile(files[key])))), () => fetched);
     return Record.map(bytes, (each) => new TextDecoder().decode(each));
 });
+const nonEmpty = (text: string | undefined) => Option.filter(Option.map(Option.fromUndefinedOr(text), String.trim), String.isNonEmpty);
+const readDatatype = (datatypes: Classdef['datatype']) => ({
+    type: Option.map(Option.fromUndefinedOr(datatypes), (alternatives) => Array.map(alternatives, ({ type, array }) => (array === undefined ? type : `${type}[]`)).join(' | ')),
+    minimum: Array.findFirst(datatypes ?? [], ({ min }) => Option.fromUndefinedOr(min)),
+    maximum: Array.findFirst(datatypes ?? [], ({ max }) => Option.fromUndefinedOr(max)),
+});
+const parameter = (each: Argument) => Declaration.Parameter.make({ name: each.name, description: nonEmpty(each.shortdesc), ...readDatatype(each.datatype), optional: each.optional ?? false });
+const hasGroup =
+    (type: Classdef['elements'][number]['type']) =>
+    ({ elements }: Classdef) =>
+        elements.some((group) => group.type === type);
+const classdef = (constructible: Predicate.Predicate<Classdef>) => (definition: Classdef) => {
+    const { name, shortdesc, enumeration, superclass, elements } = definition;
+    const description = nonEmpty(shortdesc);
+    const properties = Array.flatMap(elements, (group) => group.property ?? []);
+    const methods = Array.flatMap(elements, (group) => (group.type === 'constructor' ? [] : (group.method ?? [])));
+    const declared =
+        enumeration === true
+            ? Declaration.cases.Enumeration.make({ name, description, members: Array.map(properties, (each) => ({ name: each.name, description: nonEmpty(each.shortdesc), value: Array.findFirst(each.datatype ?? [], ({ value }) => Option.fromUndefinedOr(value)) })) })
+            : Declaration.cases.Class.make({
+                  name,
+                  description,
+                  parents: Array.fromNullishOr(superclass),
+                  constructible: constructible(definition),
+                  fields: Array.map(properties, (each) => Declaration.Field.make({ name: each.name, description: nonEmpty(each.shortdesc), ...readDatatype(each.datatype), readonly: each.rwaccess ?? false })),
+                  methods: Array.map(methods, (each) => Declaration.Method.make({ name: each.name, description: nonEmpty(each.shortdesc), ...readDatatype(each.datatype), parameters: Array.map(each.parameters?.parameter ?? [], parameter) })),
+              });
+    return [name, declared] as const;
+};
+const classdefs = ({ dictionary }: Omv) => Array.map(dictionary.package.classdef, classdef(dictionary.package.classdef.some(hasGroup('constructor')) ? hasGroup('constructor') : Predicate.not(hasGroup('instance'))));
+const readOmv = (texts: Array.NonEmptyReadonlyArray<string>) => Effect.forEach(texts, (text) => Schema.decodeUnknownEffect(Omv)(PARSER.parse(text))).pipe(Effect.map((dictionaries) => Declaration.catalogOf(Record.fromEntries(Array.flatMap(dictionaries, classdefs)))));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { lower, originalLine, readCoreOmv };
+export { lower, originalLine, readCoreOmv, readOmv };

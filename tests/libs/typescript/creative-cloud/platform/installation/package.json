@@ -1,0 +1,15 @@
+{
+    "name": "@rasm/test-creative-cloud-installation",
+    "private": true,
+    "description": "@rasm/creative-cloud-installation suites over a registry database written per run, settings folders written per run, and trimmed copies of the curated catalogs installed Adobe builds keep",
+    "type": "module",
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/creative-cloud-installation": "workspace:*",
+        "@rasm/macos-automation": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

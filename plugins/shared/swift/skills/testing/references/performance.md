@@ -43,7 +43,7 @@ Each metric reports the values a baseline compares, named as the test report sho
 - Metric arrays are non-empty, and XCTest copies each metric for every iteration through `NSCopying`
 - `limitingToCurrentThread: true` counts the thread running the block alone, with lower variance than the process form for single-threaded work
 - Instructions retired vary least between runs of one Mac and differ between CPU designs, so they gate against that Mac's baseline alone
-- `XCTOSSignpostMetric` strings come from the emitter's `OSSignposter` (Relay's `AccountStore` takes `Program.current.identifier` and `String(reflecting: AccountStore.self)`, with `AccountOperation.name` per interval)
+- `XCTOSSignpostMetric` strings come from the emitter's `OSSignposter` (Relay's `AccountStore` takes `Program.current.identity.identifier` and `String(reflecting: AccountStore.self)`, with `AccountOperation.name` per interval)
 - `XCTApplicationLaunchMetric`, `XCTHitchMetric`, and each `init(application:)` form read an `XCUIApplication`, which only a UI testing bundle drives, and root `Package.swift` declares none
 
 ## [03]-[OPTIONS]

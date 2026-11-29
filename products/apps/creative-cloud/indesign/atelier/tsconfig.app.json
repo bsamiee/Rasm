@@ -3,6 +3,7 @@
     "compilerOptions": {
         "composite": false,
         "noEmit": true,
+        "paths": { "adobe:indesign": ["${configDir}/node_modules/indesign-uxp-types/flat/module.d.ts"] },
         "types": ["node", "vite/client", "@adobe-uxp-types/uxp/with-protocol"]
     },
     "exclude": ["vite.config.ts"],
@@ -14,13 +15,16 @@
             "path": "../../../../../libs/typescript/graphics/typography"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/platform/object-model/tsconfig.lib.json"
+            "path": "../../../../../libs/typescript/automation/object-model/tsconfig.lib.json"
         },
         {
             "path": "../../../../../libs/typescript/creative-cloud/applications/indesign/tsconfig.lib.json"
         },
         {
-            "path": "../../../../../libs/typescript/macos/applications"
+            "path": "../../../../../libs/typescript/macos/automation"
+        },
+        {
+            "path": "../../../../../libs/typescript/ai/protocol/mcp"
         }
     ]
 }

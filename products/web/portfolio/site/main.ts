@@ -1,8 +1,8 @@
-import { hydrate } from '@rasm/hosting/hydrate';
+import { hydrate } from '@rasm/web-hosting/hydrate';
 import { Effect } from 'effect';
 import '#/site/theme.css';
-import { shell } from '#/site/shell.tsx';
+import { sitePage } from '#/site/page.tsx';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-Effect.runSync(shell.pipe(hydrate));
+Effect.runSync(sitePage.pipe(hydrate));

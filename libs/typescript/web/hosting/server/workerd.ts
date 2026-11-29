@@ -4,7 +4,7 @@ import { layer } from '@rasm/telemetry/otlp';
 import { env, tracing } from 'cloudflare:workers';
 import { Config, ConfigProvider, Context, DateTime, Duration, Effect, Exit, Formatter, Layer, Predicate, Record, Redacted, Scheduler, Schema, Scope, Struct, Tracer } from 'effect';
 import { FetchHttpClient, HttpEffect, HttpRouter, HttpServer, type HttpServerRequest } from 'effect/http';
-import { App, type Binding } from '#/app/app';
+import { type Binding, WebApp } from '#/app/app';
 import { hosted, type Routes, type Served } from '#/server/hosted';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -44,8 +44,8 @@ class WorkersSpan extends Tracer.NativeSpan {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Execution extends Context.Service<Execution, ExecutionContext>()('@rasm/hosting/server/workerd/Execution') {
-    static readonly Invocation = Context.Reference<Layer.Layer<never>>('@rasm/hosting/server/workerd/Execution/Invocation', { defaultValue: () => Layer.empty });
+class Execution extends Context.Service<Execution, ExecutionContext>()('@rasm/web-hosting/server/workerd/Execution') {
+    static readonly Invocation = Context.Reference<Layer.Layer<never>>('@rasm/web-hosting/server/workerd/Execution/Invocation', { defaultValue: () => Layer.empty });
     static readonly isolate = Layer.merge(Layer.succeed(Scheduler.Scheduler, new Scheduler.MixedScheduler('sync')), ConfigProvider.layer(ConfigProvider.fromUnknown(Record.filter({ ...env }, (variable) => !Predicate.isObject(variable) || Object.getPrototypeOf(variable) === Object.prototype))));
     static readonly telemetry = (resource?: Parameters<typeof layer>[0]) => Layer.merge(Layer.succeed(Tracer.Tracer, Tracer.make({ span: (options) => new WorkersSpan(options) })), Layer.succeed(Execution.Invocation, layer(resource).pipe(Layer.provide(FetchHttpClient.layer), Layer.orDie)));
     static readonly run =
@@ -67,7 +67,7 @@ class Execution extends Context.Service<Execution, ExecutionContext>()('@rasm/ho
     });
 }
 
-class Fetched extends Context.Service<Fetched, (request: Request, invocation: Context.Context<Execution>) => Promise<Response>>()('@rasm/hosting/server/workerd/Fetched') {}
+class Fetched extends Context.Service<Fetched, (request: Request, invocation: Context.Context<Execution>) => Promise<Response>>()('@rasm/web-hosting/server/workerd/Fetched') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -124,14 +124,14 @@ const Worker = Object.assign(
     },
 );
 
-const serve = <const E extends Record.ReadonlyRecord<string, Binding>, A, Err, R extends Served | HttpRouter.Request<'Requires', Execution>>(app: App<E>, routes: Routes<E, A, Err, R>) => {
-    const routed = Effect.all([Config.Literals(Struct.keys(App.modes), App.bundle.mode), held('assets', App.bundle.fetcher)]).pipe(
+const serve = <const E extends Record.ReadonlyRecord<string, Binding>, A, Err, R extends Served | HttpRouter.Request<'Requires', Execution>>(app: WebApp<E>, routes: Routes<E, A, Err, R>) => {
+    const routed = Effect.all([Config.Literals(Struct.keys(WebApp.modes), WebApp.bundle.mode), held('assets', WebApp.bundle.fetcher)]).pipe(
         Effect.map(([mode, assets]) =>
             hosted(
                 app,
                 {
                     sqlite: (variable) => Effect.map(held('sqlite', variable), (db) => d1Engine({ db })),
-                    bucket: (variable) => Effect.map(held('bucket', variable), (bucket) => r2Storage({ bucket, name: App.resource(app, mode, variable) })),
+                    bucket: (variable) => Effect.map(held('bucket', variable), (bucket) => r2Storage({ bucket, name: WebApp.resource(app, mode, variable) })),
                     postgres: (variable) => Effect.map(held('postgres', variable), ({ connectionString }) => Redacted.make(connectionString)),
                 },
                 routes,

@@ -1,6 +1,6 @@
-import CurrentProcess
 import Files
 import Foundation
+import ProgramRuntime
 import Subprocess
 import System
 
@@ -8,7 +8,7 @@ import System
 
 nonisolated struct FileLocations: Sendable {
     let home: URL
-    let stateDirectory: URL = Program.current.directory(.state)
+    let stateDirectory: URL = Program.current.state
 
     init(environment: [Environment.Key: String]) {
         home = environment["HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) } ?? URL.homeDirectory
@@ -27,7 +27,7 @@ nonisolated struct FileLocations: Sendable {
 
 nonisolated extension URL {
     func contents() throws(AccountFailure) -> Data? {
-        do { return try ifPresent { try Data(contentsOf: self) } } catch { throw AccountFailure(subject: lastPathComponent, reason: .filesystem(error)) }
+        do { return try self.ifPresent { try Data(contentsOf: self) } } catch { throw AccountFailure(subject: lastPathComponent, reason: .filesystem(error)) }
     }
 
     func createDirectory() throws(AccountFailure) {
@@ -35,7 +35,7 @@ nonisolated extension URL {
     }
 
     func remove() throws(AccountFailure) {
-        do { _ = try ifPresent { try FileManager.default.removeItem(at: self) } } catch { throw AccountFailure(subject: lastPathComponent, reason: .filesystem(error)) }
+        do { _ = try self.ifPresent { try FileManager.default.removeItem(at: self) } } catch { throw AccountFailure(subject: lastPathComponent, reason: .filesystem(error)) }
     }
 }
 

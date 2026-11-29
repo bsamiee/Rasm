@@ -4,7 +4,7 @@ import { Config, Effect, Layer, Record, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpRouter, type HttpServer } from 'effect/http';
 import type { SqlClient, SqlError } from 'effect/sql';
-import { App, type Binding } from '#/app/app';
+import { type Binding, WebApp } from '#/app/app';
 import { Enrollment, Identity } from '#/app/identity';
 import { Template } from '#/rendering/template';
 
@@ -44,10 +44,10 @@ const Bound = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const hosted = <const E extends Record.ReadonlyRecord<string, Binding>, A, Err, R>(app: App<E>, runtime: Runtime, routes: Routes<E, A, Err, R>, assets: Parameters<typeof Template.layer>[0]) => {
+const hosted = <const E extends Record.ReadonlyRecord<string, Binding>, A, Err, R>(app: WebApp<E>, runtime: Runtime, routes: Routes<E, A, Err, R>, assets: Parameters<typeof Template.layer>[0]) => {
     const services = Layer.mergeAll(Template.layer(assets), Enrollment.layer(app.allowed), Identity.layer, SecureRandom.layerWebCrypto);
     const resolved = Record.map(app.env, (binding: Binding, variable) =>
-        App.Binding.$match(binding, {
+        WebApp.Binding.$match(binding, {
             sqlite: () => runtime.sqlite(variable),
             bucket: () => runtime.bucket(variable),
             postgres: () => runtime.postgres(variable),

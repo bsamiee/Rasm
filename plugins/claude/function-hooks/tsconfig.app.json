@@ -1,5 +1,5 @@
 {
-    "extends": "../../../libs/typescript/ai/claude-code/tsconfig.base.json",
+    "extends": "../../../libs/typescript/ai/harness/claude-code/tsconfig.base.json",
     "compilerOptions": { "noEmit": true },
     "exclude": ["vite.config.ts"],
     "references": [
@@ -7,19 +7,19 @@
             "path": "../../../libs/typescript/system/shell"
         },
         {
-            "path": "../../../libs/typescript/ai/report"
+            "path": "../../../libs/typescript/ai/output/report"
         },
         {
             "path": "../../../libs/typescript/system/process"
         },
         {
-            "path": "../../../libs/typescript/ai/policy"
+            "path": "../../../libs/typescript/ai/harness/policy"
         },
         {
             "path": "../../../libs/typescript/developer/nx"
         },
         {
-            "path": "../../../libs/typescript/ai/claude-code"
+            "path": "../../../libs/typescript/ai/harness/claude-code"
         }
     ],
     "nx": {

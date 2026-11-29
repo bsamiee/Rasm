@@ -1,0 +1,3 @@
+Joins graphics/: one package per graphics field, naming no vendor or host.
+Next members: vector/ for path geometry and glyph outlines as paths, color/ for tones, fills, and palettes.
+Takes a new folder: each field a second package would otherwise hold beside icons or typography.

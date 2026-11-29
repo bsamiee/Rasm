@@ -6,7 +6,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { type CreateNodes, type CreateNodesContext, createNodesFromFiles, hashArray, normalizePath, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, globWithWorkspaceContext, hashObject, type PackageJson } from '@nx/devkit/internal';
-import { above, type Anchor, aggregated, anchored, below, EXECUTORS, extended, fingerprinted, inferring, manifested, namedInput, NxError, owned, packaged, parsed, type Pass, PLATFORM, request, run, tokened, within } from '@rasm/nx/inference';
+import { above, aggregated, type Anchor, anchored, below, EXECUTORS, extended, fingerprinted, inferring, manifested, namedInput, owned, parsed, type Pass, PLATFORM, required, tokened, within } from '@rasm/nx/inference';
+import { NxError, request, run } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Function, Glob, Option, Predicate, Record, Schema } from 'effect';
 import type { Vite } from 'vitest/node';
 import plugin from '#/package.json' with { type: 'json' };
@@ -72,7 +73,7 @@ const surveyed = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, 
         Effect.fnUntraced(function* ([owner, group]) {
             const selected = Array.dedupe(group.map(({ project }) => project));
             const held = new Set(depended.filter((at) => (findProjectForPath(at, homes) ?? owner) === owner));
-            const { packages } = yield* packaged(imports.filter(([, from]) => held.has(local(from))));
+            const { packages } = yield* required(imports.filter(([, from]) => held.has(local(from))));
             return {
                 root: owner,
                 projects: selected.length === selectable.length ? [] : selected,

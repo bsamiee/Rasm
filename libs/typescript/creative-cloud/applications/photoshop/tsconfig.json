@@ -1,17 +1,5 @@
 {
-    "extends": "../../platform/uxp/tsconfig.base.json",
-    "references": [
-        {
-            "path": "../../platform/uxp"
-        },
-        {
-            "path": "../../../data/search"
-        },
-        {
-            "path": "../../platform/object-model"
-        },
-        {
-            "path": "../../../macos/applications"
-        }
-    ]
+    "extends": "../../../../../tsconfig.base.json",
+    "files": [],
+    "references": [{ "path": "./tsconfig.lib.json" }, { "path": "./tsconfig.node.json" }]
 }

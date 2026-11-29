@@ -27,16 +27,16 @@ Contract clients run a family's own server and client code in one process, and e
 - Stateful versions send `initialize` and `notifications/initialized` before the client returns, and the stateless version attaches client metadata to every request
 - `client.notifications` queues server notifications in wire encoding and delivery order, read through `Stream.fromQueue` and a schema decode (`resources.test.ts` `updated`)
 - Lists a test awaits read once, then again at each `notifications/<kind>/list_changed` until they hold the awaited entry (`fixtures.ts` `relisted`), as a server sends one only after a change
-- Events a test awaits arrive through `follow(handle)` of the `Server` service, a stream of each line the handle holds (`fixtures.ts` `placed`)
+- Events a test awaits arrive through `follow(handle)` of the `Handles` service, a stream of each line the handle holds (`fixtures.ts` `placed`)
 - `McpRequestContext` reaches every handler and `McpServerClient` only when every adapter in `protocols` is stateful, and another `McpRequest` requirement takes MCP middleware
 - Server-to-client requests (elicitation, sampling, roots) answer method-not-found, so a tool asking its client for input tests over HTTP
 - `fixtures.ts` `opened` posts JSON-RPC to `HttpRouter.toWebHandler(layer)`, reaching session headers, protocol headers, and DNS-rebinding checks with no socket
 
 ```ts
-const client = yield* McpTest.makeClient(Layer.provide(app(probe), Server.layer({ ...SETTINGS, scheme })), { protocols: [McpProtocol.v2025_11_25] });
+const client = yield* McpTest.makeClient(Layer.provide(app(probe), Handles.layer({ ...SETTINGS, scheme })), { protocols: [McpProtocol.v2025_11_25] });
 ```
 
-`app(probe)` registers the suite's tools and resources over a `Probe` service of queues and refs, and `Server.layer` is `@rasm/mcp`'s server under test.
+`app(probe)` registers the suite's tools and resources over a `Probe` service of queues and refs, and `Handles.layer` is `@rasm/mcp`'s server under test.
 
 [RPC]:
 - `RpcTest.makeClient` joins `RpcClient.makeNoSerialization` to `RpcServer.makeNoSerialization` over handlers from context, so values cross undecoded and the server runs every call unbounded

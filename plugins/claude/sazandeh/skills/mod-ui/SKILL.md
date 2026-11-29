@@ -82,7 +82,7 @@ Surfaces raise different sites, each component's declaration naming where, and a
 
 Every site draws for the person alone, and the model reads a fact only when the mod also writes it to a model channel:
 - Person: render rows, panes, placed rows, the band, toasts, notifications, themes, sounds
-- Model: `tool.call` `deny` and `result`, `context` after a result, `prompt.context` blocks, `prompt.section`, `Notice.Note` and `Notice.Message`
+- Model: `tool.call` `deny` and `result`, `context` after a result, `prompt.context` blocks, `prompt.section`, `Delivery.Note` and `Delivery.Message`
 - Rewrites of transcript rows change the drawing alone, and the stored row stays what the model reads
 - Asks answer the plugin, and the model learns the answer only from what the hook then returns
 
@@ -96,7 +96,7 @@ host(on, {
     hooks,      // engine events: (e, next) => Effect over the services
     tools,      // model-callable tools: Tool(schema, { description, isDeferred, run })
     agents,     // agent types: definition less name, plus isOffered
-    band,       // press(key) answering Notice.Band rows
+    band,       // press(key) answering Delivery.Band rows
     render: {
         state,  // one Stream of the state value every row reads
         // one row per RenderComponent, Pane rows keyed by id, Backdrop rows keyed by scene
@@ -114,7 +114,7 @@ host(on, {
 - Rows are `(e, state, next) => Effect<Element | RenderElement>`: `next()` passes, `next({ prop })` rewrites, `Effect.map(next(), (row) => Box[row, mine])` decorates, an own tree replaces
 - Render hooks hear only the components the table names, so a component left out costs the engine nothing
 - Engine nodes from `next()` stand once in a tree, as any child
-- Render `AbovePrompt` rows sit outermost, so its `next()` is the band rows `Notice.Band` delivered
+- Render `AbovePrompt` rows sit outermost, so its `next()` is the band rows `Delivery.Band` delivered
 - Components whose props name a plugin (`Placed`, `Backdrop`) draw only the mod's own instances, and per-plugin sites (`AbovePrompt`, `BesidePrompt`, `Pane`, `ContextMenu`, `Underlay`) hear the mod's alone
 - Failed rows log `message="draw failed"` with `component` and `request` annotations and draw `next()`; rows past their budget are skipped, and a row whose dispatch the engine supersedes is interrupted
 
@@ -139,7 +139,7 @@ host(on, {
 
 Build from the smallest site that carries the fact, and add a site only when the fact outgrows it:
 1. Pick the reader and lifetime of each fact in `references/model.md`: a person's glance, a person's decision, a lasting view, or a model's fact
-2. Start the plugin from `plugins/claude/risman` (`package.json`, `vite.config.ts`, `hooks/hooks.json`, tsconfigs), keeping `@rasm/claude-code`, `@rasm/vite`, `effect`, `vite`, tag `host:claude-code`, and `nx.sync.ignoredDependencies: ["@rasm/vite"]`; `hooks/register.ts` declares `function register(on: On)` calling `host` and ends with `export { register }`
+2. Start the plugin from `plugins/claude/risman` (`package.json`, `vite.config.ts`, `hooks/hooks.json`, tsconfigs), keeping `@rasm/claude-code`, `@rasm/vite`, `effect`, `vite`, tag `host:claude-code`, and `nx.sync.ignoredDependencies: ["@rasm/vite"]`, with `vite.config.ts` exporting `defineConfig(claudeCodePlugin(import.meta.dirname))` of `@rasm/vite/claude-code-plugin`; `hooks/register.ts` declares `function register(on: On)` calling `host` and ends with `export { register }`
 3. Write the state owner: one service with a `SubscriptionRef` in `layer`, written by the hooks that observe the facts
 4. Draw one row: a decoration of an engine row (`references/transcript.md`, `templates/transcript.ts`) or a band row (`references/prompt.md`, `templates/above-prompt.ts`)
 5. Move a list that outgrows one row into a pane opened by a band press (`references/panes.md`, `templates/pane.ts`)

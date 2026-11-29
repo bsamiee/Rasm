@@ -1,21 +1,18 @@
 {
     "extends": "./tsconfig.base.json",
-    "exclude": ["dist", "index.ts", "manifest.ts", "vite.ts"],
+    "exclude": ["dist", "manifest.ts", "packaging.ts", "requests.ts", "vite.ts"],
     "references": [
         {
             "path": "../../../observability/telemetry"
         },
         {
-            "path": "../../../data/search"
+            "path": "../../../automation/object-model/tsconfig.lib.json"
         },
         {
-            "path": "../object-model/tsconfig.lib.json"
+            "path": "../../../network/rpc"
         },
         {
-            "path": "../../../ai/mcp"
-        },
-        {
-            "path": "../../../macos/applications"
+            "path": "../../../text/matching"
         },
         {
             "path": "./tsconfig.shared.json"
@@ -23,7 +20,7 @@
     ],
     "nx": {
         "sync": {
-            "ignoredDependencies": ["@rasm/mark", "@rasm/vite"]
+            "ignoredDependencies": ["@rasm/icons", "@rasm/vite"]
         }
     }
 }

@@ -1,6 +1,6 @@
 import { useAtom, useAtomSet, useAtomValue } from '@effect/atom-react';
-import { MenuButton } from '@rasm/ui/menu-button';
-import { ModalDialog } from '@rasm/ui/modal-dialog';
+import { MenuButton } from '@rasm/react-controls/menu-button';
+import { ModalDialog } from '@rasm/react-controls/modal-dialog';
 import { Array, ByteSize, Optic, Option, Record } from 'effect';
 import { FileText, Film } from 'lucide-react';
 import { useRef } from 'react';
@@ -16,7 +16,7 @@ import { published } from '#/site/state';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const summary = Asset.matchOrElse({ pdf: ({ size, pages }) => [format.bytes(ByteSize.bytes(size)), format.quantity(pages.length, { one: (count) => `${count} sheet`, other: (count) => `${count} sheets` })] }, ({ size }) => [format.bytes(ByteSize.bytes(size))]);
+const summary = Asset.matchOrElse({ pdf: ({ size, pages }) => [format.bytes(ByteSize.bytes(size)), format.count(pages.length, { one: 'sheet', other: 'sheets' })] }, ({ size }) => [format.bytes(ByteSize.bytes(size))]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -36,7 +36,7 @@ const Library = ({ assets, portfolio, onPlace }: { readonly assets: Assets['Serv
         <section className="library">
             <header>
                 <h3>Library</h3>
-                <span>{format.quantity(Object.keys(assets).length, { one: (count) => `${count} file`, other: (count) => `${count} files` })}</span>
+                <span>{format.count(Object.keys(assets).length, { one: 'file', other: 'files' })}</span>
             </header>
             <div className="library-layout">
                 <GridList

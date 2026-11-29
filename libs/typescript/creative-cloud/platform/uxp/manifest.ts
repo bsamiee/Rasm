@@ -3,7 +3,7 @@ import { Array, Record, Result, Schema, SemVer, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const HOSTS = {
+const UXP_HOSTS = {
     ID: { product: 'IDSN', pluginsInfo: true, opacity: 0.65 },
     PS: { product: 'PHSP', pluginsInfo: true, opacity: 0.8 },
     aftereffects: { product: 'AEFT', pluginsInfo: true, opacity: 0.65 },
@@ -50,7 +50,7 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
         version: Version,
         main: Schema.optionalKey(Schema.String),
         host: Schema.Struct({
-            app: Schema.Literals(Struct.keys(HOSTS)),
+            app: Schema.Literals(Struct.keys(UXP_HOSTS)),
             minVersion: Version,
             maxVersion: Schema.optionalKey(Version),
             data: Schema.optionalKey(Schema.Struct({ apiVersion: Schema.optionalKey(Schema.Literals([1, 2])), loadEvent: Schema.optionalKey(Schema.Literals(['use', 'startup'])), enableMenuRecording: Flag })),
@@ -88,10 +88,13 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
     }).check(Schema.makeFilter(({ addon, manifestVersion, requiredPermissions: { enableAddon } }) => addon === undefined || (manifestVersion === 6 && enableAddon === true) || `addon needs manifestVersion 6 and requiredPermissions.enableAddon, received ${String(manifestVersion)} and ${String(enableAddon)}`)),
 ) {
     static readonly Theme = Schema.Literals(Struct.keys(THEMES));
-    static readonly fills = Record.map(HOSTS, ({ opacity }) => Record.map(THEMES, (tone): Rgb => ({ mode: 'rgb', ...Struct.Record(['r', 'g', 'b'], tone === 'light' ? 0 : 1), alpha: opacity })));
+    static readonly fills = Record.map(UXP_HOSTS, ({ opacity }) => Record.map(THEMES, (tone): Rgb => ({ mode: 'rgb', ...Struct.Record(['r', 'g', 'b'], tone === 'light' ? 0 : 1), alpha: opacity })));
     static readonly json = Schema.fromJsonString(UxpManifest);
     static readonly Identity = Schema.fromJsonString(Schema.Struct({ id: UxpManifest.fields.id, host: UxpManifest.fields.host.mapFields(Struct.pick(['app'])), requiredPermissions: UxpManifest.fields.requiredPermissions.mapFields(Struct.pick(['network'])) })).annotate({
         description: 'Plugin id, host app, and permitted network domains, the manifest fields a running plugin reads',
+    });
+    static readonly Package = Schema.fromJsonString(Schema.Struct(Struct.pick(UxpManifest.fields, ['manifestVersion', 'id', 'name', 'version', 'host']))).annotate({
+        description: 'Manifest version, plugin id, name, version, and host, the manifest fields packing and installing read',
     });
     static readonly file = 'manifest.json';
     static readonly engine = { chrome: '118' } as const;
@@ -107,4 +110,4 @@ const PluginsInfo = Object.assign(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { HOSTS, ICON_SIZES, PluginsInfo, THEMES, UxpManifest };
+export { ICON_SIZES, PluginsInfo, THEMES, UXP_HOSTS, UxpManifest };
