@@ -1,9 +1,10 @@
+import { Call, Report, Row } from '@rasm/agent-report';
+import { Format } from '@rasm/format';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { Event } from '@rasm/macos-automation/event';
 import { Instance } from '@rasm/macos-automation/instance';
 import { Handles } from '@rasm/mcp/server';
-import { Call, Report, Row } from '@rasm/agent-report';
 import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Number, Option, Order, Record, Ref, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Address } from '#/address';
 import { Outline } from '#/outline';
@@ -77,13 +78,13 @@ const route = ({ instance, changed, before, after, targets }: Occurrence, state:
     const head = ({ _tag, kind, container, title }: Extract<(typeof Event.Changed.Type)['change'], { readonly container: number }>) => [application, _tag, ...Outline.caption(kind, container, title)];
     const ask = (asked: HashMap.HashMap.Value<Standing>['secure'][number]) => {
         const roles = Record.fromEntries(Record.collect(Record.getSomes({ default: Option.fromUndefinedOr(asked.default), cancel: Option.fromUndefinedOr(asked.cancel) }), (role, ref) => [`${ref}`, role] as const));
-        const answers = asked.answers.map(({ ref, label }) => [...Array.fromNullishOr(label).map(Report.format.quoted), Address.refer('action', ref), ...Option.toArray(Record.get(roles, `${ref}`)).map((role) => `(${role})`)].join(' '));
-        const field = Array.fromNullishOr(asked.secure).flatMap(({ ref, label }) => [['secure', Address.refer('text', ref), ...Array.fromNullishOr(label).map(Report.format.quoted)].join(' '), 'person fills it']);
+        const answers = asked.answers.map(({ ref, label }) => [...Array.fromNullishOr(label).map(Format.quoted), Address.refer('action', ref), ...Option.toArray(Record.get(roles, `${ref}`)).map((role) => `(${role})`)].join(' '));
+        const field = Array.fromNullishOr(asked.secure).flatMap(({ ref, label }) => [['secure', Address.refer('text', ref), ...Array.fromNullishOr(label).map(Format.quoted)].join(' '), 'person fills it']);
         const answer = Option.map(Option.fromUndefinedOr(asked.default), (ref) => new Call({ tool: 'act', given: { steps: [{ at: Address.refer('action', ref) }] } }));
         const read = new Call({ tool: 'inspect', given: { in: Address.refer(asked.kind, asked.container) } });
         return new Row({
             head: head(asked),
-            ...Array.match(asked.text, { onEmpty: () => ({}), onNonEmpty: (lines) => ({ value: Report.format.quoted(lines.join(' ')) }) }),
+            ...Array.match(asked.text, { onEmpty: () => ({}), onNonEmpty: (lines) => ({ value: Format.quoted(lines.join(' ')) }) }),
             facts: [...answers, ...field, ...Array.fromNullishOr(asked.presentation).flatMap(Instance.Presentation.matchOrElse({ forward: ({ _tag }) => [_tag] }, Array.empty<string>))],
             ...(asked.secure === undefined ? { call: Option.getOrElse(answer, () => read) } : {}),
         });
@@ -100,7 +101,7 @@ const route = ({ instance, changed, before, after, targets }: Occurrence, state:
                     opened: (opening) => (WINDOWED(opening.kind) && !stated(opening.container, sequence) ? notify(false, [new Row({ head: head(opening) })]) : Option.none()),
                     closed: (closing) => {
                         const drives = ({ holds }: Target) => holds.some((hold) => Option.exists(named(hold.instance), (name) => name === closing.front));
-                        const fronted = Array.fromNullishOr(closing.front).flatMap((front) => [`front ${Report.format.quoted(front)}`, ...(Array.countBy(targets, drives) > (drives(target) ? 1 : 0) ? ["another agent's call took the front"] : [])]);
+                        const fronted = Array.fromNullishOr(closing.front).flatMap((front) => [`front ${Format.quoted(front)}`, ...(Array.countBy(targets, drives) > (drives(target) ? 1 : 0) ? ["another agent's call took the front"] : [])]);
                         const left = Option.match(held, { onNone: () => state, onSome: (read) => Context.add(state, Address.Held, Option.some(Address.close(read, sequence, closing.container, [`${closing._tag} ${at}`, ...fronted]))) });
                         const shown = (WINDOWED(closing.kind) || closing.front !== undefined) && !stated(closing.container, sequence);
                         return notify(false, shown ? [new Row({ head: head(closing), facts: fronted })] : [], { ...row, state: left });
@@ -117,17 +118,17 @@ const route = ({ instance, changed, before, after, targets }: Occurrence, state:
                         const facts = [...Instance.State.Status.matchOrElse(status, { unresponsive: ({ thread }) => [`main thread ${thread}`] }, Array.empty<string>), ...Option.toArray(lasted)];
                         return Option.isSome(stalled) === Instance.State.Status.isAnyOf(['unresponsive'])(status) ? Option.none() : notify(true, [new Row({ head: [application, status._tag], facts })], { key: instance });
                     },
-                    announced: ({ _tag, text, priority }) => notify(false, [new Row({ head: [application, _tag], value: Report.format.quoted(text), facts: priority === 'high' ? [`priority ${priority}`] : [] })]),
+                    announced: ({ _tag, text, priority }) => notify(false, [new Row({ head: [application, _tag], value: Format.quoted(text), facts: priority === 'high' ? [`priority ${priority}`] : [] })]),
                     proven: ({ _tag, followed: posted, drawn }) => {
                         const [owed, key] = [Context.get(state, Proving), { instance, followed: posted }];
                         return Option.flatMap(HashMap.get(owed, key), (step) => notify(true, [new Row({ head: [application, _tag, ...cite(step)], facts: drawn ? ['drawn'] : [] })], { state: Context.add(state, Proving, HashMap.remove(owed, key)) }));
                     },
-                    reported: ({ _tag, report }) => Option.flatMap(stalled, () => notify(true, [new Row({ head: [application, _tag, report.kind], value: Report.format.path(report.url), facts: Array.fromNullishOr(report.event).map((cause) => `event ${cause}`) })])),
-                    sampled: ({ _tag, report }) => Option.flatMap(stalled, () => notify(true, [new Row({ head: [application, _tag], value: Report.format.path(report) })])),
+                    reported: ({ _tag, report }) => Option.flatMap(stalled, () => notify(true, [new Row({ head: [application, _tag, report.kind], value: Format.path(report.url), facts: Array.fromNullishOr(report.event).map((cause) => `event ${cause}`) })])),
+                    sampled: ({ _tag, report }) => Option.flatMap(stalled, () => notify(true, [new Row({ head: [application, _tag], value: Format.path(report) })])),
                     exited: ({ _tag, termination }) => {
                         const ended = Instance.State.Termination.match(termination, { status: ({ status }) => (status === 0 ? [] : [`status ${status}`]), signal: ({ signal }) => [`signal ${signal}`], unread: ({ failure }) => [failure.message] });
                         const pending = termination.reportPending === true;
-                        const report = Array.fromNullishOr(termination.report).map((read) => Result.match(read, { onSuccess: ({ kind, url }) => `${kind} report ${Report.format.path(url)}`, onFailure: ({ message }) => message }));
+                        const report = Array.fromNullishOr(termination.report).map((read) => Result.match(read, { onSuccess: ({ kind, url }) => `${kind} report ${Format.path(url)}`, onFailure: ({ message }) => message }));
                         const facts = [...ended, ...(termination.detail ?? []).map(String.noCase()), ...(pending ? ['report pending'] : []), ...report, ...(targets.some((each) => each.quitting(instance)) ? ['quit by another agent'] : [])];
                         const left = { ...row, key: instance, state: pending ? state : Context.add(state, Target, target.without([instance])) };
                         return target.quitting(instance) ? notify(false, [], left) : notify(true, [new Row({ head: [application, _tag], facts })], left);

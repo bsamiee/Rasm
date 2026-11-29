@@ -34,6 +34,8 @@ class Format extends Data.Class<{
     readonly durationStyle?: Intl.DurationFormatStyle;
     readonly byteDigits?: number;
 }> {
+    static readonly quoted = (text: string) => (AMBIGUOUS.test(text) ? `"${text}"` : text);
+    static readonly path = (url: string | URL) => Path.Path.use((path) => path.fromFileUrl(new URL(url))).pipe(Effect.provide(Path.layer), Effect.runSync);
     readonly #plural = new Intl.PluralRules(this.locales, DIGITS);
     readonly #count = new Intl.NumberFormat(this.locales, { ...DIGITS, useGrouping: this.useGrouping, signDisplay: 'negative' });
     readonly #numeral = new Intl.NumberFormat(this.locales, { useGrouping: false });
@@ -54,8 +56,6 @@ class Format extends Data.Class<{
         return format.format(ByteSize.toUnit(size, symbol));
     };
     readonly list = (items: Iterable<string>, type: Intl.ListFormatType = this.listType ?? 'conjunction') => this.#lists[type].format(items);
-    readonly quoted = (text: string) => (AMBIGUOUS.test(text) ? `"${text}"` : text);
-    readonly path = (url: string | URL) => Path.Path.use((path) => path.fromFileUrl(new URL(url))).pipe(Effect.provide(Path.layer), Effect.runSync);
     readonly duration = (elapsed: Duration.Input) => {
         const whole = Duration.millis(Math.round(Duration.toMillis(elapsed)));
         const { days, hours, minutes, seconds, millis } = Duration.parts(whole);

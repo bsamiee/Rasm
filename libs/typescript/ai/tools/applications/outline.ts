@@ -1,11 +1,12 @@
+import { Call, Report, Row } from '@rasm/agent-report';
+import { Format } from '@rasm/format';
 import type { Act } from '@rasm/macos-automation/act';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { Instance } from '@rasm/macos-automation/instance';
-import { Unmatched } from '@rasm/search/unmatched';
 import { Handle } from '@rasm/mcp/server';
-import { Call, Report, Row } from '@rasm/agent-report';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Effect, Equal, Function, HashMap, HashSet, Match, Option, Order, Predicate, Record, Result, String, Struct, UndefinedOr } from 'effect';
 import { Address } from '#/address';
 import { Target } from '#/target';
@@ -59,8 +60,8 @@ const label = (held: Readonly<Record<string, string | number | boolean | undefin
         (key, value) => (value === true ? String.noCase()(key) : `${String.noCase()(key)}: ${Predicate.isNumber(value) ? Report.format.count(value) : value}`),
     );
 const shortcut = ({ key, modifiers }: typeof Element.Shortcut.Type) => [...modifiers.map(String.capitalize), key].join('-');
-const help = (text: string | undefined, name: string | undefined, whole: boolean) => (text !== undefined && text !== name && (whole || name === undefined || !NAMING.test(name)) ? Report.format.quoted(text) : undefined);
-const caption = (kind: Container['kind'], ref?: typeof Element.Ref.Type, title?: string) => [...Array.fromNullishOr(ref).map((at) => Address.refer(kind, at)), NOUNS[kind].one, ...Array.fromNullishOr(title).filter(String.isNonEmpty).map(Report.format.quoted)];
+const help = (text: string | undefined, name: string | undefined, whole: boolean) => (text !== undefined && text !== name && (whole || name === undefined || !NAMING.test(name)) ? Format.quoted(text) : undefined);
+const caption = (kind: Container['kind'], ref?: typeof Element.Ref.Type, title?: string) => [...Array.fromNullishOr(ref).map((at) => Address.refer(kind, at)), NOUNS[kind].one, ...Array.fromNullishOr(title).filter(String.isNonEmpty).map(Format.quoted)];
 const classify = (element: Node['element']): readonly string[] =>
     Match.value(element).pipe(
         Match.tag('container', ({ kind }) => [NOUNS[kind].one]),
@@ -85,7 +86,7 @@ const scroll = ({ vertical = 0, horizontal = 0, rows, showing }: NonNullable<Res
         onNonEmpty: (held) => {
             const span = [`rows ${Array.headNonEmpty(held).index + 1} to ${Array.lastNonEmpty(held).index + 1}`, ...Array.fromNullishOr(rows).map((total) => `of ${total}`)].join(' ');
             const [named, rest] = Array.splitAt(held, KEPT.showing);
-            const labels = [...named.map(({ index, label: text }) => UndefinedOr.match(text, { onUndefined: () => `row ${index + 1}`, onDefined: Report.format.quoted })), ...(Array.isReadonlyArrayEmpty(rest) ? [] : [Report.format.count(rest.length, { other: 'more' })])];
+            const labels = [...named.map(({ index, label: text }) => UndefinedOr.match(text, { onUndefined: () => `row ${index + 1}`, onDefined: Format.quoted })), ...(Array.isReadonlyArrayEmpty(rest) ? [] : [Report.format.count(rest.length, { other: 'more' })])];
             return [`${span}: ${labels.join(', ')}`];
         },
     });
@@ -170,7 +171,7 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
         const parts = names.filter((part) => part.length < stated.length && stated.includes(part)).toSorted((left, right) => right.length - left.length);
         return parts.length > 1 && !NAMING.test(parts.reduce((rest, part) => rest.replaceAll(part, ' '), stated));
     };
-    const naming = Option.exists(name, joins) ? ['group'] : Option.toArray(Option.map(name, Report.format.quoted));
+    const naming = Option.exists(name, joins) ? ['group'] : Option.toArray(Option.map(name, Format.quoted));
     const fact = Option.filter(Option.fromUndefinedOr(held.value), () => Array.isReadonlyArrayEmpty(inline) && attribute !== 'AXValue' && held.kind !== 'label');
     const role = { default: Option.exists(within, (sat) => sat.default === held.ref), cancel: Option.exists(within, (sat) => sat.cancel === held.ref), focused: held.focused, changed: HashSet.has(changed, held.ref) };
     const kept = held.kind === 'multi' ? { cut: CUTS.indexOf('rows'), through: KEPT.rows - 1 } : { cut: CUTS.indexOf('options'), through: listed.findIndex((child) => child._tag === 'option' && child.label === text) + KEPT.options };
@@ -186,14 +187,14 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
                 disabled: held.enabled === false,
                 ...role,
                 selected: held.selected === 'marked' ? held.selected : held.kind === 'row' && held.selected !== undefined,
-                mark: UndefinedOr.map(held.mark, Report.format.quoted),
+                mark: UndefinedOr.map(held.mark, Format.quoted),
                 opens: link(read, held.opens),
                 'alternate of': link(read, held.alternate),
                 separated: held.separated,
                 ...(whole ? held.range : UndefinedOr.map(held.range, (range) => Struct.pick(range, ['minimum', 'maximum']))),
                 shortcut: UndefinedOr.map(held.shortcut, shortcut),
-                keyEquivalent: UndefinedOr.map(held.keyEquivalent, Report.format.quoted),
-                placeholder: String.isNonEmpty(text ?? '') ? undefined : UndefinedOr.map(held.placeholder, Report.format.quoted),
+                keyEquivalent: UndefinedOr.map(held.keyEquivalent, Format.quoted),
+                placeholder: String.isNonEmpty(text ?? '') ? undefined : UndefinedOr.map(held.placeholder, Format.quoted),
                 level: held.level === 0 ? undefined : held.level,
                 expanded: held.expanded,
                 collapsed: held.expanded === false,
@@ -203,10 +204,10 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
                         .flatMap((row) => [row, ...row.children])
                         .flatMap((each) => (each._tag === 'control' ? Array.fromNullishOr(each.column) : [])),
                 )
-                    .map(Report.format.quoted)
+                    .map(Format.quoted)
                     .join(', '),
                 sort: held.sort,
-                column: UndefinedOr.map(held.column, Report.format.quoted),
+                column: UndefinedOr.map(held.column, Format.quoted),
                 selectedTextRanges: (held.selectedTextRanges ?? [])
                     .filter(({ length }) => whole || length > 0)
                     .map((range) => print({ _tag: 'range', ...range }))
@@ -243,7 +244,7 @@ const draw =
             control: (held) => control(marks, within, held, whole),
             option: (held) =>
                 new Row({
-                    head: [Address.refer(held._tag, held.ref), Report.format.quoted(held.label)],
+                    head: [Address.refer(held._tag, held.ref), Format.quoted(held.label)],
                     facts: label({ selected: chosen === held.label, shortcut: UndefinedOr.map(held.shortcut, shortcut), help: help(held.help, held.label, whole) }),
                     pinned: chosen === held.label,
                 }),
@@ -284,19 +285,19 @@ const mention =
                 ...label({
                     [SAY.gone]: gone,
                     'last value': Option.getOrUndefined(value),
-                    mark: Option.getOrUndefined(Option.map(element.mark, Report.format.quoted)),
+                    mark: Option.getOrUndefined(Option.map(element.mark, Format.quoted)),
                     opens: at(element.opens),
                     'alternate of': at(element.alternate),
                     separated: Option.getOrUndefined(element.separated),
                     shortcut: Option.getOrUndefined(Option.map(element.shortcut, shortcut)),
-                    keyEquivalent: Option.getOrUndefined(Option.map(element.keyEquivalent, Report.format.quoted)),
+                    keyEquivalent: Option.getOrUndefined(Option.map(element.keyEquivalent, Format.quoted)),
                 }),
                 ...Option.match(element.presence, { onNone: Array.empty, onSome: ({ with: seen, against }) => seen.filter((atom) => against.some((other) => other._tag === atom._tag && (atom._tag !== 'Value' || (other._tag === 'Value' && other.at === atom.at)) && !Equal.equals(other, atom))) }).flatMap(when),
             ]),
             Match.orElse(Array.empty<string>),
         );
         return new Row({
-            head: [...Option.toArray(Option.firstSomeOf(node.live ? [node.token] : [node.token, node.path])), ...classify(node.element), ...(node.live ? Option.toArray(Option.map(node.path, Report.format.quoted)) : [])],
+            head: [...Option.toArray(Option.firstSomeOf(node.live ? [node.token] : [node.token, node.path])), ...classify(node.element), ...(node.live ? Option.toArray(Option.map(node.path, Format.quoted)) : [])],
             facts,
             ...(node.live ? Option.getOrUndefined(Option.map(node.value, (value) => ({ value }))) : {}),
         });

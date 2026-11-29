@@ -1,10 +1,11 @@
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Report, Row } from '@rasm/agent-report';
+import { Format } from '@rasm/format';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { Entry } from '@rasm/macos-automation/installed';
 import { Folders } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
-import { Report, Row } from '@rasm/agent-report';
 import { Array, Context, DateTime, Effect, Formatter, Option, Order, Predicate, Record, Result, Schema, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { Tool } from 'effect/ai';
 import { Outline } from '#/outline';
@@ -70,7 +71,7 @@ const Diagnostics = {
                 onSome: ({ timestamp, severity_text, scope, body, attributes = {} }) => ({
                     file,
                     at: Option.some(timestamp),
-                    text: [[severity_text, ...Array.fromNullishOr(scope), body].join(' '), ...Record.collect(attributes, (key, value) => `${key} ${Predicate.isString(value) ? Report.format.quoted(value) : Formatter.format(value)}`)].join(', '),
+                    text: [[severity_text, ...Array.fromNullishOr(scope), body].join(' '), ...Record.collect(attributes, (key, value) => `${key} ${Predicate.isString(value) ? Format.quoted(value) : Formatter.format(value)}`)].join(', '),
                 }),
             }),
         );
@@ -89,11 +90,11 @@ const Diagnostics = {
             },
         });
         const lines = [
-            ...reports.map((report) => new Row({ head: [report.kind, report.date], value: Report.format.path(report.url), rows: Report.of(Struct.pick(report, ['event', 'exception', 'termination'])).rows })),
-            ...Report.of({ samples: samples.map(Report.format.path), unreadable: unreadable.map(({ message }) => message) }).rows,
+            ...reports.map((report) => new Row({ head: [report.kind, report.date], value: Format.path(report.url), rows: Report.of(Struct.pick(report, ['event', 'exception', 'termination'])).rows })),
+            ...Report.of({ samples: samples.map(Format.path), unreadable: unreadable.map(({ message }) => message) }).rows,
             ...Record.collect(
                 Array.groupBy(recorded, ({ file }) => file),
-                (file, run) => new Row({ head: ['log'], value: Report.format.path(file), rows: coalesce(run) }),
+                (file, run) => new Row({ head: ['log'], value: Format.path(file), rows: coalesce(run) }),
             ),
             ...logged.map((stated) => new Row({ head: ['unified log'], ...stated })),
         ];

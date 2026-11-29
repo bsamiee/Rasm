@@ -1,4 +1,6 @@
 import { pathToFileURL } from 'node:url';
+import { Call, Report, Row } from '@rasm/agent-report';
+import { Format } from '@rasm/format';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
@@ -6,10 +8,9 @@ import type { Installation } from '@rasm/macos-automation/installation';
 import { Entry, Installed } from '@rasm/macos-automation/installed';
 import { Instance } from '@rasm/macos-automation/instance';
 import { InterfaceMap } from '@rasm/macos-automation/interface-map';
-import { Unmatched } from '@rasm/search/unmatched';
 import { Handle, Handles } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Call, Report, Row } from '@rasm/agent-report';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Array, ByteSize, Cause, Context, DateTime, Duration, Effect, Equivalence, Formatter, HashSet, Option, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { Tool } from 'effect/ai';
 import { Act } from '#/act';
@@ -61,7 +62,7 @@ const print = (row: Pick<Entry, 'url'>, held: Target['held'], { instance, url, s
         failed: ({ reason, subject, values }) => [unread('state', ApplicationFailure.of(reason, subject, values))],
         exited: Array.empty<string>,
     }),
-    ...(url.href === row.url.href ? [] : [`from ${Report.format.path(url)}`]),
+    ...(url.href === row.url.href ? [] : [`from ${Format.path(url)}`]),
     ...(Option.exists(held, (each) => each.instance === instance) ? ['target'] : []),
 ];
 const list = Effect.fnUntraced(function* ({ documents = [], installed = false }: Pick<Tool.Parameters<typeof tool>, 'documents' | 'installed'>) {
@@ -69,8 +70,8 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
     const [entries, instances, { held, followed }, listings] = yield* Effect.all([SubscriptionRef.get(offered), SubscriptionRef.get(server.running), handle.get(Target), Effect.forEach(documents, (document) => server.installationsOpening({ document: parse(document) }), { concurrency: 'unbounded' })]);
     const [bundles, runs] = [Entry.byBundle(entries), Entry.instancesOf(instances, followed)];
     const repeated = Record.filter(Array.groupBy(entries, Struct.get('name')), (alike) => alike.length > 1);
-    const name = (row: Entry) => Report.format.quoted(Record.has(repeated, row.name) ? `${row.name} at ${Report.format.path(row.url)}` : row.name);
-    const openers = Array.zip(listings, documents).flatMap(([{ installations }, document]) => installations.map(({ url }) => ({ bundle: url.href, document: Report.format.quoted(document) })));
+    const name = (row: Entry) => Format.quoted(Record.has(repeated, row.name) ? `${row.name} at ${Format.path(row.url)}` : row.name);
+    const openers = Array.zip(listings, documents).flatMap(([{ installations }, document]) => installations.map(({ url }) => ({ bundle: url.href, document: Format.quoted(document) })));
     const scope = Array.match(documents, {
         onEmpty: () => entries.map((row) => ({ row, opens: Array.empty<string>() })),
         onNonEmpty: () => Record.values(Record.intersection(Array.groupBy(openers, Struct.get('bundle')), bundles, (found, row) => ({ row, opens: [`opens ${Report.format.list(found.map(Struct.get('document')))}`] }))),
@@ -82,7 +83,7 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
     const shown = new Set([...own, ...driven].map(({ row }) => row.url.href));
     const top = entries.filter(({ url }) => !Array.unfold(new URL('..', url), (at) => (at.pathname === '/' ? Option.none() : Option.some([at.href, new URL('..', at)] as const))).some((href) => Record.has(bundles, href)));
     const rest = installed ? new Row({ head: ['installed'], value: Report.format.list(top.filter(({ url }) => !shown.has(url.href)).map(name)) }) : new Row({ head: ['installed'], value: Report.format.count(top.length), call: new Call({ tool: tool.name, given: { installed: true } }) });
-    yield* Effect.when(new Cause.NoSuchElementError(Report.text(new Report({ rows: [new Row({ head: ['documents'], value: Report.format.list(documents.map(Report.format.quoted)), facts: ['no listed application opens them'] })] }))), Effect.succeed(Array.isReadonlyArrayNonEmpty(documents) && shown.size === 0));
+    yield* Effect.when(new Cause.NoSuchElementError(Report.text(new Report({ rows: [new Row({ head: ['documents'], value: Report.format.list(documents.map(Format.quoted)), facts: ['no listed application opens them'] })] }))), Effect.succeed(Array.isReadonlyArrayNonEmpty(documents) && shown.size === 0));
     return new Report({
         rows: [
             ...own.map(({ row, opens, meant }) => new Row({ head: [name(row)], facts: [...Array.take(meant, 1).flatMap((each) => print(row, held, each)), ...opens] })),
@@ -96,7 +97,7 @@ const describe = Effect.fnUntraced(function* (given: string) {
     const [installation, dictionary, mapped, instances, { held, followed }, now] = yield* Effect.all([server.installation({ url: row.url }), Effect.result(server.dictionary({ url: row.url })), Effect.result(maps.read(row.identifier)), SubscriptionRef.get(server.running), handle.get(Target), DateTime.now]);
     const facts = Record.map<string, Option.Option<unknown>, unknown>(
         {
-            path: Option.some(Report.format.path(installation.url)),
+            path: Option.some(Format.path(installation.url)),
             activationPolicy: Option.liftPredicate(installation.activationPolicy, (policy) => policy !== 'regular'),
             ...Struct.pick(installation, ['scriptable', 'multipleInstancesProhibited', 'urlSchemes', 'quarantine']),
             documents: Option.map(installation.documentTypes, (types) => types.flatMap(Struct.get('extensions'))),
@@ -170,7 +171,7 @@ const open = Effect.fnUntraced(function* (application: string | undefined, { doc
         verb: active ? verb : `${verb} behind`,
         facts: [
             ...Option.toArray(front).flatMap(Result.match({ onFailure: ({ message }) => [message], onSuccess: Instance.Presentation.matchOrElse({ forward: Array.empty<string> }, ({ _tag }) => [`activate ${_tag}`]) })),
-            ...(live.url.href === row.url.href ? [] : [`from ${Report.format.path(live.url)}`]),
+            ...(live.url.href === row.url.href ? [] : [`from ${Format.path(live.url)}`]),
             ...(launched.replacedOnDisk === true ? ['replaced on disk since launch'] : []),
             ...(Array.countBy(Option.getOrElse(targets, Array.empty<Target>), ({ held }) => Option.exists(held, (each) => each.instance === live.instance)) > 1 ? ['also driven by another agent'] : []),
         ],
@@ -184,7 +185,7 @@ const close = Effect.fnUntraced(function* (application: string | undefined, { wa
     const found = Option.map(chosen, Entry.instancesOf(instances, followed));
     const quit = Option.match(found, { onNone: () => Record.values(Instance.running(instances)).filter(({ instance }) => HashSet.has(opened, instance)), onSome: Struct.get('meant') });
     const elsewhere = Option.flatMap(found, ({ apart }) => Array.head(apart));
-    const moved = Option.zipWith(chosen, elsewhere, ({ name }, { url }) => new Row({ head: [name, 'runs from', Report.format.path(url)], facts: ['not opened by you'], call: new Call({ tool: tool.name, given: { action: 'close', application: Report.format.path(url) } }) }));
+    const moved = Option.zipWith(chosen, elsewhere, ({ name }, { url }) => new Row({ head: [name, 'runs from', Format.path(url)], facts: ['not opened by you'], call: new Call({ tool: tool.name, given: { action: 'close', application: Format.path(url) } }) }));
     const stopped = Option.map(chosen, ({ name }) => new Row({ head: [name, 'not running'] }));
     const refusal = Option.getOrElse(Option.firstSomeOf([moved, stopped]), () => new Row({ head: ['application'], value: 'required', facts: ['nothing you opened runs'] }));
     yield* Effect.when(new Cause.NoSuchElementError(Report.text(new Report({ rows: [refusal] }))), Effect.succeed(Array.isReadonlyArrayEmpty(quit)));
@@ -201,7 +202,7 @@ const close = Effect.fnUntraced(function* (application: string | undefined, { wa
                 Option.orElse(() => Option.map(Record.get(after, each.instance), Struct.get('state'))),
             );
             const sheet = Option.flatMap(state, Instance.State.matchOrElse({ running: ({ windows }) => Array.findFirst(windows, ({ asking }) => asking) }, Option.none));
-            const targeted = Option.exists(held, (each) => each.instance === each.instance);
+            const targeted = Option.exists(held, ({ instance }) => instance === each.instance);
             const answer = Option.map(sheet, ({ kind = 'window', container }) => (targeted && container !== undefined ? new Call({ tool: 'inspect', given: { in: Address.refer(kind, container) } }) : Target.open(name)));
             return new Row({
                 head: [name, ...Option.toArray(Option.map(state, Struct.get('_tag')))],

@@ -1,9 +1,10 @@
+import { Report } from '@rasm/agent-report';
+import { Format } from '@rasm/format';
 import type { Act } from '@rasm/macos-automation/act';
 import { AutomationServer } from '@rasm/macos-automation/client';
-import { Unmatched } from '@rasm/search/unmatched';
 import { Handle } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Report } from '@rasm/agent-report';
+import { Unmatched } from '@rasm/search/unmatched';
 import { Context, Effect, Formatter, Option, Predicate, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { Tool } from 'effect/ai';
 import { Target } from '#/target';
@@ -52,7 +53,7 @@ const ExecuteScript = {
                 Option.map((value) => (Predicate.isString(value) ? value : Formatter.format(value))),
                 Option.getOrUndefined,
             ),
-            written: UndefinedOr.map(written, (read) => Result.match(read, { onFailure: ({ message }) => message, onSuccess: (urls) => urls.map(Report.format.path) })),
+            written: UndefinedOr.map(written, (read) => Result.match(read, { onFailure: ({ message }) => message, onSuccess: (urls) => urls.map(Format.path) })),
         });
     }, Effect.scoped),
 };

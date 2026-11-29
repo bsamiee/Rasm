@@ -8,16 +8,19 @@
             "path": "../../../data/search"
         },
         {
-            "path": "../../protocol/report"
+            "path": "../../protocol/mcp"
         },
         {
-            "path": "../../protocol/mcp"
+            "path": "../../../macos/automation"
+        },
+        {
+            "path": "../../../data/format"
         },
         {
             "path": "../../../data/database"
         },
         {
-            "path": "../../../macos/automation"
+            "path": "../../protocol/report"
         }
     ]
 }

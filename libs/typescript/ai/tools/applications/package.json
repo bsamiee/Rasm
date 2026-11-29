@@ -36,6 +36,7 @@
     "dependencies": {
         "@rasm/agent-report": "workspace:*",
         "@rasm/database": "workspace:*",
+        "@rasm/format": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@rasm/mcp": "workspace:*",
         "@rasm/search": "workspace:*"

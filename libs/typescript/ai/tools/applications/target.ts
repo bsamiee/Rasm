@@ -1,3 +1,5 @@
+import { Call, Report, Row } from '@rasm/agent-report';
+import { Format } from '@rasm/format';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { Installation } from '@rasm/macos-automation/installation';
@@ -5,7 +7,6 @@ import { Entry, Installed } from '@rasm/macos-automation/installed';
 import { Instance } from '@rasm/macos-automation/instance';
 import { Handle, Handles } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Call, Report, Row } from '@rasm/agent-report';
 import { Array, Cause, Context, Data, Effect, Equal, Equivalence, Function, HashSet, Layer, Number, Option, Record, Result, Schema, SchemaGetter, Semaphore, Sink, Stream, String, Struct, SubscriptionRef } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -148,7 +149,7 @@ const diagnose = (name: string) => (found: Option.Option<Instance>) => {
             exited: ({ _tag }) => [new Row({ head: [name, _tag], call: open(name) })],
             failed: Array.empty<Row>,
             running: ({ status, windows }) => [
-                ...windows.filter(Struct.get('asking')).map(({ kind = 'window', title }) => new Row({ head: [name, 'asking', String.noCase()(kind), ...Array.fromNullishOr(title).map(Report.format.quoted)] })),
+                ...windows.filter(Struct.get('asking')).map(({ kind = 'window', title }) => new Row({ head: [name, 'asking', String.noCase()(kind), ...Array.fromNullishOr(title).map(Format.quoted)] })),
                 ...Instance.State.Status.matchOrElse(status, { unresponsive: ({ _tag, thread }) => [new Row({ head: [name, _tag], facts: [`main thread ${thread}`] })] }, Array.empty<Row>),
             ],
         }),

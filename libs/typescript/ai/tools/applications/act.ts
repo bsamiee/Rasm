@@ -1,3 +1,5 @@
+import { Call, Report, Row } from '@rasm/agent-report';
+import { Format } from '@rasm/format';
 import { Act as Wire } from '@rasm/macos-automation/act';
 import type { Capture } from '@rasm/macos-automation/capture';
 import { AutomationServer } from '@rasm/macos-automation/client';
@@ -8,7 +10,6 @@ import type { Source } from '@rasm/macos-automation/interface-description';
 import { InterfaceMap } from '@rasm/macos-automation/interface-map';
 import { Handle } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Call, Report, Row } from '@rasm/agent-report';
 import { Array, ByteSize, Context, Duration, Effect, Equal, Formatter, Function, HashMap, HashSet, Match, Number, Option, Predicate, Record, Ref, Result, Schema, SchemaTransformation, Stream, String, Struct, Tuple } from 'effect';
 import { Tool } from 'effect/ai';
 import { Address } from '#/address';
@@ -96,7 +97,7 @@ const tool = Tool.make('act', {
 
 const print = (value: Schema.Json): string =>
     Match.value(value).pipe(
-        Match.when(Match.string, Report.format.quoted),
+        Match.when(Match.string, Format.quoted),
         Match.when(Match.number, (amount) => Report.format.count(amount)),
         Match.when(
             (held: Schema.Json): held is Schema.JsonArray => Array.isArray(held),
@@ -243,7 +244,11 @@ const diagnose = ({ usage, load }: NonNullable<(typeof Wire.Outcome.Type)['diagn
             return new Row({
                 head: ['usage'],
                 value: cause,
-                facts: [Report.format.duration(duration), ...Record.collect(kept, (key, held) => `${String.noCase()(key)}: ${Duration.isDuration(held) ? Report.format.duration(held) : ByteSize.format(ByteSize.bytes(held))}`), ...(Array.isReadonlyArrayEmpty(asserted) ? [] : [`power assertions: ${Report.format.list(asserted)}`])],
+                facts: [
+                    Report.format.duration(duration),
+                    ...Record.collect(kept, (key, held) => `${String.noCase()(key)}: ${Duration.isDuration(held) ? Report.format.duration(held) : ByteSize.format(ByteSize.bytes(held))}`),
+                    ...(Array.isReadonlyArrayEmpty(asserted) ? [] : [`power assertions: ${Report.format.list(asserted)}`]),
+                ],
             });
         },
     }),
@@ -260,7 +265,7 @@ const line = (
     sent: Option.Option<typeof Wire.Step.Type>,
 ) => {
     const head = numbered ? [`${number}.`, ...label] : label;
-    const name = (ref: number) => Option.match(Address.get(shown, ref), { onNone: Array.empty<string>, onSome: (node) => [...Option.toArray(node.token), ...Option.toArray(Option.map(node.name, Report.format.quoted))] });
+    const name = (ref: number) => Option.match(Address.get(shown, ref), { onNone: Array.empty<string>, onSome: (node) => [...Option.toArray(node.token), ...Option.toArray(Option.map(node.name, Format.quoted))] });
     return Result.match(outcome, {
         onFailure: (failure) => {
             const known = Option.liftPredicate(failure, Schema.is(ApplicationFailure));
@@ -360,10 +365,10 @@ const Act = {
                 ...(answering && !unanswered ? [] : Option.toArray(Option.flatMapNullishOr(Array.last(acted), (held) => held.diagnosis)).flatMap(diagnose)),
                 ...Array.match(faults, {
                     onEmpty: Array.empty,
-                    onNonEmpty: (held) => [new Row({ head: ['faults'], rows: held.map(({ messageType, subsystem, category, eventMessage }) => new Row({ head: [String.toLowerCase(messageType), subsystem, category].filter(String.isNonEmpty), value: Report.format.quoted(eventMessage) })) })],
+                    onNonEmpty: (held) => [new Row({ head: ['faults'], rows: held.map(({ messageType, subsystem, category, eventMessage }) => new Row({ head: [String.toLowerCase(messageType), subsystem, category].filter(String.isNonEmpty), value: Format.quoted(eventMessage) })) })],
                 }),
                 ...Array.dedupe(Array.getFailures(written).map(unread('written'))),
-                ...Array.match(Array.getSuccesses(written).flat(), { onEmpty: Array.empty, onNonEmpty: (urls) => [new Row({ head: ['written'], value: Report.format.list(urls.map((url) => Report.format.quoted(Report.format.path(url)))) })] }),
+                ...Array.match(Array.getSuccesses(written).flat(), { onEmpty: Array.empty, onNonEmpty: (urls) => [new Row({ head: ['written'], value: Report.format.list(urls.map((url) => Format.quoted(Format.path(url)))) })] }),
                 ...clipboard.flat(),
                 ...Array.getFailures(recordings.map((each) => each.frames)).map(unread('recording')),
                 ...frames,

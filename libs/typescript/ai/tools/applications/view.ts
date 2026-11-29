@@ -1,4 +1,6 @@
 import { pathToFileURL } from 'node:url';
+import { Call, Report, Row } from '@rasm/agent-report';
+import { Format } from '@rasm/format';
 import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
@@ -8,7 +10,6 @@ import { Instance } from '@rasm/macos-automation/instance';
 import { setting } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Call, Report, Row } from '@rasm/agent-report';
 import { Array, Cause, Context, DateTime, Duration, Effect, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';
 import { McpSchema, Tool } from 'effect/ai';
 import { Flag } from 'effect/cli';
@@ -130,7 +131,7 @@ const capture = Effect.fnUntraced(function* (snapshot: Pick<Instance, 'instance'
         ...frames({ instance, state }, source, taken, crop),
         ...(Array.isReadonlyArrayEmpty(unread) ? [] : [{ line: new Row({ head: Array.isReadonlyArrayEmpty(subjects) ? [] : [Report.format.list(subjects)], value: 'no image', facts: reasons, call: new Call({ tool: reopen.tool, given: { ...reopen.given, activate: true } }) }) }]),
     ];
-    const movie = asked._tag === 'recording' ? Array.fromNullishOr(asked.movie).map((url) => ({ line: new Row({ head: ['movie'], value: Report.format.path(url) }) })) : [];
+    const movie = asked._tag === 'recording' ? Array.fromNullishOr(asked.movie).map((url) => ({ line: new Row({ head: ['movie'], value: Format.path(url) }) })) : [];
     return Array.isReadonlyArrayEmpty(taken) ? yield* refuse(lines.map(({ line }) => line)) : [...movie, ...lines];
 });
 const element = Effect.fnUntraced(function* (target: Effect.Success<typeof Target.current>, read: Address, at: string, mode: Parameters<typeof capture>[2]) {
@@ -199,7 +200,7 @@ const View = {
                     const [{ row }, render, server, side, held] = yield* Effect.all([target, Render, AutomationServer, Side, named]);
                     const { image, title } = yield* render(row, held);
                     const { png, width, height } = yield* server.scale({ image, longestSide: side });
-                    return [{ line: new Row({ head: ['object', Report.format.quoted(title)], facts: [Address.print('region')({ _tag: 'size', value: Tuple.make(width, height) })] }), frame: { png } }];
+                    return [{ line: new Row({ head: ['object', Format.quoted(title)], facts: [Address.print('region')({ _tag: 'size', value: Tuple.make(width, height) })] }), frame: { png } }];
                 }),
             ),
             Match.when(Predicate.isString, (at) => Effect.flatMap(Effect.all([target, read]), ([aim, held]) => element(aim, held, at, mode))),

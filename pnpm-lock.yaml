@@ -880,6 +880,9 @@ importers:
       '@rasm/database':
         specifier: workspace:*
         version: link:../../../data/database
+      '@rasm/format':
+        specifier: workspace:*
+        version: link:../../../data/format
       '@rasm/macos-automation':
         specifier: workspace:*
         version: link:../../../macos/automation

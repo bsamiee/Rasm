@@ -54,14 +54,14 @@ const describe = (value: unknown, label: Option.Option<string>): readonly Row[] 
         Match.when(Predicate.isObjectOrArray, (held) => {
             const rows = Array.isArray(held) ? held.flatMap((item) => (Predicate.isObject(item) ? row(item) : describe(item, Option.none()))) : Record.collect(held, (key, each) => describe(each, Option.some(String.noCase()(key)))).flat();
             const values = rows.flatMap(({ value: text }) => Array.fromNullishOr(text));
-            return Array.isArray(held) && rows.every((each) => Array.isReadonlyArrayEmpty(each.head) && each.rows === undefined) ? Array.match(values, { onEmpty: Array.empty, onNonEmpty: (texts) => [new Row({ head, value: Report.format.list(texts.map(Report.format.quoted)) })] }) : under(rows);
+            return Array.isArray(held) && rows.every((each) => Array.isReadonlyArrayEmpty(each.head) && each.rows === undefined) ? Array.match(values, { onEmpty: Array.empty, onNonEmpty: (texts) => [new Row({ head, value: Report.format.list(texts.map(Format.quoted)) })] }) : under(rows);
         }),
         Match.orElse((): readonly Row[] => []),
     );
 };
 const row = (item: unknown): readonly Row[] => {
     const [flat, nested] = Array.partition(describe(item, Option.none()), (each) => (each.rows === undefined ? Result.succeed(each) : Result.fail(each)));
-    const named = flat.map(({ head, value }) => [...head, ...Array.fromNullishOr(value).map(Report.format.quoted)]);
+    const named = flat.map(({ head, value }) => [...head, ...Array.fromNullishOr(value).map(Format.quoted)]);
     return Array.match(named, {
         onEmpty: () => nested,
         onNonEmpty: (parts) => [new Row({ head: Array.headNonEmpty(parts), facts: Array.tailNonEmpty(parts).map((part) => part.join(' ')), ...(Array.isReadonlyArrayEmpty(nested) ? {} : { rows: nested }) })],
