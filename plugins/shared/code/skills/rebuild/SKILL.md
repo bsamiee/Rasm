@@ -121,7 +121,7 @@ Host facts come from host-owned sources, in order:
 - Declarations: installed typings, scripting dictionaries, object models, and decompiled assemblies at the installed build
 - Reference: the newest release's reference for a member installed declarations lack
 
-Library code names no application, product, or host, and a removed name keeps everything it served:
+Library code names no product, field library code names no vendor or host, and a removed name keeps everything it served:
 - Absent value: a value no host source states enters as caller data at a boundary, stated once
 - Checker: a host validator or compiler deciding structure is read from its source, its accepted forms deciding every later site of that form
 - Library values: library code holds no product name, style name, palette, sheet size, margin, path, or tuned value
