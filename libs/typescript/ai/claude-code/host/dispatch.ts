@@ -28,7 +28,7 @@ const dispatch = <N extends EventName, R, F>(tables: readonly { readonly [K in N
         );
         return proceed(e);
     });
-const runHook = <A, E, R, X>(runtime: ManagedRuntime.ManagedRuntime<R, X>, effect: Effect.Effect<A, E, R>, signal: AbortSignal): Promise<A> =>
+const settle = <A, E, R, X>(runtime: ManagedRuntime.ManagedRuntime<R, X>, effect: Effect.Effect<A, E, R>, signal: AbortSignal): Promise<A> =>
     runtime.runPromise(effect, { signal }).catch((error: unknown) => {
         signal.throwIfAborted();
         throw error;
@@ -89,7 +89,7 @@ const stream = <N extends StreamingEventName, R, E, F>(e: Frozen<Args<N>>, next:
         Effect.onExit((exit) => (Exit.isSuccess(exit) && exit.value.done !== true ? Effect.void : close)),
     );
     const generator: AsyncGenerator<Chunk<N>, EventResult<N>> = {
-        next: () => runHook(runtime, read, next.signal),
+        next: () => settle(runtime, read, next.signal),
         return: (value) => Promise.all([runtime.runPromise(close), value]).then(([, held]) => ({ done: true, value: held })),
         throw: (error: unknown) => runtime.runPromise(Effect.andThen(close, Effect.die(error))),
         [Symbol.asyncIterator]: () => generator,
@@ -100,4 +100,4 @@ const stream = <N extends StreamingEventName, R, E, F>(e: Frozen<Args<N>>, next:
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { blockOnce, dispatch, type Hook, type Proceed, route, runHook, stream, type StreamHook };
+export { blockOnce, dispatch, type Hook, type Proceed, route, settle, stream, type StreamHook };

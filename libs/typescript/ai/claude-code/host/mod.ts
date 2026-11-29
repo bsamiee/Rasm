@@ -4,10 +4,10 @@ import { Tool as AiTool } from 'effect/ai';
 import { SecureRandom } from 'effect/crypto';
 import type { KeyValueStore } from 'effect/persistence';
 import type { ChildProcessSpawner } from 'effect/process';
-import { blockOnce, dispatch, type Hook, type Proceed, route, runHook, stream, type StreamHook } from '#/host/dispatch';
+import { blockOnce, dispatch, type Hook, type Proceed, route, settle, stream, type StreamHook } from '#/host/dispatch';
 import { makeEngine, makePlugin } from '#/host/engine';
 import { platform } from '#/host/platform';
-import { closePane, draw, drawComponent, follow, type Held, makeDraft, makePanes, makePlaced, makeTheme, observe, pointer, record } from '#/host/ui';
+import { closePane, draw, drawComponent, follow, type Mounted, makeDraft, makePanes, makePlaced, makeTheme, observe, pointer, record } from '#/host/ui';
 import { Engine, Plugin } from '#/session/engine';
 import { Ledger } from '#/session/ledger';
 import type { Render } from '#/ui/render';
@@ -36,7 +36,7 @@ interface Instance<A, E, F, S = never> {
     readonly turns: SubscriptionRef.SubscriptionRef<HashSet.HashSet<Option.Option<string>>>;
     readonly theme: Parameters<typeof makeTheme>[1];
     readonly placed: Parameters<typeof makePlaced>[1];
-    readonly render: Held<S, A | Provided, F>;
+    readonly render: Mounted<S, A | Provided, F>;
     readonly band: Option.Option<NonNullable<Mod<A, E, F, S>['band']> & { readonly rows: Ref.Ref<Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, string>>> }>;
 }
 
@@ -115,7 +115,7 @@ function serve<A, E, F, S, N extends Exclude<EventName, StreamingEventName>>(
     next: ((input: Frozen<Args<N>>) => Promise<EventResult<N>>) & Pick<Next<N>, 'budget' | 'event' | 'origin' | 'signal'>,
     tables: readonly { readonly [K in N]?: Hook<K, A | Provided, F | PlatformError.PlatformError> }[] = instance.tables,
 ) {
-    return runHook(start($, instance), dispatch(tables, e, next), next.signal);
+    return settle(start($, instance), dispatch(tables, e, next), next.signal);
 }
 
 function drawBand<A, E, F, S>($: EngineInterface, instance: Instance<A, E, F, S>, e: Frozen<RenderInput<'AbovePrompt'>>, next: (e: Frozen<RenderInput<'AbovePrompt'>>) => Promise<RenderElement>) {
@@ -272,7 +272,7 @@ function host<A, E, F, S = never, const M extends readonly Pick<Mod<never, Error
         turns: HashSet.empty<Option.Option<string>>().pipe(SubscriptionRef.make, Effect.runSync),
         theme: Ref.makeUnsafe(Option.none()),
         placed: Effect.runSync(SubscriptionRef.make({})),
-        render: Option.map(Option.fromUndefinedOr(mod.render), (table) => ({ ...table, held: Ref.makeUnsafe(Option.none()), drawn: Effect.runSync(PubSub.unbounded<string>()) })),
+        render: Option.map(Option.fromUndefinedOr(mod.render), (table) => ({ ...table, latest: Ref.makeUnsafe(Option.none()), drawn: Effect.runSync(PubSub.unbounded<string>()) })),
         band: Option.map(Option.fromUndefinedOr(mod.band), (pressed) => ({ ...pressed, rows: Ref.makeUnsafe({}) })),
     };
     const { matchers, hooks: bodies } = route(instance.tools, instance.agents);
@@ -290,7 +290,7 @@ function host<A, E, F, S = never, const M extends readonly Pick<Mod<never, Error
         on('agent.offer', matchers['agent.offer'], ($, e, next) => serve($, instance, e, next, [bodies])).catch(($, e, next) => (next.called ? recover($, e, next) : { isOffered: false }));
     }
     if (Option.isSome(instance.render)) {
-        on('ui.render', { component: Struct.keys(Struct.omit(instance.render.value, ['state', 'held', 'drawn'])) }, ($, e, next) => {
+        on('ui.render', { component: Struct.keys(Struct.omit(instance.render.value, ['state', 'latest', 'drawn'])) }, ($, e, next) => {
             if (e.component === 'Placed') {
                 record($, instance.placed, e);
             }

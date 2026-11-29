@@ -30,7 +30,7 @@ import type {
     UiSelectArgument,
 } from 'claude-code';
 import { Array, Data, Effect, Function, Layer, type ManagedRuntime, Match, Option, PlatformError, Predicate, PubSub, Record, Ref, Semaphore, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
-import { runHook } from '#/host/dispatch';
+import { settle } from '#/host/dispatch';
 import { call } from '#/host/platform';
 import { Engine } from '#/session/engine';
 import type { Element, Render, Row, Rows } from '#/ui/render';
@@ -39,7 +39,7 @@ import { Panes } from '#/ui/screen';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Make = { make(props: object): RenderElement }['make'];
-type Held<S, R, F> = Option.Option<Render<S, R, F> & { readonly held: Ref.Ref<Option.Option<S>>; readonly drawn: PubSub.PubSub<string> }>;
+type Mounted<S, R, F> = Option.Option<Render<S, R, F> & { readonly latest: Ref.Ref<Option.Option<S>>; readonly drawn: PubSub.PubSub<string> }>;
 type Drawn<C extends RenderComponent> = ((e: Frozen<RenderInput<C>>) => Promise<RenderElement>) & Pick<Next, 'signal'>;
 interface PlacedRow {
     readonly requestId: string;
@@ -78,26 +78,26 @@ const lower = <R, E, F>(table: Partial<Record.ReadonlyRecord<ElementName, Make>>
         ),
     });
 const invalidate = Engine.use((engine) => engine.invalidate('ui.render'));
-const follow = <S, R, F>(table: Held<S, R, F>) =>
+const follow = <S, R, F>(table: Mounted<S, R, F>) =>
     Option.match(table, {
         onNone: () => Layer.empty,
-        onSome: ({ held, state }) =>
+        onSome: ({ latest, state }) =>
             state.pipe(
                 Stream.changes,
-                Stream.runForEach((value) => Effect.andThen(Ref.set(held, Option.some(value)), invalidate)),
+                Stream.runForEach((value) => Effect.andThen(Ref.set(latest, Option.some(value)), invalidate)),
                 Effect.catchCause((cause) => Effect.logWarning('state failed', cause)),
                 Effect.forkScoped,
-                Effect.andThen(Effect.addFinalizer(() => Effect.andThen(Ref.set(held, Option.none()), invalidate))),
+                Effect.andThen(Effect.addFinalizer(() => Effect.andThen(Ref.set(latest, Option.none()), invalidate))),
                 Layer.effectDiscard,
             ),
     });
-const pointer = <S, R, E, F>(table: Held<S, R, F>, e: Frozen<UiPointerInput>, next: Next<'ui.pointer'>, runtime: () => ManagedRuntime.ManagedRuntime<NoInfer<R> | Engine, E>) =>
+const pointer = <S, R, E, F>(table: Mounted<S, R, F>, e: Frozen<UiPointerInput>, next: Next<'ui.pointer'>, runtime: () => ManagedRuntime.ManagedRuntime<NoInfer<R> | Engine, E>) =>
     Option.match(
-        Option.flatMap(table, (held) => Option.all({ heard: Option.fromUndefinedOr(held.Backdrop?.[e.scene]?.pointer), state: Ref.getUnsafe(held.held) })),
+        Option.flatMap(table, (held) => Option.all({ heard: Option.fromUndefinedOr(held.Backdrop?.[e.scene]?.pointer), state: Ref.getUnsafe(held.latest) })),
         {
             onNone: () => next(e),
             onSome: ({ heard, state }) =>
-                runHook(
+                settle(
                     runtime(),
                     heard(e, state).pipe(
                         Effect.catchCause((cause) => Effect.logWarning('pointer failed', cause).pipe(Effect.annotateLogs({ scene: e.scene }))),
@@ -112,7 +112,7 @@ const closePane = <S, R, E, F>(rows: NonNullable<Render<S, R, F>['Pane']>, e: Fr
     Option.match(Option.flatMapNullishOr(Record.get(rows, e.id), Struct.get('closes')), {
         onNone: () => next(e),
         onSome: (closes) =>
-            runHook(
+            settle(
                 runtime(),
                 Panes.use(({ list }) => list).pipe(
                     Effect.flatMap((held) => (Array.some(held, ({ id }) => id === e.id) ? Effect.catchCause(closes, (cause) => Effect.as(Effect.logWarning('close failed', cause).pipe(Effect.annotateLogs({ pane: e.id })), true)) : Effect.succeed(true))),
@@ -138,7 +138,7 @@ function drawRow<C extends RenderComponent, S, R, E, F>($: EngineInterface, row:
     return Option.match(Option.fromUndefinedOr(row), {
         onNone: () => next(e),
         onSome: (answer) =>
-            runHook(
+            settle(
                 runtime(),
                 answer(e, state, redraw).pipe(
                     Effect.map((tree) => (Predicate.hasProperty(tree, '_tag') ? draw($, e, tree, runtime) : tree)),
@@ -153,12 +153,12 @@ function drawByComponent<C extends keyof Rows<S, R, F>, S, R, E, F>($: EngineInt
     return drawRow($, table[component], state, e, next, runtime);
 }
 
-function drawComponent<S, R, E, F>($: EngineInterface, table: Held<S, R, F>, e: Frozen<RenderInput>, next: Drawn<RenderComponent>, runtime: () => ManagedRuntime.ManagedRuntime<R, E>) {
+function drawComponent<S, R, E, F>($: EngineInterface, table: Mounted<S, R, F>, e: Frozen<RenderInput>, next: Drawn<RenderComponent>, runtime: () => ManagedRuntime.ManagedRuntime<R, E>) {
     runtime();
     return Option.match(
         table.pipe(
             Option.filter(() => !Predicate.hasProperty(e.props, 'plugin') || e.props.plugin === $.plugin.name),
-            Option.flatMap((held) => Option.map(Ref.getUnsafe(held.held), (state) => ({ held, state }))),
+            Option.flatMap((held) => Option.map(Ref.getUnsafe(held.latest), (state) => ({ held, state }))),
         ),
         {
             onNone: () => next(e),
@@ -208,7 +208,7 @@ function makeDraft($: EngineInterface) {
     };
 }
 
-function makePanes<S, R, F>($: EngineInterface, table: Held<S, R, F>) {
+function makePanes<S, R, F>($: EngineInterface, table: Mounted<S, R, F>) {
     const list = call('ui.panes', $.plugin.name, () => $.ui.panes());
     return {
         open: Effect.fnUntraced(function* (pane: PaneOpenArgs, reveal?: Omit<UiScrollArgs, 'in'>) {
@@ -297,4 +297,4 @@ function makeTheme($: EngineInterface, standing: Ref.Ref<Option.Option<Standing>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { closePane, draw, drawComponent, follow, type Held, makeDraft, makePanes, makePlaced, makeTheme, observe, type PlacedRow, pointer, record };
+export { closePane, draw, drawComponent, follow, type Mounted, makeDraft, makePanes, makePlaced, makeTheme, observe, type PlacedRow, pointer, record };
