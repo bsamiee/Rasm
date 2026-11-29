@@ -23,8 +23,8 @@ public sealed class RecordLensTests : CSharpCodeFixVerifier<RecordLensAnalyzer, 
             internal static readonly Lens<Scene, double> Swapped = Lens<Scene, double>.New(static scene => scene.Place.Latitude, static longitude => scene => scene with { Place = scene.Place with { Longitude = longitude } });
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Lens<Scene, double>.New", "property", "Altitude", "Scene", "scene with { Altitude = altitude }"),
-        Diagnostic().WithLocation(1).WithArguments("Lens<Scene, double>.New", "path", "Place.Latitude", "Scene", "scene with { Place = scene.Place with { Latitude = latitude } }"));
+        Diagnostic().WithLocation(0).WithArguments("Lens<Scene, double>.New", "Altitude", "Scene", "scene with { Altitude = altitude }"),
+        Diagnostic().WithLocation(1).WithArguments("Lens<Scene, double>.New", "Place.Latitude", "Scene", "scene with { Place = scene.Place with { Latitude = latitude } }"));
 
     [Fact]
     public Task ReportsLensOverAPositionalPropertyAndIgnoresComputedGettersComputedSettersAndNonPositionalProperties() => VerifyAnalyzerAsync(
@@ -42,5 +42,5 @@ public sealed class RecordLensTests : CSharpCodeFixVerifier<RecordLensAnalyzer, 
             internal static readonly Lens<Scene, double> Halved = Lens<Scene, double>.New(static scene => scene.Altitude, static altitude => scene => scene with { Altitude = altitude / 2d });
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Lens<Scene, double>.New", "property", "Altitude", "Scene", "scene with { Altitude = altitude }"));
+        Diagnostic().WithLocation(0).WithArguments("Lens<Scene, double>.New", "Altitude", "Scene", "scene with { Altitude = altitude }"));
 }
