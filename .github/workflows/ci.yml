@@ -192,7 +192,7 @@ jobs:
                       ~/.local/share/mise/cargo/registry/index
                       ~/.local/share/mise/cargo/registry/cache
                       ~/.local/share/mise/cargo/git/db
-                  key: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('.config/Cargo.lock') }}
+                  key: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
                   restore-keys: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
             - id: affected
               if: ${{ !cancelled() && steps.codegen.outcome != 'failure' }}
