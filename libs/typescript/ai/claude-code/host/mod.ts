@@ -7,7 +7,7 @@ import type { ChildProcessSpawner } from 'effect/process';
 import { blockOnce, dispatch, type Hook, type Proceed, route, settle, stream, type StreamHook } from '#/host/dispatch';
 import { makeEngine, makePlugin } from '#/host/engine';
 import { platform } from '#/host/platform';
-import { closePane, draw, drawComponent, follow, type Mounted, makeDraft, makePanes, makePlaced, makeTheme, observe, pointer, record } from '#/host/ui';
+import { closePane, drawComponent, follow, lower, type Mounted, makeDraft, makePanes, makePlaced, makeTheme, observe, pointer, record } from '#/host/ui';
 import { Engine, Plugin } from '#/session/engine';
 import { Ledger } from '#/session/ledger';
 import type { Render } from '#/ui/render';
@@ -130,7 +130,7 @@ function drawBand<A, E, F, S>($: EngineInterface, instance: Instance<A, E, F, S>
             ),
             Option.filter((children) => Array.isReadonlyArrayNonEmpty(children)),
         ),
-        { onNone: () => next(e), onSome: (children) => draw($, e, { _tag: 'Box', flexDirection: 'column', children }, () => start($, instance)) },
+        { onNone: () => next(e), onSome: (children) => lower($.ui.resolve(e), () => start($, instance), { _tag: 'Box', flexDirection: 'column', children }) },
     );
 }
 

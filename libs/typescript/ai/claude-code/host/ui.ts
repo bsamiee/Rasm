@@ -20,7 +20,6 @@ import type {
     RenderElement,
     RenderInput,
     RenderSurface,
-    ResolveInput,
     ThemeSetArgs,
     UiBlitArgs,
     UiInputArgument,
@@ -129,10 +128,6 @@ const stand = (rows: SubscriptionRef.SubscriptionRef<Record.ReadonlyRecord<strin
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-function draw<R, E, F>($: EngineInterface, e: ResolveInput, element: Element<R, F>, runtime: () => ManagedRuntime.ManagedRuntime<R, E>) {
-    return lower($.ui.resolve(e), runtime, element);
-}
-
 function drawRow<C extends RenderComponent, S, R, E, F>($: EngineInterface, row: Row<C, S, R, F> | undefined, state: S, e: Frozen<RenderInput<C>>, next: Drawn<C>, runtime: () => ManagedRuntime.ManagedRuntime<R, E>) {
     const redraw: Parameters<Row<C, S, R, F>>[2] = (rewrite) => call('ui.render', e.requestId, () => next(rewrite === undefined ? e : { ...e, props: { ...e.props, ...rewrite } }));
     return Option.match(Option.fromUndefinedOr(row), {
@@ -141,7 +136,7 @@ function drawRow<C extends RenderComponent, S, R, E, F>($: EngineInterface, row:
             settle(
                 runtime(),
                 answer(e, state, redraw).pipe(
-                    Effect.map((tree) => (Predicate.hasProperty(tree, '_tag') ? draw($, e, tree, runtime) : tree)),
+                    Effect.map((tree) => (Predicate.hasProperty(tree, '_tag') ? lower($.ui.resolve(e), runtime, tree) : tree)),
                     Effect.catchCause((cause) => Effect.andThen(Effect.logWarning('draw failed', cause).pipe(Effect.annotateLogs({ component: e.component, request: e.requestId })), redraw())),
                 ),
                 next.signal,
@@ -297,4 +292,4 @@ function makeTheme($: EngineInterface, standing: Ref.Ref<Option.Option<Standing>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { closePane, draw, drawComponent, follow, type Mounted, makeDraft, makePanes, makePlaced, makeTheme, observe, type PlacedRow, pointer, record };
+export { closePane, drawComponent, follow, lower, type Mounted, makeDraft, makePanes, makePlaced, makeTheme, observe, type PlacedRow, pointer, record };
