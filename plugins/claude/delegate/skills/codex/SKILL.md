@@ -6,7 +6,7 @@ argument-hint: "[task]"
 
 # [DELEGATE_CODEX]
 
-`codex exec` runs OpenAI's Codex agent headless in the current checkout. It reads `AGENTS.md`, `.codex/config.toml`, and every plugin and skill they enable, so a brief states the job and never the rules or tools those hold.
+`codex exec` runs OpenAI's Codex agent headless in the current checkout. It reads `AGENTS.md`, `~/.codex/config.toml`, and every plugin and skill they enable, so a brief states the job and never the rules or tools those hold.
 
 ## [01]-[JOBS]
 

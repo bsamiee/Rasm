@@ -63,9 +63,7 @@ Rasm/
 ├── .editorconfig
 ├── .github/
 ├── .config/                  # Tool configuration
-├── .claude/
 ├── .claude-plugin/           # Marketplace for Claude Code and Codex
-├── .codex/
 ├── .vscode/
 ├── CLAUDE.md                 # Agent standards, linked as AGENTS.md
 ├── LICENSE
