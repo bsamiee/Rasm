@@ -19,6 +19,10 @@
         "infra": {
             "project": ["**/*.ts", "!sdks/**"]
         },
+        "plugins/claude/sazandeh": {
+            "entry": ["skills/*/templates/*.ts", "skills/*/scripts/*/hooks/register.js"],
+            "ignoreDependencies": ["@rasm/vite", "vite"]
+        },
         "products/apps/creative-cloud/*/atelier": {
             "entry": ["main.ts"]
         },
