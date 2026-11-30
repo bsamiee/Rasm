@@ -28,6 +28,7 @@ const Diagnostics = Schema.Struct({
     limit: Schema.Int.check(Schema.isGreaterThan(0)),
     find: Schema.optionalKey(Schema.String),
 });
+const Pushed = Schema.toCodecJson(Event);
 const AutomationRpcs = RpcGroup.make(
     Rpc.make('subscribe', { success: Schema.Json, stream: true }),
     Rpc.make('installations', { payload: { name: Schema.String }, success: Installation.Listing, error: ApplicationFailure.Thrown }),
@@ -123,7 +124,7 @@ class AutomationServer extends Context.Service<AutomationServer>()('@rasm/macos-
                     ),
                 ),
             ),
-            Stream.runForEach((pushed) => Effect.matchEffect(Schema.decodeUnknownEffect(Event)(pushed), { onFailure: (issue) => Effect.logError('Automation server push failed to decode', issue), onSuccess: routed })),
+            Stream.runForEach((pushed) => Effect.matchEffect(Schema.decodeEffect(Pushed)(pushed), { onFailure: (issue) => Effect.logError('Automation server push failed to decode', issue), onSuccess: routed })),
             Effect.forkScoped,
         );
         const ended = Effect.andThen(Fiber.join(pushing), Effect.never);
