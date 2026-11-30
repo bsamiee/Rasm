@@ -1,5 +1,7 @@
 # [TYPES]
 
+Covers types whose declarations keep invalid values out, from constrained values to resource owners.
+
 ## [01]-[CONSTRAINED_VALUES]
 
 Values with an invariant keep their constructor private and build through a `constexpr` factory returning `std::expected`:
@@ -8,21 +10,23 @@ Values with an invariant keep their constructor private and build through a `con
 #include <cstdint>
 #include <expected>
 
+namespace rasm::imaging {
+
 enum class Refusal : std::uint8_t {
     Empty,
 };
 
 class Extent {
 public:
-    [[nodiscard]] static constexpr auto make(std::uint32_t width, std::uint32_t height) noexcept -> std::expected<Extent, Refusal> {
+    static constexpr auto make(std::uint32_t width, std::uint32_t height) noexcept -> std::expected<Extent, Refusal> {
         return width != 0 && height != 0 ? std::expected<Extent, Refusal>{Extent{width, height}} : std::unexpected{Refusal::Empty};
     }
 
-    [[nodiscard]] constexpr auto width() const noexcept -> std::uint32_t { return width_; }
+    constexpr auto width() const noexcept -> std::uint32_t { return width_; }
 
-    [[nodiscard]] constexpr auto height() const noexcept -> std::uint32_t { return height_; }
+    constexpr auto height() const noexcept -> std::uint32_t { return height_; }
 
-    [[nodiscard]] constexpr auto texels() const noexcept -> std::uint64_t { return std::uint64_t{width_} * height_; }
+    constexpr auto texels() const noexcept -> std::uint64_t { return std::uint64_t{width_} * height_; }
 
     friend constexpr auto operator==(Extent, Extent) noexcept -> bool = default;
 
@@ -35,18 +39,23 @@ private:
 };
 
 static_assert(!Extent::make(0, 4) && Extent::make(4, 4)->texels() == 16);
+
+}
 ```
 
-`Refusal` is the package's refusal enumeration. Every texture `Extent` a consumer holds has a nonzero width and height, and `texels` widens one operand before it multiplies. `make` is `constexpr`, so a refusal of a literal extent fails a `static_assert`.
+`Refusal` is the package's refusal enumeration. Every texture `Extent` a consumer holds has a nonzero width and height, so no consumer tests for an empty one, and `texels` widens one operand before it multiplies. `make` is `constexpr`, so a refusal of a literal extent fails a `static_assert`:
+- Changes return a successor built through `make`, as a setter writing one field skips its check
 
 ## [02]-[TAGGED_VALUES]
 
-Quantities sharing one representation take one type per meaning, declared through one template:
+Values sharing one representation and differing in meaning take one type per meaning, declared through one template:
 
-```cpp
+```cpp rhino
 #include <compare>
 #include <concepts>
-#include <cstdint>
+#include <optional>
+
+namespace rasm::rhino {
 
 template <typename Tag, std::regular Value>
 struct Tagged {
@@ -55,26 +64,28 @@ struct Tagged {
     friend constexpr auto operator<=>(const Tagged&, const Tagged&) = default;
 };
 
-using DocumentSerial = Tagged<struct DocumentTag, std::uint32_t>;
-using ViewportSerial = Tagged<struct ViewportTag, std::uint32_t>;
+using DocumentSerial = Tagged<struct DocumentTag, unsigned int>;
+using ObjectSerial = Tagged<struct ObjectTag, unsigned int>;
 
-struct ViewportKey {
-    DocumentSerial document;
-    ViewportSerial viewport;
+inline auto find_object(DocumentSerial document, ObjectSerial object) -> std::optional<const CRhinoObject&> {
+    const CRhinoObject* const found = CRhinoObject::FromRuntimeSerialNumber(document.value, object.value);
+    return found != nullptr && !found->IsDeleted() ? std::optional<const CRhinoObject&>{*found} : std::nullopt;
+}
 
-    friend constexpr auto operator<=>(const ViewportKey&, const ViewportKey&) = default;
-};
+}
 ```
 
-Rhino numbers documents and views by runtime serials of one unsigned type, and `ViewportKey{.document = viewport, .viewport = document}` fails to compile where plain `std::uint32_t` fields accept either order.
+Rhino numbers documents, views, viewports, and objects by runtime serials of one type, `unsigned int`, and `CRhinoObject::FromRuntimeSerialNumber` takes a document serial before an object serial (`rhinoSdkObject.h`). A call swapping them compiles against the SDK, where `find_object(object, document)` fails to compile. `.value` unwraps a serial at the SDK call alone:
+- Quantities (a length, an angle) take an aggregate of their own with a hidden friend per operation their meaning allows, as `Tagged` compares alone
 
 ## [03]-[SUM_TYPES]
 
 Closed sets of cases with data are a `std::variant` of aggregates, each holding the fields its case reads:
 
 ```cpp
-#include <string>
 #include <variant>
+
+namespace rasm::rhino {
 
 struct Point3d {
     double x;
@@ -88,6 +99,13 @@ struct Vector3d {
     double z;
 };
 
+struct Plane {
+    Point3d origin;
+    Vector3d x_axis;
+    Vector3d y_axis;
+    Vector3d z_axis;
+};
+
 struct PointGrip {
     Point3d location;
 };
@@ -98,20 +116,18 @@ struct DirectionGrip {
 };
 
 struct RotationGrip {
-    Point3d center;
-    Vector3d axis;
+    Plane plane;
     double radius;
 };
 
-struct DotGrip {
-    Point3d location;
-    std::string text;
-};
+using Grip = std::variant<PointGrip, DirectionGrip, RotationGrip>;
 
-using GripShape = std::variant<PointGrip, DirectionGrip, RotationGrip, DotGrip>;
+}
 ```
 
-Rhino grips (point, direction, rotation, text dot) each hold their own data, so no direction grip lacks its direction, a state one record with a kind field and optional members admits. `PointGrip` and `DotGrip` both hold a location and stay distinct types, as `std::variant` tells its alternatives apart by type alone.
+Each grip holds what its SDK class's constructor takes (`CRhinoGripUserInterfaceObject`, `CRhinoDirectionGripUserInterfaceObject`, and `CRhinoRotationGripUserInterfaceObject` in `rhinoSdkUserInterfaceObject.h`), so no direction grip lacks its direction. openNURBS's `ON_Light` is the record a variant replaces, one `m_style` field beside fields `opennurbs_light.h` marks as ignored by some styles (`m_direction` by point lights, `m_location` by directional ones):
+- Fields every case holds sit once beside the variant in one aggregate (a grip's radius and color, set on `CRhinoGripUserInterfaceObject`)
+- Variants serve cases a package closes and operations added later, and a pure virtual interface serves implementations added outside the package
 
 ## [04]-[ENUMERATIONS]
 
@@ -121,6 +137,8 @@ Enumerators a standard numbers take its numbers, and a decode listing every enum
 #include <cstdint>
 #include <optional>
 
+namespace rasm::imaging {
+
 enum class Transfer : std::uint8_t {
     Linear = 8,
     Srgb = 13,
@@ -128,7 +146,7 @@ enum class Transfer : std::uint8_t {
     Hlg = 18,
 };
 
-[[nodiscard]] constexpr auto transfer_of(std::uint8_t code) noexcept -> std::optional<Transfer> {
+constexpr auto transfer_of(std::uint8_t code) noexcept -> std::optional<Transfer> {
     switch (const auto transfer = static_cast<Transfer>(code)) {
     case Transfer::Linear:
     case Transfer::Srgb:
@@ -138,50 +156,111 @@ enum class Transfer : std::uint8_t {
     }
     return std::nullopt;
 }
+
+}
 ```
 
-`Transfer` holds ITU-T H.273 transfer characteristics, the codes a PNG `cICP` chunk or an AVIF `colr` box stores. A `static_cast` to an enumeration with a fixed underlying type is defined for every byte, each listed code returns, every other code reaches `std::nullopt`, and `std::to_underlying` is the one path back to the byte.
+`Transfer` holds ITU-T H.273 transfer characteristics, a code a PNG `cICP` chunk stores as one byte. A `static_cast` to an enumeration with a fixed underlying type is defined for every byte, so `transfer_of` returns each listed code and answers `std::nullopt` for every other one, and `std::to_underlying` is the one path back to the byte.
 
 ## [05]-[RESOURCE_OWNERS]
 
-Owners of a handle no standard owner releases move, refuse copies with a reason, and release once:
+Resources take the standard owner their handle fits, and a handle no standard owner holds takes a move-only class releasing it once:
 
-```cpp
-#include <sys/mman.h>
+| [INDEX] | [HANDLE]                              | [OWNER]                                                  |
+| :-----: | :------------------------------------ | :------------------------------------------------------- |
+|  [01]   | Object its holder deletes             | `std::unique_ptr<T>`                                     |
+|  [02]   | Pointer a C function releases         | `std::unique_ptr<T, Deleter>`, an empty class calling it |
+|  [03]   | Pointer a call writes through `T**`   | Owner of its kind, passed through `std::out_ptr`         |
+|  [04]   | Integer, index, or id a call releases | Move-only class releasing once                           |
 
-#include <cstddef>
+- Deleters are empty classes, as libc++ stores one `[[no_unique_address]]`, and a function pointer deleter doubles a `std::unique_ptr` and calls indirectly
+
+```cpp rhino
+#include <cstdint>
+#include <expected>
+#include <memory>
+#include <utility>
+
+namespace rasm::rhino {
+
+enum class Refusal : std::uint8_t {
+    Declined,
+};
+
+inline auto swap_edge(const ON_Mesh& mesh, int edge) -> std::expected<std::unique_ptr<ON_Mesh>, Refusal> {
+    std::unique_ptr<ON_Mesh> output;
+    const bool done = RhinoSwapMeshEdge(&mesh, edge, std::out_ptr(output));
+    return done ? std::expected<std::unique_ptr<ON_Mesh>, Refusal>{std::move(output)} : std::unexpected{Refusal::Declined};
+}
+
+}
+```
+
+`RhinoSwapMeshEdge` writes a heap copy of its mesh through its last parameter on success (`rhinoSdkMeshUtilities.h`). `std::out_ptr` empties `output`, passes a pointer its temporary holds, and fills `output` from that pointer in its destructor, which runs as its full-expression ends. Calls through `std::out_ptr` stand in their own statement, as a read of `output` inside that statement sees an empty owner.
+
+Hand-written owners move their handle out through `std::exchange`, delete each copy with its reason, and release once from their destructor:
+
+```cpp rhino
+#include <cstdint>
+#include <expected>
+#include <memory>
 #include <span>
 #include <utility>
 
-class Mapping {
+namespace rasm::rhino {
+
+enum class Refusal : std::uint8_t {
+    Declined,
+};
+
+class [[clang::trivial_abi]] UserInterfaceGroup {
 public:
-    explicit Mapping(std::span<std::byte> region) noexcept
-        : region_{region} {}
+    static auto add(CRhinoDoc& document, std::span<const std::shared_ptr<CRhinoUserInterfaceObject>> objects) -> std::expected<UserInterfaceGroup, Refusal> {
+        ON_UUID id{};
+        if (!ON_CreateUuid(id)) {
+            return std::unexpected{Refusal::Declined};
+        }
+        UserInterfaceGroup group{document.RuntimeSerialNumber(), id};
+        for (const auto& object : objects) {
+            if (!document.AddUserInterfaceObject(object, id)) {
+                return std::unexpected{Refusal::Declined};
+            }
+        }
+        return group;
+    }
 
-    Mapping(Mapping&& other) noexcept
-        : region_{std::exchange(other.region_, {})} {}
+    UserInterfaceGroup(UserInterfaceGroup&& other) noexcept
+        : document_{std::exchange(other.document_, CRhinoDoc::NullRuntimeSerialNumber)}, id_{other.id_} {}
 
-    auto operator=(Mapping&& other) noexcept -> Mapping& {
-        unmap(std::exchange(region_, std::exchange(other.region_, {})));
+    auto operator=(UserInterfaceGroup&& other) noexcept -> UserInterfaceGroup& {
+        const auto document = std::exchange(document_, std::exchange(other.document_, CRhinoDoc::NullRuntimeSerialNumber));
+        remove(document, std::exchange(id_, other.id_));
         return *this;
     }
 
-    Mapping(const Mapping&) = delete ("a mapping unmaps its region once");
-    auto operator=(const Mapping&) -> Mapping& = delete ("a mapping unmaps its region once");
+    UserInterfaceGroup(const UserInterfaceGroup&) = delete("a group leaves its document once");
+    auto operator=(const UserInterfaceGroup&) -> UserInterfaceGroup& = delete("a group leaves its document once");
 
-    ~Mapping() { unmap(region_); }
-
-    [[nodiscard]] auto bytes() const noexcept [[clang::lifetimebound]] -> std::span<const std::byte> { return region_; }
+    ~UserInterfaceGroup() { remove(document_, id_); }
 
 private:
-    static auto unmap(std::span<std::byte> region) noexcept -> void {
-        if (!region.empty()) {
-            ::munmap(region.data(), region.size());
+    UserInterfaceGroup(unsigned int document, const ON_UUID& id) noexcept
+        : document_{document}, id_{id} {}
+
+    static auto remove(unsigned int document, const ON_UUID& id) -> void {
+        if (CRhinoDoc* const found = CRhinoDoc::FromRuntimeSerialNumber(document); found != nullptr) {
+            found->RemoveUserInterfaceObjects(id);
         }
     }
 
-    std::span<std::byte> region_;
+    unsigned int document_;
+    ON_UUID id_;
 };
+
+}
 ```
 
-`Mapping` owns a region `mmap` returned for a `.3dm` or EXR read, its span holding the address and length `munmap` takes. Both move operations empty their source through `std::exchange`, where a defaulted move copies `region_` and both objects unmap it. `bytes` binds its result to the object, and a span taken from a temporary `Mapping` is a compiler diagnostic.
+`UserInterfaceGroup` holds the grips and text dots one engine shows in a document, which `CRhinoDoc::AddUserInterfaceObject` files under a group id and `RemoveUserInterfaceObjects` removes by it (`rhinoSdkDoc.h`). Groups name their document by serial, as `rhinoSdkDoc.h` states documents are deleted unexpectedly, and `add` builds its owner before its first add, so a refusal partway removes each object already added:
+- Moved-from owners hold `CRhinoDoc::NullRuntimeSerialNumber`, the serial `rhinoSdkDoc.h` states finds no document, so they release nothing
+- Move assignment takes its source's handle before releasing its own, so a self-move releases nothing
+- Use `references/attributes.md` for when `[[clang::trivial_abi]]` holds and what it changes
