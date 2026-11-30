@@ -87,18 +87,24 @@ const carried = (glyphs: Glyphs, gaps: readonly Gap[], automatic: (at: number) =
 
 const kerningMethod = (method: 'Manual' | 'Metrics') => InDesign.use(({ app }) => Effect.try({ try: () => app.translateKeyString(`$ID/${method}`), catch: HostError.refused(`$ID/${method}`) }));
 const nudged = Effect.fnUntraced(function* (range: Text, manual: string, delta: number) {
-    const nudges = yield* Effect.try({
+    const refused = HostError.refused(`kerning after ${range.toSpecifier()}`);
+    const end = yield* Effect.try({
         try: () => {
             const last = range.insertionPoints.lastItem();
             const container = last.parent;
-            const glyphs = glyphsOf(container);
-            const points = container.insertionPoints;
-            const automatic = automaticAt(container, points.everyItem().kerningMethod, manual);
-            return Option.map(gap(glyphs, last.index), (found) => [{ point: found.point, kerning: points.item(found.point).kerningValue + delta }, ...carried(glyphs, [found], automatic)].map(({ point, kerning }) => [points.item(point), { kerningValue: kerning }] as const));
+            return { container, index: last.index, glyphs: glyphsOf(container) };
         },
-        catch: HostError.refused(`kerning after ${range.toSpecifier()}`),
+        catch: refused,
     });
-    return yield* Effect.fromOption(nudges, () => Unmatched.of({ subject: 'kerned gap', query: Option.some(range.toSpecifier()) }));
+    const found = yield* Effect.fromOption(gap(end.glyphs, end.index), () => Unmatched.of({ subject: 'kerned gap', query: Option.some(range.toSpecifier()) }));
+    return yield* Effect.try({
+        try: () => {
+            const points = end.container.insertionPoints;
+            const automatic = automaticAt(end.container, points.everyItem().kerningMethod, manual);
+            return [{ point: found.point, kerning: points.item(found.point).kerningValue + delta }, ...carried(end.glyphs, [found], automatic)].map(({ point, kerning }) => [points.item(point), { kerningValue: kerning }] as const);
+        },
+        catch: refused,
+    });
 });
 const adjust = Effect.fn('adjust')(function* (target: Text | TextDefault, deltas: typeof KerningDeltas.Type) {
     const { kerning = 0, tracking = 0, baselineShift = 0, marks = {} } = deltas;
@@ -124,14 +130,7 @@ const kern = Effect.fn('kern')(function* (text: Text, restore: Option.Option<typ
             const glyphs = glyphsOf(container);
             const points = container.insertionPoints;
             const methods = points.everyItem().kerningMethod;
-            const kept = Array.getSomes(
-                rows.map((row) =>
-                    Option.map(
-                        Option.filter(gap(glyphs, offset + row.index), ({ point }) => methods[point] !== manual || points.item(point).kerningValue === 0),
-                        (found) => ({ ...row, ...found }),
-                    ),
-                ),
-            );
+            const kept = rows.flatMap((row) => Option.toArray(Option.map(gap(glyphs, offset + row.index), Struct.assign(row)))).filter(({ point }) => methods[point] !== manual || points.item(point).kerningValue === 0);
             const written = [...kept, ...carried(glyphs, kept, automaticAt(container, methods, manual))].map(({ point, kerning }) => [points.item(point), { kerningValue: kerning }] as const);
             const shifts = kept.filter(({ baselineShift }) => baselineShift !== 0).flatMap((row) => Array.map(characters(row).getElements(), (character) => [character, { baselineShift: row.baselineShift * character.pointSize }] as const));
             return { kept: kept.length, members: [...written, ...shifts] };
