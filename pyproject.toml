@@ -77,8 +77,7 @@ observability = [
     "opentelemetry-resource-detector-containerid",      # container.id resource detector
     "opentelemetry-sdk",                                # Tracer provider, span processors, and in-memory span exporter
     "opentelemetry-semantic-conventions",               # Schema URL for telemetry
-    "pyroscope-io",                                     # Profiling agent feeding pyroscope-otel span-link exporter
-    "pyroscope-otel",                                   # Continuous-profiling span links beside OTLP exporters
+    # pyroscope-io 1.4.0, which pyroscope-otel requires, publishes no cp315 wheel, and its sdist fails to build because the dd-trace-py echion threads.cc it vendors calls std::inserter without including <iterator>, which libc++ 23 no longer reaches
 ]
 parsing       = [
     "jinja2",                                           # Report templating for visual and document outputs
@@ -393,10 +392,6 @@ required-environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64'",
     "sys_platform == 'win32' and platform_machine == 'AMD64'",
 ]                                                               # Each needs a wheel or source distribution of every package its markers select, else `uv lock` fails
-
-# --- [BUILDS]
-
-extra-build-dependencies = { pyroscope-io = ["cmake"] } # `pyroscope-io` build.rs runs cmake its sdist leaves undeclared
 
 [tool.uv.workspace]
 members = ["libs/python/*/*", "products/cli/*", "tests/libs/python/*/*", "tests/products/cli/*", "tests/support/python", "tests/tools/refurb", "tools/refurb"] # Folders of support and tools hold other languages beside their Python member

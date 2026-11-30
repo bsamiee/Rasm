@@ -6319,26 +6319,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pyroscope-io"
-version = "1.4.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/4e/f4/a375d0b3eab82fda80b28511b6e514131e969a637443e67b35db4b2b69ed/pyroscope_io-1.4.0.tar.gz", hash = "sha256:f3d987a945a7bf79d831596f07b1aa54be8363e264cd4046e3e1118b236b7a4f", size = 258962, upload-time = "2026-10-22T09:06:55.81Z" }
-
-[[package]]
-name = "pyroscope-otel"
-version = "1.1.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-sdk" },
-    { name = "pyroscope-io" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/f3/8b/d76727b27efed19b8893a9be56e3c62ecdbe2259268d69b16dcdb09444e8/pyroscope_otel-1.1.0.tar.gz", hash = "sha256:552e3401446d0406407f4c8c9487d36604949324cd240599af58a69d0d634175", size = 14107, upload-time = "2026-06-30T10:38:44.5Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/5a/ef/d01ea5c880f478d1d91f7b7e4aa77837e7430fa6e3038ea7fbfe04f37e82/pyroscope_otel-1.1.0-py3-none-any.whl", hash = "sha256:a10accd2a60fa00a18445f8e95df91500630f8f6b177133693792785f57637e5", size = 11815, upload-time = "2026-06-30T10:38:43.306Z" },
-]
-
-[[package]]
 name = "pystac"
 version = "1.16.1"
 source = { registry = "https://pypi.org/simple" }
@@ -7369,8 +7349,6 @@ observability = [
     { name = "opentelemetry-resource-detector-containerid" },
     { name = "opentelemetry-sdk" },
     { name = "opentelemetry-semantic-conventions" },
-    { name = "pyroscope-io" },
-    { name = "pyroscope-otel" },
 ]
 parsing = [
     { name = "jinja2" },
@@ -7709,8 +7687,6 @@ observability = [
     { name = "opentelemetry-resource-detector-containerid" },
     { name = "opentelemetry-sdk" },
     { name = "opentelemetry-semantic-conventions" },
-    { name = "pyroscope-io" },
-    { name = "pyroscope-otel" },
 ]
 parsing = [
     { name = "jinja2" },

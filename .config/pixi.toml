@@ -31,7 +31,6 @@ llvm-openmp = "*"
 
 [environments.default.target.linux.dependencies]
 openblas = "*" # `sparsediffpy` builds from its sdist against a BLAS CMake finds, Accelerate on macOS
-openssl  = "*" # `pyroscope-io` links OpenSSL through `pkg-config` on Linux, Security.framework on macOS
 
 # --- [ACTIVATION] -----------------------------------------------------------------------
 
