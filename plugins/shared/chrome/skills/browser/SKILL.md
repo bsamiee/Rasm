@@ -13,7 +13,7 @@ One `chrome-devtools` daemon per user attaches to running Chrome, and every Clau
 
 ```bash
 chrome-devtools status | rg -q -- --auto-connect || chrome-devtools start --autoConnect --categoryExtensions --experimentalIncludeAllPages \
-    --experimentalDevtools --workspace=/ --no-usage-statistics --no-performance-crux
+    --experimentalDevtools --workspace=/
 ```
 
 - Commands with no daemon running start one with default flags on a scratch headless Chrome, so the line above runs before a session's first command
