@@ -52,7 +52,7 @@ describe('tasks', () => {
             'root | root:build--tsc writes ., which git does not ignore',
             'root | root:build--tsc writes ., which holds .artifacts/tsc/lib of lib:build--tsc',
             'root | root:build--tsc writes ., which holds .artifacts/tsc/lib of lib:check--tsc',
-            'lib | lib:check--tsc.outputs.1 names {workspaceRoot}/../../escaped outside the workspace',
+            'lib | lib:check--tsc writes ../escaped outside the workspace',
         ];
         const lib = cleaned('lib', { 'build--tsc': run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib'] }), 'check--tsc': run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib', '{workspaceRoot}/../../escaped'] }) });
         expect(reported(await checked(lib, project('root', { root: '.', targets: { clean: { executor: 'nx:noop' }, 'build--tsc': run({ cache: true, outputs: ['{projectRoot}'] }) } })), rows)).toStrictEqual(rows);
@@ -66,7 +66,8 @@ describe('tasks', () => {
     it('reports cached outputs git tracks under a configuration or holding another cached output, an output outside the workspace, and outputs in a project without clean', async () => {
         const rows = [
             'lib | lib:build--tsc:inplace writes libs/lib/src, which git does not ignore',
-            'lib | lib:build--tsc.outputs.1 names {workspaceRoot}/../../escaped outside the workspace',
+            'lib | lib:build--tsc writes ../escaped outside the workspace',
+            'lib | lib:build--tsc:inplace writes ../escaped outside the workspace',
             'lib | lib:check--tsc writes .artifacts/tsc/lib, which holds .artifacts/tsc/lib/packed of lib:pack--tsc',
             'bare | bare declares outputs and no clean target',
         ];
@@ -85,16 +86,17 @@ describe('tasks', () => {
     it('reports a machine path, user name, or timestamp anywhere in a project caching a target, a path outside the workspace in a cached target, and a hashed variable naming this machine', async () => {
         stubbed('RASM_CONFORMANCE_HOME', homedir());
         const rows = [
-            'lib | lib:build--tsc.inputs.0 names {workspaceRoot}/../shared/** outside the workspace',
+            'lib | lib:build--tsc hashes ../shared/** outside the workspace',
             `lib | lib:build--tsc.outputs.0 holds {workspaceRoot}/.artifacts/${userInfo().username}, which names this machine`,
-            `lib | lib:build--tsc.options.command holds node ${tmpdir()}/build.js, which names this machine`,
-            `lib | lib:build--tsc.options.command names ${tmpdir()}/build.js outside the workspace`,
+            `lib | lib:build--tsc.options.cwd holds ${tmpdir()}, which names this machine`,
+            `lib | lib:build--tsc runs in ${tmpdir()} outside the workspace`,
+            `lib | lib:build--tsc:stamped runs in ${tmpdir()} outside the workspace`,
             'lib | lib:build--tsc.configurations.stamped.command holds echo 2026-11-15T10:31:00',
             `lib | lib:serve.options.command holds node ${homedir()}/serve.js`,
             `lib | lib:build--tsc hashes RASM_CONFORMANCE_HOME=${homedir()}, which names this machine`,
         ];
         const lib = cleaned('lib', {
-            'build--tsc': run({ cache: true, inputs: ['{workspaceRoot}/../shared/**', { env: 'RASM_CONFORMANCE_HOME' }], outputs: [`{workspaceRoot}/.artifacts/${userInfo().username}`], options: { command: `node ${tmpdir()}/build.js` }, configurations: { stamped: { command: 'echo 2026-11-15T10:31:00' } } }),
+            'build--tsc': run({ cache: true, inputs: ['{workspaceRoot}/../shared/**', { env: 'RASM_CONFORMANCE_HOME' }], outputs: [`{workspaceRoot}/.artifacts/${userInfo().username}`], options: { cwd: tmpdir() }, configurations: { stamped: { command: 'echo 2026-11-15T10:31:00' } } }),
             serve: run({ options: { command: `node ${homedir()}/serve.js` } }),
         });
         expect(reported(await checked(lib), rows)).toStrictEqual(rows);
