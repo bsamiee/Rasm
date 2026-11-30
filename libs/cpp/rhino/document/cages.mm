@@ -1,7 +1,6 @@
 #include <rasm/rhino/cages.h>
 #include <stdckdint.h>
 
-#include <algorithm>
 #include <array>
 #include <bit>
 #include <concepts>
@@ -94,18 +93,15 @@ auto read_cage(const CRhinoCageObject& object, ON_3dPointArray& points, ON_Simpl
     }
     const ON_NurbsCage& cage = *held;
     const auto grid = grid_of(cage);
-    const auto located = grid | std::views::transform([&cage](const std::array<int, 3>& index) -> std::expected<ON_3dPoint, Refusal> {
-                             const auto [cv_index0, cv_index1, cv_index2] = index;
-                             ON_3dPoint point{};
-                             return cage.GetCV(cv_index0, cv_index1, cv_index2, point) ? std::expected<ON_3dPoint, Refusal>{point} : std::unexpected{Refusal::Invalid};
-                         })
-                         | std::ranges::to<std::vector>();
-    if (!std::ranges::all_of(located, [](const std::expected<ON_3dPoint, Refusal>& point) { return point.has_value(); })) {
-        return std::unexpected{Refusal::Invalid};
+    ON_3dPointArray located{cage.CVCount()};
+    for (const auto& [cv_index0, cv_index1, cv_index2] : grid) {
+        ON_3dPoint point{};
+        if (!cage.GetCV(cv_index0, cv_index1, cv_index2, point)) {
+            return std::unexpected{Refusal::Invalid};
+        }
+        located.Append(point);
     }
-    for (const std::expected<ON_3dPoint, Refusal>& point : located) {
-        points.Append(*point);
-    }
+    points.Append(located.Count(), located.Array());
     for (const auto& [cv_index0, cv_index1, cv_index2] : grid) {
         weights.Append(cage.Weight(cv_index0, cv_index1, cv_index2));
     }
