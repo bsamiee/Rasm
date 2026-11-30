@@ -44,9 +44,9 @@ it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) 
                 const executions = attempt.pipe(Result.match({ onFailure: () => [written], onSuccess: (built) => [oracle.run(built.argv(...operands, Redacted.make('kept')), charsets[charset]), written] }));
                 const ran = yield* Effect.all(executions, { concurrency: 'unbounded' });
                 assert.deepStrictEqual(
-                    [Result.match(attempt, { onFailure: ({ reason }) => [reason, named[shell].supports('nestedquotes')], onSuccess: () => [] }), ran.flatMap(Struct.get('records')).map(Struct.pick(['args', 'input']))],
+                    [Result.match(attempt, { onFailure: ({ reason }) => [reason, named[shell].supports('commandquotes')], onSuccess: () => [] }), ran.flatMap(Struct.get('records')).map(Struct.pick(['args', 'input']))],
                     [
-                        Result.isFailure(attempt) ? [{ _tag: 'Construction', hole: 5, kind: 'Braces' }, false] : [],
+                        Result.isFailure(attempt) ? [{ _tag: 'Construction', hole: 6, kind: 'Braces' }, false] : [],
                         [...(Result.isSuccess(attempt) ? [{ args: [held === right ? 'same' : 'apart', held, `<${held}>`, `<${held}>`, held.replace(/\n+$/u, ''), `<${held}>`, `<${held}>`, 'first', ...list, 'last', binary, ...operands, 'kept'], input: '' }] : []), { args: [], input: `<${body}>\n` }],
                     ],
                 );
@@ -166,12 +166,17 @@ it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) 
     );
 
     suite.effect.each(['/bin/sh', 'bash', 'dash'] as const)(
-        'refuses a value whose word %s brace-expands where its brace expansion reads quotes nested in a command substitution, and carries it where it keeps them, as that word written with the value shows',
+        'refuses a value %s brace-expands inside quotes nested in a command substitution where its brace expansion reads them, and carries one the substitution holds outside nested quotes, as those words written with the value show',
         Effect.fnUntraced(function* (shell) {
             const [{ script }, oracle, { named }] = yield* Effect.all([Shell, Oracle, Dialects]);
             const dialect = named[shell];
-            const [refused, { records }] = yield* Effect.all([Effect.match(script(dialect)`rec "$(printf %s "<${'{,}'}>")"`, { onSuccess: () => Option.none(), onFailure: ({ reason }) => Option.some(reason) }), oracle.run([dialect.binary, '-c', 'rec "$(printf %s "<{,}>")"'])]);
-            assert.deepStrictEqual([refused, records.map(({ args }) => args)], dialect.supports('nestedquotes') ? [Option.none(), [['<{,}>']]] : [Option.some({ _tag: 'Construction', hole: 0, kind: 'Braces' }), [['<>', '<>']]]);
+            const [refused, outside, { records }] = yield* Effect.all([
+                Effect.match(script(dialect)`rec "$(printf %s "<${'{,}'}>")"`, { onSuccess: () => Option.none(), onFailure: ({ reason }) => Option.some(reason) }),
+                script(dialect)`rec "$(printf %s ${'{,}'})"`,
+                oracle.run([dialect.binary, '-c', 'rec "$(printf %s "<{,}>")"']),
+            ]);
+            const carried = yield* oracle.run(outside.argv());
+            assert.deepStrictEqual([refused, records.map(({ args }) => args), carried.records.map(({ args }) => args)], [...(dialect.supports('commandquotes') ? [Option.none(), [['<{,}>']]] : [Option.some({ _tag: 'Construction', hole: 0, kind: 'Braces' }), [['<>', '<>']]]), [['{,}']]]);
         }),
     );
 

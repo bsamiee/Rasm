@@ -1,6 +1,6 @@
 import { run } from '@rasm/process';
-import { Array, Data, type Duration, Effect, Function, Option, Predicate, Record, Struct } from 'effect';
-import { type CallExpr, type File, LangVariant, type Word } from 'sh-syntax';
+import { Array, Data, type Duration, Effect, Function, Match, Option, Predicate, Record, Struct } from 'effect';
+import { type CallExpr, type CmdSubst, type DblQuoted, type File, LangVariant, type ParamExp, walk, type Word, type WordPart } from 'sh-syntax';
 import { unquote } from '#/evaluation/expansion';
 import { ShellError } from '#/syntax/script';
 
@@ -8,11 +8,14 @@ import { ShellError } from '#/syntax/script';
 
 type Setting = Predicate.Predicate<ReadonlySet<string>>;
 type Pair = readonly [name: string, value: string];
+interface Exposed {
+    readonly quoted: DblQuoted;
+    readonly within: (CmdSubst | ParamExp)['type'];
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const identifier = /^[A-Za-z_]\w*$/u;
-const braces = /\{[\s\S]*(?:,|\.\.)[\s\S]*\}/u;
 const sentinel = { format: String.raw`\0rasm\n\0`, text: '\0rasm\n\0' } as const;
 const report = `[ -z "$1" ] || . "$1"
 printf "$2"
@@ -51,7 +54,8 @@ const features = {
     listspaces: [`setopt shwordsplit 2>/dev/null; set -- a; x='  '; printf '<%s>' "$@"$x`, '<a>'],
     ifsjoin: ['setopt shwordsplit 2>/dev/null; IFS=:; set -- a :b; set -- $@; printf %s $#', '3'],
     quotedarithmetic: ['printf %s $(( "1" + 1 ))', '2'],
-    nestedquotes: ['printf %s "$(printf %s "{a,b}")"', '{a,b}'],
+    commandquotes: ['printf %s "$(printf %s "{a,b}")"', '{a,b}'],
+    parameterquotes: ['u=; printf %s "${u:-"{a,b}"}"', '{a,b}'],
 } as const;
 const shells = {
     zsh: { variant: LangVariant.LangZsh, names: 'zsh', implied: [] },
@@ -109,8 +113,8 @@ class Dialect extends Data.Class<{
         return this.features.has(feature);
     }
 
-    bracesWithin(text: string): boolean {
-        return this.options.braceexpand && !this.supports('nestedquotes') && braces.test(text);
+    exposed(parts: readonly WordPart[]): readonly Exposed[] {
+        return this.options.braceexpand ? parts.flatMap((part) => (part.type === 'DblQuoted' ? expose(part.parts, this) : [])) : [];
     }
 
     alias(name: string, command: boolean): Option.Option<string> {
@@ -123,6 +127,24 @@ class Dialect extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const quotes = (command: CmdSubst): readonly DblQuoted[] => {
+    const found: DblQuoted[] = [];
+    walk(command, (node) => {
+        if (node.type === 'DblQuoted') {
+            found.push(node);
+        }
+        return node.type !== 'DblQuoted';
+    });
+    return found;
+};
+const expose = (parts: readonly WordPart[], dialect: Dialect): readonly Exposed[] =>
+    parts.flatMap((part) =>
+        Match.value(part).pipe(
+            Match.when({ type: 'ParamExp' }, (exp) => (dialect.supports('parameterquotes') ? [] : [exp.exp?.word, exp.repl?.orig, exp.repl?.with].flatMap((word) => word?.parts ?? []).flatMap((inner) => (inner.type === 'DblQuoted' ? [{ quoted: inner, within: exp.type }] : expose([inner], dialect))))),
+            Match.when({ type: 'CmdSubst' }, (command) => (dialect.supports('commandquotes') ? [] : quotes(command).map((quoted) => ({ quoted, within: command.type })))),
+            Match.orElse(() => []),
+        ),
+    );
 const optionsOf = (shell: keyof typeof shells, enabled: Iterable<string>): Dialect['options'] => {
     const reported = new Set([...enabled, ...shells[shell].implied]);
     return Record.map(options, (settings) => settings[shells[shell].names](reported));

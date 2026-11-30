@@ -25,6 +25,11 @@ interface Refused {
     readonly kind: Refusal;
     readonly cause?: unknown;
 }
+interface Change {
+    readonly start: number;
+    readonly end: number;
+    readonly fragment: Fragment;
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -33,6 +38,7 @@ const Content = Data.taggedEnum<Content>();
 const hole = '\0';
 const opaque = '\u0001';
 const escaping = /(?<!\\)(?:\\\\)*[\\$]$/u;
+const braces = /\{[\s\S]*(?:,|\.\.)[\s\S]*\}/u;
 const evaluators: ReadonlySet<number> = new Set([BinTestOperator.TsEql, BinTestOperator.TsNeq, BinTestOperator.TsLeq, BinTestOperator.TsGeq, BinTestOperator.TsLss, BinTestOperator.TsGtr, UnTestOperator.TsVarSet, UnTestOperator.TsRefVar]);
 const verbatim = /(?<plain>[\s\S])/gu;
 const backslash = Record.map({ Unquoted: String.raw`\s\S`, Double: '$`"\\\\', Heredoc: '$`\\\\' }, (set) => {
@@ -52,10 +58,29 @@ const grammarOf = Quoting.$match({
     Single: () => verbatim,
     Heredoc: ({ expands }) => (expands ? backslash.Heredoc.units : verbatim),
 });
-const breaks = (tree: Tree, word: Word, dialect: Dialect, body: string, spans: readonly (readonly [number, number])[]): Option.Option<Refusal> =>
-    Option.match(tree.heredoc(word), {
-        onNone: () => Option.liftPredicate('Braces' as const, () => word.parts.some((part) => part.type === 'DblQuoted' && part.parts.some((inner) => inner.type === 'CmdSubst')) && dialect.bracesWithin(body)),
+const breaks = (tree: Tree, word: Word, dialect: Dialect, source: string, changes: readonly Change[]): Option.Option<Refusal> => {
+    const build = (node: Node) => {
+        const [from, to] = [tree.start(node), tree.end(node)];
+        const [last, spans] = Array.mapAccum(
+            changes.filter(({ start, end }) => start >= from && end <= to),
+            { at: from, built: '' },
+            ({ at, built }, { start, end, fragment }) => {
+                const head = `${built}${source.slice(at, start)}`;
+                return [{ at: end, built: `${head}${fragment.source}` }, [head.length, head.length + fragment.source.length] as const];
+            },
+        );
+        return { body: `${last.built}${source.slice(last.at, to)}`, spans };
+    };
+    return Option.match(tree.heredoc(word), {
+        onNone: () =>
+            Option.liftPredicate('Braces' as const, () =>
+                dialect
+                    .exposed(word.parts)
+                    .map(({ quoted }) => build(quoted))
+                    .some(({ body, spans }) => Array.isReadonlyArrayNonEmpty(spans) && braces.test(body)),
+            ),
         onSome: ({ redirect, strips }) => {
+            const { body, spans } = build(word);
             const text = strips ? body.replace(/(?<=\n|^)\t+$/u, '') : body;
             const lines = new Set(Array.dropRight(text.split('\n'), 1).map((line) => (strips ? line.replace(/^\t+/u, '') : line)));
             const tabbed = spans.some(([from, to]) => text.slice(from, to + 1).includes('\n\t') || (text[from] === '\t' && /^\t*$/u.test(text.slice(text.lastIndexOf('\n', from - 1) + 1, from))));
@@ -64,6 +89,7 @@ const breaks = (tree: Tree, word: Word, dialect: Dialect, body: string, spans: r
             return Option.liftPredicate('Delimiter' as const, () => !closed || (strips && tabbed) || !Option.exists(delimiter, (closing) => !lines.has(closing)));
         },
     });
+};
 const quotingAt = (tree: Tree, node: Node, shape: (word: Word) => string, preceding: string, dialect: Dialect): Option.Option<Quoting> => {
     const path = tree.path(node);
     const [leaf, parent] = [path.at(-1)?.node, path.at(-2)?.node];
@@ -213,19 +239,15 @@ const interpolate = Effect.fnUntraced(function* (
         sites.flatMap((site) => site.words),
         (left, right) => left.word === right.word,
     );
-    const sources = fragments.map(({ source }) => source);
-    const broken = Array.findFirst(words, ({ order, word }) => {
-        const text = marked.slice(tree.start(word), tree.end(word));
-        const [, spans] = Array.mapAccum(text.matchAll(pattern), 0, (shift, found) => {
-            const [start, put] = [found.index + shift, fill(found[0], sources)];
-            return [shift + put.length - found[0].length, [start, start + put.length] as const];
-        });
-        return Option.map(breaks(tree, word, at.dialect, fill(text, sources), spans), (kind) => ({ order, kind }));
-    });
+    const changes = marked
+        .matchAll(pattern)
+        .flatMap((found) => Array.fromNullishOr(fragments[Number(found[1])]).map((fragment) => ({ start: found.index, end: found.index + found[0].length, fragment })))
+        .toArray();
+    const broken = Array.findFirst(words, ({ order, word }) => Option.map(breaks(tree, word, at.dialect, marked, changes), (kind) => ({ order, kind })));
     yield* Effect.transposeOption(Option.map(broken, ({ order, kind }) => ShellError.of({ _tag: 'Construction', hole: order, kind }, `hole ${order}`)()));
     return Fragment.ReducerConcat.combineAll(strings.flatMap((text, order) => [Fragment.of(text), ...Array.fromNullishOr(fragments[order])]));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { breaks, Content, grammarOf, hole, interpolate, quote, Quoting, quotingAt, type Refused, refusal, shapeOf };
+export { breaks, type Change, Content, grammarOf, hole, interpolate, quote, Quoting, quotingAt, type Refused, refusal, shapeOf };

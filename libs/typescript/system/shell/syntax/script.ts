@@ -1,6 +1,6 @@
 import { Array, Data, type Effect, Equal, Formatter, Inspectable, Match, Option, Redactable, Redacted, Reducer, Schema } from 'effect';
 import type { CommandLine } from 'effect/process';
-import { BinTestOperator, createSourceIndex, type File, type Node, type Redirect, RedirOperator, type Stmt, walk, type Word } from 'sh-syntax';
+import { BinTestOperator, createSourceIndex, type DblQuoted, type File, type Node, type Redirect, RedirOperator, type Stmt, walk, type Word } from 'sh-syntax';
 import type { Invocation, Place } from '#/analysis/invocation';
 import { expand } from '#/evaluation/expansion';
 import { type Expansion, Role, type Scope } from '#/evaluation/value';
@@ -124,7 +124,7 @@ class Script extends Data.Class<{
     readonly place: Place;
     readonly scope: Scope;
     readonly tree: Tree;
-    readonly braces: ReadonlyMap<Word, Word>;
+    readonly braces: ReadonlyMap<Word | DblQuoted, Word>;
     readonly invocations: Effect.Effect<readonly Invocation[], ShellError>;
 }> {
     // --- [SOURCE]
@@ -149,7 +149,7 @@ class Script extends Data.Class<{
 
     expand(word: Word, scope: Scope = this.scope): readonly [Expansion, Scope] {
         const { expansion, scope: next } = expand(word, scope, this.dialect, {
-            braces: Option.fromUndefinedOr(this.braces.get(word)),
+            braces: (node) => Option.fromUndefinedOr(this.braces.get(node)),
             role: this.tree.role(word),
             secret: (part) => this.text.redacted.some(({ start, end }) => this.located(part.start) < end && this.located(part.end) > start),
         });

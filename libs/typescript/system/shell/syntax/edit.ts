@@ -2,7 +2,7 @@ import { Array, Equal, Match, Option, Redacted, Result } from 'effect';
 import type { CommandLine } from 'effect/process';
 import type { Assign, BinaryCmd, Lit, Node, Redirect, SglQuoted, Stmt, Word, WordPart } from 'sh-syntax';
 import { unquote } from '#/evaluation/expansion';
-import { breaks, Content, grammarOf, hole, quote, Quoting, quotingAt, type Refused, refusal, shapeOf } from '#/syntax/construction';
+import { breaks, type Change, Content, grammarOf, hole, quote, Quoting, quotingAt, type Refused, refusal, shapeOf } from '#/syntax/construction';
 import { identifier } from '#/syntax/dialect';
 import { Fragment, type Link, Script, ShellError } from '#/syntax/script';
 
@@ -13,11 +13,6 @@ type Replacement = Script | Array.NonEmptyReadonlyArray<CommandLine.Word>;
 type Edit = Result.Result<Array.NonEmptyReadonlyArray<Change>, Rejected>;
 interface Rejected extends Refused {
     readonly offset: number;
-}
-interface Change {
-    readonly start: number;
-    readonly end: number;
-    readonly fragment: Fragment;
 }
 interface Unit {
     readonly start: number;
@@ -62,19 +57,7 @@ class Editor {
 
     #kept<A extends readonly Change[]>(path: readonly Link[], changes: A): Result.Result<A, Refused> {
         const { tree, source, dialect } = this.script;
-        const words = path.flatMap(({ node }) => (node.type === 'Word' ? [node] : []));
-        const broken = Array.findFirst(words, (word) => {
-            const [from, to] = [tree.start(word), tree.end(word)];
-            const [last, spans] = Array.mapAccum(
-                changes.filter(({ start, end }) => start >= from && end <= to),
-                { at: from, built: '' },
-                ({ at, built }, { start, end, fragment }) => {
-                    const head = `${built}${source.slice(at, start)}`;
-                    return [{ at: end, built: `${head}${fragment.source}` }, [head.length, head.length + fragment.source.length] as const];
-                },
-            );
-            return breaks(tree, word, dialect, `${last.built}${source.slice(last.at, to)}`, spans);
-        });
+        const broken = Array.findFirst(path, ({ node }) => (node.type === 'Word' ? breaks(tree, node, dialect, source, changes) : Option.none()));
         return Option.match(broken, { onNone: () => Result.succeed(changes), onSome: (kind) => Result.fail(refusal(kind)()) });
     }
 

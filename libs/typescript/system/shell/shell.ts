@@ -1,6 +1,6 @@
-import { Array, Cache, Cause, Context, Effect, Equal, FileSystem, HashSet, Match, Option, Record } from 'effect';
+import { Cache, Cause, Context, Effect, Equal, FileSystem, HashSet, Match, Option, Record } from 'effect';
 import { ChildProcessSpawner, type CommandLine } from 'effect/process';
-import { createSourceIndex, ErrorCode, type Node, ParseError, ShSyntaxError, type Word, type WordPart } from 'sh-syntax';
+import { createSourceIndex, type DblQuoted, ErrorCode, type Node, ParseError, ShSyntaxError, type Word, type WordPart } from 'sh-syntax';
 import type { Processor } from 'sh-syntax/sync';
 import { Place } from '#/analysis/invocation';
 import { builtins, interpret } from '#/analysis/walk';
@@ -15,6 +15,13 @@ import { Fragment, index, Script, ShellError } from '#/syntax/script';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isBraced = (node: Node): node is Word => node.type === 'Word' && node.parts.some((part) => part.type === 'Lit' && part.value.includes('{'));
+const split = (processor: Processor, node: Word | DblQuoted, word: Word): readonly (readonly [Word | DblQuoted, Word])[] =>
+    Option.toArray(
+        Option.flatMap(
+            Option.map(Option.liftPredicate(word, isBraced), (held) => processor.splitBraces(held)),
+            ({ word: alternated, changed }) => Option.liftPredicate([node, alternated] as const, () => changed),
+        ),
+    );
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -58,9 +65,19 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
         });
         const assemble = Effect.fnUntraced(function* (text: Fragment, dialect: Dialect, start: Pick<Script, 'place' | 'scope'>): Effect.fn.Return<Script, ShellError> {
             const tree = index(text.source, yield* parse(text.source, dialect));
-            const braced = dialect.options.braceexpand ? tree.links.keys().filter(isBraced).toArray() : [];
-            const split = yield* Effect.forEach(braced, (word) => Effect.try({ try: () => facts.processor.splitBraces(word), catch: ShellError.of({ _tag: 'Host' }, dialect.binary) }));
-            const braces = new Map(Array.zip(braced, split).flatMap(([word, { word: alternated, changed }]) => (changed ? [[word, alternated] as const] : [])));
+            const words = dialect.options.braceexpand
+                ? tree.links
+                      .keys()
+                      .filter((node): node is Word => node.type === 'Word')
+                      .toArray()
+                : [];
+            const braces = yield* Effect.try({
+                try: () => {
+                    const top = new Map(words.flatMap((word) => split(facts.processor, word, word)));
+                    return new Map([...top, ...words.flatMap((word) => dialect.exposed((top.get(word) ?? word).parts)).flatMap(({ quoted }) => split(facts.processor, quoted, { type: 'Word', start: quoted.start, end: quoted.end, parts: quoted.parts }))]);
+                },
+                catch: ShellError.of({ _tag: 'Host' }, dialect.binary),
+            });
             const nested = (source: string, held: Dialect) => assemble(Fragment.of(source), held, { place: script.place, scope: Scope.start({ dialect: held, operands: [], pwd: Option.none() }) });
             const invocations = yield* Effect.cached(Effect.suspend(() => interpret(script, { parse: nested, programs, probe: (shell, environment) => Cache.get(dialects, { shell, environment }), read, directory })));
             const script: Script = new Script({ text, dialect, place: start.place, scope: start.scope, tree, braces, invocations });
