@@ -31,6 +31,13 @@ pub enum Outer<Content> {
     Known(Content),
 }
 
+#[derive(Debug)]
+pub struct Shouted<Text: AsRef<str>>(pub Text);
+
+impl<Text: AsRef<str>> core::fmt::Display for Shouted<Text> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { formatter.write_str(&self.0.as_ref().to_uppercase()) }
+}
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]

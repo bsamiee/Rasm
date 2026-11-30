@@ -5,6 +5,7 @@ use clippy_utils::diagnostics::span_lint_hir_and_then;
 use clippy_utils::macros::{FormatArgsStorage, find_format_arg_expr, first_node_macro_backtrace, macro_backtrace};
 use clippy_utils::paths::PathNS;
 use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
+use clippy_utils::ty::implements_trait;
 use clippy_utils::{ExprUseNode, fn_def_id, fn_def_id_with_node_args, get_expr_use_site, get_parent_expr_for_hir, peel_blocks, peel_hir_expr_while, sym};
 use itertools::{FoldWhile, Itertools as _};
 use rustc_ast::{BinOpKind, FormatArgsPiece, UnOp};
@@ -62,7 +63,7 @@ pub(crate) struct Pass<'tcx> {
     uses: FxHashMap<LocalDefId, Uses<'tcx>>,
 }
 
-lint!(Pass<'_>; STRINGIFIED_ERROR: "errors rendered to text that is stored, returned, or compared, and values rendered to text that is compared");
+lint!(Pass<'_>; STRINGIFIED_ERROR: "errors rendered to text that is stored, returned, or compared, and values rendered to text that is compared, text adapters aside");
 
 impl<'tcx> Pass<'tcx> {
     pub(crate) fn new(tcx: TyCtxt<'_>, format_args: FormatArgsStorage, reported: ReportedRenderings) -> Self {
@@ -428,7 +429,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     .map(|operand| (call.span, operand)),
             _ => None,
         };
-        if let Some((span, operand)) = rendered.filter(|&(_, operand)| !is_text(cx, operand))
+        let textual = |operand: Ty<'tcx>| {
+            let adapted = matches!(pointee(cx, operand).kind(), ty::Adt(_, held) if held.types().next().is_some() && held.types().all(|held| is_text(cx, held)));
+            is_text(cx, operand) || adapted && cx.tcx.lang_items().eq_trait().is_some_and(|equal| !implements_trait(cx, operand, equal, &[operand.into()]))
+        };
+        if let Some((span, operand)) = rendered.filter(|&(_, operand)| !textual(operand))
             && let error = is_error(cx, operand)
             && let Some(sink) = sink(cx, self, expr, error.then_some(operand))
         {

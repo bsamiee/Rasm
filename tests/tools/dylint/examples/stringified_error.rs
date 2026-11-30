@@ -200,6 +200,8 @@ impl fmt::Display for Mode {
 
 fn fast(mode: Mode) -> bool { mode.to_string() == "fast" } //~ stringified_error
 
+fn shouted(key: &str, stem: &str) -> bool { key.starts_with(&rasm_lints_auxiliary::Shouted(stem).to_string()) }
+
 fn labeled(mode: Mode, named: bool) -> usize { if let Some(label) = if named { Some(format!("mode {mode}")) } else { None } { log(&label) } else { 0 } }
 
 const fn refused(message: String) -> RefusedError { RefusedError { message, attempts: 1 } }
@@ -327,7 +329,7 @@ fn main() {
     let checks = error.as_ref().is_some_and(|error| equal(error) || prefixed(error) || seen(error, &BTreeSet::new())) || contained(&denied);
     let texts = [closure(text).unwrap_or_default(), kind(&denied), attempt.label, messages.concat()];
     let boundaries = error.as_ref().map(rejected).is_some_and(|refused| refused.attempts > 0) && error.as_ref().map(handed).is_some();
-    black_box(&(ports, checks, boundaries, texts, refused(String::new()).attempts, fast(Mode::Fast), labeled(Mode::Fast, true), Failure::new(" ").message));
+    black_box(&(ports, checks, boundaries, texts, refused(String::new()).attempts, fast(Mode::Fast), shouted("key", "k"), labeled(Mode::Fast, true), Failure::new(" ").message));
     black_box(&(futures::executor::block_on(confirmed(format!("Delete {text}?"))), checked(format!("Delete {text}?"), false)));
     black_box(error.as_ref().map(relayed_comparison));
     black_box(error.as_ref().map(|error| (asserted(error), guarded(error))));

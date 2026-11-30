@@ -31,6 +31,21 @@ fn accepted(reply: &Reply) -> usize {
     }
 }
 
+const fn rooted(path: &'static str) -> &'static str {
+    assert!(matches!(path.as_bytes(), [b'/', ..]), "a path from `/`");
+    path
+}
+
+fn rooted_at_run_time(path: &'static str) -> &'static str {
+    assert!(matches!(path.as_bytes(), [b'/', ..]), "a path from `/`"); //[assertions_outside_tests]~ assertions_outside_tests
+    path
+}
+
+const fn counted(count: usize) -> usize {
+    assert!(count > 0, "a count above zero"); //[assertions_outside_tests]~ assertions_outside_tests
+    count
+}
+
 fn compiled() -> usize {
     const { assert!(LIMIT.is_power_of_two()) };
     LIMIT
@@ -50,7 +65,7 @@ fn wrapped(count: usize) -> usize {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-fn main() { black_box(&(POSITIVE, bounded(&[1, 2]), accepted(&Reply::Accepted(1)), accepted(&Reply::Rejected), compiled(), wrapped(1))); }
+fn main() { black_box(&(POSITIVE, bounded(&[1, 2]), accepted(&Reply::Accepted(1)), accepted(&Reply::Rejected), compiled(), wrapped(1), rooted("/"), rooted_at_run_time("/"), counted(1))); }
 
 #[cfg(test)]
 mod tests {
