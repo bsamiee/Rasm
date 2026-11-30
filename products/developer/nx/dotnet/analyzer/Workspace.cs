@@ -115,7 +115,7 @@ internal static partial class Workspace {
         FrozenDictionary<string, Fin<((Seq<string> Loaded, Seq<string> Styled) Walked, bool Pushed)>> located = folders.AsEnumerable().ToFrozenDictionary(
             static folder => folder,
             folder => Try.lift(() => Settings.LoadDefaultSettings(folder, configFileName: null, new XPlatMachineWideSetting(), loading)).Run().Map(settings => (Walk(root, folder, listed, settings), !string.IsNullOrEmpty(SettingsUtility.GetDefaultPushSource(settings)))));
-        Seq<(string File, Fin<(Node Node, Seq<string> Evaluated, Seq<string> Owned)> Result)> read = projects.Map(file => (file, Try.lift(() => Evaluate(root, file, located, probing, context, collection)).Run())).Strict();
+        Seq<(string File, Fin<(Node Node, Seq<string> Evaluated, Seq<string> Owned)> Result)> read = toSeq(projects.AsParallel().AsOrdered().Select(file => (file, Try.lift(() => Evaluate(root, file, located, probing, context, collection)).Run()))).Strict();
         collection.UnregisterAllLoggers();
         Seq<string> owned = read.Bind(static held => held.Result.Match(Succ: static evaluated => evaluated.Owned, Fail: static _ => Seq<string>()));
         return new Report(
