@@ -85,7 +85,7 @@ class Reports(AbstractContextManager["Reports"]):
     The logger binds the stdlib logger named for the extension package and sets no process-wide logging state, so outside the scope its warnings and errors print through stdlib `logging` alone.
     The file opens under default settings and reopens under each `configured` call once preferences are readable.
     Spans come from a tracer provider of the extension alone, so each carries the ids its records and the processes it starts continue, and they export only to the collector a preference names, each send reading `bpy.app.online_access`.
-    A background process running one command of the extension records as that command's own program through `commanded`, into the files of `logs` the process part of `telemetry` names per process.
+    A background process running one command of the extension records as that command's own program through `commanded`, into the file `<command>.log` of `logs` every process of that command appends to.
     Host facts alone sit here: the extension folder, the preferences a `configured` call reads, `bpy.app.online_access`, and the save and render events that flush spans.
     Log records of a session are not exported: the SDK holds its logger provider and OTLP log exporter in private modules alone (`opentelemetry.sdk._logs`, `opentelemetry.exporter.otlp.proto.http._log_exporter`).
     """
@@ -207,7 +207,7 @@ class Reports(AbstractContextManager["Reports"]):
         """Holds a background process running one command of the extension instrumented as the command's own program until the command ends.
 
         The process is the command's alone, so the process part of `telemetry` takes it whole in place of the extension log.
-        The root logger writes every record under the command's name to the file of `logs` that part names for the process, spans continue the trace context the launcher wrote into the process environment, and unhandled exceptions and fatal errors of any code record there.
+        The root logger writes every record under the command's name to the file `<command>.log` of `logs`, spans continue the trace context the launcher wrote into the process environment, and unhandled exceptions and fatal errors of any code record there.
         Signals export as the `OTEL_*` variables of the process environment name, spans also to the collector a preference names.
         A host refusing online access sets `OTEL_SDK_DISABLED=true` for the process and each process it starts, so no signal records or sends.
 
