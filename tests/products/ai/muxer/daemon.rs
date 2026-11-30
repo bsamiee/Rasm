@@ -195,7 +195,7 @@ async fn relay_alone_signalled_stops_its_server() -> Result<(), Failure> {
 async fn program_missing_from_path_is_named_to_the_client_and_starts_once_found(#[case] lifecycle: ClientLifecycleMode) -> Result<(), Failure> {
     scoped(async |isolated: &Isolated| {
         let relay = |path: PathBuf| {
-            let mut command = isolated.serving(&[], Path::new("mcp-fixture"), &[]);
+            let mut command = isolated.serving(&["--env", "PATH"], Path::new("mcp-fixture"), &[]);
             command.env("PATH", path);
             spawned(Agent::default(), command, lifecycle.clone())
         };

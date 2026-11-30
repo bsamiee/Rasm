@@ -1,4 +1,5 @@
 #![feature(default_field_values, error_reporter)]
+#![cfg_attr(windows, feature(windows_by_handle))]
 
 use core::iter;
 use core::time::Duration;
@@ -33,6 +34,11 @@ use tracing_subscriber::layer::Identity;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Build = (i64, i32, u64);
+
+type FileId = cfg_select! {
+    unix => { (u64, u64) }
+    windows => { (Option<u32>, Option<u64>) }
+};
 
 type ServerKey = (Command, Option<u64>);
 
@@ -78,6 +84,7 @@ const BUFFER: usize = 256 << 10;
 A session whose server cannot be found or reached gets the cause as the error of each request it sends.\n\
 Environment: a server starts with the variables a login of the user's account yields, under each --env value, and with no other variable of a session.\n\
 An interactive login shell run in the server's directory yields them on Unix, and the environment of a new logon on Windows.\n\
+The daemon resolves the program against the PATH of that environment in the server's directory, and replaces a server once its program resolves to another file and no call is in flight.\n\
 The daemon exports telemetry under the OTEL_ variables of the session that started it.\n\
 Requests to a server opened with initialize carry their session's client capabilities and identity in _meta.\n\
 Calls of a method and target not yet seen to finish without asking run one at a time, so a server request reaches the calling session or is refused when that session lacks its capability.")]
@@ -101,10 +108,16 @@ struct Cli {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 struct Command {
     program: PathBuf,
-    file: Build,
     arguments: Vec<String>,
     directory: PathBuf,
     environment: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Binary {
+    path: PathBuf,
+    id: FileId,
+    modified: Timestamp,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -141,6 +154,7 @@ struct ServerState {
     program: PathBuf,
     arguments: Vec<String>,
     directory: PathBuf,
+    binary: Option<Binary>,
     phase: Phase,
     lifecycle: Option<rasm_mcp::Lifecycle>,
     sessions: usize,
@@ -159,8 +173,8 @@ struct ServerState {
 enum MuxerError {
     #[error("cannot {operation}")]
     Io { operation: Operation, source: io::Error },
-    #[error("cannot find {program} on PATH")]
-    Missing { program: String, source: which::Error },
+    #[error("cannot find {} on PATH", program.display())]
+    Missing { program: PathBuf, source: which::Error },
     #[error(transparent)]
     Entry(#[from] CommandError),
     #[error(transparent)]
@@ -190,11 +204,6 @@ impl From<MuxerError> for sysexits::ExitCode {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn build(file: &std::fs::Metadata) -> io::Result<Build> {
-    let modified = Timestamp::try_from(file.modified()?).map_err(io::Error::other)?;
-    Ok((modified.as_second(), modified.subsec_nanosecond(), file.len()))
-}
-
 fn digest(value: &impl Serialize) -> serde_json::Result<String> { Ok(format!("{:016x}", xxhash_rust::xxh3::xxh3_64(&serde_json::to_vec(value)?))) }
 
 async fn run(invocation: Invocation<Cli>) -> Result<ExitCode, MuxerError> {
@@ -216,7 +225,13 @@ async fn run(invocation: Invocation<Cli>) -> Result<ExitCode, MuxerError> {
         None => format!("{}-{}", env!("CARGO_PKG_NAME"), digest(&settings).map_err(MuxerError::Encode)?),
     };
     let endpoint = Endpoint::new(runtime.as_std_path(), &instance, Some(BUFFER));
-    let built = fs_err::tokio::metadata(&executable).await.and_then(|file| build(&file)).map_err(failed(Operation::Executable))?;
+    let built = fs_err::tokio::metadata(&executable)
+        .await
+        .and_then(|file| {
+            let modified = Timestamp::try_from(file.modified()?).map_err(io::Error::other)?;
+            Ok((modified.as_second(), modified.subsec_nanosecond(), file.len()))
+        })
+        .map_err(failed(Operation::Executable))?;
     let hello = |body: Request| Hello { protocol: PROTOCOL, build: built, body };
     if serving.is_some() {
         return daemon::serve(endpoint?, cache, idle, built).await.map(|()| ExitCode::SUCCESS);
@@ -248,14 +263,12 @@ async fn run(invocation: Invocation<Cli>) -> Result<ExitCode, MuxerError> {
         });
         let declared = parsed.flatten_ok().collect::<Result<BTreeMap<_, _>, _>>()?;
         let (program, arguments) = argv.split_first();
-        let program = which::which(program).map_err(|source| MuxerError::Missing { program: program.clone(), source })?;
-        let file = fs_err::tokio::metadata(&program).await.and_then(|file| build(&file)).map_err(failed(Operation::Inspect))?;
         let directory = match (per, directory) {
             (Per::User, None) => dirs::home_dir().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound)),
             (Per::Session | Per::Directory | Per::User, stated) => path::absolute(stated.unwrap_or_else(|| PathBuf::from("."))),
         }
         .map_err(failed(Operation::Directory))?;
-        let request = hello(Request::Serve(Box::new(Launch { command: Command { program, file, arguments: arguments.to_vec(), directory, environment: declared }, per })));
+        let request = hello(Request::Serve(Box::new(Launch { command: Command { program: program.into(), arguments: arguments.to_vec(), directory, environment: declared }, per })));
         let start = || {
             let located = folders
                 .iter()

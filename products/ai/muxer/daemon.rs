@@ -1,9 +1,15 @@
+use core::iter;
 use core::pin::pin;
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
 use std::collections::BTreeMap;
 use std::error::Report;
+use std::ffi::OsString;
 use std::io::{self, Write as _};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt as _;
+#[cfg(windows)]
+use std::os::windows::fs::MetadataExt as _;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -23,6 +29,7 @@ use rasm_telemetry::metrics;
 use rmcp::model::{ClientCapabilitiesBuilder, ElicitationCapability, Implementation, InitializeRequestParams, ProtocolVersion, RootsCapabilities, SamplingCapability};
 use rmcp::transport::async_rw::DEFAULT_MAX_LINE_LENGTH;
 use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use tokio::sync::{oneshot, watch};
 use tokio::{task, time};
@@ -30,28 +37,48 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::{AbortOnDropHandle, TaskTracker};
 use tracing::Instrument as _;
 
-use crate::{BUFFER, Build, Command, Launch, MuxerError, OPENING, Operation, PROTOCOL, Per, Request, ServerKey, ServerState, State, Welcome, digest};
+use crate::{BUFFER, Binary, Build, Command, Launch, MuxerError, OPENING, Operation, PROTOCOL, Per, Request, ServerKey, ServerState, State, Welcome, digest};
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Resolution {
+    search: Option<OsString>,
+    binary: Option<Binary>,
+}
+
+#[derive(Debug, Clone)]
+struct Server {
+    resolution: Resolution,
+    pid: Option<u32>,
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
-struct Records(Utf8PathBuf);
+struct Records {
+    folder: Utf8PathBuf,
+    servers: watch::Receiver<BTreeMap<ServerKey, Server>>,
+}
 
 impl Records {
-    fn path(&self, command: &Command) -> io::Result<Utf8PathBuf> { Ok(self.0.join(digest(command)?).with_extension("json")) }
+    fn path(&self, command: &Command) -> io::Result<Utf8PathBuf> { Ok(self.folder.join(digest(command)?).with_extension("json")) }
 }
 
 impl Store<ServerKey> for Records {
     async fn load(&self, key: &ServerKey) -> io::Result<Option<History>> {
-        match fs_err::tokio::read(self.path(&key.0)?).await {
-            Ok(held) => rasm_mcp::decode::<(Command, History)>(&held).map_err(io::Error::other).map(|(command, history)| (command == key.0).then_some(history)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
-        }
+        let held = match fs_err::tokio::read(self.path(&key.0)?).await {
+            Ok(held) => held,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let (command, resolution, history) = rasm_mcp::decode::<(Command, Option<Resolution>, History)>(&held).map_err(io::Error::other)?;
+        Ok((command == key.0 && current(&command, resolution.as_ref()).await).then_some(history))
     }
 
     async fn save(&self, key: &ServerKey, history: History) -> io::Result<()> {
-        let (folder, path, record) = (self.0.clone(), self.path(&key.0)?, serde_json::to_vec(&(&key.0, history))?);
+        let resolution = self.servers.borrow().get(key).map(|server| server.resolution.clone());
+        let (folder, path, record) = (self.folder.clone(), self.path(&key.0)?, serde_json::to_vec(&(&key.0, resolution, history))?);
         let stored = task::spawn_blocking(move || {
             fs_err::create_dir_all(&folder)?;
             let mut staged = NamedTempFile::new_in(&folder)?;
@@ -69,7 +96,7 @@ struct Daemon {
     idle: Option<Duration>,
     pool: Pool<ServerKey, Records>,
     sockets: Arc<rasm_process::Sockets>,
-    processes: watch::Sender<BTreeMap<ServerKey, u32>>,
+    servers: watch::Sender<BTreeMap<ServerKey, Server>>,
     #[debug(skip)]
     memory: Option<Box<dyn Fn() -> BTreeMap<u32, u64> + Send + Sync>>,
     joined: AtomicU64,
@@ -138,18 +165,36 @@ impl Daemon {
             line: DEFAULT_MAX_LINE_LENGTH,
             queue: 256,
         };
-        let (key, processes, sockets) = (key.clone(), self.processes.clone(), Arc::clone(&self.sockets));
+        let (key, servers, sockets) = (key.clone(), self.servers.clone(), Arc::clone(&self.sockets));
         let span = tracing::info_span!(parent: None, "server", program = %key.0.program.display());
+        let searched = |name: &OsString| {
+            cfg_select! {
+                windows => name.eq_ignore_ascii_case("PATH"),
+                _ => name == "PATH",
+            }
+        };
         let connect = move |stop: CancellationToken| {
-            let (key, processes, sockets, (attached, attachment)) = (key.clone(), processes.clone(), Arc::clone(&sockets), oneshot::channel());
-            let Command { program, file: _, arguments, directory, environment } = key.0.clone();
+            let (key, servers, sockets, (attached, attachment)) = (key.clone(), servers.clone(), Arc::clone(&sockets), oneshot::channel());
+            let (resolving, recording) = (key.clone(), servers.clone());
             let mut exited = async move {
-                let login = match rasm_process::login(&directory, &sockets, time::Instant::now().checked_add(LOGIN), GRACE, &stop).await {
+                let Command { program: _, arguments, directory, environment } = &resolving.0;
+                let login = match rasm_process::login(directory, &sockets, time::Instant::now().checked_add(LOGIN), GRACE, &stop).await {
                     Ok(login) => login,
                     Err(error) => return Report::new(&error).to_string(),
                 };
-                let mut process = tokio::process::Command::new(program);
-                process.args(arguments).current_dir(directory).env_clear().envs(login).envs(environment).stderr(Stdio::piped());
+                let environment = Vec::from_iter(iter::chain(login, environment.iter().map(|(name, value)| (OsString::from(name), OsString::from(value)))));
+                let search = environment.iter().rfind(|(name, _)| searched(name)).map(|(_, value)| value.clone());
+                let (binary, spawned) = match located(&resolving.0, search.clone()).await {
+                    Ok((resolved, binary)) => (Some(binary), Ok(resolved)),
+                    Err(error) => (None, Err(error)),
+                };
+                recording.send_modify(|recorded| drop(recorded.insert(resolving.clone(), Server { resolution: Resolution { search, binary }, pid: None })));
+                let resolved = match spawned {
+                    Ok(resolved) => resolved,
+                    Err(error) => return Report::new(&error).to_string(),
+                };
+                let mut process = tokio::process::Command::new(resolved);
+                process.args(arguments).current_dir(directory).env_clear().envs(environment).stderr(Stdio::piped());
                 let attach = async |streams| attached.send(streams).map_err(|rasm_process::Streams { id: _, stdin: _, stdout: _, stderr: _ }| io::Error::from(io::ErrorKind::BrokenPipe));
                 match rasm_process::run(process, Some(BUFFER), &sockets, None, GRACE, &stop, attach).await {
                     Ok(status) | Err(rasm_process::ProcessError { program: _, process: Some((_, Some(status))), failures: _ }) => status.to_string(),
@@ -164,9 +209,10 @@ impl Daemon {
                     Either::Right((status, _)) => return Err(Exit { status: status.into(), stderr: Vec::new() }),
                 };
                 let (reader, writer) = streams.stdout.zip(streams.stdin).ok_or_else(|| Exit { status: io::Error::from(io::ErrorKind::BrokenPipe).to_string().into(), stderr: Vec::new() })?;
-                processes.send_if_modified(|processes| processes.insert(key.clone(), streams.id.get()).is_none());
+                servers.send_if_modified(|servers| servers.get_mut(&key).is_some_and(|server| server.pid.replace(streams.id.get()).is_none()));
                 let read = |stderr| AbortOnDropHandle::new(task::spawn(rasm_process::tail(stderr, TAIL, LINE, |line| tracing::debug!(line, "server stderr")).in_current_span()));
-                let ended = future::join(exited, OptionFuture::from(streams.stderr.map(read))).inspect(move |_| _ = processes.send_if_modified(|processes| processes.remove(&key).is_some()));
+                let ended = future::join(exited, OptionFuture::from(streams.stderr.map(read)))
+                    .inspect(move |_| _ = servers.send_if_modified(|servers| servers.get_mut(&key).and_then(|server| server.pid.take()).is_some()));
                 let unread = |error: &task::JoinError| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "server stderr unread");
                 let closed = ended
                     .map(move |(status, tail)| Exit { status: status.into(), stderr: tail.transpose().inspect_err(unread).ok().flatten().into_iter().flatten().map(String::into_boxed_str).collect() });
@@ -177,15 +223,36 @@ impl Daemon {
         (policy, connect, span)
     }
 
+    async fn follow(self: Arc<Self>) {
+        let due = {
+            let members = self.pool.members();
+            self.servers.send_if_modified(|servers| servers.extract_if(.., |key, _| !members.contains_key(key)).count() > 0);
+            let known = self.servers.borrow();
+            Vec::from_iter(members.iter().filter_map(|(key, member)| Some((key.clone(), member.clone(), known.get(key)?.resolution.clone()))))
+        };
+        for (key, member, held) in due {
+            let moved = located(&key.0, held.search.clone())
+                .await
+                .inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), program = %key.0.program.display(), "server program unread"))
+                .is_ok_and(|(_, binary)| held.binary.as_ref() != Some(&binary) && self.servers.borrow().get(&key).is_some_and(|server| server.resolution == held));
+            if moved {
+                tracing::info!(program = %key.0.program.display(), "server program resolves to another file, server replaced");
+                member.replace();
+            }
+        }
+    }
+
     fn state(&self) -> State {
-        let (own, processes, readings) = (std::process::id(), self.processes.borrow().clone(), self.memory.as_ref().map_or_default(|read| read()));
+        let (own, known, readings) = (std::process::id(), self.servers.borrow().clone(), self.memory.as_ref().map_or_default(|read| read()));
         let memory = |pid: u32| readings.get(&pid).copied();
         let reported = |(key, member): (&ServerKey, &rasm_mcp::Proxy)| {
-            let (status, pid) = (member.status().borrow().clone(), processes.get(key).copied());
+            let (status, server) = (member.status().borrow().clone(), known.get(key));
+            let pid = server.and_then(|server| server.pid);
             ServerState {
                 program: key.0.program.clone(),
                 arguments: key.0.arguments.clone(),
                 directory: key.0.directory.clone(),
+                binary: server.and_then(|server| server.resolution.binary.clone()),
                 phase: status.phase,
                 lifecycle: status.profile.as_ref().map(|profile| profile.lifecycle),
                 sessions: status.sessions,
@@ -204,11 +271,41 @@ impl Daemon {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+async fn located(command: &Command, search: Option<OsString>) -> Result<(PathBuf, Binary), MuxerError> {
+    let (program, directory) = (command.program.clone(), command.directory.clone());
+    let read = task::spawn_blocking(move || {
+        fs_err::metadata(&directory).map_err(|source| MuxerError::Io { operation: Operation::Directory, source })?;
+        let resolved = which::which_in(&program, search, &directory).map_err(|source| MuxerError::Missing { program, source })?;
+        let inspected = |source| MuxerError::Io { operation: Operation::Inspect, source };
+        let (path, stated) = (fs_err::canonicalize(&resolved).map_err(inspected)?, fs_err::metadata(&resolved).map_err(inspected)?);
+        let modified = stated.modified().and_then(|modified| Timestamp::try_from(modified).map_err(io::Error::other)).map_err(inspected)?;
+        let id = cfg_select! {
+            unix => (stated.dev(), stated.ino()),
+            windows => (stated.volume_serial_number(), stated.file_index()),
+        };
+        Ok((resolved, Binary { path, id, modified }))
+    });
+    read.await.map_err(|source| MuxerError::Io { operation: Operation::Inspect, source: source.into() })?
+}
+
+async fn current(command: &Command, resolution: Option<&Resolution>) -> bool {
+    let Some(Resolution { search, binary }) = resolution else { return true };
+    let found = located(command, search.clone())
+        .await
+        .inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), program = %command.program.display(), "server program unread"))
+        .ok()
+        .map(|(_, found)| found);
+    found == *binary
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) async fn serve(endpoint: Endpoint, cache: &Utf8Path, idle: Option<Duration>, built: Build) -> Result<(), MuxerError> {
     const LINGER: Duration = Duration::from_secs(10);
     const SETTLE: Duration = Duration::from_millis(250);
+    const FOLLOW: Duration = Duration::from_secs(2);
     const TEMPORARY: &str = "/tmp";
     let mut signals = rasm_cli::signals()?;
     let claim = ExponentialBuilder::new().with_min_delay(Duration::from_millis(1)).with_max_delay(Duration::from_millis(100)).without_max_times().with_total_delay(Some(Duration::from_secs(30)));
@@ -216,16 +313,16 @@ pub(crate) async fn serve(endpoint: Endpoint, cache: &Utf8Path, idle: Option<Dur
     let sockets = rasm_process::Sockets::watch([PathBuf::from(TEMPORARY)]).map_err(|source| MuxerError::Io { operation: Operation::Watch, source })?;
     let files = rlimit::increase_nofile_limit(u64::MAX).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "open file limit not raised")).ok();
     tracing::info!(pid = std::process::id(), ?built, files, "listening");
-    let stale = async |path: PathBuf| {
-        let (command, IgnoredAny) = rasm_mcp::decode::<(Command, IgnoredAny)>(&fs_err::tokio::read(&path).await?).map_err(io::Error::other)?;
-        Ok::<_, io::Error>(crate::build(&fs_err::tokio::metadata(&command.program).await?)? != command.file)
+    let usable = async |path: PathBuf| {
+        let (command, resolution, IgnoredAny) = rasm_mcp::decode::<(Command, Option<Resolution>, IgnoredAny)>(&fs_err::tokio::read(&path).await?).map_err(io::Error::other)?;
+        Ok::<_, io::Error>(current(&command, resolution.as_ref()).await)
     };
     let folder = cache.join("servers");
     let records =
         fs_err::tokio::read_dir(&folder).map_ok(|listing| stream::try_unfold(listing, async |mut records| Ok(records.next_entry().await?.map(|entry| (entry, records))))).try_flatten_stream();
-    let pruned = records.try_for_each(async |entry| match stale(entry.path()).await {
-        Ok(false) => Ok(()),
-        Ok(true) => fs_err::tokio::remove_file(entry.path()).await,
+    let pruned = records.try_for_each(async |entry| match usable(entry.path()).await {
+        Ok(true) => Ok(()),
+        Ok(false) => fs_err::tokio::remove_file(entry.path()).await,
         Err(error) => {
             tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "server record unreadable, removed");
             fs_err::tokio::remove_file(entry.path()).await
@@ -234,22 +331,23 @@ pub(crate) async fn serve(endpoint: Endpoint, cache: &Utf8Path, idle: Option<Dur
     if let Err(error) = pruned.await {
         tracing::trace!({ EXCEPTION_MESSAGE } = %Report::new(&error), "stored server records not pruned");
     }
-    let (processes, own) = (watch::Sender::<BTreeMap<ServerKey, u32>>::default(), std::process::id());
-    let watched = processes.subscribe();
-    let memory = metrics::process(&*global::meter_provider(), move || Vec::from_iter(watched.borrow().values().copied().chain([own])));
+    let (servers, own) = (watch::Sender::<BTreeMap<ServerKey, Server>>::default(), std::process::id());
+    let watched = servers.subscribe();
+    let memory = metrics::process(&*global::meter_provider(), move || Vec::from_iter(watched.borrow().values().filter_map(|server| server.pid).chain([own])));
     let daemon = Arc::new(Daemon {
         built,
         started: Timestamp::now(),
         idle,
-        pool: Pool::new(Records(folder)),
+        pool: Pool::new(Records { folder, servers: servers.subscribe() }),
         sockets: Arc::new(sockets),
-        processes,
+        servers,
         memory: memory.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "process metrics unavailable")).ok().map(|read| Box::new(read) as Box<_>),
         joined: AtomicU64::new(0),
         superseded: CancellationToken::new(),
         stopping: CancellationToken::new(),
     });
-    let (sessions, mut unused) = (TaskTracker::new(), pin!(time::sleep(LINGER).then(|()| daemon.pool.unused())));
+    let (tasks, mut unused, mut follow) = (TaskTracker::new(), pin!(time::sleep(LINGER).then(|()| daemon.pool.unused())), time::interval(FOLLOW));
+    follow.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
     let reason = loop {
         tokio::select! {
             biased;
@@ -259,10 +357,11 @@ pub(crate) async fn serve(endpoint: Endpoint, cache: &Utf8Path, idle: Option<Dur
             accepted = listener.accept() => match accepted {
                 Ok(stream) => {
                     let session = Arc::clone(&daemon).accepted(stream).instrument(tracing::info_span!(parent: None, "session"));
-                    drop(sessions.spawn(daemon.stopping.clone().run_until_cancelled_owned(session)));
+                    drop(tasks.spawn(daemon.stopping.clone().run_until_cancelled_owned(session)));
                 }
                 Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "session not accepted"),
             },
+            _ = follow.tick() => drop(tasks.spawn(daemon.stopping.clone().run_until_cancelled_owned(Arc::clone(&daemon).follow()))),
         }
     };
     drop(listener);
@@ -272,11 +371,11 @@ pub(crate) async fn serve(endpoint: Endpoint, cache: &Utf8Path, idle: Option<Dur
         () = daemon.pool.drain(SETTLE) => {}
     }
     daemon.stopping.cancel();
-    sessions.close();
+    tasks.close();
     tokio::select! {
         biased;
         _ = signals.next() => {}
-        () = sessions.wait().then(|()| daemon.pool.stop()) => {}
+        () = tasks.wait().then(|()| daemon.pool.stop()) => {}
     }
     tracing::info!(reason, "stopped");
     drop(held);
