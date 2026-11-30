@@ -219,8 +219,8 @@ public:
 
 private:
     auto receive(const Input& input) -> void {
-        auto [drag, ended] = step(drag_, input);
-        drag_ = std::move(drag);
+        const auto [drag, ended] = step(drag_, input);
+        drag_ = drag;
         if (ended) {
             std::invoke(commit_, *ended);
         }
