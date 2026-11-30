@@ -3,7 +3,7 @@ import { AggregateCreateNodesError, type CreateNodes, type ProjectConfiguration 
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
 import { anchored, caching, inferring, manifested, Named } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
-import { Array, Effect, FileSystem, Option, type Record, Schema, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Option, Order, type Record, Schema, String, Struct } from 'effect';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
 import plugin from '#/package.json' with { type: 'json' };
@@ -51,6 +51,12 @@ const createNodes: CreateNodes = [
         const listed = yield* Effect.promise(() => multiGlobWithWorkspaceContext(context.workspaceRoot, patterns));
         const held = patterns.filter((_, index) => Array.isReadonlyArrayNonEmpty(listed[index] ?? []));
         const [roots, anchor] = [new Set(members.map(({ root }) => root)), anchored(context.workspaceRoot)];
+        const pruning = Array.head(
+            Array.sort(
+                members.filter(({ root, workspace }) => root === workspace).map(Struct.get('root')),
+                Order.mapInput(Order.Number, (root: string) => (root === '.' ? 0 : root.split('/').length)),
+            ),
+        );
         const stated = yield* Effect.forEach(members, ({ root }) => manifested(context.workspaceRoot, root), { concurrency: 'unbounded' });
         const supplied = yield* Effect.filter(
             members.filter(({ listed: uv }) => !uv),
@@ -70,7 +76,7 @@ const createNodes: CreateNodes = [
                             implicitDependencies: Array.dedupe([...member.linked, ...checks.flatMap(Struct.get('paths'))])
                                 .filter((root) => root !== member.root && roots.has(root))
                                 .map((root) => `directory:${root}`),
-                            targets: targets({ ...member, checks }, settings, manifest, anchor),
+                            targets: targets({ ...member, checks }, settings, manifest, anchor, Option.contains(pruning, member.root)),
                         },
                     },
                 },

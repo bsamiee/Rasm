@@ -101,7 +101,7 @@ const flagged = (flag: string, value: string | undefined): readonly string[] => 
 
 const line = (argv: readonly string[]) => argv.map(quoteShellArg).join(' ');
 
-const targets = (member: Member, { outputPath, environmentPath }: Options, manifest: Stated, anchor: Anchor): Record<string, TargetConfiguration> => {
+const targets = (member: Member, { outputPath, environmentPath }: Options, manifest: Stated, anchor: Anchor, pruning: boolean): Record<string, TargetConfiguration> => {
     const distributions = Option.fromUndefinedOr(outputPath);
     const folder = Option.getOrElse(distributions, () => posix.join(member.workspace, 'dist'));
     const environed = Option.fromUndefinedOr(environmentPath);
@@ -230,7 +230,8 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
     );
     const emptied = Option.toArray(Option.filter(environed, () => Array.isReadonlyArrayNonEmpty(member.checks))).map((at) => ({ variable: 'NX_WORKSPACE_ROOT', segments: at.split('/') }));
     const scattered = member.leaf ? [posix.join('{projectRoot}', '**', '__pycache__')] : [];
-    const [pruned, environment] = member.root === member.workspace ? [[['uv', 'cache', 'prune']], [Glob.escape(posix.join(member.root, '.venv'))]] : [[], []];
+    const pruned = pruning ? [['uv', 'cache', 'prune']] : [];
+    const environment = member.root === member.workspace ? [Glob.escape(posix.join(member.root, '.venv'))] : [];
     const verbs: Verbs = {
         ...tools,
         clean: {
@@ -240,7 +241,7 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
                     configurations: { cache: { folders: emptied, patterns: [...scattered, ...environment] } },
                     metadata: {
                         description: [
-                            ...(pruned.length > 0 ? ['Removes the unused entries and cached environments of the uv cache with uv cache prune'] : []),
+                            ...(pruned.length > 0 ? ['Removes the unused entries and cached environments of the uv cache every uv root of the workspace shares with uv cache prune, on the uv root nearest the workspace root alone'] : []),
                             'under configuration cache empties the folder environmentPath names for the project (its environments and the caches of its checkers and tests) and removes each __pycache__ folder under a project holding no other and the .venv a uv root syncs',
                         ].join(', and '),
                     },

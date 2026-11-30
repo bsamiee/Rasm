@@ -4,7 +4,7 @@ import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, globWithWorkspaceContext, hashObject, quoteShellArg } from '@nx/devkit/internal';
 import { type Anchor, extended, inferringFiles, manifested, namedInput, owned, type Pass, PLATFORM, projected, tokened } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Effect, Filter, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Filter, Option, Order, Record, Schema, Struct } from 'effect';
 import { read } from '#/config';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -24,7 +24,7 @@ const invocation = (flags: readonly string[]) => ['playwright test --forbid-only
 
 const templated = (folder: string) => new RegExp(`^${folder.split('{projectName}').map(RegExp.escape).join('.+')}(?:/|$)`, 'u');
 
-const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>, { outputPath }: typeof Options.Type, context: CreateNodesContext, anchor: Anchor) {
+const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>, { outputPath }: typeof Options.Type, context: CreateNodesContext, anchor: Anchor, configs: readonly string[]) {
     const home = posix.dirname(file);
     const { loaded, scanned, packages, servers, reported, routes, suites } = yield* pass.recall(file, read(context.workspaceRoot, file, outputPath !== undefined));
     const routed = Option.fromUndefinedOr(outputPath).pipe(
@@ -76,12 +76,17 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
               },
           }
         : {};
-    const clean = {
-        playwright: {
-            configurations: { cache: { commands: [['playwright', 'clear-cache']], cwd: home } },
-            metadata: { description: 'Under configuration cache, empties the Playwright transform cache with playwright clear-cache', help: { command: `${anchor.exec} playwright clear-cache --help`, example: { args: ['--config', '<file>'] } } },
-        },
-    };
+    const clean = Option.contains(Array.head(Array.sort(configs, Order.String)), file)
+        ? {
+              playwright: {
+                  configurations: { cache: { commands: [['playwright', 'clear-cache']], cwd: home } },
+                  metadata: {
+                      description: 'Under configuration cache, empties the Playwright transform cache every config of the workspace shares with playwright clear-cache, on the project of its first config alone',
+                      help: { command: `${anchor.exec} playwright clear-cache --help`, example: { args: ['--config', '<file>'] } },
+                  },
+              },
+          }
+        : {};
     const stated = yield* manifested(context.workspaceRoot, home);
     return { projects: { [home]: projected(home, 'playwright', { test, pack, clean }, stated, anchor, { tags: ['host:browser'] }) } };
 });

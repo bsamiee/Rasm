@@ -172,12 +172,12 @@ const inferringFiles = <S extends Schema.Decoder<unknown>, C extends Read, R>(
     entered: <B, E>(effect: Effect.Effect<B, E, R | Scope.Scope>) => Promise<B>,
     cache: Omit<Parameters<typeof caching<C>>[0], 'options'>,
     select: (files: readonly string[], anchor: Anchor) => Effect.Effect<readonly string[]>,
-    infer: (file: string, pass: Pass<C>, settings: S['Type'], context: CreateNodesContext, anchor: Anchor) => Effect.Effect<CreateNodesResult, Error, R | Scope.Scope>,
+    infer: (file: string, pass: Pass<C>, settings: S['Type'], context: CreateNodesContext, anchor: Anchor, selected: readonly string[]) => Effect.Effect<CreateNodesResult, Error, R | Scope.Scope>,
 ) =>
     inferring(options, entered, function* (files, settings, context) {
         const anchor = anchored(context.workspaceRoot);
         const [pass, selected] = yield* Effect.all([caching<C>({ ...cache, options: settings }), select(files, anchor)]);
-        return yield* Effect.tryPromise({ try: () => createNodesFromFiles((file) => entered(infer(file, pass, settings, context, anchor)), selected, settings, context), catch: (cause) => (cause instanceof AggregateCreateNodesError ? cause : new AggregateCreateNodesError([[null, legible(cause)]], [])) });
+        return yield* Effect.tryPromise({ try: () => createNodesFromFiles((file) => entered(infer(file, pass, settings, context, anchor, selected)), selected, settings, context), catch: (cause) => (cause instanceof AggregateCreateNodesError ? cause : new AggregateCreateNodesError([[null, legible(cause)]], [])) });
     });
 
 const manifested = Effect.fnUntraced(function* (workspaceRoot: string, root: string) {

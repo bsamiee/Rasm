@@ -3,7 +3,7 @@ import type { CreateNodes, CreateNodesContext, TargetConfiguration } from '@nx/d
 import { getReadyCheckReadyWhen, quoteShellArg } from '@nx/devkit/internal';
 import { type Anchor, extended, inferringFiles, manifested, namedInput, owned, type Pass, projected, tokened } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Effect, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
+import { Array, Effect, Glob, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
 import { read } from '#/config';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -15,7 +15,7 @@ const Options = Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) })
 const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Success<ReturnType<typeof read>>>, { outputPath }: typeof Options.Type, context: CreateNodesContext, anchor: Anchor) {
     const root = posix.dirname(file);
     const outDir = UndefinedOr.map(outputPath, (folder) => posix.relative(root, folder));
-    const { type, folders, signals, served, loaded, packages, env } = yield* pass.recall(file, read(context.workspaceRoot, file, outDir));
+    const { type, folders, signals, served, loaded, packages, env, cache } = yield* pass.recall(file, read(context.workspaceRoot, file, outDir));
     const stated = yield* manifested(context.workspaceRoot, root);
     const named = namedInput(root, context);
     const needs = {
@@ -48,6 +48,10 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
     });
     const verbs = {
         build,
+        clean: Option.match(Option.fromUndefinedOr(cache), {
+            onNone: () => ({}),
+            onSome: (at) => ({ vite: { configurations: { cache: { patterns: [Glob.escape(at)] } }, metadata: { description: `Under configuration cache, removes ${at}, the cacheDir Vite writes its dependency pre-bundling to` } } }),
+        }),
         ...(served && {
             serve: { vite: { ...server, readyWhen: ready('serve'), command: 'vite', metadata: { description: 'Serves every environment of the Vite config with vite', help: { command: `${anchor.exec} vite --help`, example: { args: ['--port', '<port>'] } } } } },
             preview: {

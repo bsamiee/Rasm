@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { normalizePath } from '@nx/devkit';
-import { below, parsed, required, within } from '@rasm/nx/inference';
+import { below, inside, parsed, required, within } from '@rasm/nx/inference';
 import { NxError, request } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, Schema } from 'effect';
 import type { parseSync } from 'vite';
@@ -17,6 +17,7 @@ const CLOUDFLARE = { plugin: '@cloudflare/vite-plugin', output: '@cloudflare/bui
 
 const Resolution = Schema.Struct({
     root: Schema.String,
+    cache: Schema.String,
     library: Schema.Boolean,
     buildable: Schema.Boolean,
     signals: Schema.Boolean,
@@ -26,7 +27,7 @@ const Resolution = Schema.Struct({
     dependencies: Schema.Array(Schema.String),
 }).annotate({
     description:
-        'What the worker read from a Vite config through resolveConfig: the Vite root, whether it builds a library, whether vite build builds anything, whether it loads the Nx ready signal, whether vite serves it, the outDir of each environment vite build builds, the envDir its dotenv files load from with the envPrefix of the variables it exposes, and every file the build load and any serve load read',
+        'What the worker read from a Vite config through resolveConfig: the Vite root, the cacheDir its dependency pre-bundling writes, whether it builds a library, whether vite build builds anything, whether it loads the Nx ready signal, whether vite serves it, the outDir of each environment vite build builds, the envDir its dotenv files load from with the envPrefix of the variables it exposes, and every file the build load and any serve load read',
 });
 const Exported = Schema.fromJsonString(Schema.Struct({ exports: Schema.Struct({ '.': Schema.Struct({ import: Schema.String }) }) })).annotate({ description: `The import entry of the root export of ${CLOUDFLARE.output}, the package ${CLOUDFLARE.plugin} writes its Build Output tree through` });
 const Emitted = Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String }).annotate({ description: `The Build Output root ${CLOUDFLARE.output} exports, relative to the Vite root, holding the root config and every Worker and Container ${CLOUDFLARE.plugin} writes beside the environment build folders` });
@@ -66,6 +67,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, o
         served: resolution.served,
         loaded,
         packages,
+        cache: Option.getOrUndefined(Option.liftPredicate(local(resolution.cache), inside('.'))),
         installed,
         env: { directory: resolution.env.directory.pipe(Option.map(local), Option.filter(within), Option.getOrUndefined), prefixes: resolution.env.prefixes },
         sources: [...loaded, local(join(resolution.root, 'index.html')), ...Array.fromNullishOr(findPackageJSON(pathToFileURL(at))).map(local)],

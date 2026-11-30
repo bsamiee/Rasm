@@ -93,7 +93,7 @@ done)
         },
         ...(Predicate.isTupleOf(launches, 1) && { defaultConfiguration: launches[0].toLowerCase() }),
     });
-    const purged = Array.findFirst(schemes, ({ containers }) => containers.some((at) => Option.isNone(packaged(at))));
+    const purged = Option.filter(Array.head(schemes), () => built === container.path);
     const work: Verbs = {
         ...(schemes.length > 0 && {
             build: {
@@ -213,7 +213,7 @@ done)
                     },
                     metadata: {
                         technologies: ['xcode'],
-                        description: `Removes the build products of each shared scheme with xcodebuild clean, and under configuration cache removes the per-user DerivedData folder of ${name}, two folders above the BUILD_ROOT xcodebuild -showBuildSettings -json prints, and the package folder upgrade--xcodebuild resolves into, its git mirrors included`,
+                        description: `Removes the build products of each shared scheme with xcodebuild clean, and under configuration cache removes the per-user DerivedData folder of ${name}, which the projects of a workspace build into and its workspace project alone removes, two folders above the BUILD_ROOT xcodebuild -showBuildSettings -json prints, and the package folder upgrade--xcodebuild resolves into, its git mirrors included`,
                         help: { command: 'xcodebuild -help', example: { args: ['-quiet'] } },
                     },
                 },

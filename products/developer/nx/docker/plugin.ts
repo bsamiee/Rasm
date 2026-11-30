@@ -45,10 +45,17 @@ const nodes = inferring(Schema.Struct({}), run, function* (files, _, { workspace
                         ['docker', 'builder', 'prune', '--force'],
                     ],
                 },
-                configurations: { cache: { commands: [['colima', 'delete', '--data', '--force']] } },
+                configurations: {
+                    cache: {
+                        commands: [
+                            ['colima', 'delete', '--data', '--force'],
+                            ['colima', 'prune', '--all', '--force'],
+                        ],
+                    },
+                },
                 metadata: {
                     description:
-                        'Removes images no container uses and dangling build cache with docker image prune and docker builder prune, their blocks returning to this machine through the discard mount option install--docker sets on the disk holding /var/lib/docker, and under configuration cache deletes the VM with its data with colima delete --data',
+                        'Removes images no container uses and dangling build cache with docker image prune and docker builder prune, their blocks returning to this machine through the discard mount option install--docker sets on the disk holding /var/lib/docker, and under configuration cache deletes the VM with its data with colima delete --data, then the guest images and Lima assets Colima downloaded with colima prune --all',
                     help: { command: 'colima delete --help', example: { args: [] } },
                 },
             },

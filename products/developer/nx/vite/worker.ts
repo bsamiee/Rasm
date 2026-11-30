@@ -56,6 +56,7 @@ const read = Effect.fnUntraced(function* ({ at, outDir }: typeof Task.Type) {
     const serve = yield* Effect.when(resolved('serve', { logLevel: 'silent' }), Effect.succeed(buildable && !implied)).pipe(Effect.orElseSucceed(Option.none));
     return {
         root: config.root,
+        cache: config.cacheDir,
         library,
         buildable,
         signals,
