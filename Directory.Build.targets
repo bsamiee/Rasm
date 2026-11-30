@@ -21,6 +21,10 @@
         <_RhinoReferenceFramework>net$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 2))</_RhinoReferenceFramework>
     </PropertyGroup>
 
+    <PropertyGroup Label="Native Assets">
+        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackNativeAssets</TargetsForTfmSpecificContentInPackage>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Implicit Usings" Condition="'$(IsRoslynComponent)' != 'true'">
@@ -70,12 +74,33 @@
         <Reference Include="$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_RhinoReferenceFramework)/PresentationCore.dll;$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_RhinoReferenceFramework)/PresentationFramework.dll;$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_RhinoReferenceFramework)/WindowsBase.dll" Private="false" />
     </ItemGroup>
 
+    <ItemGroup Label="Native Assets">
+        <_HostNativeAsset Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(NETCoreSdkRuntimeIdentifier)'))" />
+        <NxImplicitDependency Include="@(_HostNativeAsset->'%(NxImplicitDependency)')" />
+        <ProjectReferenceTargets Include="Build" Targets="GetNativeAssets" SkipNonexistentTargets="true" Condition="'$(IsGraphBuild)' == 'true'" />
+    </ItemGroup>
+
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="FetchResources" BeforeTargets="CoreCompile" Condition="'@(FetchedResource)' != '' and '$(DesignTimeBuild)' != 'true'">
         <DownloadFile SourceUrl="%(FetchedResource.Identity)" DestinationFolder="$(IntermediateOutputPath)" DestinationFileName="%(FetchedResource.Sha256)" Retries="3" Condition="!Exists('$(_FetchedStore)%(FetchedResource.Sha256)')" />
         <VerifyFileHash File="$(IntermediateOutputPath)%(FetchedResource.Sha256)" Hash="%(FetchedResource.Sha256)" Condition="!Exists('$(_FetchedStore)%(FetchedResource.Sha256)')" />
         <Move SourceFiles="$(IntermediateOutputPath)%(FetchedResource.Sha256)" DestinationFiles="$(_FetchedStore)%(FetchedResource.Sha256)" Condition="!Exists('$(_FetchedStore)%(FetchedResource.Sha256)')" />
+    </Target>
+
+    <Target Name="GetNativeAssets" Returns="@(_HostNativeAsset)" />
+
+    <Target Name="ResolveReferencedNativeAssets" AfterTargets="ResolveProjectReferences" Condition="'$(BuildingProject)' == 'true' and '@(_MSBuildProjectReferenceExistent)' != ''">
+        <MSBuild Projects="@(_MSBuildProjectReferenceExistent)" Targets="GetNativeAssets" BuildInParallel="$(BuildInParallel)" Properties="%(_MSBuildProjectReferenceExistent.SetConfiguration); %(_MSBuildProjectReferenceExistent.SetPlatform); %(_MSBuildProjectReferenceExistent.SetTargetFramework)" RemoveProperties="%(_MSBuildProjectReferenceExistent.GlobalPropertiesToRemove)$(_GlobalPropertiesToRemoveFromProjectReferences)" SkipNonexistentTargets="true" Condition="'%(_MSBuildProjectReferenceExistent.BuildReference)' == 'true' and '%(_MSBuildProjectReferenceExistent.ReferenceOutputAssembly)' == 'true' and '%(_MSBuildProjectReferenceExistent.Private)' != 'false'">
+            <Output TaskParameter="TargetOutputs" ItemName="ReferenceCopyLocalPaths" />
+        </MSBuild>
+    </Target>
+
+    <Target Name="PackNativeAssets" Condition="'@(NativeAsset)' != ''">
+        <Error Condition="'%(NativeAsset.RuntimeIdentifier)' != '$(NETCoreSdkRuntimeIdentifier)'" Text="$(MSBuildProjectName) packs %(NativeAsset.Filename)%(NativeAsset.Extension) for %(NativeAsset.RuntimeIdentifier), which a $(NETCoreSdkRuntimeIdentifier) host does not build" />
+        <ItemGroup>
+            <TfmSpecificPackageFile Include="@(NativeAsset)" PackagePath="runtimes/%(NativeAsset.RuntimeIdentifier)/native/" />
+        </ItemGroup>
     </Target>
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->

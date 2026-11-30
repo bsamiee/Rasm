@@ -10,6 +10,14 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
+    <PropertyGroup Label="Native Library">
+        <_NativeLibrary>rasm-rhino</_NativeLibrary>
+        <_NativeRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', '..', '..', 'cpp', 'rhino'))</_NativeRoot>
+        <_CMakeSourceDir>$([MSBuild]::NormalizeDirectory($([MSBuild]::GetDirectoryNameOfFileAbove('$(_NativeRoot)', 'CMakePresets.json'))))</_CMakeSourceDir>
+        <_NativeMember>$([MSBuild]::MakeRelative('$(_CMakeSourceDir)', '$(_NativeRoot)'))</_NativeMember>
+        <_NativeBuild>$([MSBuild]::NormalizeDirectory('$(_CMakeSourceDir)', '.artifacts', 'cmake', 'xcode', '$(_NativeMember)'))</_NativeBuild> <!-- Restates binaryDir ${sourceDir}/.artifacts/cmake/${presetName} of CMakePresets.json preset xcode, as MSBuild evaluates no preset -->
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Rhino">
@@ -94,7 +102,41 @@
         <Using Include="Rasm.Telemetry.Api" />
     </ItemGroup>
 
+    <ItemGroup Label="Native Library">
+        <NativeAsset Include="$(_NativeBuild)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativeLibrary)" />
+        <_FaceHeader Include="$(_NativeRoot)include/rasm/rhino/*.h" />
+        <_FaceRemap Include="RasmRhinoUuid" Type="Guid" />
+        <_FaceRemap Include="RasmRhinoPoint" Type="Point3d" />
+        <_FaceRemap Include="RasmRhinoVector" Type="Vector3d" />
+        <_FaceRemap Include="RasmRhinoInterval" Type="Interval" />
+        <_FaceRemap Include="RasmRhinoLine" Type="Line" />
+        <_FaceRemap Include="RasmRhinoPlane" Type="Plane" />
+        <_FaceRemap Include="RasmRhinoCircle" Type="Circle" />
+        <_FaceRemap Include="RasmRhinoArc" Type="Arc" />
+        <_FaceRemap Include="RasmRhinoEllipse" Type="Ellipse" />
+        <_FaceRemap Include="RasmRhinoSphere" Type="Sphere" />
+        <_FaceRemap Include="RasmRhinoCylinder" Type="Cylinder" />
+        <_FaceRemap Include="RasmRhinoXform" Type="Transform" />
+    </ItemGroup>
+
     <ItemGroup Label="Package Files">
         <None Include="buildTransitive/*" Pack="true" PackagePath="buildTransitive/" />
     </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="ListFaceHeaders">
+        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.inputs" Lines="@(_FaceHeader)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
+            <FileWrites Include="$(IntermediateOutputPath)NativeMethods.inputs" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="GenerateNativeMethods" BeforeTargets="CoreCompile" DependsOnTargets="ListFaceHeaders" Inputs="@(_FaceHeader);$(IntermediateOutputPath)NativeMethods.inputs;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)NativeMethods.g.cs">
+        <Exec Command="ClangSharpPInvokeGenerator --language c --std c17 --additional -ffreestanding --additional --target=arm64-apple-macos --config codegen=latest --config types=unix --generate helper-types --generate generated-code=type --generate disable-runtime-marshalling --generate macro-bindings --generate enum-member-type-name=false --include-directory &quot;$(_NativeRoot)include&quot; @(_FaceHeader->'--file &quot;%(FullPath)&quot;', ' ') @(_FaceRemap->'--exclude %(Identity) --remap %(Identity)=%(Type)', ' ') --namespace $(RootNamespace) --method-class-name NativeMethods --library-path $(_NativeLibrary) --with-access-specifier &quot;*=Internal&quot; --output &quot;$(IntermediateOutputPath)NativeMethods.g.cs&quot;" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*Error\b|: (fatal )?error: " CustomWarningRegularExpression="^\s*Warning\b|: warning: " />
+        <ItemGroup>
+            <Compile Include="$(IntermediateOutputPath)NativeMethods.g.cs" />
+            <FileWrites Include="$(IntermediateOutputPath)NativeMethods.g.cs" />
+        </ItemGroup>
+    </Target>
 </Project>
