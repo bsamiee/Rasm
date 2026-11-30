@@ -34,12 +34,12 @@ class Measured extends Data.Class<
         readonly base: ReturnType<typeof bases>;
         readonly scales: ReadonlyMap<number, number>;
         readonly added: Record.ReadonlyRecord<string, number>;
-        readonly amounts: Record.ReadonlyRecord<'words' | 'letter' | 'glyph', number>;
+        readonly amounts: Record.ReadonlyRecord<(typeof SPACINGS)[number], number>;
     }
 > {
     static readonly of = (item: Item, run: Item['run']) => {
         const shaped = ShapedText.of(item.face, run, item.settings);
-        return new Measured({ ...item, run, shaped, base: bases(item, shaped), scales: new Map(), added: {}, amounts: { words: 0, letter: 0, glyph: 0 } });
+        return new Measured({ ...item, run, shaped, base: bases(item, shaped), scales: new Map(), added: {}, amounts: { word: 0, letter: 0, glyph: 0 } });
     };
 
     reshaped(run: Item['run'], scales: ReadonlyMap<number, number> = this.scales, font: Font = this.face.font): Measured {
@@ -76,22 +76,22 @@ const bases = ({ face, scriptFamily }: Pick<Item, 'face' | 'scriptFamily'>, shap
     const joinAt = (cluster: number) => Array.findFirstIndex(joined, (join) => join.contains(cluster));
     const placed = Array.filterMap(shaped.glyphs, (each, at) => (isLetter(text, each) ? Result.succeed({ at, cluster: each.cluster, xAdvance: each.xAdvance }) : Result.failVoid));
     return {
-        words: Math.sumPrecise(shaped.glyphs.filter(({ cluster }) => isWordSpace(text, cluster)).map(Struct.get('xAdvance'))),
+        word: Math.sumPrecise(shaped.glyphs.filter(({ cluster }) => isWordSpace(text, cluster)).map(Struct.get('xAdvance'))),
         slots: new Set(Array.filterMap(Array.window(placed, 2), ([before, after]) => (Option.exists(joinAt(before.cluster), (join) => Option.contains(joinAt(after.cluster), join)) ? Result.failVoid : Result.succeed(before.at)))),
         space: Option.getOrElse(face.advance(wordSpace), () => 0),
         glyph: Math.sumPrecise(placed.map(Struct.get('xAdvance'))),
     };
 };
 const widths = ({ base, settings: { spacing }, amounts }: Measured) => ({
-    words: base.words * spacing.word.desired + amounts.words,
+    word: base.word * spacing.word.desired + amounts.word,
     letter: base.slots.size * base.space * spacing.letter.desired + amounts.letter,
     glyph: base.glyph * spacing.glyph.desired + amounts.glyph,
 });
 const lineWidth = (line: Array.NonEmptyReadonlyArray<Measured>) =>
     Math.sumPrecise(
         line.map((measured) => {
-            const { words: spaces, letter, glyph } = widths(measured);
-            return measured.shaped.advance + spaces - measured.base.words + letter + glyph - measured.base.glyph;
+            const { word, letter, glyph } = widths(measured);
+            return measured.shaped.advance + word - measured.base.word + letter + glyph - measured.base.glyph;
         }),
     );
 const prepared = (item: Item): Measured => {
@@ -127,7 +127,7 @@ const spacings = ({ base, settings, scriptFamily }: Measured, rank: number, stre
         Option.flatMapNullishOr(scriptFamily, (family) => ranked.words[family]),
         () => ranked.word,
     );
-    return Record.collect({ words: { at: wordRank, range: spacing.word, width: base.words }, letter: { at: ranked.letter, range: spacing.letter, width: base.slots.size * base.space }, glyph: { at: ranked.glyph, range: spacing.glyph, width: base.glyph } }, (key, row) => ({ key, ...row }))
+    return Record.collect({ word: { at: wordRank, range: spacing.word, width: base.word }, letter: { at: ranked.letter, range: spacing.letter, width: base.slots.size * base.space }, glyph: { at: ranked.glyph, range: spacing.glyph, width: base.glyph } }, (key, row) => ({ key, ...row }))
         .filter(({ at }) => at === rank)
         .map(({ key, range, width }) => ({ capacity: width * (stretching ? range.max - range.desired : range.desired - range.min), continuous: true, take: (current: Measured, amount: number) => new Measured({ ...current, amounts: { ...current.amounts, [key]: current.amounts[key] + sign * amount } }) }));
 };
@@ -152,13 +152,13 @@ const distribute = (line: Array.NonEmptyReadonlyArray<Measured>, rank: number, w
 
 const finish = (measured: Measured) => {
     const [original, spacing] = [measured.base, measured.settings.spacing];
-    const { words: spaces, letter: letterWidth, glyph: glyphWidth } = widths(measured);
+    const { word: spaces, letter: letterWidth, glyph: glyphWidth } = widths(measured);
     const widening = Option.getOrElse(Number.divide(glyphWidth, original.glyph), () => spacing.glyph.desired);
     const wdth = Array.findFirst(measured.face.axes, ({ tag }) => widening !== 1 && tag === 'wdth');
     const set = Option.match(wdth, { onNone: () => measured, onSome: ({ value }) => measured.reshaped(measured.run, measured.scales, measured.face.instance({ wdth: value * widening })) });
     const { base } = set;
     const scale = Option.getOrElse(Number.divide(glyphWidth, base.glyph), () => 1);
-    const wordRatio = Option.getOrElse(Number.divide(spaces, base.words), () => spacing.word.desired);
+    const wordRatio = Option.getOrElse(Number.divide(spaces, base.word), () => spacing.word.desired);
     const slot = Option.getOrElse(Number.divide(letterWidth, base.slots.size), () => 0);
     const { text } = set.shaped;
     const spaceRatio = (cluster: number) => (isWordSpace(text, cluster) ? wordRatio : 1);
@@ -176,11 +176,11 @@ const finish = (measured: Measured) => {
     return {
         shaped: ShapedText.make({ text, glyphs, missing: set.shaped.missing }),
         ratios: {
-            word: Option.getOrElse(Number.divide(spaces, original.words), () => spacing.word.desired),
+            word: Option.getOrElse(Number.divide(spaces, original.word), () => spacing.word.desired),
             letter: Option.getOrElse(Number.divide(slot, base.space), () => spacing.letter.desired),
             glyph: widening,
         },
-        added: Record.union(measured.added, { word: spaces - original.words, letter: letterWidth, glyph: glyphWidth - original.glyph }, (_, measuredHere) => measuredHere),
+        added: Record.union(measured.added, { word: spaces - original.word, letter: letterWidth, glyph: glyphWidth - original.glyph }, (_, measuredHere) => measuredHere),
     };
 };
 
