@@ -24,7 +24,7 @@ const LONE_PUNCTUATION = /^\p{P}$/u;
 const UNJOINED = new Set([JoiningType.NonJoining, JoiningType.Transparent]);
 const JOINS_FORWARD = new Set([JoiningType.DualJoining, JoiningType.LeftJoining, JoiningType.JoinCausing]);
 const JOINS_BACKWARD = new Set([JoiningType.DualJoining, JoiningType.RightJoining, JoiningType.JoinCausing]);
-const BY_FIT = Order.Struct({ gap: Order.Number, rise: Order.flip(Order.mapInput(Order.Number, Math.abs)) });
+const BY_FIT = Order.mapInput(Order.Tuple([Order.Number, Order.flip(Order.Number)]), ({ gap, rise }: { readonly gap: number; readonly rise: number }) => [gap - Math.abs(rise), Math.abs(rise)] as const);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,7 +50,7 @@ const JoinKerning = Schema.Struct({
     rows: Schema.Array(Rule).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
     fallback: Fallback.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.sync(() => Fallback.make({})))),
     rise: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
-        .annotate({ description: 'Em the following join may shift up or down to nest closer, 0 keeping one baseline' })
+        .annotate({ description: 'Most em the following join may shift up or down to nest closer, at the shift closing the most gap net of its own height, 0 keeping one baseline' })
         .pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0))),
 }).annotate({ description: 'Perso-Arabic join kerning, the gap between cursive joins closed to a boundary by joining group rows, first matching row winning, fallback otherwise, never looser than the face kerning' });
 
@@ -91,11 +91,11 @@ const nested: Calibration['kern'] = ({ text, preceding, following, left, right, 
     const reach = Math.round(rise * left.bandsPerEm);
     const fits = Array.filterMap(Array.range(-reach, reach), (lift) => {
         const gaps = [...Profile.gaps(placedLeft, placedRight, { following: side, rise: lift }).values()];
-        return Array.isArrayNonEmpty(gaps) ? Result.succeed({ gap: Array.min(gaps, Order.Number), rise: lift }) : Result.failVoid;
+        return Array.isArrayNonEmpty(gaps) ? Result.succeed({ gap: Array.min(gaps, Order.Number), rise: lift / left.bandsPerEm }) : Result.failVoid;
     });
     return Option.liftPredicate(fits, Array.isArrayNonEmpty).pipe(
         Option.map(Array.max(BY_FIT)),
-        Option.map(({ gap, rise: lifted }) => ({ kerning: Math.min(-correction - gap, stated), rise: lifted / left.bandsPerEm })),
+        Option.map(({ gap, rise: lifted }) => ({ kerning: Math.min(-correction - gap, stated), rise: lifted })),
     );
 };
 const drawsJoins = (face: Face) =>
