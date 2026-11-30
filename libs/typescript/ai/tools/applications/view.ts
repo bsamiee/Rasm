@@ -1,7 +1,6 @@
-import { pathToFileURL } from 'node:url';
 import { Call, Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
-import type { Entry } from '@rasm/macos-automation/application/installed';
+import { type Entry, Installed } from '@rasm/macos-automation/application/installed';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationServer } from '@rasm/macos-automation/client';
@@ -43,9 +42,9 @@ const tool = Tool.make('view', {
         marks: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Draw the frame and reference of each control on the image' })),
         seconds: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 60, exclusiveMinimum: true })).annotate({ description: 'Seconds to record, key frames returned in place of one image' })),
         frames: Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Most key frames a recording returns: 1 the last state, 2 the first and last whole, more the states between cropped to their change', default: LIMIT }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(LIMIT))),
-        into: Schema.optionalKey(Schema.String.annotate({ description: 'Absolute path the recording is also written to as a movie, .mov or .mp4' })),
+        into: Schema.optionalKey(Installed.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'an absolute file path or file URL' })).annotate({ description: 'Absolute path the recording is also written to as a movie, .mov or .mp4' })),
     }).check(
-        Schema.makeFilter(({ of, id, marks = false, seconds, into }: { readonly of?: unknown; readonly id?: string; readonly marks?: boolean; readonly seconds?: number; readonly into?: string }) => [
+        Schema.makeFilter(({ of, id, marks = false, seconds, into }: { readonly of?: unknown; readonly id?: string; readonly marks?: boolean; readonly seconds?: number; readonly into?: URL }) => [
             ...(seconds !== undefined && (marks || of === 'object') ? [{ path: ['seconds'], issue: 'not taken with marks or of:"object"' }] : []),
             ...(into !== undefined && seconds === undefined ? [{ path: ['into'], issue: 'takes seconds' }] : []),
             ...(id === undefined && (of === 'document' || of === 'object') ? [{ path: ['id'], issue: 'required with of:"document" and of:"object"' }] : []),
@@ -197,7 +196,7 @@ const View = {
             .flatMap(({ element: held, token }) => (held._tag === 'control' ? Option.toArray(Option.all({ frame: Option.fromUndefinedOr(held.frame), label: token })) : []));
         const named = Effect.fromNullishOr(id);
         const mode = (instance: Instance['instance']): Capture['mode'] =>
-            seconds === undefined ? { _tag: 'still', marks: Option.exists(marked, (held) => held.instance === instance) ? labels : [] } : { _tag: 'recording', keyFrameLimit: limit, duration: Duration.seconds(seconds), ...(into === undefined ? {} : { movie: pathToFileURL(into) }) };
+            seconds === undefined ? { _tag: 'still', marks: Option.exists(marked, (held) => held.instance === instance) ? labels : [] } : { _tag: 'recording', keyFrameLimit: limit, duration: Duration.seconds(seconds), ...(into === undefined ? {} : { movie: into }) };
         const drawn: Parameters<typeof attach>[0] = yield* Match.value(of).pipe(
             Match.when(
                 Match.is('front', 'all'),

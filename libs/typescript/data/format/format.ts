@@ -35,7 +35,12 @@ class Format extends Data.Class<{
     readonly byteDigits?: number;
 }> {
     static readonly quoted = (text: string) => (AMBIGUOUS.test(text) ? `"${text}"` : text);
-    static readonly path = (url: string | URL) => Path.Path.use((path) => path.fromFileUrl(new URL(url))).pipe(Effect.provide(Path.layer), Effect.runSync);
+    static readonly path = (url: string | URL) =>
+        Path.Path.use((path) => path.fromFileUrl(new URL(url))).pipe(
+            Effect.orElseSucceed(() => new URL(url).href),
+            Effect.provide(Path.layer),
+            Effect.runSync,
+        );
     readonly #plural = new Intl.PluralRules(this.locales, DIGITS);
     readonly #count = new Intl.NumberFormat(this.locales, { ...DIGITS, useGrouping: this.useGrouping, signDisplay: 'negative' });
     readonly #numeral = new Intl.NumberFormat(this.locales, { useGrouping: false });

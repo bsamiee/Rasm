@@ -1,7 +1,7 @@
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Unmatched } from '@rasm/search/unmatched';
-import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Layer, Option, Predicate, Record, Result, type Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Layer, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef } from 'effect';
 import type { Installation } from '#/application/installation';
 import { Instance } from '#/application/instance';
 import { AutomationServer } from '#/client';
@@ -18,6 +18,21 @@ interface Entry {
     readonly claim: Installation['claim'];
 }
 type Lister<E, R> = (offered: readonly Installation[]) => Effect.Effect<readonly Omit<Entry, 'claim'>[], E, R>;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Location = Schema.String.pipe(
+    Schema.decodeTo(Schema.instanceOf(URL), {
+        decode: SchemaGetter.transformEffect((given: string, options) =>
+            Match.value(given).pipe(
+                Match.when(URL.canParse, (held) => Effect.succeed(new URL(held))),
+                Match.when(isAbsolute, (held) => Effect.succeed(pathToFileURL(held))),
+                Match.orElse((held) => Effect.fail(new SchemaIssue.InvalidValue({ message: `${held} is neither a URL nor an absolute path` }, held, options))),
+            ),
+        ),
+        encode: SchemaGetter.transform((url: URL) => url.href),
+    }),
+);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -71,6 +86,7 @@ class Installed extends Context.Service<Installed>()('@rasm/macos-automation/app
 }) {
     static readonly layer = <E, R>(lister: Lister<E, R>) => Layer.effect(Installed, Installed.make(lister));
     static readonly fromInstallations = (offered: readonly Installation[]) => Effect.succeed(entriesOf(offered));
+    static readonly Location = Location;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -114,7 +130,7 @@ const unlisted = (listed: Record.ReadonlyRecord<string, Entry>, installed: reado
     return claim([...installed, ...fresh], entriesOf(fresh));
 };
 const byIdentifier = Function.memoize((rows: readonly Instance[]) => Array.groupBy(Record.values(Instance.running(rows)), (each) => each.identifier));
-const bundleAt = (given: string) => (URL.canParse(given) ? Option.filter(Option.some(new URL(given)), ({ protocol }) => protocol === 'file:') : Option.map(Option.liftPredicate(given, isAbsolute), pathToFileURL));
+const bundleAt = (given: string) => Option.filter(Schema.decodeOption(Location)(given), ({ protocol }) => protocol === 'file:');
 const claim = (installed: readonly Installation[], rows: readonly Omit<Entry, 'claim'>[]): readonly Entry[] => {
     const claims = Array.getSomes(installed.map(Struct.get('claim')));
     return rows.map((row): Entry => ({ ...row, claim: Array.findFirst(claims, ({ prefixes }) => prefixes.some((prefix) => row.identifier.startsWith(prefix))) }));

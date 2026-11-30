@@ -8,7 +8,7 @@ import { InterfaceDescription, type Source as DescriptionSource } from '@rasm/ma
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Handle } from '@rasm/mcp/server';
 import { Unmatched } from '@rasm/search/unmatched';
-import { Array, Cause, Context, DateTime, Effect, Function, HashMap, HashSet, Match, Option, Order, Predicate, pipe, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Context, DateTime, Effect, Function, HashMap, HashSet, Match, Option, Order, Predicate, pipe, Record, Result, Schema, String, Struct } from 'effect';
 import type { Target } from '#/target';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -46,7 +46,7 @@ const At = Schema.NonEmptyString.annotate({
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const Held = Context.Reference<Option.Option<Address>>('@rasm/application-tools/address/Held', { defaultValue: Option.none });
-const Source = Context.Reference<(row: Current['row']) => Effect.Effect<Pick<DescriptionSource<Error>, 'describe' | 'operate'>, Error>>('@rasm/application-tools/address/Source', { defaultValue: () => () => new Cause.NoSuchElementError() });
+const Source = Context.Reference<(row: Current['row']) => Effect.Effect<Option.Option<Pick<DescriptionSource<Error>, 'describe' | 'operate'>>, Error>>('@rasm/application-tools/address/Source', { defaultValue: () => () => Effect.succeedNone });
 const Toolbar = Context.Reference<(row: Current['row']) => Effect.Effect<Parameters<typeof InterfaceDescription.fold>[1], Error>>('@rasm/application-tools/address/Toolbar', { defaultValue: () => () => Effect.succeed({ tools: HashMap.empty(), toolbar: [] }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -357,7 +357,7 @@ const settle = (before: Address, stated: typeof Element.Model.Type, cause: typeo
 const close = (read: Address, sequence: number, ref: typeof Element.Ref.Type, facts: readonly string[]) => (HashMap.has(walk(read).byRef, ref) || HashMap.has(read.left, ref) ? settle(read, { sequence, elements: [] }, { _tag: 'closed', ref, facts }, read.map, {}) : read);
 const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof Element.Scope.Type) {
     const [server, maps, handle, source, toolbar] = yield* Effect.all([AutomationServer, InterfaceMap.Store, Handle, Source, Toolbar]);
-    const [map, last, client] = yield* Effect.all([maps.recall(live), handle.get(Held), Effect.option(source(row))], { concurrency: 'unbounded' });
+    const [map, last, client] = yield* Effect.all([maps.recall(live), handle.get(Held), source(row)], { concurrency: 'unbounded' });
     const own = Option.filter((held: Address) => held.instance === live.instance);
     const whole = scope._tag === 'application';
     const within = Option.flatMap(Option.liftPredicate(scope, Element.Scope.isAnyOf(['container', 'menu', 'rows'])), ({ ref }) => Option.flatMap(own(last), (held) => route(held, ref)));

@@ -1,4 +1,3 @@
-import { pathToFileURL } from 'node:url';
 import { Call, Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
 import type { Installation } from '@rasm/macos-automation/application/installation';
@@ -26,7 +25,7 @@ const tool = Tool.make('applications', {
         action: Schema.optionalKey(Schema.Literals(['list', 'open', 'close']).annotate({ description: 'list when absent' })),
         application: Schema.optionalKey(Schema.String.annotate({ description: 'Listed name, bundle identifier, or bundle path' })),
         installed: Schema.optionalKey(Schema.Boolean.annotate({ description: 'List every installed application by name' })),
-        documents: Schema.optionalKey(Schema.Array(Schema.String).annotate({ description: 'File paths or URLs open passes to the application, or to their default application when none is named; list shows each application that opens them' })),
+        documents: Schema.optionalKey(Schema.Array(Installed.Location).annotate({ description: 'Absolute file paths or URLs open passes to the application, or to their default application when none is named; list shows each application that opens them' })),
         arguments: Schema.optionalKey(Schema.Array(Schema.String).annotate({ description: 'Process arguments of a new instance' })),
         environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.String).annotate({ description: 'Environment variables of a new instance' })),
         new: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Open an instance beside running ones' })),
@@ -48,7 +47,6 @@ const Opens = Context.Reference<{ readonly latest: number; readonly bundles: Rec
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const parse = (document: string) => (URL.canParse(document) ? new URL(document) : pathToFileURL(document));
 const unread = (reading: string, { message }: Pick<Error, 'message'>) => `${reading} unread: ${message}`;
 const print = (row: Pick<Entry, 'url'>, held: Target['held'], { instance, url, state }: Pick<Instance, 'instance' | 'url' | 'state'>) => [
     ...Instance.State.match(state, {
@@ -67,11 +65,11 @@ const print = (row: Pick<Entry, 'url'>, held: Target['held'], { instance, url, s
 ];
 const list = Effect.fnUntraced(function* ({ documents = [], installed = false }: Pick<Tool.Parameters<typeof tool>, 'documents' | 'installed'>) {
     const [{ entries: offered }, server, handle] = yield* Effect.all([Installed, AutomationServer, Handle]);
-    const [entries, instances, { held, followed }, listings] = yield* Effect.all([SubscriptionRef.get(offered), SubscriptionRef.get(server.running), handle.get(Target), Effect.forEach(documents, (document) => server.installationsOpening({ document: parse(document) }), { concurrency: 'unbounded' })]);
+    const [entries, instances, { held, followed }, listings] = yield* Effect.all([SubscriptionRef.get(offered), SubscriptionRef.get(server.running), handle.get(Target), Effect.forEach(documents, (document) => server.installationsOpening({ document }), { concurrency: 'unbounded' })]);
     const [bundles, runs] = [Entry.byBundle(entries), Entry.instancesOf(instances, followed)];
     const repeated = Record.filter(Array.groupBy(entries, Struct.get('name')), (alike) => alike.length > 1);
     const name = (row: Entry) => Format.quoted(Record.has(repeated, row.name) ? `${row.name} at ${Format.path(row.url)}` : row.name);
-    const openers = Array.zip(listings, documents).flatMap(([{ installations }, document]) => installations.map(({ url }) => ({ bundle: url.href, document: Format.quoted(document) })));
+    const openers = Array.zip(listings, documents).flatMap(([{ installations }, document]) => installations.map(({ url }) => ({ bundle: url.href, document: Format.quoted(Format.path(document)) })));
     const scope = Array.match(documents, {
         onEmpty: () => entries.map((row) => ({ row, opens: Array.empty<string>() })),
         onNonEmpty: () => Record.values(Record.intersection(Array.groupBy(openers, Struct.get('bundle')), bundles, (found, row) => ({ row, opens: [`opens ${Report.format.list(found.map(Struct.get('document')))}`] }))),
@@ -83,7 +81,10 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
     const shown = new Set([...own, ...driven].map(({ row }) => row.url.href));
     const top = entries.filter(({ url }) => !Array.unfold(new URL('..', url), (at) => (at.pathname === '/' ? Option.none() : Option.some([at.href, new URL('..', at)] as const))).some((href) => Record.has(bundles, href)));
     const rest = installed ? new Row({ head: ['installed'], value: Report.format.list(top.filter(({ url }) => !shown.has(url.href)).map(name)) }) : new Row({ head: ['installed'], value: Report.format.count(top.length), call: new Call({ tool: tool.name, given: { installed: true } }) });
-    yield* Effect.when(new Cause.NoSuchElementError(Report.text(new Report({ rows: [new Row({ head: ['documents'], value: Report.format.list(documents.map(Format.quoted)), facts: ['no listed application opens them'] })] }))), Effect.succeed(Array.isReadonlyArrayNonEmpty(documents) && shown.size === 0));
+    yield* Effect.when(
+        new Cause.NoSuchElementError(Report.text(new Report({ rows: [new Row({ head: ['documents'], value: Report.format.list(documents.map((document) => Format.quoted(Format.path(document)))), facts: ['no listed application opens them'] })] }))),
+        Effect.succeed(Array.isReadonlyArrayNonEmpty(documents) && shown.size === 0),
+    );
     return new Report({
         rows: [
             ...own.map(({ row, opens, meant }) => new Row({ head: [name(row)], facts: [...Array.take(meant, 1).flatMap((each) => print(row, held, each)), ...opens] })),
@@ -130,10 +131,9 @@ const describe = Effect.fnUntraced(function* (given: string) {
 });
 const open = Effect.fnUntraced(function* (application: string | undefined, { documents = [], activate = false, ...given }: Pick<Tool.Parameters<typeof tool>, 'documents' | 'activate' | 'arguments' | 'environment' | 'new' | 'opening'>) {
     const [server, installed, handle, { call }] = yield* Effect.all([AutomationServer, Installed, Handle, ToolCall]);
-    const urls = documents.map(parse);
     const preferred = Effect.gen(function* () {
         const bundle = Equivalence.mapInput(Equivalence.String, ({ url }: Installation) => url.href);
-        const listings = yield* Effect.forEach(urls, (document) => Effect.map(server.installationsOpening({ document }), Struct.get('installations')), { concurrency: 'unbounded' });
+        const listings = yield* Effect.forEach(documents, (document) => Effect.map(server.installationsOpening({ document }), Struct.get('installations')), { concurrency: 'unbounded' });
         const defaults = Array.dedupeWith(
             listings.flatMap((found) => Array.take(found, 1)),
             bundle,
@@ -146,9 +146,7 @@ const open = Effect.fnUntraced(function* (application: string | undefined, { doc
     yield* handle.update(Opens, ({ bundles }) => ({ latest: call, bundles: Record.has(listed, row.url.href) ? bundles : Record.set(bundles, row.url.href, row) }));
     const claim = (instance: Instance['instance']) => Effect.flatMap(handle.get(Opens), ({ latest }) => Effect.when(Target.set({ row, instance }), Effect.succeed(latest === call)));
     const launched = yield* server
-        .launch({ url: row.url, documents: urls, ...Struct.pick(given, ['arguments', 'environment', 'new', 'opening']) }, ({ instance }) =>
-            Effect.andThen(Target.hold([Target.Hold.Launching({ instance, name: row.name })]), Effect.ignore(claim(instance), { log: 'Warn', message: 'Target not taken as the instance launched' })),
-        )
+        .launch({ url: row.url, documents, ...Struct.pick(given, ['arguments', 'environment', 'new', 'opening']) }, ({ instance }) => Effect.andThen(Target.hold([Target.Hold.Launching({ instance, name: row.name })]), Effect.ignore(claim(instance), { log: 'Warn', message: 'Target not taken as the instance launched' })))
         .pipe(Effect.catchIf(Schema.is(ApplicationFailure), (failure) => new Cause.UnknownError(failure, Report.text(new Report({ rows: [new Row({ head: [failure.message] })], ...Option.getOrUndefined(Option.map(Record.get(Act.remedies(row.name), failure.reason), (next) => ({ next }))) })))));
     const verb = launched.created ? launched._tag : 'reopened';
     const front = yield* Effect.when(Effect.result(server.activate({ instance: launched.instance })), Effect.succeed(activate));

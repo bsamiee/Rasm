@@ -10,7 +10,7 @@ import type { Source } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Handle } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Array, ByteSize, Context, Duration, Effect, Equal, Formatter, Function, Match, Number, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
+import { Array, ByteSize, Cause, Context, Duration, Effect, Equal, Formatter, Function, Match, Number, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { Tool } from 'effect/ai';
 import { Address } from '#/address';
 import { Outline } from '#/outline';
@@ -200,7 +200,7 @@ const resolve = (target: Current, state: Instance['state'], { number, step, labe
 const send = Effect.fnUntraced(function* (target: Current, state: Instance['state'], entries: Array.NonEmptyReadonlyArray<Effect.Success<ReturnType<typeof resolve>>[number]>, record: boolean) {
     const [server, side, linked] = yield* Effect.all([AutomationServer, View.Side, Address.Source]);
     const { operation, step } = Array.headNonEmpty(entries);
-    const drawn = yield* Effect.transposeOption(Option.map(operation, (payload) => Effect.result(Effect.flatMap(linked(target.row), (from) => from.operate(payload)))));
+    const drawn = yield* Effect.transposeOption(Option.map(operation, (payload) => Effect.result(Effect.flatMap(linked(target.row), Option.match({ onNone: () => new Cause.NoSuchElementError(`linked source of ${target.row.name}`), onSome: (from) => from.operate(payload) })))));
     const source = Option.filter(Option.firstSomeOf([Option.map(View.front(state), (number): Capture['source'] => ({ _tag: 'windows', numbers: [number] })), Option.map(aim(step), (ref): Capture['source'] => ({ _tag: 'element', ref }))]), () => record);
     const acted = yield* Effect.when(
         server.act({ instance: target.live.instance, steps: Array.map(entries, (each) => each.step), ...Option.getOrUndefined(Option.map(source, (from) => ({ record: { source: from, longestSide: Option.some(side), keyFrameLimit: View.limit } }))) }),

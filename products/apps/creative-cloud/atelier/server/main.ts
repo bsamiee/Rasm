@@ -59,7 +59,13 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
                 return { image: (yield* client('render', { target })).image, title: target.leaf };
             }),
             logs: applications.logs,
-            source: (row) => Effect.map(links.call(Predicate.and(Link.runsIn(row), Link.serves(InterfaceDescription.Rpcs)), `linked plugin of ${row.name} describing its interface`), (client) => ({ describe: (payload) => client('describe', payload), operate: (operation) => client('operate', operation) })),
+            source: (row) => {
+                const serving = Predicate.and(Link.runsIn(row), Link.serves(InterfaceDescription.Rpcs));
+                return Effect.when(
+                    Effect.map(links.call(serving, `linked plugin of ${row.name} describing its interface`), (client) => ({ describe: (payload) => client('describe', payload), operate: (operation) => client('operate', operation) })),
+                    Effect.map(links.peers, Array.some(serving)),
+                );
+            },
             toolbar: applications.toolbar,
         }),
         TypographyTools.layer({
