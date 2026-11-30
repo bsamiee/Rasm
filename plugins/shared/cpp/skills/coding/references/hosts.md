@@ -35,9 +35,11 @@ Toolchain files set standard library, hardening, and sanitizer flags through `CM
 - `unreal` runs `/usr/bin/clang++` and system libc++ on macOS, universal `arm64;x86_64` at the engine's `Mac_SDK.json` `DeploymentTarget`
 - On Linux, `unreal` runs clang and libc++ of the engine SDK `Linux_SDK.json` names, under `-nostdinc++`
 - `unreal` compiles `-fno-rtti`, `-fvisibility-ms-compat`, and `-fvisibility-inlines-hidden`, as Unreal Build Tool compiles modules
-- `.config/cmake/hardening.cmake` gives `llvm` and `xcode` `-fstack-protector-strong`, `-fstrict-flex-arrays=3`, and `-Wl,-dead_strip` on macOS, and fills locals by `-ftrivial-auto-var-init=pattern` under `Debug` and `=zero` elsewhere
+- `.config/cmake/hardening.cmake` gives `llvm` and `xcode` `-fstack-protector-strong`, `-fstrict-flex-arrays=3`, `-fzero-call-used-regs=used-gpr`, and `-Wl,-dead_strip` on macOS, and fills locals by `-ftrivial-auto-var-init=pattern` under `Debug` and `=zero` elsewhere
+- `-mbranch-protection` stays out, as x86-64 targets refuse it and arm64 processes on macOS run its PAC and BTI instructions as no-ops
 - `_LIBCPP_HARDENING_MODE` takes `_LIBCPP_HARDENING_MODE_DEBUG` under `Debug` and every sanitizer preset, `_LIBCPP_HARDENING_MODE_EXTENSIVE` elsewhere
 - Extensive mode keeps libc++'s bounds, input-range, and null checks and drops its internal and semantic-requirement checks (`__assert`)
+- `_FORTIFY_SOURCE=3` joins extensive mode and routes glibc calls through `__*_chk`, while macOS SDK headers fortify C units alone
 - Members name no `-stdlib`, `_LIBCPP_*`, or `-fsanitize` flag, as a flag one target adds misses `try_compile` and the ports it links
 
 ## [02]-[OBJECTIVE_CPP]
