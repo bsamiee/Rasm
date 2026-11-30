@@ -141,26 +141,6 @@ steps {
     }
     diagnostic_format = "gcc"
   }
-  for (environment in List(null, "ci", "ci-linux", "ci-llvm")) {
-    [List("mise-lock", environment).filterNonNull().join("-")] {
-      glob =
-        List(
-          ".config/mise*.toml",
-          ".config/mise*.lock",
-          ".config/mise/locks/**",
-          "rust-toolchain.toml",
-        )
-      check = new CommandSpec {
-        command = new Command {
-          argv =
-            List("mise")
-              + (if (environment == null) List() else List("--env", environment))
-              + List("lock", "--check")
-        }
-        effect = "read"
-      }
-    }
-  }
   ["pmd"] {
     glob = "**/*.java"
     depends = "javac"

@@ -61,10 +61,26 @@ const Member = Schema.fromJsonString(Schema.Struct({ name: Schema.String, depend
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const ROOT = (environments: readonly string[]): readonly [string, Verbs] => {
-    const lock = ['mise', ...(Array.isReadonlyArrayNonEmpty(environments) ? ['--env', environments.join(',')] : []), 'lock', '--bump'];
+    const scoped = Array.isReadonlyArrayNonEmpty(environments) ? ['--env', environments.join(',')] : [];
+    const lock = ['mise', ...scoped, 'lock', '--bump'];
+    const checked = [[], ...environments.map((environment) => ['--env', environment])].map((env) => ['mise', ...env, 'lock', '--check'].map(quoteShellArg).join(' '));
+    const { dir } = posix.parse(MISE);
     return [
         MISE,
         {
+            check: {
+                mise: {
+                    executor: 'nx:run-commands',
+                    options: { cwd: '.', commands: checked, parallel: false },
+                    cache: true,
+                    inputs: [...['mise*.toml', 'mise*.lock', 'mise/locks/**/*'].map((files) => posix.join('{workspaceRoot}', dir, files)), '{workspaceRoot}/rust-toolchain.toml', { runtime: 'mise --version' }, { externalDependencies: [] }],
+                    metadata: {
+                        technologies: ['mise'],
+                        description: `Reports a tool row of ${MISE} or of an environment config beside it that its lock lacks for a locked platform, with mise lock --check under no environment and under each environment holding a lock`,
+                        help: { command: 'mise lock --help', example: { args: ['--check'] } },
+                    },
+                },
+            },
             clean: {
                 mise: {
                     options: { commands: [['mise', 'prune', '--yes']] },
