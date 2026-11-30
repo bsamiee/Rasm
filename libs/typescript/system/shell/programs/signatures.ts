@@ -333,7 +333,8 @@ const signatures: readonly Row[] = [
     { name: 'parallel', flags: [['one', '-j', '--jobs', '-P', '--max-procs']], ...wrapper, input: { roles: ['command'] } },
     { name: 'watch', operands: toggle({ ...script, count: 'rest' }, command, '-x'), interspersed: false },
     { name: 'timeout', operands: [word, command], interspersed: false },
-    { name: 'nohup', aliases: ['setsid', 'builtin', 'noglob', 'nocorrect', 'arch', 'caffeinate'], ...wrapper },
+    { name: 'nohup', aliases: ['setsid', 'builtin', 'noglob', 'nocorrect', 'caffeinate'], ...wrapper },
+    { name: 'arch', flags: [['one', '-arch'], ...flag('none', '-i386', '-x86_64', '-x86_64h', '-arm64', '-arm64e')], ...wrapper },
     { name: 'nice', ...wrapper },
     {
         name: 'stdbuf',
