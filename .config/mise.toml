@@ -131,9 +131,7 @@ sources = ["*.cs", "MsbuildAnalyzer.csproj", "packages.lock.json"]
 # --- [WORKSPACE]
 
 [deps.ast-grep]
-outputs = []
-run     = '''node -e "const { mkdirSync, realpathSync, writeFileSync } = require('node:fs'); mkdirSync(process.env.AST_GREP_TRUST_DIR, { recursive: true }); writeFileSync(process.env.AST_GREP_TRUST_DIR + '/trusted-configs.json', JSON.stringify([realpathSync('sgconfig.yml')]))"'''
-sources = []
+run = '''node -e "const { mkdirSync, realpathSync, writeFileSync } = require('node:fs'); mkdirSync(process.env.AST_GREP_TRUST_DIR, { recursive: true }); writeFileSync(process.env.AST_GREP_TRUST_DIR + '/trusted-configs.json', JSON.stringify([realpathSync('sgconfig.yml')]))"'''
 
 [deps.playwright]
 depends = ["pnpm"]
