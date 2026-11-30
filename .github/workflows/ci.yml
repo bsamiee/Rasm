@@ -25,7 +25,6 @@ env:
     GIT_CONFIG_VALUE_0: 'false'
     GIT_CONFIG_KEY_1: diff.renames
     GIT_CONFIG_VALUE_1: 'false'
-    HK_PROFILE: ci
     HK_LIBGIT2: 'false'
     NX_PARALLEL: 100%
     NX_SKIP_NX_CACHE: ${{ inputs.uncached == true }}
@@ -78,7 +77,6 @@ jobs:
                       runner: ubuntu-26.04
                       mise: ci-linux,ci-llvm
                       targets: check,test,build
-                      configuration: ci
                       graph: true
                       hk: true
                       exclude: tag:technology:rust,tag:os:*,!tag:os:linux,tag:host:rhino,tag:host:browser,tag:host:unreal,tag:host:claude-code
@@ -163,15 +161,12 @@ jobs:
                   printf "RHINO_INSTALLER=%s\n" "${installer}" >> "${GITHUB_ENV}"
               env:
                   RHINO_EMAIL: ${{ secrets.RHINO_EMAIL }}
-            - id: codegen
-              if: ${{ matrix.hk && !matrix.steps }}
-              run: nx run-many --targets=codegen --exclude=tag:host:claude-code
             - if: ${{ matrix.graph }}
               run: nx sync:check
-            - if: ${{ !cancelled() && matrix.graph && steps.codegen.outcome != 'failure' }}
+            - if: ${{ !cancelled() && matrix.graph }}
               background: true
               run: nx conformance:check
-            - if: ${{ !cancelled() && matrix.hk && steps.codegen.outcome != 'failure' }}
+            - if: ${{ !cancelled() && matrix.hk }}
               background: true
               run: hk check ${{ matrix.steps }} --from-ref "${NX_BASE}" --to-ref "${NX_HEAD}"
             - id: scope
@@ -207,7 +202,7 @@ jobs:
               with:
                   email-address: ${{ secrets.RHINO_EMAIL }}
                   download-url: ${{ env.RHINO_INSTALLER }}
-            - if: ${{ !cancelled() && steps.codegen.outcome != 'failure' }}
+            - if: ${{ !cancelled() }}
               run: nx affected --targets="${TARGETS}" ${{ matrix.configuration && format('--configuration={0}', matrix.configuration) || '' }} --exclude="${EXCLUDE}"
               env:
                   NX_SKIP_NX_CACHE: ${{ inputs.uncached == true || github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}

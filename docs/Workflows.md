@@ -50,7 +50,7 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Rows pull public test images with no Docker Hub sign-in, as Docker Hub applies no rate limit to GitHub-hosted runners
 - Jobs leave out `host:claude-code` projects, as no runner holds the engine declarations their programs list
 - Rows `Linux` and `macOS` run `nx sync:check` and `nx conformance:check`, as CI task runs skip sync, no Nx task runs conformance, and Apple projects enter the macOS graph alone
-- Rows `Linux` and `macOS` run `nx conformance:check` and `hk check` from base to head as background steps, and tasks run past a failed check once code generation passed
+- Rows `Linux` and `macOS` run `nx conformance:check` and `hk check` from base to head as background steps, and tasks run past a failed check
 - Row `macOS` runs `hk check` steps `swiftlint`, `swift-format`, `plutil`, and `xcprojformatter`, as hk defines them on macOS alone
 - Workflow env `HK_LIBGIT2` runs `hk check` through `git`, as libgit2 fails on a file a partial clone lacks where `git` lists names without it
 - Row `Windows` runs no graph check, hk step, or background step, as background steps on Windows hit `event.json` locks and a cancel stops every step
