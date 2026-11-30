@@ -1033,9 +1033,10 @@ extension ActStep {
                 }
                 let position: [Double] = scrolled?.position ?? []
                 let readBack: ReadBack = position.isEmpty ? ReadBack(contact: contact, edges: edges) : .position(before: position)
+                let served: Bool = landing.map { (landing: Reached) -> Bool in landing.owner != process && landing.element != nil } == true
                 let plain: Bool =
-                    from == .accessibility && contact == .button(.left) && samples.count == 1 && edges == everyEdge && schedule.count == 1 && modifiers.isEmpty
-                    && hold == .zero
+                    (from == .accessibility || served && WindowServerConnection.focusedProcesses().front != process) && contact == .button(.left) && samples.count == 1
+                    && edges == everyEdge && schedule.count == 1 && modifiers.isEmpty && hold == .zero
                 var meaning: AXUIElement? = plain ? landing?.element : nil
                 var (meant, effect): (AXUIElement?, Delivery.Resolved.Effect) = (nil, .pressed)
                 while let current = meaning, meant == nil {
