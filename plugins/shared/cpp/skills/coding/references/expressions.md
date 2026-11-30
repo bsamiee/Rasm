@@ -11,27 +11,33 @@ Returned aggregates are built in their `return` statement, each field named by a
 #include <bit>
 #include <cstdint>
 
-struct Texture {
+namespace rasm::imaging {
+
+struct TextureDescriptor {
     std::uint32_t width;
     std::uint32_t height;
-    std::uint32_t levels;
+    std::uint32_t mipmap_level_count;
 };
 
-constexpr auto texture(std::uint32_t width, std::uint32_t height, bool mipmapped) noexcept -> Texture {
+constexpr auto texture_descriptor(std::uint32_t width, std::uint32_t height, bool mipmapped) noexcept -> TextureDescriptor {
     return {
         .width = width,
         .height = height,
-        .levels = mipmapped ? static_cast<std::uint32_t>(std::bit_width(std::max(width, height))) : 1U,
+        .mipmap_level_count = mipmapped ? static_cast<std::uint32_t>(std::bit_width(std::max(width, height))) : 1U,
     };
+}
+
 }
 ```
 
-`std::bit_width` of the larger edge is a full mipmap chain's level count, as a Metal texture descriptor takes it, and returns an `int` its cast states.
+Full mipmap chains halve the larger edge down to 1, so `std::bit_width` of that edge counts their levels, and `MTLTexture.h` states 1 as `mipmapLevelCount`'s default. `std::bit_width` returns an `int`, so a `static_cast` states its conversion to the field's type.
 - Braces initialize, as they refuse a narrowing conversion at compile time
-- Parentheses stay where braces pick a list constructor: `std::vector<int>(4, 0)` holds four zeros, `std::vector<int>{4, 0}` holds 4 and 0
-- Designated and positional initializers never mix in one braced list, and an omitted field takes its default member initializer
+- Parentheses stay where braces pick a list constructor: `std::vector<int>(4, 0)` holds 4 zeros, `std::vector<int>{4, 0}` holds 4 and 0
+- Designators follow declaration order (`-Wreorder-init-list`) and never mix with positional initializers (`-Wc99-designator`)
+- Omitted fields take their default member initializer, and `-Wmissing-field-initializers` reports an omitted field lacking one
 - `if (init; condition)`, `switch (init; value)`, and `for (init; element : range)` scope a value to the statement reading it
-- Returns name a local or a prvalue, as a returned local or by-value parameter moves implicitly and `return std::move(local)` disables copy elision (`-Wpessimizing-move`)
+- Returns name a local or a prvalue, as a returned local or by-value parameter moves implicitly
+- `return std::move(local)` disables copy elision (`-Wpessimizing-move`), and `return std::move(parameter)` adds nothing (`-Wredundant-move`)
 
 ## [02]-[EXHAUSTIVE_SWITCHES]
 
@@ -40,6 +46,8 @@ Switches over an enumeration name every enumerator and hold no `default`, so an 
 ```cpp
 #include <cstdint>
 #include <utility>
+
+namespace rasm::imaging {
 
 enum class Channel : std::uint8_t {
     Color,
@@ -66,12 +74,16 @@ constexpr auto pixel_format(Channel channel) noexcept -> Format {
     }
     std::unreachable();
 }
+
+}
 ```
 
-`pixel_format` maps a Rhino render channel to the Metal pixel format storing it. `-Wswitch` reports an enumerator without a case only where no `default` exists, `-Wswitch-enum` reports it beside a `default` as well, and `-Wcovered-switch-default` reports a `default` under full coverage. `std::unreachable()` traps under libc++'s debug hardening mode through `_LIBCPP_ASSERT_INTERNAL` and is undefined behavior in every other mode, so it follows only a switch over values a decode or an enumerator produced.
+`pixel_format` maps a Rhino render channel to the Metal pixel format storing it. `-Wswitch` reports an enumerator without a case where no `default` exists, `-Wswitch-enum` reports one beside a `default` as well, and `-Wcovered-switch-default` reports a `default` under full coverage. `std::unreachable()` traps through `_LIBCPP_ASSERT_INTERNAL` under libc++'s debug hardening mode, which `.config/cmake/hardening.cmake` sets for Debug and sanitizer builds, and is undefined behavior under the extensive mode it sets for release configurations, so it follows only a switch over a value an enumerator or a decode produced.
+- Decodes casting a wire integer return their refusal after a switch listing every enumerator, as the cast accepts any underlying value
+- `-Wswitch` and `-Wswitch-enum` read every enumeration, an SDK's included, and exempt enumerators the target marks unavailable
+- Foreign enumerations a unit handles in part (`MTLPixelFormat`) decode once into the package's enumeration through a `constexpr` table
 - Cases sharing a result stack their labels over one arm, and no case body falls into the next (`-Wimplicit-fallthrough`)
-- Facts per enumerator are a switch returning one value per case, never an array indexed by `std::to_underlying`, as no warning ties an array to its enumerator list
-- Variants branch through member `visit`, never a switch over `index()`
+- Facts per enumerator are a switch returning one value per case, as no warning ties an array indexed by `std::to_underlying` to its enumerators
 
 ## [03]-[MEMBER_VISIT]
 
@@ -80,6 +92,8 @@ Variants fold through their `visit` member over an overload set holding one arm 
 ```cpp
 #include <cstdint>
 #include <variant>
+
+namespace rasm::imaging {
 
 template <typename... Arms>
 struct Overloaded : Arms... {
@@ -96,27 +110,31 @@ struct Blur {
 
 using Pass = std::variant<Exposure, Blur>;
 
-constexpr auto apron(const Pass& pass) -> std::uint32_t {
+constexpr auto apron(const Pass& pass) noexcept -> std::uint32_t {
     return pass.visit(Overloaded{
         [](const Exposure&) { return 0U; },
         [](const Blur& blur) { return static_cast<std::uint32_t>(3.0F * blur.sigma) + 1U; },
     });
 }
 
-constexpr auto scaled(const Pass& pass, float scale) -> Pass {
+constexpr auto scale(const Pass& pass, float factor) noexcept -> Pass {
     return pass.visit<Pass>(Overloaded{
         [](const Exposure& exposure) { return exposure; },
-        [scale](const Blur& blur) { return Blur{.sigma = blur.sigma * scale}; },
+        [factor](const Blur& blur) { return Blur{.sigma = blur.sigma * factor}; },
     });
+}
+
 }
 ```
 
-`apron` is the border a tiled pass reads beyond its tile, and `scaled` maps a pass to a lower-resolution preview. Arms returning one type need no type argument, and `visit<Pass>` converts arms returning different alternatives to the variant.
-- Arms name each alternative's type, and a generic `auto` arm goes, as it accepts an alternative added later with no compile failure
-- `std::get`, `std::get_if`, and `std::holds_alternative` chains restate a visit without its exhaustiveness, and `std::get` throws on a wrong alternative
-- Folds over more than one variant take `std::visit(arms, first, second)` with an arm per combination, a fold member `visit` cannot state
-- `visit` throws `std::bad_variant_access` on a variant left valueless by a throwing assignment, so a visiting function is `noexcept` only where no alternative's construction throws
-- `Overloaded` is a helper the standard lacks, declared once per package
+`apron` is the border a tiled pass reads beyond its tile, a Gaussian's radius of 3 standard deviations, and `scale` fits a pass to a preview at `factor` times its resolution, where a blur's sigma in pixels scales and an exposure stays. `Overloaded` inherits each arm's call operator, so overload resolution picks one arm per alternative. Arms returning one type need no type argument, and `visit<Pass>` converts arms returning different alternatives to the variant.
+- Alternatives are aggregates, as an arm taking one arithmetic alternative also takes another converting to it, and a missing arm then compiles
+- Arms name each alternative's type, and an `auto` arm beside them goes, as it takes a later alternative the way a `default` takes an enumerator
+- Generic arms stand alone where every alternative meets one requirement the arm calls, so an alternative lacking it fails to compile
+- `std::get`, `std::get_if`, `std::holds_alternative`, and a switch over `index()` restate a visit without its exhaustiveness
+- Folds over more than one variant take `std::visit(arms, first, second)` with an arm per combination, which member `visit` cannot state
+- Member `visit` forwards its object's value category, so `std::move(edit).visit(arms)` hands each arm an rvalue to move from
+- Visiting functions are `noexcept` where no alternative's construction throws, as `visit` throws `std::bad_variant_access` on a valueless variant
 
 ## [04]-[BINDINGS]
 
@@ -128,19 +146,25 @@ Structured bindings name members of an aggregate, tuple-like, or array value whe
 #include <span>
 #include <vector>
 
-constexpr auto stretched(std::span<const float> levels) -> std::vector<float> {
+namespace rasm::imaging {
+
+constexpr auto stretch(std::span<const float> levels) -> std::vector<float> {
     if (levels.empty()) {
         return {};
     }
     const auto [low, high] = std::ranges::minmax(levels);
     return levels | std::views::transform([low, spread = high - low](float level) { return spread > 0.0F ? (level - low) / spread : 0.0F; }) | std::ranges::to<std::vector>();
 }
+
+}
 ```
 
-`stretched` maps its darkest level to 0 and brightest to 1, an image editor's auto levels, and its lambda captures binding `low` by value.
-- Functions returning more than one value return an aggregate with named fields, which callers bind
-- `_` names a member the code ignores and repeats within one scope (`const auto [_, inserted] = cache.try_emplace(key, value);`)
-- Conditions bind and test in one declaration where the value converts to `bool`: `if (const auto [end, _] = std::from_chars(first, last, value))` tests `from_chars_result`'s `explicit operator bool`, which both libc++ releases declare, before `end` is read
+`stretch` maps its darkest level to 0 and its brightest to 1, the contrast stretch behind an image editor's auto levels. Lambdas capture bindings like variables since C++20, so `stretch`'s lambda captures `low` by value.
+- Callers reading each field of a returned aggregate bind them in one declaration, one name per field
+- Bindings over an lvalue take `const auto&`, as `const auto` copies the whole object into a hidden variable before naming its members
+- `_` names a member the scope ignores and repeats within one scope (`const auto [_, inserted] = cache.try_emplace(key, value);`)
+- Bindings declared as an `if` condition test the object's `explicit operator bool`, which `from_chars_result` answers from `ec` alone
+- Parses of a whole field bind `std::from_chars`'s result as a statement and test `ec` and `ptr` in one conditional
 - Bindings declare new `const` names, so `std::tie` assigning into earlier variables goes
 
 ## [05]-[RECURSION]
@@ -153,6 +177,8 @@ Recursive data folds through a function calling itself per child, and its depth 
 #include <ranges>
 #include <variant>
 #include <vector>
+
+namespace rasm::imaging {
 
 template <typename... Arms>
 struct Overloaded : Arms... {
@@ -179,9 +205,12 @@ constexpr auto depth(const Layer& layer) -> std::uint32_t {
         [](const Group& group) { return 1U + std::ranges::fold_left(group.layers | std::views::transform(depth), 0U, std::ranges::max); },
     });
 }
+
+}
 ```
 
-`Group` holds a `std::vector` of the incomplete `Layer`, which `std::vector` accepts since C++17, and `depth` passes itself to `std::views::transform` and `std::ranges::max` to `fold_left` by name. Each level of a composite is a stack frame in `depth` and again in `Layer`'s destructor, so a composite a file decodes holds a depth bound its decode checks.
-- Recursive data holds children in a type accepting an incomplete element (`std::vector`, `std::unique_ptr`), as `std::indirect` is absent from both libc++ releases
-- Recursive lambdas take an explicit object parameter (`[](this const auto& self, const Layer& layer) -> std::uint32_t { ... }`), in place of a `std::function` naming itself
+`Group` holds a `std::vector` of the incomplete `Layer`, which `std::vector` accepts since C++17, and `depth` passes itself to `std::views::transform` and `std::ranges::max` to `fold_left` by name. Each level of a composite is a stack frame in `depth` and again in each copy and destruction of `Layer`, so a decode of a composite from a file refuses nesting past a bound its caller passes.
+- Children sit in a type accepting an incomplete element (`std::vector`, `std::unique_ptr`), as `std::indirect` is absent from both libc++ releases
+- Persistent children are `immer::vector<immer::box<Layer>>`, as `immer::vector` fails over an incomplete element and `immer::box` holds one
+- Lambdas recurse through an explicit object parameter (`[](this const auto& self, const Layer& layer) -> std::uint32_t`), never a `std::function`
 - Recursive functions state their return type, as a call before a deduced return type is known fails to compile
