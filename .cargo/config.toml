@@ -52,13 +52,6 @@ rasm-dependency-graph = { rustflags = ["-Aclippy::expect_used"] }
 [resolver]
 feature-unification = "workspace"
 
-# --- [TARGET] ---------------------------------------------------------------------------
-
-# Replace Apple ld with Wild (https://github.com/wild-linker/wild) when Mach-O supports Rust std's thread-local storage, Dylint dylibs, and dev line tables.
-# Target `rustflags` replace `build.rustflags`, so repeat build flags when enabling Wild
-# [target.aarch64-apple-darwin]
-# rustflags = ["-Zunstable-options", "--jobs-frontend=0", "-Clink-arg=--ld-path=wild"]
-
 # --- [UNSTABLE] -------------------------------------------------------------------------
 
 [unstable]
@@ -70,7 +63,6 @@ git                 = "shallow-deps"
 
 # --- [BUILD]
 
-build-analysis     = true # `CARGO_BUILD_ANALYSIS_ENABLED=true` sets `build.analysis.enabled` to record builds in `$CARGO_HOME/log` for `cargo report`
 checksum-freshness = true
 profile-rustflags  = true
 
