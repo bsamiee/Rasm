@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { Shell } from '@rasm/shell';
 import type { Invocation } from '@rasm/shell/invocation';
-import { Array, Effect, FileSystem, Option, Order, Path, Result, Struct } from 'effect';
+import { Array, Effect, FileSystem, Match, Option, Order, Path, Result, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
 import { Dialects, Oracle } from '#/oracle';
@@ -12,6 +12,7 @@ import { Dialects, Oracle } from '#/oracle';
 
 const flat = (held: readonly Invocation[]): readonly Invocation[] => held.flatMap((invocation) => [invocation, ...flat(invocation.inner)]);
 const shown = (fields: Invocation['writes']) => fields.map((field) => Option.getOrElse(field.text, () => `${field.prefix}*`));
+const spelled = ({ field }: Invocation['words'][number]) => field.pieces.map((piece) => Match.valueTags(piece, { Text: ({ text }) => text, Wild: ({ text }) => text, Secret: () => '<Secret>', Unknown: ({ origin }) => `<${origin._tag}>` })).join('');
 const exported = (version: string, rm: string) => `case "$*" in --version) echo '${version}' ;; 'rm export') ${rm} ;; *) exec "$CARAPACE" "$@" ;; esac`;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -84,6 +85,35 @@ it.layer(Dialects.layer, { excludeTestServices: true })('programs', (suite) => {
             const [first, ...rest] = yield* Effect.flatMap(shell.read(source, { dialect: named.bash, cwd: '/' }), (script) => script.invocations);
             const ran = flat([...(first?.inner ?? []), ...rest]).flatMap(({ program }) => (program._tag === 'Unknown' ? [] : [program.name]));
             assert.deepStrictEqual<unknown>({ reads: shown(first?.reads ?? []), writes: shown(first?.writes ?? []), deletes: shown(first?.deletes ?? []), inner: ran }, { reads, writes, deletes, inner });
+        }),
+    );
+
+    suite.effect.each([
+        { source: 'xargs rm', commands: [['rm', '<Input>']] },
+        { source: 'xargs -I X mv X X.bak', commands: [['mv', '<Input>', '<Input>.bak']] },
+        { source: 'xargs -I X echo hi', commands: [['echo', 'hi']] },
+        { source: 'xargs -J X echo hi', commands: [['echo', 'hi', '<Input>']] },
+        { source: 'parallel gzip', commands: [['gzip', '<Input>']] },
+        { source: 'parallel mv {} {.}.gz', commands: [['mv', '<Input>', '<Input>.gz']] },
+        { source: "parallel echo {1} {#} '{= uc =}'", commands: [['echo', '<Input>', '<Input>', '<Input>']] },
+        { source: 'parallel -I X echo hi', commands: [['echo', 'hi', '<Input>']] },
+        { source: 'fd -x rm', commands: [['rm', '<Input>']] },
+        {
+            source: String.raw`fd -x echo {//}/x \; -X rm {/}`,
+            commands: [
+                ['echo', '<Input>/x'],
+                ['rm', '<Input>'],
+            ],
+        },
+        { source: 'find d -exec rm {} +', commands: [['rm', '<Input>']] },
+        { source: String.raw`find d -exec echo x \;`, commands: [['echo', 'x']] },
+    ])(
+        'gives each command $source runs the item it reads in place of each replacement string, or after the written words where the program appends one',
+        Effect.fnUntraced(function* ({ source, commands }) {
+            const [shell, { named }] = yield* Effect.all([Shell, Dialects]);
+            const [first] = yield* Effect.flatMap(shell.read(source, { dialect: named.bash, cwd: '/' }), (script) => script.invocations);
+            const written = (first?.inner ?? []).map(({ words }) => words.map(spelled));
+            assert.deepStrictEqual(written, commands);
         }),
     );
 });

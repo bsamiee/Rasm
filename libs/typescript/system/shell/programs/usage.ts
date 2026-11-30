@@ -26,6 +26,8 @@ const Slot = Schema.Struct({
     count: Default(Arity.pick(['one', 'optional', 'rest']), 'one'),
     tree: Default(Schema.Boolean, false),
     ends: List(Schema.String),
+    holes: Schema.OptionFromOptionalKey(Schema.RegExp),
+    appends: Default(Schema.Boolean, false),
     when: List(Schema.String),
     unless: List(Schema.String),
 });

@@ -88,18 +88,29 @@ class Arguments extends Data.Class<{
     }
 
     get commands(): readonly (readonly Written[])[] {
-        const token = Option.flatMap(Array.head(this.collect('placeholder')), ({ words }) => Option.flatMap(Array.head(words), ({ text }) => text));
-        const appends = Option.exists(
-            Option.flatMap(this.usage, ({ input }) => input),
-            ({ roles }) => roles.includes('command'),
-        );
-        const input = Field.unknown(Origin.Input());
-        return this.collect('command').map(({ slot, words }) =>
-            Option.match(Array.isReadonlyArrayNonEmpty(slot.ends) ? Option.some('{}') : token, {
-                onNone: () => (appends ? [...words, new Written({ field: input, exact: false, node: Option.none() })] : words),
-                onSome: (hole) => words.map((word) => (word.spells(hole) ? new Written({ field: input, exact: word.exact, node: Option.none() }) : word)),
-            }),
-        );
+        const tokens = this.collect('placeholder').flatMap(({ words }) => Array.getSomes(words.map(({ text }) => text)).map(RegExp.escape));
+        const origin = Origin.Input();
+        return this.collect('command').map(({ slot, words }) => {
+            const sources = [...Option.toArray(Option.map(slot.holes, ({ source }) => source)), ...tokens];
+            const holes = Option.map(Option.liftPredicate(sources, Array.isReadonlyArrayNonEmpty), (held) => new RegExp(held.map((source) => `(?:${source})`).join('|'), 'u'));
+            const cut = words.map((word) =>
+                Option.filter(
+                    Option.map(Option.all([holes, word.text]), ([pattern, text]) => text.split(pattern)),
+                    (parts) => parts.length > 1,
+                ),
+            );
+            const pieces = cut.map(
+                Option.map(
+                    Function.flow(
+                        Array.map((text: string): Piece => Piece.Text({ text })),
+                        Array.intersperse(Piece.Unknown({ origin })),
+                        Array.filter((piece) => piece._tag !== 'Text' || piece.text !== ''),
+                    ),
+                ),
+            );
+            const filled = Array.zipWith(words, pieces, (word, held) => Option.match(held, { onNone: () => word, onSome: (found) => new Written({ field: new Field({ pieces: found, matching: Option.none() }), exact: word.exact, node: Option.none() }) }));
+            return pieces.some(Option.isSome) || !slot.appends ? filled : [...words, new Written({ field: Field.unknown(origin), exact: false, node: Option.none() })];
+        });
     }
 
     get scripts() {

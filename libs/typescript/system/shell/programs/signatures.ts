@@ -27,8 +27,9 @@ const code = { roles: ['code'] } as const;
 const program = { roles: ['read', 'execute'] } as const;
 const script = { roles: ['script'] } as const;
 const command = { roles: ['command'], count: 'rest' } as const;
+const placeholders = { find: /\{\}/u, fd: /\{(?:\/{1,2}|\/?\.)?\}/u, parallel: /\{\d*(?:\/{1,2}|\/?\.|#|%)?\}|\{=[\s\S]*?=\}/u } as const;
 const wrapper = { operands: [command], interspersed: false } as const;
-const action = (...ends: readonly string[]) => ({ roles: ['command'], ends }) as const;
+const action = (holes: RegExp, ...ends: readonly string[]) => ({ roles: ['command'], ends, holes }) as const;
 const toggle = (otherwise: Slot, flagged: Slot, ...flags: readonly string[]) => [
     { ...otherwise, unless: flags },
     { ...flagged, when: flags },
@@ -157,7 +158,7 @@ const signatures: readonly Row[] = [
             ['rest', '-x', '--exec'],
             ['rest', '-X', '--exec-batch'],
         ],
-        values: { '-x': action(';'), '-X': action(';') },
+        values: { '-x': { ...action(placeholders.fd, ';'), appends: true }, '-X': { ...action(placeholders.fd, ';'), appends: true } },
         operands: [{ ...word, count: 'optional' }, trees],
         output: stdout,
     },
@@ -170,7 +171,7 @@ const signatures: readonly Row[] = [
             ['none', '-a', '-and'],
             ['none', '-o', '-or'],
         ],
-        values: { '-exec': action(';', '+'), '-execdir': action(';', '+'), '-ok': action(';'), '-okdir': action(';'), '-newer': file, '-f': { ...file, tree: true } },
+        values: { '-exec': action(placeholders.find, ';', '+'), '-execdir': action(placeholders.find, ';', '+'), '-ok': action(placeholders.find, ';'), '-okdir': action(placeholders.find, ';'), '-newer': file, '-f': { ...file, tree: true } },
         operands: toggle(trees, moves, '-delete'),
         output: stdout,
     },
@@ -329,8 +330,18 @@ const signatures: readonly Row[] = [
         operands: [{ roles: ['assignment'], count: 'rest' }, command],
         interspersed: false,
     },
-    { name: 'xargs', flags: [['one', '-a', '--arg-file']], values: { '-I': { roles: ['placeholder'] }, '-J': { roles: ['placeholder'] }, '-a': file }, ...wrapper, input: { roles: ['command'], unless: ['-a'] } },
-    { name: 'parallel', flags: [['one', '-j', '--jobs', '-P', '--max-procs']], ...wrapper, input: { roles: ['command'] } },
+    { name: 'xargs', flags: [['one', '-a', '--arg-file']], values: { '-I': { roles: ['placeholder'] }, '-J': { roles: ['placeholder'] }, '-a': file }, operands: toggle({ ...command, appends: true }, command, '-I'), interspersed: false, input: { roles: ['command'], unless: ['-a'] } },
+    {
+        name: 'parallel',
+        flags: [
+            ['one', '-j', '--jobs', '-P', '--max-procs'],
+            ['one', '-I'],
+        ],
+        values: { '-I': { roles: ['placeholder'] } },
+        operands: [{ ...command, holes: placeholders.parallel, appends: true }],
+        interspersed: false,
+        input: { roles: ['command'] },
+    },
     { name: 'watch', operands: toggle({ ...script, count: 'rest' }, command, '-x'), interspersed: false },
     { name: 'timeout', operands: [word, command], interspersed: false },
     { name: 'nohup', aliases: ['setsid', 'builtin', 'noglob', 'nocorrect', 'caffeinate'], ...wrapper },
