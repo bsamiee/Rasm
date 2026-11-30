@@ -32,6 +32,8 @@ const Options = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const merged = Option.makeReducer(Combiner.make<ProjectConfiguration>((prior, next) => ({ ...prior, ...next, targets: Record.union(prior.targets ?? {}, next.targets ?? {}, (base, target) => mergeTargetConfigurations(target, base)) })));
+
 const looked = <A, E>(table: ReadonlyMap<string, Result.Result<A, E>>, at: string) => Effect.flatMap(Effect.fromNullishOr(table.get(at)), Effect.fromResult);
 
 const oxlinted = Effect.fnUntraced(function* (workspaceRoot: string, roots: readonly string[]) {
@@ -105,7 +107,7 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
             Match.when({ name: WORKER }, () => Effect.when(worker(anchor, described.stated, file, configured.recall), Effect.succeed(installed('cf', join(workspaceRoot, file))))),
             Match.orElse(() => Effect.succeed(tarball(manager, settings.outputPath, described, root, tagged(context.nxJsonConfiguration), anchor))),
         );
-        return { projects: Record.getSomes({ [root]: Option.makeReducer(Combiner.make<ProjectConfiguration>((prior, next) => ({ ...prior, ...next, targets: Record.union(prior.targets ?? {}, next.targets ?? {}, (base, target) => mergeTargetConfigurations(target, base)) }))).combine(linting, branch) }) };
+        return { projects: Record.getSomes({ [root]: merged.combine(linting, branch) }) };
     });
     return yield* Effect.promise(() => createNodesFromFiles((file) => run(read(file)), nested, settings, context));
 });
