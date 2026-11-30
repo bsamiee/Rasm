@@ -96,12 +96,17 @@ impl RotatingFile {
         Ok(fresh)
     }
 
-    fn reopened(&mut self) -> io::Result<()> {
+    fn reopened(&mut self, now: Timestamp) -> io::Result<()> {
         self.file = opened(&self.path)?;
         let held = self.file.metadata()?;
-        #[cfg(windows)]
-        if held.len() == 0 {
-            self.file.set_times(FileTimes::new().set_created(SystemTime::now()))?;
+        cfg_select! {
+            windows =>
+                if held.len() == 0 {
+                    self.file.set_times(FileTimes::new().set_created(SystemTime::try_from(now).map_err(io::Error::other)?))?;
+                },
+            _ => {
+                let _: Timestamp = now;
+            }
         }
         self.identity = identity(&held);
         Ok(())
@@ -113,7 +118,7 @@ impl RotatingFile {
             let shifted = self.retained(0..self.rotation.files.get(), now)?;
             (0..shifted).rev().try_for_each(|index| fs_err::rename(self.backup(index), self.backup(index + 1)))?;
         }
-        let reopened = self.reopened();
+        let reopened = self.reopened(now);
         drop(lock);
         reopened
     }
@@ -123,7 +128,7 @@ impl Write for RotatingFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let (now, bytes) = (Timestamp::now(), buf.len().saturating_cast());
         if located(&self.path)? != Some(self.identity) {
-            self.reopened()?;
+            self.reopened(now)?;
         }
         if self.due(&self.file.metadata()?, bytes, now)? {
             self.rotated(bytes, now)?;

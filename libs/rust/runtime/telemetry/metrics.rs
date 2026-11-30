@@ -41,6 +41,7 @@ struct Usage {
 }
 
 impl Usage {
+    #[cfg_attr(windows, expect(clippy::missing_const_for_fn, reason = "Unix arms read getrusage and pidinfo, and only the Windows arm reads no usage"))]
     fn read(pid: Pid) -> Self {
         #[cfg(unix)]
         let own = Some(pid.as_u32()).filter(|pid| *pid == process::id()).and_then(|_| {

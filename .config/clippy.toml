@@ -205,7 +205,7 @@ disallowed-methods          = [
     { path = "tokio::fs::hard_link", replacement = "fs_err::tokio::hard_link", reason = "`io::Error` names no path" },
     { path = "tokio::fs::set_permissions", replacement = "fs_err::tokio::set_permissions", reason = "`io::Error` names no path" },
     { path = "tokio::fs::try_exists", replacement = "fs_err::tokio::try_exists", reason = "`io::Error` names no path" },
-    { path = "tokio::fs::symlink", replacement = "fs_err::tokio::symlink", reason = "`io::Error` names no path" },
+    { path = "tokio::fs::symlink", replacement = "fs_err::tokio::symlink", reason = "`io::Error` names no path", allow-invalid = true },
     { path = "tokio::fs::File::open", replacement = "fs_err::tokio::File::open", reason = "`io::Error` names no path" },
     { path = "tokio::fs::File::create", replacement = "fs_err::tokio::File::create", reason = "`io::Error` names no path" },
     { path = "tokio::fs::File::create_new", replacement = "fs_err::tokio::File::create_new", reason = "`io::Error` names no path" },
@@ -285,7 +285,7 @@ disallowed-methods          = [
 
     # --- [SUBPROCESSES]
 
-    { path = "tokio::process::Command::process_group", replacement = "process_wrap::tokio::ProcessGroup", reason = "Process groups can outlive their owner, call `start_kill` on the group in `Drop`" },
+    { path = "tokio::process::Command::process_group", replacement = "process_wrap::tokio::ProcessGroup", reason = "Process groups can outlive their owner, call `start_kill` on the group in `Drop`", allow-invalid = true },
     { path = "std::os::unix::process::CommandExt::process_group", replacement = "process_wrap::std::ProcessGroup", reason = "Process groups can outlive their owner, call `start_kill` on the group in `Drop`", allow-invalid = true },
 
     # --- [ASYNC_TASKS]
