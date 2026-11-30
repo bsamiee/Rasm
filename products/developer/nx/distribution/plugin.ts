@@ -3,7 +3,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, normalizePath, type PostTasksExecution, type PreTasksExecution, type ProjectConfiguration, type TargetConfiguration, type TaskResult } from '@nx/devkit';
-import { combineGlobPatterns, emitPluginWorkerLog, quoteShellArg } from '@nx/devkit/internal';
+import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
 import { reset } from '@rasm/nx/executors/clean';
 import { above, type Anchor, aggregated, anchored, EXECUTORS, inferring, inside, manifested, namedInput, tagged, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
@@ -25,45 +25,6 @@ const FILES = combineGlobPatterns(Array.dedupe([...HOSTS.map(({ manifest }) => `
 const UPSTREAM = { dependentTasksOutputFiles: '**/*' } as const;
 const RECEIVED: NonNullable<TargetConfiguration['inputs']> = [UPSTREAM, { externalDependencies: [] }];
 const UNSTATED: NonNullable<TargetConfiguration['inputs']> = ['default', '^default', { externalDependencies: [] }];
-const ROOT: Verbs = {
-    clean: {
-        mise: {
-            options: { commands: [['mise', 'prune', '--yes']] },
-            configurations: {
-                cache: {
-                    commands: [
-                        ['mise', 'prune', '--yes'],
-                        ['mise', 'cache', 'clear'],
-                    ],
-                },
-            },
-            metadata: {
-                description:
-                    'Deletes the installed tool versions no config file or tool stub mise tracks selects and no running process was started from, and forgets tracked config files that no longer exist, with mise prune --yes, and under configuration cache then deletes the cache folder of mise, its version lists, release metadata, cached environment, and task artifacts, with mise cache clear, which keeps the downloads its download cache holds',
-                help: { command: 'mise prune --help', example: { args: ['--dry-run'] } },
-            },
-        },
-        nx: {
-            dependsOn: [{ projects: '*', target: 'clean--!(nx)', params: 'forward' }],
-            options: { folders: [{ variable: 'ARTIFACTS_DIR' }] },
-            configurations: { cache: { folders: [{ variable: 'ARTIFACTS_DIR' }, { variable: 'CACHE_DIR' }] } },
-            metadata: {
-                technologies: ['nx'],
-                description: `Empties the folder ARTIFACTS_DIR of ${MISE} names once every other clean target ran, and under configuration cache the folder CACHE_DIR names too, whose entry holding Nx workspace data nx reset empties once the run's tasks end`,
-                help: { command: 'nx reset --help', example: { options: { folders: [{ variable: 'ARTIFACTS_DIR' }] } } },
-            },
-        },
-    },
-    upgrade: {
-        mise: {
-            executor: EXECUTORS.upgrade,
-            dependsOn: [{ projects: '*', target: 'upgrade--!(mise)', params: 'forward' }],
-            options: { cwd: '.', commands: [{ apply: ['mise', 'upgrade'], preview: ['mise', 'upgrade', '--dry-run'] }] },
-            inputs: [{ externalDependencies: [] }],
-            metadata: { description: `Moves every tool row of ${MISE} to its newest release and rewrites its lock with mise upgrade, once every other upgrade target ran`, help: { command: 'mise upgrade --help', example: { options: { dryRun: true } } } },
-        },
-    },
-};
 const ACTIONS: Verbs = {
     upgrade: {
         jactionlint: {
@@ -98,6 +59,61 @@ const Member = Schema.fromJsonString(Schema.Struct({ name: Schema.String, depend
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const ROOT = (environments: readonly string[]): readonly [string, Verbs] => {
+    const lock = ['mise', ...(Array.isReadonlyArrayNonEmpty(environments) ? ['--env', environments.join(',')] : []), 'lock', '--bump'];
+    return [
+        MISE,
+        {
+            clean: {
+                mise: {
+                    options: { commands: [['mise', 'prune', '--yes']] },
+                    configurations: {
+                        cache: {
+                            commands: [
+                                ['mise', 'prune', '--yes'],
+                                ['mise', 'cache', 'clear'],
+                            ],
+                        },
+                    },
+                    metadata: {
+                        description:
+                            'Deletes the installed tool versions no config file or tool stub mise tracks selects and no running process was started from, and forgets tracked config files that no longer exist, with mise prune --yes, and under configuration cache then deletes the cache folder of mise, its version lists, release metadata, cached environment, and task artifacts, with mise cache clear, which keeps the downloads its download cache holds',
+                        help: { command: 'mise prune --help', example: { args: ['--dry-run'] } },
+                    },
+                },
+                nx: {
+                    dependsOn: [{ projects: '*', target: 'clean--!(nx)', params: 'forward' }],
+                    options: { folders: [{ variable: 'ARTIFACTS_DIR' }] },
+                    configurations: { cache: { folders: [{ variable: 'ARTIFACTS_DIR' }, { variable: 'CACHE_DIR' }] } },
+                    metadata: {
+                        technologies: ['nx'],
+                        description: `Empties the folder ARTIFACTS_DIR of ${MISE} names once every other clean target ran, and under configuration cache the folder CACHE_DIR names too, whose entry holding Nx workspace data nx reset empties once the run's tasks end`,
+                        help: { command: 'nx reset --help', example: { options: { folders: [{ variable: 'ARTIFACTS_DIR' }] } } },
+                    },
+                },
+            },
+            upgrade: {
+                mise: {
+                    executor: EXECUTORS.upgrade,
+                    dependsOn: [{ projects: '*', target: 'upgrade--!(mise)', params: 'forward' }],
+                    options: {
+                        cwd: '.',
+                        commands: [
+                            { apply: ['mise', 'upgrade'], preview: ['mise', 'upgrade', '--dry-run'] },
+                            { apply: lock, preview: [...lock, '--dry-run'] },
+                        ],
+                    },
+                    inputs: [{ externalDependencies: [] }],
+                    metadata: {
+                        description: `Moves every tool row of ${MISE} to its newest release with mise upgrade, then moves every row of its lock and of each environment lock beside it with mise lock --bump, rows this host installs none of included, once every other upgrade target ran`,
+                        help: { command: 'mise upgrade --help', example: { options: { dryRun: true } } },
+                    },
+                },
+            },
+        },
+    ];
+};
 
 const PIXI = (manifests: Array.NonEmptyReadonlyArray<string>): readonly [string, Verbs] => {
     const lock = posix.join(posix.dirname(Array.headNonEmpty(manifests)), LOCK);
@@ -293,14 +309,19 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
 };
 
 const workspace = Effect.fnUntraced(function* (files: readonly string[], anchor: Anchor) {
-    const [fs, manifest] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('PIXI_WORKSPACE_MANIFEST').pipe(Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST'))))]);
+    const { dir, name } = posix.parse(MISE);
+    const [fs, manifest, locks] = yield* Effect.all([FileSystem.FileSystem, Config.option(Config.String('PIXI_WORKSPACE_MANIFEST').pipe(Config.orElse(() => Config.String('PIXI_PROJECT_MANIFEST')))), Effect.promise(() => globWithWorkspaceContext(anchor.workspaceRoot, [posix.join(dir, `${name}.*.lock`)]))]);
     const pixi = pipe(
         manifest,
         Option.match({ onNone: () => Array.map(['pixi.toml', 'pyproject.toml'] as const, (file) => join(anchor.workspaceRoot, file)), onSome: (at) => Array.of(resolve(anchor.workspaceRoot, at)) }),
         Option.liftPredicate(Array.every(inside(anchor.workspaceRoot))),
         Option.map(Array.map((at) => normalizePath(relative(anchor.workspaceRoot, at)))),
     );
-    const held = yield* Effect.filter([[MISE, ROOT], ['.github/workflows', ACTIONS], ...Option.toArray(Option.map(pixi, PIXI))] as const, ([at]) => fs.exists(join(anchor.workspaceRoot, at)));
+    const environments = Array.sort(
+        locks.map((file) => posix.basename(file, '.lock').slice(name.length + 1)),
+        String.Order,
+    );
+    const held = yield* Effect.filter([ROOT(environments), ['.github/workflows', ACTIONS], ...Option.toArray(Option.map(pixi, PIXI))] as const, ([at]) => fs.exists(join(anchor.workspaceRoot, at)));
     const verbs = held.reduce<Verbs>((all, [, more]) => Record.union(all, more, Struct.assign<Verbs[string], Verbs[string]>), {});
     return yield* Effect.forEach(Record.isEmptyRecord(verbs) ? [] : files.filter((file) => file === PACKAGE), (file) => Effect.map(manifested(anchor.workspaceRoot, '.'), (stated) => [file, { projects: { '.': { root: '.', targets: aggregated(verbs, stated, 'mise', anchor) } } }] as const));
 });
