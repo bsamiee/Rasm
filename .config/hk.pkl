@@ -22,12 +22,6 @@ steps {
       }
       effect = "read"
     }
-    fix = new CommandSpec {
-      command = new Command {
-        argv = List("ast-grep", "scan", "--update-all", "{{files}}")
-      }
-      effect = "write"
-    }
     diagnostic_format = "gcc"
   }
   ["check-symlinks"] = Builtins.check_symlinks
@@ -40,7 +34,6 @@ steps {
   }
   ["dotnet-format"] {
     glob = "**/*.cs"
-    depends = "ast-grep"
     check = new CommandSpec {
       command = new Command {
         argv =

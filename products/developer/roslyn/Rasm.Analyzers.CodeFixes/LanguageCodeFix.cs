@@ -7,6 +7,7 @@ using Microsoft.CodeAnalysis.Editing;
 using Microsoft.CodeAnalysis.Formatting;
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Simplification;
+using Microsoft.CodeAnalysis.Text;
 using QuikGraph;
 using QuikGraph.Algorithms.TopologicalSort;
 
@@ -19,6 +20,19 @@ public sealed class LanguageCodeFix() : DocumentEditorCodeFix((
     "RASM3002",
     static (site, _) => FormattableString.Invariant($"Delete `{site.FirstAncestorOrSelf<SwitchExpressionArmSyntax>()!}`"),
     static (editor, site, _, _) => editor.RemoveNode(site.FirstAncestorOrSelf<SwitchExpressionArmSyntax>()!, SyntaxRemoveOptions.KeepExteriorTrivia | SyntaxRemoveOptions.KeepUnbalancedDirectives | SyntaxRemoveOptions.AddElasticMarker)));
+
+[ExportCodeFixProvider(LanguageNames.CSharp)]
+public sealed class EscapeCharacterCodeFix() : RasmCodeFix(("RASM3116", static (_, _) => @"Write `\e`")) {
+    protected override async Task<Document> ChangedAsync(Document document, ImmutableArray<Diagnostic> diagnostics, CancellationToken cancellation) {
+        SourceText text = await document.GetTextAsync(cancellation).ConfigureAwait(false);
+        SyntaxNode root = (await document.GetSyntaxRootAsync(cancellation).ConfigureAwait(false))!;
+        SemanticModel model = (await document.GetSemanticModelAsync(cancellation).ConfigureAwait(false))!;
+        return document.WithText(text.WithChanges(diagnostics.Select(diagnostic => diagnostic.Location.SourceSpan switch {
+            var escape when text[escape.Start] is '\\' => new TextChange(escape, @"\e"),
+            var value => new TextChange(value, model.GetTypeInfo(Site(root, diagnostic.Location), cancellation).Type?.SpecialType is SpecialType.System_String ? "\"\\e\"" : @"'\e'"),
+        })));
+    }
+}
 
 [ExportCodeFixProvider(LanguageNames.CSharp)]
 public sealed class SingleReaderCodeFix() : RasmCodeFix(("RASM3001", static (site, generator) => $"Inline `{generator.GetName(site)}`")) {

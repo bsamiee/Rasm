@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -6,6 +8,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
+using Microsoft.CodeAnalysis.Text;
 
 namespace Rasm.Analyzers;
 
@@ -193,4 +196,55 @@ public sealed class UnvisitedRecursionAnalyzer : DiagnosticAnalyzer {
             && receiver.Type is { } held && ((Enumerated(held) is { TypeArguments: { Length: 1 } elements } && SymbolEqualityComparer.Default.Equals(elements[0], node))
                 || Bases(held).SelectMany(static type => type.GetMembers()).OfType<IPropertySymbol>().Any(indexer => indexer is { IsIndexer: true, Parameters.Length: 1 } && SymbolEqualityComparer.Default.Equals(indexer.Parameters[0].Type, node)))
             && call.Arguments.Any(argument => SymbolEqualityComparer.Default.Equals(Stripped(argument.Value).Type, node)));
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class EscapeCharacterAnalyzer : DiagnosticAnalyzer {
+
+    // --- [RULES]
+
+    private static readonly DiagnosticDescriptor Rule = new(
+        "RASM3116",
+        "Escape character spelled by its code point, write `\\e`",
+        "`{0}` spells the escape character by its code point, write `\\e`",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "C# 13 and later write U+001B as `\\e` in character and string literals, in place of a `\\u001B`, `\\U0000001B`, or `\\x1B` escape, a cast of its code point to `char`, `Convert.ToChar`, or `char.ConvertFromUtf32`.",
+        Link("RASM3116"));
+
+    private static readonly Regex Escape = new(@"\\(?:u(?<code>[0-9A-Fa-f]{4})|U(?<code>[0-9A-Fa-f]{8})|x(?<code>[0-9A-Fa-f]{1,4})|.)", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture | RegexOptions.Singleline, TimeSpan.FromSeconds(1));
+
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+
+    public override void Initialize(AnalysisContext context) {
+        context.EnableConcurrentExecution();
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        context.RegisterCompilationStartAction(static start => {
+            if (start.Compilation is not CSharpCompilation { LanguageVersion: >= LanguageVersion.CSharp13 }) return;
+            ImmutableArray<ISymbol> spellings = Declared(start.Compilation, "M:System.Convert.ToChar(System.Int32)", "M:System.Char.ConvertFromUtf32(System.Int32)");
+            start.RegisterSyntaxNodeAction(
+                static analysis => {
+                    SyntaxToken token = analysis.Node switch {
+                        LiteralExpressionSyntax { Token: var literal } when literal.Kind() is SyntaxKind.CharacterLiteralToken or SyntaxKind.StringLiteralToken or SyntaxKind.Utf8StringLiteralToken && literal.Text[0] is not '@' => literal,
+                        InterpolatedStringTextSyntax { TextToken: var text, Parent: InterpolatedStringExpressionSyntax { StringStartToken: var opening } } when opening.IsKind(SyntaxKind.InterpolatedStringStartToken) => text,
+                        _ => default,
+                    };
+                    foreach (Match escape in Escape.Matches(token.Text).Cast<Match>().Where(static escape => escape.Groups["code"] is { Success: true, Value: var code } && int.Parse(code, NumberStyles.HexNumber, CultureInfo.InvariantCulture) is 0x1B))
+                        analysis.ReportDiagnostic(Diagnostic.Create(Rule, Location.Create(analysis.Node.SyntaxTree, new TextSpan(token.SpanStart + escape.Index, escape.Length)), escape.Value));
+                },
+                SyntaxKind.CharacterLiteralExpression,
+                SyntaxKind.StringLiteralExpression,
+                SyntaxKind.Utf8StringLiteralExpression,
+                SyntaxKind.InterpolatedStringText);
+            Report<IOperation>(start, [OperationKind.Conversion, OperationKind.Invocation], (operation, _) =>
+                operation switch {
+                    IConversionOperation { IsImplicit: false, Type.SpecialType: SpecialType.System_Char, Operand: var code } => code,
+                    IInvocationOperation { Arguments: { Length: 1 } arguments } call when Among(call.TargetMethod, spellings) => Stripped(arguments[0].Value),
+                    _ => null,
+                } is ILiteralOperation { ConstantValue: { HasValue: true, Value: 0x1B } }
+                    ? [Diagnostic.Create(Rule, operation.Syntax.GetLocation(), operation.Syntax)]
+                    : []);
+        });
+    }
 }
