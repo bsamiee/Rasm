@@ -399,20 +399,8 @@ required-environments = [
 extra-build-dependencies = { pyroscope-io = ["cmake"] } # `pyroscope-io` build.rs runs cmake its sdist leaves undeclared
 
 [tool.uv.workspace]
-members = [
-    "libs/python/data/records",
-    "libs/python/graphics/typography",
-    "libs/python/runtime/cli",
-    "libs/python/runtime/telemetry",
-    "products/cli/foundry",
-    "tests/libs/python/graphics/typography",
-    "tests/libs/python/runtime/cli",
-    "tests/libs/python/runtime/telemetry",
-    "tests/products/cli/foundry",
-    "tests/support/python",
-    "tests/tools/refurb",
-    "tools/refurb",
-]
+members = ["libs/python/*/*", "products/cli/*", "tests/libs/python/*/*", "tests/products/cli/*", "tests/support/python", "tests/tools/refurb", "tools/refurb"] # Folders of support and tools hold other languages beside their Python member
+exclude = ["libs/python/blender/*", "tests/libs/python/blender/*"]                                                                                             # Members of the libs/python/blender uv root, which locks Blender's Python apart
 
 [tool.uv.sources]
 rasm-cli        = { workspace = true }
