@@ -33,7 +33,7 @@ DefinedPhantomObject::~DefinedPhantomObject() { engine_->detach(*this); }
 
 // --- [IDENTITY]
 
-auto DefinedPhantomObject::ClassId() const -> const ON_ClassId* { return &engine_->classes().phantom; }
+auto DefinedPhantomObject::ClassId() const -> const ON_ClassId* { return &engine_->classes().phantom.get(); }
 
 auto DefinedPhantomObject::CopyFrom(const ON_Object* source) -> bool {
     const std::optional<const DefinedPhantomObject&> other = source == nullptr ? std::nullopt : kind_of<const DefinedPhantomObject>(*source, engine_->classes().phantom);
@@ -139,6 +139,9 @@ auto DefinedPhantomObject::Pick(const CRhinoPickContext& context, CRhinoObjRefAr
 
 auto DefinedPhantomObject::SnapTo(const CRhinoSnapContext& context, CRhinoSnapEvent& event) const -> bool {
     const PhantomDefinition& definition = engine_->definition();
+    if (!context.SnapToBBox(definition.box)) {
+        return false;
+    }
     const bool curved =
         std::ranges::fold_left(definition.curves, false, [this, &context, &event](bool snapped, const ON_NurbsCurve& curve) { return RhinoSnapToNurbsCurve(this, curve, context, event) || snapped; });
     const bool pointed = (context.m_snap_mode & static_cast<unsigned int>(CRhinoAppSettings::os_point)) != 0U

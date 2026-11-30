@@ -31,7 +31,7 @@ DefinedWidgetGeometry::~DefinedWidgetGeometry() = default;
 
 // --- [IDENTITY]
 
-auto DefinedWidgetGeometry::ClassId() const -> const ON_ClassId* { return &engine_->classes().geometry; }
+auto DefinedWidgetGeometry::ClassId() const -> const ON_ClassId* { return &engine_->classes().geometry.get(); }
 
 auto DefinedWidgetGeometry::CopyFrom(const ON_Object* source) -> bool {
     const std::optional<const DefinedWidgetGeometry&> other = source == nullptr ? std::nullopt : kind_of<const DefinedWidgetGeometry>(*source, engine_->classes().geometry);

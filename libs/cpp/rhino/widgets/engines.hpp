@@ -149,12 +149,10 @@ struct Created {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct Classes {
-    explicit Classes(const ON_UUID& product);
-
-    ON_ClassId widget;
-    ON_ClassId geometry;
-    ON_ClassId grip;
-    ON_ClassId phantom;
+    std::reference_wrapper<const ON_ClassId> widget;
+    std::reference_wrapper<const ON_ClassId> geometry;
+    std::reference_wrapper<const ON_ClassId> grip;
+    std::reference_wrapper<const ON_ClassId> phantom;
 };
 
 template <typename EngineType>
@@ -190,7 +188,7 @@ public:
     using DefinitionType = Definition;
     using CallbacksType = Callbacks;
 
-    Engine(Definition definition, Callbacks callbacks, std::shared_ptr<const Classes> classes, std::weak_ptr<Pool<Registration<Engine>>> pool)
+    Engine(Definition definition, Callbacks callbacks, Classes classes, std::weak_ptr<Pool<Registration<Engine>>> pool)
         : definition_{std::move(definition)}, callbacks_{callbacks}, classes_{std::move(classes)}, pool_{std::move(pool)} {}
 
     Engine(const Engine&) = delete("objects Rhino holds share one engine by address");
@@ -209,7 +207,7 @@ public:
 
     auto definition() const noexcept [[clang::lifetimebound]] -> const Definition& { return definition_; }
 
-    auto classes() const noexcept [[clang::lifetimebound]] -> const Classes& { return *classes_; }
+    auto classes() const noexcept [[clang::lifetimebound]] -> const Classes& { return classes_; }
 
     auto define(Definition definition) -> void { definition_ = std::move(definition); }
 
@@ -242,7 +240,7 @@ public:
 private:
     Definition definition_;
     std::optional<Callbacks> callbacks_;
-    std::shared_ptr<const Classes> classes_;
+    Classes classes_;
     std::weak_ptr<Pool<Registration<Engine>>> pool_;
     RasmRhinoHandle handle_{};
     std::vector<Object*> live_;
@@ -306,7 +304,7 @@ public:
     }
 
 private:
-    std::shared_ptr<const Classes> classes_;
+    Classes classes_;
     std::tuple<Pool<Registration<WidgetEngine>>, Pool<Registration<PhantomEngine>>> pools_;
 };
 

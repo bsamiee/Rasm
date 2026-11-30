@@ -24,28 +24,28 @@
 
 namespace rasm::rhino::widgets {
 
-// --- [CLASSES]
+// --- [STATE]
 
 namespace {
 
-auto class_of(const ON_UUID& product, std::string_view name, const ON_ClassId& base) -> ON_ClassId {
+auto class_of(const ON_UUID& product, std::string_view name, const ON_ClassId& base) -> const ON_ClassId& {
     const ClassIdentity identity = class_identity(product, name);
+    if (const ON_ClassId* const registered = ON_ClassId::ClassId(identity.id); registered != nullptr) {
+        return *registered;
+    }
     ON_String id;
-    return {identity.name.c_str(), base.ClassName(), nullptr, ON_UuidToString(identity.id, id)};
+    return *std::make_unique<ON_ClassId>(identity.name.c_str(), base.ClassName(), nullptr, ON_UuidToString(identity.id, id)).release();
 }
 
 }
-
-Classes::Classes(const ON_UUID& product)
-    : widget{class_of(product, "DefinedWidget", ON_CLASS_RTTI(CRhinoWidget))},
-      geometry{class_of(product, "DefinedWidgetGeometry", ON_CLASS_RTTI(CRhinoWidgetGeometry))},
-      grip{class_of(product, "DefinedWidgetGrip", ON_CLASS_RTTI(CRhinoWidgetGrip))},
-      phantom{class_of(product, "DefinedPhantomObject", ON_CLASS_RTTI(CRhinoPhantomObject))} {}
-
-// --- [STATE]
 
 State::State(const ON_UUID& product)
-    : classes_{std::make_shared<const Classes>(product)} {}
+    : classes_{
+          .widget = class_of(product, "DefinedWidget", ON_CLASS_RTTI(CRhinoWidget)),
+          .geometry = class_of(product, "DefinedWidgetGeometry", ON_CLASS_RTTI(CRhinoWidgetGeometry)),
+          .grip = class_of(product, "DefinedWidgetGrip", ON_CLASS_RTTI(CRhinoWidgetGrip)),
+          .phantom = class_of(product, "DefinedPhantomObject", ON_CLASS_RTTI(CRhinoPhantomObject)),
+      } {}
 
 // --- [LIFETIME]
 
@@ -64,7 +64,7 @@ DefinedWidget::~DefinedWidget() { engine_->detach(*this); }
 
 // --- [IDENTITY]
 
-auto DefinedWidget::ClassId() const -> const ON_ClassId* { return &engine_->classes().widget; }
+auto DefinedWidget::ClassId() const -> const ON_ClassId* { return &engine_->classes().widget.get(); }
 
 auto DefinedWidget::CopyFrom(const ON_Object* source) -> bool {
     const std::optional<const DefinedWidget&> other = source == nullptr ? std::nullopt : kind_of<const DefinedWidget>(*source, engine_->classes().widget);

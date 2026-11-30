@@ -33,7 +33,7 @@ DefinedWidgetGrip::~DefinedWidgetGrip() = default;
 
 // --- [IDENTITY]
 
-auto DefinedWidgetGrip::ClassId() const -> const ON_ClassId* { return &engine_->classes().grip; }
+auto DefinedWidgetGrip::ClassId() const -> const ON_ClassId* { return &engine_->classes().grip.get(); }
 
 auto DefinedWidgetGrip::CopyFrom(const ON_Object* source) -> bool {
     const std::optional<const DefinedWidgetGrip&> other = source == nullptr ? std::nullopt : kind_of<const DefinedWidgetGrip>(*source, engine_->classes().grip);
