@@ -37,7 +37,7 @@ __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_open(uint32_t abi, RasmRhino
 #endif
 ```
 
-`scripting.h` declares what every other face header of `rasm-rhino` includes it for. `RasmRhinoSession` stays incomplete in C, so C# holds a `RasmRhinoSession*` it passes to each entry and never reads, and the package's unit defines it as the owner of the package's pools. Exports are a link fact the header never states: the package compiles under `CMAKE_<LANG>_VISIBILITY_PRESET hidden` and links with `-Wl,-exported_symbol,_rasm_*`, so `nm -gU` on the dylib lists `_rasm_*` entries alone.
+`scripting.h` declares what every other face header of `rasm-rhino` includes it for. `RasmRhinoSession` stays incomplete in C, so C# holds a `RasmRhinoSession*` it passes to each entry and never reads, and the package's unit defines it as the owner of the package's pools. Exports are a link fact the header never states: the root tree links each Darwin shared library with `-exported_symbol,_rasm_*`, so `nm -gU` on the dylib lists `_rasm_*` entries alone, and visibility stays default, as ld64 keeps a hidden symbol hidden when an export list names it.
 
 ```cpp rhino
 #include <cstdint>
