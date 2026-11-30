@@ -447,7 +447,7 @@ const expandPart = (part: WordPart, trailing: readonly string[], scope: Scope, f
     );
 };
 const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame, start: boolean): Evaluated => {
-    const { site, quoted, zsh, dialect } = frame;
+    const { site, quoted, zsh } = frame;
     const head = Option.filter(Array.head(parts), (part): part is Lit => start && !quoted && part.type === 'Lit');
     const colons = !quoted && (site.colons || (site.named && Option.exists(head, ({ value }) => assignment.test(value))));
     const items = colons ? parts.flatMap((part) => (part.type === 'Lit' ? part.value.split(/(?<=:|^[A-Za-z_]\w*=)(?=~)/u).map((value): WordPart => ({ ...part, value })) : [part])) : parts;
@@ -462,17 +462,7 @@ const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame, sta
         const [to, found] = kept.type === 'Lit' && kept.value === '' ? ([from, []] as const) : expandPart(kept, trails[at] ?? [], from, frame);
         return [to, [...lead, ...found]] as const;
     });
-    const command = Option.filter(head, ({ value }) => !frame.result && !site.single && dialect.options.equals && /^=[^/=]/u.test(value));
-    return [
-        next,
-        Option.match(
-            Option.map(command, ({ value }) => Origin.Command({ name: value.slice(1) })),
-            {
-                onNone: () => chunks.flat(),
-                onSome: (origin) => [Chunk.Refusal({ origin, certain: false }), Chunk.Unknown({ origin, certain: true, many: false }), ...chunks.slice(1).flat()],
-            },
-        ),
-    ];
+    return [next, chunks.flat()];
 };
 const expandWord = (word: Word, scope: Scope, frame: Frame): Evaluated => expandParts(word.parts, scope, { ...frame, quoted: false, result: false }, true);
 
@@ -572,6 +562,13 @@ const split = (chunks: readonly Chunk[], ifs: Option.Option<string>, dialect: Di
     return { fields: nulled ? [{ ...blank, certain: true }] : fields, exact: last.exact && (!last.started || last.current.certain) };
 };
 const gather = (chunks: readonly Chunk[]): Draft => ({ segments: chunks.filter((chunk): chunk is Segment => chunk._tag === 'Unknown' || (chunk._tag === 'Text' && chunk.text !== '')), certain: true });
+const equate = (draft: Draft, { site, dialect }: Frame): readonly [Draft, readonly Chunk[]] => {
+    const written = Array.dropWhile(draft.segments, Predicate.not(Chunk.$is('Text')));
+    const leads = Option.exists(Array.head(written), (segment) => dialect.options.equals && !site.single && segment._tag === 'Text' && segment.glob && !segment.quoted && segment.text.startsWith('=') && (segment.text.length > 1 || written.length > 1));
+    const named = Option.filter(spell(written), () => !written.some((segment) => segment._tag === 'Text' && segment.secret));
+    const origin = Origin.Command({ name: Option.match(named, { onNone: () => '', onSome: (whole) => whole.slice(1) }) });
+    return leads ? [{ segments: [Chunk.Unknown({ origin, certain: true, many: false })], certain: draft.certain }, [Chunk.Refusal({ origin, certain: false })]] : [draft, []];
+};
 const settle = ({ segments }: Draft, { site }: Frame): Field => {
     const active = segments.flatMap((segment) => (segment._tag === 'Text' && segment.glob ? [segment.text] : [])).join('');
     const match = Option.flatMap(site.glob, (read) => read(active));
@@ -610,7 +607,8 @@ const expand = (word: Word, scope: Scope, dialect: Dialect, at: { readonly brace
                         positional,
                     );
                 const made = site.single ? { fields: [gather(chunks)], exact: true } : split(chunks, separators(to), dialect, trailing);
-                return [to, { ...made, fields: kept && Array.isReadonlyArrayEmpty(made.fields) ? [{ ...blank, certain: true }] : made.fields, chunks }] as const;
+                const equated = made.fields.map((draft) => equate(draft, frame));
+                return [to, { exact: made.exact, fields: kept && Array.isReadonlyArrayEmpty(equated) ? [{ ...blank, certain: true }] : equated.map(([draft]) => draft), chunks: [...chunks, ...equated.flatMap(([, refusals]) => refusals)] }] as const;
             });
             const fields = words.flatMap((made) => made.fields.map((draft) => settle(draft, frame)));
             const paths = fields.flatMap((field) => Option.toArray(Option.map(Option.filter(field.matching, Matching.$is('Paths')), ({ unmatched }) => ({ field, unmatched }))));
