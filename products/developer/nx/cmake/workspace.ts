@@ -37,7 +37,7 @@ const SYSTEMS = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Text = Schema.Union([Schema.String, Schema.Boolean.pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({ decode: (on) => (on ? 'TRUE' : 'FALSE'), encode: (text) => text === 'TRUE' })))]);
+const Text = Schema.Union([Schema.String, Schema.Boolean.pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({ decode: (on): string => (on ? 'TRUE' : 'FALSE'), encode: (text) => text === 'TRUE' })))]);
 const Cached = Schema.Union([Text, Schema.Struct({ value: Text }).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({ decode: ({ value }) => value, encode: (value) => ({ value }) })))]);
 const equality = { lhs: Schema.String, rhs: Schema.String };
 const membership = { string: Schema.String, list: Schema.Array(Schema.String) };
@@ -59,7 +59,7 @@ class Presets extends Schema.Struct({
         Schema.Struct({
             name: Schema.String,
             inherits: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
-            condition: Schema.optionalKey(Schema.NullOr(Condition)),
+            condition: Condition.pipe(Schema.NullOr, Schema.optionalKey),
             vendor: Schema.optionalKey(Schema.Struct({ [VENDOR]: Schema.optionalKey(Schema.Struct({ inputs: Schema.Array(Schema.String) })) })),
             generator: Schema.optionalKey(Schema.String),
             binaryDir: Schema.optionalKey(Schema.String),
@@ -119,6 +119,8 @@ const expanded = (named: Readonly<Record<string, string>>, environment: Readonly
 
 const expression = Option.liftThrowable((source: string) => new RegExp(source, 'u'));
 
+const settled = (stop: boolean, results: IteratorObject<Result.Result<boolean, string>>) => results.find((result) => Result.isFailure(result) || result.success === stop) ?? Result.succeed(!stop);
+
 const holds = (macros: (text: string) => string) => {
     const expand = (text: string) =>
         Result.liftPredicate(
@@ -126,7 +128,6 @@ const holds = (macros: (text: string) => string) => {
             (held) => held.search(MACRO) === -1,
             () => text,
         );
-    const settled = (stop: boolean, results: IteratorObject<Result.Result<boolean, string>>) => results.find((result) => Result.isFailure(result) || result.success === stop) ?? Result.succeed(!stop);
     const evaluated = (condition: Condition): Result.Result<boolean, string> =>
         Match.value(condition).pipe(
             Match.when(Match.boolean, (value) => Result.succeed(value)),
