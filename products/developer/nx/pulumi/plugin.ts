@@ -14,12 +14,13 @@ const CLEAN: TargetConfiguration = {
     metadata: { description: `Under configuration cache, removes every plugin the Pulumi CLI downloaded into its home with ${REMOVED.join(' ')}, keeping the stacks, backups, and history of its local backend, which are state`, help: { command: 'pulumi plugin rm --help', example: { args: [] } } },
 };
 const VERBS = { install: { args: ['install'], ordered: true }, deploy: { args: ['deploy'], ordered: true }, 'dry-run': { args: ['deploy', '--operation=preview'], ordered: false } } as const;
-const SDK = { folder: 'sdks', language: 'nodejs', dependencies: ['@pulumi/pulumi', '@types/node'] } as const;
+const SDK = { folder: 'sdks', language: 'nodejs', dependencies: ['@pulumi/pulumi', '@types/node'], compilers: ['typescript'] } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Dependencies = Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const Package = Schema.Struct({ source: Schema.NonEmptyString, version: Schema.NonEmptyString, parameters: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
+const Compiling = Schema.Struct({ options: Schema.Struct({ compilerPackages: Schema.NonEmptyArray(Schema.String) }) });
 const Manifest = Schema.fromJsonString(
     Schema.Struct({
         name: Schema.OptionFromOptionalKey(Schema.String),
@@ -40,6 +41,10 @@ const Manifest = Schema.fromJsonString(
 const nodes = Effect.fnUntraced(function* (files: readonly string[], context: CreateNodesContext) {
     const fs = yield* FileSystem.FileSystem;
     const anchor = anchored(context.workspaceRoot);
+    const compilers = Option.match(
+        Array.findFirst(context.nxJsonConfiguration.plugins ?? [], (row) => Schema.decodeUnknownOption(Compiling)(row)),
+        { onNone: () => SDK.compilers, onSome: ({ options }) => options.compilerPackages },
+    );
     const [rows, failures] = yield* Effect.partition(
         files.filter((file) => posix.basename(file) === 'package.json' && anchor.holds(posix.dirname(file))),
         (file) => fs.readFileString(posix.join(context.workspaceRoot, file)).pipe(Effect.flatMap(Schema.decodeEffect(Manifest)), Effect.mapBoth({ onFailure: (error): [string, Error] => [file, error], onSuccess: (manifest) => [file, manifest] as const })),
@@ -103,7 +108,7 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
                           parallel: false,
                       },
                       cache: true,
-                      inputs: [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.pulumi.packages'] }, { runtime: 'pulumi version' }, { runtime: 'tsc --version' }, { externalDependencies: [...SDK.dependencies] }],
+                      inputs: [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.pulumi.packages'] }, { runtime: 'pulumi version' }, { externalDependencies: [...SDK.dependencies, ...compilers] }],
                       outputs: [posix.join('{projectRoot}', SDK.folder)],
                       metadata: { description: `Generates the Node SDK of each package nx.metadata.pulumi.packages names into ${SDK.folder}/<name>/${SDK.language} with pulumi package gen-sdk --local, then compiles it with the scripts/postinstall.js it holds` },
                   },
