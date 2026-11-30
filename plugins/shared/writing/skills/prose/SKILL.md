@@ -217,7 +217,7 @@ Rewrite of an existing file:
 
 Guidance and message edits rewrite or delete owning lines and widen categories for new cases. Appended restatements are regressions. New text uses direct positive statements without framing or validation language.
 
-`scripts/prose.py` fixes format Markdown blocks and tables, normalize dividers, delete empty sections and lone subsections, and set one blank line beside each divider except gaps the file's formatter owns. Reports cover code comments outside dividers and directives, sections out of the section order the project instructions set, and wording.
+`scripts/prose.py` fixes format Markdown blocks and tables, normalize dividers, delete empty sections and lone subsections, and set one blank line beside each divider except gaps the file's formatter owns. Reports cover code comments outside dividers and directives, sections out of the section order the project instructions set, and wording. Markdown below a top-level `<!-- timeline -->` comment is GBrain's timeline grammar, which neither command reads.
 
 Run `scripts/prose.py` inside the repository holding the paths (`git ls-files` lists them): `check` reports findings at their lines on disk, `fix` writes fixes and reports remaining findings:
 

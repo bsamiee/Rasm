@@ -51,6 +51,7 @@ _LOWERCASE = regex.compile(r"\A\p{Ll}")
 _BACKTICK_STRING = regex.compile(r"`+")
 _BRACKETS = frozenset("()[]{}")
 _COLUMN_LIMIT = 150
+_TIMELINE_SENTINEL = "<!-- timeline -->"
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -232,7 +233,17 @@ def _enumeration_words() -> regex.Pattern[str]:
 
 
 def _parsed(_language: _Language[SyntaxTreeNode], lines: tuple[str, ...]) -> tuple[SyntaxTreeNode, ...]:
-    return (*SyntaxTreeNode(_markdown_it().parse("\n".join(lines))).walk(),)
+    tokens = _markdown_it().parse("\n".join(lines))
+    end = next((n + 1 for n, token in enumerate(tokens) if token.type == "html_block" and token.level == 0 and token.content.strip() == _TIMELINE_SENTINEL), len(tokens))
+    return (*SyntaxTreeNode(tokens[:end]).walk(),)
+
+
+def _timeline_start(doc: _Doc[SyntaxTreeNode]) -> int:
+    match doc.nodes[0].children[-1:]:
+        case [SyntaxTreeNode(type="html_block", content=content, map=(_, start))] if content.strip() == _TIMELINE_SENTINEL:
+            return start
+        case _:
+            return len(doc.lines)
 
 
 def _mapped(nodes: Iterable[SyntaxTreeNode], *types: str) -> Iterator[tuple[SyntaxTreeNode, tuple[int, int]]]:
@@ -462,7 +473,7 @@ _MARKDOWN: _Language[SyntaxTreeNode] = _Language(
         lambda doc: (
             _Edit(n, n + 1, (line.rstrip(),))
             for verbatim in ({*range(span[0] + (node.type == "fence"), span[1] - (node.type == "fence")) for node, span in _mapped(doc.nodes, "fence", "code_block", "definition")},)
-            for n, line in enumerate(doc.lines)
+            for n, line in enumerate(doc.lines[: _timeline_start(doc)])
             if n not in verbatim
         ),
         lambda doc: (_inline_edit(doc, inline, span, _LINE_BREAK.sub(" ", inline.content)) for block, inline, span in _inlines(doc.nodes) if block.type == "paragraph"),
