@@ -5,16 +5,18 @@ import { basename, dirname, join } from 'node:path';
 import { platform } from 'node:process';
 import { getSystemErrorMessage } from 'node:util';
 import { Worker } from 'node:worker_threads';
-import { createProjectFileMapUsingProjectGraph, type ExecutorContext } from '@nx/devkit';
+import type { NodeServices } from '@effect/platform-node/NodeServices';
+import { createProjectFileMapUsingProjectGraph, type ExecutorContext, readCachedProjectGraph, type Tree } from '@nx/devkit';
 import { createTaskId, matchGlobPaths } from '@nx/devkit/internal';
-import { Array, Config, Effect, FileSystem, Function, Graph, Option, PlatformError, Record, Schema, String, Struct } from 'effect';
+import { Array, Cause, Config, Effect, FileSystem, Function, Graph, Option, PlatformError, Record, Schema, String, Struct } from 'effect';
+import { type AfterAllProjectsVersioned, VersionActions } from 'nx/release';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { getLatestGitTagForPattern, sanitizeProjectNameForGitTag } from 'nx/src/command-line/release/utils/git';
 import { RepoGitTags } from 'nx/src/command-line/release/utils/repository-git-tags';
 import { getFilesForOutputsBatch } from 'nx/src/native';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { inside } from '#/inference';
-import { NxError, request, spawned } from '#/runtime';
+import { NxError, request, run, spawned } from '#/runtime';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -33,6 +35,9 @@ const errnoTags = new Map<number, PlatformError.SystemErrorTag>([
 
 const Dry = Schema.Struct({ dryRun: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Prints each change and makes none, as NX_DRY_RUN=true does' }) });
 const Upstream = Schema.Struct({ dependentTasksOutputFiles: Schema.String, transitive: Schema.optionalKey(Schema.Boolean) }).annotate({ description: 'A dependentTasksOutputFiles input of a target, matching the output files of its dependency tasks, transitive ones included where transitive is true' });
+const Manifested = Schema.Struct({ manifest: Schema.String }).annotate({ description: 'The versionActionsOptions of a project whose version one manifest file states, relative to the project root' });
+const Locked = Schema.Struct({ lock: Schema.String, workspace: Schema.optionalKey(Schema.String) }).annotate({ description: "The versionActionsOptions naming a project's lock and the manifest of the workspace its lock command runs beside, the lock's own folder where absent" });
+const Unlocked = Schema.Struct({ skipLockFileUpdate: Schema.optionalKey(Schema.Boolean) });
 const Exchanged = Schema.Struct({ images: Schema.Array(Schema.String), refused: Schema.NullOr(Schema.Struct({ index: Schema.Int, syscall: Schema.String, code: Schema.Int })) }).annotate({
     description:
         'What the swap worker answers: the path each running process launched its executable from, read through KERN_PROCARGS2 on darwin and listing none elsewhere, and the first staged pair whose rename the system refused with its errno, the pairs before it swapped, or null once every pair took its target path',
@@ -44,6 +49,75 @@ const forwarded = (words: readonly string[]) => {
     const owned = new RegExp(`^--(?:no-)?(?:${Array.flatMap(Struct.keys(Dry.fields), (key) => [key, String.kebabCase(key)].map(RegExp.escape)).join('|')})(?:=.*)?$`, 'u');
     return words.filter((word) => !owned.test(word));
 };
+
+const texted = (tree: Tree, file: string) => Effect.mapError(Effect.fromNullishOr(tree.read(file, 'utf-8')), () => new Cause.NoSuchElementError(`${file} is absent from the tree nx release versions`));
+
+const versionActions = <E>({ read, write, manifest }: { readonly read: (text: string, file: string) => Effect.Effect<string, E, NodeServices>; readonly write: (text: string, version: string, file: string) => Effect.Effect<string, E, NodeServices>; readonly manifest?: string }) =>
+    class extends VersionActions {
+        override readonly excludeManifestsFromFormatting = true;
+
+        override get validManifestFilenames(): string[] {
+            return manifest === undefined ? Option.toArray(Option.map(Schema.decodeUnknownOption(Manifested)(this.finalConfigForProject.versionActionsOptions), Struct.get('manifest'))) : [manifest];
+        }
+
+        readCurrentVersionFromSourceManifest(tree: Tree) {
+            const located = Effect.fromOption(Array.head(this.manifestsToUpdate), () => new Cause.NoSuchElementError(`${this.projectGraphNode.name} names no manifest in its versionActionsOptions`));
+            return run(
+                Effect.flatMap(located, ({ manifestPath }) =>
+                    Effect.map(
+                        Effect.flatMap(texted(tree, manifestPath), (text) => read(text, manifestPath)),
+                        (currentVersion) => ({ currentVersion, manifestPath }),
+                    ),
+                ),
+            );
+        }
+
+        override readCurrentVersionFromRegistry(..._: Parameters<VersionActions['readCurrentVersionFromRegistry']>): ReturnType<VersionActions['readCurrentVersionFromRegistry']> {
+            return Promise.resolve(null);
+        }
+
+        override readCurrentVersionOfDependency() {
+            return Promise.resolve({ currentVersion: null, dependencyCollection: null });
+        }
+
+        updateProjectVersion(tree: Tree, version: string) {
+            const written = Effect.forEach(this.manifestsToUpdate, ({ manifestPath }) =>
+                Effect.map(
+                    Effect.flatMap(texted(tree, manifestPath), (text) => write(text, version, manifestPath)),
+                    (text) => ({ manifestPath, text }),
+                ),
+            );
+            return run(
+                Effect.map(
+                    written,
+                    Array.map(({ manifestPath, text }) => {
+                        tree.write(manifestPath, text);
+                        return `New version ${version} written to manifest: ${manifestPath}`;
+                    }),
+                ),
+            );
+        }
+
+        override updateProjectDependencies(): Promise<string[]> {
+            return Promise.resolve([]);
+        }
+    };
+
+const relocked =
+    (actions: string, argv: Array.NonEmptyReadonlyArray<string>): AfterAllProjectsVersioned =>
+    (cwd, { dryRun, rootVersionActionsOptions }) =>
+        run(
+            Effect.gen(function* () {
+                const [fs, { skipLockFileUpdate }] = yield* Effect.all([FileSystem.FileSystem, Schema.decodeEffect(Unlocked)(rootVersionActionsOptions ?? {})]);
+                const nodes = dryRun === true || skipLockFileUpdate === true ? [] : Object.values((yield* Effect.sync(readCachedProjectGraph)).nodes).filter(({ data }) => data.release?.version?.versionActions === actions);
+                const locks = Array.dedupeWith(
+                    Array.filterMap(nodes, ({ data }) => Schema.decodeUnknownResult(Locked)(data.release?.version?.versionActionsOptions)),
+                    (left: typeof Locked.Type, right: typeof Locked.Type) => left.lock === right.lock,
+                );
+                const changed = yield* Effect.filter(locks, ({ lock, workspace = lock }) => Effect.zipWith(fs.readFileString(join(cwd, lock)), Effect.andThen(spawned(argv, { cwd: join(cwd, dirname(workspace)) }), fs.readFileString(join(cwd, lock))), (before, after) => before !== after));
+                return { changedFiles: changed.map(Struct.get('lock')), deletedFiles: [] };
+            }),
+        );
 
 const credentialed = (variable: string) => Effect.map(Config.option(Config.String(variable)), Option.filter(String.isNonEmpty));
 
@@ -171,4 +245,4 @@ const installed = Effect.fnUntraced(function* <E = never, R = never>(pairs: read
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { credentialed, Dry, forwarded, installed, packaged, released };
+export { credentialed, Dry, forwarded, installed, packaged, released, relocked, texted, versionActions };

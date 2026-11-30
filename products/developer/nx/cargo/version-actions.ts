@@ -1,10 +1,10 @@
-import { dirname, join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
-import { type ProjectGraph, readCachedProjectGraph, type Tree } from '@nx/devkit';
-import { spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, FileSystem, flow, Option, pipe, Record, Schema, String, Struct } from 'effect';
-import { type AfterAllProjectsVersioned, VersionActions } from 'nx/release';
-import { ACTIONS, MANIFEST, parsed, run, Table } from '#/workspace';
+import type { ProjectGraph, Tree } from '@nx/devkit';
+import { relocked, texted } from '@rasm/nx/release';
+import { run, spawned } from '@rasm/nx/runtime';
+import { Array, Cause, Effect, flow, Option, Record, Schema, String, Struct } from 'effect';
+import { VersionActions } from 'nx/release';
+import { ACTIONS, MANIFEST, parsed, Table } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,7 +13,6 @@ const TABLES = ['dependencies', 'dev-dependencies', 'build-dependencies'];
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Options = Schema.Struct({ workspace: Schema.String, lock: Schema.String, registry: Schema.optionalKey(Schema.String) });
-const Unlocked = Schema.Struct({ skipLockFileUpdate: Schema.optionalKey(Schema.Boolean) });
 const Requirement = Schema.Union([Schema.String, Schema.Struct({ version: Schema.optionalKey(Schema.String), package: Schema.optionalKey(Schema.String), workspace: Schema.optionalKey(Schema.Boolean) })]);
 const Dependencies = Schema.Record(Schema.String, Requirement);
 const Manifest = Schema.Struct({
@@ -27,7 +26,7 @@ const Found = Schema.Record(Schema.String, Schema.String);
 const table = (value: unknown): Readonly<Record<string, unknown>> => Option.getOrElse(Schema.decodeUnknownOption(Table)(value), Record.empty);
 
 const read = Effect.fnUntraced(function* (tree: Tree, file: string) {
-    const text = yield* Effect.mapError(Effect.fromNullishOr(tree.read(file, 'utf-8')), () => new Cause.NoSuchElementError(`${file} does not exist`));
+    const text = yield* texted(tree, file);
     const raw = table(yield* parsed(text, file));
     return { file, text, raw, manifest: yield* Schema.decodeEffect(Manifest)(raw) };
 });
@@ -159,17 +158,7 @@ class CargoVersionActions extends VersionActions {
     }
 }
 
-const afterAllProjectsVersioned = Effect.fnUntraced(function* (cwd: string, { dryRun, rootVersionActionsOptions }: Parameters<AfterAllProjectsVersioned>[1]) {
-    const [fs, { skipLockFileUpdate }] = yield* Effect.all([FileSystem.FileSystem, Schema.decodeEffect(Unlocked)(rootVersionActionsOptions ?? {})]);
-    const owned = dryRun === true || skipLockFileUpdate === true ? [] : Object.values((yield* Effect.sync(readCachedProjectGraph)).nodes).filter(({ data }) => data.release?.version?.versionActions === ACTIONS);
-    const locks = pipe(
-        owned,
-        Array.filterMap(({ data }) => Schema.decodeUnknownResult(Options)(data.release?.version?.versionActionsOptions)),
-        Array.dedupeWith((left, right) => left.lock === right.lock),
-    );
-    const changed = yield* Effect.filter(locks, ({ workspace, lock }) => Effect.zipWith(fs.readFileString(join(cwd, lock)), Effect.andThen(spawned(['cargo', 'update', '--workspace'], { cwd: join(cwd, dirname(workspace)) }), fs.readFileString(join(cwd, lock))), (before, after) => before !== after));
-    return { changedFiles: changed.map(Struct.get('lock')), deletedFiles: [] };
-}, run) satisfies AfterAllProjectsVersioned;
+const afterAllProjectsVersioned = relocked(ACTIONS, ['cargo', 'update', '--workspace']);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

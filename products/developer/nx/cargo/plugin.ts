@@ -1,11 +1,12 @@
 import { dirname, posix } from 'node:path';
 import { arch, platform } from 'node:process';
-import { AggregateCreateNodesError, type CreateDependencies, type CreateNodes, type CreateNodesContext, DependencyType, hashArray, type ProjectConfiguration } from '@nx/devkit';
-import { createProjectRootMappingsFromProjectConfigurations, getNamedInputs, globWithWorkspaceContext, mergeTargetConfigurations } from '@nx/devkit/internal';
-import { type Anchor, anchored, caching, inferring, manifested } from '@rasm/nx/inference';
-import { Array, Config, Effect, identity, Option, Record, Schema, String, Struct } from 'effect';
+import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, hashArray, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
+import { getNamedInputs, globWithWorkspaceContext, mergeTargetConfigurations } from '@nx/devkit/internal';
+import { type Anchor, anchored, caching, inferring, linking, manifested } from '@rasm/nx/inference';
+import { run } from '@rasm/nx/runtime';
+import { Array, Config, Effect, Function, identity, Option, Record, Schema, String, Struct } from 'effect';
 import { crateInputs, projectTargets, released } from '#/targets';
-import { CLIPPY, CONFIG, DENY, Links, MANIFEST, type Member, NEXTEST, placed, type Reading, resolved, run, type Workspace, workspaces } from '#/workspace';
+import { CLIPPY, CONFIG, DENY, MANIFEST, type Member, NEXTEST, placed, type Reading, resolved, type Workspace, workspaces } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -43,6 +44,8 @@ const inferred = Effect.fnUntraced(function* (context: CreateNodesContext, ancho
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const { link, createDependencies } = linking();
+
 const createNodes: CreateNodes = [
     `**/${MANIFEST}`,
     inferring(Schema.Struct({}), run, function* (manifests, _, context) {
@@ -69,21 +72,26 @@ const createNodes: CreateNodes = [
             }),
         );
         const resolutions = readings.map((reading) => resolved(workspaceRoot, loaded(reading), files));
-        (yield* Links).set(workspaceRoot, new Map(resolutions.flatMap(({ members }) => members.map((member) => [dirname(member.crate.manifest_path), member] as const))));
+        const members = resolutions.flatMap(Struct.get('members'));
+        const located = new Map(members.map((member) => [dirname(member.crate.manifest_path), member] as const));
+        const required = members.flatMap((member) => member.crate.dependencies.map(({ path }) => ({ member, path })));
+        yield* link(
+            workspaceRoot,
+            Function.constant(
+                Array.getSomes(
+                    required.map(({ member, path }) =>
+                        Option.fromUndefinedOr(path).pipe(
+                            Option.flatMapNullishOr((at) => located.get(at)),
+                            Option.map((linked): RawProjectGraphDependency => ({ source: member.root, target: linked.root, type: DependencyType.static, sourceFile: member.manifest })),
+                        ),
+                    ),
+                ),
+            ),
+        );
         const results = yield* Effect.forEach(resolutions, (workspace) => inferred(context, anchor, workspace));
         return yield* failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError([...failures], results));
     }),
 ];
-
-const createDependencies: CreateDependencies = (_, { projects, workspaceRoot }) =>
-    run(
-        Effect.map(Links, (links) => {
-            const names = createProjectRootMappingsFromProjectConfigurations(projects);
-            const linked = links.get(workspaceRoot) ?? new Map<string, Member>();
-            const named = (at: string | undefined) => Option.flatMapNullishOr(Option.fromUndefinedOr(at), (path) => linked.get(path)?.root).pipe(Option.flatMapNullishOr((root) => names.get(root)));
-            return Array.getSomes([...linked.values()].flatMap((member) => member.crate.dependencies.map(({ path }) => Option.map(Option.all({ source: Option.fromUndefinedOr(names.get(member.root)), target: named(path) }), Struct.assign({ type: DependencyType.static, sourceFile: member.manifest })))));
-        }),
-    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

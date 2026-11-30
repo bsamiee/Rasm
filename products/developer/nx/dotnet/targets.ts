@@ -1,10 +1,9 @@
 import { basename, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { RawProjectGraphDependency, TargetConfiguration } from '@nx/devkit';
+import type { TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { below, EXECUTORS, PLATFORM, tokened, type Verbs } from '@rasm/nx/inference';
-import { runner } from '@rasm/nx/runtime';
-import { Array, Context, Layer, Option, Record, Ref, Schema } from 'effect';
+import { Array, Option, Record, Schema } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -46,10 +45,6 @@ class Node extends Schema.Opaque<Node>()(
         releases: Schema.NullOr(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })),
     }),
 ) {}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Edges extends Context.Service<Edges, Ref.Ref<readonly RawProjectGraphDependency[]>>()(`${plugin.name}/targets/Edges`) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -180,10 +175,6 @@ const publishing = (node: Node): Readonly<Record<string, TargetConfiguration>> =
           }
         : {};
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const run = runner(Layer.effect(Edges, Ref.make<readonly RawProjectGraphDependency[]>([])));
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ANALYZER, Edges, ENVIRONMENT, line, Node, publishing, run, targets };
+export { ANALYZER, ENVIRONMENT, line, Node, publishing, targets };

@@ -4,9 +4,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { normalizePath } from '@nx/devkit';
 import { below, inside } from '@rasm/nx/inference';
-import { runner } from '@rasm/nx/runtime';
-import { Array, Cause, Combiner, Context, Effect, Equal, FileSystem, Function, Graph, Layer, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, SemVer } from 'effect';
-import plugin from '#/package.json' with { type: 'json' };
+import { Array, Cause, Combiner, Effect, Equal, FileSystem, Function, Graph, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, SemVer } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,12 +42,6 @@ class Presets extends Schema.Struct({
     packagePresets: Schema.Array(Schema.Struct({ name: Schema.String, configurePreset: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     workflowPresets: Schema.Array(Schema.Struct({ name: Schema.String, steps: Schema.Array(Schema.Struct({ type: Schema.String, name: Schema.String })) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 }).pipe(Schema.fromJsonString, Schema.Opaque<Presets>()) {}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Linked extends Context.Service<Linked, Map<string, Tree['members']>>()(`${plugin.name}/workspace/Linked`) {
-    static readonly layer = Layer.sync(Linked, () => new Map());
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -196,10 +188,6 @@ const resolved = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
     return { root, workflows, packages, members, inputs, identifier: normalizePath(relative(workspaceRoot, IDENTIFIER)) };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const run = runner(Linked.layer);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { configured, Linked, MANIFEST, PACKAGING, PRESETS, REGISTRY, resolved, restated, run, type Tree, versioned, WORKING, type Workflow };
+export { configured, MANIFEST, PACKAGING, PRESETS, REGISTRY, resolved, restated, type Tree, versioned, WORKING, type Workflow };

@@ -1,15 +1,15 @@
 import { hash } from 'node:crypto';
 import { basename, dirname, extname, format, join, parse, posix, relative } from 'node:path';
 import { env, platform } from 'node:process';
-import { AggregateCreateNodesError, type CreateDependencies, type CreateNodes, type CreateNodesContext, type CreateNodesResult, DependencyType, hashArray, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { combineGlobPatterns, createProjectRootMappingsFromProjectConfigurations, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, isCI, workspaceDataDirectory } from '@nx/devkit/internal';
-import { type Anchor, aggregated, anchored, caching, EXECUTORS, inferring, manifested, Named, type Stated } from '@rasm/nx/inference';
-import { spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Duration, Effect, Equivalence, FileSystem, Function, Graph, Option, type PlatformError, Record, Ref, Result, Schema, Stream, String, Struct } from 'effect';
+import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, DependencyType, hashArray, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
+import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, isCI, workspaceDataDirectory } from '@nx/devkit/internal';
+import { type Anchor, aggregated, anchored, caching, EXECUTORS, inferring, linking, manifested, Named, type Stated } from '@rasm/nx/inference';
+import { run, spawned } from '@rasm/nx/runtime';
+import { Array, Cause, Config, Duration, Effect, Equivalence, FileSystem, Function, Graph, Option, type PlatformError, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import which from 'which';
 import plugin from '#/package.json' with { type: 'json' };
-import { ANALYZER, Edges, ENVIRONMENT, line, Node, publishing, run, targets } from '#/targets';
+import { ANALYZER, ENVIRONMENT, line, Node, publishing, targets } from '#/targets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -120,7 +120,7 @@ const projected = (nodes: readonly Node[], manifests: readonly Stated[], anchor:
 };
 
 const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArray<string>, { workspaceRoot }: CreateNodesContext) {
-    const [fs, edges] = yield* Effect.all([FileSystem.FileSystem, Edges]);
+    const fs = yield* FileSystem.FileSystem;
     const host = yield* ready(workspaceRoot, matched);
     const sdks = Effect.fromOption(host).pipe(
         Effect.flatMap(fs.realPath),
@@ -153,7 +153,7 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
         }),
     );
     const report = Result.getOrElse(read, () => Report.empty);
-    yield* Ref.set(edges, related(report));
+    yield* link(workspaceRoot, Function.constant(related(report)));
     yield* Effect.forEach(
         report.nodes.filter((node) => node.external.length > 0),
         (node) => Effect.flatMap(Effect.option(fs.readFileString(listing(node))), (held) => (Option.contains(held, node.external.join('\n')) ? Effect.void : Effect.andThen(fs.makeDirectory(dirname(listing(node)), { recursive: true }), fs.writeFileString(listing(node), node.external.join('\n'))))),
@@ -216,24 +216,17 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const { link, createDependencies } = linking();
+
 const createNodes: CreateNodes = [
     FILES,
     inferring(Schema.Struct({}), run, function* (matched, _, context) {
         return yield* Array.match(matched, {
-            onEmpty: () => Edges.use((edges) => Ref.set(edges, [])).pipe(Effect.as([])),
+            onEmpty: () => Effect.as(link(context.workspaceRoot, Function.constant([])), []),
             onNonEmpty: (files) => inferred(files, context),
         });
     }),
 ];
-
-const createDependencies: CreateDependencies = (_, { projects, externalNodes = {} }) =>
-    run(
-        Effect.map(Edges.use(Ref.get), (edges) => {
-            const names = createProjectRootMappingsFromProjectConfigurations(projects);
-            const named = (at: string) => Option.orElse(Option.fromUndefinedOr(names.get(at)), () => Option.liftPredicate(at, (id) => id in externalNodes));
-            return Array.getSomes(edges.map((edge) => Option.map(Option.all({ source: named(edge.source), target: named(edge.target) }), (ends): RawProjectGraphDependency => ({ ...edge, ...ends }))));
-        }),
-    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

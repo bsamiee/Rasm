@@ -1,13 +1,13 @@
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import process from 'node:process';
-import { AggregateCreateNodesError, type CreateDependencies, type CreateNodes, DependencyType, getOutputsForTargetAndConfiguration, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
-import { combineGlobPatterns, createProjectRootMappingsFromProjectConfigurations, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, mergeTargetConfigurations, workspaceDataDirectory } from '@nx/devkit/internal';
-import { aggregated, anchored, caching, inferring, inside, manifested, type Verbs, within } from '@rasm/nx/inference';
-import { runner, spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Context, Effect, FileSystem, Glob, Layer, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { AggregateCreateNodesError, type CreateNodes, DependencyType, getOutputsForTargetAndConfiguration, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
+import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, mergeTargetConfigurations, workspaceDataDirectory } from '@nx/devkit/internal';
+import { aggregated, anchored, caching, inferring, inside, linking, manifested, type Verbs, within } from '@rasm/nx/inference';
+import { run, spawned } from '@rasm/nx/runtime';
+import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import which from 'which';
 import { Described, ENTITLEMENTS, Exclusions, INFO, MANIFEST, PACKAGED, type Package, packageEdges, packageParts, RESOLVED, Shipped, sources } from '#/swift-package';
-import { analyzer, BUILDER, CORE, Options, type Part, PLUGIN, tokened } from '#/targets';
+import { analyzer, BUILDER, CORE, Options, type Part, tokened } from '#/targets';
 import { Analyzed, xcodeParts } from '#/xcode-project';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,12 +30,6 @@ const HOST: NodeJS.Platform = 'darwin';
 const Stamp = Schema.fromJsonString(Schema.Struct({ sources: Schema.Array(Schema.String), files: Schema.Record(Schema.String, Schema.String) })).annotate({
     description: 'The stamp the mise row nx-apple writes beside the core it builds: the workspace globs of the sources the core compiles, and the Nx hash of each file they matched',
 });
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Graphs extends Context.Service<Graphs, Map<string, Graph>>()(`${PLUGIN}/plugin/Graphs`) {
-    static readonly layer = Layer.sync(Graphs, () => new Map());
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -186,14 +180,14 @@ const produced = (projects: Readonly<Record<string, ProjectConfiguration>>, buil
         [{}, ...Record.keys(configurations).map((configuration) => ({ configuration }))]
             .flatMap((selected) => getOutputsForTargetAndConfiguration({ project: name, target, ...selected }, {}, { name, type: 'lib', data }))
             .filter((output) => !output.startsWith('!'))
-            .map((output) => ({ name, output, covering: Glob.make(`${output}{,/**}`, { dot: true }) })),
+            .map((output) => ({ root: data.root, output, covering: Glob.make(`${output}{,/**}`, { dot: true }) })),
     );
-    return built.flatMap(({ source, at }) => Array.dedupe(outputs.filter(({ output, covering }) => Glob.match(covering, at) || inside(at)(output)).map(Struct.get('name'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })));
+    return built.flatMap(({ source, at }) => Array.dedupe(outputs.filter(({ output, covering }) => Glob.match(covering, at) || inside(at)(output)).map(Struct.get('root'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const run = runner(Graphs.layer);
+const { link, createDependencies } = linking();
 
 const createNodes: CreateNodes = [
     FILES,
@@ -230,7 +224,8 @@ const createNodes: CreateNodes = [
             FILES,
             Effect.map(analyze(workspaceRoot, settings, files, { developer, compiled, xcconfig }), (analysis) => ({ ...analysis, sources: READ })),
         );
-        (yield* Graphs).set(workspaceRoot, read.graph);
+        const built = Record.collect(read.graph.buildFiles, (root, held) => held.map((at) => ({ source: root, at }))).flat();
+        yield* link(workspaceRoot, ({ projects }) => Array.match(built, { onEmpty: () => read.graph.edges, onNonEmpty: (held) => [...read.graph.edges, ...produced(projects, held)] }));
         const anchor = anchored(workspaceRoot);
         const [placed, unread] = yield* Effect.partition(read.graph.projects, ({ file, technology, project, tools }) =>
             Effect.mapBoth(manifested(workspaceRoot, project.root), {
@@ -243,16 +238,6 @@ const createNodes: CreateNodes = [
         return yield* failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError(failures, results));
     }),
 ];
-
-const createDependencies: CreateDependencies = (_, { projects, workspaceRoot }) =>
-    run(
-        Effect.map(Graphs, (graphs) => {
-            const { edges = [], buildFiles = {} } = graphs.get(workspaceRoot) ?? {};
-            const names = createProjectRootMappingsFromProjectConfigurations(projects);
-            const built = Record.collect(buildFiles, (root, files) => Array.cartesianWith(Array.fromNullishOr(names.get(root)), files, (source, at) => ({ source, at }))).flat();
-            return [...Array.getSomes(edges.map((edge) => Option.map(Option.all({ source: Option.fromUndefinedOr(names.get(edge.source)), target: Option.fromUndefinedOr(names.get(edge.target)) }), (named) => ({ ...edge, ...named })))), ...(Array.isReadonlyArrayNonEmpty(built) ? produced(projects, built) : [])];
-        }),
-    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

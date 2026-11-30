@@ -3,8 +3,40 @@ import { findPackageJSON } from 'node:module';
 import { dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import { cwd } from 'node:process';
 import { layer as pathLayer } from '@effect/platform-node/NodePath';
-import { AggregateCreateNodesError, type CreateNodesContext, type CreateNodesResult, createNodesFromFiles, detectPackageManager, hashArray, normalizePath, type NxJsonConfiguration, type PackageManager, type ProjectConfiguration, readJsonFile, type TargetConfiguration } from '@nx/devkit';
-import { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, getNamedInputs, hashFile, hashObject, hashWithWorkspaceContext, mergeTargetConfigurations, type PackageJson, PluginCache, parseExecutor, readModulePackageJson, workspaceDataDirectory } from '@nx/devkit/internal';
+import {
+    AggregateCreateNodesError,
+    type CreateDependencies,
+    type CreateDependenciesContext,
+    type CreateNodesContext,
+    type CreateNodesResult,
+    createNodesFromFiles,
+    DependencyType,
+    detectPackageManager,
+    hashArray,
+    normalizePath,
+    type NxJsonConfiguration,
+    type PackageManager,
+    type ProjectConfiguration,
+    type RawProjectGraphDependency,
+    readJsonFile,
+    type TargetConfiguration,
+} from '@nx/devkit';
+import {
+    buildPackageJsonPatterns,
+    buildPackageJsonWorkspacesMatcher,
+    createProjectRootMappingsFromProjectConfigurations,
+    findProjectForPath,
+    getNamedInputs,
+    hashFile,
+    hashObject,
+    hashWithWorkspaceContext,
+    mergeTargetConfigurations,
+    type PackageJson,
+    PluginCache,
+    parseExecutor,
+    readModulePackageJson,
+    workspaceDataDirectory,
+} from '@nx/devkit/internal';
 import { type RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
 import { Array, Context, Effect, Equal, FileSystem, Filter, Function, flow, identity, MutableRef, Option, Path, Predicate, pipe, Record, Result, Schema, type Scope, String, Struct, UndefinedOr } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
@@ -274,6 +306,28 @@ const aggregated = (verbs: Verbs, stated: Stated, technology: string, { workspac
 
 const projected = (root: string, technology: string, verbs: Verbs, stated: Stated, anchor: Anchor, extra: Partial<ProjectConfiguration> = {}) => ({ root, metadata: { technologies: [technology] }, ...extra, targets: aggregated(verbs, stated, technology, anchor) }) satisfies ProjectConfiguration;
 
+const linking = () => {
+    const held = new Map<string, (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]>();
+    const createDependencies: CreateDependencies = (_, context) => {
+        const names = createProjectRootMappingsFromProjectConfigurations(context.projects);
+        const named = (at: string) => Option.orElse(Option.fromUndefinedOr(names.get(at)), () => Option.liftPredicate(at, (id) => id in (context.externalNodes ?? {})));
+        return Array.getSomes(
+            (held.get(context.workspaceRoot)?.(context) ?? []).map((edge) =>
+                Option.map(Option.all({ source: named(edge.source), target: named(edge.target) }), ({ source, target }): RawProjectGraphDependency =>
+                    edge.type === DependencyType.static && edge.sourceFile !== undefined && findProjectForPath(edge.sourceFile, names) !== source ? { source, target, type: DependencyType.implicit } : { ...edge, source, target },
+                ),
+            ),
+        );
+    };
+    return {
+        link: (workspaceRoot: string, edges: (context: CreateDependenciesContext) => readonly RawProjectGraphDependency[]) =>
+            Effect.sync(() => {
+                held.set(workspaceRoot, edges);
+            }),
+        createDependencies,
+    };
+};
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { above, aggregated, type Anchor, anchored, below, caching, EXECUTORS, extended, inferring, inferringFiles, inside, manifested, Named, namedInput, owned, parsed, type Pass, PLATFORM, projected, required, Root, Stated, tagged, tokened, type Verbs, within };
+export { above, aggregated, type Anchor, anchored, below, caching, EXECUTORS, extended, inferring, inferringFiles, inside, linking, manifested, Named, namedInput, owned, parsed, type Pass, PLATFORM, projected, required, Root, Stated, tagged, tokened, type Verbs, within };

@@ -1,11 +1,13 @@
 import { dirname, join } from 'node:path';
 import { patch } from '@decimalturn/toml-patch';
-import { joinPathFragments, type ProjectGraph, readCachedProjectGraph, type Tree } from '@nx/devkit';
+import { joinPathFragments, type ProjectGraph, type Tree } from '@nx/devkit';
+import { relocked, texted } from '@rasm/nx/release';
 import { run, spawned } from '@rasm/nx/runtime';
 import { clean, explain, RANGE_PATTERN, satisfies } from '@renovatebot/pep440';
-import { Array, Cause, Effect, FileSystem, Function, Option, Predicate, Record, Schema, SemVer, Stream, String, Struct } from 'effect';
+import { Array, Cause, Effect, Function, Option, Predicate, Record, Schema, SemVer, Stream, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
-import { type AfterAllProjectsVersioned, VersionActions } from 'nx/release';
+import { VersionActions } from 'nx/release';
+import plugin from '#/package.json' with { type: 'json' };
 import { MANIFEST, normalized } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -15,7 +17,6 @@ const PRERELEASES = { a: 'alpha', b: 'beta', rc: 'rc' } as const;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Options = Schema.Struct({ lock: Schema.String });
-const Unlocked = Schema.Struct({ skipLockFileUpdate: Schema.optionalKey(Schema.Boolean) });
 const Table = Schema.Record(Schema.String, Schema.Unknown);
 const Project = Schema.Struct({
     project: Schema.Struct({
@@ -70,7 +71,7 @@ const raised = (floors: ReadonlyMap<string, string>, row: string) =>
     );
 
 const project = Effect.fnUntraced(function* (tree: Tree, at: string) {
-    const text = yield* Effect.mapError(Effect.fromNullishOr(tree.read(at, 'utf-8')), () => new Cause.NoSuchElementError(`${at} does not exist`));
+    const text = yield* texted(tree, at);
     const parsed = yield* Effect.mapError(Effect.fromResult(Toml.parse(text)), (cause) => new Cause.UnknownError(cause, `${at} does not read as TOML`)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Table)));
     const [decoded, raw] = yield* Effect.all([Schema.decodeUnknownEffect(Project)(parsed), Schema.decodeUnknownEffect(Raw)(parsed)]);
     const rows = [...decoded.project.dependencies, ...Object.values(decoded.project['optional-dependencies']).flat(), ...Object.values(decoded['dependency-groups']).flat().filter(Predicate.isString)];
@@ -176,16 +177,7 @@ class UvVersionActions extends VersionActions {
     }
 }
 
-const afterAllProjectsVersioned: AfterAllProjectsVersioned = (cwd, { dryRun, rootVersionActionsOptions }) =>
-    run(
-        Effect.gen(function* () {
-            const [fs, { skipLockFileUpdate }] = yield* Effect.all([FileSystem.FileSystem, Schema.decodeEffect(Unlocked)(rootVersionActionsOptions ?? {})]);
-            const nodes = dryRun === true || skipLockFileUpdate === true ? [] : Object.values((yield* Effect.sync(readCachedProjectGraph)).nodes);
-            const locks = Array.dedupe(Array.getSomes(nodes.filter((node) => node.data.metadata?.technologies?.includes('python') === true).map((node) => Schema.decodeUnknownOption(Options)(node.data.release?.version?.versionActionsOptions))).map(({ lock }) => lock));
-            const changedFiles = yield* Effect.filter(locks, (lock) => Effect.zipWith(fs.readFileString(join(cwd, lock)), Effect.andThen(spawned(['uv', 'lock', '--no-locked'], { cwd: join(cwd, dirname(lock)) }), fs.readFileString(join(cwd, lock))), (before, after) => before !== after));
-            return { changedFiles, deletedFiles: [] };
-        }),
-    );
+const afterAllProjectsVersioned = relocked(`${plugin.name}/release/version-actions`, ['uv', 'lock', '--no-locked']);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

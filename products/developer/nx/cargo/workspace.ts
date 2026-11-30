@@ -1,8 +1,8 @@
 import { basename, dirname, join, posix, relative, resolve } from 'node:path';
 import { normalizePath } from '@nx/devkit';
 import { above, below, inside, Stated } from '@rasm/nx/inference';
-import { runner, spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Context, Effect, Equivalence, FileSystem, Function, Graph, Layer, Option, Predicate, pipe, Record, Result, Schema, String, UndefinedOr } from 'effect';
+import { spawned } from '@rasm/nx/runtime';
+import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Graph, Option, Predicate, pipe, Record, Result, Schema, String, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import plugin from '#/package.json' with { type: 'json' };
 
@@ -84,12 +84,6 @@ const Settings = Schema.Struct({
     description:
         'The [env], [unstable], [build], and [resolver] tables of a Cargo configuration file, an [env] table row merging field by field across layers and yielding to the process environment unless force = true, an [env] value with relative = true, a build.target spec file, and a resolver.lockfile-path resolving against the folder holding its .cargo folder',
 });
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Links extends Context.Service<Links, Map<string, ReadonlyMap<string, Member>>>()(`${plugin.name}/workspace/Links`) {
-    static readonly layer = Layer.sync(Links, () => new Map());
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -255,10 +249,6 @@ const workspaces = (workspaceRoot: string, manifests: readonly string[], files: 
                 : Effect.map(Effect.result(Effect.mapError(read(workspaceRoot, manifest, files), (error): [string, Error] => [manifest, error])), (reading) => [...done, reading]),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const run = runner(Links.layer);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ACTIONS, CLIPPY, CONFIG, Crate, DENY, Links, MANIFEST, type Member, NEXTEST, parsed, placed, type Reading, resolved, run, Table, Target, tokened, toml, Unification, type Workspace, workspaces };
+export { ACTIONS, CLIPPY, CONFIG, Crate, DENY, MANIFEST, type Member, NEXTEST, parsed, placed, type Reading, resolved, Table, Target, tokened, toml, Unification, type Workspace, workspaces };

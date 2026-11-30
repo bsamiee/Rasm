@@ -1,11 +1,12 @@
 import { posix } from 'node:path';
-import { type CreateDependencies, type CreateNodes, type CreateNodesContext, createNodesFromFiles, DependencyType, type RawProjectGraphDependency } from '@nx/devkit';
-import { combineGlobPatterns, createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getNamedInputs, globWithWorkspaceContext } from '@nx/devkit/internal';
-import { type Anchor, anchored, inferring, manifested } from '@rasm/nx/inference';
-import { Array, Effect, Record, Schema } from 'effect';
+import { type CreateNodes, type CreateNodesContext, createNodesFromFiles, DependencyType, type RawProjectGraphDependency } from '@nx/devkit';
+import { combineGlobPatterns, getNamedInputs, globWithWorkspaceContext } from '@nx/devkit/internal';
+import { type Anchor, anchored, inferring, linking, manifested } from '@rasm/nx/inference';
+import { run } from '@rasm/nx/runtime';
+import { Array, Effect, Function, Record, Schema } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 import { memberInputs, memberTargets } from '#/targets';
-import { Linked, MANIFEST, PRESETS, REGISTRY, resolved, run, type Tree } from '#/workspace';
+import { MANIFEST, PRESETS, REGISTRY, resolved, type Tree } from '#/workspace';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -43,6 +44,8 @@ const inferred = Effect.fnUntraced(function* (context: CreateNodesContext, ancho
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const { link, createDependencies } = linking();
+
 const createNodes: CreateNodes = [
     `**/${PRESETS}`,
     inferring(Options, run, function* (matched, settings, context) {
@@ -50,20 +53,11 @@ const createNodes: CreateNodes = [
         const presets = matched.filter((file) => listed.has(posix.join(posix.dirname(file), MANIFEST)));
         const linked: Tree['members'] = [];
         const anchor = anchored(context.workspaceRoot);
-        (yield* Linked).set(context.workspaceRoot, linked);
-        return yield* Effect.promise(() => createNodesFromFiles((file) => run(inferred(context, anchor, settings, listed, linked, file)), presets, settings, context));
+        const results = yield* Effect.promise(() => createNodesFromFiles((file) => run(inferred(context, anchor, settings, listed, linked, file)), presets, settings, context));
+        yield* link(context.workspaceRoot, Function.constant(linked.flatMap(({ root, links }) => links.map((held): RawProjectGraphDependency => ({ source: root, target: held.root, type: DependencyType.static, sourceFile: held.file })))));
+        return results;
     }),
 ];
-
-const createDependencies: CreateDependencies = (_, { projects, workspaceRoot }) =>
-    run(
-        Linked.useSync((links) => {
-            const names = createProjectRootMappingsFromProjectConfigurations(projects);
-            return (links.get(workspaceRoot) ?? [])
-                .flatMap(({ root, links: held }) => Array.cartesian(Array.fromNullishOr(names.get(root)), held))
-                .flatMap(([source, link]) => Array.fromNullishOr(names.get(link.root)).map((target): RawProjectGraphDependency => (findProjectForPath(link.file, names) === source ? { source, target, type: DependencyType.static, sourceFile: link.file } : { source, target, type: DependencyType.implicit })));
-        }),
-    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
