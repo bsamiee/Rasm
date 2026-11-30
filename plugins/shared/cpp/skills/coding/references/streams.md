@@ -56,32 +56,14 @@ Agents own their state and a `run_loop`, and messages run as tasks on its one th
 #include <exec/single_thread_context.hpp>
 #include <stdexec/execution.hpp>
 
+#include <cstdint>
 #include <expected>
 #include <optional>
-#include <type_traits>
-
-extern "C" {
-
-typedef enum RasmRhinoStatus {
-    RasmRhinoStatusDone,
-    RasmRhinoStatusDeclined,
-    RasmRhinoStatusMissing,
-    RasmRhinoStatusInvalid,
-    RasmRhinoStatusOutside,
-    RasmRhinoStatusMismatched,
-    RasmRhinoStatusUnsupported,
-} RasmRhinoStatus;
-}
 
 namespace rasm::rhino {
 
-enum class Refusal : std::underlying_type_t<RasmRhinoStatus> {
-    Declined = RasmRhinoStatusDeclined,
-    Missing = RasmRhinoStatusMissing,
-    Invalid = RasmRhinoStatusInvalid,
-    Outside = RasmRhinoStatusOutside,
-    Mismatched = RasmRhinoStatusMismatched,
-    Unsupported = RasmRhinoStatusUnsupported,
+enum class Refusal : std::uint8_t {
+    Invalid,
 };
 
 class SpatialIndex {
@@ -143,32 +125,14 @@ command -> decide against snapshot -> event -> append -> apply
 #include <algorithm>
 #include <cstdint>
 #include <expected>
-#include <type_traits>
 #include <variant>
 #include <vector>
 
-extern "C" {
-
-typedef enum RasmRhinoStatus {
-    RasmRhinoStatusDone,
-    RasmRhinoStatusDeclined,
-    RasmRhinoStatusMissing,
-    RasmRhinoStatusInvalid,
-    RasmRhinoStatusOutside,
-    RasmRhinoStatusMismatched,
-    RasmRhinoStatusUnsupported,
-} RasmRhinoStatus;
-}
-
 namespace rasm::rhino {
 
-enum class Refusal : std::underlying_type_t<RasmRhinoStatus> {
-    Declined = RasmRhinoStatusDeclined,
-    Missing = RasmRhinoStatusMissing,
-    Invalid = RasmRhinoStatusInvalid,
-    Outside = RasmRhinoStatusOutside,
-    Mismatched = RasmRhinoStatusMismatched,
-    Unsupported = RasmRhinoStatusUnsupported,
+enum class Refusal : std::uint8_t {
+    Invalid,
+    Mismatched,
 };
 
 struct Point {
