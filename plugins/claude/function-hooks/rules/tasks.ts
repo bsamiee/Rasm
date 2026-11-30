@@ -232,7 +232,13 @@ const resolveCrates = Effect.fnUntraced(function* (cargo: Invocation, cwd: strin
 // --- [RULES] ---------------------------------------------------------------------------
 
 const tasks: Table = {
-    'nx.publish': { program: 'nx', decide: (nx) => (nx.words.some((word) => word.test(/(?:^|[:,=])nx-release-publish(?:,|$)/u)) ? [{ subject: 'nx-release-publish', deny: 'publishes dependencies for real', next: new Call({ tool: 'Bash', given: { command: 'nx release' } }) }] : []) },
+    'nx.publish': {
+        program: 'nx',
+        decide: (nx) =>
+            Option.exists(Array.head([...nx.subcommands, ...nx.operands.map(({ word }) => word)]), (command) => command.spells('run', 'run-many', 'affected', 'nx-release-publish')) && nx.words.some((word) => word.test(/(?:^|[:,=])nx-release-publish(?:,|$)/u))
+                ? [{ subject: 'nx-release-publish', deny: 'publishes dependencies for real', next: new Call({ tool: 'Bash', given: { command: 'nx release' } }) }]
+                : [],
+    },
     'nx.skip-sync': {
         program: 'nx',
         decide: Effect.fnUntraced(function* (nx, { shell, script }) {
