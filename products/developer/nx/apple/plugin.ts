@@ -1,8 +1,8 @@
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import process from 'node:process';
-import { AggregateCreateNodesError, type CreateDependencies, type CreateNodes, DependencyType, getOutputsForTargetAndConfiguration, hashArray, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
-import { combineGlobPatterns, createProjectRootMappingsFromProjectConfigurations, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, hashObject, mergeTargetConfigurations, PluginCache, workspaceDataDirectory } from '@nx/devkit/internal';
-import { aggregated, anchored, fingerprinted, inferring, inside, manifested, stamped, type Verbs, within } from '@rasm/nx/inference';
+import { AggregateCreateNodesError, type CreateDependencies, type CreateNodes, DependencyType, getOutputsForTargetAndConfiguration, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
+import { combineGlobPatterns, createProjectRootMappingsFromProjectConfigurations, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, mergeTargetConfigurations, workspaceDataDirectory } from '@nx/devkit/internal';
+import { aggregated, anchored, caching, inferring, inside, manifested, type Verbs, within } from '@rasm/nx/inference';
 import { runner, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Context, Effect, FileSystem, Glob, Layer, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import which from 'which';
@@ -38,8 +38,6 @@ class Graphs extends Context.Service<Graphs, Map<string, Graph>>()(`${PLUGIN}/pl
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const own = fingerprinted(import.meta.dirname);
 
 const current = Effect.fnUntraced(function* (workspaceRoot: string, binary: string) {
     const stamp = `${binary}.hash`;
@@ -201,9 +199,8 @@ const createNodes: CreateNodes = [
     FILES,
     inferring(Options, run, function* (matched, settings, { workspaceRoot }) {
         const files = process.platform === HOST ? [...matched, ...(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [MANIFESTS])))].toSorted() : [];
-        const [hashed, developer, swift, compiled] = yield* Effect.all(
+        const [developer, swift, compiled] = yield* Effect.all(
             [
-                own,
                 process.platform === HOST
                     ? Effect.option(Effect.firstSuccessOf([Config.String('DEVELOPER_DIR'), FileSystem.FileSystem.use((fs) => fs.readLink('/var/db/xcode_select_link')), Effect.map(spawned(['xcode-select', '--print-path'], { cwd: workspaceRoot }), (at) => at.trim())]))
                     : Effect.succeed(Option.none<string>()),
@@ -213,7 +210,6 @@ const createNodes: CreateNodes = [
             { concurrency: 'unbounded' },
         );
         yield* Effect.forEach(Option.toArray(Option.filter(Result.getSuccess(compiled), (binary) => process.platform === HOST && within(relative(workspaceRoot, binary)))), (binary) => current(workspaceRoot, binary), { discard: true });
-        const slot = join(workspaceDataDirectory, 'apple.hash');
         const xcconfig = yield* Config.option(Config.String('XCODE_XCCONFIG_FILE'));
         const stamps = [
             ...Option.toArray(xcconfig),
@@ -223,12 +219,17 @@ const createNodes: CreateNodes = [
             ...Option.toArray(yield* Config.option(Config.String('TOOLCHAINS'))),
             ...files.filter((file) => basename(file) === MANIFEST).flatMap((file) => Array.fromNullishOr(hashFile(join(workspaceRoot, dirname(file), PACKAGED)))),
         ];
-        const digest = hashArray([hashObject(settings), hashed, yield* stamped(workspaceRoot)(READ), ...stamps, ...files]);
-        const stored = Option.filter(Option.fromNullishOr(new PluginCache<{ readonly digest: string; readonly graph: Graph }>(slot).get(FILES)), (held) => held.digest === digest);
-        const read = yield* Option.match(stored, {
-            onSome: ({ graph }) => Effect.succeed({ graph, failures: [], partial: false }),
-            onNone: () => Effect.tap(analyze(workspaceRoot, settings, files, { developer, compiled, xcconfig }), ({ graph, failures, partial }) => (failures.length === 0 && !partial ? Effect.sync(() => new PluginCache(slot, { [FILES]: { digest, graph } }).writeToDisk()) : Effect.void)),
+        const pass = yield* caching<{ readonly sources: readonly string[]; readonly graph: Graph; readonly failures: readonly [string, Error][]; readonly partial: boolean }>({
+            name: 'apple.hash',
+            modules: [import.meta.url, import.meta.resolve('#/swift-package'), import.meta.resolve('#/targets'), import.meta.resolve('#/xcode-project')],
+            options: settings,
+            extra: () => Effect.succeed([...stamps, ...files]),
+            keep: ({ failures, partial }) => failures.length === 0 && !partial,
         });
+        const read = yield* pass.recall(
+            FILES,
+            Effect.map(analyze(workspaceRoot, settings, files, { developer, compiled, xcconfig }), (analysis) => ({ ...analysis, sources: READ })),
+        );
         (yield* Graphs).set(workspaceRoot, read.graph);
         const anchor = anchored(workspaceRoot);
         const [placed, unread] = yield* Effect.partition(read.graph.projects, ({ file, technology, project, tools }) =>

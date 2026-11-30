@@ -2,10 +2,10 @@ import { hash } from 'node:crypto';
 import { basename, dirname, extname, format, join, parse, posix, relative } from 'node:path';
 import { env, platform } from 'node:process';
 import { AggregateCreateNodesError, type CreateDependencies, type CreateNodes, type CreateNodesContext, type CreateNodesResult, DependencyType, hashArray, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { combineGlobPatterns, createProjectRootMappingsFromProjectConfigurations, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, isCI, PluginCache, workspaceDataDirectory } from '@nx/devkit/internal';
-import { type Anchor, aggregated, anchored, EXECUTORS, fingerprinted, inferring, manifested, Named, type Stated, stamped } from '@rasm/nx/inference';
+import { combineGlobPatterns, createProjectRootMappingsFromProjectConfigurations, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, isCI, workspaceDataDirectory } from '@nx/devkit/internal';
+import { type Anchor, aggregated, anchored, caching, EXECUTORS, inferring, manifested, Named, type Stated } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Duration, Effect, Equal, Equivalence, FileSystem, Function, Graph, Option, Record, Ref, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, Duration, Effect, Equivalence, FileSystem, Function, Graph, Option, type PlatformError, Record, Ref, Result, Schema, Stream, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import which from 'which';
 import plugin from '#/package.json' with { type: 'json' };
@@ -32,21 +32,6 @@ const Timeout = Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const external = ({ id, version }: Node['packages'][number]) => `nuget:${id}@${version}`;
-
-const own = fingerprinted(import.meta.dirname);
-
-const stamp = Effect.fnUntraced(function* (workspaceRoot: string, host: Option.Option<string>, { evaluated, nodes, probed, variables }: Report) {
-    const fs = yield* FileSystem.FileSystem;
-    const installed = Effect.fromOption(host).pipe(
-        Effect.flatMap(fs.realPath),
-        Effect.flatMap((real) => Effect.map(fs.readDirectory(join(dirname(real), 'sdk')), (versions) => [real, ...versions.toSorted()])),
-        Effect.orElseSucceed(Array.empty<string>),
-    );
-    const [tracked, sdks, present] = yield* Effect.all([stamped(workspaceRoot)([...evaluated, ...nodes.flatMap(({ locks }) => locks)]), installed, Effect.forEach(probed, fs.exists, { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
-    const files = Array.dedupe([ANALYZER, ...nodes.flatMap(({ restored }) => restored.map((at) => join(workspaceRoot, at))), ...nodes.flatMap(({ external: held }) => held)]);
-    const set = Record.fromEntries(Object.entries(env).map(([name, value]) => [name.toLowerCase(), value] as const));
-    return hashArray([tracked, ...sdks, ...files.flatMap((file) => [relative(workspaceRoot, file), ...Array.fromNullishOr(hashFile(file))]), ...Array.zipWith(probed, present, (at, exists) => `${at} ${exists}`), ...variables.map((name) => `${name}=${set[name.toLowerCase()] ?? ''}`)]);
-});
 
 const published = (workspaceRoot: string) => `${line(['dotnet', 'publish', relative(workspaceRoot, SOURCE), '--output', relative(workspaceRoot, dirname(ANALYZER))])} builds it`;
 
@@ -135,16 +120,39 @@ const projected = (nodes: readonly Node[], manifests: readonly Stated[], anchor:
 };
 
 const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArray<string>, { workspaceRoot }: CreateNodesContext) {
-    const [fs, edges, hashed] = yield* Effect.all([FileSystem.FileSystem, Edges, own]);
-    const slot = join(workspaceDataDirectory, 'dotnet.hash');
-    const key = hashArray([hashed, yield* stamped(workspaceRoot)([...matched, SIDES])]);
+    const [fs, edges] = yield* Effect.all([FileSystem.FileSystem, Edges]);
     const host = yield* ready(workspaceRoot, matched);
-    const entries = Option.isSome(host) ? (new PluginCache<readonly { readonly report: Report; readonly stamp: string }[]>(slot).get(key) ?? []) : [];
-    const cached = yield* Effect.findFirst(entries, (entry) => Effect.map(stamp(workspaceRoot, host, entry.report), Equal.equals(entry.stamp)));
-    const fresh = Option.isNone(cached) && Option.isSome(host);
-    const read = yield* Effect.result(Option.match(cached, { onSome: (stored) => Effect.succeed(stored.report), onNone: () => (fresh ? analyzed(workspaceRoot, matched) : Effect.succeed(Report.empty)) }));
+    const sdks = Effect.fromOption(host).pipe(
+        Effect.flatMap(fs.realPath),
+        Effect.flatMap((real) => Effect.map(fs.readDirectory(join(dirname(real), 'sdk')), (versions) => [real, ...versions.toSorted()])),
+        Effect.orElseSucceed(Array.empty<string>),
+    );
+    const pass = yield* caching<{ readonly sources: readonly string[]; readonly report: Report }, PlatformError.PlatformError>({
+        name: 'dotnet.hash',
+        modules: [import.meta.url, import.meta.resolve('#/targets')],
+        depth: 2,
+        keep: ({ report }) => report.failures.length === 0,
+        extra: Effect.fnUntraced(function* ({ report: { nodes, probed, variables } }: { readonly report: Report }) {
+            const [installed, present] = yield* Effect.all([sdks, Effect.forEach(probed, fs.exists, { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
+            const files = Array.dedupe([ANALYZER, ...Array.cartesianWith([workspaceRoot], nodes.flatMap(Struct.get('restored')), join), ...nodes.flatMap(Struct.get('external'))]);
+            const set = Record.fromEntries(Object.entries(env).map(([name, value]) => [name.toLowerCase(), value] as const));
+            return [...installed, ...files.flatMap((file) => [relative(workspaceRoot, file), ...Array.fromNullishOr(hashFile(file))]), ...Array.zipWith(probed, present, (at, exists) => `${at} ${exists}`), ...variables.map((name) => `${name}=${set[name.toLowerCase()] ?? ''}`)];
+        }),
+    });
+    const read = yield* Effect.result(
+        Option.match(host, {
+            onNone: () => Effect.succeed(Report.empty),
+            onSome: () =>
+                Effect.map(
+                    pass.recall(
+                        hashArray([...matched]),
+                        Effect.map(analyzed(workspaceRoot, matched), (report) => ({ sources: [...matched, SIDES, ...report.evaluated, ...report.nodes.flatMap(({ locks }) => locks)], report })),
+                    ),
+                    Struct.get('report'),
+                ),
+        }),
+    );
     const report = Result.getOrElse(read, () => Report.empty);
-    yield* fresh && Result.isSuccess(read) && report.failures.length === 0 ? Effect.flatMap(stamp(workspaceRoot, host, report), (held) => Effect.sync(() => new PluginCache(slot, { [key]: [{ report, stamp: held }, ...Array.take(entries, 1)] }).writeToDisk())) : Effect.void;
     yield* Ref.set(edges, related(report));
     yield* Effect.forEach(
         report.nodes.filter((node) => node.external.length > 0),

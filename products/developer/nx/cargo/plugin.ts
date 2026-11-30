@@ -1,8 +1,8 @@
-import { dirname, join, posix } from 'node:path';
+import { dirname, posix } from 'node:path';
 import { arch, platform } from 'node:process';
 import { AggregateCreateNodesError, type CreateDependencies, type CreateNodes, type CreateNodesContext, DependencyType, hashArray, type ProjectConfiguration } from '@nx/devkit';
-import { createProjectRootMappingsFromProjectConfigurations, getNamedInputs, globWithWorkspaceContext, hashWithWorkspaceContext, mergeTargetConfigurations, PluginCache, workspaceDataDirectory } from '@nx/devkit/internal';
-import { type Anchor, anchored, fingerprinted, inferring, manifested } from '@rasm/nx/inference';
+import { createProjectRootMappingsFromProjectConfigurations, getNamedInputs, globWithWorkspaceContext, mergeTargetConfigurations } from '@nx/devkit/internal';
+import { type Anchor, anchored, caching, inferring, manifested } from '@rasm/nx/inference';
 import { Array, Config, Effect, identity, Option, Record, Schema, String, Struct } from 'effect';
 import { crateInputs, projectTargets, released } from '#/targets';
 import { CLIPPY, CONFIG, DENY, Links, MANIFEST, type Member, NEXTEST, placed, type Reading, resolved, run, type Workspace, workspaces } from '#/workspace';
@@ -12,7 +12,6 @@ import { CLIPPY, CONFIG, DENY, Links, MANIFEST, type Member, NEXTEST, placed, ty
 const CONFIGURED = [...CONFIG, ...CLIPPY, NEXTEST, ...Object.values(DENY).flat()].map((file) => `**/${file}`);
 const LAYOUT = ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'] as const;
 const VARIABLES = ['CARGO_TARGET_DIR', 'CARGO_BUILD_TARGET_DIR', 'CARGO_BUILD_TARGET', 'CARGO_RESOLVER_FEATURE_UNIFICATION', 'CARGO_RESOLVER_LOCKFILE_PATH', 'CARGO_UNSTABLE_FEATURE_UNIFICATION', 'CLIPPY_CONF_DIR'] as const;
-const OWN = fingerprinted(import.meta.dirname);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,32 +48,30 @@ const createNodes: CreateNodes = [
     inferring(Schema.Struct({}), run, function* (manifests, _, context) {
         const { workspaceRoot } = context;
         const anchor = anchored(workspaceRoot);
-        const cache = new PluginCache<{ readonly digest: string; readonly readings: readonly Reading[] }>(join(workspaceDataDirectory, 'cargo.hash'));
         const { stored, loaded } = placed(workspaceRoot);
-        const [content, configured, laid, stated] = yield* Effect.all(
-            [
-                Effect.promise(() => hashWithWorkspaceContext(workspaceRoot, [...manifests, ...CONFIGURED])),
-                Effect.promise(() => globWithWorkspaceContext(workspaceRoot, CONFIGURED)),
-                Effect.promise(() => globWithWorkspaceContext(workspaceRoot, Array.cartesianWith(manifests.map(posix.dirname), LAYOUT, posix.join))),
-                Effect.forEach(VARIABLES, (name) => Config.String(name).pipe(Config.withDefault(''))),
-            ],
-            { concurrency: 'unbounded' },
-        );
+        const [configured, stated] = yield* Effect.all([Effect.promise(() => globWithWorkspaceContext(workspaceRoot, CONFIGURED)), Effect.forEach(VARIABLES, (name) => Config.String(name).pipe(Config.withDefault('')))], { concurrency: 'unbounded' });
         const files = new Set([...manifests, ...configured]);
-        const digest = hashArray([content, ...laid, ...stated, platform, arch, yield* OWN]);
-        const hit = Option.filter(Option.fromNullishOr(cache.get(MANIFEST)), (held) => held.digest === digest);
-        const [readings, failures] = yield* Option.match(hit, {
-            onNone: () => Effect.map(workspaces(workspaceRoot, manifests, files), (read) => Array.partition(read, identity)),
-            onSome: (held) => Effect.succeed([held.readings.map(loaded), Array.empty<[string, Error]>()] as const),
+        const pass = yield* caching<{ readonly sources: readonly string[]; readonly readings: readonly Reading[]; readonly failures: readonly [string, Error][] }>({
+            name: 'cargo.hash',
+            modules: [import.meta.resolve('#/workspace')],
+            extra: () =>
+                Effect.map(
+                    Effect.promise(() => globWithWorkspaceContext(workspaceRoot, Array.cartesianWith(manifests.map(posix.dirname), LAYOUT, posix.join))),
+                    (laid) => [...laid, ...stated, platform, arch],
+                ),
+            keep: ({ failures }) => failures.length === 0,
         });
-        if (failures.length === 0 && Option.isNone(hit)) {
-            cache.set(MANIFEST, { digest, readings: readings.map(stored) });
-            cache.writeToDisk();
-        }
-        const resolutions = readings.map((reading) => resolved(workspaceRoot, reading, files));
+        const { readings, failures } = yield* pass.recall(
+            hashArray([...manifests]),
+            Effect.map(workspaces(workspaceRoot, manifests, files), (read) => {
+                const [succeeded, failed] = Array.partition(read, identity);
+                return { sources: [...manifests, ...CONFIGURED], readings: succeeded.map(stored), failures: failed };
+            }),
+        );
+        const resolutions = readings.map((reading) => resolved(workspaceRoot, loaded(reading), files));
         (yield* Links).set(workspaceRoot, new Map(resolutions.flatMap(({ members }) => members.map((member) => [dirname(member.crate.manifest_path), member] as const))));
         const results = yield* Effect.forEach(resolutions, (workspace) => inferred(context, anchor, workspace));
-        return yield* failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError(failures, results));
+        return yield* failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError([...failures], results));
     }),
 ];
 

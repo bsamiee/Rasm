@@ -8,7 +8,7 @@ import { type BatchExecutorTaskResult, findProjectForPath, hashObject } from '@n
 import { batched, executor, NxError, request } from '@rasm/nx/runtime';
 import { Array, Cause, Clock, Effect, Exit, Formatter, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import type { CliOptions, parseCLI, TestModule, TestsNotFoundError, Vitest } from 'vitest/node';
-import { loaded, MODE } from '#/plugin';
+import { loaded, MODE } from '#/config';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

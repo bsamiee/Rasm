@@ -1,24 +1,15 @@
-import { join, posix, relative } from 'node:path';
+import { posix } from 'node:path';
 import { env } from 'node:process';
-import { fileURLToPath } from 'node:url';
-import { Worker } from 'node:worker_threads';
-import { type CreateNodes, type CreateNodesContext, createNodesFromFiles, hashArray, normalizePath } from '@nx/devkit';
-import { emitPluginWorkerLog, getDaemonClientEnvGeneration, globWithWorkspaceContext, hashObject, quoteShellArg } from '@nx/devkit/internal';
-import { aggregated, type Anchor, anchored, EXECUTORS, extended, fingerprinted, inferring, manifested, namedInput, owned, type Pass, PLATFORM, required, tokened, within } from '@rasm/nx/inference';
-import { NxError, request, run } from '@rasm/nx/runtime';
-import { Array, Effect, Filter, flow, Option, Record, Result, Schema, String, Struct } from 'effect';
-import plugin from '#/package.json' with { type: 'json' };
+import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
+import { getDaemonClientEnvGeneration, globWithWorkspaceContext, hashObject, quoteShellArg } from '@nx/devkit/internal';
+import { aggregated, type Anchor, EXECUTORS, extended, inferringFiles, manifested, namedInput, owned, type Pass, PLATFORM, tokened } from '@rasm/nx/inference';
+import { run } from '@rasm/nx/runtime';
+import { Array, Effect, Filter, Option, Record, Schema, Struct } from 'effect';
+import { read } from '#/config';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Resolved = Effect.Success<ReturnType<typeof read>>;
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const WORKER = fileURLToPath(import.meta.resolve('#/worker'));
-const RUN = /^(?:(?:npx|yarn|bunx?|bun x|pnpm(?: exec)?|pnpx) )?nx (?:run (?<project>[^\s:]+):(?<target>[^\s:]+)|(?<target>\S+) (?<project>[^\s:]+))$/u;
-const NX = /(?:^|\s)nx(?:@\S+)?\s/u;
-const OWN = fingerprinted(import.meta.dirname);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -26,19 +17,6 @@ const Options = Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) })
     description:
         'outputPath: workspace folder a suite writes test-results and the files of the html, blob, and perfetto reporters to, {projectName} naming the project, each config project with its own outputDir under it and test files its testMatch finds running as pack--playwright into that outputDir, absent leaves Playwright its own folders and infers no pack--playwright',
 });
-const Loaded = Schema.Struct({
-    edges: Schema.Array(Schema.Tuple([Schema.String, Schema.String, Schema.String])),
-    environment: Schema.Array(Schema.String),
-    scripts: Schema.Array(Schema.String),
-    routes: Schema.Array(Schema.String),
-    reported: Schema.Array(Schema.String),
-    commands: Schema.Array(Schema.String),
-    suites: Schema.Array(Schema.Struct({ name: Schema.String, outputDir: Schema.String, testDir: Schema.String, found: Schema.Boolean })),
-}).annotate({
-    description:
-        'What the worker read from a Playwright config through Playwright: the resolved URL, specifier, and importing module URL of every import its load resolved, the environment variables its load and test file listing read, the global setup and teardown scripts, the built-in reporters the run routes under outputPath, the files and folders every other reporter writes, the command of each webServer row whose server Playwright reuses and does not bind, and the name, output folder, test folder, and test file presence of each project',
-});
-const Task = Schema.Struct({ project: Schema.String, target: Schema.String }).annotate({ description: 'The project and target of an nx run command' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,44 +24,7 @@ const invocation = (flags: readonly string[]) => ['playwright test --forbid-only
 
 const templated = (folder: string) => new RegExp(`^${folder.split('{projectName}').map(RegExp.escape).join('.+')}(?:/|$)`, 'u');
 
-const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, routed: boolean) {
-    const local = (at: string) => normalizePath(relative(workspaceRoot, at));
-    const { edges, environment, scripts, routes, reported, commands, suites } = yield* request(
-        Effect.sync(() => new Worker(WORKER, { workerData: [join(workspaceRoot, file), routed] })),
-        Loaded,
-        NxError.of({ _tag: 'Unloaded', tool: 'playwright' }, file),
-    );
-    const workspaced = (url: string) => Option.liftPredicate(url, String.startsWith('file:')).pipe(Option.map(flow(fileURLToPath, local)), Option.filter(within));
-    const loaded = Array.dedupe([
-        file,
-        ...Array.filterMap(
-            edges,
-            Filter.fromPredicateOption(([url]) => workspaced(url)),
-        ),
-    ]);
-    const { packages } = yield* required(
-        Array.filterMap(
-            edges,
-            Filter.fromPredicateOption(([, specifier, parent]) => Option.as(workspaced(parent), [specifier, parent] as const)),
-        ),
-    );
-    const [tasks, unparsed] = Array.partition(commands, (command) => Result.mapError(Schema.decodeUnknownResult(Task)(RUN.exec(command)?.groups), () => command));
-    const unread = unparsed.filter((command) => NX.test(command));
-    yield* Effect.forEach(unread, (command) => Effect.sync(() => emitPluginWorkerLog('warn', `${plugin.name} reads no Nx task from webServer command "${command}" in ${file}, so test--playwright waits on no server task`)), { discard: true });
-    return {
-        packages,
-        environment,
-        loaded: [...loaded, ...scripts.map(local).filter(within)],
-        scanned: Array.dedupe(suites.map(({ testDir }) => posix.join(local(testDir), '**/*'))).filter(within),
-        servers: Array.dedupe(tasks),
-        reported: Array.dedupe(reported.map(local)),
-        suites: suites.map(({ name, outputDir, found }) => ({ name, outputDir: local(outputDir), found })),
-        routes,
-        sources: loaded,
-    };
-});
-
-const inferred = Effect.fnUntraced(function* (pass: Pass<Resolved>, anchor: Anchor, context: CreateNodesContext, outputPath: string | undefined, file: string) {
+const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>, { outputPath }: typeof Options.Type, context: CreateNodesContext, anchor: Anchor) {
     const home = posix.dirname(file);
     const { loaded, scanned, packages, servers, reported, routes, suites } = yield* pass.recall(file, read(context.workspaceRoot, file, outputPath !== undefined));
     const routed = Option.fromUndefinedOr(outputPath).pipe(
@@ -102,7 +43,7 @@ const inferred = Effect.fnUntraced(function* (pass: Pass<Resolved>, anchor: Anch
     );
     const selected = (chosen: typeof suites) => chosen.map(({ name }) => `--project=${name}`);
     const outside = Record.filter(
-        { ...Record.fromIterableWith(extended(context.workspaceRoot, home), (at) => [at, { json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions', 'extends'] }]), ...Record.fromIterableWith([...loaded, ...scanned], (at) => [at, posix.join('{workspaceRoot}', at)]) },
+        { ...Record.fromIterableWith(extended(anchor, home), (at) => [at, { json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions', 'extends'] }]), ...Record.fromIterableWith([...loaded, ...scanned], (at) => [at, posix.join('{workspaceRoot}', at)]) },
         (_input, at) => !owned(home)(at),
     );
     const needs = {
@@ -149,21 +90,23 @@ const inferred = Effect.fnUntraced(function* (pass: Pass<Resolved>, anchor: Anch
     return { projects: { [home]: { root: home, tags: ['host:browser'], metadata: { technologies: ['playwright'] }, targets: aggregated({ test, pack, clean }, stated, 'playwright', anchor) } } };
 });
 
-const nodes = inferring(Options, run, function* (files, settings, context, cached) {
-    const anchor = anchored(context.workspaceRoot);
-    const configs = files.filter((file) => anchor.holds(posix.dirname(file)));
-    const pass = yield* cached<Resolved>(
-        'playwright.hash',
-        hashArray([hashObject(settings), yield* OWN]),
-        ({ environment, scanned }) => Effect.promise(() => globWithWorkspaceContext(context.workspaceRoot, [...scanned])).pipe(Effect.map(Array.prepend(hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))))),
-        getDaemonClientEnvGeneration,
-    );
-    return yield* Effect.promise(() => createNodesFromFiles((file) => run(inferred(pass, anchor, context, settings.outputPath, file)), configs, settings, context));
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createNodes: CreateNodes = ['**/playwright.config.{js,mjs,ts,cjs,mts,cts}', nodes];
+const createNodes: CreateNodes = [
+    '**/playwright.config.{js,mjs,ts,cjs,mts,cts}',
+    inferringFiles(
+        Options,
+        run,
+        {
+            name: 'playwright.hash',
+            modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')],
+            extra: ({ environment, scanned }: Resolved, root) => Effect.promise(() => globWithWorkspaceContext(root, [...scanned])).pipe(Effect.map(Array.prepend(hashObject(Record.fromIterableWith(environment, (name) => [name, env[name] ?? null]))))),
+            steady: getDaemonClientEnvGeneration,
+        },
+        (files, { holds }) => Effect.succeed(files.filter((file) => holds(posix.dirname(file)))),
+        inferred,
+    ),
+];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

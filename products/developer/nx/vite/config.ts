@@ -1,0 +1,78 @@
+import { createRequire, findPackageJSON } from 'node:module';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Worker } from 'node:worker_threads';
+import { normalizePath } from '@nx/devkit';
+import { below, parsed, required, within } from '@rasm/nx/inference';
+import { NxError, request } from '@rasm/nx/runtime';
+import { Array, Cause, Effect, FileSystem, Option, Schema } from 'effect';
+import type { parseSync } from 'vite';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const WORKER = fileURLToPath(import.meta.resolve('#/worker'));
+const CLOUDFLARE = { plugin: '@cloudflare/vite-plugin', output: '@cloudflare/build-output-utils' } as const;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Resolution = Schema.Struct({
+    root: Schema.String,
+    library: Schema.Boolean,
+    buildable: Schema.Boolean,
+    signals: Schema.Boolean,
+    served: Schema.Boolean,
+    written: Schema.Array(Schema.String),
+    env: Schema.Struct({ directory: Schema.OptionFromNullOr(Schema.String), prefixes: Schema.Array(Schema.String) }),
+    dependencies: Schema.Array(Schema.String),
+}).annotate({
+    description:
+        'What the worker read from a Vite config through resolveConfig: the Vite root, whether it builds a library, whether vite build builds anything, whether it loads the Nx ready signal, whether vite serves it, the outDir of each environment vite build builds, the envDir its dotenv files load from with the envPrefix of the variables it exposes, and every file the build load and any serve load read',
+});
+const Exported = Schema.fromJsonString(Schema.Struct({ exports: Schema.Struct({ '.': Schema.Struct({ import: Schema.String }) }) })).annotate({ description: `The import entry of the root export of ${CLOUDFLARE.output}, the package ${CLOUDFLARE.plugin} writes its Build Output tree through` });
+const Emitted = Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String }).annotate({ description: `The Build Output root ${CLOUDFLARE.output} exports, relative to the Vite root, holding the root config and every Worker and Container ${CLOUDFLARE.plugin} writes beside the environment build folders` });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, outDir: string | undefined) {
+    const fs = yield* FileSystem.FileSystem;
+    const at = join(workspaceRoot, file);
+    const local = (to: string) => normalizePath(relative(workspaceRoot, to));
+    const resolved = request(
+        Effect.sync(() => new Worker(WORKER, { workerData: { at, outDir } })),
+        Resolution,
+        NxError.of({ _tag: 'Unloaded', tool: 'vite' }, file),
+    );
+    const [resolution, vite] = yield* Effect.all([resolved, Effect.tryPromise({ try: (): Promise<{ readonly parseSync: typeof parseSync }> => import(pathToFileURL(createRequire(at).resolve('vite')).href), catch: (cause) => new Cause.UnknownError(cause, `${file} resolves no vite`) })], { concurrency: 'unbounded' });
+    const loaded = Array.dedupe([file, ...resolution.dependencies.map(local)]).filter(within);
+    const { packages, installed } = yield* required([['vite', at], ...(yield* parsed(vite.parseSync, workspaceRoot, loaded))]);
+    const emitted = yield* Effect.forEach(
+        packages.filter((name) => name === CLOUDFLARE.plugin),
+        Effect.fnUntraced(function* (name) {
+            const unresolved = (cause: unknown) => new Cause.UnknownError(cause, `${file} resolves no ${CLOUDFLARE.output} through ${name}`);
+            const manifest = yield* Effect.reduce(
+                [name, CLOUDFLARE.output],
+                () => at,
+                (from, specifier) => Option.liftThrowable(findPackageJSON)(specifier, pathToFileURL(from)).pipe(Option.flatMap(Option.fromUndefinedOr), Effect.fromOption, Effect.mapError(unresolved), Effect.flatMap(fs.realPath)),
+            );
+            const { exports } = yield* Effect.flatMap(fs.readFileString(manifest), Schema.decodeEffect(Exported));
+            const utilities = yield* Effect.tryPromise({ try: (): Promise<unknown> => import(pathToFileURL(join(dirname(manifest), exports['.'].import)).href), catch: unresolved });
+            return (yield* Schema.decodeUnknownEffect(Emitted)(utilities)).BUILD_OUTPUT_ROOT;
+        }),
+    );
+    const folders = Array.dedupe([...resolution.written, ...emitted].map((to) => local(resolve(resolution.root, to))));
+    return {
+        type: resolution.library ? ('library' as const) : ('application' as const),
+        signals: resolution.signals,
+        served: resolution.served,
+        loaded,
+        packages,
+        installed,
+        env: { directory: resolution.env.directory.pipe(Option.map(local), Option.filter(within), Option.getOrUndefined), prefixes: resolution.env.prefixes },
+        sources: [...loaded, local(join(resolution.root, 'index.html')), ...Array.fromNullishOr(findPackageJSON(pathToFileURL(at))).map(local)],
+        ...(resolution.buildable && { folders: folders.filter((to) => !folders.some((other) => below(other)(to))) }),
+    };
+});
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { read };

@@ -2,9 +2,9 @@ import { createRequire, findPackageJSON } from 'node:module';
 import { dirname, join, posix, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { loadConfig } from '@cloudflare/config';
-import { hashArray, normalizePath, type PackageManager, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
-import { getCatalogManager, getLockFileName, hashFile, PluginCache, quoteShellArg, workspaceDataDirectory } from '@nx/devkit/internal';
-import { type Anchor, aggregated, EXEC, EXECUTORS, manifested, type Pass, recalled, type Stated, stamped, tokened, type Verbs, within } from '@rasm/nx/inference';
+import { normalizePath, type PackageManager, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
+import { getCatalogManager, getLockFileName, quoteShellArg } from '@nx/devkit/internal';
+import { type Anchor, aggregated, caching, EXEC, EXECUTORS, manifested, type Pass, type Stated, tokened, type Verbs, within } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, Record, Schema, UndefinedOr } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
@@ -95,16 +95,16 @@ const tarball = (manager: PackageManager, outputPath: string | undefined, { mani
     });
 };
 
-const plugins = Effect.fnUntraced(function* (workspaceRoot: string, row: string, manifest: string) {
-    const cache = new PluginCache<{ readonly sources: readonly string[]; readonly configs: readonly string[] } & { readonly stamp: string }>(join(workspaceDataDirectory, 'typescript-knip.hash'));
+const plugins = Effect.fnUntraced(function* (options: unknown, manifest: string) {
+    const pass = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[]; readonly configs: readonly string[] }>({ name: 'typescript-knip.hash', modules: [import.meta.url], options });
     const read = Effect.tryPromise({ try: (): Promise<unknown> => import(new URL('dist/plugins.js', pathToFileURL(manifest)).href), catch: (cause) => new Cause.UnknownError(cause, `${manifest} holds no knip plugin map at dist/plugins.js`) }).pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(Plugged)),
-        Effect.map(({ Plugins }) => ({ sources: [], configs: Array.dedupe(Object.values(Plugins).flatMap(({ config, isRootOnly = false }) => Array.cartesianWith([isRootOnly ? '{workspaceRoot}' : '{workspaceRoot}/**'], Schema.is(Globs)(config) ? config : [], posix.join))) })),
+        Effect.map(({ Plugins }) => ({ sources: [], installed: [manifest], configs: Array.dedupe(Object.values(Plugins).flatMap(({ config, isRootOnly = false }) => Array.cartesianWith([isRootOnly ? '{workspaceRoot}' : '{workspaceRoot}/**'], Schema.is(Globs)(config) ? config : [], posix.join))) })),
     );
-    return (yield* recalled(cache, hashArray([row, manifest, hashFile(manifest)]), stamped(workspaceRoot), read, () => cache.writeToDisk())).configs;
+    return (yield* pass.recall(manifest, read)).configs;
 });
 
-const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageManager, knipConfig: string | undefined, row: string, { manifest: { jscpd }, stated }: { readonly manifest: typeof Manifest.Type; readonly stated: Stated }) {
+const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageManager, knipConfig: string | undefined, options: unknown, { manifest: { jscpd }, stated }: { readonly manifest: typeof Manifest.Type; readonly stated: Stated }) {
     const { workspaceRoot } = anchor;
     const { prune } = MANAGERS[manager];
     const pruned = [[manager, ...prune]];
@@ -113,11 +113,15 @@ const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageM
     const configured = Option.orElse(yield* Effect.findFirst(['.jscpd.json', '.config/jscpd.json', '.config/.jscpd.json'], (at) => FileSystem.FileSystem.use((fs) => fs.exists(join(workspaceRoot, at)))), () => Option.liftPredicate(MANIFEST, () => jscpd !== undefined));
     const current = yield* Effect.gen(function* () {
         const config = yield* Effect.fromOption(configured);
-        const cache = new PluginCache<{ readonly sources: readonly string[] } & typeof Scanned.Type & { readonly stamp: string }>(join(workspaceDataDirectory, 'typescript-jscpd.hash'));
-        const scanned = Effect.map(spawned(['jscpd', '--debug', '.'], { cwd: workspaceRoot }).pipe(Effect.flatMap(Schema.decodeEffect(Scanned))), (read) => ({ sources: [config, ...(installed('jscpd', join(workspaceRoot, MANIFEST)) ? [lock] : [])], ...read }));
-        return yield* recalled(cache, hashArray([row, config]), stamped(workspaceRoot), scanned, () => cache.writeToDisk());
+        const pass = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[] } & typeof Scanned.Type>({ name: 'typescript-jscpd.hash', modules: [import.meta.url], options });
+        const scanned = Effect.map(spawned(['jscpd', '--debug', '.'], { cwd: workspaceRoot }).pipe(Effect.flatMap(Schema.decodeEffect(Scanned))), (read) => ({
+            sources: [config],
+            installed: Array.fromNullishOr(UndefinedOr.liftThrowable(findPackageJSON)('jscpd', pathToFileURL(join(workspaceRoot, MANIFEST)))),
+            ...read,
+        }));
+        return yield* pass.recall(config, scanned);
     }).pipe(Effect.catchNoSuchElement);
-    const plugged = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(UndefinedOr.liftThrowable(findPackageJSON)('knip', pathToFileURL(join(workspaceRoot, MANIFEST)))), (manifest) => plugins(workspaceRoot, row, manifest)));
+    const plugged = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(UndefinedOr.liftThrowable(findPackageJSON)('knip', pathToFileURL(join(workspaceRoot, MANIFEST)))), (manifest) => plugins(options, manifest)));
     const checks = Record.getSomes<string, TargetConfiguration>({
         jscpd: Option.zipWith(configured, current, (config, { pattern, ignore }) => ({
             command: 'jscpd .',
@@ -161,7 +165,7 @@ const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageM
     );
 });
 
-const worker = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageManager, stated: Stated, file: string, recall: Pass<{ readonly sources: readonly string[] }>['recall']) {
+const worker = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageManager, stated: Stated, file: string, recall: Pass<{ readonly sources: readonly string[]; readonly installed: readonly string[] }>['recall']) {
     const fs = yield* FileSystem.FileSystem;
     const [root, at] = [dirname(file), join(anchor.workspaceRoot, file)];
     const unresolved = (cause: unknown) => new Cause.UnknownError(cause, `${file} resolves no @cloudflare/config through cf`);
@@ -170,7 +174,7 @@ const worker = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageMana
         const { exports } = yield* fs.readFileString(configured).pipe(Effect.flatMap(Schema.decodeEffect(Exported)));
         const cloudflare = yield* Effect.tryPromise({ try: (): Promise<{ readonly loadConfig: typeof loadConfig }> => import(pathToFileURL(join(dirname(configured), exports['.'].import)).href), catch: unresolved });
         const { dependencies } = yield* Effect.tryPromise({ try: () => cloudflare.loadConfig(at), catch: (cause) => new Cause.UnknownError(cause, `${file} does not load as a Cloudflare config`) });
-        return { sources: Array.dedupe([file, ...[...dependencies].map((dependency) => normalizePath(relative(anchor.workspaceRoot, dependency)))]).filter(within) };
+        return { sources: Array.dedupe([file, ...[...dependencies].map((dependency) => normalizePath(relative(anchor.workspaceRoot, dependency)))]).filter(within), installed: [...Array.fromNullishOr(UndefinedOr.liftThrowable(findPackageJSON)('cf', pathToFileURL(at))), configured] };
     });
     const { sources } = yield* recall(file, read);
     const typed = installed('@cloudflare/workers-types', at);

@@ -1,53 +1,22 @@
-import { dirname, join, posix, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { Worker } from 'node:worker_threads';
-import { type CreateNodes, type CreateNodesContext, createNodesFromFiles, normalizePath } from '@nx/devkit';
+import { dirname, posix } from 'node:path';
+import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { getRootTsConfigFileName } from '@nx/js';
 import web from '@nx/web/package.json' with { type: 'json' };
-import { aggregated, type Anchor, anchored, EXECUTORS, extended, fingerprinted, inferring, inside, manifested, namedInput, owned, type Pass, required, tokened, type Verbs, within } from '@rasm/nx/inference';
-import { NxError, request, run } from '@rasm/nx/runtime';
+import { aggregated, type Anchor, EXECUTORS, extended, inferringFiles, manifested, namedInput, owned, type Pass, tokened, type Verbs } from '@rasm/nx/inference';
+import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Option, Predicate, Schema } from 'effect';
+import { read } from '#/config';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Resolved = Effect.Success<ReturnType<typeof read>>;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const OWN = fingerprinted(import.meta.dirname);
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Options = Schema.Struct({ outputPath: Schema.OptionFromOptionalKey(Schema.String) }).annotate({ description: 'outputPath: workspace folder storybook build writes to, {projectName} naming the project, absent writes storybook-static in the project' });
-const Loaded = Schema.Struct({ named: Schema.Array(Schema.String), stories: Schema.Array(Schema.Struct({ directory: Schema.String, files: Schema.String })), loaded: Schema.Array(Schema.Tuple([Schema.String, Schema.String, Schema.String])) }).annotate({
-    description: 'The framework and addon package names Storybook read from a main config, each stories folder relative to the workspace root with its file glob, and the resolved URL, specifier, and importing module URL of every import its load resolved',
-});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const braced = (glob: string): string => {
-    const flat = glob.replaceAll(/@\((?<choices>[^()]*)\)/gu, (_group, choices: string) => `{${choices.replaceAll('|', ',')}}`);
-    return flat === glob ? glob : braced(flat);
-};
-
-const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string) {
-    const main = join(workspaceRoot, file);
-    const { named, stories, loaded } = yield* request(
-        Effect.sync(() => new Worker(new URL(import.meta.resolve('#/worker')), { workerData: [main, workspaceRoot] })),
-        Loaded,
-        NxError.of({ _tag: 'Unloaded', tool: 'storybook' }, file),
-    );
-    const local = Option.liftThrowable((url: string) => normalizePath(relative(workspaceRoot, fileURLToPath(url))));
-    const imported = Array.getSomes(loaded.map(([, specifier, parent]) => Option.as(Option.filter(local(parent), within), [specifier, parent] as const)));
-    const [{ packages: framed, linked }, { packages: reached }] = yield* Effect.all([required(named.map((name) => [name, main] as const)), required(imported)]);
-    return {
-        packages: [...framed, ...reached],
-        linked,
-        globs: Array.dedupe(stories.map(({ directory, files }) => posix.join(directory, braced(files)))).filter(inside('.')),
-        sources: Array.dedupe(Array.getSomes(loaded.map(([url]) => local(url)))).filter(within),
-    };
-});
 
 const targets = (root: string, { packages, linked, globs, sources }: Resolved, chain: readonly string[], production: boolean, output: Option.Option<string>, exec: string): Verbs => {
     const inputs = [
@@ -106,24 +75,20 @@ const targets = (root: string, { packages, linked, globs, sources }: Resolved, c
     };
 };
 
-const inferred = Effect.fnUntraced(function* (pass: Pass<Resolved>, anchor: Anchor, context: CreateNodesContext, output: Option.Option<string>, file: string) {
+const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>, { outputPath }: typeof Options.Type, context: CreateNodesContext, anchor: Anchor) {
     const root = dirname(dirname(file));
     const resolved = yield* pass.recall(file, read(context.workspaceRoot, file));
     const stated = yield* manifested(context.workspaceRoot, root);
-    const chain = extended(context.workspaceRoot, root).filter((config) => !owned(root)(config) && config !== getRootTsConfigFileName());
-    return { projects: { [root]: { root, metadata: { technologies: ['storybook'] }, targets: aggregated(targets(root, resolved, chain, namedInput(root, context) === 'production', output, pass.exec), stated, 'storybook', anchor) } } };
-});
-
-const nodes = inferring(Options, run, function* (files, settings, context, cached) {
-    const anchor = anchored(context.workspaceRoot);
-    const mains = files.filter((file) => anchor.holds(dirname(dirname(file))));
-    const pass = yield* cached<Resolved>('storybook.hash', yield* OWN);
-    return yield* Effect.promise(() => createNodesFromFiles((file) => run(inferred(pass, anchor, context, settings.outputPath, file)), mains, settings, context));
+    const chain = extended(anchor, root).filter((config) => !owned(root)(config) && config !== getRootTsConfigFileName());
+    return { projects: { [root]: { root, metadata: { technologies: ['storybook'] }, targets: aggregated(targets(root, resolved, chain, namedInput(root, context) === 'production', outputPath, pass.exec), stated, 'storybook', anchor) } } };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createNodes: CreateNodes = ['**/.storybook/main.{js,ts,jsx,tsx,mjs,mts,mtsx,cjs,cts,ctsx}', nodes];
+const createNodes: CreateNodes = [
+    '**/.storybook/main.{js,ts,jsx,tsx,mjs,mts,mtsx,cjs,cts,ctsx}',
+    inferringFiles(Options, run, { name: 'storybook.hash', modules: [import.meta.resolve('#/config'), import.meta.resolve('#/worker')] }, (files, { holds }) => Effect.succeed(files.filter((file) => holds(dirname(dirname(file))))), inferred),
+];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

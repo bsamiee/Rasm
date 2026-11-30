@@ -1,13 +1,12 @@
 import { join, posix, relative, resolve } from 'node:path';
-import { type CreateNodes, type CreateNodesResultArray, hashArray, normalizePath } from '@nx/devkit';
-import { readModulePackageJson } from '@nx/devkit/internal';
-import { aggregated, anchored, EXECUTORS, fingerprinted, inferring, within } from '@rasm/nx/inference';
+import { type CreateNodes, type CreateNodesResultArray, detectPackageManager, hashArray, normalizePath } from '@nx/devkit';
+import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
+import { aggregated, anchored, caching, EXECUTORS, inferring, within } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Config, Effect, FileSystem, Option, Record, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const OWN = fingerprinted(import.meta.dirname);
 const MANIFEST = 'package.json';
 const ENGINE = 'docker';
 const CLIENTS: ReadonlySet<string> = new Set(['testcontainers', '@pulumi/docker']);
@@ -23,7 +22,7 @@ const Required = Schema.fromJsonString(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const nodes = inferring(Schema.Struct({}), run, function* (files, _, { workspaceRoot }, cached) {
+const nodes = inferring(Schema.Struct({}), run, function* (files, _, { workspaceRoot }) {
     const [fs, anchor] = [yield* FileSystem.FileSystem, anchored(workspaceRoot)];
     const colima = {
         install: {
@@ -81,7 +80,7 @@ const nodes = inferring(Schema.Struct({}), run, function* (files, _, { workspace
         ({ root, verbs }) => [MANIFEST, { projects: { [root]: { root, name: ENGINE, targets: aggregated(verbs, {}, ENGINE, anchor) } } }] as const,
     );
     const sources = files.filter((file) => anchor.holds(posix.dirname(file)));
-    const pass = yield* cached<{ readonly sources: readonly string[]; readonly tagged: readonly string[] }>('docker.hash', yield* OWN);
+    const pass = yield* caching<{ readonly sources: readonly string[]; readonly tagged: readonly string[] }>({ name: 'docker.hash', modules: [import.meta.url] });
     const tagging = Effect.filter(
         sources,
         Effect.fnUntraced(function* (file) {
@@ -92,7 +91,7 @@ const nodes = inferring(Schema.Struct({}), run, function* (files, _, { workspace
         }),
         { concurrency: 'unbounded' },
     );
-    const { tagged } = yield* pass.recall(hashArray(sources), tagging.pipe(Effect.map((held) => ({ sources, tagged: held }))));
+    const { tagged } = yield* pass.recall(hashArray(sources), tagging.pipe(Effect.map((held) => ({ sources: [getLockFileName(detectPackageManager(workspaceRoot)), ...sources], tagged: held }))));
     return [...Option.toArray(engine), ...tagged.map((file): CreateNodesResultArray[number] => [file, { projects: { [posix.dirname(file)]: { root: posix.dirname(file), tags: ['host:docker'] } } }])];
 });
 

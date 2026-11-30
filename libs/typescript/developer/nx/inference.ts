@@ -1,21 +1,26 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import { cwd } from 'node:process';
 import { layer as pathLayer } from '@effect/platform-node/NodePath';
-import { type CreateNodesContext, detectPackageManager, hashArray, normalizePath, type NxJsonConfiguration, type PackageManager, readJsonFile, type TargetConfiguration } from '@nx/devkit';
-import { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, getLockFileName, getNamedInputs, hashFile, hashWithWorkspaceContext, mergeTargetConfigurations, type PackageJson, PluginCache, parseExecutor, readModulePackageJson, workspaceDataDirectory } from '@nx/devkit/internal';
-import { walkTsconfigExtendsChain } from '@nx/js/internal';
-import { Array, Context, Effect, Equal, FileSystem, Filter, Function, identity, MutableRef, Option, Path, Predicate, pipe, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { AggregateCreateNodesError, type CreateNodesContext, type CreateNodesResult, createNodesFromFiles, detectPackageManager, hashArray, normalizePath, type NxJsonConfiguration, type PackageManager, readJsonFile, type TargetConfiguration } from '@nx/devkit';
+import { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, getNamedInputs, hashFile, hashObject, hashWithWorkspaceContext, mergeTargetConfigurations, type PackageJson, PluginCache, parseExecutor, readModulePackageJson, workspaceDataDirectory } from '@nx/devkit/internal';
+import { type RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
+import { Array, Context, Effect, Equal, FileSystem, Filter, Function, flow, identity, MutableRef, Option, Path, Predicate, pipe, Record, Result, Schema, type Scope, Struct, UndefinedOr } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
+import { legible } from '#/runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Verbs = Readonly<Record<string, Readonly<Record<string, TargetConfiguration>>>>;
 type Stated = typeof Stated.Type;
 type Anchor = ReturnType<typeof anchored>;
-type Pass<C extends { readonly sources: readonly string[] }> = Effect.Success<ReturnType<typeof caching<C>>>;
+interface Read {
+    readonly sources: readonly string[];
+    readonly installed?: readonly string[];
+}
+type Pass<C extends Read> = Effect.Success<ReturnType<typeof caching<C>>>;
 type Parse = (file: string, text: string) => { readonly module: { readonly staticImports: readonly { readonly moduleRequest: { readonly value: string }; readonly entries: readonly { readonly isType: boolean }[] }[] } };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -42,8 +47,6 @@ const hostPath = Path.Path.pipe(Effect.service, Effect.provide(pathLayer), Effec
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fingerprinted = (folder: string) => Effect.succeed(hashArray([...Array.fromNullishOr(hashFile(import.meta.filename)), ...Array.flatMap(readdirSync(folder).toSorted(), (name) => Array.fromNullishOr(hashFile(join(folder, name))).flatMap((hash) => [name, hash]))]));
-
 const inside = (folder: string) => (file: string) => Option.isSome(hostPath.resolveWithin(folder, hostPath.relative(folder, file)));
 
 const below = (folder: string) => Predicate.and(inside(folder), (file: string) => relative(folder, file) !== '');
@@ -60,7 +63,22 @@ const tagged = ({ release }: NxJsonConfiguration) => Array.dedupe([...Array.ensu
 
 const anchored = (workspaceRoot: string) => {
     const member = buildPackageJsonWorkspacesMatcher(buildPackageJsonPatterns(workspaceRoot, (file: string) => readJsonFile<PackageJson>(join(workspaceRoot, file))));
-    return { workspaceRoot, holds: (root: string) => existsSync(join(workspaceRoot, root, 'project.json')) || (member(posix.join(root, 'package.json')) && existsSync(join(workspaceRoot, root, 'package.json'))) } as const;
+    const holds = (root: string) => existsSync(join(workspaceRoot, root, 'project.json')) || (member(posix.join(root, 'package.json')) && existsSync(join(workspaceRoot, root, 'package.json')));
+    const packages = new Map<string, Map<string, Option.Option<{ readonly packageJson: PackageJson; readonly folder: string }>>>();
+    return {
+        workspaceRoot,
+        holds,
+        held: (specifier: string, from: string) =>
+            packages
+                .getOrInsertComputed(from, () => new Map())
+                .getOrInsertComputed(specifier, () =>
+                    Option.liftThrowable(readModulePackageJson)(specifier, [from]).pipe(
+                        Option.map(({ path, packageJson }) => ({ packageJson, folder: dirname(path) })),
+                        Option.filter(Predicate.mapInput(Predicate.and(within, holds), ({ folder }) => normalizePath(relative(workspaceRoot, folder)))),
+                    ),
+                ),
+        configs: new Map() satisfies RawTsconfigJsonCache,
+    } as const;
 };
 
 const above = (folder: string): readonly string[] =>
@@ -69,57 +87,93 @@ const above = (folder: string): readonly string[] =>
         Option.map((at: string) => [at, Option.liftPredicate(posix.dirname(at), (up) => up !== at)] as const),
     );
 
-const extended = (workspaceRoot: string, root: string): readonly string[] => {
+const extended = ({ workspaceRoot, configs }: Anchor, root: string): readonly string[] => {
     const files: string[] = [];
     Option.toArray(Array.findFirst(above(root), (at) => Option.liftPredicate(join(workspaceRoot, at, 'tsconfig.json'), existsSync))).forEach((config) =>
-        walkTsconfigExtendsChain(config, (at) => {
-            files.push(at);
-            return 'continue';
-        }),
+        walkTsconfigExtendsChain(
+            config,
+            (at) => {
+                files.push(at);
+                return 'continue';
+            },
+            { jsonCache: configs },
+        ),
     );
     return files.map((at) => normalizePath(relative(workspaceRoot, at))).filter(within);
 };
 
 const stamped = (workspaceRoot: string) => (sources: readonly string[]) => Array.match(sources, { onEmpty: () => Effect.succeed(hashArray([])), onNonEmpty: (globs) => Effect.promise(() => hashWithWorkspaceContext(workspaceRoot, [...globs])) });
 
-const recalled = Effect.fnUntraced(function* <A extends { readonly sources: readonly string[] }, E, R>(cache: PluginCache<A & { readonly stamp: string }>, key: string, stamp: (sources: readonly string[], entry: A) => Effect.Effect<string>, fresh: Effect.Effect<NoInfer<A>, E, R>, stored: () => unknown) {
-    return yield* Option.match(yield* Effect.findFirst(Array.fromNullishOr(cache.get(key)), (held) => Effect.map(stamp(held.sources, held), Equal.equals(held.stamp))), {
-        onSome: Effect.succeed,
-        onNone: Effect.fnUntraced(function* () {
-            const read = yield* fresh;
-            const entry = { ...read, stamp: yield* stamp(read.sources, read) };
-            cache.set(key, entry);
-            stored();
-            return entry;
-        }),
-    });
-});
-
-const caching = Effect.fnUntraced(function* <C extends { readonly sources: readonly string[] }>(name: string, digest: string, extra: (entry: C) => Effect.Effect<readonly string[]> = () => Effect.succeed([]), steady: () => unknown = Function.constUndefined) {
+const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
+    name,
+    modules,
+    options,
+    extra = () => Effect.succeed([]),
+    steady = Function.constUndefined,
+    keep = Function.constTrue,
+    depth = 1,
+}: {
+    readonly name: string;
+    readonly modules: readonly string[];
+    readonly options?: unknown;
+    readonly extra?: (entry: C, root: string) => Effect.Effect<readonly string[], X>;
+    readonly steady?: () => unknown;
+    readonly keep?: (entry: C) => boolean;
+    readonly depth?: number;
+}) {
     const root = yield* Root;
-    const manager = detectPackageManager(root);
-    const [stored, lock, reading] = [MutableRef.make(false), getLockFileName(manager), steady()];
+    const files = yield* Effect.forEach(modules, (module) => hostPath.fromFileUrl(new URL(module)));
+    const digest = hashArray([...[import.meta.filename, ...files].flatMap((file) => Array.fromNullishOr(hashFile(file))), hashObject({ options })]);
+    const [stored, reading] = [MutableRef.make(false), steady()];
     const cache = yield* Effect.acquireRelease(
-        Effect.sync(() => new PluginCache<C & { readonly stamp: string }>(join(workspaceDataDirectory, name))),
+        Effect.sync(() => new PluginCache<readonly (C & { readonly stamp: string })[]>(join(workspaceDataDirectory, name))),
         (opened) => Effect.sync(() => opened.writeToDisk()).pipe(Effect.when(Effect.sync(() => MutableRef.get(stored) && steady() === reading))),
     );
-    return {
-        recall: <E, R>(key: string, fresh: Effect.Effect<C, E, R>) =>
-            recalled(
-                cache,
-                hashArray([digest, key]),
-                (sources, entry) => Effect.zipWith(stamped(root)([lock, ...sources]), extra(entry), (held, more) => hashArray([held, ...more])),
-                fresh,
-                () => MutableRef.set(stored, true),
-            ),
-        exec: EXEC[manager],
-    };
+    const slot = (key: string) => hashArray([digest, key]);
+    const stamp = (entry: C) => Effect.zipWith(stamped(root)(entry.sources), extra(entry, root), (held, more) => hashArray([held, ...(entry.installed ?? []).flatMap((at) => [at, ...Array.fromNullishOr(hashFile(at))]), ...more]));
+    const held = (key: string) => Effect.findFirst(cache.get(slot(key)) ?? [], (entry) => Effect.map(stamp(entry), Equal.equals(entry.stamp)));
+    const store = (key: string) =>
+        Effect.fnUntraced(function* (read: C) {
+            const entry = { ...read, stamp: yield* stamp(read) };
+            yield* Effect.when(
+                Effect.sync(() => {
+                    cache.set(slot(key), [entry, ...Array.take(cache.get(slot(key)) ?? [], depth - 1)]);
+                    MutableRef.set(stored, true);
+                }),
+                Effect.succeed(keep(read)),
+            );
+            return entry;
+        });
+    const sorted = ([key, entry]: readonly [string, Option.Option<C & { readonly stamp: string }>]) => Option.match(entry, { onNone: () => Result.fail(key), onSome: (hit) => Result.succeed([key, Result.succeed(hit)] as const) });
+    const renewed = <F>([key, result]: readonly [string, Result.Result<C, F>]): Effect.Effect<Result.Result<C & { readonly stamp: string }, F>, X> => Result.match(result, { onFailure: (failure) => Effect.succeed(Result.fail(failure)), onSuccess: flow(store(key), Effect.map(Result.succeed)) });
+    const recall = <E, R>(key: string, fresh: Effect.Effect<C, E, R>) => Effect.flatMap(held(key), Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(fresh, store(key)) }));
+    const recallAll = Effect.fnUntraced(function* <F, E, R>(keys: readonly string[], fresh: (missed: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<ReadonlyMap<string, Result.Result<C, F>>, E, R>) {
+        const found = yield* Effect.forEach(keys, held, { concurrency: 'unbounded' });
+        const [kept, missed] = Array.partition(Array.zip(keys, found), sorted);
+        const read = yield* Array.match(missed, { onEmpty: () => Effect.succeed(new Map<string, Result.Result<C, F>>()), onNonEmpty: fresh });
+        const results = yield* Effect.forEach(read, renewed, { concurrency: 'unbounded' });
+        return new Map<string, Result.Result<C & { readonly stamp: string }, F>>([...kept, ...Array.zip([...read.keys()], results)]);
+    });
+    return { recall, recallAll, exec: EXEC[detectPackageManager(root)] };
 });
 
-const inferring = <S extends Schema.Decoder<unknown>, A, R>(options: S, entered: <B, E>(effect: Effect.Effect<B, E, R>) => Promise<B>, body: (files: readonly string[], settings: S['Type'], context: CreateNodesContext, cached: typeof caching) => Effect.fn.Return<A, Error, NoInfer<R>>) => {
+const inferring = <S extends Schema.Decoder<unknown>, A, R>(options: S, entered: <B, E>(effect: Effect.Effect<B, E, R>) => Promise<B>, body: (files: readonly string[], settings: S['Type'], context: CreateNodesContext) => Effect.fn.Return<A, Error, NoInfer<R>>) => {
     const inferred = Effect.fnUntraced(body);
-    return (files: readonly string[], raw: unknown, context: CreateNodesContext) => entered(Effect.flatMap(Schema.decodeEffect(options)(raw ?? {}), (settings) => inferred(files, settings, context, caching)).pipe(Effect.provideService(Root, context.workspaceRoot)));
+    return (files: readonly string[], raw: unknown, context: CreateNodesContext) => entered(Effect.flatMap(Schema.decodeEffect(options)(raw ?? {}), (settings) => inferred(files, settings, context)).pipe(Effect.provideService(Root, context.workspaceRoot)));
 };
+
+const inferringFiles = <S extends Schema.Decoder<unknown>, C extends Read, R>(
+    options: S,
+    entered: <B, E>(effect: Effect.Effect<B, E, R | Scope.Scope>) => Promise<B>,
+    cache: Omit<Parameters<typeof caching<C>>[0], 'options'>,
+    select: (files: readonly string[], anchor: Anchor) => Effect.Effect<readonly string[]>,
+    infer: (file: string, pass: Pass<C>, settings: S['Type'], context: CreateNodesContext, anchor: Anchor) => Effect.Effect<CreateNodesResult, Error, R | Scope.Scope>,
+) =>
+    inferring(options, entered, function* (files, settings, context) {
+        const anchor = anchored(context.workspaceRoot);
+        const [pass, selected] = yield* Effect.all([caching<C>({ ...cache, options: settings }), select(files, anchor)]);
+        return yield* Effect.tryPromise({ try: () => createNodesFromFiles((file) => entered(infer(file, pass, settings, context, anchor)), selected, settings, context), catch: (cause) => (cause instanceof AggregateCreateNodesError ? cause : new AggregateCreateNodesError([[null, legible(cause)]], [])) });
+    });
 
 const manifested = Effect.fnUntraced(function* (workspaceRoot: string, root: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -140,22 +194,17 @@ const parsed = Effect.fnUntraced(function* (parse: Parse, workspaceRoot: string,
 
 const required = Effect.fnUntraced(function* (imports: readonly (readonly [specifier: string, from: string])[]) {
     const fs = yield* FileSystem.FileSystem;
-    const found = Array.filterMap(imports, ([specifier, from]) => (specifier.startsWith('.') || specifier.startsWith('#') || isAbsolute(specifier) || URL.canParse(specifier) ? Result.failVoid : Result.fromNullishOr(UndefinedOr.liftThrowable(findPackageJSON)(specifier, from), Function.constVoid)));
-    const manifests = yield* Effect.forEach(Array.dedupe(found), (at) => fs.realPath(at), { concurrency: 'unbounded' });
+    const installed = Array.dedupe(Array.filterMap(imports, ([specifier, from]) => (specifier.startsWith('.') || specifier.startsWith('#') || isAbsolute(specifier) || URL.canParse(specifier) ? Result.failVoid : Result.fromNullishOr(UndefinedOr.liftThrowable(findPackageJSON)(specifier, from), Function.constVoid))));
+    const manifests = yield* Effect.forEach(installed, (at) => fs.realPath(at), { concurrency: 'unbounded' });
     const read = yield* Effect.forEach(Array.dedupe(manifests), (at) => Effect.map(Effect.flatMap(fs.readFileString(at), Schema.decodeEffect(Named)), ({ name }) => (at.split(sep).includes('node_modules') ? Result.succeed(name) : Result.fail({ name, folder: dirname(at) }))), { concurrency: 'unbounded' });
     const [packages, linked] = Array.partition(read, identity);
-    return { packages: Array.dedupe(packages), linked: Array.dedupe(linked.map(({ name }) => name)), folders: linked.map(({ folder }) => folder) };
+    return { packages: Array.dedupe(packages), linked: Array.dedupe(linked.map(({ name }) => name)), folders: linked.map(({ folder }) => folder), installed };
 });
 
 const removable = (tools: Verbs) => Record.collect(tools, (verb, held) => Record.keys(Record.filter(held, ({ outputs = [] }) => outputs.length > 0)).map((tool) => `${verb}--${tool}`)).flat();
 
-const aggregated = (verbs: Verbs, stated: Stated, technology: string, { workspaceRoot, holds }: Anchor, own: Readonly<Record<string, TargetConfiguration>> = {}): Record<string, TargetConfiguration> => {
+const aggregated = (verbs: Verbs, stated: Stated, technology: string, { workspaceRoot, held }: Anchor, own: Readonly<Record<string, TargetConfiguration>> = {}): Record<string, TargetConfiguration> => {
     const unstated = ['default', '^default'];
-    const held = (specifier: string, from: string) =>
-        Option.liftThrowable(readModulePackageJson)(specifier, [from]).pipe(
-            Option.map(({ path, packageJson }) => ({ packageJson, folder: dirname(path) })),
-            Option.filter(Predicate.mapInput(Predicate.and(within, holds), ({ folder }) => normalizePath(relative(workspaceRoot, folder)))),
-        );
     const provided = (target: TargetConfiguration): TargetConfiguration =>
         Option.fromUndefinedOr(target.executor).pipe(
             Option.map(parseExecutor),
@@ -188,4 +237,4 @@ const aggregated = (verbs: Verbs, stated: Stated, technology: string, { workspac
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { above, aggregated, type Anchor, anchored, below, EXEC, EXECUTORS, extended, fingerprinted, inferring, inside, manifested, Named, namedInput, owned, parsed, type Pass, PLATFORM, recalled, removable, required, Stated, stamped, tagged, tokened, type Verbs, within };
+export { above, aggregated, type Anchor, anchored, below, caching, EXEC, EXECUTORS, extended, inferring, inferringFiles, inside, manifested, Named, namedInput, owned, parsed, type Pass, PLATFORM, removable, required, Stated, tagged, tokened, type Verbs, within };

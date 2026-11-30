@@ -121,4 +121,4 @@ const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batched, dried, executor, NxError, request, type Run, run, runner, spawned, Words };
+export { batched, dried, executor, legible, NxError, request, type Run, run, runner, spawned, Words };

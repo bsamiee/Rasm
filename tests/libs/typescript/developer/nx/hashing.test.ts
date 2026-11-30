@@ -2,8 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
-import { resetWorkspaceContext } from '@nx/devkit/internal';
-import { aggregated, anchored, EXECUTORS, fingerprinted, inferring, removable, stamped } from '@rasm/nx/inference';
+import { aggregated, anchored, caching, EXECUTORS, inferring, removable } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { it, type Workspace } from '@rasm/testing/nx';
 import { Effect, Schema } from 'effect';
@@ -55,19 +54,19 @@ const executing = (executor: string): { readonly createNodes: CreateNodes } => (
     ],
 });
 
-const caching: { readonly createNodes: CreateNodes } = {
+const reading = (sources: readonly string[], modules: readonly string[]): { readonly createNodes: CreateNodes } => ({
     createNodes: [
         'tool.lock',
-        inferring(Schema.Struct({}), run, function* (files, _, { workspaceRoot }, cached) {
-            const pass = yield* cached<{ readonly sources: readonly string[]; readonly read: string }>('suite.hash', 'suite');
+        inferring(Schema.Struct({}), run, function* (files, _, { workspaceRoot }) {
+            const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: string }>({ name: 'suite.hash', modules: modules.map((at) => pathToFileURL(join(workspaceRoot, at)).href) });
             const { read } = yield* pass.recall(
                 'tool.lock',
-                Effect.sync(() => ({ sources: [], read: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') })),
+                Effect.sync(() => ({ sources, read: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') })),
             );
             return files.map((file) => [file, { projects: { lib: { root: 'lib', name: 'lib', metadata: { description: read } } } }] as const);
         }),
     ],
-};
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -105,46 +104,21 @@ describe('executor package inputs', () => {
     });
 });
 
-describe('source stamps', () => {
-    it.for([
-        { sources: [], edited: { 'tools/deep/index.ts': 'export const deep = 2;\n' }, changes: false },
-        { sources: ['tools/shared/index.ts'], edited: { 'tools/deep/index.ts': 'export const deep = 2;\n' }, changes: false },
-        { sources: ['tools/shared/index.ts'], edited: { 'tools/shared/index.ts': 'export const shared = 2;\n' }, changes: true },
-    ])('stamps $sources anew ($changes) after editing $edited', async ({ sources, edited, changes }, { workspace }) => {
-        const stamp = (files: Readonly<Record<string, string>>) => {
-            workspace.write(files);
-            resetWorkspaceContext();
-            return Effect.runPromise(stamped(workspace.root)(sources));
-        };
-        const before = await stamp(provider);
-
-        const after = await stamp(edited);
-
-        expect(before === after).toBe(!changes);
-    });
-});
-
 describe('cache passes', () => {
-    it('reads a cached entry anew after an edit of the package manager lock', async ({ workspace }) => {
-        await workspace.write({ 'package.json': '{ "name": "repo", "private": true }', 'nx.json': '{}', 'pnpm-lock.yaml': 'lockfileVersion: 9.0\n', 'tool.lock': 'first\n', 'read.txt': 'first', 'lib/index.ts': '' }).graph(caching);
-        const kept = await workspace.write({ 'read.txt': 'second' }).graph(caching);
-
-        const graph = await workspace.write({ 'pnpm-lock.yaml': 'lockfileVersion: 9.1\n' }).graph(caching);
-
-        expect([kept.nodes['lib']?.data.metadata?.description, graph.nodes['lib']?.data.metadata?.description]).toStrictEqual(['first', 'second']);
-    });
-});
-
-describe('plugin fingerprints', () => {
     it.for([
-        { edited: { 'plugin/nested/index.ts': 'export const nested = 1;\n' }, changes: false },
-        { edited: { 'plugin/index.ts': 'export const plugin = 2;\n' }, changes: true },
-    ])('fingerprints the plugin folder anew ($changes) after writing $edited', async ({ edited, changes }, { workspace }) => {
-        const before = await Effect.runPromise(fingerprinted(join(workspace.write({ 'plugin/index.ts': 'export const plugin = 1;\n' }).root, 'plugin')));
+        { sources: [], modules: [], edited: { 'tools/deep/index.ts': 'export const deep = 2;\n' }, rereads: false },
+        { sources: [], modules: [], edited: { 'pnpm-lock.yaml': 'lockfileVersion: 9.1\n' }, rereads: false },
+        { sources: ['tools/shared/index.ts'], modules: [], edited: { 'tools/deep/index.ts': 'export const deep = 2;\n' }, rereads: false },
+        { sources: ['tools/shared/index.ts'], modules: [], edited: { 'tools/shared/index.ts': 'export const shared = 2;\n' }, rereads: true },
+        { sources: [], modules: ['plugin/index.ts'], edited: { 'plugin/nested/index.ts': 'export const nested = 1;\n' }, rereads: false },
+        { sources: [], modules: ['plugin/index.ts'], edited: { 'plugin/index.ts': 'export const plugin = 2;\n' }, rereads: true },
+    ])('reads an entry holding $sources and keyed by $modules anew ($rereads) after writing $edited', async ({ sources, modules, edited, rereads }, { workspace }) => {
+        await workspace.write({ ...provider, 'pnpm-lock.yaml': 'lockfileVersion: 9.0\n', 'tool.lock': 'first\n', 'read.txt': 'first', 'lib/index.ts': '', 'plugin/index.ts': 'export const plugin = 1;\n' }).graph(reading(sources, modules));
+        const kept = await workspace.write({ 'read.txt': 'second' }).graph(reading(sources, modules));
 
-        const after = await Effect.runPromise(fingerprinted(join(workspace.write(edited).root, 'plugin')));
+        const graph = await workspace.write(edited).graph(reading(sources, modules));
 
-        expect(before === after).toBe(!changes);
+        expect([kept.nodes['lib']?.data.metadata?.description, graph.nodes['lib']?.data.metadata?.description]).toStrictEqual(['first', rereads ? 'second' : 'first']);
     });
 });
 

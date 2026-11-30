@@ -1,7 +1,7 @@
 import { join, posix } from 'node:path';
 import { AggregateCreateNodesError, type CreateNodes, type ProjectConfiguration } from '@nx/devkit';
 import { emitPluginWorkerLog } from '@nx/devkit/internal';
-import { anchored, fingerprinted, inferring, manifested, Named } from '@rasm/nx/inference';
+import { anchored, caching, inferring, manifested, Named } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Option, type Record, Schema, String, Struct } from 'effect';
 import { multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
@@ -12,7 +12,6 @@ import { LOCK, located, Metadata, SCHEMA } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const OWN = fingerprinted(import.meta.dirname);
 const METADATA = ['uv', '--color', 'never', 'workspace', 'metadata', '--frozen', '--preview-features', 'workspace-metadata', '--output-version', SCHEMA, '--quiet'] as const;
 const LISTED = ['uv', '--color', 'never', 'workspace', 'list'] as const;
 
@@ -40,12 +39,12 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, lock: string) {
 
 const createNodes: CreateNodes = [
     `**/${LOCK}`,
-    inferring(Options, run, function* (locks, settings, context, cached) {
+    inferring(Options, run, function* (locks, settings, context) {
         const fs = yield* FileSystem.FileSystem;
         const found = yield* Effect.forEach(Array.fromNullishOr(yield* Effect.promise(() => which('uv', { nothrow: true }))), (at) => fs.realPath(at));
         const stats = yield* Effect.forEach(found, (at) => fs.stat(at));
         const binary = [...found, ...stats.flatMap(({ size, mtime }) => [`${size}`, ...Option.toArray(mtime).map(globalThis.String)])];
-        const pass = yield* cached<Effect.Success<ReturnType<typeof read>>>('uv.hash', yield* OWN, () => Effect.succeed(binary));
+        const pass = yield* caching<Effect.Success<ReturnType<typeof read>>>({ name: 'uv.hash', modules: [import.meta.url, import.meta.resolve('#/workspace'), import.meta.resolve('#/targets')], options: settings, extra: () => Effect.succeed(binary) });
         const [models, refused] = yield* Effect.partition(locks, (lock) => Effect.mapError(pass.recall(lock, read(context.workspaceRoot, lock)), (error): [string, Error] => [lock, error]), { concurrency: 'unbounded' });
         const members = models.flatMap((model) => model.members);
         const patterns = Array.dedupe(members.flatMap(({ checks }) => checks.flatMap((check) => check.patterns)));

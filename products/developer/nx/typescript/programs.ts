@@ -1,21 +1,29 @@
 import { createRequire } from 'node:module';
-import { basename, dirname, extname, join, posix, relative, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { hashArray, normalizePath, type PackageManager, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
-import { findProjectForPath, getFilesInDirectoryUsingContext, getLockFileName, globWithWorkspaceContext, hashFile, hashWithWorkspaceContext, PluginCache, type ProjectRootMappings, quoteShellArg, workspaceDataDirectory } from '@nx/devkit/internal';
-import { type Anchor, EXEC, EXECUTORS, inside, type Stated, tokened, type Verbs, within } from '@rasm/nx/inference';
+import { normalizePath, type PackageManager, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
+import { findProjectForPath, getCatalogManager, globWithWorkspaceContext, hashFile, isRelativePath, type ProjectRootMappings, quoteShellArg } from '@nx/devkit/internal';
+import { type Anchor, caching, EXEC, EXECUTORS, inside, required, type Stated, tokened, type Verbs, within } from '@rasm/nx/inference';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
-import { Array, Cause, Effect, FileSystem, Function, Option, Predicate, Result, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, FileSystem, Function, flow, Option, type PlatformError, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { MANIFEST, projected } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Resolved = Result.Result.Success<ReturnType<typeof resolved>>;
-type Program = Resolved & { readonly ignored: readonly string[] };
+type Program = Resolved & { readonly ignored: readonly string[]; readonly folder: string; readonly beside: readonly string[]; readonly installed: readonly string[] };
+type Solution = Result.Result.Success<Effect.Success<ReturnType<typeof solved>>[number][1]>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CONFIG = 'tsconfig.json';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Declared = Schema.fromJsonString(Schema.Struct(Struct.Record(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'], Schema.optionalKey(Schema.Record(Schema.String, Schema.String))))).annotate({
+    description: "The dependency fields of a project's package.json, each name linked under the project's node_modules by the package manager",
+});
+const Extending = Schema.Struct({ extends: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])) }).annotate({ description: 'The extends field of a tsconfig file as written, a package specifier resolving through node_modules where it is neither relative nor absolute' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -79,42 +87,57 @@ const resolved = (workspaceRoot: string, solution: Effect.Success<ReturnType<typ
         };
     });
 
-const keyed = Effect.fnUntraced(function* (workspaceRoot: string, row: string, lock: string, rows: readonly (readonly [config: string, sources: readonly string[]])[]) {
-    const folders = rows.map(([config, sources]) => [dirname(config), ...Array.dedupe(sources.filter(Predicate.not(inside(dirname(config)))).map(posix.dirname))] as const);
-    const listed = Array.dedupe(folders.flat());
-    const [listings, stamps, tracked] = yield* Effect.all(
-        [
-            Effect.forEach(listed, (at) => Effect.promise(() => getFilesInDirectoryUsingContext(workspaceRoot, posix.relative('.', at))), { concurrency: 'unbounded' }),
-            Effect.forEach(rows, ([config, sources]) => Effect.promise(() => hashWithWorkspaceContext(workspaceRoot, [posix.join(dirname(config), MANIFEST), lock, ...sources])), { concurrency: 'unbounded' }),
-            Effect.map(
-                Effect.promise(() => globWithWorkspaceContext(workspaceRoot, Array.dedupe(rows.flatMap(([, sources]) => sources)))),
-                (found) => new Set(found),
-            ),
-        ],
-        { concurrency: 'unbounded' },
+const linked = Effect.fnUntraced(function* (workspaceRoot: string, config: string, parsed: readonly ParsedCommandLine[]) {
+    const manifest = join(workspaceRoot, dirname(config), MANIFEST);
+    const catalogs = getCatalogManager(workspaceRoot);
+    const declared = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(manifest)).pipe(
+        Effect.flatMap(Schema.decodeEffect(Declared)),
+        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed<typeof Declared.Type>({})),
     );
-    const beneath = new Map(Array.zipWith(listed, listings, (at, files) => [at, { files, direct: files.filter((file) => posix.dirname(file) === at) }] as const));
-    return Array.zipWith(folders, Array.zip(rows, stamps), ([folder, ...outside], [[config, sources], stamp]) => {
-        const ignored = [...new Set(sources)].filter((at) => !tracked.has(at));
-        return { config, digest: hashArray([row, ...(beneath.get(folder)?.files ?? []), ...outside.flatMap((at) => beneath.get(at)?.direct ?? [])]), stamp: hashArray([stamp, ...ignored.map((at) => hashFile(join(workspaceRoot, at)))]), ignored };
-    });
+    const local = Object.values(declared)
+        .flatMap((fields) => Record.collect(fields, (name, spec) => [name, catalogs?.isCatalogReference(spec) === true ? catalogs.resolveCatalogReference(workspaceRoot, name, spec) : spec] as const))
+        .filter(([, spec]) => spec?.startsWith('workspace:') === true);
+    const extended = parsed.flatMap(({ raw }) => Option.match(Schema.decodeUnknownOption(Extending)(raw), { onNone: () => [], onSome: (read) => Array.ensure(read.extends ?? []) })).filter((spec) => !isRelativePath(spec) && !isAbsolute(spec));
+    return (yield* required([...local.map(([name]) => [name, manifest] as const), ...extended.map((spec) => [spec, join(workspaceRoot, config)] as const)])).installed;
 });
 
-const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, row: string, manager: PackageManager, roots: ReadonlySet<string>, files: readonly string[]) {
-    const cache = new PluginCache<Resolved & { readonly digest: string; readonly stamp: string }>(join(workspaceDataDirectory, 'typescript.hash'));
-    const [lock, owners, configs] = [getLockFileName(manager), new Map([...roots].map((root) => [root, root] as const)), files.filter((file) => basename(file) === CONFIG)];
-    const known = configs.map((config) => [config, cache.get(config)?.sources ?? []] as const);
-    const [held, missed] = Array.partition(yield* keyed(workspaceRoot, row, lock, known), ({ config, digest, stamp, ignored }) => {
-        const entry = cache.get(config);
-        return entry?.digest === digest && entry.stamp === stamp ? Result.succeed([config, Result.succeed({ ...entry, ignored })] as const) : Result.fail(config);
+const completed = Effect.fnUntraced(function* (workspaceRoot: string, tracked: ReadonlySet<string>, config: string, { entry, members }: Solution, value: Resolved) {
+    const installed = yield* linked(workspaceRoot, config, [entry, ...members].map(Struct.get('parsed')));
+    const outside = value.sources.filter(Predicate.not(inside(dirname(config))));
+    return { ...value, installed, folder: dirname(config), beside: Array.dedupe(outside.map(posix.dirname)), ignored: value.sources.filter((at) => !tracked.has(at)) };
+});
+
+const reading = (workspaceRoot: string, compiler: string, owners: ProjectRootMappings) =>
+    Effect.fnUntraced(function* (missed: Array.NonEmptyReadonlyArray<string>) {
+        const programs = (yield* solved(workspaceRoot, compiler, owners, missed)).map(([config, solution]) => ({ config, solution, program: resolved(workspaceRoot, solution) }));
+        const sources = Array.dedupe(Array.getSuccesses(programs.map(Struct.get('program'))).flatMap(Struct.get('sources')));
+        const tracked = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, sources)));
+        const results = yield* Effect.forEach(
+            programs,
+            ({ config, solution, program }): Effect.Effect<Result.Result<Program, Cause.UnknownError>, PlatformError.PlatformError | Schema.SchemaError, FileSystem.FileSystem> =>
+                Result.match(Result.all([solution, program]), {
+                    onFailure: flow(Result.fail, Effect.succeed),
+                    onSuccess: ([held, value]) => Effect.map(completed(workspaceRoot, tracked, config, held, value), Result.succeed),
+                }),
+            { concurrency: 'unbounded' },
+        );
+        return new Map(Array.zip(programs.map(Struct.get('config')), results));
     });
-    const fresh = yield* Array.match(missed, { onEmpty: () => Effect.succeed([]), onNonEmpty: (unread) => solved(workspaceRoot, compiler, owners, unread).pipe(Effect.map(Array.map(([config, solution]) => [config, resolved(workspaceRoot, solution)] as const))) });
-    const [stored, failed] = Array.partition(fresh, ([config, program]) => Result.mapBoth(program, { onFailure: (error) => [config, error] as const, onSuccess: (value) => [config, value] as const }));
-    const listed = stored.map(([config, value]) => [config, value.sources] as const);
-    const renewed = yield* keyed(workspaceRoot, row, lock, listed);
-    yield* Effect.forEach(Array.zip(stored, renewed), ([[config, value], { digest, stamp }]) => Effect.sync(() => cache.set(config, { ...value, digest, stamp })), { discard: true });
-    yield* Array.isReadonlyArrayNonEmpty(stored) ? Effect.sync(() => cache.writeToDisk()) : Effect.void;
-    return new Map<string, Result.Result<Program, Cause.UnknownError>>([...held, ...failed.map(([config, error]) => [config, Result.fail(error)] as const), ...Array.zipWith(stored, renewed, ([config, value], { ignored }) => [config, Result.succeed({ ...value, ignored })] as const)]);
+
+const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, options: unknown, roots: ReadonlySet<string>, files: readonly string[]) {
+    const pass = yield* caching<Program>({
+        name: 'typescript.hash',
+        modules: [import.meta.url],
+        options,
+        extra: Effect.fnUntraced(function* ({ folder, beside, ignored }: Program) {
+            const listed = yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [posix.join(folder, '**/*'), ...Array.cartesianWith(beside, ['*'], posix.join)]));
+            return [...Array.fromNullishOr(hashFile(join(workspaceRoot, folder, MANIFEST))), ...listed, ...ignored.flatMap((at) => [at, ...Array.fromNullishOr(hashFile(join(workspaceRoot, at)))])];
+        }),
+    });
+    return yield* pass.recallAll(
+        files.filter((file) => basename(file) === CONFIG),
+        reading(workspaceRoot, compiler, new Map([...roots].map((root) => [root, root] as const))),
+    );
 });
 
 const compiled =
@@ -171,4 +194,4 @@ const compiled =
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { compiled, CONFIG, connected, programmed };
+export { compiled, CONFIG, connected, Declared, programmed };
