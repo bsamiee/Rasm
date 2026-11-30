@@ -79,10 +79,11 @@ struct Moments {
 
 constexpr auto moments_of(std::span<const float> samples) noexcept -> Moments {
     return std::ranges::fold_left(samples, Moments{.count = 0, .mean = 0.0, .squared_deviations = 0.0}, [](Moments running, float sample) {
+        const auto value = static_cast<double>(sample);
         const auto count = running.count + 1;
-        const auto delta = double{sample} - running.mean;
+        const auto delta = value - running.mean;
         const auto mean = running.mean + (delta / static_cast<double>(count));
-        return Moments{.count = count, .mean = mean, .squared_deviations = running.squared_deviations + (delta * (double{sample} - mean))};
+        return Moments{.count = count, .mean = mean, .squared_deviations = running.squared_deviations + (delta * (value - mean))};
     });
 }
 
@@ -107,8 +108,6 @@ Views run each stage per element as a consumer pulls it, and one `std::ranges::t
 
 ```cpp
 #include <cmath>
-#include <functional>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <vector>
@@ -121,27 +120,26 @@ struct Point3d {
     double z;
 };
 
-constexpr auto crossing(double height, const Point3d& start, const Point3d& end) noexcept -> std::optional<Point3d> {
-    const auto start_offset = start.z - height;
-    const auto end_offset = end.z - height;
-    if ((start_offset < 0.0) == (end_offset < 0.0)) {
-        return std::nullopt;
-    }
-    const auto parameter = start_offset / (start_offset - end_offset);
-    return Point3d{.x = std::lerp(start.x, end.x, parameter), .y = std::lerp(start.y, end.y, parameter), .z = height};
-}
-
 constexpr auto contour(std::span<const Point3d> polyline, double height) -> std::vector<Point3d> {
-    return polyline | std::views::pairwise_transform(std::bind_front(crossing, height)) | std::views::join | std::ranges::to<std::vector>();
+    return polyline | std::views::pairwise | std::views::filter([height](const auto& segment) {
+               const auto& [start, end] = segment;
+               return (start.z < height) != (end.z < height);
+           })
+           | std::views::transform([height](const auto& segment) {
+                 const auto& [start, end] = segment;
+                 const auto parameter = (height - start.z) / (end.z - start.z);
+                 return Point3d{.x = std::lerp(start.x, end.x, parameter), .y = std::lerp(start.y, end.y, parameter), .z = height};
+             })
+           | std::ranges::to<std::vector>();
 }
 
 }
 ```
 
-`contour` returns the points where a polyline crosses one height, running `crossing` once per segment. Both libraries make `std::optional` a view of zero or one element, so `std::views::join` keeps each crossing and skips each segment holding none:
-- Stages finding nothing for an element return `std::optional` under `join`, as a `filter` testing `has_value` before a dereferencing `transform` runs that stage once per test and again per read
+`contour` returns the points where a polyline crosses one height. `filter` keeps each segment with ends on opposite sides of the height, and `transform` interpolates one point per kept segment:
+- Stages finding nothing for some elements split into a `filter` on the test deciding presence, then a `transform` computing each kept value
 - `transform` calls its function at each dereference, so a costly value a `filter` reads is collected once and filtered in place through `std::erase_if`
-- `std::ranges::to` and `append_range` measure a forward range by `std::ranges::distance` before copying, so an unsized one (`filter`, `chunk_by`) runs each stage twice
+- `std::ranges::to` and `append_range` measure a forward range by `std::ranges::distance` before copying, so an unsized one (`filter`, `chunk_by`) runs each predicate and each stage feeding one twice
 - Input ranges (`join` over prvalues) run once, appended into a growing vector
 - `filter`, `chunk_by`, `split`, and `drop_while` cache their first position and declare no `const` `begin`, so a function receiving one takes it by value
 - Writes through a `filter` view that make an element fail its predicate are undefined behavior over a forward range (`[range.filter.iterator]`)
@@ -239,7 +237,7 @@ constexpr auto pixels_of(std::vector<Tile> tiles) -> std::vector<std::vector<flo
 |  [03]   | `std::ranges::max` or `min` over range that can be empty           | `max_element` or `min_element` tested against `end()`     |
 |  [04]   | `std::uint8_t` samples summed from `int` seed                      | Seed of sum's width (`std::uint64_t{0}`)                  |
 |  [05]   | Variance from sum of squares less squared sum                      | Welford fold over aggregate                               |
-|  [06]   | `filter` on `has_value`, then dereferencing `transform`            | `std::views::join` over optionals                         |
+|  [06]   | `filter` on `has_value`, then dereferencing `transform`            | `filter` on presence test, then value `transform`         |
 |  [07]   | `filter` reading costly `transform` in one pipeline                | Column collected once, then `std::erase_if`               |
 |  [08]   | `erase(remove_if(...), end())`                                     | `std::erase_if`                                           |
 |  [09]   | `filter`, `chunk_by`, or `split` view taken by `const&`            | View taken by value                                       |
