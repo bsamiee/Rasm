@@ -108,7 +108,7 @@ async fn overridden_folders_hold_the_handshakes_logs_socket_and_lock() -> Result
             stream::unfold(assert_ok!(fs_err::tokio::read_dir(folder).await), async |mut entries| assert_ok!(entries.next_entry().await).map(|entry| (entry.path(), entries))).collect::<Vec<_>>().await
         };
         assert!(!listed(isolated.folder("cache").join("servers")).await.is_empty(), "stored handshakes sit under the overridden cache folder");
-        assert!(!listed(isolated.folder("logs")).await.is_empty(), "per-process log files sit in the overridden output folder");
+        assert!(!listed(isolated.folder("logs")).await.is_empty(), "the program's log file sits in the overridden output folder");
         let mut runtime = Vec::from_iter(listed(isolated.folder("r")).await.iter().filter_map(|path| Some(path.extension()?.to_str()?.to_owned())));
         runtime.sort_unstable();
         assert_eq!(runtime, ["lock", "sock"], "the daemon's lock and socket sit in the overridden runtime folder");
