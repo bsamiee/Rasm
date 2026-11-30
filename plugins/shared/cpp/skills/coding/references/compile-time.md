@@ -22,7 +22,7 @@ auto refuse(std::string_view rule) -> std::uint32_t;
 class HexColor {
 public:
     template <std::convertible_to<std::string_view> Text>
-    consteval explicit(false) HexColor(const Text& text)
+    consteval explicit(false) HexColor(Text text)
         : rgb_{parse(text)} {}
 
     constexpr auto colorref() const noexcept -> std::uint32_t { return std::byteswap(rgb_) >> 8U; }
@@ -30,7 +30,7 @@ public:
 private:
     static constexpr auto parse(std::string_view text) -> std::uint32_t {
         std::uint32_t rgb{};
-        const auto [end, code] = std::from_chars(text.data(), std::to_address(text.end()), rgb, 16);
+        const auto [end, code] = std::from_chars(std::to_address(text.begin()), std::to_address(text.end()), rgb, 16);
         return text.size() == 6 && code == std::errc{} && end == std::to_address(text.end()) ? rgb : refuse("six hexadecimal digits");
     }
 
@@ -44,7 +44,8 @@ static_assert(HexColor{"ff8800"}.colorref() == 0x00'88'FFU);
 
 `HexColor` holds a hex triplet, and `colorref` returns its channels in `ON_Color`'s `unsigned int` order: red in its low byte, then green and blue, alpha 0 meaning opaque. `refuse` is declared and never defined, so `HexColor color = "ff880";` ends constant evaluation at its call, and an error note quotes the rule:
 - `consteval` makes every construction a constant evaluation, where a `constexpr` constructor accepts run-time text and leaves `refuse` to the linker
-- Text enters through a template parameter constrained by `std::convertible_to<std::string_view>`, the form of `std::format_string`'s constructor
+- Text enters by value through a template parameter constrained by `std::convertible_to<std::string_view>`, so a literal decays at its call
+- `const Text&` binds a literal's array and decays it in the constructor, which `cppcoreguidelines-pro-bounds-array-to-pointer-decay` reports
 - Implicit conversions take one user-defined step, so a constructor taking `std::string_view` refuses a literal at a parameter or copy-initialization
 - Functions take a `HexColor` parameter, as a `std::string_view` parameter passed on to the constructor is no constant expression
 - Rules over an argument call `refuse`, the way libc++ checks a format string, as `static_assert` reads no parameter and `throw` needs exceptions
@@ -117,14 +118,14 @@ inline constexpr std::array primaries_table{
 static_assert(std::ranges::is_sorted(primaries_table, {}, &Primaries::code));
 
 constexpr auto primaries_of(std::uint8_t code) noexcept -> std::optional<const Primaries&> {
-    const auto found = std::ranges::lower_bound(primaries_table, code, {}, &Primaries::code);
-    return found != primaries_table.end() && found->code == code ? std::optional<const Primaries&>{*found} : std::nullopt;
+    const auto rows = std::ranges::equal_range(primaries_table, code, {}, &Primaries::code);
+    return rows.empty() ? std::nullopt : std::optional<const Primaries&>{rows.front()};
 }
 
 }
 ```
 
-Rows hold ITU-T H.273 color primaries (BT.709, BT.2020, and SMPTE EG 432-1) under the code a PNG `cICP` chunk or an AVIF `colr` box stores, and `static_assert` keeps `lower_bound`'s precondition. Rows have static storage, so a borrow of one outlives every caller. `lower_bound` returns the first row not less than its key, and a miss returns a neighbor, so a lookup compares a found row's key.
+Rows hold ITU-T H.273 color primaries (BT.709, BT.2020, and SMPTE EG 432-1) under the code a PNG `cICP` chunk or an AVIF `colr` box stores, and `static_assert` keeps `equal_range`'s precondition. Rows have static storage, so a borrow of one outlives every caller. `equal_range` returns the rows equal to a key, empty on a miss, where `lower_bound` returns a neighbor.
 
 ## [03]-[CONSTRAINTS]
 
