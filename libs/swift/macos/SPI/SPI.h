@@ -1,8 +1,6 @@
 #include <AppKit/NSAccessibilityConstants.h>
 #include <AppKit/NSCursor.h>
 #include <ApplicationServices/ApplicationServices.h>
-#include <lifetimebound.h>
-#include <ptrcheck.h>
 #include <spawn.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -10,12 +8,6 @@
 CF_ASSUME_NONNULL_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef CF_OPTIONS(uint32_t, CGSSpaceMask) {
-    kCGSSpaceIncludesCurrent = 1U << 0,
-    kCGSSpaceIncludesOthers = 1U << 1,
-    kCGSSpaceIncludesUser = 1U << 2,
-} CF_SWIFT_NAME(SpaceMask);
 
 typedef CF_OPTIONS(uint32_t, SLSWindowCaptureOptions) {
     kSLSWindowCaptureBestResolution = 1U << 8,
@@ -121,7 +113,7 @@ void CGEventSetWindowLocation(CGEventRef event, CGPoint location) CF_SWIFT_NAME(
 // --- [WINDOWS]
 
 AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID* window) CF_SWIFT_NAME(windowNumber(_:_:));
-CGError SLSRequestNotificationsForWindows(int connection, const CGWindowID* __counted_by(count) __noescape windows, int count) CF_SWIFT_NAME(requestNotifications(_:_:_:));
+CGError SLSRequestNotificationsForWindows(int connection, CF_NOESCAPE const CGWindowID* __counted_by(count) windows, int count) CF_SWIFT_NAME(requestNotifications(_:_:_:));
 SLSWindowQueryRef _Nullable SLSWindowQueryWindows(int connection, CFArrayRef windows, SLSWindowQueryOptions options) CF_RETURNS_RETAINED CF_SWIFT_NAME(queryWindows(_:_:_:));
 SLSWindowIteratorRef _Nullable SLSWindowQueryResultCopyWindows(SLSWindowQueryRef query) CF_RETURNS_RETAINED CF_SWIFT_NAME(WindowIterator.init(_:));
 bool SLSWindowIteratorAdvance(SLSWindowIteratorRef iterator) CF_SWIFT_NAME(WindowIterator.advance(self:));
@@ -132,13 +124,8 @@ SLSSpaceIteratorRef _Nullable SLSWindowIteratorCopySpaces(SLSWindowIteratorRef i
 bool SLSSpaceIteratorAdvance(SLSSpaceIteratorRef iterator) CF_SWIFT_NAME(SpaceIterator.advance(self:));
 uint64_t SLSSpaceIteratorGetSpaceID(SLSSpaceIteratorRef iterator) CF_SWIFT_NAME(getter:SpaceIterator.space(self:));
 CGError SLSFindWindowAndOwner(int connection, int zero, int one, int other, CGPoint* screen, CGPoint* local, CGWindowID* window, int* owner) CF_SWIFT_NAME(findWindowAndOwner(_:_:_:_:_:_:_:_:));
-CFArrayRef _Nullable SLSHWCaptureWindowList(int connection, const CGWindowID* __counted_by(count) __noescape windows, int count, SLSWindowCaptureOptions options) CF_RETURNS_RETAINED
+CFArrayRef _Nullable SLSHWCaptureWindowList(int connection, CF_NOESCAPE const CGWindowID* __counted_by(count) windows, int count, SLSWindowCaptureOptions options) CF_RETURNS_RETAINED
     CF_SWIFT_NAME(captureWindowList(_:_:_:_:));
-
-// --- [SPACES]
-
-CFArrayRef _Nullable SLSCopySpaces(int connection, CGSSpaceMask mask) CF_RETURNS_RETAINED CF_SWIFT_NAME(copySpaces(_:_:));
-CFArrayRef _Nullable SLSCopySpacesForWindows(int connection, CGSSpaceMask mask, CFArrayRef windows) CF_RETURNS_RETAINED CF_SWIFT_NAME(copySpacesForWindows(_:_:_:));
 
 // --- [CURSOR]
 
