@@ -271,7 +271,7 @@ const synced = (machine: Machine, { name }: Data.TaggedEnum.Value<Role, 'History
             image: machine.pulled('ghcr.io/atuinsh/atuin:18.25.1'),
             entrypoints: ['/bin/sh', '-c'],
             command: [`(atuin-server admin user create --email "${owner}@users.noreply.github.com" "${owner}" < ${file} || atuin-server admin user set-password "${owner}" < ${file}) && exec atuin-server start`],
-            envs: ['ATUIN_HOST=0.0.0.0', `ATUIN_PORT=${port}`, 'ATUIN_DB_URI=sqlite:///config/atuin.db'],
+            envs: ['ATUIN_HOST=0.0.0.0', `ATUIN_PORT=${port}`, 'ATUIN_DB_URI=sqlite:///config/atuin.db', 'RUST_LOG=warn,atuin_server=info'],
             uploads: [{ file, content: interpolate`${password}\n` }],
             mounts: [{ type: 'volume', source: machine.kept('atuin', { protect: true }), target: '/config' }],
             labels,
