@@ -108,7 +108,7 @@ languageInjections:
                     - has: { field: value, matches: text }
                     - any:
                           - all: [{ has: { field: key, regex: '^"commands?"$' } }, { inside: { kind: object, not: { has: { kind: pair, has: { field: key, regex: '^"args"$' } } } } }]
-                          - inside: { kind: object, inside: { kind: 'document > object > pair', field: value, has: { field: key, regex: '^"scripts"$' } } }
+                          - inside: { stopBy: { not: { kind: object } }, kind: pair, field: value, all: [{ has: { field: key, regex: '^"scripts"$' } }, { kind: 'document > object > pair' }] }
               - matches: text
                 inside: { kind: array, inside: { kind: pair, field: value, has: { field: key, regex: '^"commands"$' } } }
       utils:
