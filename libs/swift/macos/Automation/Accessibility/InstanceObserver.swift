@@ -237,7 +237,13 @@ package actor InstanceObserver {
     private func register() {
         guard case .success(let observer) = observer else { return }
         let refcon = unsafe Unmanaged.passUnretained(self).toOpaque()
-        unregistered = unregistered.filter { notification in unsafe AXObserverAddNotification(observer, applicationElement, notification as CFString, refcon) == .cannotComplete }
+        let answers: [(notification: String, answer: AXError)] = unregistered.map { (notification: String) -> (notification: String, answer: AXError) in
+            (notification, unsafe AXObserverAddNotification(observer, applicationElement, notification as CFString, refcon))
+        }
+        unregistered = answers.filter { (held: (notification: String, answer: AXError)) -> Bool in held.answer == .cannotComplete }.map(\.notification)
+        for (notification, answer) in answers where ![AXError.success, .cannotComplete, .notificationUnsupported, .notificationAlreadyRegistered].contains(answer) {
+            send(.failure(ApplicationFailure(answer, subject: "\(notification) notifications of \(applicationName)", process: instance.process.pid)))
+        }
     }
 
     func drive() {
@@ -444,7 +450,7 @@ package actor InstanceObserver {
     private func emit(_ read: Result<InstanceEvent.Change, ProcessFailure>) {
         switch read {
             case .success(let change): emit(change)
-            case .failure(let failure): send(.failure(ApplicationFailure(subject: "Diagnostics of \(applicationName)", reason: .foundation(failure as NSError))))
+            case .failure(let failure): send(.failure(ApplicationFailure(subject: "Diagnostics of \(applicationName)", reason: .process(failure))))
         }
     }
 
@@ -897,15 +903,11 @@ package actor InstanceObserver {
                     }
                     .prefix(while: { (node: Element) -> Bool in node.id != intern(applicationElement) })
                 )
-                let positions: [(bar: AXUIElement, value: CFTypeRef?)] = ancestors.flatMap { (node: Element) -> [Int] in
+                let positions: [(bar: AXUIElement, value: Fact.Scalar?)] = try ancestors.flatMap { (node: Element) -> [Int] in
                     [kAXVerticalScrollBarAttribute, kAXHorizontalScrollBarAttribute].compactMap { (attribute: String) -> Int? in node.facts[attribute]?.element }
                 }
                 .compactMap { (id: Int) -> AXUIElement? in handles[id] }
-                .map { (bar: AXUIElement) -> (bar: AXUIElement, value: CFTypeRef?) in
-                    var value: CFTypeRef?
-                    _ = unsafe AXUIElementCopyAttributeValue(bar, kAXValueAttribute as CFString, &value)
-                    return (bar, value)
-                }
+                .map { (bar: AXUIElement) throws(ApplicationFailure) -> (bar: AXUIElement, value: Fact.Scalar?) in (bar, try bar.read([kAXValueAttribute]).element.facts[kAXValueAttribute]?.scalar) }
                 var listed: CFArray?
                 let answer = unsafe AXUIElementCopyAttributeValues(element, kAXRowsAttribute as CFString, from, count, &listed)
                 guard answer == .success else { throw element.failure(answer, reading: kAXRowsAttribute) }
@@ -913,12 +915,16 @@ package actor InstanceObserver {
                 let model = InterfaceModel(try hierarchy(of: try application(), full: [root], page: Hierarchy.Page(multi: multi, rows: rows)), sequence: sequence, ref: intern)
                 locate(model)
                 for (bar, value) in positions {
-                    var now: CFTypeRef?
-                    _ = unsafe AXUIElementCopyAttributeValue(bar, kAXValueAttribute as CFString, &now)
-                    guard let value, let now, !CFEqual(value, now) else { continue }
-                    let restored: AXError = AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, value)
-                    let subject = "Restoring the scroll position after reading rows of \(applicationName)"
-                    guard restored == .success else { throw ApplicationFailure(restored, subject: subject, process: instance.process.pid) }
+                    let restored: Result<Void, ApplicationFailure> = Result { () throws(ApplicationFailure) in
+                        let now: Fact.Scalar? = try bar.read([kAXValueAttribute]).element.facts[kAXValueAttribute]?.scalar
+                        guard let value, let boxed = value.accessibility, now != value else { return }
+                        let subject = "Scroll position of \(bar.name)"
+                        let written: AXError = AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, boxed)
+                        guard written == .success else { throw ApplicationFailure(written, subject: subject, process: instance.process.pid, call: .action) }
+                        let after: Fact.Scalar? = try bar.read([kAXValueAttribute]).element.facts[kAXValueAttribute]?.scalar
+                        guard after == value else { throw ApplicationFailure(subject: subject, reason: .readBack(after)) }
+                    }
+                    if case .failure(let failure) = restored { send(.failure(failure)) }
                 }
                 return InterfaceModel(sequence: sequence, containers: model.containers.filter { read in read.ref == held.container }, located: model.located)
             case .text(let ref):
@@ -1419,13 +1425,8 @@ package actor InstanceObserver {
         return (open[controls[ref]?.container ?? ref]?.window, frame)
     }
 
-    func faults(since began: Date) async -> [LogEntry] {
-        do throws(ProcessFailure) {
-            return try await LogEntry.history(of: .process(instance.process.pid), since: began, limit: .max, levels: [.fault])
-        } catch {
-            send(.failure(ApplicationFailure(subject: "Diagnostics of \(applicationName)", reason: .foundation(error as NSError))))
-            return []
-        }
+    func faults(since began: Date) async -> Result<[LogEntry], ProcessFailure> {
+        await Result { () async throws(ProcessFailure) -> [LogEntry] in try await LogEntry.history(of: .process(instance.process.pid), since: began, limit: .max, levels: [.fault]) }
     }
 
     var answerTime: Duration { min(latency ?? messagingTimeout, messagingTimeout) }

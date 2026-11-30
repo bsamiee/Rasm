@@ -4,7 +4,7 @@ package import CasePaths
 package import Encoding
 package import Foundation
 package import Privacy
-import Processes
+package import Processes
 package import System
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -50,6 +50,8 @@ package struct ApplicationFailure: ModuleError, Equatable {
         case accessibility(AXError)
         case windowServer(CGError)
         case event(AppleEventFailure)
+        case process(ProcessFailure)
+        case attempts([ApplicationFailure])
         case system(Errno)
         case foundation(NSError)
         case cancelled
@@ -72,6 +74,8 @@ package struct ApplicationFailure: ModuleError, Equatable {
     package var errorUserInfo: [String: Any] {
         switch reason {
             case .event(let failure): [NSUnderlyingErrorKey: failure]
+            case .process(let failure): [NSUnderlyingErrorKey: failure]
+            case .attempts(let failures): [NSMultipleUnderlyingErrorsKey: failures]
             case .system(let error): [NSUnderlyingErrorKey: error]
             case .foundation(let error), .quarantined(_, let error): [NSUnderlyingErrorKey: error]
             case .unmatched(let miss): [NSUnderlyingErrorKey: miss]

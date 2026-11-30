@@ -353,7 +353,8 @@ const Act = {
         const frames = yield* View.attach(recordings.flatMap(({ source, before: started, frames: taken }) => Result.match(taken, { onFailure: Array.empty, onSuccess: (held) => View.frames({ instance: live.instance, state, before: started }, source, held) })));
         const written = acted.flatMap((held) => Array.fromNullishOr(held.written));
         const seen = { shown: now, numbered: steps.length > 1, remedies: remedies(row.name) };
-        const faults = Array.dedupe(acted.flatMap(({ diagnosis }) => Array.fromNullishOr(diagnosis).flatMap(Struct.get('faults'))));
+        const diagnosed = acted.flatMap(({ diagnosis }) => Array.fromNullishOr(diagnosis).map(Struct.get('faults')));
+        const faults = Array.dedupe(Array.getSuccesses(diagnosed).flat());
         const reached = Array.last([...ran.flatMap(({ opener, number }) => (opener ? [] : [number])), ...refused.map(({ number }) => number)]);
         const unrun = Array.drop(numbered, Option.getOrUndefined(reached) ?? 0);
         return new Report({
@@ -371,6 +372,7 @@ const Act = {
                     onEmpty: Array.empty,
                     onNonEmpty: (held) => [new Row({ head: ['faults'], rows: held.map(({ messageType, subsystem, category, eventMessage }) => new Row({ head: [String.toLowerCase(messageType), subsystem, category].filter(String.isNonEmpty), value: Format.quoted(eventMessage) })) })],
                 }),
+                ...Array.getFailures(diagnosed).map(unread('faults')),
                 ...acted.flatMap(({ released }) => released).map(({ message }) => new Row({ head: ['cleanup'], value: 'failed', facts: [message] })),
                 ...Array.dedupe(Array.getFailures(written).map(unread('written'))),
                 ...Array.match(Array.getSuccesses(written).flat(), { onEmpty: Array.empty, onNonEmpty: (urls) => [new Row({ head: ['written'], value: Report.format.list(urls.map((url) => Format.quoted(Format.path(url)))) })] }),

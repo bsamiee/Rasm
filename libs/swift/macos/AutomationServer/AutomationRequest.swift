@@ -87,7 +87,7 @@ private struct ActResult: Encodable, Sendable {
     struct Diagnosis: Encodable, Sendable {
         let usage: EncodedResult<ResourceUsage.Interval>
         let load: EncodedResult<SystemLoad.Interval>
-        let faults: [LogEntry]
+        let faults: EncodedResult<[LogEntry]>
     }
 
     let outcomes: [EncodedResult<ActStep.Delivery>]
@@ -237,7 +237,9 @@ extension AutomationRequest {
                     ActResult(
                         outcomes: acted.outcomes.map(EncodedResult.init),
                         state: acted.state,
-                        diagnosis: acted.diagnosis.map { diagnosis in ActResult.Diagnosis(usage: EncodedResult(diagnosis.usage), load: EncodedResult(diagnosis.load), faults: diagnosis.faults) },
+                        diagnosis: acted.diagnosis.map { diagnosis in
+                            ActResult.Diagnosis(usage: EncodedResult(diagnosis.usage), load: EncodedResult(diagnosis.load), faults: EncodedResult(diagnosis.faults))
+                        },
                         written: EncodedResult(written),
                         pasteboard: copied.map(EncodedResult.init),
                         frames: frames.map(EncodedResult.init),

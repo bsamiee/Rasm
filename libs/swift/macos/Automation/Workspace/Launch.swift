@@ -186,9 +186,13 @@ extension NSWorkspace {
             let replies: [LaunchEvent] =
                 await opening
                 ? Task.race {
+                    let dictionary: ScriptingDictionary
+                    switch await Result({ () async throws(ApplicationFailure) in try await dictionaries.dictionary(of: installation) }) {
+                        case .success(let read): dictionary = read
+                        case .failure(let failure): return [.failed(failure)]
+                    }
                     let reply = await Result { () async throws(AggregateError<AppleEventFailure>) in
-                        let dictionary = try await Result { () async throws(AppleEventFailure) in try await dictionaries.dictionary(of: installation) }.aggregated(\.self).get()
-                        return try await dictionary.send(
+                        try await dictionary.send(
                             .code(UInt64(kCoreEventClass) << 32 | UInt64(kAEOpenDocuments)),
                             arguments: parameters.merging(["direct": files]) { _, documents in documents },
                             target: NSAppleEventDescriptor(processIdentifier: watch.instance.process.pid),

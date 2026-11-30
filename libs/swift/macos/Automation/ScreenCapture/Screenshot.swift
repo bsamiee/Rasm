@@ -134,7 +134,7 @@ struct Framing {
                     do throws(ApplicationFailure) {
                         return try await Self(content: .displays(regions, windows: windows), frame: frame, subject: self.subject).capture(longestSide: longestSide)
                     } catch let second where second.reason.is(\.foundation) {
-                        throw ApplicationFailure(subject: subject, reason: .foundation(AggregateError(first: refusal, remaining: [second]) as NSError))
+                        throw ApplicationFailure(subject: subject, reason: .attempts([refusal, second]))
                     }
                 }
             case .composite(let filter, _, _): parts = [(filter, frame)]

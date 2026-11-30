@@ -29,13 +29,8 @@ package actor ScriptingDictionaries {
         self.cachedDefinition = cachedDefinition
     }
 
-    package func dictionary(of installation: Installation) async throws(AppleEventFailure) -> ScriptingDictionary {
-        let processes: Set<ProcessInstance>
-        do throws(ApplicationFailure) {
-            processes = Set(try NSWorkspace.shared.instances(of: installation.runs).map(\.process))
-        } catch {
-            throw AppleEventFailure(subject: error.subject, reason: .foundation(error as NSError))
-        }
+    package func dictionary(of installation: Installation) async throws(ApplicationFailure) -> ScriptingDictionary {
+        let processes: Set<ProcessInstance> = Set(try NSWorkspace.shared.instances(of: installation.runs).map(\.process))
         let reading =
             switch held[installation.url] {
                 case .some(let hit) where hit.build == installation.build && hit.processes == processes: hit.reading
@@ -49,7 +44,7 @@ package actor ScriptingDictionaries {
         held[installation.url] = (installation.build, processes, reading)
         let read = await reading.value
         if read.is(\.failure), held[installation.url]?.reading == reading { held[installation.url] = nil }
-        return try read.get()
+        return try read.mapError { (failure: AppleEventFailure) -> ApplicationFailure in ApplicationFailure(subject: installation.name, reason: .event(failure)) }.get()
     }
 }
 

@@ -1365,14 +1365,14 @@ extension InstanceObserver {
     ) async throws(ApplicationFailure) -> (
         outcomes: [Result<ActStep.Delivery, ApplicationFailure>],
         state: InstanceState,
-        diagnosis: (usage: Result<ResourceUsage.Interval, Errno>, load: Result<SystemLoad.Interval, ProcessFailure>, faults: [LogEntry])?,
+        diagnosis: (usage: Result<ResourceUsage.Interval, Errno>, load: Result<SystemLoad.Interval, ProcessFailure>, faults: Result<[LogEntry], ProcessFailure>)?,
         released: [ApplicationFailure]
     ) {
         try await step {
             [self] () async throws(ApplicationFailure) -> (
                 outcomes: [Result<ActStep.Delivery, ApplicationFailure>],
                 state: InstanceState,
-                diagnosis: (usage: Result<ResourceUsage.Interval, Errno>, load: Result<SystemLoad.Interval, ProcessFailure>, faults: [LogEntry])?,
+                diagnosis: (usage: Result<ResourceUsage.Interval, Errno>, load: Result<SystemLoad.Interval, ProcessFailure>, faults: Result<[LogEntry], ProcessFailure>)?,
                 released: [ApplicationFailure]
             ) in
             let (process, started): (ProcessInstance, Date) = (instance.process, .now)

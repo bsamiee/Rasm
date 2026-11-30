@@ -103,7 +103,7 @@ const Act = {
             Schema.Struct({
                 usage: Instance.State.cases.running.fields.usage.schema,
                 load: ApplicationFailure.read(Schema.Struct({ processorIdle: Schema.optionalKey(Schema.Finite), swapins: Schema.optionalKey(Schema.Finite), swapouts: Schema.optionalKey(Schema.Finite) })),
-                faults: Schema.Array(Schema.Struct(Struct.pick(LogEntry.fields, ['messageType', 'subsystem', 'category', 'eventMessage']))),
+                faults: ApplicationFailure.read(Schema.Array(Schema.Struct(Struct.pick(LogEntry.fields, ['messageType', 'subsystem', 'category', 'eventMessage'])))),
             }),
         ),
         written: Schema.optionalKey(Written),
