@@ -45,33 +45,36 @@ import type { FindChangeMode } from '#/search/records.shared';
 type Member<E extends Enumeration> = [Extract<E[keyof E], Enumerator>] extends [never] ? Enumerator : Extract<E[keyof E], Enumerator>;
 type MemberName<E> = Extract<keyof E, Uppercase<string>>;
 type EnumerationName = { readonly [K in keyof typeof indesign]: (typeof indesign)[K] extends typeof indesign.Enumeration ? K : never }[keyof typeof indesign];
-type Owned = {
-    readonly toSpecifier: InDesignDOMObject<unknown>;
-    readonly createTOC: Document;
-    readonly everyItem: BaseCollection<unknown, unknown, InDesignDOMObject<unknown, 'plural'> & { readonly getElements: () => InDesignDOMObject<unknown>[] }> & Pick<InDesignDOMObject<unknown>, 'constructorName'>;
-    readonly name: ReadonlyNamedDOMObject<unknown>;
-    readonly menuActions: Application;
-    readonly invoke: MenuAction;
-    readonly handler: EventListener;
-    readonly documentOffset: Page;
-    readonly spreadHidden: Spread;
-    readonly namePrefix: MasterSpread;
-    readonly layerColor: Layer;
-    readonly linkResourceURI: Link;
-    readonly parentColorGroup: AnySwatch;
-    readonly itemLayer: PageItem;
-    readonly textContainers: Story | XmlStory;
-    readonly texts: InDesignDOMObject<unknown> & Pick<Text, 'texts'>;
-    readonly parentTextFrames: Text;
-    readonly textFrameIndex: TextFrame | TextPath;
-    readonly basedOn: ParagraphStyle | CharacterStyle | ObjectStyle | TableStyle | CellStyle;
-    readonly nestedGrepStyles: ParagraphStyle;
-    readonly textHasOverrides: InDesignDOMObject<unknown> & Pick<Text, 'textHasOverrides'>;
-    readonly parentStory: InDesignDOMObject<unknown> & Pick<Text, 'parentStory'>;
-    readonly textStyleRanges: InDesignDOMObject<unknown> & Pick<Text, 'textStyleRanges'>;
-    readonly postscriptName: Font;
-    readonly aggregatedResults: PreflightProcess;
-} & Readonly<Record<`change${typeof FindChangeMode.Type}`, InDesignDOMObject<unknown> & Pick<Document, `${'find' | 'change'}${typeof FindChangeMode.Type}`>>>;
+type Owns<T extends { readonly [K in keyof T]: Record<K, unknown> }> = T;
+type Owned = Owns<
+    {
+        readonly toSpecifier: InDesignDOMObject<unknown>;
+        readonly createTOC: Document;
+        readonly everyItem: BaseCollection<unknown, unknown, InDesignDOMObject<unknown, 'plural'> & { readonly getElements: () => InDesignDOMObject<unknown>[] }> & Pick<InDesignDOMObject<unknown>, 'constructorName'>;
+        readonly name: ReadonlyNamedDOMObject<unknown>;
+        readonly menuActions: Application;
+        readonly invoke: MenuAction;
+        readonly handler: EventListener;
+        readonly documentOffset: Page;
+        readonly spreadHidden: Spread;
+        readonly namePrefix: MasterSpread;
+        readonly layerColor: Layer;
+        readonly linkResourceURI: Link;
+        readonly parentColorGroup: AnySwatch;
+        readonly itemLayer: PageItem;
+        readonly textContainers: Story | XmlStory;
+        readonly texts: InDesignDOMObject<unknown> & Pick<Text, 'texts'>;
+        readonly parentTextFrames: Text;
+        readonly textFrameIndex: TextFrame | TextPath;
+        readonly basedOn: ParagraphStyle | CharacterStyle | ObjectStyle | TableStyle | CellStyle;
+        readonly nestedGrepStyles: ParagraphStyle;
+        readonly textHasOverrides: InDesignDOMObject<unknown> & Pick<Text, 'textHasOverrides'>;
+        readonly parentStory: InDesignDOMObject<unknown> & Pick<Text, 'parentStory'>;
+        readonly textStyleRanges: InDesignDOMObject<unknown> & Pick<Text, 'textStyleRanges'>;
+        readonly postscriptName: Font;
+        readonly aggregatedResults: PreflightProcess;
+    } & Readonly<Record<`change${typeof FindChangeMode.Type}`, InDesignDOMObject<unknown> & Pick<Document, `${'find' | 'change'}${typeof FindChangeMode.Type}`>>>
+>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
