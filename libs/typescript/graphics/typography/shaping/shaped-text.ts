@@ -1,4 +1,4 @@
-import { Array, Effect, Equal, Function, Number, Option, Record, Schema, SchemaGetter, SchemaIssue, Struct, Tuple } from 'effect';
+import { Array, Effect, Equal, Function, Number, Option, Record, Schema, SchemaGetter, SchemaIssue, Struct, Tuple, UndefinedOr } from 'effect';
 import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, otTagToLanguage, otTagToScript, shape } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Tag } from '#/font/tables';
@@ -40,6 +40,17 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
         features: Schema.Array(FeatureString)
             .annotate({ description: 'HarfBuzz features (tag, -tag, tag=value, tag[start:end] in UTF-16 offsets) after settings features' })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
+        kerns: Schema.Array(
+            Schema.Struct({
+                index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({ description: 'UTF-16 offset of the kerned point, the character before it taking the kerning' }),
+                length: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({ description: 'Characters from index the baseline shift moves' }),
+                kerning: Schema.Finite.annotate({ description: 'Em added on the trailing side of the character before index, in place of stated' }),
+                stated: Schema.Finite.annotate({ description: 'Face kerning at index in the same em, removed where index lies in item, 0 keeping the face kerning' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+                baselineShift: Schema.Finite.annotate({ description: 'Em the characters from index rise, negative lowering' }),
+            }),
+        )
+            .annotate({ description: 'Manual kerning rows, each applied where its characters fall in item' })
+            .pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
         language: Schema.OptionFromOptionalKey(Tag.annotate({ description: 'layout.languageSystems tag (SRB, TRK), script default when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
         script: Schema.OptionFromOptionalKey(Tag.annotate({ description: 'layout.languageSystems script (cyrl, arab), detected from text when absent' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
         direction: TextStyle.fields.direction.annotate({ description: 'Character direction, shaping the run alone in it and overriding its bidi levels inside a line, script direction alone and levels in a line when absent' }),
@@ -60,13 +71,14 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             text: settings.digits(run.text),
             item: Option.map(run.item, ({ start, end }) => Span.make({ start: offset(start), end: offset(end) })),
             features: run.features.map(({ tag, value, start, end }) => new Feature(tag, value, offset(start), offset(end))),
+            kerns: run.kerns.map(({ index, length, ...row }) => ({ ...row, index: offset(index), length: offset(index + length) - offset(index) })),
         };
     };
     static readonly of = ({ font, em }: Pick<Face, 'font' | 'em'>, run: typeof ShapedText.Run.Type, settings = UNSTYLED) => {
-        const { text, item, features, language, script, direction, vertical, clusterLevel, flags } = ShapedText.converted(run, settings);
+        const { text, item, features, kerns, language, script, direction, vertical, clusterLevel, flags } = ShapedText.converted(run, settings);
         const buffer = new Buffer();
-        const { start, length } = Option.getOrElse(item, () => Span.make({ start: 0, end: text.length }));
-        buffer.addText(text, start, length);
+        const span = Option.getOrElse(item, () => Span.make({ start: 0, end: text.length }));
+        buffer.addText(text, span.start, span.length);
         buffer.setClusterLevel(ClusterLevel[clusterLevel]);
         buffer.setFlags(Number.sumAll(Array.map(flags, (flag) => BufferFlag[flag])));
         Option.match(language, { onNone: Function.constVoid, onSome: (tag) => buffer.setLanguage(otTagToLanguage(tag)) });
@@ -86,9 +98,10 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             class: Option.getOrThrow(Option.map(Record.findFirst(GlyphClass, Equal.equals(font.face.getGlyphClass(codepoint))), Tuple.get(0))),
             flags: GlyphFlags.literals.filter((flag) => (glyphFlags & GlyphFlag[flag]) !== 0),
         }));
+        const backward = Option.match(direction, { onNone: () => Option.exists(Option.all([Array.head(infos), Array.last(infos)]), ([first, last]) => first.cluster > last.cluster), onSome: (given) => given === 'RTL' });
         return ShapedText.make({
             text,
-            glyphs: offsetMarks(shaped, settings.marks),
+            glyphs: kerned(offsetMarks(shaped, settings.marks), kerns, span, backward),
             missing: Array.dedupe(characters.filter(({ cluster }) => unmapped.has(cluster)).map(({ codepoint }) => String.fromCodePoint(codepoint))),
         });
     };
@@ -121,6 +134,24 @@ const offsetMarks = (glyphs: ShapedText['glyphs'], marks: TextStyle['marks']): S
     const below = (glyph: ShapedText['glyphs'][number]) => Option.exists(Option.all([center(glyph), Array.findFirst(bases, ({ cluster }) => cluster <= glyph.cluster).pipe(Option.flatMap(center))]), ([own, base]) => own < base);
     return glyphs.map((glyph) => (glyph.class === 'MARK' ? { ...glyph, xOffset: glyph.xOffset + marks.x, yOffset: glyph.yOffset + (below(glyph) ? -marks.y : marks.y) } : glyph));
 };
+const kerned = (glyphs: ShapedText['glyphs'], kerns: (typeof ShapedText.Run.Type)['kerns'], item: Span, backward: boolean): ShapedText['glyphs'] =>
+    Array.match(kerns, {
+        onEmpty: () => glyphs,
+        onNonEmpty: (rows) => {
+            const placed = glyphs.map(({ cluster }, at) => ({ cluster, at }));
+            const trailing = new Map(
+                Array.window([...(backward ? placed.toReversed() : placed), { cluster: item.end, at: -1 }], 2)
+                    .filter(([own, next]) => next.cluster > own.cluster)
+                    .flatMap(([own, next]) => Array.range(own.cluster + 1, next.cluster).map((point) => [point, own.at] as const)),
+            );
+            const advances = new Map(Array.flatMapNullishOr(rows, ({ index, kerning, stated }) => UndefinedOr.map(trailing.get(index), (at) => [at, kerning - (item.contains(index) ? stated : 0)] as const)));
+            const shifts = new Map(rows.flatMap(({ index, length, baselineShift }) => Array.range(index, index + length - 1).map((cluster) => [cluster, baselineShift] as const)));
+            return glyphs.map((glyph, at) => {
+                const advance = advances.get(at) ?? 0;
+                return { ...glyph, xAdvance: glyph.xAdvance + advance, xOffset: glyph.xOffset + (backward ? advance : 0), yOffset: glyph.yOffset + (shifts.get(glyph.cluster) ?? 0) };
+            });
+        },
+    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

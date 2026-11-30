@@ -178,7 +178,7 @@ const finish = (measured: Measured) => {
         const ratio = isLetter(text, each) ? scale : spaceRatio(each.cluster);
         const xAdvance = each.xAdvance * ratio + (base.slots.has(at) ? slot : 0);
         const scaled = rescaled(each, scale);
-        return each.xAdvance === 0
+        return each.xAdvance === 0 || each.class === 'MARK'
             ? ([previous, { ...scaled, xOffset: scaled.xOffset - (each.cluster >= previous.cluster ? previous.addedAdvance : 0) }] as const)
             : ([
                   { cluster: each.cluster, addedAdvance: xAdvance - each.xAdvance * scale },

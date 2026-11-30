@@ -51,7 +51,7 @@ const Tools = Toolkit.make(
     }).annotate(Tool.Readonly, true),
     Tool.make('kerning', {
         description:
-            "Fits kerning and baseline shift between letters from glyph outlines across text, story or frame widened to whole words: Latin pairs the face leaves unkerned tighten toward the optical spacing each face calibrates from its standards and stated pairs, never loosening, and pairs the face kerns keep its value; Perso-Arabic joins nest by joining-group rows; pairs across bidi levels stay unkerned; writes manual kerning where it departs from metrics kerning, in one undo step, reporting each face's calibration",
+            "Fits kerning and baseline shift between letters from glyph outlines across text, story or frame widened to whole words: Latin pairs the face leaves unkerned tighten where their outlines leave more room than the face's own spacing of each side, calibrated from its standards, stated pairs, and unkerned pairs, never loosening, and pairs the face kerns keep its value; Perso-Arabic joins nest by joining-group rows; a pair across bidi levels kerns the visual neighbours facing the gap its insertion point opens, and stays unkerned where that point opens none between them; writes manual kerning where it departs from metrics kerning, in one undo step, reporting each face's calibration",
         parameters: Schema.Struct({
             target: Kerns.fields.target,
             rules: Kerning.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(Kerning.make({})))),
@@ -161,7 +161,7 @@ const typography = Effect.fnUntraced(function* (links: { readonly peers: Effect.
                     ...Array.cartesian(faces, calibrated)
                         .filter(([{ face }, calibration]) => calibration.face === face)
                         .map(([{ font }, { scriptFamily, pairs, residual }]) => new Row({ head: [font], facts: [scriptFamily, pairs === 0 ? 'prior' : Report.format.count(pairs, { one: 'stated pair', other: 'stated pairs' }), `residual ${Report.format.count(residual)} em`] })),
-                    new Row({ head: ['across levels'], value: Report.format.count(Number.sumAll(groups.map(Struct.get('across'))), { one: 'pair unkerned', other: 'pairs unkerned' }) }),
+                    new Row({ head: ['across levels'], value: Report.format.count(Number.sumAll(groups.map(Struct.get('across'))), { one: 'pair unkerned, no point opening its gap', other: 'pairs unkerned, no point opening their gaps' }) }),
                     ...Option.toArray(restore).map(({ length }) => new Row({ head: ['restored'], value: `metrics kerning across ${Report.format.count(length, { one: 'character', other: 'characters' })}` })),
                     new Row({ head: ['written'], value: `${Report.format.count(written)} of ${Report.format.count(kerns.length, { one: 'kerning row', other: 'kerning rows' })}` }),
                 ],

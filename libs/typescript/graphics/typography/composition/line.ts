@@ -58,13 +58,15 @@ const itemized = (runs: Array.NonEmptyReadonlyArray<Styled>) => {
         return [at + span.length, { ...styled, span, line: Span.make({ start: at, end: at + span.length }) }] as const;
     });
     const text = placed.map(({ run, span }) => span.slice(run.text)).join('');
+    const kerns = placed.flatMap(({ run, span, line }) => run.kerns.filter(({ index }) => span.contains(index)).map((row) => ({ ...row, index: row.index - span.start + line.start })));
     const direction = Option.getOrElse(Array.headNonEmpty(runs).settings.direction, () => Levels.base(text));
     const overrides = Array.filterMap(placed, ({ run, line }) => Option.match(run.direction, { onNone: () => Result.failVoid, onSome: (overriding) => Result.succeed({ span: line, direction: overriding }) }));
     const levels = Levels.line(text, Levels.of(text, Option.some(direction), overrides), direction);
     const items = Array.flatMap(placed, ({ face, run, settings, span, line }) =>
         Array.map(Array.match(Levels.runs(levels, line), { onEmpty: () => Array.of({ span: line, level: Levels.paragraph(direction) }), onNonEmpty: Function.identity }), ({ span: cut, level }) => {
             const item = Span.make({ start: span.start + cut.start - line.start, end: span.start + cut.end - line.start });
-            return { level, item: { face, settings, run: { ...run, item: Option.some(item), direction: Option.some(Levels.direction(level)) }, scriptFamily: ScriptFamily.of(item.slice(run.text)) } };
+            const touching = kerns.filter(({ index, length }) => index - 1 < cut.end && cut.start < index + length).map((row) => ({ ...row, index: row.index - line.start + span.start }));
+            return { level, item: { face, settings, run: { ...run, item: Option.some(item), direction: Option.some(Levels.direction(level)), kerns: touching }, scriptFamily: ScriptFamily.of(item.slice(run.text)) } };
         }),
     );
     return { text, direction, items };
