@@ -1319,6 +1319,18 @@ url = "https://maven-central.storage-download.googleapis.com/maven2/com/uber/nul
 checksum = "sha256:98c2efffc689fe6061b62da5390f6bbd53ddd88445b22d46e8946665669044ed"
 url = "https://maven-central.storage-download.googleapis.com/maven2/com/uber/nullaway/nullaway/0.14.4/nullaway-0.14.4.jar"
 
+[[tools."http:rhino-sdk-cpp"]]
+version = "9.0.26300.09401"
+backend = "http:rhino-sdk-cpp"
+specifiers = ["9.0.26300.09401"]
+
+[tools."http:rhino-sdk-cpp".options]
+strip_components = "1"
+
+[tools."http:rhino-sdk-cpp"."platforms.macos-arm64"]
+checksum = "blake3:7c264fbbfad981cd8a559923021aa1f7bc3349c833a1a5cf2ce5e88bd3dc6ddb"
+url = "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v9.0.26300.09401.tar.gz"
+
 [[tools."http:rustc-source"]]
 version = "2026-11-23"
 backend = "http:rustc-source"

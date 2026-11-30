@@ -3,7 +3,7 @@
 [env]
 # --- [PATH]
 
-_.path = ['''{% set props = config_root ~ "/Directory.Build.props" %}/Applications/Rhino {{ exec(command="xmllint --xpath 'substring-before(//PropertyGroup[@Label=\"Rhino\"]/RhinoVersion, \".\")' '" ~ props ~ "'", cache_key="rhino-major-" ~ props | hash_file) }}.app/Contents/Resources/bin''']
+_.path = ['''/Applications/Rhino {{ read_file(path=config_root ~ "/Directory.Build.props") | regex_replace(pattern="(?s).*<RhinoVersion>([0-9]+)[.].*", rep="$1") }}.app/Contents/Resources/bin''']
 
 # --- [CONTAINERS]
 
@@ -19,6 +19,10 @@ GHIDRA_PROJECT_DIR = "{{ env.HOME }}/Library/Caches/rasm/ghidra/projects"
 # --- [LLVM]
 
 CLANG_NO_DEFAULT_CONFIG = "1"
+
+# --- [RHINO]
+
+RHINO_SDK_CPP_ROOT = { tools = true, value = '{{ tools["http:rhino-sdk-cpp"]?.path or "" }}' }
 
 # --- [XCODE]
 
