@@ -24,6 +24,7 @@ process-wrap                       = { workspace = true }
 nonempty-collections               = { workspace = true }
 thiserror                          = { workspace = true }
 derive_more                        = { workspace = true }
+fs-err                             = { workspace = true }
 itertools                          = { workspace = true }
 opentelemetry-semantic-conventions = { workspace = true }
 tracing                            = { workspace = true }
@@ -34,7 +35,6 @@ rustix  = { workspace = true }
 socket2 = { workspace = true }
 
 [target."cfg(target_vendor = \"apple\")".dependencies]
-fs-err  = { workspace = true }
 libproc = { workspace = true }
 
 [target."cfg(windows)".dependencies]

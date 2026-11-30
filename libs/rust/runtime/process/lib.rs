@@ -387,10 +387,8 @@ struct Watch {
 #[cfg(target_vendor = "apple")]
 impl Watch {
     fn folder(&mut self, queue: &Queue, path: PathBuf) -> io::Result<()> {
-        let file = match fs_err::File::open(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error),
+        let Some(file) = opened(&path)? else {
+            return Ok(());
         };
         let identity = Identity::from(&file.metadata()?);
         if self.folders.iter().any(|folder| folder.identity == identity) {
@@ -505,7 +503,7 @@ impl Sockets {
                 Ok(Self { watched, _reading: reading })
             }}
             _ => {{
-                drop(folders);
+                folders.into_iter().try_for_each(|folder| opened(&folder).map(drop))?;
                 Ok(Self {})
             }}
         }
@@ -532,6 +530,14 @@ impl Sockets {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn opened(path: &Path) -> io::Result<Option<fs_err::File>> {
+    match fs_err::File::open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
 
 #[must_use]
 pub fn grouped(command: impl Into<CommandWrap>, grace: Duration) -> CommandWrap {
