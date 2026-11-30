@@ -55,7 +55,6 @@ struct Host: Sendable {
     let delay: Duration
     let repeatInterval: Duration
     let frame: Duration
-    let first: Int64
     let seed: UInt64
 }
 
@@ -72,9 +71,9 @@ private let draws = zip(
     Draw(variant: draw.0, hold: draw.1, count: draw.2, extra: draw.3, jitter: draw.4, points: draw.5, modifiers: draw.6)
 }
 
-private let hosts = zip(Gen.int(in: 100...900), Gen.int(in: 100...600), Gen.int(in: 15...100), Gen.int(in: 4...34), Gen.int64(in: 0...10_000), Gen.uint64())
-    .map { (host: (Int, Int, Int, Int, Int64, UInt64)) -> Host in
-        Host(interval: .milliseconds(host.0), delay: .milliseconds(host.1), repeatInterval: .milliseconds(host.2), frame: .milliseconds(host.3), first: host.4, seed: host.5)
+private let hosts = zip(Gen.int(in: 100...900), Gen.int(in: 100...600), Gen.int(in: 15...100), Gen.int(in: 4...34), Gen.uint64())
+    .map { (host: (Int, Int, Int, Int, UInt64)) -> Host in
+        Host(interval: .milliseconds(host.0), delay: .milliseconds(host.1), repeatInterval: .milliseconds(host.2), frame: .milliseconds(host.3), seed: host.4)
     }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -119,7 +118,7 @@ private func input(_ shape: Shape, _ draw: Draw, edges: Set<Input.Edge> = [.down
 
 private func timeline(of input: Input, _ host: Host) throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] {
     var generator = Xoshiro(seed: (host.seed, 1, 2, 3))
-    return try input.timeline(doubleClick: host.interval, keyRepeat: (host.delay, host.repeatInterval), frame: host.frame, layout: layout, numbering: (host.first, 1), using: &generator)
+    return try input.timeline(doubleClick: host.interval, keyRepeat: (host.delay, host.repeatInterval), frame: host.frame, layout: layout, clickState: 1, using: &generator)
 }
 
 private func at(_ event: CGEvent) -> SIMD2<Double> { SIMD2(event.location.x, event.location.y) }
@@ -135,7 +134,7 @@ private let edgeSets: [Set<Input.Edge>] = [[], [.down], [.up], [.down, .up]]
 @Suite
 struct InputTests {
     @Test
-    func releasesTheHeldPressWithItsNumberAndClickState() throws {
+    func releasesTheHeldPressWithItsClickState() throws {
         let row = base(points: [SIMD2(40, 25)], edges: [.up])
         let release = Input(contact: row.contact, path: row.path, hold: row.hold, modifiers: [], schedule: row.schedule, edges: row.edges)
         var generator = Xoshiro(seed: (1, 2, 3, 4))
@@ -144,13 +143,12 @@ struct InputTests {
             keyRepeat: (.milliseconds(250), .milliseconds(33)),
             frame: .seconds(1) / 120,
             layout: layout,
-            numbering: (9, 2),
+            clickState: 2,
             using: &generator,
         )
         let released: [CGEvent] = events(timed, among: ups).map(\.event)
         expectNoDifference(events(timed, among: downs).count, 0)
         expectNoDifference(field(.mouseEventClickState, of: released), [2])
-        expectNoDifference(field(.mouseEventNumber, of: released), [9])
     }
 
     @Test(arguments: edgeSets)
@@ -167,14 +165,13 @@ struct InputTests {
     }
 
     @Test(arguments: [Shape.clicks, .stroke, .drag])
-    func pairsEveryPressWithOneReleaseOfItsEventNumber(shape: Shape) async {
+    func pairsEveryPressWithOneReleaseAndNoEventNumber(shape: Shape) async {
         await propertyCheck(input: draws, hosts) { (draw: Draw, host: Host) in
             let pressing = input(shape, draw)
             let presses: [CGEvent] = events(try timeline(of: pressing, host), among: downs.union(ups)).map(\.event)
             let order: [Bool] = presses.map { (event: CGEvent) -> Bool in downs.contains(event.type) }
-            let numbers: [Int64] = (0..<Int64(pressing.schedule.count)).flatMap { (press: Int64) -> [Int64] in [host.first + press, host.first + press] }
             expectNoDifference(order, Array(repeating: [true, false], count: pressing.schedule.count).flatMap(\.self))
-            expectNoDifference(field(.mouseEventNumber, of: presses), numbers)
+            expectNoDifference(field(.mouseEventNumber, of: presses), Array(repeating: 0, count: presses.count))
         }
     }
 
@@ -330,7 +327,7 @@ struct InputTests {
             keyRepeat: (.milliseconds(250), .milliseconds(33)),
             frame: .seconds(1) / 120,
             layout: layout,
-            numbering: (1, 1),
+            clickState: 1,
             using: &generator,
         )
         let pressed: [Duration] = events(timed, among: [.keyDown]).map(\.offset)

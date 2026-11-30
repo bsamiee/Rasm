@@ -29,7 +29,7 @@ package enum InputRoute: CaseTagged, Hashable, Sendable {
         }
     }
 
-    case process
+    case process(receiver: pid_t?)
     case window(number: CGWindowID)
     case focused(number: CGWindowID)
     case system
@@ -45,8 +45,8 @@ package enum InputRoute: CaseTagged, Hashable, Sendable {
 
     func fallbacks(window: CGWindowID?) -> [Self] {
         switch (self, window) {
-            case (.process, .some(let number)): [.process, .focused(number: number), .system]
-            case (.process, .none): [.process, .system]
+            case (.process, .some(let number)): [self, .focused(number: number), .system]
+            case (.process, .none): [self, .system]
             case (.window(let number), _): [.window(number: number), .focused(number: number), .system]
             case (.focused(let number), _): [.focused(number: number), .system]
             case (.system, _): [.system]
@@ -72,12 +72,12 @@ extension InputRoute {
         let subject = "\(kind)"
         let cancelled = ApplicationFailure(subject: "input on the \(subject)", reason: .cancelled)
         do throws(PrivacyFailure) { try Grant.postEvent.check() } catch { throw ApplicationFailure(subject: subject, reason: .privacy(error)) }
-        let (number, focused, tapped): (CGWindowID?, CGWindowID?, Bool) =
+        let (number, focused, tapped, serving): (CGWindowID?, CGWindowID?, Bool, pid_t?) =
             switch self {
-                case .process: (nil, nil, false)
-                case .window(let number): (number, nil, false)
-                case .focused(let number): (number, number, false)
-                case .system: (nil, nil, true)
+                case .process(let receiver): (nil, nil, false, receiver)
+                case .window(let number): (number, nil, false, nil)
+                case .focused(let number): (number, number, false, nil)
+                case .system: (nil, nil, true, nil)
             }
         let keys: Set<CGEventType> = [.keyDown, .keyUp, .flagsChanged]
         let releases: Set<CGEventType> = [.leftMouseUp, .rightMouseUp, .otherMouseUp]
@@ -134,7 +134,7 @@ extension InputRoute {
             guard let described = windowDescription(of: number), !described.bounds.isEmpty else { throw ApplicationFailure(subject: "target window of the \(subject)", reason: .absent) }
             return (described.bounds.origin, described.owner)
         }
-        let (origin, receiver): (CGPoint?, pid_t) = (target?.origin, target?.owner ?? process)
+        let (origin, receiver): (CGPoint?, pid_t) = (target?.origin, target?.owner ?? serving ?? process)
         let stamps: [(field: CGEventField, value: Int64)] =
             number.map { (number: CGWindowID) -> [(field: CGEventField, value: Int64)] in
                 [

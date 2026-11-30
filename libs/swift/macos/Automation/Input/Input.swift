@@ -70,7 +70,7 @@ extension Input {
         keyRepeat: (delay: Duration, interval: Duration),
         frame: Duration,
         layout: KeyboardLayout,
-        numbering first: (number: Int64, clickState: Int64),
+        clickState first: Int64,
         using generator: inout some RandomNumberGenerator,
     ) throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] {
         let walked: [Double] = zip(path, path.dropFirst()).reduce(into: []) { (walked: inout [Double], pair: (from: Sample, to: Sample)) in
@@ -89,11 +89,11 @@ extension Input {
                 reason: .pastReplyDeadline(NSAppleEventDescriptor.replyDeadline),
             )
         }
-        let initial: (start: Duration, clickState: Int64, number: Int64, edges: Set<Edge>) = (.zero, first.clickState, first.number, edges.union(schedule.count > 1 ? [Edge.up] : []))
-        let presses: [(start: Duration, clickState: Int64, number: Int64, edges: Set<Edge>)] = (1..<schedule.count).reduce(into: [initial]) { presses, index in
+        let initial: (start: Duration, clickState: Int64, edges: Set<Edge>) = (.zero, first, edges.union(schedule.count > 1 ? [Edge.up] : []))
+        let presses: [(start: Duration, clickState: Int64, edges: Set<Edge>)] = (1..<schedule.count).reduce(into: [initial]) { presses, index in
             let last = presses[presses.count - 1]
             let start: Duration = max(last.start + every + schedule.jitter * Double.random(in: -1...1, using: &generator), last.start + span)
-            presses.append((start, start - last.start < interval ? last.clickState + 1 : 1, last.number + 1, edges.union(index < schedule.count - 1 ? [Edge.down, .up] : [Edge.down])))
+            presses.append((start, start - last.start < interval ? last.clickState + 1 : 1, edges.union(index < schedule.count - 1 ? [Edge.down, .up] : [Edge.down])))
         }
         let ends: [Int] = walked.enumerated().map { (index: Int, distance: Double) -> Int in
             index + 1 + Int((Double(paced - walked.count) * (travel > 0 ? distance / travel : Double(index + 1) / Double(walked.count))).rounded())
@@ -142,7 +142,6 @@ extension Input {
                     event.setIntegerValueField(.mouseEventDeltaY, value: Int64(delta.y))
                     guard button != nil else { return (offset, event) }
                     event.setIntegerValueField(.mouseEventClickState, value: presses[press].clickState)
-                    event.setIntegerValueField(.mouseEventNumber, value: presses[press].number)
                     event.setDoubleValueField(.mouseEventPressure, value: pressure)
                     guard pen else { return (offset, event) }
                     event.setDoubleValueField(.tabletEventPointPressure, value: pressure)

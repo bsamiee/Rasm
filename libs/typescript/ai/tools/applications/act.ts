@@ -275,8 +275,7 @@ const line = (
         onFailure: (failure) => {
             const known = Option.liftPredicate(failure, Schema.is(ApplicationFailure));
             const call = Option.flatMap(known, ({ reason }) => Record.get(offered, reason));
-            const fact = Option.match(known, { onNone: () => failure.message, onSome: ({ reason, values }) => ApplicationFailure.of(reason, '', values).message });
-            return new Row({ head, value: Option.isSome(sent) ? 'failed' : 'not run', facts: [fact], ...Option.getOrUndefined(Option.map(call, (held) => ({ call: held }))) });
+            return new Row({ head, value: Option.isSome(sent) ? 'failed' : 'not run', facts: [failure.message], ...Option.getOrUndefined(Option.map(call, (held) => ({ call: held }))) });
         },
         onSuccess: ({ proof, followed, resolved, surface, route, presentation, popUps, scrolled }) => {
             const pointing = Option.filter(sent, Wire.Step.isAnyOf(['pointer']));

@@ -223,10 +223,19 @@ extension AXUIElement {
         return unsafe AXUIElementGetPid(self, &pid) == .success ? pid : nil
     }
 
+    var actualProcess: pid_t? {
+        var pid: pid_t = 0
+        return unsafe SPI.actualProcess(self, &pid) == .success ? pid : nil
+    }
+
+    var drawingWindow: CGWindowID? {
+        var number: CGWindowID = 0
+        return unsafe windowNumber(self, &number) == .success ? number : nil
+    }
+
     var window: CGWindowID? {
-        var (number, answering): (CGWindowID, pid_t) = (0, 0)
-        guard unsafe windowNumber(self, &number) == .success else { return nil }
-        guard let process, unsafe actualProcess(self, &answering) == .success else { return number }
+        guard let number = drawingWindow else { return nil }
+        guard let process, let answering = actualProcess else { return number }
         let served: pid_t = answering == process ? responsiblePID(process) : process
         guard served != answering else { return number }
         return InstanceState.Window.all(.optionAll, of: served)[served]?.first { row in row.remote == number }?.number ?? number
