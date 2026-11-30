@@ -4,6 +4,7 @@ import { DnsRecord, getZoneOutput } from '@pulumi/cloudflare';
 import { remote } from '@pulumi/command';
 import { Container, type ContainerArgs, getRegistryImageOutput, Network, Provider, RemoteImage, Tag, type types, Volume } from '@pulumi/docker';
 import dockerBuild from '@pulumi/docker-build';
+import { ActionsVariable } from '@pulumi/github';
 import minio from '@pulumi/minio';
 import { all, type CustomResourceOptions, getProject, type Input, interpolate, jsonStringify, output, secret } from '@pulumi/pulumi';
 import { getDeviceOutput } from '@pulumi/tailscale';
@@ -255,10 +256,11 @@ ENTRYPOINT ["/nx-cache-aws"]
     return { [name]: serving.urn.apply(() => `https://${address}`) };
 };
 
-const exposed = ({ name, kept, abort }: Data.TaggedEnum.Value<Role, 'Bucket'>, storage: ReturnType<typeof stored>, project: string) => {
+const exposed = ({ name, kept, abort }: Data.TaggedEnum.Value<Role, 'Bucket'>, storage: ReturnType<typeof stored>, project: string, repository: string) => {
     const { AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY } = bucketed(name, storage, { [name]: { kept: false, abort, expire: { '': kept }, cors: [] } });
-    const rows = { RUNS_ON_S3_BUCKET_CACHE: name, RUNS_ON_S3_BUCKET_ENDPOINT: storage.origin, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY };
-    return { [name]: Record.map(rows, (value, row) => new Secret(`${name}-${row}`, { project, config: 'ci' satisfies (typeof configs)[number], name: row, value }).name) };
+    const variables = Record.map({ RUNS_ON_S3_BUCKET_CACHE: name, RUNS_ON_S3_BUCKET_ENDPOINT: storage.origin }, (value, row) => new ActionsVariable(`${name}-${row}`, { repository, variableName: row, value }).variableName);
+    const secrets = Record.map({ AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY }, (value, row) => new Secret(`${name}-${row}`, { project, config: 'ci' satisfies (typeof configs)[number], name: row, value }).name);
+    return { [name]: { ...variables, ...secrets } };
 };
 
 const synced = (machine: Machine, { name }: Data.TaggedEnum.Value<Role, 'History'>, owner: string, password: Input<string>) => {
@@ -335,7 +337,7 @@ const provisioned = (
         const served = machine.roles.map(
             Role.$match({
                 Cache: (settings): Readonly<Record<string, unknown>> => cached(machine, settings, storage(machine), { SERVICE_ACCESS_TOKEN: secret(rows.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN), READ_ONLY_ACCESS_TOKEN: secret(rows.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN) }),
-                Bucket: (settings) => exposed(settings, storage(machine), project),
+                Bucket: (settings) => exposed(settings, storage(machine), project, repository),
                 Apps: (settings) => hosted(machine, settings, storage(machine), rows),
                 History: (settings) => synced(machine, settings, owner, secret(rows.ATUIN_PASSWORD)),
                 Runner: ({ label }) => {

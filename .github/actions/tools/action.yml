@@ -5,6 +5,9 @@ inputs:
     mise-env:
         description: Mise environments the job loads, ci-linux on GitHub-hosted Linux runners with ci-llvm on the row running the C++ suite and ci-no-uv where the job reads no root Python environment, and ci on every other runner
         required: true
+    save:
+        description: Saves the mise cache on a push to main, set on one row per platform whose environments add no tool to that platform's shared entry
+        default: 'false'
 
 runs:
     using: composite
@@ -49,8 +52,8 @@ runs:
               bootstrap: true
               bootstrap_args: --only tools
               cache: ${{ runner.environment == 'github-hosted' }}
-              cache_save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-              cache_key: "{{cache_key_prefix}}-{{platform}}-{{mise_env}}-{{bootstrap_hash}}-${{ hashFiles('.config/mise.lock', '.config/mise.ci*', 'rust-toolchain.toml') }}"
+              cache_save: ${{ inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+              cache_key: "{{cache_key_prefix}}-{{platform}}-{{bootstrap_hash}}-${{ hashFiles('.config/mise.lock', '.config/mise.ci*', 'rust-toolchain.toml') }}"
         - id: built
           if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.uv.outcome == 'success' && steps.uv.outputs.cache-hit != 'true' && hashFiles('.venv/pyvenv.cfg') != '' }}
           shell: bash

@@ -58,7 +58,7 @@ Machines, their roles, and their reinstall:
 - Deploy starts for those files and no other mise or Xcode setting, as named input `deployed` names what `deploy--pulumi` reads
 - Role `Cache` runs the Nx cache server with its proxy and object storage
 - Role `Bucket` serves one bucket of the machine's object storage to CI, objects expiring role field `kept` after their write
-- Role `Bucket` writes Doppler `ci` rows `RUNS_ON_S3_BUCKET_CACHE`, `RUNS_ON_S3_BUCKET_ENDPOINT`, and the key of an account scoped to its bucket
+- Role `Bucket` writes repository variables `RUNS_ON_S3_BUCKET_CACHE` and `RUNS_ON_S3_BUCKET_ENDPOINT`, which logs print unmasked, and Doppler `ci` rows holding the key of an account scoped to its bucket
 - Role `History` runs the Atuin sync server with its proxy
 - Role `Runner` runs one GitHub Actions runner and pulls and tags an Unreal image per engine release a tracked `.uproject` names
 - Role `Apps` runs the proxy, sign-in, and object storage of hosted apps, on one machine per zone, as a zone holds each public name once

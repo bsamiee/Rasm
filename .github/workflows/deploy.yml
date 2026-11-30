@@ -57,7 +57,7 @@ jobs:
                       !.cache/nx/workspace-data/cache
                       !.cache/nx/workspace-data/*.db*
                       !.cache/nx/workspace-data/xcode-packages
-                  key: nx-${{ runner.os }}-
+                  key: nx-${{ runner.os }}-${{ github.job }}-
             - uses: $/.github/actions/tools
               with:
                   mise-env: ci-linux,ci-no-uv
@@ -94,6 +94,6 @@ jobs:
               uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
                   path: *graph
-                  key: nx-${{ runner.os }}-${{ hashFiles('.cache/nx/workspace-data/*.hash') }}
+                  key: nx-${{ runner.os }}-${{ github.job }}-${{ hashFiles('.cache/nx/workspace-data/*.hash') }}
             - if: ${{ always() }}
               run: docker buildx ls --format json | jq --raw-output 'select(.Driver == "docker-container") | .Name' | xargs --no-run-if-empty docker buildx rm --force

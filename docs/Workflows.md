@@ -69,7 +69,8 @@ Composite actions and the mise environments jobs load:
 - Workflows name composite actions and reusable workflows by `$/` paths, read from the archive of the commit a run started from
 - Runners fail a job before its first step where a tracked symlink of the archive names an untracked file
 - Action `tools` runs `mise bootstrap --only tools` under the environment input `mise-env` names, and mise hook `postinstall` installs project dependencies
-- Action `tools` replaces a restored mise once a newer release is a day old, as an older mise refuses a newer lock format
+- Action `tools` replaces a restored mise with its newest release, as an older mise refuses a newer lock format
+- Mise caches hold one entry per platform keyed by its locks, saved by one row each, and row `Linux` installs `ci-llvm` tools over it
 - Job containers install mise tools in the runner's tool cache, outside the checkout
 - CMake checks uninitialized variables in each file inside the source tree, vcpkg's toolchain file included where mise installs it there
 - Windows jobs keep mise tools in `<workspace drive>/mise`, as `cmd.exe` finds no command past 8191 `PATH` characters and `C:` writes slower
@@ -87,12 +88,12 @@ Composite actions and the mise environments jobs load:
 ## [05]-[CACHE]
 
 Actions caches and cargo state of each workflow:
-- Rows and Deploy restore the newest graph cache saved on their OS
+- Each row and job restores the newest graph cache it saved, as rows of one OS infer different plugin entries
 - Nx plugins check each entry of their `*.hash` file against its source files and recompute a stale one
 - Graph caches leave out `cache`, the task database, and the `xcode-packages` clones
 - Graph cache paths name `workspace-data/*`, as an excluded folder inside a named folder enters its archive
 - Graph caches save whether a run passes or fails, keyed by a hash of every `*.hash` file, as those files change with plugin entries alone
-- Graph cache saves skip a hash the restored key ends with, and rows of one OS saving one key log a warning after the first save
+- Graph cache saves skip a hash the restored key ends with
 - Graph caches save from runs on `main` and `jdx/mise-action` tool caches from pushes to `main` alone, as a pull request's cache serves its own re-runs alone
 - Analyzer caches save from every ref, as a composite action's `actions/cache` step takes no save condition
 - `jdx/mise-action` saves hosted jobs' tools by platform, mise environment, bootstrap arguments, `mise.lock`, the environment's file, and `rust-toolchain.toml`
