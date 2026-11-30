@@ -1286,9 +1286,6 @@ importers:
       '@nx/js':
         specifier: 'catalog:'
         version: 24.1.0(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.1.0(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../system/process
       effect:
         specifier: 'catalog:'
         version: 4.1.6(patch_hash=625f56b536dba53a24a986807ccb543cf106458a35b7fd69616d5b043f73fd02)
@@ -2192,9 +2189,6 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/system/process
       cf:
         specifier: 'catalog:'
         version: 1.0.0-rc.6(@types/node@26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735))
@@ -2232,9 +2226,6 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/system/process
       effect:
         specifier: 'catalog:'
         version: 4.1.6(patch_hash=625f56b536dba53a24a986807ccb543cf106458a35b7fd69616d5b043f73fd02)
@@ -2279,9 +2270,6 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/system/process
       '@rasm/uxp':
         specifier: workspace:*
         version: link:../../../../libs/typescript/creative-cloud/platform/uxp
@@ -2435,9 +2423,6 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/system/process
       effect:
         specifier: 'catalog:'
         version: 4.1.6(patch_hash=625f56b536dba53a24a986807ccb543cf106458a35b7fd69616d5b043f73fd02)
@@ -2478,9 +2463,6 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/system/process
       '@renovatebot/pep440':
         specifier: 'catalog:'
         version: 6.0.1
@@ -3576,9 +3558,6 @@ importers:
       '@rasm/nx-apple':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/apple
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/system/process
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../support/typescript
@@ -3867,9 +3846,6 @@ importers:
       '@rasm/nx-uv':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/uv
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/system/process
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../support/typescript

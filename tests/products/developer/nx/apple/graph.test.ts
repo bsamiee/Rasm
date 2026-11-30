@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { globWithWorkspaceContext, hashFile } from '@nx/devkit/internal';
 import { createDependencies, createNodes } from '@rasm/nx-apple';
-import { ExitError } from '@rasm/process';
+import { NxError } from '@rasm/nx/runtime';
 import { refused } from '@rasm/testing/errors';
 import { it as nx, pathed, shimmed } from '@rasm/testing/nx';
 import { Effect, Option, Record, Schema } from 'effect';
@@ -205,7 +205,7 @@ describe('graph cache', () => {
 
     it('refuses a manifest swift package describe rejects on every graph, naming the package and the exit', async ({ workspace, swift }) => {
         workspace.write({ 'broken/Package.swift': `${TOOLS}let package = Package(name: \n` });
-        const refusal = Schema.Struct({ ...ExitError.fields, command: Schema.String.check(Schema.isPattern(/^swift package --package-path broken .*describe --type json$/u)), code: Schema.Literal(1) });
+        const refusal = Schema.Struct({ ...NxError.fields, subject: Schema.String.check(Schema.isPattern(/^swift package --package-path broken .*describe --type json$/u)), reason: Schema.TaggedStruct('Exited', { code: Schema.Literal(1) }) });
 
         await expect(workspace.graph({ createNodes, createDependencies })).rejects.toSatisfy(refused(refusal));
         await expect(workspace.graph({ createNodes, createDependencies })).rejects.toSatisfy(refused(refusal));

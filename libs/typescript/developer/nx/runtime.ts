@@ -4,9 +4,8 @@ import type { Worker } from 'node:worker_threads';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type TaskGraph } from '@nx/devkit';
 import { killChildOnHostExit } from '@nx/devkit/internal';
-import { run as runProcess } from '@rasm/process';
-import { Array, Cause, Config, ConfigProvider, Effect, Formatter, Layer, Logger, ManagedRuntime, Match, Predicate, References, Schema, Scope, Stream, String, Struct, Tuple } from 'effect';
-import { ChildProcessSpawner } from 'effect/process';
+import { Array, Cause, Config, ConfigProvider, Duration, Effect, Formatter, Layer, Logger, ManagedRuntime, Match, Predicate, References, Schema, Scope, Stream, String, Struct, Tuple } from 'effect';
+import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,6 +19,7 @@ const Words = Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ de
 
 class NxError extends Schema.TaggedError<NxError, { readonly brand: unique symbol }>()('NxError', {
     reason: Schema.TaggedUnion({
+        Exited: { code: Schema.Int, stdout: Schema.String, stderr: Schema.String },
         Failed: { step: Schema.String },
         Invalid: { code: Schema.String },
         Unloaded: { tool: Schema.String },
@@ -102,7 +102,15 @@ const batched = <S extends Schema.Decoder<unknown>, A, E>(options: S, body: (gra
             .values();
 };
 
-const spawned = (argv: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof runProcess>[1]) => Effect.map(runProcess(argv, options), Struct.get('stdout'));
+const spawned = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<string>, { within = Duration.infinity, ...options }: ChildProcess.CommandOptions & { readonly within?: Duration.Input | undefined } = {}) {
+    const [command, deadline] = [CommandLine.display(argv), Duration.fromInputUnsafe(within)];
+    const bounded = Duration.isFinite(deadline);
+    const handle = yield* ChildProcess.make(Array.headNonEmpty(argv), Array.tailNonEmpty(argv), { extendEnv: true, stdin: 'ignore', forceKillAfter: bounded ? '100 millis' : undefined, ...options, detached: bounded ? undefined : false });
+    const [stdout, stderr, code] = yield* Effect.all([handle.stdout.pipe(Stream.decodeText, Stream.mkString), handle.stderr.pipe(Stream.decodeText, Stream.mkString), handle.exitCode], { concurrency: 'unbounded' }).pipe(
+        Effect.timeoutOrElse({ duration: deadline, orElse: () => new Cause.TimeoutError(`${command} ran past ${Duration.format(deadline)}`) }),
+    );
+    return code === 0 ? stdout : yield* NxError.of({ _tag: 'Exited', code, stdout: stdout.trim(), stderr: stderr.trim() }, command)();
+}, Effect.scoped);
 
 const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker | NodeChildProcess>, reply: S, failed: (cause: unknown) => NxError) =>
     Effect.acquireDisposable(start).pipe(
