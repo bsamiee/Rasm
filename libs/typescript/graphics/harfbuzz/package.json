@@ -64,9 +64,11 @@
                     "commands": [
                         "git clean -dffxq -- .cache/harfbuzzjs dist",
                         "git -c advice.detachedHead=false clone --quiet --depth 1 --revision 3f162fa2c6ba68b40839fe2c11502a26632e20df --recurse-submodules --shallow-submodules https://github.com/harfbuzz/harfbuzzjs.git .cache/harfbuzzjs",
+                        "cat config-override.h >> .cache/harfbuzzjs/config-override.h",
                         "mkdir dist",
-                        "make --jobs --directory .cache/harfbuzzjs --old-file dist harfbuzz harfbuzz-subset CXX=\"em++ -I../..\" HARFBUZZ_TARGET=../../dist/harfbuzz.js HARFBUZZ_SUBSET_TARGET=../../dist/harfbuzz-subset.wasm",
-                        "tsdown --config .cache/harfbuzzjs/tsdown.config.ts --out-dir ../../dist"
+                        "make --jobs --directory .cache/harfbuzzjs --old-file dist harfbuzz HARFBUZZ_TARGET=../../dist/harfbuzz.js",
+                        "tsdown --config .cache/harfbuzzjs/tsdown.config.ts --out-dir ../../dist",
+                        "git clean -dffxq -- .cache"
                     ],
                     "cwd": "{projectRoot}",
                     "parallel": false
@@ -90,7 +92,7 @@
                     "{projectRoot}/dist"
                 ],
                 "metadata": {
-                    "description": "Builds harfbuzzjs at its v1.6.4 release commit with Emscripten through its own make targets and tsdown config, HarfBuzz reading config-override.h after the harfbuzzjs override, into a harfbuzzjs dist"
+                    "description": "Builds harfbuzzjs at its v1.6.4 release commit with Emscripten through its own make target and tsdown config, config-override.h appended to the harfbuzzjs override, into a harfbuzzjs dist, then deletes the checkout"
                 }
             },
             "clean--emscripten": {

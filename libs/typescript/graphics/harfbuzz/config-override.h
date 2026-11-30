@@ -1,5 +1,3 @@
-#include_next "config-override.h"
-
 // --- [HARFBUZZ] ------------------------------------------------------------------------
 
 #undef HB_NO_LEGACY
