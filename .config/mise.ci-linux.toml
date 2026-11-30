@@ -21,8 +21,6 @@ disable_tools = [
     "github:llvm/llvm-project",
     "github:microsoft/vcpkg-tool",
     "http:rustc-source",
-    "npm:@aredotna/cli",
-    "npm:ctx7",
 ]
 
 # --- [TOOLS] ----------------------------------------------------------------------------

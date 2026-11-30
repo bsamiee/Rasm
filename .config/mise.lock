@@ -1373,12 +1373,6 @@ url = "https://nodejs.org/dist/v27.0.0-alpha.0.2.0/node-v27.0.0-alpha.0.2.0-darw
 checksum = "sha256:7e081d551d5cb74da7e8dc3fd3cc2b7b42cfb1eedac6ae53e5fd30a82ce3be2d"
 url = "https://nodejs.org/dist/v27.0.0-alpha.0.2.0/node-v27.0.0-alpha.0.2.0-win-x64.zip"
 
-[[tools."npm:@aredotna/cli"]]
-version = "0.12.0"
-aube = { path = "mise/locks/npm-aredotna-cli/0.12.0", digest = "sha256:e3c51e3875e06bad0cc41f83e95f9f3e0c807ee33e4e8339ebc5fdae7dcfd46a" }
-backend = "npm:@aredotna/cli"
-specifiers = ["latest"]
-
 [[tools."npm:@bubblydoo/uxp-cli"]]
 version = "0.0.14"
 aube = { path = "mise/locks/npm-bubblydoo-uxp-cli/0.0.14~cc36fd0a", digest = "sha256:e7ca7beb3ca7bf8b99a112bd916dc26721f4aa6314e7576f89939ce1de5074de" }
@@ -1399,21 +1393,6 @@ specifiers = ["latest"]
 version = "0.2.0-alpha.12"
 aube = { path = "mise/locks/npm-modelcontextprotocol-conformance/0.2.0-alpha.12", digest = "sha256:ef97da802f2a13ce4748e2d1aa5c970127faeda4284a1c326c7828ca86d42df1" }
 backend = "npm:@modelcontextprotocol/conformance"
-specifiers = ["latest"]
-
-[[tools."npm:@tavily/cli"]]
-version = "1.0.2"
-aube = { path = "mise/locks/npm-tavily-cli/1.0.2~93e418ba", digest = "sha256:5df356a6b852048f15ed3224f73efdf3d0927e62b1aef0c4d1e5dee3f8e8ac10" }
-backend = "npm:@tavily/cli"
-specifiers = ["latest"]
-
-[tools."npm:@tavily/cli".options]
-allow_low_downloads = "true"
-
-[[tools."npm:ctx7"]]
-version = "0.13.1"
-aube = { path = "mise/locks/npm-ctx7/0.13.1", digest = "sha256:9ff7fcacee050b5b22c0ee78fc23d3fb88c41d4b966581424edc0f2d258dd435" }
-backend = "npm:ctx7"
 specifiers = ["latest"]
 
 [[tools.pixi]]
