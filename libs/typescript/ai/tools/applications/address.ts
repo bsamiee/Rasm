@@ -240,7 +240,6 @@ const seek = (read: Address, at: string, recalled: Option.Option<ReturnType<type
         },
     });
 };
-const resolve = (read: Address, at: string) => Result.orElse(seek(read, at, Option.none()), () => Option.match(Record.get(remember(read).paths, at), { onSome: (exact) => Result.succeed(exact), onNone: () => seek(read, at, Option.some(remember(read))) }));
 const find = (read: Address, query: string, kind: Option.Option<(typeof Element.cases.control.Type)['kind']>, among: readonly Node[] = [...walk(read).nodes, ...remember(read).nodes]) => {
     const { last, descends } = split(query);
     const kept = among.filter((each) => descends(each.above) && Option.match(kind, { onNone: () => Option.isSome(each.name) || Option.isSome(each.value), onSome: (wanted) => each.element._tag === 'control' && each.element.kind === wanted }));
@@ -282,6 +281,28 @@ const open = (read: Address, wanted: Node): Result.Result<readonly Node[], Appli
         Match.when({ sits: Option.isSome }, ({ sits: held }) => Result.fail(refuse(read, subject, held.value.locator, caption(held.value.kind, Option.flatMap(held.value.title, label), Option.none())))),
         Match.orElse(() => Result.succeed([])),
     );
+};
+const resolve = (read: Address, at: string): ReturnType<typeof seek> => {
+    const shown = () => seek(read, at, Option.none());
+    const recalled = () => seek(read, at, Option.some(remember(read)));
+    if (Option.isSome(parse(at))) {
+        return Result.orElse(shown(), recalled);
+    }
+    const remembered = remember(read);
+    return Option.match(Record.get(remembered.paths, at), {
+        onNone: () => Result.orElse(shown(), recalled),
+        onSome: (known) => {
+            const live = walk(read).nodes.filter(({ path }) => Option.exists(path, (title) => Unmatched.named(title, at)));
+            if (Predicate.isTupleOf(live, 1)) {
+                return Result.succeed(live[0]);
+            }
+            if (known.live || !Option.contains(known.path, at) || Result.isSuccess(open(read, known))) {
+                return Result.succeed(known);
+            }
+            const reachable = remembered.nodes.filter((node) => Option.contains(node.path, at) && Result.isSuccess(open(read, node)));
+            return Result.succeed(Predicate.isTupleOf(reachable, 1) ? reachable[0] : known);
+        },
+    });
 };
 const settle = (before: Address, stated: typeof Element.Model.Type, cause: typeof Element.Scope.Type | { readonly _tag: 'closed'; readonly ref: typeof Element.Ref.Type; readonly facts: readonly string[] }, map: InterfaceMap, routes: Address['routes']): Address => {
     const { nodes, byRef } = walk(before);
@@ -383,7 +404,7 @@ const fill = Effect.fnUntraced(function* (target: Current) {
 });
 const reach = Effect.fnUntraced(function* (target: Current, at: string) {
     const held = Option.filter(yield* Handle.use((handle) => handle.get(Held)), (last) => last.instance === target.live.instance);
-    const shown = Option.flatMap(held, (last) => Option.filter(Result.getSuccess(seek(last, at, Option.none())), ({ live }) => live));
+    const shown = Option.flatMap(held, (last) => Option.filter(Result.getSuccess(resolve(last, at)), ({ live }) => live));
     const sat = Option.flatMap(held, (last) =>
         Option.map(
             Option.flatMap(parse(at), (ref) => HashMap.get(last.left, ref)),

@@ -112,7 +112,7 @@ package struct ActStep: Decodable, Hashable, Sendable, CustomStringConvertible {
         fileprivate var ref: Int? {
             switch self {
                 case .press(let ref, _), .set(let ref, _), .select(let ref, _), .replace(let ref, _, _): ref
-                case .input(_, _, let focus, _, _, _, _, _): focus
+                case .input(_, let path, let focus, _, _, _, _, _): focus ?? path.first?[case: \.element]
             }
         }
     }
@@ -158,7 +158,6 @@ package struct ActStep: Decodable, Hashable, Sendable, CustomStringConvertible {
         }
 
         let proof: Proof
-        var window: CGWindowID?
         var route: InputRoute?
         var tried: [Attempt] = []
         var presentation: InstanceObserver.Presentation?
@@ -464,7 +463,7 @@ extension ActStep {
             }
         let unpressable: Bool =
             switch action {
-                case .press(_, kAXPressAction): !read.element.actions.contains(kAXPressAction) && read.element.role != kAXRowRole
+                case .press(_, kAXPressAction): accessible && !read.element.actions.contains(kAXPressAction) && read.element.role != kAXRowRole
                 case .press, .set, .select, .replace, .input: false
             }
         let held: [(item: AXUIElement, pressable: Bool)] = try (unpressable ? element.elements(kAXChildrenAttribute) : []).map {
@@ -478,7 +477,8 @@ extension ActStep {
             case (.press, _) where pressable.count == 1:
                 let inner: Plan = try plan(on: pressable[0], presented: presented)
                 guard case .opening(let opening) = inner.course else { return inner }
-                try InstanceObserver.press(pressable[0], action: opening)
+                let answer = try InstanceObserver.press(pressable[0], action: opening)
+                guard answer == .success else { throw ApplicationFailure(answer, subject: opening, process: pressable[0].process, answering: self) }
                 return (inner.window ?? read.element.window, .answered(.change), [])
             case (.press, _) where pressable.count > 1:
                 let candidates: [String] = pressable.map(\.name)
@@ -487,9 +487,11 @@ extension ActStep {
                     reason: .unmatched(Unmatched(subject: "press of its own, press one of its items by reference", query: nil, candidates: candidates)),
                 )
             case (.press(_, kAXPressAction), _) where hosted: return try (read.element.window, click.get(), [])
-            case (.press(_, let action), _) where accessible && (action == kAXShowMenuAction || action == kAXPressAction && read.element.role.map(pressOpened.contains) == true):
+            case (.press(_, let action), _)
+            where action == kAXShowMenuAction
+                || accessible && action == kAXPressAction && read.element.actions.contains(action) && read.element.role.map(pressOpened.contains) == true:
                 return (read.element.window, .opening(action: action), [])
-            case (.press(_, kAXPressAction), _) where read.element.role == kAXRowRole && !read.element.actions.contains(kAXPressAction):
+            case (.press(_, kAXPressAction), _) where accessible && read.element.role == kAXRowRole && !read.element.actions.contains(kAXPressAction):
                 return try select(element, read: read, click: click)
             case (.press(_, let action), _) where accessible || action != kAXPressAction:
                 let named: String? = read.element.actions.contains(action) ? action : read.element.descriptions.first { _, text in text == action }?.key
@@ -498,6 +500,8 @@ extension ActStep {
                 let refusal = ApplicationFailure(answer, subject: pressing, process: answering, answering: self)
                 switch (answer, action, click) {
                     case (.success, _, _): return (read.element.window, .proven(.answer), [])
+                    case (.actionUnsupported, kAXPressAction, .success(let click)):
+                        return (read.element.window, click, [Delivery.Attempt(route: .accessibility, failure: refusal)])
                     case (.actionUnsupported, _, _):
                         let taken: [String] = read.element.actions.filter { (held: String) -> Bool in held != named }
                         throw ApplicationFailure(subject: "the element", reason: .unmatched(Unmatched(subject: "action", query: action, candidates: taken)))
@@ -915,7 +919,32 @@ extension ActStep {
         source: CGEventSource,
         using generator: inout some RandomNumberGenerator,
         clock: some Clock<Duration> & Sendable,
+        reaching: Bool = true,
     ) async throws(ApplicationFailure) -> Delivery {
+        if reaching {
+            let references: [Int] =
+                switch action {
+                    case .set(clipboard, _): []
+                    case .input(_, let path, .none, _, _, _, _, _): path.compactMap { aim in aim[case: \.element] }
+                    default: action.ref.map { ref in [ref] } ?? []
+                }
+            var closed: [Int] = []
+            for ref in references {
+                do throws(ApplicationFailure) {
+                    try await watch.perform(on: ref) { (_: AXUIElement?) throws(ApplicationFailure) -> Void in }
+                } catch  where error.reason.is(\.notOpen) {
+                    closed.append(ref)
+                }
+            }
+            if !closed.isEmpty {
+                let scoped = try await watch.presenting(closed[...], clock: clock) { (_: [Container]) async throws(ApplicationFailure) -> Delivery in
+                    try await run(on: watch, clipboard: clipboard, host: host, held: &held, streams: &streams, source: source, using: &generator, clock: clock, reaching: false)
+                }
+                var delivery = scoped.value
+                delivery.presentation = scoped.presentation ?? delivery.presentation
+                return delivery
+            }
+        }
         let process: pid_t = watch.instance.process.pid
         for stream in streams.values { stream.output[case: \.success]?.disturb() }
         let changes: AsyncStream<InstanceObserver.Message> = await watch.messages()
@@ -953,24 +982,18 @@ extension ActStep {
                         case .failure(let failure) where failure.reason.is(\.notOpen): (ref, nil)
                         case .failure(let failure): throw failure
                     }
-                let presented: (value: (plan: Plan, shown: Int?), presentation: InstanceObserver.Presentation?)
-                do throws(ApplicationFailure) {
-                    presented = try await watch.presenting(through, by: opening, clock: clock) { (surfaces: [Container]) async throws(ApplicationFailure) -> (plan: Plan, shown: Int?) in
-                        switch (pending, opening) {
-                            case (.success(let read), .none): (read, nil)
-                            case (_, _): (try await watch.perform(on: ref) { element throws(ApplicationFailure) in try plan(on: element, presented: opening != nil) }, surfaces.last?.ref)
-                        }
+                let keeping: Bool = if case .press = action { opening != nil } else { false }
+                let presented = try await watch.presenting(through, by: opening, keeping: keeping, clock: clock) {
+                    (surfaces: [Container]) async throws(ApplicationFailure) -> (plan: Plan, shown: Int?) in
+                    switch (pending, opening) {
+                        case (.success(let read), .none): (read, nil)
+                        case (_, _): (try await watch.perform(on: ref) { element throws(ApplicationFailure) in try plan(on: element, presented: opening != nil) }, surfaces.last?.ref)
                     }
-                } catch  where error.reason == .noChangeSeen && opening != nil {
-                    let clicked: Plan = try await watch.perform(on: ref) { element throws(ApplicationFailure) in try ActStep(action, from: .window).plan(on: element, presented: false) }
-                    presented = ((clicked, nil), nil)
                 }
-                surface =
-                    switch (action, opening, presented.presentation) {
-                        case (.press, .some, .none): presented.value.shown
-                        case (_, _, _): nil
-                    }
-                (planned, presentation) = (surface.map { (_: Int) -> Plan in (presented.value.plan.window, .proven(.standing), []) } ?? presented.value.plan, presented.presentation)
+                surface = keeping ? presented.value.shown : nil
+                let standing: Bool = surface != nil && presented.presentation == nil
+                planned = standing ? (presented.value.plan.window, .proven(.standing), []) : presented.value.plan
+                presentation = presented.presentation
             case .input(let contact, let path, .none, let hold, let modifiers, let schedule, let edges, let windows):
                 let scrolled: Scroll? = try await scrolling(from == nil || from == .accessibility ? .writing : .reading)
                 if let proof = scrolled?.proof {
@@ -978,13 +1001,6 @@ extension ActStep {
                     return Delivery(proof: proof, scrolled: scrolled?.scrolled)
                 }
                 var (samples, numbers, tried): ([Input.Sample], [CGWindowID], [Delivery.Attempt]) = ([], windows, scrolled?.tried ?? [])
-                for case .element(let ref) in path {
-                    do throws(ApplicationFailure) {
-                        try await watch.perform(on: ref) { (_: AXUIElement?) throws(ApplicationFailure) -> Void in }
-                    } catch  where error.reason.is(\.notOpen) {
-                        presentation = try await watch.presenting(ref, clock: clock) { (_: [Container]) async throws(ApplicationFailure) -> Void in }.presentation ?? presentation
-                    }
-                }
                 for aim in path {
                     let reached: (sample: Input.Sample, window: CGWindowID?, tried: [Delivery.Attempt], scrolled: Delivery.Scrolled?) =
                         switch aim {
@@ -1013,7 +1029,7 @@ extension ActStep {
                 let position: [Double] = scrolled?.position ?? []
                 let readBack: ReadBack = position.isEmpty ? ReadBack(contact: contact, edges: edges) : .position(before: position)
                 let plain: Bool =
-                    (from == nil || from == .accessibility) && contact == .button(.left) && samples.count == 1 && edges == everyEdge && schedule.count == 1 && modifiers.isEmpty
+                    from == .accessibility && contact == .button(.left) && samples.count == 1 && edges == everyEdge && schedule.count == 1 && modifiers.isEmpty
                     && hold == .zero
                 var meaning: AXUIElement? = plain ? landing?.element : nil
                 var (meant, effect): (AXUIElement?, Delivery.Resolved.Effect) = (nil, .pressed)
@@ -1162,7 +1178,6 @@ extension ActStep {
                 }
             return Delivery(
                 proof: proof,
-                window: planned.window,
                 tried: planned.tried,
                 presentation: presentation ?? asked.flatMap(\.self),
                 scrolled: revealed,
@@ -1183,16 +1198,6 @@ extension ActStep {
             lifted.map { lifted in [lifted.route] }
             ?? entry.fallbacks(window: planned.window).filter { (route: InputRoute) -> Bool in !below.contains(route.kind) && !(foreign && route.kind == .focused) }
         let partial: Bool = inputs.contains { input in input.edges != everyEdge || input.contact == .hover }
-        let target: NSRunningApplication = watch.instance.application
-        let named: String = target.localizedName ?? "the application"
-        let activating = { (application: NSRunningApplication, from: NSRunningApplication?, active: Bool) async throws(ApplicationFailure) -> Void in
-            let name: String = application.localizedName ?? "the application"
-            let subject: String = active ? "bringing \(name) forward" : "putting \(name) back in front"
-            let activations: AsyncStream<InstanceObserver.Message> = await watch.messages()
-            guard let from, application.activate(from: from, options: []) else { throw ApplicationFailure(subject: subject, reason: .refused) }
-            let seen: Void? = try await watch.next({ (change: InstanceEvent.Change) -> Void? in if case .frontmost(active) = change { () } else { nil } }, in: activations, clock: clock)
-            guard seen != nil else { throw ApplicationFailure(subject: subject, reason: .noChangeSeen) }
-        }
         let (pictured, summoning): (CGWindowID?, Bool) =
             switch readBack {
                 case .change: (barred ? nil : foreign ? landing?.host : planned.window, barred)
@@ -1204,20 +1209,13 @@ extension ActStep {
         }
         let drawing: Result<StreamOutput, ApplicationFailure>? = if let pictured { streams[pictured]?.output } else { nil }
         let values: AsyncStream<Void>? = if case .position = readBack { watch.notices(of: kAXValueChangedNotification) } else { nil }
-        var (tried, thrown, previous, delivered): ([Delivery.Attempt], ApplicationFailure?, NSRunningApplication?, Delivery?) = (planned.tried, nil, nil, nil)
+        var (tried, thrown, delivered): ([Delivery.Attempt], ApplicationFailure?, Delivery?) = (planned.tried, nil, nil)
         var undelivered: [InputRoute.Kind: ApplicationFailure.Reason] = [:]
         for route in partial ? Array(routes.prefix(1)) : routes where thrown == nil && delivered == nil {
             let attempt = await Result {
                 () async throws(ApplicationFailure) -> (
                     proof: Delivery.Proof, held: (number: Int64, clickState: Int64), restored: ApplicationFailure?, note: Delivery.Attempt?, restless: Bool, followed: Int?
                 ) in
-                let front: pid_t? = route == .system && !foreign ? WindowServerConnection.focusedProcesses().front : nil
-                if let front, front != process {
-                    try PermittedFrontList.shared.admit(process).get()
-                    previous = NSRunningApplication(processIdentifier: front)
-                    try await activating(target, previous, true)
-                    presentation = .forward
-                }
                 let base: Int64 = downs.map { type in Int64(CGEventSource.counterForEventType(source.sourceStateID, eventType: type)) }.reduce(1, +)
                 var (timeline, pressed): ([(offset: Duration, event: CGEvent)], Int64) = ([], 0)
                 for input in inputs {
@@ -1245,14 +1243,10 @@ extension ActStep {
                 let seen: (events: AsyncStream<InstanceObserver.Message>, frames: AsyncStream<StreamOutput.Frame>?) = await (watch.messages(), output?.frames())
                 let lingering: (events: AsyncStream<InstanceObserver.Message>, frames: AsyncStream<StreamOutput.Frame>?) = await (watch.messages(), output?.frames())
                 let instant: UInt64 = mach_absolute_time()
-                let restored: ApplicationFailure? = try await route.post(timeline, to: process, from: source, frame: host.frame, clock: clock)
-                let confirmed: (proof: Delivery.Proof, restless: Bool, followed: Int?) = try await confirming(
-                    readBack,
-                    seen,
-                    lingering,
-                    route.kind,
-                    (output, instant, changing, listed, insertion, values),
-                )
+                let (confirmed, restored) = try await route.post(timeline, to: process, from: source, frame: host.frame, clock: clock) {
+                    () async throws(ApplicationFailure) -> (proof: Delivery.Proof, restless: Bool, followed: Int?) in
+                    try await confirming(readBack, seen, lingering, route.kind, (output, instant, changing, listed, insertion, values))
+                }
                 let note: Delivery.Attempt? = drawing?[case: \.failure].map { (failure: ApplicationFailure) -> Delivery.Attempt in Delivery.Attempt(route: route.kind, failure: failure) }
                 guard summoning else { return (confirmed.proof, numbering, restored, note, confirmed.restless, confirmed.followed) }
                 let shown: Set<CGWindowID> = hosted()
@@ -1273,7 +1267,6 @@ extension ActStep {
                     if partial { held[inputs[0].contact] = down.map { (down: Input) in (reached.held.number, reached.held.clickState, route, Array(down.path.suffix(1))) } }
                     delivered = Delivery(
                         proof: reached.proof,
-                        window: planned.window,
                         route: route,
                         tried: tried + [reached.note].compactMap(\.self),
                         presentation: presentation,
@@ -1290,29 +1283,14 @@ extension ActStep {
                     }
             }
         }
-        let back: NSRunningApplication? = previous.flatMap { (previous: NSRunningApplication) -> NSRunningApplication? in WindowServerConnection.focusedProcesses().front == process ? previous : nil }
-        let restored: Result<Void, ApplicationFailure>? = if let back { await Result { () async throws(ApplicationFailure) in try await activating(back, target, false) } } else { nil }
         if var delivered {
             let wheeled: Bool = if case .input(.wheel, _, .none, _, _, _, _, _) = action { true } else { false }
             let reported: Scroll? = try await wheeled && delivered.proof == .value ? scrolling(.reporting) : nil
             (delivered.scrolled, delivered.resolved) = (reported?.scrolled ?? revealed, resolution)
             if let window = reported?.host ?? reported?.window { await watch.invalidate(window: window) }
-            delivered.presentation =
-                switch restored {
-                    case .some(.success): .restored(back: true)
-                    case .some(.failure): .restored(back: false)
-                    case .none: delivered.presentation
-                }
             return delivered
         }
-        let restoring: String? =
-            switch restored {
-                case .some(.success): "\(named) came in front and was put back"
-                case .some(.failure(let failure)): "\(named) came in front and stays there, as \(failure.errorDescription ?? failure.subject)"
-                case .none: nil
-            }
-        throw thrown.map { thrown in ApplicationFailure(subject: restoring.map { restoring in "\(thrown.subject), after \(restoring)," } ?? thrown.subject, reason: thrown.reason) }
-            ?? ApplicationFailure(subject: describe(placing: false), reason: .undelivered(routes: undelivered, focus: restoring))
+        throw thrown ?? ApplicationFailure(subject: describe(placing: false), reason: .undelivered(routes: undelivered, focus: nil))
     }
 
     private static func reach(
@@ -1470,20 +1448,14 @@ extension InstanceObserver {
                         numbering: (hold.number, hold.clickState),
                         using: &generator,
                     )
-                    return try await hold.route.post(timeline, to: process.pid, from: source, frame: host.frame, clock: clock)
+                    return try await hold.route.post(timeline, to: process.pid, from: source, frame: host.frame, clock: clock, observing: { () }).restoration
                 }
             }
-            let inside: CGWindowID? = outcomes.last?[case: \.success]?.window
-            let excluded: Set<CGWindowID> = inside.map { (number: CGWindowID) -> Set<CGWindowID> in [number] } ?? []
-            let open: Set<CGWindowID> = instance.application.isActive ? [] : Set(shown).subtracting(excluded)
-            for (index, numbers) in opened.enumerated() where !open.isDisjoint(with: numbers) {
-                var closed: [ActStep.Delivery.PopUp] = []
-                for number in numbers where open.contains(number) {
-                    closed.append(ActStep.Delivery.PopUp(window: number, closed: await dismiss(number, host: host, source: source, using: &generator, clock: clock)))
-                }
+            let open: Set<CGWindowID> = Set(popUps())
+            for (index, numbers) in opened.enumerated() where !numbers.isEmpty {
                 outcomes[index] = outcomes[index].map { delivery in
                     var stated = delivery
-                    stated.popUps = closed
+                    stated.popUps = numbers.map { number in ActStep.Delivery.PopUp(window: number, closed: !open.contains(number)) }
                     return stated
                 }
             }
@@ -1495,34 +1467,5 @@ extension InstanceObserver {
             let load = began.load.flatMap { start in Result { () throws(ProcessFailure) in try SystemLoad.Interval(since: start) } }
             return (outcomes, last, (usage, load, await faults(since: started)))
         }
-    }
-
-    private nonisolated func dismiss(
-        _ number: CGWindowID,
-        host: ActStep.Host,
-        source: CGEventSource,
-        using generator: inout some RandomNumberGenerator,
-        clock: some Clock<Duration> & Sendable,
-    ) async -> Bool {
-        let process: pid_t = instance.process.pid
-        let application: AXUIElement = AXUIElementCreateApplication(process)
-        let gone = { @Sendable () -> Bool in
-            (CGWindowListCopyWindowInfo(.optionIncludingWindow, number) as? [[String: Any]])?.first?[kCGWindowIsOnscreen as String] as? Bool != true
-        }
-        let changes = await messages()
-        _ = await Result { () async throws(ApplicationFailure) -> Void? in
-            let window: AXUIElement? = try application.elements(kAXWindowsAttribute).first { (window: AXUIElement) -> Bool in window.window == number }
-            let cancelled: AXError = window.map { (window: AXUIElement) -> AXError in AXUIElementPerformAction(window, kAXCancelAction as CFString) } ?? .actionUnsupported
-            if cancelled != .success {
-                let focused: CGWindowID? = try application.elements(kAXFocusedWindowAttribute).first?.window
-                let escape = Input(contact: .key(.special(.escape)), path: [], hold: .zero, modifiers: [], schedule: once, edges: everyEdge)
-                let timeline = try escape.timeline(doubleClick: host.doubleClick, keyRepeat: host.keyRepeat, frame: host.frame, layout: host.layout, numbering: (1, 1), using: &generator)
-                let route: InputRoute = focused == number ? .process : .focused(number: number)
-                _ = try await route.post(timeline, to: process, from: source, frame: host.frame, clock: clock)
-            }
-            guard !gone() else { return () }
-            return try await next({ (change: InstanceEvent.Change) -> Void? in (change.is(\.window) || change.is(\.closed)) && gone() ? () : nil }, in: changes, clock: clock)
-        }
-        return gone()
     }
 }

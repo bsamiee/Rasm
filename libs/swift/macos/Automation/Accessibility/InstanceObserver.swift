@@ -39,8 +39,12 @@ private let invalidating: Set<String> = Set(
         kAXSelectedCellsChangedNotification, kAXLayoutCompleteNotification, kAXLoadCompleteNotification,
     ] + remote.map(\.rawValue)
 )
+private let windowSelection: Set<String> = [kAXMainWindowChangedNotification, kAXFocusedWindowChangedNotification]
+private let menuVisibility: Set<String> = [kAXMenuOpenedNotification, kAXMenuClosedNotification]
 private let moving: Set<String> = [kAXWindowMovedNotification, kAXWindowResizedNotification, kAXMovedNotification, kAXResizedNotification]
-private let applicationAttributes: [String] = [kAXWindowsAttribute, kAXFocusedUIElementAttribute, kAXMenuBarAttribute, kAXExtrasMenuBarAttribute]
+private let applicationAttributes: [String] = [
+    kAXWindowsAttribute, kAXMainWindowAttribute, kAXFocusedWindowAttribute, kAXFocusedUIElementAttribute, kAXMenuBarAttribute, kAXExtrasMenuBarAttribute,
+]
 private let menuRoles: Set<String> = [kAXMenuBarRole, kAXMenuBarItemRole, kAXMenuRole, kAXMenuItemRole]
 private let budget: (nodes: Int, time: Duration) = (4000, .seconds(3))
 let pressOpened: Set<String> = [kAXMenuBarItemRole, kAXPopUpButtonRole, kAXMenuButtonRole]
@@ -147,7 +151,10 @@ package actor InstanceObserver {
             let announcement: String? = name == kAXAnnouncementRequestedNotification ? (fields[kAXAnnouncementKey] as? NSAttributedString)?.string ?? (fields[kAXAnnouncementKey] as? String) : nil
             let priority: InstanceEvent.Change.Priority? = (fields[kAXPriorityKey] as? Int).flatMap(AXPriority.init(rawValue:)).flatMap(InstanceEvent.Change.Priority.init)
             watch.marked.withLock { marked in
-                for changed in named.isEmpty ? [element] : named { marked[changed, default: []].insert(name) }
+                for changed in named.isEmpty ? [element] : named {
+                    if menuVisibility.contains(name) { marked[changed, default: []].subtract(menuVisibility) }
+                    marked[changed, default: []].insert(name)
+                }
             }
             if dragging.contains(NSAccessibility.Notification(rawValue: name)) { watch.dragged.withLock { dragged in dragged.append((element, name)) } }
             watch.noticed.withLock { noticed in
@@ -288,6 +295,14 @@ package actor InstanceObserver {
         for event in events where event.window.container == nil || ![WindowNotification.created, .destroyed, .moved, .resized].contains(event.change) {
             emit(.window(change: event.change, window: event.window))
         }
+        let disappeared: [CGWindowID] = events.compactMap { change, window in
+            switch change {
+                case .destroyed, .hidden: window.number
+                default: nil
+            }
+        }
+        let gone = Set(disappeared)
+        for menu in open.values where menu.kind == .menu && menu.window.map(gone.contains) == true { shut(menu) }
         if case .running(let activity) = state {
             publish(
                 .running(
@@ -295,7 +310,7 @@ package actor InstanceObserver {
                         status: activity.status,
                         pendingEventAge: activity.pendingEventAge,
                         active: activity.active,
-                        windows: shown,
+                        windows: windows(blocking: blocking),
                         usage: activity.usage,
                         statusItems: activity.statusItems,
                     )
@@ -368,19 +383,26 @@ package actor InstanceObserver {
         let observation: Observation
     }
 
-    func messages() -> AsyncStream<Message> {
+    func messages(replaying: Bool = true) -> AsyncStream<Message> {
         let (stream, continuation) = AsyncStream<Message>.makeStream()
         let id = UUID()
-        continuation.yield(.state(state))
-        continuation.yield(
-            .event(
-                InstanceEvent(instance: instance.process, sequence: sequence, at: .now, change: .started(identifier: instance.application.bundleIdentifier, name: instance.application.localizedName))
+        if replaying {
+            continuation.yield(.state(state))
+            continuation.yield(
+                .event(
+                    InstanceEvent(
+                        instance: instance.process,
+                        sequence: sequence,
+                        at: .now,
+                        change: .started(identifier: instance.application.bundleIdentifier, name: instance.application.localizedName),
+                    )
+                )
             )
-        )
-        for container in open.values where container.asking {
-            let presentation: Presentation? = secured[container.ref].map { _ in instance.application.isActive ? .forward : .behind }
-            let asking = InstanceEvent.Change(asking: container, secure: secured[container.ref], presentation: presentation)
-            continuation.yield(.event(InstanceEvent(instance: instance.process, sequence: sequence, at: .now, change: asking)))
+            for container in open.values where container.asking {
+                let presentation: Presentation? = secured[container.ref].map { _ in instance.application.isActive ? .forward : .behind }
+                let asking = InstanceEvent.Change(asking: container, secure: secured[container.ref], presentation: presentation)
+                continuation.yield(.event(InstanceEvent(instance: instance.process, sequence: sequence, at: .now, change: asking)))
+            }
         }
         continuation.onTermination = { _ in self.subscribers.withLock { held in held?[id] = nil } }
         let listening: Bool = subscribers.withLock { held in
@@ -624,11 +646,7 @@ package actor InstanceObserver {
             container.kind != .menu && fresh[ref] == nil && root(of: container.locator).map { root in hierarchy.full.contains(root) || !windows.contains(root) } != false
         }
         let opened: OrderedDictionary<Int, Container> = fresh.filter { ref, _ in open[ref] == nil }
-        let front: String? = instance.application.isActive ? nil : NSWorkspace.shared.frontmostApplication?.localizedName
-        for (ref, container) in closed {
-            emit(.closed(container: ref, kind: container.kind, title: container.title, front: front))
-            (sent[ref], open[ref], secured[ref], openedBy[ref]) = (nil, nil, nil, nil)
-        }
+        for container in closed.values { shut(container) }
         for ref in opened.keys { openedBy[ref] = pressed }
         var entered: [Int: InstanceEvent.Answer] = [:]
         for container in fresh.values where container.asking && secured[container.ref] == nil {
@@ -661,6 +679,13 @@ package actor InstanceObserver {
         send(.observation(Report(instance: instance.process, identifier: instance.application.bundleIdentifier, language: language.minimalIdentifier, observation: observation)))
     }
 
+    private func shut(_ container: Container) {
+        let ref = container.ref
+        let front: String? = instance.application.isActive ? nil : NSWorkspace.shared.frontmostApplication?.localizedName
+        emit(.closed(container: ref, kind: container.kind, title: container.title, front: front))
+        (sent[ref], open[ref], secured[ref], openedBy[ref]) = (nil, nil, nil, nil)
+    }
+
     private func reconcile(_ marked: [AXUIElement: Set<String>]) throws(ApplicationFailure) {
         register()
         for (element, names) in marked where !names.isDisjoint(with: moving) {
@@ -669,10 +694,9 @@ package actor InstanceObserver {
         }
         for (element, names) in marked where names.contains(kAXMenuClosedNotification) {
             guard let ref = table[element].flatMap({ id in owners[id] }), let menu = open[ref], menu.kind == .menu else { continue }
-            emit(.closed(container: ref, kind: .menu, title: menu.title, front: instance.application.isActive ? nil : NSWorkspace.shared.frontmostApplication?.localizedName))
-            (sent[ref], open[ref]) = (nil, nil)
+            shut(menu)
         }
-        for (element, names) in marked where names.contains(kAXMenuOpenedNotification) && !names.contains(kAXMenuClosedNotification) { try track(element) }
+        for (element, names) in marked where names.contains(kAXMenuOpenedNotification) { try track(element) }
         let changed: [AXUIElement: Element] = Dictionary(
             uniqueKeysWithValues: marked.compactMap { (entry: (key: AXUIElement, value: Set<String>)) -> (AXUIElement, Element)? in
                 guard entry.value.contains(kAXValueChangedNotification), entry.value.isDisjoint(with: invalidating) else { return nil }
@@ -706,8 +730,9 @@ package actor InstanceObserver {
                     ?? read(element, [kAXTopLevelUIElementAttribute]).element.facts[kAXTopLevelUIElementAttribute]?.element
             }
         )
+        let selectedWindow: Bool = marked.values.contains { (names: Set<String>) -> Bool in !names.isDisjoint(with: windowSelection) }
         let refocused: Bool = marked.values.contains { (names: Set<String>) -> Bool in names.contains(kAXFocusedUIElementChangedNotification) }
-        if windowsChanged || marked.isEmpty || refocused || !rewalked.isEmpty {
+        if windowsChanged || marked.isEmpty || selectedWindow || refocused || !rewalked.isEmpty {
             let app = try application()
             windowsChanged = false
             if let element = app.facts[kAXFocusedUIElementAttribute]?.element, element != focused {
@@ -716,11 +741,14 @@ package actor InstanceObserver {
             }
             let windows: Set<Int> = Set(app.facts[kAXWindowsAttribute]?.elements ?? [])
             let known: Set<Int> = Set(open.values.filter { container in container.parent == nil && container.kind != .menu }.compactMap { container in located[container.ref] })
-            let full: Set<Int> = touched.union(windows.subtracting(known))
-            if windows != known || !touched.isEmpty { _ = try merged(try hierarchy(of: app, full: full)) }
+            let selected: [Int] = selectedWindow ? [kAXMainWindowAttribute, kAXFocusedWindowAttribute].compactMap { attribute in app.facts[attribute]?.element }.filter(windows.contains) : []
+            let full: Set<Int> = touched.union(windows.subtracting(known)).union(selected)
+            if windows != known || !full.isEmpty { _ = try merged(try hierarchy(of: app, full: full)) }
         }
         for (element, names) in marked where names.contains(kAXUIElementDestroyedNotification) {
-            if let id = table.removeValue(forKey: element) { handles[id] = nil }
+            guard let id = table.removeValue(forKey: element) else { continue }
+            handles[id] = nil
+            if let menu = owners[id].flatMap({ ref in open[ref] }), menu.kind == .menu { shut(menu) }
         }
     }
 
@@ -728,7 +756,9 @@ package actor InstanceObserver {
     func beat() -> InstanceState {
         let subject: String = applicationName
         let noticedNow: [AXUIElement: Set<String>] = self.marked.withLock { held in exchange(&held, with: [:]) }
-        let marked: [AXUIElement: Set<String>] = exchange(&postponed, with: [:]).merging(noticedNow) { kept, read in kept.union(read) }
+        let marked: [AXUIElement: Set<String>] = exchange(&postponed, with: [:]).merging(noticedNow) { kept, read in
+            (read.isDisjoint(with: menuVisibility) ? kept : kept.subtracting(menuVisibility)).union(read)
+        }
         let announced: [(text: String, priority: InstanceEvent.Change.Priority?)] = noticed.withLock { noticed in exchange(&noticed.announced, with: []) }
         let dragged: [(element: AXUIElement, notification: String)] = self.dragged.withLock { held in exchange(&held, with: []) }
         for (text, priority) in announced { emit(.announced(text: text, priority: priority)) }
@@ -947,14 +977,14 @@ package actor InstanceObserver {
 
     // --- [MENUS]
 
-    private func track(_ menu: AXUIElement) throws(ApplicationFailure) {
-        let head: Element = read(menu, frameAttributes + [kAXParentAttribute]).element
-        guard let frame = head.frame, !frame.isEmpty else { return }
+    private func track(_ menu: AXUIElement, openedBy control: Control? = nil) throws(ApplicationFailure) {
+        let head: Element = read(menu, [kAXRoleAttribute, frameAttribute, kAXParentAttribute]).element
+        guard head.role == kAXMenuRole, let frame = head.frame, !frame.isEmpty else { return }
         let row: InstanceState.Window? = rows.filter { row in row.onScreen && row.band == .popUpMenu && row.frame.contains(frame) }
             .min { first, second in first.frame.width * first.frame.height < second.frame.width * second.frame.height }
         let listing: Int? = owners[head.id].flatMap { (ref: Int) -> Int? in numbers[Locator(steps: Array(locators[ref - 1].steps.dropLast()))] }
         let parent: Int? = head.facts[kAXParentAttribute]?.element.flatMap { (id: Int) -> Int? in owners[id] }
-        let opener: (control: Control, container: Int)? = [listing, parent].compactMap { (ref: Int?) -> (control: Control, container: Int)? in
+        let opener: (control: Control, container: Int)? = [control?.ref, listing, parent].compactMap { (ref: Int?) -> (control: Control, container: Int)? in
             ref.flatMap { (ref: Int) -> (control: Control, container: Int)? in controls[ref] }
         }.first
         let (elements, truncated) = try walk([(id: head.id, reach: .menu, depth: 2)], rows: nil)
@@ -974,31 +1004,39 @@ package actor InstanceObserver {
             truncated: truncated,
             extras: nil,
         )
-        let model = InterfaceModel(hierarchy, sequence: sequence, under: opener?.control.opens.map { (ref: Int) -> [Int: Locator] in [head.id: locators[ref - 1]] } ?? [:], ref: intern)
-        guard let container = model.containers.first(where: { container in container.kind == .menu }), open[container.ref] == nil else { return }
+        let address: Locator? = opener.map { entry in
+            entry.control.opens.map { ref in locators[ref - 1] } ?? entry.control.locator.appending(Locator.Step(role: kAXMenuRole, key: .sole))
+        }
+        let model = InterfaceModel(hierarchy, sequence: sequence, under: address.map { locator in [head.id: locator] } ?? [:], ref: intern)
+        guard let container = model.containers.first(where: { container in container.kind == .menu && !container.controls.isEmpty }) else { return }
+        let appeared: Bool = open[container.ref] == nil
         locate(model)
         open[container.ref] = container
-        emit(.opened(container: container.ref, kind: .menu, title: container.title))
+        if let opener { openedBy[container.ref] = opener }
+        if appeared { emit(.opened(container: container.ref, kind: .menu, title: container.title)) }
         try observe(container, opener: opener)
     }
 
     nonisolated func presenting<Value>(
         _ ref: Int?,
         by opening: String? = nil,
+        keeping: Bool = false,
         clock: some Clock<Duration> = SuspendingClock(),
         _ body: ([Container]) async throws(ApplicationFailure) -> Value,
     ) async throws(ApplicationFailure) -> (value: Value, presentation: Presentation?) {
         guard let ref else { return (try await body([]), nil) }
         let process: pid_t = instance.process.pid
         let front: NSRunningApplication? = WindowServerConnection.focusedProcesses().front.flatMap(NSRunningApplication.init(processIdentifier:))
-        var levels: [(surface: Container?, presentation: Presentation?)] = []
+        var levels: [(surface: Container?, presentation: Presentation?, keeping: Bool)] = []
         let value: Result<Value, ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> Value in
-            while let level = try await self.popUp(toward: ref, by: opening, past: levels.count, clock: clock) { levels.append(level) }
+            while let level = try await self.popUp(toward: ref, by: opening, keeping: keeping, past: levels.count, clock: clock) { levels.append(level) }
             return try await body(levels.compactMap(\.surface))
         }
-        let opened: Int? = levels.first { level in level.surface?.kind == .menu && level.presentation != nil }?.surface?.ref
+        let kept: Bool = value.is(\.success) && levels.contains(where: \.keeping)
+        let keptMenu: Bool = kept && levels.last?.surface?.kind == .menu
+        let opened: Int? = keptMenu ? nil : levels.first { level in level.surface?.kind == .menu && level.presentation != nil }?.surface?.ref
         let closed: Result<Void, ApplicationFailure> = await withTaskCancellationShield { await Result { () async throws(ApplicationFailure) in try await self.cancel(opened, clock: clock) } }
-        let standing: Bool = levels.contains { level in level.surface?.kind != .menu }
+        let standing: Bool = kept || levels.contains { level in level.surface.map { surface in surface.kind != .menu } == true }
         let restoring: Result<Bool?, ApplicationFailure> = await withTaskCancellationShield {
             await Result { () async throws(ApplicationFailure) -> Bool? in
                 guard !standing, let front, front.processIdentifier != process, WindowServerConnection.focusedProcesses().front == process else { return nil }
@@ -1022,78 +1060,147 @@ package actor InstanceObserver {
         return (presented, presentation)
     }
 
-    private func popUp(toward ref: Int, by opening: String?, past count: Int, clock: some Clock<Duration>) async throws(ApplicationFailure) -> (surface: Container?, presentation: Presentation?)? {
+    nonisolated func presenting<Value>(
+        _ refs: ArraySlice<Int>,
+        clock: some Clock<Duration> = SuspendingClock(),
+        _ body: ([Container]) async throws(ApplicationFailure) -> Value,
+    ) async throws(ApplicationFailure) -> (value: Value, presentation: Presentation?) {
+        guard let ref = refs.first else { return (try await body([]), nil) }
+        let reached = try await presenting(ref, clock: clock) { (outer: [Container]) async throws(ApplicationFailure) -> (value: Value, presentation: Presentation?) in
+            try await presenting(refs.dropFirst(), clock: clock) { (inner: [Container]) async throws(ApplicationFailure) -> Value in try await body(outer + inner) }
+        }
+        return (reached.value.value, reached.presentation ?? reached.value.presentation)
+    }
+
+    private func popUp(
+        toward ref: Int,
+        by opening: String?,
+        keeping: Bool,
+        past count: Int,
+        clock: some Clock<Duration>,
+    ) async throws(ApplicationFailure) -> (
+        surface: Container?, presentation: Presentation?, keeping: Bool
+    )? {
         guard locators.indices.contains(ref - 1) else { throw stale(ref) }
         let openers: [(control: Control, action: String)] = Array(openers(along: locators[ref - 1].steps, by: opening))
         guard openers.indices.contains(count) else { return nil }
-        let (opener, action): (Control, String) = openers[count]
+        let (opener, requested): (Control, String) = openers[count]
+        let terminal: Bool = opener.ref == ref && opening != nil
+        let kept: Bool = keeping && terminal
         let extra: Bool = bars.contains { bar in bar.kind == .statusItem && opener.locator.steps.starts(with: bar.locator.steps) }
+        let native: Bool = bars.contains { bar in bar.kind == .menuBar && opener.locator.steps.starts(with: bar.locator.steps) }
         guard !extra || opening != nil || opener.ref != ref else { return nil }
-        let standing: Container? = open.values.first { (held: Container) -> Bool in
-            held.kind == .menu ? held.locator.steps.dropLast().elementsEqual(opener.locator.steps) : openedBy[held.ref]?.control.ref == opener.ref
-        }
-        if let standing { return (standing, nil) }
         let element: AXUIElement = try await resolve(opener.ref)
-        let shown: Element = read(element, frameAttributes).element
-        guard action != kAXShowMenuAction || shown.actions.contains(kAXShowMenuAction) else { throw ApplicationFailure(subject: "\(kAXShowMenuAction) on \(element.name)", reason: .refused) }
+        let shown: Element = read(element, frameAttributes + [kAXExpandedAttribute]).element
+        let standing: Container? = open.values.first { (held: Container) -> Bool in
+            let anchored: Bool = held.kind == .menu ? held.locator.steps.dropLast().elementsEqual(opener.locator.steps) : openedBy[held.ref]?.control.ref == opener.ref
+            return anchored && usable(held)
+        }
+        if let standing { return (standing, nil, kept) }
+        let action: String = !terminal && !shown.actions.contains(requested) && shown.actions.contains(kAXShowMenuAction) ? kAXShowMenuAction : requested
+        let subject: String = "\(action) on \(element.name)"
+        guard action != kAXShowMenuAction || shown.actions.contains(kAXShowMenuAction) else { throw ApplicationFailure(subject: subject, reason: .refused) }
         let process: pid_t = instance.process.pid
-        let presentation: Presentation = shown.frame?.isEmpty == false ? .behind : .forward
-        guard presentation == .behind || !extra && !instance.application.isActive else {
+        if shown.frame?.isEmpty != false, extra {
             throw ApplicationFailure(subject: "\(frameAttribute) of \(element.name)", reason: .accessibility(.noValue))
         }
-        if presentation == .forward { _ = try await forward(clock: clock) }
-        let events = messages()
-        let hosted = { () -> Set<CGWindowID> in
-            let listed: [pid_t: [InstanceState.Window]] = InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements])
-            return Set(listed.filter { (entry: (key: pid_t, value: [InstanceState.Window])) -> Bool in entry.key == process || responsiblePID(entry.key) == process }.values.joined().map(\.number))
+        if native, opener.role == kAXMenuBarItemRole {
+            let owner: NSRunningApplication? = NSWorkspace.shared.menuBarOwningApplication
+            guard owner?.processIdentifier == process else { throw ApplicationFailure(subject: subject, reason: .frontElsewhere(owner?.localizedName)) }
         }
-        let before: Set<CGWindowID> = hosted()
+        let events = messages(replaying: false)
+        let before: Set<CGWindowID> = Set(InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements], of: process)[process, default: []].map(\.number))
+        let existing: Set<Int> = Set(open.values.filter { held in held.kind != .menu || !held.locator.steps.dropLast().elementsEqual(opener.locator.steps) }.map(\.ref))
+        let collapsed: Bool = shown.flag(kAXExpandedAttribute) == false
         let menus: AsyncStream<Void> = notices(of: kAXMenuOpenedNotification)
         pressing(opener.ref)
         defer { pressing(nil) }
         let hold = try await PermittedFrontList.shared.holding(
             excluding: { application in application.processIdentifier == process },
-            { () async -> (pressing: Task<Result<Void, ApplicationFailure>, Never>, menu: Bool) in
-                let pressing: Task<Result<Void, ApplicationFailure>, Never> = Task(executorPreference: self.queue) {
-                    Result { () throws(ApplicationFailure) in try InstanceObserver.press(element, action: action) }
+            { () async -> Task<Result<AXError, ApplicationFailure>, Never> in
+                let pressing = Task(executorPreference: self.queue) {
+                    Result { () throws(ApplicationFailure) -> AXError in try InstanceObserver.press(element, action: action) }
                 }
-                let menu: Void? = await Task.race(
+                _ = await Task.race(
                     { () async -> Void? in await menus.first { _ in true } },
                     against: { () async -> Void? in
                         _ = await pressing.value
                         return nil
                     },
                 )
-                return (pressing, menu != nil)
+                return pressing
             },
         )
-        let raced: (pressing: Task<Result<Void, ApplicationFailure>, Never>, menu: Bool) = hold.value.get()
-        let answer: Result<Void, ApplicationFailure> = await raced.pressing.value
+        let answer = await hold.value.get().value
         try hold.released.get()
-        try answer.get()
-        let tied: @Sendable (InstanceEvent.Change) -> Void? = InstanceObserver.evidence(window: shown.window, control: opener.ref, listed: before)
-        let change: InstanceEvent.Change? = try await next(
-            { (change: InstanceEvent.Change) -> InstanceEvent.Change? in
-                let answered: Bool = change.is(\.opened) || tied(change) != nil
-                return answered && change[case: \.window]?.window.band != .popUpMenu ? change : nil
+        let replied: AXError = try answer.get()
+        let readback: Opening? = try await Task.race(
+            { () async throws(ApplicationFailure) -> Opening? in
+                if let read = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) { return read }
+                for await message in events where message.is(\.state) {
+                    if let read = try await self.opening(of: opener, after: existing, windows: before, collapsed: collapsed) { return read }
+                }
+                throw ApplicationFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
             },
-            in: events,
-            clock: clock,
+            against: { () async throws(ApplicationFailure) -> Opening? in
+                do { try await clock.sleep(for: messagingTimeout) } catch { throw ApplicationFailure(subject: subject, reason: .cancelled) }
+                return nil
+            },
         )
-        let window: CGWindowID? = change?[case: \.window]?.window.number
-        if window != nil { beat() }
-        let container: Int? = change?[case: \.opened]?.container ?? change?[case: \.asking]?.container
-        let surface: Container? =
-            container.flatMap { container in open[container] }
-            ?? window.flatMap { number in open.values.first { (held: Container) -> Bool in held.parent == nil && held.window == number } }
-        if change != nil || raced.menu || !hosted().isSubset(of: before) { return (surface, presentation) }
-        let cancelled: AXError? = shown.actions.contains(kAXCancelAction) ? AXUIElementPerformAction(element, kAXCancelAction as CFString) : nil
-        let subject: String =
-            switch cancelled {
-                case .some(let answer) where answer != .success: "\(action) on \(element.name) \(presentation), with \(kAXCancelAction) answering AXError \(answer.rawValue),"
-                case .some, .none: "\(action) on \(element.name) \(presentation)"
-            }
-        throw ApplicationFailure(subject: subject, reason: .noChangeSeen)
+        let presentation: Presentation = instance.application.isActive ? .forward : .behind
+        switch readback {
+            case .surface(let surface): return (surface, presentation, kept)
+            case .expanded: return (nil, presentation, kept)
+            case .none where replied == .cannotComplete:
+                throw ApplicationFailure(replied, subject: subject, process: process, answering: ActStep(.press(ref: opener.ref, action: action)))
+            case .none: throw ApplicationFailure(subject: subject, reason: .noChangeSeen)
+        }
+    }
+
+    private enum Opening: Sendable {
+        case surface(Container)
+        case expanded
+    }
+
+    private func opening(of opener: Control, after existing: Set<Int>, windows: Set<CGWindowID>, collapsed: Bool) throws(ApplicationFailure) -> Opening? {
+        guard let element = located[opener.ref].flatMap({ id in handles[id] }) else { return nil }
+        let (answer, shown) = read(element, [kAXExpandedAttribute, kAXChildrenAttribute, kAXLinkedUIElementsAttribute])
+        guard answer == .success else { return nil }
+        let children = Set(shown.children)
+        let linked = Set(shown.facts[kAXLinkedUIElementsAttribute]?.elements ?? [])
+        for id in children {
+            guard let child = handles[id] else { continue }
+            do throws(ApplicationFailure) {
+                try track(child, openedBy: opener)
+            } catch  where error.reason == .unanswered {}
+        }
+        let fresh = open.values.filter { held in !existing.contains(held.ref) }
+        let scope: Container? = fresh.first { (held: Container) -> Bool in
+            guard let id = located[held.ref] else { return false }
+            let addressed: Bool = held.kind == .menu && held.locator.steps.dropLast().elementsEqual(opener.locator.steps)
+            return (addressed || children.contains(id) || linked.contains(id)) && usable(held)
+        }
+        if let scope { return .surface(scope) }
+        let appeared: [Container] = fresh.filter { (held: Container) -> Bool in
+            held.parent == nil && openedBy[held.ref]?.control.ref == opener.ref && held.window.map { number in !windows.contains(number) } == true && usable(held)
+        }
+        if appeared.count == 1 { return appeared.first.map(Opening.surface) }
+        let expanded: Bool? = shown.flag(kAXExpandedAttribute)
+        guard collapsed, expanded == true else { return nil }
+        if let root = root(of: opener.locator) { scrolled.insert(root) }
+        return .expanded
+    }
+
+    private func usable(_ surface: Container) -> Bool {
+        guard !surface.unreadable, !surface.closed, !surface.controls.isEmpty || !surface.text.isEmpty,
+            let element = located[surface.ref].flatMap({ id in handles[id] })
+        else { return false }
+        if let number = surface.window {
+            let row = (CGWindowListCopyWindowInfo(.optionIncludingWindow, number) as? [[String: Any]])?.first
+            guard row?[kCGWindowIsOnscreen as String] as? Bool == true else { return false }
+        }
+        let (answer, read) = read(element, [frameAttribute])
+        return answer == .success && read.frame?.isEmpty == false
     }
 
     private func openers(along steps: [Locator.Step], by opening: String?) -> some Sequence<(control: Control, action: String)> {
@@ -1160,12 +1267,15 @@ package actor InstanceObserver {
         }
     }
 
-    nonisolated static func press(_ element: AXUIElement, action: String) throws(ApplicationFailure) {
-        let answers: [AXError] = [
-            AXUIElementSetMessagingTimeout(element, Float(messagingTimeout / 2 / .seconds(1))), AXUIElementPerformAction(element, action as CFString), AXUIElementSetMessagingTimeout(element, 0),
-        ]
-        guard let refused = answers.first(where: { (answer: AXError) -> Bool in ![.success, .cannotComplete].contains(answer) }) else { return }
-        throw ApplicationFailure(subject: "\(action) on \(element.name)", reason: .accessibility(refused))
+    @discardableResult
+    nonisolated static func press(_ element: AXUIElement, action: String) throws(ApplicationFailure) -> AXError {
+        let shortened: AXError = AXUIElementSetMessagingTimeout(element, Float(messagingTimeout / 2 / .seconds(1)))
+        guard shortened == .success else { throw ApplicationFailure(shortened, subject: "Messaging timeout of \(element.name)", process: element.process) }
+        let answer: AXError = AXUIElementPerformAction(element, action as CFString)
+        let restored: AXError = AXUIElementSetMessagingTimeout(element, 0)
+        guard [.success, .cannotComplete].contains(answer) else { throw ApplicationFailure(answer, subject: "\(action) on \(element.name)", process: element.process) }
+        guard restored == .success else { throw ApplicationFailure(restored, subject: "Restoring the messaging timeout of \(element.name)", process: element.process) }
+        return answer
     }
 
     func pressing(_ ref: Int?) { pressed = ref.flatMap { (ref: Int) -> (control: Control, container: Int)? in controls[ref] } }

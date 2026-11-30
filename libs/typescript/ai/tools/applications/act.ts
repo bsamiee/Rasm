@@ -26,7 +26,7 @@ type Delivered = (typeof Wire.Outcome.Type)['outcomes'][number];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PROOFS: Partial<Record<Result.Result.Success<Delivered>['proof'], string>> = { answer: 'accepted', change: 'changed', standing: 'already showing', posting: 'posted, no change seen yet' };
+const PROOFS: Partial<Record<Result.Result.Success<Delivered>['proof'], string>> = { answer: 'accepted', change: 'change observed', standing: 'already showing', posting: 'posted, no change seen yet' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -67,7 +67,7 @@ const bodies = {
         (fields) => ({
             ...Struct.omit(fields, ['from', '_tag']),
             at: Address.At,
-            action: fields.action.annotate({ description: 'Action as inspect prints it, press when absent' }),
+            action: fields.action.annotate({ description: 'Accessibility action as inspect prints it, default press when absent' }),
             to: fields.to.annotate({ description: 'Value set: toggle state, number, ISO 8601 date, text, option label, or window frame [[x, y], [width, height]]; text on the clipboard reference copies it' }),
             range: fields.range.annotate({ description: 'Text selected, [location, length] or the text itself, replaced where to is text' }),
         }),
@@ -127,8 +127,8 @@ const remedies = (application: string): Record.ReadonlyRecord<string, Call> => {
     return {
         ...Struct.Record(['notOpen', 'absent', 'undelivered'], new Call({ tool: 'inspect', given: {} })),
         ...Struct.Record(['noChangeSeen', 'unansweredMayHaveRun'], new Call({ tool: View.tool.name, given: { of: 'front' } })),
+        ...Struct.Record(['noBackingStore', 'frontElsewhere'], new Call({ tool: open.tool, given: { ...open.given, activate: true } })),
         alreadyRunning: new Call({ tool: 'retry', given: { new: true } }),
-        noBackingStore: new Call({ tool: open.tool, given: { ...open.given, activate: true } }),
     };
 };
 const unread =
@@ -177,7 +177,9 @@ const resolve = (target: Current, state: Instance['state'], { number, step, labe
         }),
         press: Effect.fnUntraced(function* (pressed: typeof Step.cases.press.Type) {
             const { node, held, ref, opening } = yield* approach(pressed.at);
-            const last = Option.flatMap(locate(node), (at) => held.map.route(at));
+            const implicit = pressed.action === undefined;
+            const learned = Option.filter(locate(node), () => implicit);
+            const last = Option.flatMap(learned, (at) => held.map.route(at));
             const passed = Option.filter(last, Schema.is(Wire.Step.cases.press.fields.from.schema));
             const to = Option.map(Option.liftPredicate(pressed.to, Schema.is(Element.Value)), (value) => ({ to: value }));
             return [
@@ -185,8 +187,11 @@ const resolve = (target: Current, state: Instance['state'], { number, step, labe
                 entry(
                     { ...pressed, at: ref, ...Option.getOrUndefined(Option.map(passed, (from) => ({ from }))) },
                     {
-                        proving: Option.map(locate(node), (found) => ({ at: found, from: Option.getOrElse(passed, () => 'accessibility' as const) })),
-                        operation: Option.map(Address.route(held, ref), (locator) => ({ _tag: pressed._tag, locator, ...Option.getOrUndefined(to) })),
+                        proving: Option.map(learned, (found) => ({ at: found, from: Option.getOrElse(passed, () => 'accessibility' as const) })),
+                        operation: Option.map(
+                            Option.filter(Address.route(held, ref), () => implicit),
+                            (locator) => ({ _tag: pressed._tag, locator, ...Option.getOrUndefined(to) }),
+                        ),
                     },
                 ),
             ];
@@ -210,7 +215,7 @@ const send = Effect.fnUntraced(function* (target: Current, state: Instance['stat
         Option.flatMap(acted, (held) => Option.fromUndefinedOr(held.frames)),
         Result.map(Array.map(({ markers = [], ...frame }) => ({ ...frame, markers: markers.map((marker) => (marker._tag === 'step' ? { ...marker, index: (entries[marker.index]?.number ?? marker.index + 1) - 1 } : marker)) }))),
     );
-    return { entries, outcomes, acted, recording: Option.all({ source, frames }) };
+    return { entries, outcomes, acted, recording: Option.all({ source, frames, before: Option.some(state) }) };
 });
 const round = (target: Current, record: boolean) =>
     Effect.fnUntraced(function* ({ state, rest }: { readonly state: Instance['state']; readonly rest: readonly Parameters<typeof resolve>[2][] }) {
@@ -259,7 +264,7 @@ const diagnose = ({ usage, load }: NonNullable<(typeof Wire.Outcome.Type)['diagn
     }),
 ];
 const line = (
-    { shown, proven, changed, numbered, remedies: offered }: { readonly shown: Address; readonly proven: HashSet.HashSet<number>; readonly changed: boolean; readonly numbered: boolean; readonly remedies: ReturnType<typeof remedies> },
+    { shown, proven, numbered, remedies: offered }: { readonly shown: Address; readonly proven: HashSet.HashSet<number>; readonly numbered: boolean; readonly remedies: ReturnType<typeof remedies> },
     { number, label }: { readonly number: number; readonly label: readonly string[] },
     outcome: Delivered,
     sent: Option.Option<typeof Wire.Step.Type>,
@@ -276,21 +281,34 @@ const line = (
         onSuccess: ({ proof, followed, resolved, surface, route, presentation, popUps, scrolled }) => {
             const pointing = Option.filter(sent, Wire.Step.isAnyOf(['pointer']));
             const wheel = Option.exists(pointing, ({ by }) => by !== undefined);
-            const told = (proof === 'answer' && changed) || (proof === 'posting' && followed !== undefined && HashSet.has(proven, followed)) ? 'change' : proof;
+            const told = proof === 'posting' && followed !== undefined && HashSet.has(proven, followed) ? 'change' : proof;
             const said = Match.value({ resolved, told, hover: !wheel && Option.exists(pointing, ({ button }) => button === 'none') }).pipe(
                 Match.when({ resolved: Match.defined }, ({ resolved: found }) => [found.effect, ...name(found.ref)]),
                 Match.when({ told: 'posting', hover: true }, Array.empty<string>),
                 Match.orElse(() => [PROOFS[told] ?? told, ...Array.fromNullishOr(surface).flatMap(name)]),
             );
-            const drawn = Wire.Route.matchOrElse({ source: ({ member, approximated }) => [`drawn by ${member}`, ...(Array.isReadonlyArrayEmpty(approximated) ? [] : [`without ${Report.format.list(approximated)}`])], focused: () => ['window focused'] }, Array.empty<string>);
+            const drawn = Wire.Route.match({
+                source: ({ member, approximated }) => [`drawn by ${member}`, ...(Array.isReadonlyArrayEmpty(approximated) ? [] : [`without ${Report.format.list(approximated)}`])],
+                process: () => ['posted to application'],
+                window: () => ['posted to window'],
+                focused: () => ['posted to focused window'],
+                system: () => ['posted through system'],
+            });
+            const accessible = (proof === 'answer' || proof === 'change') && (resolved !== undefined || Option.exists(Option.filter(sent, Wire.Step.isAnyOf(['press'])), ({ to, range }) => to === undefined && range === undefined));
             const closed = Record.filter({ closed: Array.countBy(popUps, (each) => each.closed), 'left open': Array.countBy(popUps, (each) => !each.closed) }, Number.isGreaterThan(0));
             return new Row({
                 head,
                 ...Array.match(said, { onEmpty: () => ({}), onNonEmpty: (words) => ({ value: words.join(' ') }) }),
                 facts: [
                     ...Array.fromNullishOr(scrolled).flatMap((held) => Outline.scroll(held, wheel)),
-                    ...Array.fromNullishOr(route).flatMap(drawn),
-                    ...Array.fromNullishOr(presentation).flatMap(Instance.Presentation.matchOrElse({ restored: ({ back }) => ['brought forward', back ? 'put back' : 'put back refused'] }, Array.empty<string>)),
+                    ...Option.match(Option.fromUndefinedOr(route), { onNone: () => (accessible ? ['via Accessibility'] : []), onSome: drawn }),
+                    ...Array.fromNullishOr(presentation).flatMap(
+                        Instance.Presentation.match({
+                            behind: () => ['opened behind'],
+                            forward: () => ['application in front'],
+                            restored: ({ back }) => ['brought forward', back ? 'focus restored' : 'focus restoration refused'],
+                        }),
+                    ),
                     ...Record.collect(closed, (left, amount) => `${Report.format.count(amount, Outline.nouns.popUp)} ${left}`),
                 ],
             });
@@ -346,9 +364,9 @@ const Act = {
                 { onFailure: (failure) => [unread('clipboard')(failure)], onSuccess: Function.identity },
             ),
         );
-        const frames = yield* View.attach(recordings.flatMap(({ source, frames: taken }) => Result.match(taken, { onFailure: Array.empty, onSuccess: (held) => View.frames({ instance: live.instance, state }, source, held) })));
+        const frames = yield* View.attach(recordings.flatMap(({ source, before: started, frames: taken }) => Result.match(taken, { onFailure: Array.empty, onSuccess: (held) => View.frames({ instance: live.instance, state, before: started }, source, held) })));
         const written = acted.flatMap((held) => Array.fromNullishOr(held.written));
-        const seen = { shown: now, proven, changed: Result.getSuccess(changes).pipe(Option.flatten, Option.exists(Array.isReadonlyArrayNonEmpty)), numbered: steps.length > 1, remedies: remedies(row.name) };
+        const seen = { shown: now, proven, numbered: steps.length > 1, remedies: remedies(row.name) };
         const faults = Array.dedupe(acted.flatMap(({ diagnosis }) => Array.fromNullishOr(diagnosis).flatMap(Struct.get('faults'))));
         const reached = Array.last([...ran.flatMap(({ opener, number }) => (opener ? [] : [number])), ...refused.map(({ number }) => number)]);
         const unrun = Array.drop(numbered, Option.getOrUndefined(reached) ?? 0);
@@ -360,7 +378,7 @@ const Act = {
                 ...Array.match(unrun, { onEmpty: Array.empty, onNonEmpty: (rest) => [new Row({ head: ['not run'], value: Report.format.list(rest.map(({ number, label }) => ['step', `${number}`, ...label].join(' '))) })] }),
                 ...Result.match(changes, {
                     onFailure: (failure) => [unread('changes')(failure)],
-                    onSuccess: Option.match({ onNone: Array.empty<Row>, onSome: (lines) => (Array.isReadonlyArrayEmpty(lines) ? [new Row({ head: ['nothing shown changed'] })] : lines) }),
+                    onSuccess: Option.match({ onNone: Array.empty<Row>, onSome: (lines) => (Array.isReadonlyArrayEmpty(lines) ? [new Row({ head: ['no net change in the interface outline'] })] : lines) }),
                 }),
                 ...(answering && !unanswered ? [] : Option.toArray(Option.flatMapNullishOr(Array.last(acted), (held) => held.diagnosis)).flatMap(diagnose)),
                 ...Array.match(faults, {

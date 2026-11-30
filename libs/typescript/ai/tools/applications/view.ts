@@ -10,7 +10,7 @@ import { Instance } from '@rasm/macos-automation/instance';
 import { setting } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Array, Cause, Context, DateTime, Duration, Effect, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';
+import { Array, Cause, Context, DateTime, Duration, Effect, Equal, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';
 import { McpSchema, Tool } from 'effect/ai';
 import { Flag } from 'effect/cli';
 import { Address } from '#/address';
@@ -58,7 +58,10 @@ const tool = Tool.make('view', {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Viewed = Context.Reference<Record.ReadonlyRecord<string, Pick<typeof Capture.Frame.Type, 'frame' | 'windows' | 'width' | 'height'> & Pick<Instance, 'instance'> & { readonly named: string }>>('@rasm/application-tools/view/Viewed', { defaultValue: Record.empty });
+const Viewed = Context.Reference<Record.ReadonlyRecord<string, Pick<typeof Capture.Frame.Type, 'frame' | 'windows' | 'width' | 'height'> & Pick<Instance, 'instance'> & { readonly named: string; readonly bounds: Record.ReadonlyRecord<string, typeof Element.Frame.Type>; readonly moved: boolean }>>(
+    '@rasm/application-tools/view/Viewed',
+    { defaultValue: Record.empty },
+);
 const Render = Context.Reference<(row: Entry, id: string) => Effect.Effect<{ readonly image: Uint8Array; readonly title: string }, Error>>('@rasm/application-tools/view/Render', {
     defaultValue: () => (row, id) => ApplicationFailure.of('unrendered', `object ${id}`, [row.name]),
 });
@@ -66,6 +69,7 @@ const Render = Context.Reference<(row: Entry, id: string) => Effect.Effect<{ rea
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const windows = (state: Instance['state']): (typeof Instance.State.cases.running.Type)['windows'] => Instance.State.matchOrElse(state, { running: Struct.get('windows') }, Array.empty);
+const bounds = (listed: ReturnType<typeof windows>): Record.ReadonlyRecord<string, typeof Element.Frame.Type> => Record.fromIterableWith(listed, ({ number, frame }) => [`${number}`, frame]);
 const captions = (state: Instance['state']) => Record.fromIterableWith(windows(state), ({ number, container, kind = 'window', title }) => [`${number}`, [...(container === undefined ? [`${number}`] : []), ...Outline.caption(kind, container, title)]]);
 const front = (state: Instance['state']) => {
     const shown = windows(state).filter((window) => window.presented && window.kind !== 'menu');
@@ -74,19 +78,30 @@ const front = (state: Instance['state']) => {
 const refuse = (lines: readonly Row[]) => new Cause.NoSuchElementError(Report.text(new Report({ rows: lines })));
 const point = (viewed: (typeof Viewed)['Service'], { instance, state, window }: Pick<Instance, 'instance' | 'state'> & { readonly window: Option.Option<Parameters<typeof Address.open>[1]> }) => {
     const wanted = Option.map(window, (node) => (node.live ? Array.lastNonEmpty(node.containers).window : undefined));
-    const held = windows(state).flatMap(({ number, onScreen }) => (onScreen && !Option.exists(wanted, (at) => at !== number) ? Array.fromNullishOr(viewed[`${number}`]).filter((image) => image.instance === instance) : []));
+    const listed = windows(state);
+    const live = bounds(listed);
+    const held = listed.flatMap(({ number, onScreen }) => (onScreen && !Option.exists(wanted, (at) => at !== number) ? Array.fromNullishOr(viewed[`${number}`]).filter((image) => image.instance === instance) : []));
     const token = Option.flatMap(window, (node) => node.token);
+    const refresh = (value: string) => new Cause.NoSuchElementError(Report.text(new Report({ rows: [new Row({ head: [Option.getOrElse(token, () => 'pixels')], value })], next: new Call({ tool: tool.name, given: Record.getSomes({ of: token }) }) })));
     const placed: Result.Result<(typeof Viewed)['Service'][string], Error> = Array.match(held, {
-        onEmpty: () => Result.fail(new Cause.NoSuchElementError(Report.text(new Report({ rows: [new Row({ head: [Option.getOrElse(token, () => 'pixels')], value: 'no image held of a shown window' })], next: new Call({ tool: tool.name, given: Record.getSomes({ of: token }) }) })))),
+        onEmpty: () => Result.fail(refresh('no image held of a shown window')),
         onNonEmpty: (several) => (Predicate.isTupleOf(several, 1) ? Result.succeed(several[0]) : Result.fail(new Cause.IllegalArgumentError(Report.text(Report.of({ in: 'required', images: several.map(Struct.get('named')) }))))),
     });
-    return ([x, y]: readonly [x: number, y: number]) =>
-        Result.flatMap(placed, ({ named, frame: [[left, top], [across, down]], width, height, windows: shown }) =>
-            x >= 0 && y >= 0 && x <= width && y <= height ? Result.succeed({ at: Tuple.make(left + (x * across) / width, top + (y * down) / height), windows: shown }) : Result.fail(ApplicationFailure.of('unplaced', `${x},${y}`, [named, Address.print('region')({ _tag: 'size', value: Tuple.make(width, height) })])),
-        );
+    const current = Result.filterOrFail(
+        placed,
+        ({ bounds: captured, moved }) => !moved && !Record.some(captured, (frame, number) => !Equal.equals(frame, live[number])),
+        () => refresh('window geometry changed. Take a new image'),
+    );
+    return ([x, y]: readonly [x: number, y: number], to: 'pixel' | 'corner' = 'pixel') =>
+        Result.flatMap(current, ({ named, frame: [[left, top], [across, down]], width, height, windows: shown }) => {
+            const within = x >= 0 && y >= 0 && width > 0 && height > 0 && (to === 'corner' ? x <= width && y <= height : x < width && y < height);
+            return within ? Result.succeed({ at: Tuple.make(left + (x * across) / width, top + (y * down) / height), windows: shown }) : Result.fail(ApplicationFailure.of('unplaced', `${x},${y}`, [named, Address.print('region')({ _tag: 'size', value: Tuple.make(width, height) })]));
+        });
 };
-const frames = ({ instance, state }: Pick<Instance, 'instance' | 'state'>, source: Capture['source'], taken: readonly (typeof Capture.Frame.Type)[], crop: readonly string[] = []) => {
+const frames = ({ instance, state, before = state }: Pick<Instance, 'instance' | 'state'> & { readonly before?: Instance['state'] }, source: Capture['source'], taken: readonly (typeof Capture.Frame.Type)[], crop: readonly string[] = []) => {
     const named = captions(state);
+    const initial = bounds(windows(before));
+    const final = bounds(windows(state));
     const first = Array.head(taken);
     const began = Option.flatMapNullishOr(first, (held) => held.at);
     return taken.map((frame, index) => {
@@ -106,7 +121,10 @@ const frames = ({ instance, state }: Pick<Instance, 'instance' | 'state'>, sourc
             ...(frame.backingStore ? ['backing store'] : []),
             ...Array.fromNullishOr(frame.document).map((url) => `document: ${url}`),
         ];
-        return { line: new Row({ head, facts }), frame, placement: whole ? Array.take(frame.windows, 1).map((number) => Tuple.make(`${number}`, { instance, named: caption, ...Struct.pick(frame, ['frame', 'windows', 'width', 'height']) })) : [] };
+        const captured = Record.getSomes(Record.fromIterableWith(whole ? frame.windows : [], (number) => [`${number}`, Record.get(initial, `${number}`)]));
+        const moved = Record.some(captured, (rectangle, id) => !Equal.equals(rectangle, final[id]));
+        const placement = whole ? Array.take(frame.windows, 1).map((number) => Tuple.make(`${number}`, { instance, named: caption, bounds: captured, moved: moved || !Record.has(captured, `${number}`), ...Struct.pick(frame, ['frame', 'windows', 'width', 'height']) })) : [];
+        return { line: new Row({ head, facts }), frame, placement };
     });
 };
 const attach = Effect.fnUntraced(function* (drawn: readonly { readonly line: Row; readonly frame?: Pick<typeof Capture.Frame.Type, 'png' | 'presentation'>; readonly placement?: readonly (readonly [window: string, (typeof Viewed)['Service'][string]])[] }[]) {
@@ -128,7 +146,7 @@ const capture = Effect.fnUntraced(function* (snapshot: Pick<Instance, 'instance'
     const subjects = source._tag === 'windows' ? unread.flatMap(({ number }) => Option.toArray(Option.map(number, (held) => (named[`${held}`] ?? [`${held}`]).join(' ')))) : crop;
     const reasons = Array.dedupe(unread.map(({ failure }) => Option.match(Option.liftPredicate(failure, Schema.is(ApplicationFailure)), { onNone: () => failure.message, onSome: ({ reason, values }) => ApplicationFailure.of(reason, '', values).message })));
     const lines = [
-        ...frames({ instance, state }, source, taken, crop),
+        ...frames({ instance, state, before: snapshot.state }, source, taken, crop),
         ...(Array.isReadonlyArrayEmpty(unread) ? [] : [{ line: new Row({ head: Array.isReadonlyArrayEmpty(subjects) ? [] : [Report.format.list(subjects)], value: 'no image', facts: reasons, call: new Call({ tool: reopen.tool, given: { ...reopen.given, activate: true } }) }) }]),
     ];
     const movie = asked._tag === 'recording' ? Array.fromNullishOr(asked.movie).map((url) => ({ line: new Row({ head: ['movie'], value: Format.path(url) }) })) : [];
@@ -209,7 +227,7 @@ const View = {
                     const aim = yield* target;
                     const [viewed, window] = yield* Effect.all([Handle.use((handle) => handle.get(Viewed)), Effect.transposeOption(Option.map(Option.fromUndefinedOr(within), (at) => Address.reach(aim, at)))]);
                     const place = point(viewed, { ...aim.live, window });
-                    const [origin, corner] = yield* Effect.fromResult(Result.all([place([x, y]), place([x + wide, y + high])]));
+                    const [origin, corner] = yield* Effect.fromResult(Result.all([place([x, y]), place([x + wide, y + high], 'corner')]));
                     return yield* capture(aim.live, { _tag: 'region', frame: [origin.at, [corner.at[0] - origin.at[0], corner.at[1] - origin.at[1]]] }, mode, [`crop [${[x, y, wide, high].join(',')}]`]);
                 }),
             ),

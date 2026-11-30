@@ -61,14 +61,16 @@ private let postings = Logger(subsystem: Bundle.main.bundleIdentifier ?? Process
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension InputRoute {
-    func post(
+    func post<Proof>(
         _ timeline: [(offset: Duration, event: CGEvent)],
         to process: pid_t,
         from source: CGEventSource,
         frame: Duration,
         clock: some Clock<Duration> & Sendable,
-    ) async throws(ApplicationFailure) -> ApplicationFailure? {
+        observing: () async throws(ApplicationFailure) -> Proof,
+    ) async throws(ApplicationFailure) -> (proof: Proof, restoration: ApplicationFailure?) {
         let subject = "\(kind)"
+        let cancelled = ApplicationFailure(subject: "input on the \(subject)", reason: .cancelled)
         do throws(PrivacyFailure) { try Grant.postEvent.check() } catch { throw ApplicationFailure(subject: subject, reason: .privacy(error)) }
         let (number, focused, tapped): (CGWindowID?, CGWindowID?, Bool) =
             switch self {
@@ -140,8 +142,7 @@ extension InputRoute {
                     (.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, Int64(number)),
                 ]
             } ?? []
-        let resting: CGPoint? = tapped ? timeline.last(where: { _, event in releases.contains(event.type) })?.event.location : nil
-        let pointer: CGPoint? = resting.flatMap { _ in CGEvent(source: nil)?.location }
+        let pointer: CGPoint? = tapped && !types.isDisjoint(with: releases) ? CGEvent(source: nil)?.location : nil
         let buttons: Set<CGMouseButton> = Set(
             timeline.compactMap { (_: Duration, event: CGEvent) -> CGMouseButton? in
                 releases.contains(event.type) ? CGMouseButton(rawValue: UInt32(event.getIntegerValueField(.mouseEventButtonNumber))) : nil
@@ -155,7 +156,12 @@ extension InputRoute {
         let joined: CGError = authenticated ? unsafe connectionOfSerial(mainConnection(), &serial, &receiving) : .success
         let versioned: CGError = authenticated && joined == .success ? unsafe processAndVersionOfConnection(receiving, &reported, &version) : joined
         guard versioned == .success else { throw ApplicationFailure(subject: "window-server version of the application receiving the \(subject)", reason: .windowServer(versioned)) }
-        let activation: CGEvent? = try focused.map { (window: CGWindowID) throws(ApplicationFailure) -> CGEvent in
+        let receivingIsActive = { () -> Bool in
+            WindowServerConnection.focusedProcesses().front.map { front in front == receiver } ?? (NSRunningApplication(processIdentifier: receiver)?.isActive == true)
+        }
+        guard !Task.isCancelled else { throw cancelled }
+        let activation: CGEvent? = try focused.flatMap { (window: CGWindowID) throws(ApplicationFailure) -> CGEvent? in
+            guard !receivingIsActive() else { return nil }
             guard let record = CGEvent(source: nil) else { throw ApplicationFailure(subject: "focus record of the \(subject)", reason: .refused) }
             record.type = appKitDefinedEventType
             record.setIntegerValueField(windowNumberField, value: Int64(window))
@@ -178,10 +184,11 @@ extension InputRoute {
             }
         }
         let start = clock.now
-        var (walked, posted, held): (ApplicationFailure?, Bool, Set<SIMD2<Int64>>) = (nil, false, [])
+        var (walked, resting, held): (ApplicationFailure?, CGPoint?, Set<SIMD2<Int64>>) = (nil, nil, [])
         for ((offset, event), edge) in zip(timeline, edges) {
             if walked == nil {
-                do { try await clock.sleep(until: start.advanced(by: offset), tolerance: nil) } catch { walked = ApplicationFailure(subject: "input on the \(subject)", reason: .cancelled) }
+                do { try await clock.sleep(until: start.advanced(by: offset), tolerance: nil) } catch { walked = cancelled }
+                if Task.isCancelled { walked = cancelled }
             }
             guard walked == nil || (edge.map { (edge: (contact: SIMD2<Int64>, down: Bool)) -> Bool in !edge.down && held.contains(edge.contact) } ?? false) else { continue }
             event.setSource(source)
@@ -199,15 +206,28 @@ extension InputRoute {
                     "\(event.type.rawValue, privacy: .public) on \(String(describing: self), privacy: .public) to process \(receiver, privacy: .public) window \(number ?? kCGNullWindowID, privacy: .public) at \(Double(event.location.x), privacy: .private),\(Double(event.location.y), privacy: .private) local \(Double(local.x), privacy: .private),\(Double(local.y), privacy: .private)"
                 )
             }
-            posted = true
+            if tapped, releases.contains(event.type) { resting = event.location }
             switch edge {
                 case .some(let edge) where edge.down: held.insert(edge.contact)
                 case .some(let edge): held.remove(edge.contact)
                 case .none: break
             }
         }
-        activation?.setIntegerValueField(compoundSubtypeField, value: Int64(NSEvent.EventSubtype.applicationDeactivated.rawValue))
-        let closed: CGError = activation.map { (record: CGEvent) -> CGError in unsafe postEventRecord(&serial, recordPointer(record)) } ?? .success
+        let observed: Result<Proof, ApplicationFailure>
+        do throws(ApplicationFailure) {
+            if let walked { throw walked }
+            guard !Task.isCancelled else { throw cancelled }
+            observed = .success(try await observing())
+        } catch {
+            observed = .failure(error)
+        }
+        let closed: CGError
+        if let activation, !receivingIsActive() {
+            activation.setIntegerValueField(compoundSubtypeField, value: Int64(NSEvent.EventSubtype.applicationDeactivated.rawValue))
+            closed = unsafe postEventRecord(&serial, recordPointer(activation))
+        } else {
+            closed = .success
+        }
         let restored: Bool = await withTaskCancellationShield { () async -> Bool in
             guard let pointer, let resting else { return true }
             let rested: Bool = await AsyncTimerSequence(interval: frame, clock: clock).prefix(Int(messagingTimeout / frame)).contains { _ in
@@ -215,18 +235,15 @@ extension InputRoute {
                 return hypot(at.x - resting.x, at.y - resting.y) < 1 && !buttons.contains { button in CGEventSource.buttonState(.combinedSessionState, button: button) }
             }
             guard rested else { return false }
+            let suppression: TimeInterval = source.localEventsSuppressionInterval
             source.localEventsSuppressionInterval = 0
+            defer { source.localEventsSuppressionInterval = suppression }
             let move: CGEvent? = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: pointer, mouseButton: .left)
             move?.post(tap: .cghidEventTap)
             return move != nil
         }
         let unclosed: ApplicationFailure? = closed == .success ? nil : ApplicationFailure(subject: "defocus record of the \(subject)", reason: .windowServer(closed))
         let unrestored: ApplicationFailure? = restored ? nil : ApplicationFailure(subject: "pointer restore after the \(subject)", reason: .refused)
-        let ended: ApplicationFailure? = walked ?? unclosed ?? unrestored
-        switch (ended, posted) {
-            case (.none, _): return nil
-            case (.some(let failure), true) where failure.reason != .cancelled: return failure
-            case (.some(let failure), _): throw failure
-        }
+        return (try observed.get(), unclosed ?? unrestored)
     }
 }

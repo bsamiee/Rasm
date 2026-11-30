@@ -290,6 +290,7 @@ struct Container: Encodable, Equatable, Sendable {
         ]
 
         init?(_ element: Element, root: Bool, in hierarchy: Hierarchy) {
+            guard element.role != kAXApplicationRole else { return nil }
             let byRole: Self? = element.role.flatMap { (role: String) -> Self? in Self.roles[role] }
             let bySubrole: Self? = element.text(kAXSubroleAttribute).flatMap { (subrole: String) -> Self? in Self.subroles[subrole] }
             let stated: Self? = byRole ?? bySubrole
@@ -506,7 +507,7 @@ extension Element {
         return (titled?.text(kAXValueAttribute) ?? titled?.text(kAXTitleAttribute)).map { text in Control.Label(text: text, attribute: kAXTitleUIElementAttribute) }
     }
 
-    fileprivate func flag(_ attribute: String) -> Bool? { facts[attribute]?.bool ?? facts[attribute]?.integer.map { value in value != 0 } }
+    func flag(_ attribute: String) -> Bool? { facts[attribute]?.bool ?? facts[attribute]?.integer.map { value in value != 0 } }
 
     fileprivate func tabs(in held: [Int: Element]) -> [Element] {
         let stated: [Element] = (facts[kAXTabsAttribute]?.elements ?? []).compactMap { (tab: Int) -> Element? in held[tab] }

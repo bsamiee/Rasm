@@ -355,10 +355,9 @@ const hits = (read: Address, found: readonly Node[], given: Call['given'], after
 const changes = (before: Address, after: Address, touched: ReadonlySet<typeof Element.Ref.Type>): readonly Row[] => {
     const steady = (element: Element): readonly (typeof Element.Ref.Type)[] => element.children.flatMap((child) => (child._tag === 'container' || (child._tag === 'control' && child.kind === 'row') ? [] : [child.ref, ...steady(child)]));
     const own = (read: Address, ref: typeof Element.Ref.Type) => new Set(Option.match(Address.get(read, ref), { onNone: Array.empty<typeof Element.Ref.Type>, onSome: ({ element }) => steady(element) }));
+    const fields = ['value', 'selected', 'expanded'] as const;
     const changed = HashSet.fromIterable(
-        Address.list(after).flatMap(({ element }) =>
-            element._tag === 'control' && touched.has(element.ref) && Option.exists(Address.get(before, element.ref), (prior) => prior.element._tag === 'control' && !Equal.equals(Struct.pick(prior.element, ['value', 'selected']), Struct.pick(element, ['value', 'selected']))) ? [element.ref] : [],
-        ),
+        Address.list(after).flatMap(({ element }) => (element._tag === 'control' && touched.has(element.ref) && Option.exists(Address.get(before, element.ref), (prior) => prior.element._tag === 'control' && !Equal.equals(Struct.pick(prior.element, fields), Struct.pick(element, fields))) ? [element.ref] : [])),
     );
     const keep = (element: Element): readonly Element[] => {
         const whole = element._tag === 'container' && !(shows(before, element.ref) && own(before, element.ref).symmetricDifference(own(after, element.ref)).size === 0);
