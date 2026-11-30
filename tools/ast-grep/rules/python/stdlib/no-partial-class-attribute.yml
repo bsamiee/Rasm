@@ -80,6 +80,7 @@ rule:
         - any:
               - kind: call
                 all:
+                    - has: { field: function, any: [{ kind: 'identifier, parenthesized_expression' }, { regex: '(?-u:\b)partial$' }] }
                     - matches: bound
                     - has: { field: function, matches: partial-class }
                     - not: { inside: { matches: record-field, stopBy: { not: { kind: 'parenthesized_expression, conditional_expression, boolean_operator' } } } }
