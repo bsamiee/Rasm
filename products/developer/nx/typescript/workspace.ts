@@ -146,9 +146,9 @@ const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageM
             clean: {
                 [manager]: {
                     executor: EXECUTORS.clean,
-                    options: { commands: pruned },
+                    configurations: { cache: { commands: pruned } },
                     inputs: [{ externalDependencies: [] }],
-                    metadata: { description: `Removes the packages no project of the store or cache of ${manager} references with ${manager} ${prune.join(' ')}`, help: { command: `${manager} ${prune.join(' ')} --help`, example: { args: [] } } },
+                    metadata: { description: `Under configuration cache, removes the packages of the store or cache of ${manager} that no file of a project links with ${manager} ${prune.join(' ')}, every package where installs clone files in place of linking them`, help: { command: `${manager} ${prune.join(' ')} --help`, example: { args: [] } } },
                 },
             },
             check: Record.map(checks, (target, tool): TargetConfiguration => ({ options: { cwd: '.' }, cache: true, outputs: [], ...target, metadata: { technologies: [tool], ...target.metadata } })),

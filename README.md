@@ -217,7 +217,7 @@ Nx runs project-level work over a graph its plugins infer:
 Workspace commands run from the root:
 - `nx upgrade` moves every project to newer releases, then every mise tool row and its lock
 - `nx migrate <version>`, `nx migrate --run-migrations`, then `pnpm dedupe` apply a new Nx release
-- `nx clean` removes every output in and outside the repository, and `nx clean -c cache` empties every cache
+- `nx clean` removes every output in and outside the repository, `nx clean -c cache` empties every cache, then `nx reset --only-cache` empties the task cache Nx writes into during a run
 
 ## [07]-[TESTING]
 

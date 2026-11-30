@@ -41,16 +41,11 @@ const ROOT: Verbs = {
             executor: EXECUTORS.clean,
             dependsOn: [{ projects: '*', target: 'clean--!(nx)', params: 'forward' }],
             options: { folders: [['ARTIFACTS_DIR']] },
-            configurations: {
-                cache: {
-                    commands: [['nx', 'reset', '--only-cache']],
-                    folders: [['CACHE_DIR']],
-                },
-            },
+            configurations: { cache: { folders: [['CACHE_DIR']] } },
             inputs: UNSTATED,
             metadata: {
                 technologies: ['nx'],
-                description: `Empties the folder ARTIFACTS_DIR of ${MISE} names once every other clean target ran, and under configuration cache empties the Nx task cache with nx reset --only-cache and the folder CACHE_DIR names but the entry holding Nx workspace data`,
+                description: `Empties the folder ARTIFACTS_DIR of ${MISE} names once every other clean target ran, and under configuration cache empties the folder CACHE_DIR names but the entry holding Nx workspace data, whose task cache nx reset --only-cache empties outside any task, as Nx writes each task's terminal output there once the task ends`,
                 help: { command: 'nx reset --help', example: { options: { folders: [['ARTIFACTS_DIR']] } } },
             },
         },
