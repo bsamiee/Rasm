@@ -135,6 +135,6 @@
     },
     "conformance": {
         "outputPath": ".artifacts/conformance/result.json",
-        "rules": [{ "rule": "./tools/conformance/workspace/rule.ts" }, { "rule": "./tools/conformance/targets/rule.ts" }, { "rule": "./tools/conformance/tasks/rule.ts" }]
+        "rules": [{ "rule": "./tools/conformance/workspace/rule.ts" }, { "rule": "./tools/conformance/targets/rule.ts" }, { "rule": "./tools/conformance/tasks/rule.ts" }, { "rule": "./tools/conformance/boundaries/rule.ts" }]
     }
 }
