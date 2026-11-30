@@ -198,6 +198,9 @@ fn escaped_visible(text: &str) -> usize { escaped_hidden(text).strict_add(1) }
 #[path = r#"single_reader/raw.rs"#]
 mod raw_reader;
 
+#[path = "single_reader/shared.rs"]
+mod shared;
+
 #[cfg(any())]
 #[cfg_attr(all(), cfg_attr(all(), path = "single_reader/esc\u{61}ped.rs"))]
 mod escaped_reader;
@@ -230,6 +233,8 @@ fn halting(supervisor: Supervisor, width: usize) -> usize {
 }
 
 fn summing(width: usize) -> usize { systemd::summed(width).strict_add(1) }
+
+fn engined() -> u8 { shared::reached().strict_add(1) }
 
 fn opened() -> u8 { 1 }
 
@@ -315,5 +320,5 @@ async fn main() {
     black_box(&(padded(), gridded(&grid), SEED, STEPS, window.tripled(), window.scale(), grid.scale()));
     black_box(&(Buffer { items: vec![1_u16] }.bytes(), sized(), port(1), kept(), counted("a"), grade(6), wrapped(3), layered(5), paired(4_u8), doubled(5_u8), tripled(7_u8)));
     black_box((raw_visible("12"), escaped_visible("AB"), outlined(3)));
-    black_box((listing(Supervisor::Launchd, 2), listing(Supervisor::Systemd, 2), halting(Supervisor::Systemd, 40), halting(Supervisor::Launchd, 40), summing(1)));
+    black_box((listing(Supervisor::Launchd, 2), listing(Supervisor::Systemd, 2), halting(Supervisor::Systemd, 40), halting(Supervisor::Launchd, 40), summing(1), engined()));
 }

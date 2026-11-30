@@ -418,6 +418,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             .unique_by(|&(_, (_, directory, stem))| (directory, stem))
             .filter_map(|((file, path, siblings), _)| Some((Arc::clone(file), if (*siblings)? { path.parent()?.to_path_buf() } else { path.with_extension("") })))
             .collect::<Vec<_>>();
+        let starts = iter::zip(&own, &ids).map(|((file, _, _), (resolved, _, _))| (resolved.clone(), file.start_pos)).collect::<FxHashMap<_, _>>();
         let mut known = ids.into_iter().collect::<FxHashSet<_>>();
         let rooted = match local(&root.name).map(path::absolute).transpose() {
             Ok(rooted) => rooted,
@@ -440,17 +441,16 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 Err(error) => return failed(&error),
             };
         known.extend(targets);
-        let mut unseen = FxHashSet::default();
+        let (mut unseen, mut foreign, mut shared) = (FxHashSet::default(), FxHashSet::default(), FxHashSet::default());
         while let Some((source_file, source_path, sibling_modules, walked)) = pending.pop() {
             let Some(source) = &source_file.src else { continue };
+            let names = tokenize_with_text(source)
+                .filter(|(kind, ..)| matches!(kind, TokenKind::Ident | TokenKind::RawIdent))
+                .map(|(_, text, span)| (text.trim_prefix(RAW_IDENTIFIER_PREFIX), span.end));
             if walked {
-                unseen.extend(
-                    tokenize_with_text(source)
-                        .filter(|(kind, ..)| matches!(kind, TokenKind::Ident | TokenKind::RawIdent))
-                        .map(|(_, text, span)| (text.trim_prefix(RAW_IDENTIFIER_PREFIX), span.end))
-                        .filter(|&(name, end)| !walk.seen.contains(&source_file.absolute_position(RelativeBytePos::from_usize(end - name.len()))))
-                        .map(|(name, _)| Symbol::intern(name)),
-                );
+                unseen.extend(names.filter(|&(name, end)| !walk.seen.contains(&source_file.absolute_position(RelativeBytePos::from_usize(end - name.len())))).map(|(name, _)| Symbol::intern(name)));
+            } else {
+                foreign.extend(names.map(|(name, _)| Symbol::intern(name)));
             }
             let Some(sibling_modules) = sibling_modules else { continue };
             let relative = source_path.file_stem().filter(|_| !sibling_modules).and_then(OsStr::to_str).map(Ident::from_str);
@@ -461,6 +461,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     Err(error) if error.kind() == ErrorKind::NotFound => continue,
                     Err(error) => return failed(&error),
                 };
+                shared.extend((!walked).then(|| starts.get(&id.0).copied()).flatten());
                 match known.insert(id).then(|| map.load_file(&candidate)) {
                     Some(Ok(file)) => pending.push((file, candidate, Some(siblings), walked)),
                     Some(Err(error)) if error.kind() == ErrorKind::NotFound => (),
@@ -481,6 +482,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 && !find_attr!(tcx, target, Used { .. })
                 && let name = tcx.item_name(target)
                 && !unseen.contains(&name)
+                && !(foreign.contains(&name) && shared.contains(&map.lookup_source_file(tcx.def_span(target).lo()).start_pos))
                 && walk.enclosing.get(&caller).is_some_and(|&enclosing| walk.deepest.get(&target).copied().unwrap_or_default() + enclosing <= LEVELS)
                 && let module = tcx.parent_module_from_def_id(caller)
                 && (module == tcx.parent_module_from_def_id(target) || movable(cx, target, module))
