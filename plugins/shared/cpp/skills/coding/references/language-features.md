@@ -4,26 +4,30 @@ Covers declarations replacing a family of members or a hand-written form with on
 
 ## [01]-[TYPE_PARAMETERS]
 
-Members differing by numeric type are one function template, with limits and requirements derived from the type argument:
+Members differing by a type (a numeric width, their object's qualifiers) are one template, with limits and requirements derived from its type argument:
 
 ```cpp
 #include <algorithm>
 #include <concepts>
 #include <limits>
 
+namespace rasm::imaging {
+
 template <std::unsigned_integral Channel>
     requires(std::numeric_limits<Channel>::digits < std::numeric_limits<float>::digits)
-constexpr auto quantized(float sample) noexcept -> Channel {
+constexpr auto quantize(float sample) noexcept -> Channel {
     constexpr auto top = static_cast<float>(std::numeric_limits<Channel>::max());
     return static_cast<Channel>(sample > 0.0F ? (std::min(sample, 1.0F) * top) + 0.5F : 0.0F);
 }
+
+}
 ```
 
-`quantized<std::uint8_t>` and `quantized<std::uint16_t>` compile, and `quantized<std::uint32_t>` has no viable overload, as `top + 0.5F` needs one significand digit beyond the channel's and `float` holds 24. A NaN sample quantizes to 0, as every comparison with NaN is false.
+`quantize<std::uint8_t>` and `quantize<std::uint16_t>` fill 8-bit and 16-bit PNG channels, and `quantize<std::uint32_t>` has no viable overload, as `top + 0.5F` needs one significand digit beyond the channel's and `float` holds 24. A NaN sample quantizes to 0, as every comparison with NaN is false, and no standard saturating conversion takes a floating-point argument:
 - Abbreviated parameters (`std::integral auto count`) serve a type nothing else names, and a type a return or constraint reads is named
-- Constants of a type argument come from `std::numeric_limits<T>` and `std::numbers::pi_v<T>`, never a literal per type
-- Saturating members differ by release: Xcode's libc++ 22 declares `std::saturate_cast` and `std::add_sat`, LLVM 23's `saturating_cast` and `saturating_add`
-- Shared code calls no saturating member, as neither spelling compiles under both libraries
+- Constants in a template read its type argument (`std::numbers::pi_v<T>`, `std::numeric_limits<T>::epsilon()`), never a converted `double`
+- Members differing by their object's `const` or value category are one member over `this Self&& self` and `std::forward_like<Self>`
+- Use `references/ownership.md` for members lending a view of their object
 
 ## [02]-[STATIC_REQUIREMENTS]
 
@@ -32,6 +36,8 @@ Members a generic operation reads through its type parameter are static members 
 ```cpp
 #include <cmath>
 #include <concepts>
+
+namespace rasm::imaging {
 
 struct Xyz {
     float x;
@@ -80,7 +86,7 @@ struct Acescg : Linear {
 };
 
 template <ColorSpace Space>
-constexpr auto xyz(Rgb sample) noexcept -> Xyz {
+constexpr auto to_xyz(Rgb sample) noexcept -> Xyz {
     const Rgb linear{.red = Space::decode(sample.red), .green = Space::decode(sample.green), .blue = Space::decode(sample.blue)};
     return {
         .x = (Space::red.x * linear.red) + (Space::green.x * linear.green) + (Space::blue.x * linear.blue),
@@ -88,11 +94,15 @@ constexpr auto xyz(Rgb sample) noexcept -> Xyz {
         .z = (Space::red.z * linear.red) + (Space::green.z * linear.green) + (Space::blue.z * linear.blue),
     };
 }
+
+}
 ```
 
-`red`, `green`, and `blue` are each primary's XYZ coordinates, the columns of a space's RGB to XYZ matrix, and `decode` is its transfer function. `xyz<Srgb>` and `xyz<Acescg>` instantiate apart with direct calls, and a type missing a member fails `ColorSpace` and has no viable overload. Lookup finds static members in base classes, so a transfer spaces share is a base each inherits, and a space declaring its own `decode` hides an inherited one.
-- Types code does not own take a specialization of the trait a standard member reads (`std::hash`, `std::tuple_size`), declared once where adapted
-- Members one type adds are requirements of the operation reading them, never a type test (`std::same_as<Space, Srgb>`) inside a shared body
+`red`, `green`, and `blue` are each primary's XYZ coordinates under its space's own white point, the columns of an RGB to XYZ matrix, and `decode` is its transfer function. `to_xyz<Srgb>` and `to_xyz<Acescg>` instantiate apart with direct calls, and a type missing a member fails `ColorSpace` and has no viable overload. Lookup finds static members in base classes, so a transfer spaces share is a base each inherits, and a space declaring its own `decode` hides an inherited one:
+- Foreign types take the adapter their package declares (`ON_UuidHasher` for `ON_UUID` keys)
+- Foreign types without one take a specialization of the trait a standard member reads (`std::formatter`, `std::hash`), declared once
+- Operations needing a member some types add require it in their own constraint
+- Operations adapting to such a member test `if constexpr (requires { Space::member; })`, never a type identity (`std::same_as<Space, Srgb>`)
 
 ## [03]-[FREE_FUNCTIONS]
 
@@ -127,11 +137,13 @@ constexpr auto centroid(std::span<const Vector3d> points) noexcept -> std::optio
 }
 ```
 
-`dot(left, right)` resolves unqualified from any namespace, as argument-dependent lookup searches `rasm::geometry` for a `Vector3d` argument. Hidden friends join overload resolution only where an argument is a `Vector3d`, and `std::plus<>` inside `fold_left` finds `operator+` by argument-dependent lookup.
+`dot(left, right)` resolves unqualified from any namespace, as argument-dependent lookup searches `rasm::geometry` for a `Vector3d` argument. Hidden friends join overload resolution only where an argument is a `Vector3d`, and `std::plus<>` inside `fold_left` finds `operator+` by argument-dependent lookup:
 - Members hold what reads private state or keeps an invariant, and each derivation from public state is a free function
-- Functions over a foreign type sit in their derivation's namespace and are called qualified, as argument-dependent lookup misses it
+- Named operations stay namespace members, as a hidden friend has no qualified name a caller passes or calls
+- Functions over a foreign type (`ON_3dPoint`) sit in their derivation's namespace, called qualified outside it, as lookup misses that namespace
+- Generic code swaps through `std::ranges::swap`, which finds a hidden friend `swap` and else moves, in place of `using std::swap;` before a call
 - Declarations added to namespace `std` are undefined behavior, specializations the standard permits (`std::hash`, `std::formatter`) aside
-- Comparisons default as hidden friends, deriving equality from the fields in declaration order
+- Comparisons default `operator==` and `operator<=>` as hidden friends, and the compiler rewrites `!=`, `<`, and their siblings from them
 
 ## [04]-[CONSTRUCTION]
 
@@ -159,16 +171,17 @@ private:
 };
 ```
 
-`Interval{4.0, 1.0}` holds `min()` 1 and `max()` 4, where an openNURBS `ON_Interval` keeps its parameters in given order and `MakeIncreasing` swaps them on request. A rule rejecting input belongs to a factory returning `std::expected`.
-- Single-argument constructors are `explicit`, and `explicit(false)` marks a conversion its type intends, as an implicit one joins every overload set
+`Interval{4.0, 1.0}` holds `min()` 1 and `max()` 4, where an openNURBS `ON_Interval` keeps its parameters in given order and `MakeIncreasing` swaps them on request. Rules rejecting input belong to a factory returning `std::expected`:
+- Single-argument constructors and conversion functions are `explicit`, and `explicit(false)` marks a conversion its type intends
+- Member initializers run in declaration order whatever order the list writes, so an initializer reads members declared above it (`-Wreorder-ctor`)
 - Class templates deduce their arguments from a constructor or an aggregate initializer, so `std::optional{value}` replaces `std::make_optional`
 - Deduction guides replace a `make_` function of an owned class template
-- Aggregates built through parentheses (`knots.emplace_back(0.0, 4U)`) accept narrowing conversions braces refuse, so each argument takes its field's type
-- `auto(value)` copies to a prvalue where an argument aliases an object its call changes: `std::erase(parameters, auto(parameters.front()))` compares against a copy, where `parameters.front()` names an element `std::erase` moves
+- Aggregates built through parentheses (`knots.emplace_back(0.0, 4U)`) accept narrowing braces refuse, so each argument takes its field's type
+- Arguments aliasing what their call changes pass as `auto(value)` copies: `std::erase(row, auto(row[0]))`, as removal overwrites `row[0]`
 
 ## [05]-[LITERALS]
 
-Unit conversions of a literal are `consteval` literal operators in the package namespace, one per literal kind, and a scope brings each in by a using-declaration:
+Unit conversions of a literal are `consteval` literal operators in the package namespace, one per literal kind:
 
 ```cpp
 #include <numbers>
@@ -181,26 +194,29 @@ struct Radians {
 
 consteval auto operator""_deg(long double degrees) noexcept -> Radians { return {.value = static_cast<double>(degrees) * std::numbers::pi / 180.0}; }
 
-consteval auto operator""_deg(unsigned long long degrees) noexcept -> Radians { return {.value = static_cast<double>(degrees) * std::numbers::pi / 180.0}; }
+consteval auto operator""_deg(unsigned long long degrees) noexcept -> Radians { return operator""_deg(static_cast<long double>(degrees)); }
 
 }
 ```
 
-`using rasm::geometry::operator""_deg;` brings `_deg` into a scope, and `45_deg` and `22.5_deg` convert at compile time to radians, the unit openNURBS geometry takes.
-- Literal operators spell `operator""_suffix` with no space, as C++23 deprecates the spaced form (`-Wdeprecated-literal-operator`), and suffixes without a leading underscore are reserved
-- Standard suffixes enter through `using namespace std::literals;` inside a function: `sv` where `auto` deduces a `std::string_view`, `ms` and `s` for `std::chrono` durations
-- `UZ` types a `std::size_t` literal and `Z` its signed counterpart, matching a size in a comparison or a fold seed
-- Floating literals state `float` by suffix (`0.5F`), as an unsuffixed literal is a `double` promoting a `float` expression (`-Wdouble-promotion`) or narrowing its result (`-Wconversion`)
+`45_deg` and `22.5_deg` convert at compile time to radians, the unit `ON_Xform::Rotation` takes. Scopes bring `_deg` in by `using rasm::geometry::operator""_deg;`, as `google-build-using-namespace` refuses a using-directive outside `std` literal namespaces:
+- Literal operators spell `operator""_suffix` with no space, as C++23 deprecates the spaced form (`-Wdeprecated-literal-operator`)
+- Suffixes open with an underscore, as the standard reserves every other suffix (`-Wuser-defined-literals`)
+- Standard suffixes enter through `using namespace std::literals;` inside a function: `sv` for `std::string_view`, `ms` and `s` for durations
+- Integer literals take `UZ` for a `std::size_t` and `Z` for its signed counterpart where a size meets them in a comparison or a fold seed
+- Suffixes are uppercase (`0UZ`, `0.5F`, `4U`), as `readability-uppercase-literal-suffix` reports a lowercase one
+- `float` code takes `F` literals, as a `double` literal promotes its operand (`-Wdouble-promotion`) and narrows its result (`-Wconversion`)
 - Text literals are plain `"..."` in UTF-8, as `u8"..."` is a `char8_t` array no `std::string_view` or `char` function accepts
-- Digit separators group digits (`1'000'000`, `0xFF'FF'FF`)
+- Digit separators group digits (`1'000'000`, `0xEDB8'8320U`)
 
 ## [06]-[SOURCE_LOCATION]
 
-Call sites name themselves through a `std::source_location::current()` default argument, evaluated where the call is written, in place of a macro capturing `__FILE__`, `__LINE__`, and `__func__`:
+Call sites name themselves through a `std::source_location::current()` default argument, evaluated where the call is written, in place of a macro capturing `__FILE__`, `__LINE__`, and `__func__`. Helpers reading it belong to a tool or entry point, as library code prints nothing:
 
 ```cpp
 #include <concepts>
 #include <cstdio>
+#include <cstdlib>
 #include <format>
 #include <print>
 #include <source_location>
@@ -208,23 +224,38 @@ Call sites name themselves through a `std::source_location::current()` default a
 #include <type_traits>
 #include <utility>
 
+namespace {
+
 template <typename... Args>
-struct Located {
+struct Diagnostic {
     template <std::convertible_to<std::string_view> Text>
-    consteval explicit(false) Located(const Text& text, std::source_location site = std::source_location::current())
-        : format{text}, where{site} {}
+    consteval explicit(false) Diagnostic(const Text& text, std::source_location site = std::source_location::current())
+        : format{text}, location{site} {}
 
     std::format_string<Args...> format;
-    std::source_location where;
+    std::source_location location;
 };
 
 template <typename... Args>
-auto note(Located<std::type_identity_t<Args>...> message, Args&&... args) -> void {
-    std::print(stderr, "{}:{}: ", message.where.file_name(), message.where.line());
-    std::println(stderr, message.format, std::forward<Args>(args)...);
+auto report(Diagnostic<std::type_identity_t<Args>...> diagnostic, Args&&... args) -> void {
+    std::println(stderr, "{}:{}: {}", diagnostic.location.file_name(), diagnostic.location.line(), std::format(diagnostic.format, std::forward<Args>(args)...));
+}
+
+}
+
+auto main(int count, char**) -> int {
+    if (count != 2) {
+        report("{} arguments, one LUT path expected", count - 1);
+        return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;
 }
 ```
 
-`note("{} encoded in {} ms", pass, milliseconds)` prints its call's file and line before the message, and `std::format_string` checks each format against its arguments at compile time. A parameter pack ends a parameter list, which then takes no default argument, so a location enters through a `consteval` constructor of the format string's type, and `std::type_identity_t` keeps its parameter out of deduction.
-- `current()` is `consteval`, so a call written inside a helper's body records the helper's line
+`report` prints its caller's file and line before the message, and `std::format_string` checks each format against its arguments at compile time. Only a trailing function parameter pack deduces, so a location enters through a `consteval` constructor of its format string's type, and `std::type_identity_t` keeps that parameter out of deduction:
+- Functions with no trailing pack take `std::source_location site = std::source_location::current()` last
+- `current()` is `consteval` and runs where its default argument is used, so a call inside a helper's body records the helper's line
+- Helpers calling another located function pass on the `std::source_location` they received
+- `std::source_location` holds one pointer to a record the compiler emits, so it passes and stores by value
 - `file_name()` and `function_name()` return text the compiler chooses, printed for a reader and never compared
+- One `std::println` per line keeps a line whole beside other writers, as each call formats one string and writes it through one `fwrite`
