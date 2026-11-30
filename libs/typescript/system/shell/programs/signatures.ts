@@ -376,6 +376,7 @@ const signatures: readonly Row[] = [
     { name: 'poetry', aliases: ['hatch'], commands: launch('run') },
     { name: 'pixi', commands: launch('run', 'exec') },
     { name: 'mise', commands: [{ name: 'exec', aliases: ['x'], ...wrapper }] },
+    { name: 'brew', commands: [{ name: 'exec', aliases: ['x'], flags: [...flag('one', '--formulae', '--sandbox'), ['none', '--deny-network']], ...wrapper }] },
     { name: 'doppler', aliases: ['op'], commands: launch('run') },
     {
         name: 'git',
