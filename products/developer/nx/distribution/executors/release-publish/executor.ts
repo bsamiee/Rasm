@@ -8,6 +8,7 @@ import { located } from '#/host-packages';
 
 const Publish = Dry.mapFields(Struct.assign({ credential: Schema.String.annotate({ description: "Environment variable holding the store's credential, where it is unset or empty the run publishes nothing, names the variable, and succeeds" }), __unparsed__: Words })).annotate({
     title: 'Release publish',
+    hidden: true,
     description:
         "Publishes each host package the target's dependency targets wrote to its host's store through the store's own upload, where the credential variable is set, the store lacks that version, and the checked-out commit holds the project's tag nx release made from release.releaseTag.pattern, and names the missing variable, tag, or the first upload a store takes by hand alone, where it is not; runs through nx release publish, a dry run previewing every project",
 });
