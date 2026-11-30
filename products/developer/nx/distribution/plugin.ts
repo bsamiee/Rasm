@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, detectPackageManager, normalizePath, type PostTasksExecution, type PreTasksExecution, type ProjectConfiguration, type TargetConfiguration, type TaskResult } from '@nx/devkit';
 import { combineGlobPatterns, emitPluginWorkerLog, quoteShellArg } from '@nx/devkit/internal';
+import { reset } from '@rasm/nx/executors/clean';
 import { above, type Anchor, aggregated, anchored, EXEC, EXECUTORS, inferring, inside, manifested, namedInput, removable, tagged, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Config, Duration, Effect, FileSystem, Formatter, Function, Option, pipe, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
@@ -29,24 +30,31 @@ const ROOT: Verbs = {
         mise: {
             executor: EXECUTORS.clean,
             options: { commands: [['mise', 'prune', '--yes']] },
-            configurations: { cache: { commands: [['mise', 'cache', 'clear']] } },
+            configurations: {
+                cache: {
+                    commands: [
+                        ['mise', 'prune', '--yes'],
+                        ['mise', 'cache', 'clear'],
+                    ],
+                },
+            },
             inputs: UNSTATED,
             metadata: {
                 description:
-                    'Deletes the installed tool versions no config file or tool stub mise tracks selects and no running process was started from, and forgets tracked config files that no longer exist, with mise prune --yes, and under configuration cache deletes the version lists, release metadata, and downloads mise caches with mise cache clear',
+                    'Deletes the installed tool versions no config file or tool stub mise tracks selects and no running process was started from, and forgets tracked config files that no longer exist, with mise prune --yes, and under configuration cache then deletes the cache folder of mise, its version lists, release metadata, cached environment, and task artifacts, with mise cache clear, which keeps the downloads its download cache holds',
                 help: { command: 'mise prune --help', example: { args: ['--dry-run'] } },
             },
         },
         nx: {
             executor: EXECUTORS.clean,
             dependsOn: [{ projects: '*', target: 'clean--!(nx)', params: 'forward' }],
-            options: { folders: [['ARTIFACTS_DIR']] },
-            configurations: { cache: { folders: [['CACHE_DIR']] } },
+            options: { folders: [{ variable: 'ARTIFACTS_DIR' }] },
+            configurations: { cache: { folders: [{ variable: 'ARTIFACTS_DIR' }, { variable: 'CACHE_DIR' }] } },
             inputs: UNSTATED,
             metadata: {
                 technologies: ['nx'],
-                description: `Empties the folder ARTIFACTS_DIR of ${MISE} names once every other clean target ran, and under configuration cache empties the folder CACHE_DIR names but the entry holding Nx workspace data, whose task cache nx reset --only-cache empties outside any task, as Nx writes each task's terminal output there once the task ends`,
-                help: { command: 'nx reset --help', example: { options: { folders: [['ARTIFACTS_DIR']] } } },
+                description: `Empties the folder ARTIFACTS_DIR of ${MISE} names once every other clean target ran, and under configuration cache the folder CACHE_DIR names too, whose entry holding Nx workspace data nx reset empties once the run's tasks end`,
+                help: { command: 'nx reset --help', example: { options: { folders: [{ variable: 'ARTIFACTS_DIR' }] } } },
             },
         },
     },
@@ -358,13 +366,19 @@ const preTasksExecution: PreTasksExecution = (options, { id, argv }) =>
         }).pipe(Effect.provide(FetchHttpClient.layer)),
     );
 
-const postTasksExecution: PostTasksExecution = (_, { taskResults }) =>
+const postTasksExecution: PostTasksExecution = (_, context) =>
     run(
-        Effect.forEach(
-            Object.values(taskResults).filter(({ status }) => FAILED.has(status)),
-            ({ task: { id }, status, code }) => Effect.sync(() => emitPluginWorkerLog('log', `::error title=${id.replaceAll(/[%\r\n:,]/gu, encodeURIComponent)}::${`${id} ended in ${status} with exit code ${code}`.replaceAll(/[%\r\n]/gu, encodeURIComponent)}`)),
+        Effect.all(
+            [
+                Effect.forEach(
+                    Object.values(context.taskResults).filter(({ status }) => FAILED.has(status)),
+                    ({ task: { id }, status, code }) => Effect.sync(() => emitPluginWorkerLog('log', `::error title=${id.replaceAll(/[%\r\n:,]/gu, encodeURIComponent)}::${`${id} ended in ${status} with exit code ${code}`.replaceAll(/[%\r\n]/gu, encodeURIComponent)}`)),
+                    { discard: true },
+                ).pipe(Effect.when(ANNOTATED)),
+                reset(context),
+            ],
             { discard: true },
-        ).pipe(Effect.when(ANNOTATED), Effect.asVoid),
+        ),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -35,19 +35,32 @@
         },
         "folders": {
             "type": "array",
-            "description": "Folders whose entries are removed, keeping the entry holding Nx's workspace data, each an environment variable naming a folder followed by path segments under it",
+            "description": "Folders whose entries are removed, the entry holding Nx's workspace data emptied by nx reset once the run's tasks end",
             "default": [],
             "items": {
-                "type": "array",
-                "minItems": 1,
-                "items": [
-                    {
-                        "type": "string"
+                "type": "object",
+                "properties": {
+                    "variable": {
+                        "type": "string",
+                        "description": "Environment variable naming the folder"
+                    },
+                    "home": {
+                        "type": "array",
+                        "description": "Path segments under the user's home folder the tool reads where the variable is unset, an unset variable without them naming no folder",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "segments": {
+                        "type": "array",
+                        "description": "Path segments under the folder",
+                        "items": {
+                            "type": "string"
+                        }
                     }
-                ],
-                "additionalItems": {
-                    "type": "string"
-                }
+                },
+                "required": ["variable"],
+                "additionalProperties": true
             }
         },
         "patterns": {

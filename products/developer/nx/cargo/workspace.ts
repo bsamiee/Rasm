@@ -222,6 +222,7 @@ const resolved = (workspaceRoot: string, { metadata, profile, host, toolchain, c
         lock,
         toolchain: toolchain.map((name) => `+${name}`),
         unification,
+        unstable,
         unified: unification === 'workspace' ? crates.map(({ manifest }) => tokened(manifest)) : [],
         compiler: [
             ...COMPILER,

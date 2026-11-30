@@ -229,7 +229,7 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
         ),
     );
     const removed = removable(tools);
-    const emptied = Option.toArray(Option.filter(environed, () => Array.isReadonlyArrayNonEmpty(member.checks))).map((at) => ['NX_WORKSPACE_ROOT', ...at.split('/')]);
+    const emptied = Option.toArray(Option.filter(environed, () => Array.isReadonlyArrayNonEmpty(member.checks))).map((at) => ({ variable: 'NX_WORKSPACE_ROOT', segments: at.split('/') }));
     const scattered = member.leaf ? [posix.join('{projectRoot}', '**', '__pycache__')] : [];
     const [pruned, environment] = member.root === member.workspace ? [[['uv', 'cache', 'prune']], [Glob.escape(posix.join(member.root, '.venv'))]] : [[], []];
     const cleared = [...(removed.length > 0 ? [`removes the outputs ${removed.join(', ')} declare`] : []), ...(pruned.length > 0 ? ['removes the unused entries and cached environments of the uv cache with uv cache prune'] : [])];

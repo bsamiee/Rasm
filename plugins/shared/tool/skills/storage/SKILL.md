@@ -83,7 +83,7 @@ Mode `clean` frees what [01] and [02] found, each item in this order:
 2. Holders: `lsof -nP -t -- <lock file>`, `pgrep -fl <tool>`, and `lsof -nP -- <file>...` over the log and temporary files a deletion names, a held item staying with holder pid and command, never forced
 
 Cases:
-- Rasm outputs and caches -> `nx clean`, and `nx clean -c cache` deleting the Colima VM with every cache, from the Rasm root after peer sessions and `docker --context colima-rasm ps -q` rows there finish
+- Rasm outputs and caches -> `nx clean`, and `nx clean -c cache` removing them with every cache, the Colima VM and Nx's own data included, from the Rasm root after peer sessions and `docker --context colima-rasm ps -q` rows there finish
 - `uv` -> `UV_CACHE_DIR=<root> uv cache prune` per root (`~/.cache/uv`, and the `uv cache dir` a project's mise env sets) when `<root>/.lock` has no holder, as `uvx` servers hold it for life
 - Tool caches -> `pnpm store prune`, `npm cache verify`, `uvx --from huggingface_hub hf cache prune --dry-run`, `mise prune -n`, `cargo clean -n`, `cargo -Zgc clean gc -n --max-download-age=<age>`
 - Data kept off the Mac -> `rsync -aHAXNS -n -i <src>/ <dst>/` to an APFS disk or `-aHXS` to a VPS, the real run, `rsync -c -n -i` printing nothing, deletion

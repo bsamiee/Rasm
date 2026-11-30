@@ -162,10 +162,21 @@ const projectTargets = (workspace: Workspace, member: Option.Option<Member>, sta
     const tools = [...Option.toArray(Option.map(member, (held) => crateTargets(workspace, held))), ...(Option.isNone(nested) ? [workspaceTargets(workspace)] : []), { pack: Record.getSomes({ cargo: packed }) }].reduce(joined);
     const removed = removable(tools);
     const cleaned = Option.match(nested, {
-        onNone: () => ({ commands: [['cargo', 'clean']] as const, cache: { folders: [['CARGO_HOME', 'log']] }, description: 'Removes the build folder of the workspace with cargo clean, and under configuration cache empties the build analysis logs cargo writes to $CARGO_HOME/log' }),
+        onNone: () => {
+            const [collected, linted] = [workspace.unstable.includes('gc'), workspace.libraries.length > 0];
+            return {
+                commands: [['cargo', 'clean']] as const,
+                configurations: { cache: { commands: [['cargo', 'clean'], ...(collected ? [['cargo', 'clean', 'gc', '--max-download-age=0s']] : [])], folders: linted ? [{ variable: 'DYLINT_DRIVER_PATH', home: ['.dylint_drivers'] }] : [] } },
+                description: [
+                    'Removes the build folder of the workspace with cargo clean',
+                    ...(collected ? ['under configuration cache deletes every registry and git download under $CARGO_HOME with cargo clean gc --max-download-age=0s'] : []),
+                    ...(linted ? ['under configuration cache empties the Dylint drivers folder DYLINT_DRIVER_PATH names, ~/.dylint_drivers where it is unset'] : []),
+                ].join(', and '),
+            };
+        },
         onSome: ({ crate }) => {
             const profiles = ['dev', 'release', ...workspace.profiles];
-            return { commands: profiles.map((profile) => ['cargo', 'clean', '--package', crate.name, '--profile', profile, LOCKED] as const), cache: {}, description: `Removes the build artifacts of ${crate.name} in profiles ${profiles.join(', ')} with cargo clean --profile` };
+            return { commands: profiles.map((profile) => ['cargo', 'clean', '--package', crate.name, '--profile', profile, LOCKED] as const), configurations: {}, description: `Removes the build artifacts of ${crate.name} in profiles ${profiles.join(', ')} with cargo clean --profile` };
         },
     });
     return aggregated(
@@ -187,7 +198,7 @@ const projectTargets = (workspace: Workspace, member: Option.Option<Member>, sta
                     executor: EXECUTORS.clean,
                     inputs: SOURCES,
                     options: { commands: cleaned.commands, cwd: workspace.root, targets: removed },
-                    configurations: { cache: cleaned.cache },
+                    configurations: cleaned.configurations,
                     metadata: { description: cleaned.description, help: { command: 'cargo clean --help', example: { args: ['--dry-run'] } } },
                 },
             },

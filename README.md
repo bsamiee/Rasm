@@ -212,12 +212,12 @@ Nx runs project-level work over a graph its plugins infer:
 - `serve` runs a project's development servers until the run ends
 - `preview` builds a project, then serves its build output as `serve` does
 - `upgrade` moves an ecosystem root's dependency requirements and locks to newer releases through its own tool
-- `clean` removes the outputs a project's targets declare through its tool's clean, and configuration `cache` empties the caches its tools keep
+- `clean` removes the outputs a project's targets declare through its tool's clean, and configuration `cache` also empties the caches its tools keep
 
 Workspace commands run from the root:
 - `nx upgrade` moves every project to newer releases, then every mise tool row and its lock
 - `nx migrate <version>`, `nx migrate --run-migrations`, then `pnpm dedupe` apply a new Nx release
-- `nx clean` removes every output in and outside the repository, `nx clean -c cache` empties every cache, then `nx reset --only-cache` empties the task cache Nx writes into during a run
+- `nx clean` removes every output in and outside the repository, and `nx clean -c cache` removes them with every cache, Nx's task cache and workspace data through `nx reset` once its tasks end
 
 ## [07]-[TESTING]
 

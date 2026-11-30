@@ -219,11 +219,7 @@ const aggregated = (verbs: Verbs, stated: Stated, technology: string, { workspac
             Record.map((tools, verb) =>
                 Record.collect(Record.map(tools, provided), (tool, target) => ({
                     name: `${verb}--${tool}`,
-                    target: {
-                        ...target,
-                        ...(verb === 'clean' && { configurations: { ...target.configurations, cache: { targets: [], commands: [], folders: [], ...Option.getOrUndefined(Option.liftPredicate(Predicate.isObject)(target.configurations?.['cache'])) } } }),
-                        metadata: { technologies: [technology], ...target.metadata },
-                    },
+                    target: { ...target, metadata: { technologies: [technology], ...target.metadata } },
                     inputs: (mergeTargetConfigurations(stated[`${verb}--${tool}`] ?? {}, { ...target, inputs: target.inputs ?? unstated }).inputs ?? []).map((entry) => (Predicate.hasProperty(entry, 'dependentTasksOutputFiles') ? { ...entry, transitive: true } : entry)),
                 })),
             ),
