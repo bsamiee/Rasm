@@ -5,7 +5,7 @@ name              = "rasm-telemetry"
 version           = "0.1.0"
 edition.workspace = true
 publish           = false
-description       = "Telemetry over tracing and OpenTelemetry: measured call spans, an environment carrier, a panic record, a JSON log record formatter, a rotating log file per process with retention across the program's files, OTLP providers with their resource, process metrics, and the settings rows running them for a process"
+description       = "Telemetry over tracing and OpenTelemetry: measured call spans, an environment carrier, a panic record, a JSON log record formatter, one rotating log file every process of a program appends to, its rotated files expiring by count and age, OTLP providers with their resource, process metrics, and the settings rows running them for a process"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -18,10 +18,10 @@ bench   = false
 # --- [FEATURES] -------------------------------------------------------------------------
 
 [features]
-logs    = ["dep:itertools", "dep:nutype", "dep:serde_json", "dep:jiff", "dep:camino", "dep:fs-err", "dep:tracing-log", "dep:tracing-subscriber"]
+logs    = ["dep:nutype", "dep:serde_json", "dep:jiff", "dep:camino", "dep:fs-err", "dep:tracing-log", "dep:tracing-subscriber"]
 export  = ["dep:nonempty-collections", "dep:sysexits", "dep:thiserror", "dep:validated", "dep:derive_more", "dep:enum-map", "dep:opentelemetry-appender-tracing", "dep:opentelemetry-otlp", "dep:opentelemetry-resource-detectors", "dep:opentelemetry_sdk", "dep:tracing-subscriber"]
 metrics = ["dep:libproc", "dep:nix", "dep:sysinfo"]
-process = ["logs", "export", "metrics", "dep:bytesize", "dep:log", "dep:opentelemetry-instrumentation-tokio", "dep:tracing-appender", "dep:anstream", "dep:clap"]
+process = ["logs", "export", "metrics", "dep:itertools", "dep:bytesize", "dep:log", "dep:opentelemetry-instrumentation-tokio", "dep:tracing-appender", "dep:anstream", "dep:clap"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 

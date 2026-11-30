@@ -1,16 +1,17 @@
-use core::cmp::Reverse;
 use core::num::NonZero;
+use core::ops::Range;
+#[cfg(windows)]
+use std::fs::FileTimes;
 use std::fs::Metadata;
 use std::io::{self, Write};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;
 #[cfg(windows)]
-use std::os::windows::fs::MetadataExt as _;
-use std::process;
+use std::os::windows::fs::{FileTimesExt as _, MetadataExt as _};
+use std::time::SystemTime;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use fs_err::{File, OpenOptions};
-use itertools::Itertools as _;
 use jiff::{SignedDuration, Timestamp};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -36,51 +37,88 @@ pub struct Rotation {
 
 #[derive(Debug)]
 pub struct RotatingFile {
-    directory: Utf8PathBuf,
-    program: String,
     path: Utf8PathBuf,
     rotation: Rotation,
     identity: Identity,
     file: File,
-    born: Timestamp,
 }
 
 impl RotatingFile {
-    pub fn open(directory: Utf8PathBuf, program: String, rotation: Rotation) -> io::Result<Self> {
-        fs_err::create_dir_all(&directory)?;
-        let path = directory.join(format!("{program}.{}.log", process::id()));
-        let (identity, file) = Self::opened(&path)?;
-        pruned(&directory, &program, rotation.files)?;
-        Ok(Self { directory, program, path, rotation, identity, file, born: Timestamp::now() })
-    }
-
-    fn opened(path: &Utf8Path) -> io::Result<(Identity, File)> {
-        let file = OpenOptions::new().create(true).append(true).open(path)?;
-        Ok((identity(&file.metadata()?), file))
-    }
-
-    fn rotated(&mut self, now: Timestamp) -> io::Result<()> {
-        if self.file.metadata()?.len() > 0 {
-            fs_err::rename(&self.path, self.path.with_extension(format!("{}.log", now.as_microsecond())))?;
+    pub fn open(directory: &Utf8Path, program: &str, rotation: Rotation) -> io::Result<Self> {
+        fs_err::create_dir_all(directory)?;
+        let path = directory.join(format!("{program}.log"));
+        let file = opened(&path)?;
+        let identity = identity(&file.metadata()?);
+        let held = Self { path, rotation, identity, file };
+        held.file.lock()?;
+        if located(&held.path)? == Some(held.identity) {
+            held.retained(1..rotation.files.get().saturating_add(1), Timestamp::now())?;
         }
-        (self.identity, self.file, self.born) = Self::opened(&self.path).map(|(identity, file)| (identity, file, now))?;
-        pruned(&self.directory, &self.program, self.rotation.files)
+        held.file.unlock()?;
+        Ok(held)
+    }
+
+    fn backup(&self, index: usize) -> Utf8PathBuf {
+        match index {
+            0 => self.path.clone(),
+            index => Utf8PathBuf::from(format!("{}.{index}", self.path)),
+        }
+    }
+
+    fn due(&self, held: &Metadata, bytes: u64, now: Timestamp) -> io::Result<bool> {
+        let born = match held.created() {
+            Ok(created) => age(created, now).map(Some),
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => Ok(None),
+            Err(error) => Err(error),
+        }?;
+        Ok(held.len() > 0 && (held.len().saturating_add(bytes) > self.rotation.bytes.get() || born.is_some_and(|born| born >= *self.rotation.age)))
+    }
+
+    fn retained(&self, kept: Range<usize>, now: Timestamp) -> io::Result<usize> {
+        let ages = (kept.start..)
+            .map(|index| match fs_err::metadata(self.backup(index)) {
+                Ok(held) => held.modified().and_then(|modified| age(modified, now)).map(|age| Some((index, age))),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error),
+            })
+            .map_while(Result::transpose)
+            .collect::<io::Result<Vec<_>>>()?;
+        let fresh = ages.iter().take_while(|&&(index, age)| kept.contains(&index) && age < *self.rotation.age).count();
+        ages[fresh..].iter().try_for_each(|&(index, _)| fs_err::remove_file(self.backup(index)).or_else(|error| (error.kind() == io::ErrorKind::NotFound).ok_or(error)))?;
+        Ok(fresh)
+    }
+
+    fn reopened(&mut self) -> io::Result<()> {
+        self.file = opened(&self.path)?;
+        let held = self.file.metadata()?;
+        #[cfg(windows)]
+        if held.len() == 0 {
+            self.file.set_times(FileTimes::new().set_created(SystemTime::now()))?;
+        }
+        self.identity = identity(&held);
+        Ok(())
+    }
+
+    fn rotated(&mut self, bytes: u64, now: Timestamp) -> io::Result<()> {
+        let locked = opened(&self.path)?;
+        locked.lock()?;
+        let held = locked.metadata()?;
+        if located(&self.path)? == Some(identity(&held)) && self.due(&held, bytes, now)? {
+            let shifted = self.retained(0..self.rotation.files.get(), now)?;
+            (0..shifted).rev().try_for_each(|index| fs_err::rename(self.backup(index), self.backup(index + 1)))?;
+        }
+        self.reopened()
     }
 }
 
 impl Write for RotatingFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let now = Timestamp::now();
-        let held = fs_err::metadata(&self.path).map(Some).or_else(|error| (error.kind() == io::ErrorKind::NotFound).then_some(None).ok_or(error))?;
-        let length = match held {
-            Some(held) if identity(&held) == self.identity => held.len(),
-            Some(_) | None => {
-                (self.identity, self.file, self.born) = Self::opened(&self.path).map(|(identity, file)| (identity, file, now))?;
-                self.file.metadata()?.len()
-            }
-        };
-        if length.saturating_add(buf.len().saturating_cast()) > self.rotation.bytes.get() || now.duration_since(self.born) >= *self.rotation.age {
-            self.rotated(now)?;
+        let (now, bytes) = (Timestamp::now(), buf.len().saturating_cast());
+        if located(&self.path)? != Some(self.identity) {
+            self.reopened()?;
+        }
+        if self.due(&self.file.metadata()?, bytes, now)? {
+            self.rotated(bytes, now)?;
         }
         self.file.write_all(buf).map(|()| buf.len())
     }
@@ -90,25 +128,21 @@ impl Write for RotatingFile {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn pruned(directory: &Utf8Path, program: &str, files: NonZero<usize>) -> io::Result<()> {
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|digit| digit.is_ascii_digit());
-    let owned = |name: &str| {
-        let numbered = name.strip_prefix(program).and_then(|rest| rest.strip_prefix('.')?.strip_suffix(".log"));
-        numbered.is_some_and(|numbers| numbers.split('.').count() <= 2 && numbers.split('.').all(digits))
+fn opened(path: &Utf8Path) -> io::Result<File> { OpenOptions::new().create(true).append(true).open(path) }
+
+fn located(path: &Utf8Path) -> io::Result<Option<Identity>> {
+    let held = cfg_select! {
+        unix => fs_err::metadata(path),
+        windows => File::open(path).and_then(|file| file.metadata()),
     };
-    let absent = |error: io::Error| (error.kind() == io::ErrorKind::NotFound).then_some(None).ok_or(error);
-    fs_err::read_dir(directory)?
-        .map(|entry| {
-            let entry = entry?;
-            if entry.file_name().to_str().is_some_and(owned) { entry.metadata().and_then(|held| held.modified()).map(|modified| Some((modified, entry.path()))) } else { Ok(None) }
-        })
-        .filter_map(|held| held.or_else(absent).transpose())
-        .collect::<io::Result<Vec<_>>>()?
-        .into_iter()
-        .sorted_unstable_by_key(|(modified, _)| Reverse(*modified))
-        .skip(files.get())
-        .try_for_each(|(_, path)| fs_err::remove_file(path).or_else(|error| (error.kind() == io::ErrorKind::NotFound).ok_or(error)))
+    match held {
+        Ok(held) => Ok(Some(identity(&held))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
+
+fn age(time: SystemTime, now: Timestamp) -> io::Result<SignedDuration> { Timestamp::try_from(time).map(|time| now.duration_since(time)).map_err(io::Error::other) }
 
 fn identity(file: &Metadata) -> Identity {
     cfg_select! {
