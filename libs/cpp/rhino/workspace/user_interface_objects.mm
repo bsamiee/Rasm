@@ -348,12 +348,17 @@ auto curve_of(const RasmRhinoUserInterfaceCurve& face, std::size_t value_count) 
 }
 
 auto decoded_curves_of(std::span<const RasmRhinoUserInterfaceCurve> faces, std::size_t value_count) -> std::expected<std::vector<Curve>, Refusal> {
-    auto decoded = faces | std::views::transform([value_count](const RasmRhinoUserInterfaceCurve& face) { return curve_of(face, value_count); }) | std::ranges::to<std::vector>();
-    const auto refused = std::ranges::find_if(decoded, [](const std::expected<Curve, Refusal>& curve) { return !curve; });
-    return refused != decoded.end()
-               ? std::unexpected{refused->error()}
-               : std::expected<std::vector<Curve>, Refusal>{decoded | std::views::as_rvalue | std::views::transform([](std::expected<Curve, Refusal>&& curve) { return *std::move(curve); })
-                                                            | std::ranges::to<std::vector>()};
+    std::vector<Curve> curves;
+    curves.reserve(faces.size());
+    return std::ranges::fold_left(
+        faces, std::expected<std::vector<Curve>, Refusal>{std::move(curves)}, [value_count](std::expected<std::vector<Curve>, Refusal> decoded, const RasmRhinoUserInterfaceCurve& face) {
+            return std::move(decoded).and_then([value_count, &face](std::vector<Curve> held) {
+                return curve_of(face, value_count).transform([&held](Curve curve) {
+                    held.push_back(std::move(curve));
+                    return std::move(held);
+                });
+            });
+        });
 }
 
 auto depth_of(const ON_Plane& camera, const ON_Curve& curve) -> double {
@@ -595,10 +600,11 @@ auto mouse_of(const Base& object, const CRhinoMouseEventArgs& mouse) -> RasmRhin
     const ON_2fPoint position = mouse.MousePositionLP();
     const ON_2fPoint device = mouse.MousePositionDP();
     const ON_2fPoint client = client_of(object, mouse);
+    const ON_Line frustum = mouse.MouseFrustumLine();
     const CRhinoViewport* const viewport = mouse.Viewport();
     return {
         .arguments = &mouse,
-        .frustum = std::bit_cast<RasmRhinoLine>(mouse.MouseFrustumLine()),
+        .frustum = {.from = std::bit_cast<RasmRhinoPoint>(frustum.from), .to = std::bit_cast<RasmRhinoPoint>(frustum.to)},
         .point = std::bit_cast<RasmRhinoPoint>(mouse.MousePosition3d()),
         .viewport = std::bit_cast<RasmRhinoUuid>(viewport == nullptr ? ON_nil_uuid : viewport->ViewportId()),
         .document = CRhinoDoc::RuntimeSerialNumber(mouse.Document()),
@@ -968,7 +974,7 @@ private:
 }
 
 State::~State() {
-    for (const auto& entry : user_interface_objects.entries()) {
+    for (const auto entry : user_interface_objects.entries()) {
         CRhinoUserInterfaceObject& held = entry.value.get().engine.get().object();
         CRhinoDoc* const document = CRhinoDoc::FromRuntimeSerialNumber(held.DocumentRuntimeSerialNumber());
         if (document != nullptr) {
