@@ -1,6 +1,6 @@
 use core::time::Duration;
 use core::{iter, mem};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::error::Report;
 use std::io;
 use std::sync::Arc;
@@ -40,6 +40,7 @@ enum Timer {
     Quiet,
     Probation,
     Settle,
+    Backoff,
     Asked(Bytes),
 }
 
@@ -56,7 +57,13 @@ enum Activity {
 pub(super) enum Event {
     Joined { session: u64, out: mpsc::Sender<Bytes>, cut: CancellationToken },
     Line { session: u64, line: Line },
-    Lifecycle(oneshot::Sender<Option<Lifecycle>>),
+    Lifecycle { session: u64, asked: oneshot::Sender<Option<Lifecycle>> },
+}
+
+#[derive(Debug)]
+pub(super) enum Control {
+    Drain { settle: Duration, drained: oneshot::Sender<()> },
+    Replace,
 }
 
 #[derive(Debug, derive_more::IsVariant)]
@@ -115,16 +122,16 @@ pub(super) struct Actor<F, A, R, W, C> {
     #[debug(skip)]
     connect: F,
     events: mpsc::Receiver<Event>,
-    drains: mpsc::Receiver<(Duration, oneshot::Sender<()>)>,
+    controls: mpsc::Receiver<Control>,
     stopping: CancellationToken,
     status: watch::Sender<Status>,
     upstream: Upstream<A, R, W, C>,
     failures: usize,
     hint: Option<Lifecycle>,
-    reprobe: bool,
+    replacing: bool,
     profile: Option<Arc<Profile>>,
     logging: bool,
-    asking: Vec<oneshot::Sender<Option<Lifecycle>>>,
+    asking: Vec<(u64, oneshot::Sender<Option<Lifecycle>>)>,
     sessions: Sessions,
     calls: Calls,
     subscribers: Subscribers,
@@ -141,15 +148,7 @@ where
 {
     // --- [LIFECYCLE]
 
-    pub(super) fn new(
-        policy: Policy,
-        connect: F,
-        events: mpsc::Receiver<Event>,
-        drains: mpsc::Receiver<(Duration, oneshot::Sender<()>)>,
-        stopping: CancellationToken,
-        status: watch::Sender<Status>,
-        calls: Calls,
-    ) -> Self {
+    pub(super) fn new(policy: Policy, connect: F, events: mpsc::Receiver<Event>, controls: mpsc::Receiver<Control>, stopping: CancellationToken, status: watch::Sender<Status>, calls: Calls) -> Self {
         let (failures, delay, profile) = {
             let held = status.borrow();
             (held.failures, held.delay, held.profile.clone())
@@ -158,13 +157,13 @@ where
             policy,
             connect,
             events,
-            drains,
+            controls,
             stopping,
             status,
             upstream: Upstream::down(delay),
             failures,
             hint: None,
-            reprobe: false,
+            replacing: false,
             profile,
             logging: false,
             asking: Vec::new(),
@@ -176,8 +175,13 @@ where
     }
 
     pub(super) async fn run(mut self) {
-        if self.failures == 0 {
-            self.start();
+        let delay = self.status.borrow().delay;
+        match (self.failures, delay.is_zero()) {
+            (0, _) => self.start(),
+            (1.., false) => {
+                let _backoff: delay_queue::Key = self.clock.timers.insert(Timer::Backoff, delay);
+            }
+            (1.., true) => {}
         }
         loop {
             let room = self.upstream.room();
@@ -187,11 +191,7 @@ where
                 event = self.events.recv(), if room => if self.on_event(event) {
                     break self.stop().await;
                 },
-                Some((settle, drained)) = self.drains.recv() => {
-                    let timer = self.clock.timers.insert(Timer::Settle, settle);
-                    self.clock.drain = Drain::Draining { drained, settle, timer };
-                    self.drained(false);
-                }
+                Some(control) = self.controls.recv() => self.on_control(control),
                 Some(expired) = self.clock.timers.next(), if !self.clock.timers.is_empty() => self.on_timer(expired.into_inner()).await,
                 Some(session) = self.sessions.left.next(), if !self.sessions.left.is_empty() => self.leave(session),
             }
@@ -213,7 +213,7 @@ where
                     self.sessions.reply(session, refusal(&id, &error));
                 }
             }
-            Some(Event::Lifecycle(asked)) => self.on_lifecycle(asked),
+            Some(Event::Lifecycle { session, asked }) => self.on_lifecycle(session, asked),
         }
         false
     }
@@ -226,6 +226,17 @@ where
             Wake::Line(None) => self.end(None),
             Wake::Closed(exit) | Wake::Connected(Err(exit), _, _) => self.fail(Cause::Exited(exit)),
             Wake::Connected(Ok(link), stop, started) => self.connected(link, stop, started),
+        }
+    }
+
+    fn on_control(&mut self, control: Control) {
+        match control {
+            Control::Drain { settle, drained } => {
+                let timer = self.clock.timers.insert(Timer::Settle, settle);
+                self.clock.drain = Drain::Draining { drained, settle, timer };
+                self.drained(false);
+            }
+            Control::Replace => self.replace(),
         }
     }
 
@@ -296,9 +307,7 @@ where
         self.profile = Some(Arc::clone(&profile));
         let relinked = self.status.borrow().starts > 1;
         tracing::debug!(%lifecycle, ?cost, changed, "server linked");
-        if flipped {
-            self.sessions.joined.values().for_each(|session| session.cut.cancel());
-        }
+        self.sessions.joined.values().filter(|session| flipped || (relinked && session.translated)).for_each(|session| session.cut.cancel());
         if lifecycle.is_initialize() {
             self.upstream.send(message(None, InitializedNotificationMethod::VALUE, None::<()>));
             for uri in self.subscribers.resources.keys() {
@@ -318,8 +327,12 @@ where
     }
 
     fn told(&mut self, lifecycle: Option<Lifecycle>) {
-        for asked in self.asking.drain(..) {
-            let (Ok(()) | Err(Some(Lifecycle::Initialize | Lifecycle::Discover) | None)) = asked.send(lifecycle);
+        for (session, asked) in self.asking.drain(..) {
+            let sent = asked.send(lifecycle);
+            match (sent, self.sessions.joined.get_mut(&session)) {
+                (Ok(()), Some(joined)) => joined.translated = lifecycle.is_some_and(|lifecycle| lifecycle.is_discover()),
+                (Ok(()), None) | (Err(Some(Lifecycle::Initialize | Lifecycle::Discover) | None), _) => {}
+            }
         }
     }
 
@@ -332,7 +345,7 @@ where
     }
 
     fn end(&mut self, error: Option<&io::Error>) {
-        self.reprobe |= self.suspect();
+        self.replacing |= self.suspect();
         self.upstream.end(error);
     }
 
@@ -342,9 +355,9 @@ where
     }
 
     fn fail(&mut self, ended: Cause) {
-        if mem::take(&mut self.reprobe) | self.suspect() {
-            tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&ended), "server ended on server/discover, asking initialize first");
-            drop(self.calls.reset());
+        if mem::take(&mut self.replacing) | self.suspect() {
+            tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&ended), hint = ?self.hint, "server ended, started again with no failure counted");
+            self.reject(|_| McpError::Lost, VecDeque::new());
             return self.start();
         }
         let stated = self.status.borrow().cause.clone();
@@ -360,26 +373,54 @@ where
         tracing::debug!({ EXCEPTION_MESSAGE } = %cause.iter().format(", "), failures = self.failures, ?delay, "server down");
         self.upstream = Upstream::down(delay);
         self.disarm();
+        let _backoff: delay_queue::Key = self.clock.timers.insert(Timer::Backoff, delay);
         self.status.send_modify(|status| (status.phase, status.failures, status.delay, status.cause) = (Phase::Down, self.failures, delay, Some(cause.clone())));
-        self.reject(|sent| McpError::Down { cause: cause.clone(), sent });
+        let parked = mem::take(&mut self.calls.backlog);
+        self.reject(|sent| McpError::Down { cause: cause.clone(), sent }, parked);
         self.told(None);
         self.drained(false);
     }
 
-    fn reject(&mut self, refused: impl Fn(bool) -> McpError) {
+    fn replace(&mut self) {
+        let serving = self.clock.drain.is_serving();
+        match (self.upstream.ready(), self.upstream.is_down(), self.failures) {
+            (true, _, _) if serving => {
+                self.replacing = true;
+                self.retire();
+            }
+            (false, true, 1..) if serving => {
+                self.failures = 0;
+                self.upstream = Upstream::down(Duration::ZERO);
+                self.status.send_modify(|status| (status.phase, status.failures, status.delay, status.cause) = (Phase::Idle, 0, Duration::ZERO, None));
+                if !self.sessions.joined.is_empty() {
+                    self.start();
+                }
+            }
+            (true | false, true | false, _) => {}
+        }
+    }
+
+    fn retire(&mut self) {
+        if self.replacing && self.upstream.ready() && self.calls.settled() {
+            tracing::debug!("server replaced at a moment with no call in flight");
+            self.end(None);
+        }
+    }
+
+    fn reject(&mut self, refused: impl Fn(bool) -> McpError, parked: VecDeque<(u64, Bytes)>) {
         let (sent, unsent) = (ErrorData::from(refused(true)), ErrorData::from(refused(false)));
         let waiting = self.calls.reset().filter_map(|origin| match origin {
             Origin::Session(call) => Some((call.session, call.id, &sent)),
             Origin::Discover | Origin::Initialize | Origin::Internal | Origin::Probe => None,
         });
-        let parked = mem::take(&mut self.calls.backlog).into_iter().filter_map(|(session, line)| Some((session, identity(&line, &[]).0?, &unsent)));
+        let parked = parked.into_iter().filter_map(|(session, line)| Some((session, identity(&line, &[]).0?, &unsent)));
         for (session, id, error) in waiting.chain(parked) {
             self.sessions.reply(session, refusal(&id, error));
         }
     }
 
     async fn idle(&mut self) {
-        self.asking.retain(|asked| !asked.is_closed());
+        self.asking.retain(|(_, asked)| !asked.is_closed());
         if self.upstream.ready() || (self.upstream.negotiation().is_some() && self.sessions.joined.is_empty() && self.asking.is_empty()) {
             let exit = mem::replace(&mut self.upstream, Upstream::down(Duration::ZERO)).close().await;
             tracing::debug!(exit = exit.as_ref().map(|exit| tracing::field::display(Report::new(exit))), "server idle, stopped");
@@ -391,7 +432,8 @@ where
     }
 
     async fn stop(mut self) {
-        self.reject(|_| McpError::Stopping);
+        let parked = mem::take(&mut self.calls.backlog);
+        self.reject(|_| McpError::Stopping, parked);
         self.told(None);
         let exit = self.upstream.close().await;
         tracing::debug!(exit = exit.as_ref().map(|exit| tracing::field::display(Report::new(exit))), "server stopped");
@@ -418,7 +460,7 @@ where
     }
 
     fn drained(&mut self, expired: bool) {
-        let settled = expired || self.calls.callers().all(|(_, call)| call.effect.is_listen());
+        let settled = expired || self.calls.settled();
         self.clock.drained(settled);
     }
 
@@ -433,6 +475,7 @@ where
                 self.replay();
             }
             Timer::Settle => self.drained(true),
+            Timer::Backoff => self.status.send_modify(|status| status.phase = Phase::Idle),
             Timer::Asked(id) =>
                 for session in self.calls.asked.get(&id).map_or_default(|(waiting, _)| waiting.clone()) {
                     self.answered(session, &id, None);
@@ -461,9 +504,9 @@ where
 
     // --- [SESSIONS]
 
-    fn on_lifecycle(&mut self, asked: oneshot::Sender<Option<Lifecycle>>) {
+    fn on_lifecycle(&mut self, session: u64, asked: oneshot::Sender<Option<Lifecycle>>) {
         self.wake();
-        self.asking.push(asked);
+        self.asking.push((session, asked));
         let lifecycle = self.profile.as_ref().map(|profile| profile.lifecycle);
         if lifecycle.is_some() || self.upstream.is_down() {
             self.told(lifecycle);
@@ -471,7 +514,7 @@ where
     }
 
     fn leave(&mut self, session: u64) {
-        let Some(Session { out: _, cut, initialized: _, level: _, client: _ }) = self.sessions.joined.remove(&session) else { return };
+        let Some(Session { out: _, cut, initialized: _, translated: _, level: _, client: _ }) = self.sessions.joined.remove(&session) else { return };
         cut.cancel();
         self.calls.backlog.retain(|(parked, _)| *parked != session);
         for request in self.calls.of(session) {
@@ -701,6 +744,7 @@ where
             self.rearm();
         }
         self.drained(false);
+        self.retire();
         if self.calls.writer.is_none() {
             self.replay();
         }

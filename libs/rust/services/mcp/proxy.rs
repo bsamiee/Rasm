@@ -23,7 +23,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::codec::FramedRead;
 use tokio_util::sync::CancellationToken;
 
-use self::actor::{Actor, Event};
+use self::actor::{Actor, Control, Event};
 use self::jsonrpc::{Envelope, Line, Lines, Method, decode, encoded};
 use self::routing::Calls;
 use crate::shared::{list_changes, resynced};
@@ -160,7 +160,7 @@ pub enum Cause {
 #[derive(Debug, Clone)]
 pub struct Proxy {
     events: mpsc::Sender<Event>,
-    drains: mpsc::Sender<(Duration, oneshot::Sender<()>)>,
+    controls: mpsc::Sender<Control>,
     stopping: CancellationToken,
     status: watch::Receiver<Status>,
     in_flight: Arc<AtomicUsize>,
@@ -179,15 +179,19 @@ impl Proxy {
         W: AsyncWrite + Send + Unpin,
         C: Future<Output = Exit> + Send,
     {
-        let ((events, inbox), (drains, draining), stopping) = (mpsc::channel(policy.queue), mpsc::channel(1), CancellationToken::new());
+        let ((events, inbox), (controls, controlled), stopping) = (mpsc::channel(policy.queue), mpsc::channel(1), CancellationToken::new());
         let History { profile, failures, cause, until } = history;
         let delay = until.map(|until| until.duration_since(Timestamp::now())).filter(SignedDuration::is_positive).map_or(Duration::ZERO, SignedDuration::unsigned_abs);
-        let phase = if failures == 0 { Phase::Starting } else { Phase::Down };
+        let phase = match (failures, delay.is_zero()) {
+            (0, _) => Phase::Starting,
+            (1.., true) => Phase::Idle,
+            (1.., false) => Phase::Down,
+        };
         let (status, watched) = watch::channel(Status { phase, failures, delay, cause, profile: profile.map(Arc::new), ..Status::default() });
         let in_flight = Arc::new(AtomicUsize::new(0));
         let proxy = Self {
             events,
-            drains,
+            controls,
             stopping: stopping.clone(),
             status: watched,
             in_flight: Arc::clone(&in_flight),
@@ -196,7 +200,7 @@ impl Proxy {
             line: policy.line,
             queue: policy.queue,
         };
-        (proxy, Actor::new(policy, connect, inbox, draining, stopping, status, Calls::new(in_flight)).run())
+        (proxy, Actor::new(policy, connect, inbox, controlled, stopping, status, Calls::new(in_flight)).run())
     }
 
     #[must_use]
@@ -253,7 +257,7 @@ impl Proxy {
                 read = lines.next() => match read {
                     Some(Ok(first)) if initializes(&first) => {
                         let (asked, mut answered) = oneshot::channel();
-                        self.events.send(Event::Lifecycle(asked)).await.map_err(stopped)?;
+                        self.events.send(Event::Lifecycle { session, asked }).await.map_err(stopped)?;
                         let mut early = Vec::new();
                         let lifecycle = loop {
                             tokio::select! {
@@ -284,9 +288,11 @@ impl Proxy {
         }
     }
 
+    pub fn replace(&self) { let (Ok(()) | Err(mpsc::error::TrySendError::Full(_) | mpsc::error::TrySendError::Closed(_))) = self.controls.try_send(Control::Replace); }
+
     pub async fn drain(&self, settle: Duration) {
         let (drained, done) = oneshot::channel();
-        let asked = self.drains.send((settle, drained)).map_err(|mpsc::error::SendError(_)| io::ErrorKind::ConnectionAborted.into());
+        let asked = self.controls.send(Control::Drain { settle, drained }).map_err(|mpsc::error::SendError(_)| io::ErrorKind::ConnectionAborted.into());
         if let Err(error) = asked.and_then(|()| done.map_err(io::Error::other)).await {
             tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "server stopped before its calls drained");
         }

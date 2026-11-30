@@ -63,6 +63,7 @@ pub(super) struct Session {
     pub(super) out: mpsc::Sender<Bytes>,
     pub(super) cut: CancellationToken,
     pub(super) initialized: bool,
+    pub(super) translated: bool,
     pub(super) level: Option<LoggingLevel>,
     pub(super) client: Option<Client>,
 }
@@ -88,7 +89,7 @@ impl Sessions {
     pub(super) fn join(&mut self, session: u64, out: mpsc::Sender<Bytes>, cut: CancellationToken) {
         let gone = out.clone();
         self.left.push(async move { gone.closed().map(|()| session).await }.boxed());
-        self.joined.insert(session, Session { out, cut, initialized: false, level: None, client: None });
+        self.joined.insert(session, Session { out, cut, initialized: false, translated: false, level: None, client: None });
     }
 
     pub(super) fn deliver(&self, session: u64, chunks: impl IntoIterator<Item = Bytes>) {
@@ -177,6 +178,8 @@ impl Calls {
             Origin::Discover | Origin::Initialize | Origin::Internal | Origin::Probe => None,
         })
     }
+
+    pub(super) fn settled(&self) -> bool { self.callers().all(|(_, call)| call.effect.is_listen()) }
 }
 
 #[derive(Debug, Default)]

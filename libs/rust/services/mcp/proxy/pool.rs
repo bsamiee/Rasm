@@ -124,8 +124,20 @@ where
     S: Store<K>,
 {
     let mut status = member.status();
-    let mut written = (status.borrow().profile.clone(), status.borrow().failures);
+    let mut written = {
+        let held = status.borrow_and_update();
+        (held.profile.clone(), held.failures)
+    };
+    let left = |proxies: &mut BTreeMap<K, Proxy>, unused: bool| {
+        let own = proxies.get(&key).is_some_and(|held| held.events.same_channel(&member.events));
+        own && (!unused || member.status.borrow().sessions == 0) && proxies.remove(&key).is_some()
+    };
     loop {
+        if let Err(error) = status.changed().await {
+            tracing::trace!({ EXCEPTION_MESSAGE } = %Report::new(&error), "server proxy ended");
+            members.send_if_modified(|members| left(members, false));
+            break;
+        }
         let Status { phase, sessions, starts: _, failures, delay, cause, profile } = status.borrow_and_update().clone();
         let learned = profile.as_ref().is_some_and(|profile| written.0.as_ref().is_none_or(|held| !Arc::ptr_eq(held, profile)));
         if learned || written.1 != failures {
@@ -137,18 +149,9 @@ where
             }
             written = (profile, failures);
         }
-        let left = |proxies: &mut BTreeMap<K, Proxy>, unused: bool| {
-            let own = proxies.get(&key).is_some_and(|held| held.events.same_channel(&member.events));
-            own && (!unused || member.status.borrow().sessions == 0) && proxies.remove(&key).is_some()
-        };
         if sessions == 0 && phase >= Phase::Idle && members.send_if_modified(|members| left(members, true)) {
             break member.stop().await;
         }
         members.send_modify(|_| {});
-        if let Err(error) = status.changed().await {
-            tracing::trace!({ EXCEPTION_MESSAGE } = %Report::new(&error), "server proxy ended");
-            members.send_if_modified(|members| left(members, false));
-            break;
-        }
     }
 }
