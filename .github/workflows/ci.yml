@@ -165,7 +165,7 @@ jobs:
                   RHINO_EMAIL: ${{ secrets.RHINO_EMAIL }}
             - id: codegen
               if: ${{ matrix.hk && !matrix.steps }}
-              run: nx run-many --targets=codegen
+              run: nx run-many --targets=codegen --exclude=tag:host:claude-code
             - if: ${{ matrix.graph }}
               run: nx sync:check
             - if: ${{ !cancelled() && matrix.graph && steps.codegen.outcome != 'failure' }}
