@@ -10,7 +10,7 @@ import { installed, packaged } from '@rasm/nx/release';
 import { spawned, toml } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
-import { Array, Cause, Config, Duration, Effect, FileSystem, Glob, Option, Path, pipe, type Record, Result, Schedule, Schema, SemVer, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Duration, Effect, FileSystem, Glob, Option, Path, Predicate, pipe, Record, Result, Schedule, Schema, SemVer, Stream, Struct, UndefinedOr } from 'effect';
 import { Yaml, Zip } from 'effect/encoding';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import type { ChildProcessSpawner } from 'effect/process';
@@ -45,6 +45,7 @@ interface Found {
     readonly platforms: readonly string[];
     readonly text: string;
     readonly names: readonly string[];
+    readonly os: readonly string[];
 }
 
 interface Host {
@@ -80,6 +81,7 @@ const PYTHON = ['run', '--no-project', 'python', '-c'] as const;
 const LOCATED = "shutil.which('blender_ext.py', os.F_OK)";
 const BUILDER = [...PYTHON, `import os, runpy, shutil, sys; sys.argv[0] = ${LOCATED}; runpy.run_path(sys.argv[0], run_name='__main__')`] as const;
 const BLENDER: Partial<Record<NodeJS.Platform, string>> = { darwin: 'macos', linux: 'linux', win32: 'windows' };
+const YAK: Readonly<Record<string, string>> = { darwin: 'mac', win32: 'win' };
 const ANALYSIS = ['-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] as const;
 const FOLDERS = { build: 'package', test: 'report', pack: 'archive' } as const;
 const CREDENTIALS = { blender: 'BLENDER_EXTENSIONS_TOKEN', yak: 'YAK_TOKEN', chrome: 'CHROME_WEB_STORE_TOKEN' } as const;
@@ -87,6 +89,7 @@ const WEBSTORE = { api: 'https://chromewebstore.googleapis.com', publisher: 'CHR
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const OsTag = Schema.TemplateLiteralParser(['os:', Schema.String]);
 const Platforms = Schema.String.pipe(Schema.Array, Schema.optionalKey);
 const Extension = Schema.Struct({ schema_version: Schema.String, id: Schema.String, version: Schema.String, platforms: Platforms, build: Schema.optionalKey(Schema.Struct({ generated: Schema.optionalKey(Schema.Struct({ platforms: Platforms })) })) });
 const Listed = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, platforms: Platforms })) });
@@ -180,29 +183,30 @@ const entry = (file: string, name: string) =>
         Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not read as a zip archive`)),
     );
 
-const stated = (host: Host, at: string, text: string, file: string, names: readonly string[]) =>
+const stated = (host: Host, at: string, text: string, file: string, names: readonly string[], os: readonly string[]) =>
     Effect.map(
         host.read(text, file),
-        Option.flatMap(({ name, version, foreign = false, platforms = [] }) => Option.map(Option.fromUndefinedOr(version), (known): Found => ({ host, at, name, version: known, foreign, platforms, text, names }))),
+        Option.flatMap(({ name, version, foreign = false, platforms = [] }) => Option.map(Option.fromUndefinedOr(version), (known): Found => ({ host, at, name, version: known, foreign, platforms, text, names, os }))),
     );
 
 const located = Effect.fnUntraced(function* (context: ExecutorContext) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const { project, target, outputs, files: listed } = yield* packaged(context);
     const node = yield* Effect.fromNullishOr(context.projectGraph.nodes[project]);
+    const os = Array.getSomes((node.data.tags ?? []).map((tag) => Schema.decodeUnknownOption(OsTag)(tag))).map(([, system]) => system);
     const files = listed.map((file) => path.join(context.root, file));
     const rows = HOSTS.filter(({ technology }) => node.data.metadata?.technologies?.includes(technology) === true);
     const sources = Array.isReadonlyArrayNonEmpty(outputs) ? files : (yield* Effect.promise(() => globWithWorkspaceContext(context.root, [posix.join(node.data.root, '**')]))).map((file) => path.join(context.root, file));
     const packages = yield* Effect.forEach(
         Array.cartesian(files, rows).filter(([file, { archive }]) => archive !== undefined && file.endsWith(archive)),
-        ([file, host]) => Effect.flatMap(entry(file, `{,*/}${host.manifest}`), Option.match({ onNone: () => Effect.succeedNone, onSome: ({ at, text }) => stated(host, file, text, path.join(file, at), []) })),
+        ([file, host]) => Effect.flatMap(entry(file, `{,*/}${host.manifest}`), Option.match({ onNone: () => Effect.succeedNone, onSome: ({ at, text }) => stated(host, file, text, path.join(file, at), [], os) })),
     );
     const under = (folder: string) => sources.filter(below(folder)).map((other) => path.relative(folder, other));
     const folders = yield* Effect.forEach(
         Array.cartesianWith(sources, rows, (file, host) => ({ host, file, folder: path.join(file, path.relative(host.manifest, '.')) })).filter(
             ({ host, file, folder }) => (host.build?.pack !== undefined || host.install?.unpacked === true) && Glob.match(Glob.make(host.manifest), path.relative(folder, file).split(path.sep).join('/')),
         ),
-        ({ host, file, folder }) => Effect.flatMap(fs.readFileString(file), (text) => stated(host, folder, text, file, under(folder))),
+        ({ host, file, folder }) => Effect.flatMap(fs.readFileString(file), (text) => stated(host, folder, text, file, under(folder), os)),
     );
     return { project, target, outputs, packages: Array.getSomes(packages), folders: Array.getSomes(folders) };
 });
@@ -278,11 +282,17 @@ const HOSTS: readonly Host[] = [
             executor: 'package',
             command: 'yak build',
             help: 'yak build --help',
-            pack: Effect.fnUntraced(function* ({ at }, file, words) {
+            pack: Effect.fnUntraced(function* ({ at, os }, file, words) {
                 const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
                 const stage = yield* fs.makeTempDirectoryScoped();
+                const flags = pipe(
+                    Option.liftPredicate(os, Predicate.isTupleOf(1)),
+                    Option.flatMap(([system]) => Record.get(YAK, system)),
+                    Option.toArray,
+                    Array.flatMap((named) => ['--platform', named]),
+                );
                 yield* fs.copy(at, stage);
-                yield* spawned(['yak', 'build', ...words], { cwd: stage });
+                yield* spawned(['yak', 'build', ...flags, ...words], { cwd: stage });
                 yield* Effect.forEach(
                     (yield* fs.readDirectory(stage)).filter((name) => path.extname(name) === '.yak'),
                     (name) => fs.copyFile(path.join(stage, name), path.join(path.dirname(file), name)),
