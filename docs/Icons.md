@@ -23,7 +23,7 @@ Builds derive every host form from masters into build output, and no painted or 
 - `@rasm/icons` paints a `Tone` into a wrapper SVG placing a canvas at a whole pixel scale or artwork inside a padding for `resvg`
 - Tones come from a host library (`UXP_HOSTS` of `@rasm/uxp/manifest`, `Rasm.Rhino.props`), a web app's theme, or a product's own value (Chrome `config.brand`)
 - `@rasm/web-hosting/head` rasterizes web favicons, touch icons, and PWA icons through `@vite-pwa/assets-generator`
-- `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size, from a release archive on Windows and its crate on macOS
+- `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size, from a release archive on Windows and its crate on Linux and macOS
 - Hosts theming at run time (Blender preview tint, Apple template rendering) read an untinted master
 
 Each host form, its build owner, and files it writes:

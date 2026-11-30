@@ -289,7 +289,7 @@ pulumi                                      = "latest"
 
 # --- [MEDIA]
 
-"cargo:svg_to_ico" = { os = ["macos"], version = "latest" }
+"cargo:svg_to_ico" = { os = ["linux", "macos"], version = "latest" }
 resvg              = "latest"
 svg_to_ico         = { matching = "svg_to_ico.7z", os = ["windows"], version = "latest" }
 usvg               = { matching = "usvg", version = "latest" }
