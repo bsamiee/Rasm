@@ -107,6 +107,7 @@ function host<A, E, F, S = never, const M extends readonly Pick<Mod<never, Error
     registerHooks(on, instance);
     on('theme.*', ($, e, next) => observe($, instance.theme, e, next)).catch(recover);
     all.flatMap(({ hooks }) => Option.toArray(Option.fromUndefinedOr(hooks['turn.step']))).forEach((step) => {
+        // @effect-diagnostics-next-line asyncFunction:off
         on('turn.step', async function* ($, e, next) {
             return yield* stream(e, next, step, start($, instance));
         });
