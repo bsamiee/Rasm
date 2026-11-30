@@ -63,15 +63,6 @@ steps {
     fix { command { argv = checker + List("-fix", "{{files}}") } }
     diagnostic_format = "gcc"
   }
-  ["file-names"] {
-    glob = "**/*.cs"
-    check = new CommandSpec {
-      command =
-        "for file in {{files}}; do [ \"${file##*/}\" != \"$(basename \"${file%/*}\").cs\" ] || { printf '%s:1:1: error: file name matches folder name, rename it for its contents\\n' \"$file\"; failed=1; }; done; [ -z \"${failed:-}\" ]"
-      effect = "read"
-    }
-    diagnostic_format = "gcc"
-  }
   ["gersemi"] {
     glob = List("**/CMakeLists.txt", "**/*.cmake")
     local gersemi =

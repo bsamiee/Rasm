@@ -216,3 +216,30 @@ public sealed class QualifiedNameAnalyzer : DiagnosticAnalyzer {
         });
     }
 }
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class FolderFileNameAnalyzer : DiagnosticAnalyzer {
+
+    // --- [RULES]
+
+    private static readonly DiagnosticDescriptor Rule = new(
+        "RASM3117",
+        "File named for its folder, rename it for its contents",
+        "`{0}` repeats its folder name `{1}`, rename the file for its contents",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "A file named for its folder (`Shapes/Shapes.cs`) restates the folder and names none of its declarations, so the file takes the name of the concept its declarations hold.",
+        Link("RASM3117"));
+
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
+
+    public override void Initialize(AnalysisContext context) {
+        context.EnableConcurrentExecution();
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        context.RegisterSyntaxTreeAction(static analysis => {
+            if (Path.GetFileNameWithoutExtension(analysis.Tree.FilePath) is { Length: > 0 } name && string.Equals(name, Path.GetFileName(Path.GetDirectoryName(analysis.Tree.FilePath)), StringComparison.Ordinal))
+                analysis.ReportDiagnostic(Diagnostic.Create(Rule, Location.Create(analysis.Tree, default), Path.GetFileName(analysis.Tree.FilePath), name));
+        });
+    }
+}
