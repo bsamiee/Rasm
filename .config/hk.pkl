@@ -26,7 +26,7 @@ steps {
   }
   ["check-symlinks"] = Builtins.check_symlinks
   ["clang-format"] = (Builtins.clang_format) {
-    glob = "**/*.{c,cpp,cppm,ixx,cc,cxx,m,mm,hpp,hh,hxx,h,ipp,inl,tpp}"
+    glob = "**/*.{c,cpp,cppm,ixx,cc,cxx,m,mm,hpp,hh,hxx,h,ipp,inl,tpp,metal}"
     local style = "--style=file:.config/.clang-format"
     batch = true
     check { command { argv = List("clang-format", style, "--dry-run", "-Werror", "{{files}}") } }
