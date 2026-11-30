@@ -1,15 +1,12 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
 language: tsxlang
 severity: error
-rule:
-    pattern: $RUN
-    any:
-        - matches: { typescript-import-reference: { source: { regex: &platform '^@effect/platform-[a-z]+(/|$)' }, exported: { regex: '^runMain$' } } }
-        - kind: member_expression
-          all:
-              - has: { field: property, regex: '^runMain$' }
-              - has: { field: object, matches: { typescript-import-reference: { source: { regex: *platform }, exported: { regex: 'Runtime$' } } } }
-    not:
+utils:
+    platform-source:
+        regex: '^@effect/platform-[a-z]+(/|$)'
+    type-keyword:
+        has: { regex: '^type$', not: { pattern: $_ } }
+    exempt:
         any:
             - inside:
                   stopBy: end
@@ -21,5 +18,39 @@ rule:
                   stopBy: end
                   kind: expression_statement
                   inside: { kind: program, not: { has: { kind: export_statement } } }
-            - inside: { kind: import_specifier }
+            - inside: { kind: 'import_specifier, type_query' }
+rule:
+    any:
+        - kind: identifier
+          regex: '^runMain$'
+          all:
+              - matches: { typescript-import-reference: { source: { matches: platform-source }, exported: { regex: '^runMain$' } } }
+              - not: { matches: exempt }
+              - pattern: $RUN
+        - kind: member_expression
+          all:
+              - has: { field: property, regex: '^runMain$' }
+              - any:
+                    - matches: { typescript-import-reference: { source: { matches: platform-source }, exported: { regex: '^runMain$' } } }
+                    - has: { field: object, matches: { typescript-import-reference: { source: { matches: platform-source }, exported: { regex: 'Runtime$' } } } }
+              - not: { matches: exempt }
+              - pattern: $RUN
+        - kind: import_specifier
+          all:
+              - has: { field: name, regex: '^runMain$' }
+              - has: { field: alias, not: { regex: '^runMain$' }, pattern: $RUN }
+              - not: { matches: type-keyword }
+              - inside: { kind: import_statement, stopBy: end, has: { field: source, has: { kind: string_fragment, matches: platform-source } }, not: { matches: type-keyword } }
+              - inside:
+                    kind: program
+                    stopBy: end
+                    has:
+                        stopBy: end
+                        kind: identifier
+                        pattern: $RUN
+                        all:
+                            - not: { matches: exempt }
+                            - not: { matches: { typescript-local-binding: { owner: { pattern: $_ } } } }
+labels:
+    RUN: { style: primary }
 message: '`$RUN` runs outside a program entry point, call `runMain` in a top-level statement of a module exporting nothing, or inside a top-level `if (import.meta.main)` block'
