@@ -23,7 +23,7 @@ const tool = Tool.make('execute_script', {
 
 const Script = Context.Reference<{
     readonly description: string;
-    readonly run: (aim: Effect.Success<typeof Target.current>, code: string) => Effect.Effect<{ readonly result: Option.Option<Schema.Json>; readonly written?: typeof Act.Written.Type }, Error, AutomationServer>;
+    readonly run: (aim: Effect.Success<typeof Target.current>, code: string) => Effect.Effect<{ readonly result: Option.Option<Schema.Json>; readonly written?: typeof Act.Written.Type; readonly released?: Error }, Error, AutomationServer>;
 }>('@rasm/application-tools/execute-script/Script', {
     defaultValue: () => ({
         description: 'the code runs through the script command the scripting dictionary of the target declares, such as do JavaScript, and a target declaring none refuses it with the commands it declares',
@@ -31,8 +31,8 @@ const Script = Context.Reference<{
             const server = yield* AutomationServer;
             const { script, command } = yield* server.dictionary({ url: row.url });
             yield* Effect.fromOption(script, () => Unmatched.of({ subject: `script command in the dictionary of ${row.name}`, candidates: command.map(Struct.get('name')) }));
-            const { reply, written } = yield* server.execute({ instance: live.instance, arguments: { direct: code } });
-            return { result: Option.some(reply), written };
+            const { reply, written, released } = yield* server.execute({ instance: live.instance, arguments: { direct: code } });
+            return { result: Option.some(reply), written, ...(released === undefined ? {} : { released }) };
         }),
     }),
 });
@@ -46,7 +46,7 @@ const ExecuteScript = {
         const aim = yield* Target.current;
         const [script, { returnEarly }] = yield* Effect.all([Script, ToolCall]);
         yield* returnEarly(yield* Target.ends);
-        const { result, written } = yield* script.run(aim, code);
+        const { result, written, released } = yield* script.run(aim, code);
         return Report.of({
             result: result.pipe(
                 Option.filter(Predicate.isNotNull),
@@ -54,6 +54,7 @@ const ExecuteScript = {
                 Option.getOrUndefined,
             ),
             written: UndefinedOr.map(written, (read) => Result.match(read, { onFailure: ({ message }) => message, onSuccess: (urls) => urls.map(Format.path) })),
+            cleanup: UndefinedOr.map(released, ({ message }) => message),
         });
     }, Effect.scoped),
 };

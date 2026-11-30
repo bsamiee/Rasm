@@ -199,6 +199,7 @@ const close = Effect.fnUntraced(function* (application: string | undefined, { wa
             const state = outcome.pipe(
                 Result.getSuccess,
                 Option.flatten,
+                Option.map(Struct.get('state')),
                 Option.orElse(() => Option.map(Record.get(after, each.instance), Struct.get('state'))),
             );
             const sheet = Option.flatMap(state, Instance.State.matchOrElse({ running: ({ windows }) => Array.findFirst(windows, ({ asking }) => asking) }, Option.none));
@@ -207,7 +208,10 @@ const close = Effect.fnUntraced(function* (application: string | undefined, { wa
             return new Row({
                 head: [name, ...Option.toArray(Option.map(state, Struct.get('_tag')))],
                 facts: [
-                    ...Result.match(outcome, { onFailure: ({ message }) => [message], onSuccess: Option.match({ onNone: () => [`quit unanswered ${Report.format.duration(bound)}`], onSome: Array.empty<string> }) }),
+                    ...Result.match(outcome, {
+                        onFailure: ({ message }) => [message],
+                        onSuccess: Option.match({ onNone: () => [`quit unanswered ${Report.format.duration(bound)}`], onSome: ({ released }) => Array.fromNullishOr(released).map(({ message }) => message) }),
+                    }),
                     ...Option.toArray(state).flatMap((now) => print(row, Option.none(), { ...Struct.pick(each, ['instance', 'url']), state: now })),
                 ],
                 ...Option.getOrUndefined(Option.map(answer, (call) => ({ call }))),

@@ -159,17 +159,6 @@ extension InputRoute {
         let receivingIsActive = { () -> Bool in
             WindowServerConnection.focusedProcesses().front.map { front in front == receiver } ?? (NSRunningApplication(processIdentifier: receiver)?.isActive == true)
         }
-        guard !Task.isCancelled else { throw cancelled }
-        let activation: CGEvent? = try focused.flatMap { (window: CGWindowID) throws(ApplicationFailure) -> CGEvent? in
-            guard !receivingIsActive() else { return nil }
-            guard let record = CGEvent(source: nil) else { throw ApplicationFailure(subject: "focus record of the \(subject)", reason: .refused) }
-            record.type = appKitDefinedEventType
-            record.setIntegerValueField(windowNumberField, value: Int64(window))
-            record.setIntegerValueField(compoundSubtypeField, value: Int64(NSEvent.EventSubtype.applicationActivated.rawValue))
-            return record
-        }
-        let opened: CGError = activation.map { (record: CGEvent) -> CGError in unsafe postEventRecord(&serial, recordPointer(record)) } ?? .success
-        guard opened == .success else { throw ApplicationFailure(subject: "focus record of the \(subject)", reason: .windowServer(opened)) }
         let flags: [(CGKeyCode, CGEventFlags)] = Modifier.allCases.map { (modifier: Modifier) -> (CGKeyCode, CGEventFlags) in (modifier.key.code, modifier.key.flag) }
         let modifiers: [CGKeyCode: CGEventFlags] = Dictionary(uniqueKeysWithValues: flags)
         let edges: [(contact: SIMD2<Int64>, down: Bool)?] = timeline.map { (_: Duration, event: CGEvent) -> (contact: SIMD2<Int64>, down: Bool)? in
@@ -183,6 +172,18 @@ extension InputRoute {
                 default: nil
             }
         }
+        let releasing: Bool = !edges.isEmpty && edges.allSatisfy { (edge: (contact: SIMD2<Int64>, down: Bool)?) -> Bool in edge?.down == false }
+        guard !Task.isCancelled || releasing else { throw cancelled }
+        let activation: CGEvent? = try focused.flatMap { (window: CGWindowID) throws(ApplicationFailure) -> CGEvent? in
+            guard !receivingIsActive() else { return nil }
+            guard let record = CGEvent(source: nil) else { throw ApplicationFailure(subject: "focus record of the \(subject)", reason: .refused) }
+            record.type = appKitDefinedEventType
+            record.setIntegerValueField(windowNumberField, value: Int64(window))
+            record.setIntegerValueField(compoundSubtypeField, value: Int64(NSEvent.EventSubtype.applicationActivated.rawValue))
+            return record
+        }
+        let opened: CGError = activation.map { (record: CGEvent) -> CGError in unsafe postEventRecord(&serial, recordPointer(record)) } ?? .success
+        guard opened == .success else { throw ApplicationFailure(subject: "focus record of the \(subject)", reason: .windowServer(opened)) }
         let start = clock.now
         var (walked, resting, held): (ApplicationFailure?, CGPoint?, Set<SIMD2<Int64>>) = (nil, nil, [])
         for ((offset, event), edge) in zip(timeline, edges) {
@@ -190,7 +191,7 @@ extension InputRoute {
                 do { try await clock.sleep(until: start.advanced(by: offset), tolerance: nil) } catch { walked = cancelled }
                 if Task.isCancelled { walked = cancelled }
             }
-            guard walked == nil || (edge.map { (edge: (contact: SIMD2<Int64>, down: Bool)) -> Bool in !edge.down && held.contains(edge.contact) } ?? false) else { continue }
+            guard walked == nil || releasing || (edge.map { (edge: (contact: SIMD2<Int64>, down: Bool)) -> Bool in !edge.down && held.contains(edge.contact) } ?? false) else { continue }
             event.setSource(source)
             let message: EventAuthenticationMessage? =
                 authenticated && keys.contains(event.type) ? unsafe EventAuthenticationMessage(eventRecord: recordPointer(event), pid: receiver, version: version) : nil
@@ -215,8 +216,8 @@ extension InputRoute {
         }
         let observed: Result<Proof, ApplicationFailure>
         do throws(ApplicationFailure) {
-            if let walked { throw walked }
-            guard !Task.isCancelled else { throw cancelled }
+            if let walked, !releasing { throw walked }
+            guard !Task.isCancelled || releasing else { throw cancelled }
             observed = .success(try await observing())
         } catch {
             observed = .failure(error)

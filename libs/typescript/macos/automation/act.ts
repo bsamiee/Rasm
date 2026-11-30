@@ -67,6 +67,7 @@ const Delivery = Schema.Struct({
     resolved: Schema.optionalKey(Schema.Struct({ ref: Element.Ref, effect: Schema.Literals(['pressed', 'selected', 'focused']) })),
     evidence: Schema.optionalKey(Schema.Struct({ ref: Schema.optionalKey(Element.Ref), change: Schema.Literals(['value', 'selection', 'title', 'expanded', 'focused', 'opened', 'closed', 'window', 'drawn']) })),
     surface: Schema.optionalKey(Element.Ref),
+    restored: Schema.optionalKey(ApplicationFailure.Stated),
 });
 const Pasteboard = Schema.Struct({
     locator: Element.Locator,
@@ -108,6 +109,7 @@ const Act = {
         written: Schema.optionalKey(Written),
         pasteboard: Schema.optionalKey(ApplicationFailure.read(Pasteboard)),
         frames: Schema.optionalKey(Capture.Frame.pipe(Schema.Array, ApplicationFailure.read)),
+        released: Schema.Array(ApplicationFailure.Stated),
     }),
 } as const;
 

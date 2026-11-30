@@ -400,7 +400,8 @@ extension InstanceObserver {
     package nonisolated func capture(_ source: CaptureSource, longestSide: LongestSide? = nil, marks: [Mark] = []) async throws(ApplicationFailure) -> [Result<Screenshot, ApplicationFailure>] {
         do throws(PrivacyFailure) { try Grant.screenCapture.check() } catch { throw ApplicationFailure(subject: "Screenshot", reason: .privacy(error)) }
         async let documents: [CGWindowID: URL] = self.documents()
-        let (taken, presentation) = try await presenting(source.ref) { (menus: [Container]) async throws(ApplicationFailure) -> [Result<(image: CGImage, framing: Framing), ApplicationFailure>] in
+        let (taken, presentation, restored) = try await presenting(source.ref) {
+            (menus: [Container]) async throws(ApplicationFailure) -> [Result<(image: CGImage, framing: Framing), ApplicationFailure>] in
             var captured: [Result<(image: CGImage, framing: Framing), ApplicationFailure>] = []
             for framing in try await frame(source, showing: menus) {
                 captured.append(
@@ -413,7 +414,7 @@ extension InstanceObserver {
             return captured
         }
         let shown: [CGWindowID: URL] = await documents
-        return taken.map { result in
+        let shots: [Result<Screenshot, ApplicationFailure>] = taken.map { result in
             result.map { shot in
                 Screenshot(
                     image: shot.image,
@@ -425,5 +426,6 @@ extension InstanceObserver {
                 )
             }
         }
+        return shots + [restored].compactMap { (failure: ApplicationFailure?) -> Result<Screenshot, ApplicationFailure>? in failure.map(Result.failure) }
     }
 }

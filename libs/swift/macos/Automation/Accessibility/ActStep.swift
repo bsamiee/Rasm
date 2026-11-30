@@ -163,7 +163,7 @@ package struct ActStep: Decodable, Hashable, Sendable, CustomStringConvertible {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case proof, route, tried, presentation, popUps, scrolled, resolved, evidence, surface
+            case proof, route, tried, presentation, popUps, scrolled, resolved, evidence, surface, restored
         }
 
         let proof: Proof
@@ -175,6 +175,7 @@ package struct ActStep: Decodable, Hashable, Sendable, CustomStringConvertible {
         var resolved: Resolved?
         var evidence: Evidence?
         var surface: Int?
+        var restored: ApplicationFailure?
     }
 
     fileprivate enum Scrolling {
@@ -940,7 +941,7 @@ extension ActStep {
                     try await run(on: watch, clipboard: clipboard, host: host, held: &held, source: source, using: &generator, clock: clock, reaching: false)
                 }
                 var delivery = scoped.value
-                delivery.presentation = scoped.presentation ?? delivery.presentation
+                (delivery.presentation, delivery.restored) = (scoped.presentation ?? delivery.presentation, delivery.restored ?? scoped.restored)
                 return delivery
             }
         }
@@ -964,7 +965,9 @@ extension ActStep {
             }
         }
         let planned: Plan
-        var (presentation, surface, landing, resolution, revealed): (InstanceObserver.Presentation?, Int?, Reached?, Delivery.Resolved?, Delivery.Scrolled?) = (nil, nil, nil, nil, nil)
+        var (presentation, surface, landing, resolution, revealed, unrestored): (InstanceObserver.Presentation?, Int?, Reached?, Delivery.Resolved?, Delivery.Scrolled?, ApplicationFailure?) = (
+            nil, nil, nil, nil, nil, nil,
+        )
         var aimed: Int? = action.ref
         switch action {
             case .set(clipboard, let value):
@@ -992,7 +995,7 @@ extension ActStep {
                 surface = keeping ? presented.value.shown : nil
                 let standing: Bool = surface != nil && presented.presentation == nil
                 planned = standing ? (presented.value.plan.window, .proven(.standing), []) : presented.value.plan
-                presentation = presented.presentation
+                (presentation, unrestored) = (presented.presentation, presented.restored)
             case .input(let contact, let path, .none, let hold, let modifiers, let schedule, let edges, let windows):
                 let scrolled: Scroll? = try await scrolling(from == nil || from == .accessibility ? .writing : .reading)
                 if let proof = scrolled?.proof {
@@ -1161,6 +1164,7 @@ extension ActStep {
                 resolved: resolution,
                 evidence: confirmed.evidence,
                 surface: surface,
+                restored: unrestored,
             )
         }
         let lifted: (clickState: Int64, route: InputRoute, path: [Input.Sample])? = inputs.count == 1 && inputs[0].edges == [.up] ? held[inputs[0].contact] : nil
@@ -1244,11 +1248,17 @@ extension ActStep {
                 return (shown == listed ? .posting : .change, clickState, restored, notes, nil)
             }
             switch attempt {
-                case .success(let reached) where reached.restored == nil:
+                case .success(let reached):
                     let down: Input? = inputs.last { input in input.edges == [.down] }
                     if partial { held[inputs[0].contact] = down.map { (down: Input) in (reached.clickState, route, Array(down.path.suffix(1))) } }
-                    delivered = Delivery(proof: reached.proof, route: route, tried: tried + reached.notes, presentation: presentation, evidence: reached.evidence)
-                case .success(let reached): thrown = reached.restored
+                    delivered = Delivery(
+                        proof: reached.proof,
+                        route: route,
+                        tried: tried + reached.notes,
+                        presentation: presentation,
+                        evidence: reached.evidence,
+                        restored: reached.restored ?? unrestored,
+                    )
                 case .failure(let failure):
                     switch failure.reason {
                         case .refused, .noWindow, .absent, .noChangeSeen, .systemShortcut, .frontElsewhere, .keyFocusElsewhere, .covered, .windowServer:
@@ -1342,13 +1352,15 @@ extension InstanceObserver {
     ) async throws(ApplicationFailure) -> (
         outcomes: [Result<ActStep.Delivery, ApplicationFailure>],
         state: InstanceState,
-        diagnosis: (usage: Result<ResourceUsage.Interval, Errno>, load: Result<SystemLoad.Interval, ProcessFailure>, faults: [LogEntry])?
+        diagnosis: (usage: Result<ResourceUsage.Interval, Errno>, load: Result<SystemLoad.Interval, ProcessFailure>, faults: [LogEntry])?,
+        released: [ApplicationFailure]
     ) {
         try await step {
             [self] () async throws(ApplicationFailure) -> (
                 outcomes: [Result<ActStep.Delivery, ApplicationFailure>],
                 state: InstanceState,
-                diagnosis: (usage: Result<ResourceUsage.Interval, Errno>, load: Result<SystemLoad.Interval, ProcessFailure>, faults: [LogEntry])?
+                diagnosis: (usage: Result<ResourceUsage.Interval, Errno>, load: Result<SystemLoad.Interval, ProcessFailure>, faults: [LogEntry])?,
+                released: [ApplicationFailure]
             ) in
             let (process, started): (ProcessInstance, Date) = (instance.process, .now)
             let began: (usage: Result<ResourceUsage, Errno>, load: Result<SystemLoad, ProcessFailure>) = (
@@ -1383,19 +1395,28 @@ extension InstanceObserver {
             let popUps = { () -> [CGWindowID] in
                 InstanceState.Window.all(.optionOnScreenOnly, of: process.pid)[process.pid, default: []].filter { row in row.layer >= InstanceState.Window.Band.popUpMenu.level }.map(\.number)
             }
-            var (previous, shown, opened): (AsyncStream<Message>?, [CGWindowID], [[CGWindowID]]) = (nil, popUps(), [])
-            for (index, step) in steps.enumerated() where outcomes.last.map({ outcome in outcome[case: \.success].map { delivery in delivery.proof != .exit } == true }) ?? true {
+            var (previous, shown, opened, stopped): (AsyncStream<Message>?, [CGWindowID], [[CGWindowID]], ApplicationFailure?) = (nil, popUps(), [], nil)
+            for (index, step) in steps.enumerated() where stopped == nil && outcomes.last.map({ outcome in outcome[case: \.success].map { delivery in delivery.proof != .exit } == true }) ?? true {
                 stepping(index)
                 let events = await messages()
                 var outcome = await Result { () async throws(ApplicationFailure) in
                     try await step.run(on: self, clipboard: clipboard, host: host, held: &held, source: source, using: &generator, clock: clock)
                 }
-                if let previous, outcome[case: \.failure]?.reason.is(\.notOpen) == true,
-                    try await next({ (change: InstanceEvent.Change) -> Void? in change[case: \.opened].map { _ in () } }, in: previous, clock: clock) != nil
-                {
-                    outcome = await Result { () async throws(ApplicationFailure) in
-                        try await step.run(on: self, clipboard: clipboard, host: host, held: &held, source: source, using: &generator, clock: clock)
+                let reopened: Result<Bool, ApplicationFailure>? =
+                    if let previous, outcome[case: \.failure]?.reason.is(\.notOpen) == true {
+                        await Result { () async throws(ApplicationFailure) -> Bool in
+                            try await next({ (change: InstanceEvent.Change) -> Void? in change[case: \.opened].map { _ in () } }, in: previous, clock: clock) != nil
+                        }
+                    } else {
+                        nil
                     }
+                switch reopened {
+                    case .success(true):
+                        outcome = await Result { () async throws(ApplicationFailure) in
+                            try await step.run(on: self, clipboard: clipboard, host: host, held: &held, source: source, using: &generator, clock: clock)
+                        }
+                    case .failure(let failure): stopped = failure
+                    case .success(false), .none: break
                 }
                 outcomes.append(
                     outcome.flatMapError { failure in
@@ -1410,20 +1431,29 @@ extension InstanceObserver {
                 let added: [CGWindowID] = after.filter { (number: CGWindowID) -> Bool in !shown.contains(number) }
                 (previous, shown, opened) = (events, after, opened + [added])
             }
-            for (contact, hold) in held {
-                let release = Input(contact: contact, path: hold.path, hold: .zero, modifiers: [], schedule: once, edges: [.up])
-                _ = await Result { () async throws(ApplicationFailure) -> ApplicationFailure? in
-                    let timeline = try release.timeline(
-                        doubleClick: host.doubleClick,
-                        keyRepeat: host.keyRepeat,
-                        frame: host.frame,
-                        layout: host.layout,
-                        clickState: hold.clickState,
-                        using: &generator,
-                    )
-                    return try await hold.route.post(timeline, to: process.pid, from: source, frame: host.frame, clock: clock, observing: { () }).restoration
+            let released: [ApplicationFailure] = await withTaskCancellationShield { () async -> [ApplicationFailure] in
+                var failures: [ApplicationFailure] = []
+                for (contact, hold) in held {
+                    let release = Input(contact: contact, path: hold.path, hold: .zero, modifiers: [], schedule: once, edges: [.up])
+                    let posted: Result<ApplicationFailure?, ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> ApplicationFailure? in
+                        let timeline = try release.timeline(
+                            doubleClick: host.doubleClick,
+                            keyRepeat: host.keyRepeat,
+                            frame: host.frame,
+                            layout: host.layout,
+                            clickState: hold.clickState,
+                            using: &generator,
+                        )
+                        return try await hold.route.post(timeline, to: process.pid, from: source, frame: host.frame, clock: clock, observing: { () }).restoration
+                    }
+                    switch posted {
+                        case .success(let restoration): failures += [restoration].compactMap(\.self)
+                        case .failure(let failure): failures.append(failure)
+                    }
                 }
+                return failures
             }
+            if let stopped { throw stopped }
             let open: Set<CGWindowID> = Set(popUps())
             for (index, numbers) in opened.enumerated() where !numbers.isEmpty {
                 outcomes[index] = outcomes[index].map { delivery in
@@ -1435,10 +1465,10 @@ extension InstanceObserver {
             let last: InstanceState = await beat()
             let stalled: Bool = last[case: \.running].map { activity in activity.status != .responding } == true
             let missed: Bool = outcomes.contains { outcome in outcome[case: \.success].map { delivery in delivery.proof == .unanswered } ?? true }
-            guard stalled || missed else { return (outcomes, last, nil) }
+            guard stalled || missed else { return (outcomes, last, nil, released) }
             let usage = Result { () throws(Errno) in try ResourceUsage(of: process) }.flatMap { after in began.usage.map(after.since) }
             let load = began.load.flatMap { start in Result { () throws(ProcessFailure) in try SystemLoad.Interval(since: start) } }
-            return (outcomes, last, (usage, load, await faults(since: started)))
+            return (outcomes, last, (usage, load, await faults(since: started)), released)
         }
     }
 }

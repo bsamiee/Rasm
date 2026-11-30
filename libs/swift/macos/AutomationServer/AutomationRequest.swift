@@ -96,11 +96,18 @@ private struct ActResult: Encodable, Sendable {
     let written: EncodedResult<[URL]>
     let pasteboard: EncodedResult<Automation.Pasteboard>?
     let frames: EncodedResult<[KeyFrame]>?
+    let released: [ApplicationFailure]
 }
 
 private struct ExecuteResult: Encodable, Sendable {
     let reply: AppleEventValue
     let written: EncodedResult<[URL]>
+    let released: ApplicationFailure?
+}
+
+private struct QuitResult: Encodable, Sendable {
+    let state: InstanceState
+    let released: ApplicationFailure?
 }
 
 private struct Scaled: Encodable, Sendable {
@@ -204,17 +211,21 @@ extension AutomationRequest {
                         excluding: { application in application.processIdentifier == process.pid },
                         { () async in
                             guard let record else {
-                                return (await Result { () async throws(ApplicationFailure) in try await watch.act(steps) }, Result<[KeyFrame], ApplicationFailure>?.none)
+                                return (await Result { () async throws(ApplicationFailure) in try await watch.act(steps) }, Result<[KeyFrame], ApplicationFailure>?.none, ApplicationFailure?.none)
                             }
                             return await watch.record(record.source, keyFrames: record.keyFrameLimit, longestSide: record.longestSide) {
                                 (began: @escaping @Sendable (Int) -> Void) async throws(ApplicationFailure) in try await watch.act(steps, stepping: began)
-                            } as (Result<_, ApplicationFailure>, Result<[KeyFrame], ApplicationFailure>?)
+                            } as (Result<_, ApplicationFailure>, Result<[KeyFrame], ApplicationFailure>?, ApplicationFailure?)
                         },
                     )
                 }
-                try hold.released.get()
-                let (outcome, frames) = hold.value.get()
+                let (outcome, frames, unrestored) = hold.value.get()
                 let acted = try outcome.get()
+                let unreleased: [ApplicationFailure] =
+                    switch hold.released {
+                        case .success: []
+                        case .failure(let failure): [failure]
+                    }
                 let copied: Result<Automation.Pasteboard, ApplicationFailure>?
                 do throws(ApplicationFailure) {
                     let read: Automation.Pasteboard? = try await Automation.Pasteboard(.general, since: changeCount, writer: process.pid)
@@ -230,6 +241,7 @@ extension AutomationRequest {
                         written: EncodedResult(written),
                         pasteboard: copied.map(EncodedResult.init),
                         frames: frames.map(EncodedResult.init),
+                        released: acted.released + [unrestored].compactMap(\.self) + unreleased,
                     )
                 )
             case .activate(let process):
@@ -243,8 +255,13 @@ extension AutomationRequest {
                     excluding: { application in application.processIdentifier == process.pid },
                     { () async throws(ApplicationFailure) in try await watch.quit(mode, in: dictionary) },
                 )
-                try hold.released.get()
-                return try .value(hold.value.get())
+                let state: InstanceState = try hold.value.get()
+                let unreleased: ApplicationFailure? =
+                    switch hold.released {
+                        case .success: nil
+                        case .failure(let failure): failure
+                    }
+                return .value(QuitResult(state: state, released: unreleased))
             case .dictionary(let url):
                 return try await .value(dictionaries.dictionary(of: Installation(at: url, matching: predicate)))
             case .execute(let process, let arguments):
@@ -259,8 +276,13 @@ extension AutomationRequest {
                         { () async throws(AggregateError<AppleEventFailure>) in try await dictionary.send(nil, arguments: arguments, target: NSAppleEventDescriptor(processIdentifier: process.pid)) },
                     )
                 }
-                try hold.released.get()
-                return try .value(ExecuteResult(reply: hold.value.get(), written: EncodedResult(written)))
+                let reply: AppleEventValue = try hold.value.get()
+                let unreleased: ApplicationFailure? =
+                    switch hold.released {
+                        case .success: nil
+                        case .failure(let failure): failure
+                    }
+                return .value(ExecuteResult(reply: reply, written: EncodedResult(written), released: unreleased))
             case .capture(let process, let source, let longestSide, .still(let marks)):
                 let instance = try await watches.instance(process, matching: matching)
                 try LoginSession.require("Capture")
@@ -273,7 +295,10 @@ extension AutomationRequest {
                     do { try await Task.sleep(for: duration) } catch { throw ApplicationFailure(subject: "the recording", reason: .cancelled) }
                 }
                 try recorded.value.get()
-                return try .value(recorded.frames.get().map { frame in EncodedResult(Result<KeyFrame, ApplicationFailure>.success(frame)) })
+                let unrestored: [Result<KeyFrame, ApplicationFailure>] = [recorded.restored].compactMap { (failure: ApplicationFailure?) -> Result<KeyFrame, ApplicationFailure>? in
+                    failure.map(Result.failure)
+                }
+                return try .value((recorded.frames.get().map(Result<KeyFrame, ApplicationFailure>.success) + unrestored).map(EncodedResult.init))
             case .scale(let image, let longestSide):
                 let scaled = try image.scale(longestSide: longestSide)
                 return try .value(Scaled(png: scaled.png(), width: scaled.width, height: scaled.height))

@@ -4,6 +4,11 @@ import CasePathsCore
 import Files
 package import Foundation
 import Processes
+import os
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+private let caching = Logger(subsystem: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName, category: String(describing: ScriptingDictionaries.self))
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -83,7 +88,8 @@ extension Installation {
                         try FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
                         try definition.write(to: cache, options: .atomic)
                     } catch {
-                        throw AppleEventFailure(subject: cache.path(percentEncoded: false), reason: .foundation(error as NSError))
+                        let unwritten = AppleEventFailure(subject: cache.path(percentEncoded: false), reason: .foundation(error as NSError))
+                        caching.error("\(unwritten.localizedDescription, privacy: .public)")
                     }
                     return definition
                 case (.success(let definition?), _, _): return definition

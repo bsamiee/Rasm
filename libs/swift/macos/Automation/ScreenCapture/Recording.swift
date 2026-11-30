@@ -210,7 +210,7 @@ extension InstanceObserver {
         longestSide: LongestSide? = nil,
         movie: URL? = nil,
         while body: (_ output: StreamOutput, _ start: StreamOutput.Frame, _ shown: (frame: CGRect, windows: [CGWindowID])) async throws(ApplicationFailure) -> Value,
-    ) async throws(ApplicationFailure) -> (value: Value, presentation: Presentation?) {
+    ) async throws(ApplicationFailure) -> (value: Value, presentation: Presentation?, restored: ApplicationFailure?) {
         do throws(PrivacyFailure) { try Grant.screenCapture.check() } catch { throw ApplicationFailure(subject: "Recording", reason: .privacy(error)) }
         return try await presenting(source.ref) { (menus: [Container]) async throws(ApplicationFailure) -> Value in
             let framed: [Framing] = try await frame(source, showing: menus).map { (framing: Result<Framing, ApplicationFailure>) throws(ApplicationFailure) in
@@ -297,11 +297,11 @@ extension InstanceObserver {
         longestSide: LongestSide? = nil,
         movie: URL? = nil,
         while body: (_ began: @escaping @Sendable (Int) -> Void) async throws(ApplicationFailure) -> Value,
-    ) async -> (value: Result<Value, ApplicationFailure>, frames: Result<[KeyFrame], ApplicationFailure>) {
-        var ran: Result<Value, ApplicationFailure>?
+    ) async -> (value: Result<Value, ApplicationFailure>, frames: Result<[KeyFrame], ApplicationFailure>, restored: ApplicationFailure?) {
+        var (ran, unrestored): (Result<Value, ApplicationFailure>?, ApplicationFailure?) = (nil, nil)
         let frames: Result<[KeyFrame], ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> [KeyFrame] in
             let documents: [CGWindowID: URL] = await self.documents()
-            let (keyFrames, presentation) = try await stream(source, longestSide: longestSide, movie: movie) {
+            let (keyFrames, presentation, restored) = try await stream(source, longestSide: longestSide, movie: movie) {
                 (output: StreamOutput, start: StreamOutput.Frame, shown: (frame: CGRect, windows: [CGWindowID])) async throws(ApplicationFailure) -> [KeyFrame] in
                 guard let image = start.image else { throw ApplicationFailure(subject: output.subject, reason: .noImage) }
                 let document: URL? = shown.windows.lazy.compactMap { number in documents[number] }.first
@@ -316,6 +316,7 @@ extension InstanceObserver {
                 output.finish()
                 return await keyFrames
             }
+            unrestored = restored
             return keyFrames.map { (keyFrame: KeyFrame) -> KeyFrame in
                 var presented: KeyFrame = keyFrame
                 presented.screenshot.presentation = presentation
@@ -323,6 +324,6 @@ extension InstanceObserver {
             }
         }
         let value: Result<Value, ApplicationFailure> = if let ran { ran } else { await Result { () async throws(ApplicationFailure) -> Value in try await body { _ in } } }
-        return (value, frames)
+        return (value, frames, unrestored)
     }
 }

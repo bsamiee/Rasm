@@ -57,11 +57,15 @@ const AutomationRpcs = RpcGroup.make(
     }),
     Rpc.make('act', { payload: { instance, steps: Schema.NonEmptyArray(Act.Step), record: Schema.optionalKey(Act.Record) }, success: Act.Outcome, error: ApplicationFailure.Thrown }),
     Rpc.make('activate', { payload: { instance }, success: Instance.Presentation, error: ApplicationFailure.Thrown }),
-    Rpc.make('quit', { payload: { instance, mode: Instance.QuitMode.pipe(Schema.withConstructorDefault(Effect.succeed('asking'))) }, success: Instance.State, error: ApplicationFailure.Thrown }),
+    Rpc.make('quit', {
+        payload: { instance, mode: Instance.QuitMode.pipe(Schema.withConstructorDefault(Effect.succeed('asking'))) },
+        success: Schema.Struct({ state: Instance.State, released: Schema.optionalKey(ApplicationFailure.Stated) }),
+        error: ApplicationFailure.Thrown,
+    }),
     Rpc.make('dictionary', { payload: { url: Schema.URL }, success: Installation.Dictionary, error: ApplicationFailure.Thrown }),
     Rpc.make('execute', {
         payload: { instance, arguments: Schema.Record(Schema.String, Schema.Json).pipe(Schema.withConstructorDefault(Effect.succeed({}))) },
-        success: Schema.Struct({ reply: Schema.Json, written: Act.Written }),
+        success: Schema.Struct({ reply: Schema.Json, written: Act.Written, released: Schema.optionalKey(ApplicationFailure.Stated) }),
         error: ApplicationFailure.Thrown,
     }),
     Rpc.make('capture', { payload: { instance, ...Capture.fields }, success: Capture.Frames, error: ApplicationFailure.Thrown }),

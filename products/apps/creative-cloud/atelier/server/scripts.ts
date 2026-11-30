@@ -103,9 +103,9 @@ const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnTy
             const original = yield* originalLine(map);
             const label = Evaluation.formatLabel(code);
             const execute = Effect.fnUntraced(function* (given: Record.ReadonlyRecord<string, Schema.Json>) {
-                const { reply, written } = yield* server.execute({ instance: live.instance, arguments: given });
+                const { reply, written, released } = yield* server.execute({ instance: live.instance, arguments: given });
                 const completion = yield* Effect.mapError(Schema.decodeUnknownEffect(Reply)(reply), HostError.refused(`${application.name} script reply`));
-                return { ...(yield* Completion.decode(ResultJson, label)(completion)), written };
+                return { ...(yield* Completion.decode(ResultJson, label)(completion)), written, ...(released === undefined ? {} : { released }) };
             });
             const linked = Effect.flatMap(links.call(serving, `linked plugin of ${application.name}`), (client) => client('evaluate', { code: lowered, label }));
             const exited = SubscriptionRef.changes(server.running).pipe(

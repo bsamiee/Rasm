@@ -1020,8 +1020,8 @@ package actor InstanceObserver {
         keeping: Bool = false,
         clock: some Clock<Duration> = SuspendingClock(),
         _ body: ([Container]) async throws(ApplicationFailure) -> Value,
-    ) async throws(ApplicationFailure) -> (value: Value, presentation: Presentation?) {
-        guard let ref else { return (try await body([]), nil) }
+    ) async throws(ApplicationFailure) -> (value: Value, presentation: Presentation?, restored: ApplicationFailure?) {
+        guard let ref else { return (try await body([]), nil, nil) }
         let process: pid_t = instance.process.pid
         let front: NSRunningApplication? = WindowServerConnection.focusedProcesses().front.flatMap(NSRunningApplication.init(processIdentifier:))
         var levels: [(surface: Container?, presentation: Presentation?, keeping: Bool)] = []
@@ -1043,30 +1043,35 @@ package actor InstanceObserver {
                 return receded != nil
             }
         }
-        let back: Bool? =
+        let (back, unrestored): (Bool?, ApplicationFailure?) =
             switch restoring {
-                case .success(let back): back
-                case .failure: false
+                case .success(let back): (back, nil)
+                case .failure(let failure): (false, failure)
+            }
+        let unclosed: ApplicationFailure? =
+            switch closed {
+                case .success: nil
+                case .failure(let failure): failure
             }
         let presented: Value = try value.get()
-        try closed.get()
         let shown: [Presentation] = levels.compactMap(\.presentation)
         let ahead: Bool = standing && !shown.isEmpty && front?.processIdentifier != process && WindowServerConnection.focusedProcesses().front == process
         let stated: Presentation? = ahead ? Presentation.forward : shown.first { (held: Presentation) -> Bool in held == .forward } ?? shown.first
         let presentation: Presentation? = back.map(Presentation.restored(back:)) ?? stated
-        return (presented, presentation)
+        return (presented, presentation, unclosed ?? unrestored)
     }
 
     nonisolated func presenting<Value>(
         _ refs: ArraySlice<Int>,
         clock: some Clock<Duration> = SuspendingClock(),
         _ body: ([Container]) async throws(ApplicationFailure) -> Value,
-    ) async throws(ApplicationFailure) -> (value: Value, presentation: Presentation?) {
-        guard let ref = refs.first else { return (try await body([]), nil) }
-        let reached = try await presenting(ref, clock: clock) { (outer: [Container]) async throws(ApplicationFailure) -> (value: Value, presentation: Presentation?) in
+    ) async throws(ApplicationFailure) -> (value: Value, presentation: Presentation?, restored: ApplicationFailure?) {
+        guard let ref = refs.first else { return (try await body([]), nil, nil) }
+        let reached = try await presenting(ref, clock: clock) {
+            (outer: [Container]) async throws(ApplicationFailure) -> (value: Value, presentation: Presentation?, restored: ApplicationFailure?) in
             try await presenting(refs.dropFirst(), clock: clock) { (inner: [Container]) async throws(ApplicationFailure) -> Value in try await body(outer + inner) }
         }
-        return (reached.value.value, reached.presentation ?? reached.value.presentation)
+        return (reached.value.value, reached.presentation ?? reached.value.presentation, reached.value.restored ?? reached.restored)
     }
 
     private func popUp(

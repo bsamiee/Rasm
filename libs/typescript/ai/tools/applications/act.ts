@@ -271,7 +271,7 @@ const line = ({ shown, numbered, remedies: offered }: { readonly shown: Address;
             const call = Option.flatMap(known, ({ reason }) => Record.get(offered, reason));
             return new Row({ head, value: Option.isSome(sent) ? 'failed' : 'not run', facts: [failure.message], ...Option.getOrUndefined(Option.map(call, (held) => ({ call: held }))) });
         },
-        onSuccess: ({ proof, evidence, resolved, surface, route, presentation, popUps, scrolled }) => {
+        onSuccess: ({ proof, evidence, resolved, surface, route, presentation, popUps, scrolled, restored }) => {
             const pointing = Option.filter(sent, Wire.Step.isAnyOf(['pointer']));
             const wheel = Option.exists(pointing, ({ by }) => by !== undefined);
             const aimed = Option.flatMap(sent, aim);
@@ -304,6 +304,7 @@ const line = ({ shown, numbered, remedies: offered }: { readonly shown: Address;
                         }),
                     ),
                     ...Record.collect(closed, (left, amount) => `${Report.format.count(amount, Outline.nouns.popUp)} ${left}`),
+                    ...Array.fromNullishOr(restored).map(({ message }) => message),
                 ],
             });
         },
@@ -370,6 +371,7 @@ const Act = {
                     onEmpty: Array.empty,
                     onNonEmpty: (held) => [new Row({ head: ['faults'], rows: held.map(({ messageType, subsystem, category, eventMessage }) => new Row({ head: [String.toLowerCase(messageType), subsystem, category].filter(String.isNonEmpty), value: Format.quoted(eventMessage) })) })],
                 }),
+                ...acted.flatMap(({ released }) => released).map(({ message }) => new Row({ head: ['cleanup'], value: 'failed', facts: [message] })),
                 ...Array.dedupe(Array.getFailures(written).map(unread('written'))),
                 ...Array.match(Array.getSuccesses(written).flat(), { onEmpty: Array.empty, onNonEmpty: (urls) => [new Row({ head: ['written'], value: Report.format.list(urls.map((url) => Format.quoted(Format.path(url)))) })] }),
                 ...clipboard.flat(),
