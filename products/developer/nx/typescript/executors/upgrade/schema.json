@@ -3,6 +3,10 @@
     "version": 2,
     "type": "object",
     "properties": {
+        "dryRun": {
+            "type": "boolean",
+            "description": "Prints each change and makes none, as NX_DRY_RUN=true does"
+        },
         "catalogs": {
             "type": "array",
             "description": "Workspace files holding catalogs beside the package manifests, relative to the workspace root",
@@ -37,10 +41,6 @@
             },
             "description": "Pinned names, as a catalog or manifest spells them, whose moves stay among the versions an installed package lists in place of the dist-tag heads",
             "default": {}
-        },
-        "dryRun": {
-            "type": "boolean",
-            "description": "Prints each move and makes none, as NX_DRY_RUN=true does"
         }
     },
     "required": ["catalogs", "supported"],

@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { detectPackageManager } from '@nx/devkit';
 import { inside } from '@rasm/nx/inference';
+import { Dry } from '@rasm/nx/release';
 import { dried, executor, spawned } from '@rasm/nx/runtime';
 import { Array, Boolean, Cause, DateTime, Effect, FileSystem, Filter, Match, Option, Order, Predicate, Record, Result, Schema, SemVer, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
@@ -16,11 +17,12 @@ const SECTIONS = [['catalog'], ['catalogs', '*'], ['workspaces', 'catalog'], ['w
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Upgrade = Schema.Struct({
-    catalogs: Schema.Array(Schema.String).annotate({ description: 'Workspace files holding catalogs beside the package manifests, relative to the workspace root', default: [] }),
-    supported: Supported,
-    dryRun: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Prints each move and makes none, as NX_DRY_RUN=true does' }),
-}).annotate({
+const Upgrade = Dry.mapFields(
+    Struct.assign({
+        catalogs: Schema.Array(Schema.String).annotate({ description: 'Workspace files holding catalogs beside the package manifests, relative to the workspace root', default: [] }),
+        supported: Supported,
+    }),
+).annotate({
     title: 'Upgrade',
     description:
         "Moves every exact version a catalog or a package manifest of the workspace pins, npm: aliases included, to the newest of the package's undeprecated dist-tag heads, or of the versions an installed package lists for a supported name, among those published at or after the pinned version, ranked by release, then stable before prerelease, then publish time, ranges staying as floors, then installs and deduplicates to move the lockfile, then removes the packages no installed project uses where the package manager registers the workspace with its store, as pnpm store prune does for a store outside the workspace",
