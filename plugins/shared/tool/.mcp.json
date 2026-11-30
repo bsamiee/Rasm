@@ -16,7 +16,8 @@
         },
         "parallels": {
             "type": "stdio",
-            "command": "pdfm-mcp",
+            "command": "mcp-muxer",
+            "args": ["--per", "user", "--", "pdfm-mcp"],
             "default_tools_approval_mode": "approve"
         },
         "rasad": {
