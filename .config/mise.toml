@@ -276,14 +276,12 @@ pulumi                                      = "latest"
 
 # --- [AGENT_TOOLS]
 
-"dotnet:Microsoft.AITools.BinlogMcp"                                         = "latest"
-"dotnet:RoslynCodeLens.Mcp"                                                  = "latest"
-"npm:@aredotna/cli"                                                          = "latest"
-"npm:@modelcontextprotocol/conformance"                                      = "latest"
-"npm:@tavily/cli"                                                            = { allow_low_downloads = true, os = ["macos"], version = "latest" }
-"npm:ctx7"                                                                   = "latest"
-"pypi:git+https://projects.blender.org/lab/blender_mcp.git#subdirectory=mcp" = { os = ["macos"], version = "v1" }
-"pypi:mcp-for-blender"                                                       = { os = ["macos"], version = "latest" }
+"dotnet:Microsoft.AITools.BinlogMcp"    = "latest"
+"dotnet:RoslynCodeLens.Mcp"             = "latest"
+"npm:@aredotna/cli"                     = "latest"
+"npm:@modelcontextprotocol/conformance" = "latest"
+"npm:@tavily/cli"                       = { allow_low_downloads = true, os = ["macos"], version = "latest" }
+"npm:ctx7"                              = "latest"
 
 # --- [HOST_UTILITIES]
 
