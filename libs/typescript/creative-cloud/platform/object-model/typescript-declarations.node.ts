@@ -140,7 +140,6 @@ const readModel = (checker: Checker, { kept, enumeration }: ReturnType<typeof li
             ),
             array: read.isTypeReference() && checker.isArrayType(read) ? Option.flatMap(Array.head(checker.getTypeArguments(read)), findOwner) : Option.none(),
             classes: Option.match(readSetterType(symbol), { onNone: Array.empty<string>, onSome: (type) => listClasses([type]) }),
-            ...readBounds(Option.liftPredicate(checker.getDocumentationCommentOfSymbol(symbol), String.isNonEmpty)),
         };
     };
     const parameters = (symbol: TypeScriptSymbol) => {

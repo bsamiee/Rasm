@@ -27,7 +27,6 @@ const Model = Schema.Struct({
                     settable: Schema.Boolean,
                     ...Struct.Record(['collection', 'array'], Schema.OptionFromOptionalKey(Schema.String.annotate({ description: 'Element class of a collection or array field' }))),
                     classes: Named,
-                    ...Bounds,
                 }),
             ),
             methods: Schema.Record(Schema.String, Schema.Array(Named).annotate({ description: 'Per parameter, across every overload' })),
