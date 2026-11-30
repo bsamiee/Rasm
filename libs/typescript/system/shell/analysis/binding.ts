@@ -1,4 +1,4 @@
-import { Array, Data, Equal, Function, Glob, Match, Option, Record } from 'effect';
+import { Array, Data, Function, Glob, Match, Option, Record } from 'effect';
 import { Written } from '#/analysis/invocation';
 import { Field, Matching, Origin, Piece, Unmatched } from '#/evaluation/value';
 import { Flag, Usage } from '#/programs/usage';
@@ -89,10 +89,17 @@ class Arguments extends Data.Class<{
 
     get commands(): readonly (readonly Written[])[] {
         const token = Option.flatMap(Array.head(this.collect('placeholder')), ({ words }) => Option.flatMap(Array.head(words), ({ text }) => text));
-        return this.collect('command').map(({ slot, words }) => {
-            const hole = Array.isReadonlyArrayNonEmpty(slot.ends) ? Option.some('{}') : token;
-            return words.map((word) => (Option.isSome(hole) && Equal.equals(word.text, hole) ? new Written({ field: Field.unknown(Origin.Input()), exact: word.exact, node: Option.none() }) : word));
-        });
+        const appends = Option.exists(
+            Option.flatMap(this.usage, ({ input }) => input),
+            ({ roles }) => roles.includes('command'),
+        );
+        const input = Field.unknown(Origin.Input());
+        return this.collect('command').map(({ slot, words }) =>
+            Option.match(Array.isReadonlyArrayNonEmpty(slot.ends) ? Option.some('{}') : token, {
+                onNone: () => (appends ? [...words, new Written({ field: input, exact: false, node: Option.none() })] : words),
+                onSome: (hole) => words.map((word) => (word.spells(hole) ? new Written({ field: input, exact: word.exact, node: Option.none() }) : word)),
+            }),
+        );
     }
 
     get scripts() {
