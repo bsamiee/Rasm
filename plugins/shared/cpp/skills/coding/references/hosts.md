@@ -150,7 +150,7 @@ enum class Refusal : std::uint8_t {
 
 using Texels = std::mdspan<const std::array<std::uint16_t, 4>, std::dims<2>>;
 
-inline auto composite(CRhinoDisplayPipeline& pipeline, CRhinoCacheHandle& cache, Texels texels) -> std::expected<void, Refusal> {
+inline auto composite(const CRhinoDisplayPipeline& pipeline, CRhinoCacheHandle& cache, Texels texels) -> std::expected<void, Refusal> {
     if (!std::in_range<int>(texels.extent(0)) || !std::in_range<int>(texels.extent(1))) {
         return std::unexpected{Refusal::Outside};
     }
@@ -165,7 +165,7 @@ inline auto composite(CRhinoDisplayPipeline& pipeline, CRhinoCacheHandle& cache,
 }
 ```
 
-`composite` draws a frame-sized pass C# rendered on Rhino's Metal device into a shared-storage buffer, its rows top first and its texels half-float RGBA, tightly packed as `layout_right` and a row stride of 0 state. `Engine()` returns its pipeline's engine, null until one exists, and `DrawBitmap` takes `pixels` as an `[in]` parameter and keeps each uploaded bitmap in `cache` between calls (`RhinoSdkDisplayEngine.h`), so a caller keeps one `CRhinoCacheHandle` per drawn image across frames. `CRhinoCacheHandle` holds `std::shared_ptr` members and defaults its copy, so a copied handle shares its cache.
+`composite` draws a frame-sized pass C# rendered on Rhino's Metal device into a shared-storage buffer, its rows top first and its texels half-float RGBA, tightly packed as `layout_right` and a row stride of 0 state. `Engine()` is a `const` member returning its pipeline's engine, null until one exists, so `composite` reads its pipeline through `const&`, and `DrawBitmap` takes `pixels` as an `[in]` parameter and keeps each uploaded bitmap in `cache` between calls (`RhinoSdkDisplayEngine.h`), so a caller keeps one `CRhinoCacheHandle` per drawn image across frames. `CRhinoCacheHandle` holds `std::shared_ptr` members and defaults its copy, so a copied handle shares its cache.
 - Pointer overloads adopt and reference overloads copy: `~CRhinoCurveObject()` deletes the curve `SetCurve(ON_Curve*)` takes, and `SetCurve(const ON_Curve&)` copies its argument
 - `CRhinoDoc::AddObject` takes an object created by `new`, and `AddCurveObject` and its siblings add a copy of geometry their caller keeps and deletes
 - `Duplicate()` of an `ON_Object` descendant returns a heap deep copy its caller owns
