@@ -22,7 +22,7 @@ Covers C++ and Objective-C++ design from signature shape to host and C boundarie
 - [12]-[COMPILE_TIME](references/compile-time.md): Checked literals, computed tables, constraints, and packs
 - [13]-[SEQUENCES](references/sequences.md): Projections, view pipelines, positions, and moved elements
 - [14]-[MEMORY](references/memory.md): Field layout, column storage, generation handles, caller buffers, and checked arithmetic
-- [15]-[CONCURRENCY](references/concurrency.md): Scoped workers, guarded state, and atomic waits
+- [15]-[CONCURRENCY](references/concurrency.md): Parallel loops, guarded state, workers, and atomics
 - [16]-[MODULES](references/modules.md): Module units, partitions, the global module fragment, and a header face
 - [17]-[HOSTS](references/hosts.md): Build families, Objective-C++, the Rhino dialect, and the Unreal dialect
 - [18]-[C_ABI](references/c-abi.md): Exports, layout asserts, status, callbacks, generation handles, text and spans, and threads
@@ -386,22 +386,23 @@ Hot paths change in order: remove work, copies, and allocations, densify layout,
 ## [11]-[CONCURRENCY]
 
 Shared state has one owner, and work has a scope that joins it:
+- Parallel loops run on threads their host keeps: `stdexec::bulk` on the caller's `exec::static_thread_pool`, `dispatch_apply_f`, `ParallelFor`
 - State and its `std::mutex` are one type, each field marked `__attribute__((guarded_by(mutex_)))`, and `-Wthread-safety` proves each access
 - Members taking the lock carry `__attribute__((locks_excluded(mutex_)))`, so a call made while holding it is a finding
 - Locks are a `std::scoped_lock` over one mutex, which both libraries annotate as a scoped capability
 - Xcode's libc++ leaves a `std::scoped_lock` over more than one mutex unannotated, and neither library annotates `std::unique_lock`
 - Locked calls return a copy or a moved value, as a view or pointer into guarded state outlives its lock
-- Waits are `std::atomic<T>::wait` on the last value seen, and writers call `notify_one` or `notify_all` after their store
-- Stop requests wake a waiter through a `std::stop_callback` that stores and notifies, as a condition variable's wait takes `std::unique_lock`
-- Threads are `std::jthread` objects declared after the state they borrow, each callable taking a `std::stop_token` first
+- Waits are `std::atomic<T>::wait` on an epoch each wake source advances, and writers call `notify_one` or `notify_all` after their store
+- Stop requests wake a waiter through a `std::stop_callback` advancing its epoch, as a condition variable's wait takes `std::unique_lock`
+- Threads serving requests until their owner ends are a `std::jthread` member declared after the state it reads, taking a `std::stop_token`
 - Stop requests flow from an owner to each worker it started
 - Elements disjoint by index need no lock, and a shared counter is a `std::atomic`
 - Values another thread can change are loaded once into a local, then tested and used from it
 - Atomic orders are `relaxed` where a value publishes no other data, `release` with `acquire` where it does, `seq_cst` for one shared order
-- Agents owning state process one message at a time on a `stdexec::run_loop`, and parallel work schedules on `exec::static_thread_pool`
+- Agents owning state process one message at a time on a `stdexec::run_loop`
 - Frame paths sending no Objective-C message are `noexcept [[clang::nonblocking]]`, as `-Wfunction-effects` reports each send, lock, or allocation
 - Reviews of a coroutine list each suspension point, what can run while it is suspended, and each value read before it and used after
-- Use `references/concurrency.md` for scoped workers, guarded state, and waits
+- Use `references/concurrency.md` for parallel loops, guarded state, workers, and atomics
 - Use `references/streams.md` for senders, sequences, agents, replies, and event sourcing
 
 ## [12]-[MODULES]
