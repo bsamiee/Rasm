@@ -1,8 +1,9 @@
 import { Array, Effect, Option, Order, Predicate, Record, Result, UndefinedOr } from 'effect';
 import type { Calibration, KerningBehavior } from '#/composition/kerning';
 import type { Face } from '#/font/face';
+import { Layout } from '#/font/layout';
 import { Profile } from '#/shaping/profile';
-import { graphemes } from '#/shaping/segmentation';
+import { graphemes, Span } from '#/shaping/segmentation';
 import { ShapedText } from '#/shaping/shaped-text';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -72,7 +73,8 @@ const calibrated = (face: Face): Calibration => {
     const extent = (text: string) => Option.map(Option.liftPredicate([...profile(text).left.keys()], Array.isArrayNonEmpty), (bands) => [Array.min(bands, Order.Number) / face.unitsPerEm, Array.max(bands, Order.Number) / face.unitsPerEm] as const);
     const height = Record.map(CASES, ({ height: letter, metric }) => Option.orElse(face.metrics[metric], () => face.height(letter.codePointAt(0) ?? 0)));
     const zones = Record.map(CASES, ({ round }, kind): Option.Option<Zone> => Option.map(height[kind], (top) => Option.match(extent(round), { onNone: () => [0, top] as const, onSome: ([bottom, peak]) => [Math.min(0, bottom), Math.max(top, peak)] as const })));
-    const stated = (first: string, second: string) => face.layout.kerning([first, second]);
+    const kernings = new Map<string, number>();
+    const stated = (first: string, second: string) => kernings.getOrInsertComputed(`${first}\t${second}`, () => Layout.kerning(face, ShapedText.Run.make({ text: `${first}${second}` }))(Span.make({ start: 0, end: first.length }), Span.make({ start: first.length, end: first.length + second.length })));
     const drawn = CANDIDATES.filter((character) => face.draws(character));
     const kerned = Array.cartesian(drawn, drawn).filter(([first, second]) => LETTER.test(`${first}${second}`) && stated(first, second) !== 0);
     const rows = Array.filterMap(

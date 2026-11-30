@@ -1,11 +1,12 @@
-import { Array, Effect, Function, Number, Option, Predicate, Record, Schema, SchemaGetter, Struct } from 'effect';
-import type { Font } from 'fontkit';
+import { Array, Effect, Function, Option, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { type Face, Feature, type FeatureNameIds } from 'harfbuzzjs';
 import { TypographyError } from '#/font/error';
 import type { Member } from '#/font/member';
 import type { Names } from '#/font/names';
 import { Lookup, type Tables } from '#/font/tables';
-import type { ShapedText } from '#/shaping/shaped-text';
+import type { Span } from '#/shaping/segmentation';
+import { ShapedText } from '#/shaping/shaped-text';
+import type { TextStyle } from '#/style/text';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -35,14 +36,28 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
     substitutions: Schema.ReadonlyMap(Schema.String, Substitution)
         .pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded layout omits substitutions'), encode: SchemaGetter.omit() }))
         .annotate({ description: 'GSUB coverage and alternates of aalt, salt, jalt, cvNN and ssNN by tag' }),
-    sfnt: Schema.declare((value): value is Font => Predicate.hasProperty(value, 'layout'))
-        .pipe(Schema.encodeTo(Schema.optionalKey(Schema.Never), { decode: SchemaGetter.forbidden(() => 'Encoded layout omits the font file'), encode: SchemaGetter.omit() }))
-        .annotate({ description: 'fontkit font at the instance, laying out the pair kerning GPOS or the kern table states' }),
 }) {
-    readonly #kerned = new Map<string, number>();
     static readonly justificationAlternates = 'jalt';
     static readonly Choice = Schema.Struct({ cluster: Schema.Int, glyph: Schema.Int, feature: Schema.String }).annotate({ description: 'Alternate glyph of one shaped cluster, feature selecting it in run features' });
-    static readonly of = Effect.fn('Layout.of')(function* ({ handle, sfnt, names }: Pick<Member, 'handle' | 'sfnt' | 'names'>, tables: Tables, variations: Record.ReadonlyRecord<string, number>) {
+    static readonly kerning = (face: Parameters<typeof ShapedText.of>[0], run: typeof ShapedText.Run.Type, settings?: TextStyle) => {
+        const shaped = (features: readonly Feature[]) => {
+            const { glyphs } = ShapedText.of(face, { ...run, features }, settings);
+            const [, inked] = Array.mapAccum(glyphs, 0, (pen, { xAdvance, xOffset }) => [pen + xAdvance, pen + xOffset] as const);
+            return { glyphs, inked };
+        };
+        const { glyphs, inked } = shaped(run.features);
+        const drift = Array.zipWith(inked, shaped([...run.features, new Feature('kern', 0)]).inked, (kerned, unkerned) => kerned - unkerned);
+        const edges = (span: Span) => Option.all({ first: Array.findFirstIndex(glyphs, ({ cluster }) => span.contains(cluster)), last: Array.findLastIndex(glyphs, ({ cluster }) => span.contains(cluster)) });
+        return (preceding: Span, following: Span) =>
+            Option.match(Option.all([edges(preceding), edges(following)]), {
+                onNone: () => 0,
+                onSome: ([own, next]) => {
+                    const [left, right] = own.first < next.first ? [own, next] : [next, own];
+                    return Array.getUnsafe(drift, right.first) - Array.getUnsafe(drift, left.last);
+                },
+            });
+    };
+    static readonly of = Effect.fn('Layout.of')(function* ({ handle, sfnt, names }: Pick<Member, 'handle' | 'sfnt' | 'names'>, tables: Tables) {
         const records = yield* Effect.try({ try: () => featureRecords(handle, names), catch: TypographyError.unreadable('GSUB FeatureParams') });
         const substituting = records.filter(({ table, tag }) => table === 'GSUB' && (tag === Layout.justificationAlternates || CHOOSABLE.test(tag) || STYLISTIC.test(tag)));
         const indexes = Array.dedupe(substituting.flatMap(Struct.get('lookups')));
@@ -59,7 +74,6 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
             })),
             languageSystems: languageSystems(handle),
             substitutions,
-            sfnt: Record.isEmptyReadonlyRecord(variations) ? sfnt : sfnt.getVariation(variations),
         });
     });
 
@@ -75,10 +89,6 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
     }
     variants(tag: string, glyph: number): readonly number[] {
         return this.substitutions.get(tag)?.alternates.get(glyph) ?? [];
-    }
-    kerning(parts: readonly string[]) {
-        const kerned = (text: string) => this.#kerned.getOrInsertComputed(text, () => this.sfnt.layout(text).advanceWidth - this.sfnt.layout(text, { kern: false }).advanceWidth);
-        return (kerned(parts.join('')) - Number.sumAll(parts.map(kerned))) / this.sfnt.unitsPerEm;
     }
     exclusive(features: Record.ReadonlyRecord<string, number | null>) {
         const rivals = Record.fromIterableWith(this.features, ({ tag, rivals: unset }) => [tag, unset] as const);

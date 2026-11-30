@@ -1,6 +1,8 @@
 import { Array, Data, Effect, Option, Order, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Feature } from 'harfbuzzjs';
 import type { TypographyError } from '#/font/error';
 import type { Face } from '#/font/face';
+import { Layout } from '#/font/layout';
 import { behaviors, kerningSettings } from '#/script-families/behavior';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Levels } from '#/shaping/bidi';
@@ -25,6 +27,7 @@ interface Unit {
 }
 interface Placed extends Unit {
     readonly run: number;
+    readonly item: Span;
     readonly level: number;
     readonly levels: readonly number[];
     readonly scriptFamily: Option.Option<typeof ScriptFamily.Type>;
@@ -78,6 +81,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
     readonly #outlines = new Map<Face, Map<number, ReturnType<typeof Profile.outline>>>();
     readonly #profiles = new Map<string, Profile>();
     readonly #calibrations = new Map<Face, Map<typeof ScriptFamily.Type, Calibration>>();
+    readonly #kernings = new Map<string, ReturnType<typeof Layout.kerning>>();
 
     units(index: number): readonly Placed[] {
         const run = Array.getUnsafe(this.runs, index);
@@ -102,6 +106,7 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
                 word: Array.headNonEmpty(joined).word,
                 face: run.face,
                 run: index,
+                item,
                 level,
                 levels,
                 scriptFamily,
@@ -148,8 +153,24 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
         const bandsPerEm = Math.max(preceding.face.unitsPerEm, following.face.unitsPerEm);
         const [before, after] = [Array.getUnsafe(this.runs, preceding.run), Array.getUnsafe(this.runs, following.run)];
         const [left, right] = Direction.visual(direction, this.profile(preceding, bandsPerEm, before.size / after.size), this.profile(following, bandsPerEm, 1));
-        const parts = [before.settings.digits(preceding.span.slice(this.text)), this.text.slice(preceding.span.end, following.span.start), after.settings.digits(following.span.slice(this.text))];
-        return { text: this.text, preceding, following, left, right, side: Direction.physical(direction, 'end'), stated: preceding.face === following.face && before.size === after.size ? following.face.layout.kerning(parts) : 0 };
+        return { text: this.text, preceding, following, left, right, side: Direction.physical(direction, 'end'), stated: preceding.face === following.face && before.size === after.size ? this.stated(preceding, following) : 0 };
+    }
+    stated(preceding: Placed, following: Placed) {
+        const { start } = Array.getUnsafe(this.runs, preceding.run).span;
+        const within = (span: Span) => Span.make({ start: span.start - start, end: span.end - start });
+        const kerning = this.#kernings.getOrInsertComputed(`${preceding.item.start} ${following.item.end}`, () => {
+            const crossed = this.runs.slice(preceding.run, following.run + 1);
+            return Layout.kerning(
+                following.face,
+                ShapedText.Run.make({
+                    text: crossed.map(({ span, settings }) => settings.digits(span.slice(this.text))).join(''),
+                    item: Option.some(within(Span.make({ start: preceding.item.start, end: following.item.end }))),
+                    direction: Option.some(Levels.direction(following.level)),
+                    features: crossed.flatMap(({ span, settings }) => Record.collect(settings.features, (tag, value) => new Feature(tag, value, span.start - start, span.end - start))),
+                }),
+            );
+        });
+        return kerning(within(preceding.span), within(following.span));
     }
     profile(unit: Placed, bandsPerEm: number, scale: number) {
         const { face } = unit;
