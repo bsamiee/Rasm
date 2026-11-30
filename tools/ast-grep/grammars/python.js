@@ -9,6 +9,7 @@ const python = createRequire(import.meta.url)(join(process.cwd(), 'grammar.js'))
 
 export default grammar(python, {
     name: 'python',
+    supertypes: (_, original) => original.filter(({ name }) => !python.grammar.inline.includes(name)),
     rules: {
         import_statement: (_, original) => seq(optional('lazy'), original),
         import_from_statement: (_, original) => seq(optional('lazy'), original),

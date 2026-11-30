@@ -9,6 +9,7 @@ const rust = createRequire(import.meta.url)(join(process.cwd(), 'grammar.js'));
 
 export default grammar(rust, {
     name: 'rust',
+    supertypes: (_, original) => original.filter(({ name }) => !rust.grammar.inline.includes(name)),
     rules: {
         _declaration_statement: ($, original) => choice(original, $.trait_alias),
         associated_type: ($, original) => prec(-1, seq(...original.members.slice(0, -1), optional(seq('=', field('default', $._type))), ';')),
