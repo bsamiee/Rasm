@@ -2,46 +2,108 @@
 
 ## [01]-[PROJECTIONS]
 
-Algorithms take a projection in place of a comparator, and reductions name their fold:
+Algorithms take a member pointer as projection, and reductions name their fold:
 
 ```cpp
-[[nodiscard]] constexpr auto row_major(std::span<const Tile> tiles) noexcept -> bool {
-    return std::ranges::is_sorted(tiles, {}, [](const Tile& tile) { return std::pair{tile.row, tile.column}; });
-}
+#include <algorithm>
+#include <cstdint>
+#include <functional>
+#include <ranges>
+#include <span>
+#include <string>
 
-[[nodiscard]] constexpr auto total(std::span<const Tile> tiles) noexcept -> std::uint64_t { return std::ranges::fold_left(tiles | std::views::transform(&Tile::bytes), std::uint64_t{0}, std::plus{}); }
+struct Layer {
+    std::string name;
+    std::uint32_t index;
+    std::uint64_t objects;
+};
+
+[[nodiscard]] constexpr auto ordered(std::span<const Layer> layers) noexcept -> bool { return std::ranges::is_sorted(layers, {}, &Layer::index); }
+
+[[nodiscard]] constexpr auto objects(std::span<const Layer> layers) noexcept -> std::uint64_t {
+    return std::ranges::fold_left(layers | std::views::transform(&Layer::objects), std::uint64_t{0}, std::plus{});
+}
 ```
 
-`Tile` is a record of `column`, `row`, `bytes`, and `name`.
+`Layer` holds one row of a Rhino layer table.
 
 ## [02]-[PIPELINES]
 
-Views transform a sequence and one `std::ranges::to` collects it:
+Views filter and transform a sequence, and one `std::ranges::to` collects it:
 
 ```cpp
-[[nodiscard]] constexpr auto heaviest(std::span<const Tile> tiles, std::size_t count) -> std::vector<std::string_view> {
-    auto order = tiles | std::views::transform([](const Tile& tile) { return std::pair{tile.bytes, std::string_view{tile.name}}; }) | std::ranges::to<std::vector>();
-    const auto kept = std::ranges::subrange{order.begin(), std::ranges::next(order.begin(), static_cast<std::ptrdiff_t>(count), order.end())};
-    std::ranges::partial_sort(order, kept.end(), std::ranges::greater{});
-    return kept | std::views::values | std::ranges::to<std::vector>();
+#include <cstdint>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+struct Layer {
+    std::string name;
+    std::uint32_t index;
+    std::uint64_t objects;
+};
+
+[[nodiscard]] constexpr auto occupied(std::span<const Layer> layers) -> std::vector<std::string_view> {
+    return layers | std::views::filter([](const Layer& layer) { return layer.objects != 0; }) | std::views::transform(&Layer::name) | std::ranges::to<std::vector<std::string_view>>();
 }
 ```
 
-`std::ranges::next` with a bound stops where a shorter sequence ends, and `partial_sort` orders kept elements alone.
+Names in the result borrow `layers`, and one pass filters, projects, and collects with no vector between stages.
 
 ## [03]-[POSITIONS]
 
-Neighbors, positions, and joined sequences come from adaptors in place of an index variable:
+Neighbors and positions come from adaptors in place of an index variable:
 
 ```cpp
-[[nodiscard]] constexpr auto steps(std::span<const Tile> tiles) -> std::vector<std::int64_t> {
-    return tiles | std::views::transform(&Tile::column) | std::views::pairwise_transform([](std::int64_t left, std::int64_t right) { return right - left; }) | std::ranges::to<std::vector>();
+#include <array>
+#include <cmath>
+#include <format>
+#include <ranges>
+#include <span>
+#include <string>
+#include <vector>
+
+struct Point3d {
+    double x;
+    double y;
+    double z;
+};
+
+[[nodiscard]] inline auto segment_lengths(std::span<const Point3d> polyline) -> std::vector<double> {
+    return polyline | std::views::pairwise_transform([](const Point3d& start, const Point3d& end) { return std::hypot(end.x - start.x, end.y - start.y, end.z - start.z); })
+           | std::ranges::to<std::vector>();
 }
 
-[[nodiscard]] auto labelled(std::span<const Tile> front, std::span<const Tile> back) -> std::vector<std::string> {
-    return std::views::concat(front, back) | std::views::enumerate | std::views::transform([](const auto& entry) {
-               const auto& [position, tile] = entry;
-               return std::format("{}:{}", position, tile.name);
+[[nodiscard]] inline auto labels(std::span<const Point3d> outer, std::span<const Point3d> inner) -> std::vector<std::string> {
+    return std::views::zip(std::views::iota(0uz), std::array{outer, inner} | std::views::join) | std::views::transform([](const auto& entry) {
+               const auto& [index, vertex] = entry;
+               return std::format("{} {} {} {}", index, vertex.x, vertex.y, vertex.z);
+           })
+           | std::ranges::to<std::vector>();
+}
+```
+
+`segment_lengths` reads each pair of neighbors on a Rhino polyline, and `labels` numbers the vertices of a curve's outer and inner loops as one sequence, `zip` ending with the joined loops. `std::views::enumerate` and `std::views::concat` state both positions and joins directly and compile in LLVM 23 alone:
+
+```cpp llvm
+#include <format>
+#include <ranges>
+#include <span>
+#include <string>
+#include <vector>
+
+struct Point3d {
+    double x;
+    double y;
+    double z;
+};
+
+[[nodiscard]] inline auto labels(std::span<const Point3d> outer, std::span<const Point3d> inner) -> std::vector<std::string> {
+    return std::views::concat(outer, inner) | std::views::enumerate | std::views::transform([](const auto& entry) {
+               const auto& [index, vertex] = entry;
+               return std::format("{} {} {} {}", index, vertex.x, vertex.y, vertex.z);
            })
            | std::ranges::to<std::vector>();
 }
@@ -52,7 +114,20 @@ Neighbors, positions, and joined sequences come from adaptors in place of an ind
 Elements leave an owned sequence through `std::views::as_rvalue`:
 
 ```cpp
-[[nodiscard]] constexpr auto names(std::vector<Tile> tiles) -> std::vector<std::string> { return tiles | std::views::transform(&Tile::name) | std::views::as_rvalue | std::ranges::to<std::vector>(); }
+#include <cstdint>
+#include <ranges>
+#include <string>
+#include <vector>
+
+struct Layer {
+    std::string name;
+    std::uint32_t index;
+    std::uint64_t objects;
+};
+
+[[nodiscard]] constexpr auto names(std::vector<Layer> layers) -> std::vector<std::string> {
+    return layers | std::views::transform(&Layer::name) | std::views::as_rvalue | std::ranges::to<std::vector>();
+}
 ```
 
-`names(std::move(tiles))` moves each name out of its tile, and `names(tiles)` copies its argument once at that call.
+`names(std::move(layers))` moves each name out of its layer, and `names(layers)` copies its argument once at that call.

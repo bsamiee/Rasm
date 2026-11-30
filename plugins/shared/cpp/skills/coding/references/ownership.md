@@ -2,59 +2,80 @@
 
 ## [01]-[VIEWS]
 
-Members returning a view into their object mark the object parameter `[[clang::lifetimebound]]`:
+Members returning a view into their object take an explicit object parameter marked `[[clang::lifetimebound]]`:
 
 ```cpp
+#include <array>
+#include <cstddef>
+#include <mdspan>
+#include <span>
+#include <vector>
+
 class Raster {
 public:
-    explicit Raster(Extent extent)
-        : cells_(std::size_t{extent.width()} * extent.height()), extent_{extent} {}
+    explicit Raster(std::dims<2> extents)
+        : texels_(extents.extent(0) * extents.extent(1)), extents_{extents} {}
 
     template <typename Self>
-    [[nodiscard]] auto row(this Self& self [[clang::lifetimebound]], std::uint32_t index) noexcept {
-        return std::span{self.cells_}.subspan(std::size_t{index} * self.extent_.width(), self.extent_.width());
+    [[nodiscard]] auto row(this Self& self [[clang::lifetimebound]], std::size_t index) noexcept {
+        return std::span{self.texels_}.subspan(index * self.extents_.extent(1), self.extents_.extent(1));
     }
 
-    [[nodiscard]] auto grid() noexcept [[clang::lifetimebound]] -> std::mdspan<Rgb, std::dextents<std::size_t, 2>> {
-        return std::mdspan{cells_.data(), std::size_t{extent_.height()}, std::size_t{extent_.width()}};
+    template <typename Self>
+    [[nodiscard]] auto grid(this Self& self [[clang::lifetimebound]]) noexcept {
+        return std::mdspan{self.texels_.data(), self.extents_};
     }
 
 private:
-    std::vector<Rgb> cells_;
-    Extent extent_;
+    std::vector<std::array<float, 4>> texels_;
+    std::dims<2> extents_;
 };
 ```
 
-`Rgb` is an aggregate of `red`, `green`, and `blue`, and `Extent` a value with a nonzero `width` and `height`. `row` takes an explicit object parameter: one member returns `std::span<const Rgb>` from a `const` raster and `std::span<Rgb>` from a mutable one, and a temporary `Raster` has no `row`. `grid()[row, column]` reads one cell of the same storage.
+One `row` returns `std::span<const std::array<float, 4>>` from a `const` raster and `std::span<std::array<float, 4>>` from a mutable one, and `grid()[row, column]` reads one texel of the same storage. Neither binds to a temporary `Raster`, as `Self&` takes an lvalue alone.
 
 ## [02]-[OPTIONAL_BORROWS]
 
 Borrows that can be absent return `std::optional<T&>`:
 
 ```cpp
-class Layers {
-public:
-    auto add(std::string name, Raster raster) -> void { layers_.emplace_back(std::move(name), std::move(raster)); }
+#include <cstdint>
+#include <flat_map>
+#include <optional>
 
-    [[nodiscard]] auto find(std::string_view name) noexcept [[clang::lifetimebound]] -> std::optional<Raster&> {
-        const auto found = std::ranges::find(layers_, name, &std::pair<std::string, Raster>::first);
-        return found == layers_.end() ? std::nullopt : std::optional<Raster&>{found->second};
+struct Look {
+    float exposure;
+    float contrast;
+    float saturation;
+};
+
+class Looks {
+public:
+    auto assign(std::uint32_t viewport, Look look) -> void { looks_.insert_or_assign(viewport, look); }
+
+    [[nodiscard]] auto find(std::uint32_t viewport) noexcept [[clang::lifetimebound]] -> std::optional<Look&> {
+        const auto found = looks_.find(viewport);
+        return found == looks_.end() ? std::nullopt : std::optional<Look&>{found->second};
     }
 
 private:
-    std::vector<std::pair<std::string, Raster>> layers_;
+    std::flat_map<std::uint32_t, Look> looks_;
 };
 ```
 
-`layers.find(name).transform(<step>)` runs a step on a present raster. References from `find` end at the next `add`, which can move every element.
+Darkroom holds one look per Rhino viewport serial, and `looks.find(viewport).transform(<step>)` runs a step on a present look. References from `find` end at the next `assign`, which can move every element of the flat map.
 
 ## [03]-[CAPTURES]
 
 Lambdas returned or stored hold copies or moved values, and their borrowed subject arrives as a parameter:
 
 ```cpp
-[[nodiscard]] auto painter(Rgb color) {
-    return [color](std::span<Rgb> cells) { std::ranges::fill(cells, color); };
+#include <algorithm>
+#include <array>
+#include <span>
+
+[[nodiscard]] inline auto painter(std::array<float, 4> color) {
+    return [color](std::span<std::array<float, 4>> texels) { std::ranges::fill(texels, color); };
 }
 ```
 
@@ -63,13 +84,22 @@ Lambdas returned or stored hold copies or moved values, and their borrowed subje
 Functions whose caller picks the source of their temporary storage take a memory resource:
 
 ```cpp
-[[nodiscard]] auto median(std::span<const Rgb> row, std::pmr::memory_resource& scratch) -> std::optional<std::uint32_t> {
-    std::pmr::vector<std::uint32_t> sums{&scratch};
-    sums.append_range(row | std::views::transform([](Rgb color) { return std::uint32_t{color.red} + color.green + color.blue; }));
-    const auto middle = sums.begin() + (std::ssize(sums) / 2);
-    std::ranges::nth_element(sums, middle);
-    return middle == sums.end() ? std::nullopt : std::optional{*middle};
+#include <algorithm>
+#include <array>
+#include <iterator>
+#include <memory_resource>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <vector>
+
+[[nodiscard]] inline auto median_luminance(std::span<const std::array<float, 4>> row, std::pmr::memory_resource& scratch) -> std::optional<float> {
+    std::pmr::vector<float> levels{&scratch};
+    levels.append_range(row | std::views::transform([](const std::array<float, 4>& texel) { return (0.2126F * texel[0]) + (0.7152F * texel[1]) + (0.0722F * texel[2]); }));
+    const auto middle = levels.begin() + (std::ssize(levels) / 2);
+    std::ranges::nth_element(levels, middle);
+    return middle == levels.end() ? std::nullopt : std::optional{*middle};
 }
 ```
 
-Callers on a hot path pass a `std::pmr::monotonic_buffer_resource` over a stack array sized for their largest row, and a larger row allocates from its upstream resource.
+Weights are Rec. 709 luminance coefficients. Callers on a hot path pass a `std::pmr::monotonic_buffer_resource` over a `std::array<std::byte, N>` sized for their widest row, and a wider row allocates from its upstream resource.
