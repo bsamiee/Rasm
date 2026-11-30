@@ -5,11 +5,12 @@ lockfile_version = 5
 [[tools.llvm]]
 version = "23.1.6"
 backend = "github:llvm/llvm-project"
-specifiers = ["23"]
+specifiers = ["latest"]
 
 [tools.llvm.options]
 matching_regex = '^(clang\+)?(?i:llvm)-\d'
 version_prefix = "llvmorg-"
+version_regex = '^llvmorg-\d+\.\d+\.\d+$'
 
 [tools.llvm."platforms.linux-x64"]
 checksum = "sha256:59e14234f145927f982b50627e8bafaf2fca50151b7d973d6a0b40796ddcfe9a"
