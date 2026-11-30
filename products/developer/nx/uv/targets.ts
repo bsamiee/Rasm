@@ -1,8 +1,7 @@
 import { posix } from 'node:path';
 import type { TargetConfiguration } from '@nx/devkit';
-import { quoteShellArg } from '@nx/devkit/internal';
-import { type Anchor, above, aggregated, EXECUTORS, inside, PLATFORM, type Stated, type Verbs } from '@rasm/nx/inference';
-import { Array, Glob, identity, Option, pipe, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { above, aggregated, type Anchor, EXECUTORS, inside, joined, line, PLATFORM, type Stated, type Verbs } from '@rasm/nx/inference';
+import { Array, Glob, identity, Option, pipe, Record, Schema, UndefinedOr } from 'effect';
 import type { Member } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -119,8 +118,6 @@ class Options extends Schema.Opaque<Options>()(
 
 const flagged = (flag: string, value: string | undefined): readonly string[] => (value === undefined ? [] : [flag, value]);
 
-const line = (argv: readonly string[]) => argv.map(quoteShellArg).join(' ');
-
 const targets = (member: Member, { outputPath, environmentPath }: Options, manifest: Stated, anchor: Anchor, pruning: boolean): Record<string, TargetConfiguration> => {
     const distributions = Option.fromUndefinedOr(outputPath);
     const folder = Option.getOrElse(distributions, () => posix.join(member.workspace, 'dist'));
@@ -216,40 +213,37 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
     const tools: Verbs = pipe(
         Array.groupBy(checked, ({ verb }): string => verb),
         Record.map(Record.fromIterableWith(({ key, target }) => [key, target] as const)),
-        Record.union(rooted, Struct.assign<Verbs[string], Verbs[string]>),
-        Record.union(
-            {
-                build: {
-                    ...(member.packaged && {
-                        uv: {
-                            command: line(['uv', 'build', '--package', member.name, '--no-sources', ...Option.match(distributions, { onNone: () => [], onSome: (at) => ['--out-dir', posix.relative(member.workspace, at), '--clear', '--no-create-gitignore'] })]),
-                            options: { cwd: member.workspace },
-                            cache: true,
-                            inputs: ['default', ...built, posix.join('{workspaceRoot}', member.workspace, 'pyproject.toml'), ...settings, UV.version, { externalDependencies: [] }],
-                            outputs: Option.match(distributions, {
-                                onNone: () => [...['.tar.gz', '-*.whl'].map((suffix) => posix.join('{workspaceRoot}', folder, `${member.distribution}${suffix}`)), posix.join('{workspaceRoot}', folder, '.gitignore')],
-                                onSome: (at) => [posix.join('{workspaceRoot}', at)],
-                            }),
-                            metadata: { description: 'Builds the member sdist and wheel with uv build', help: { command: 'uv build --help', example: { args: ['--wheel'] } } },
-                        },
-                    }),
-                },
-                install: {
-                    ...(member.scripted && {
-                        uv: {
-                            command: `${line(['uv', '--color', 'never', 'export', '--locked', '--package', member.name, '--no-default-groups', '--no-emit-local', '--no-hashes', '--quiet'])} | ${line(['uv', 'tool', 'install', '--constraints', '-', ...member.locals.flatMap((name) => ['--reinstall-package', name]), ...flagged('--python', member.python), '.'])}`,
-                            options: { cwd: member.root },
-                            inputs: ['default', ...built, ...project, { externalDependencies: [] }],
-                            metadata: {
-                                description: "Installs the member scripts from the checkout into uv's tool folder at the versions uv.lock pins, on an interpreter its requires-python accepts, with uv export piped to uv tool install --constraints",
-                                help: { command: 'uv tool install --help', example: { args: ['--editable'] } },
-                            },
-                        },
-                    }),
-                },
+        joined(rooted),
+        joined({
+            build: {
+                ...(member.packaged && {
+                    uv: {
+                        command: line(['uv', 'build', '--package', member.name, '--no-sources', ...Option.match(distributions, { onNone: () => [], onSome: (at) => ['--out-dir', posix.relative(member.workspace, at), '--clear', '--no-create-gitignore'] })]),
+                        options: { cwd: member.workspace },
+                        cache: true,
+                        inputs: ['default', ...built, posix.join('{workspaceRoot}', member.workspace, 'pyproject.toml'), ...settings, UV.version, { externalDependencies: [] }],
+                        outputs: Option.match(distributions, {
+                            onNone: () => [...['.tar.gz', '-*.whl'].map((suffix) => posix.join('{workspaceRoot}', folder, `${member.distribution}${suffix}`)), posix.join('{workspaceRoot}', folder, '.gitignore')],
+                            onSome: (at) => [posix.join('{workspaceRoot}', at)],
+                        }),
+                        metadata: { description: 'Builds the member sdist and wheel with uv build', help: { command: 'uv build --help', example: { args: ['--wheel'] } } },
+                    },
+                }),
             },
-            Struct.assign<Verbs[string], Verbs[string]>,
-        ),
+            install: {
+                ...(member.scripted && {
+                    uv: {
+                        command: `${line(['uv', '--color', 'never', 'export', '--locked', '--package', member.name, '--no-default-groups', '--no-emit-local', '--no-hashes', '--quiet'])} | ${line(['uv', 'tool', 'install', '--constraints', '-', ...member.locals.flatMap((name) => ['--reinstall-package', name]), ...flagged('--python', member.python), '.'])}`,
+                        options: { cwd: member.root },
+                        inputs: ['default', ...built, ...project, { externalDependencies: [] }],
+                        metadata: {
+                            description: "Installs the member scripts from the checkout into uv's tool folder at the versions uv.lock pins, on an interpreter its requires-python accepts, with uv export piped to uv tool install --constraints",
+                            help: { command: 'uv tool install --help', example: { args: ['--editable'] } },
+                        },
+                    },
+                }),
+            },
+        }),
     );
     const emptied = Option.toArray(Option.filter(environed, () => Array.isReadonlyArrayNonEmpty(member.checks))).map((at) => ({ variable: 'NX_WORKSPACE_ROOT', segments: at.split('/') }));
     const scattered = member.leaf ? [posix.join('{projectRoot}', '**', '__pycache__')] : [];

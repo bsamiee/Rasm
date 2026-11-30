@@ -1,6 +1,6 @@
 import { basename, dirname, join, posix, relative, resolve } from 'node:path';
 import { normalizePath } from '@nx/devkit';
-import { above, below, inside, Stated } from '@rasm/nx/inference';
+import { above, below, inside, Stated, templated } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Graph, Option, Predicate, pipe, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
@@ -87,8 +87,6 @@ const Settings = Schema.Struct({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const templated = (file: string) => posix.join('{workspaceRoot}', file);
 
 const nearest = (files: ReadonlySet<string>, folder: string, names: readonly string[]) => Array.findFirst(above(folder), (at) => Array.findFirst(names, (name) => Option.liftPredicate(posix.join(at, name), (file) => files.has(file))));
 
@@ -202,7 +200,7 @@ const resolved = (workspaceRoot: string, { metadata, profile, host, toolchain, c
                 ...member,
                 packages: reachable.map((other) => ({ root: other.root, name: other.crate.name })),
                 packable: reachable.every(({ crate }) => crate.publish?.length !== 0),
-                linted: Option.toArray(nearest(files, clippy[0] ?? member.root, CLIPPY)).map(templated),
+                linted: Option.toArray(nearest(files, clippy[0] ?? member.root, CLIPPY)).map(templated('.')),
             };
         }),
         libraries: Array.filterMap(metadata.metadata?.dylint?.libraries ?? [], ({ path: at }) => Result.map(Result.fromNullishOr(at, Function.constVoid), (folder) => posix.join(root, folder))).flatMap((folder) => {
@@ -211,15 +209,15 @@ const resolved = (workspaceRoot: string, { metadata, profile, host, toolchain, c
             const found = Array.dedupe(sources);
             const included = Array.isReadonlyArrayNonEmpty(found) ? found : [folder];
             const excluded = Array.difference(Array.dedupe([...others, ...crates.map((member) => member.root).filter((nested) => folder !== '.' && below(folder)(nested))]), included);
-            return [...included.map((at) => templated(posix.join(at, '**/*'))), ...excluded.map((at) => `!${templated(posix.join(at, '**/*'))}`)];
+            return [...included.map((at) => templated('.')(posix.join(at, '**/*'))), ...excluded.map((at) => `!${templated('.')(posix.join(at, '**/*'))}`)];
         }),
         sheared: [metadata.metadata, ...metadata.packages.map(Struct.get('metadata'))].some((held) => held?.['cargo-shear'] !== undefined),
-        configs: configs.map(templated),
+        configs: configs.map(templated('.')),
         lock,
         toolchain: toolchain.map((name) => `+${name}`),
         unification,
         unstable,
-        unified: unification === 'workspace' ? crates.map(({ manifest }) => templated(manifest)) : [],
+        unified: unification === 'workspace' ? crates.map(({ manifest }) => templated('.')(manifest)) : [],
         compiler: [
             ...COMPILER,
             ...(
@@ -253,4 +251,4 @@ const workspaces = (workspaceRoot: string, manifests: readonly string[], files: 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ACTIONS, CLIPPY, CONFIG, Crate, DENY, MANIFEST, type Member, NEXTEST, parsed, placed, type Reading, resolved, Table, Target, templated, toml, Unification, type Workspace, workspaces };
+export { ACTIONS, CLIPPY, CONFIG, Crate, DENY, MANIFEST, type Member, NEXTEST, parsed, placed, type Reading, resolved, Table, Target, toml, Unification, type Workspace, workspaces };

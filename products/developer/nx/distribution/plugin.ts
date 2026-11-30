@@ -1,8 +1,8 @@
 import { join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
-import { combineGlobPatterns, quoteShellArg } from '@nx/devkit/internal';
-import { above, type Anchor, aggregated, anchored, inferring, inside, manifested, namedInput, tagged, type Verbs } from '@rasm/nx/inference';
+import { combineGlobPatterns } from '@nx/devkit/internal';
+import { above, aggregated, type Anchor, anchored, inferring, inside, line, manifested, namedInput, tagged, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Function, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { FOLDERS, HOSTS, type Host, routed } from '#/host-packages';
@@ -103,7 +103,7 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
             ...Array.fromNullishOr(build?.pack).map(() => UPSTREAM),
             ...Option.toArray(item.lock).map((lock) => `{workspaceRoot}/${lock}`),
             ...Array.fromNullishOr(build?.runtime).flatMap((runtimes) => runtimes.map((runtime) => ({ runtime }))),
-            ...loading.filter((other) => other.host.engine !== undefined).map((other) => ({ runtime: [...identified, other.file].map(quoteShellArg).join(' ') })),
+            ...loading.filter((other) => other.host.engine !== undefined).map((other) => ({ runtime: line([...identified, other.file]) })),
             { externalDependencies: [] },
         ];
         const engined: NonNullable<TargetConfiguration['inputs']> = [...inputs, ...hosting.map((other) => UndefinedOr.match(other.host.engine, { onUndefined: () => `{workspaceRoot}/${other.file}`, onDefined: ({ fields }) => ({ json: `{workspaceRoot}/${other.file}`, fields: [...fields] }) }))];
@@ -197,7 +197,6 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
     });
 };
 
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const createNodes: CreateNodes = [
@@ -214,7 +213,6 @@ const createNodes: CreateNodes = [
         return yield* Array.match(failures, { onEmpty: () => Effect.succeed(results), onNonEmpty: (refused) => Effect.fail(new AggregateCreateNodesError(refused, results)) });
     }),
 ];
-
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

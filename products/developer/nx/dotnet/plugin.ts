@@ -3,13 +3,13 @@ import { basename, dirname, extname, format, join, parse, posix, relative } from
 import { env, platform } from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, DependencyType, hashArray, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, isCI, workspaceDataDirectory } from '@nx/devkit/internal';
-import { type Anchor, aggregated, anchored, caching, EXECUTORS, inferring, linking, manifested, Named, type Stated } from '@rasm/nx/inference';
+import { type Anchor, aggregated, anchored, caching, EXECUTORS, inferring, line, linking, manifested, Named, type Stated } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Duration, Effect, Equivalence, FileSystem, Function, Graph, Option, type PlatformError, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
 import which from 'which';
 import plugin from '#/package.json' with { type: 'json' };
-import { ANALYZER, ENVIRONMENT, line, Node, publishing, targets } from '#/targets';
+import { ANALYZER, ENVIRONMENT, Node, publishing, targets } from '#/targets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

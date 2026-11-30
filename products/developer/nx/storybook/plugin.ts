@@ -1,8 +1,7 @@
 import { dirname, posix } from 'node:path';
 import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
-import { quoteShellArg } from '@nx/devkit/internal';
 import web from '@nx/web/package.json' with { type: 'json' };
-import { type Anchor, extended, inferringFiles, manifested, namedInput, child, type Pass, projected, templated, type Verbs } from '@rasm/nx/inference';
+import { type Anchor, child, extended, inferringFiles, line, manifested, namedInput, type Pass, projected, templated, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Option, Predicate, Schema } from 'effect';
 import { read } from '#/config';
@@ -35,7 +34,7 @@ const targets = (root: string, { packages, linked, globs, sources }: Resolved, c
     return {
         build: {
             storybook: {
-                command: ['storybook', 'build', ...Option.match(output, { onNone: () => [], onSome: (at) => ['--output-dir', posix.relative(root, at)] })].map(quoteShellArg).join(' '),
+                command: line(['storybook', 'build', ...Option.match(output, { onNone: () => [], onSome: (at) => ['--output-dir', posix.relative(root, at)] })]),
                 ...needs,
                 cache: true,
                 outputs: [templated(root)(written), ...['output-dir', 'outputDir', 'o'].map((option) => `{projectRoot}/{options.${option}}`)],

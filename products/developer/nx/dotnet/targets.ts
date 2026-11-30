@@ -2,7 +2,7 @@ import { basename, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { below, EXECUTORS, PLATFORM, templated, type Verbs } from '@rasm/nx/inference';
+import { below, EXECUTORS, line, PLATFORM, templated, type Verbs } from '@rasm/nx/inference';
 import { Array, Option, Record, Schema } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 
@@ -48,8 +48,6 @@ class Node extends Schema.Opaque<Node>()(
 ) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const line = (argv: readonly string[]) => argv.map(quoteShellArg).join(' ');
 
 const metadata = (verb: string, description: string) => ({ description, help: { command: `dotnet ${verb} --help`, example: { args: ['--verbosity', 'detailed'] } } });
 
@@ -184,4 +182,4 @@ const publishing = (node: Node): Readonly<Record<string, TargetConfiguration>> =
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ANALYZER, ENVIRONMENT, line, Node, publishing, targets };
+export { ANALYZER, ENVIRONMENT, Node, publishing, targets };

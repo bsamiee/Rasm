@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import type { CreateNodes, CreateNodesContext, TargetConfiguration } from '@nx/devkit';
-import { getReadyCheckReadyWhen, quoteShellArg } from '@nx/devkit/internal';
-import { type Anchor, extended, inferringFiles, manifested, namedInput, child, type Pass, projected, templated } from '@rasm/nx/inference';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internal';
+import { type Anchor, child, extended, inferringFiles, line, manifested, namedInput, type Pass, projected, templated } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Glob, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
 import { read } from '#/config';
@@ -29,7 +29,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
                 .map((at) => ({ json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] })),
             ...loaded.filter(Predicate.not(child(root))).map((at) => posix.join('{workspaceRoot}', at)),
             ...Array.fromNullishOr(env.directory).map((at) => ({ fileset: posix.join('{workspaceRoot}', at, '.env*'), includeIgnored: true })),
-            { runtime: ['node', '-p', 'Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()', '--', ...env.prefixes].map(quoteShellArg).join(' ') },
+            { runtime: line(['node', '-p', 'Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()', '--', ...env.prefixes]) },
             { env: 'NODE_ENV' },
             { dependentTasksOutputFiles: '**/*', transitive: true },
             { externalDependencies: Array.dedupe(['vite', ...packages]) },
@@ -39,7 +39,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
     const ready = (command: 'serve' | 'preview') => (signals ? { signal: true as const } : getReadyCheckReadyWhen('@nx/vite/ready-check', posix.basename(file), command));
     const build = Record.getSomes<string, TargetConfiguration>({
         vite: Option.map(Option.fromUndefinedOr(folders), (written) => ({
-            command: ['vite', 'build', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at, '--emptyOutDir'])].map(quoteShellArg).join(' '),
+            command: line(['vite', 'build', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at, '--emptyOutDir'])]),
             ...needs,
             dependsOn: [...needs.dependsOn, '^build--vite'],
             cache: true,
@@ -59,7 +59,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
                 vite: {
                     ...server,
                     readyWhen: ready('preview'),
-                    command: ['vite', 'preview', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at])].map(quoteShellArg).join(' '),
+                    command: line(['vite', 'preview', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at])]),
                     dependsOn: Record.collect(build, (tool) => `build--${tool}`),
                     metadata: { description: 'Serves the build output of the Vite config with vite preview', help: { command: `${anchor.exec} vite preview --help`, example: { args: ['--port', '<port>'] } } },
                 },

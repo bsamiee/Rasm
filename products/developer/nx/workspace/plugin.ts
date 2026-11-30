@@ -2,11 +2,11 @@ import { join, posix, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { parseArgs } from 'node:util';
 import { type CreateNodes, normalizePath, type PostTasksExecution, type PreTasksExecution, type TaskResult } from '@nx/devkit';
-import { emitPluginWorkerLog, globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
+import { emitPluginWorkerLog, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { reset } from '@rasm/nx/executors/clean';
-import { aggregated, type Anchor, anchored, EXECUTORS, inferring, inside, manifested, type Verbs } from '@rasm/nx/inference';
+import { aggregated, type Anchor, anchored, EXECUTORS, inferring, inside, joined, line, manifested, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Config, Duration, Effect, FileSystem, Formatter, Function, Option, pipe, Record, Schema, String, Struct } from 'effect';
+import { Array, Config, Duration, Effect, FileSystem, Formatter, Function, Option, pipe, Record, Schema, String } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -45,7 +45,7 @@ const Options = Schema.Struct({ remoteCacheTimeout: Schema.optionalKey(Schema.Du
 const ROOT = (environments: readonly string[]): readonly [string, Verbs] => {
     const scoped = Array.isReadonlyArrayNonEmpty(environments) ? ['--env', environments.join(',')] : [];
     const lock = ['mise', ...scoped, 'lock', '--bump'];
-    const checked = [[], ...environments.map((environment) => ['--env', environment])].map((env) => ['mise', ...env, 'lock', '--check'].map(quoteShellArg).join(' '));
+    const checked = [[], ...environments.map((environment) => ['--env', environment])].map((env) => line(['mise', ...env, 'lock', '--check']));
     const { dir } = posix.parse(MISE);
     return [
         MISE,
@@ -158,7 +158,7 @@ const workspace = Effect.fnUntraced(function* (files: readonly string[], anchor:
         String.Order,
     );
     const held = yield* Effect.filter([ROOT(environments), ['.github/workflows', ACTIONS], ...Option.toArray(Option.map(pixi, PIXI))] as const, ([at]) => fs.exists(join(anchor.workspaceRoot, at)));
-    const verbs = held.reduce<Verbs>((all, [, more]) => Record.union(all, more, Struct.assign<Verbs[string], Verbs[string]>), {});
+    const verbs = held.reduce<Verbs>((all, [, more]) => joined(all, more), {});
     return yield* Effect.forEach(Record.isEmptyRecord(verbs) ? [] : files.filter((file) => file === PACKAGE), (file) => Effect.map(manifested(anchor.workspaceRoot, '.'), (stated) => [file, { projects: { '.': { root: '.', targets: aggregated(verbs, stated, 'mise', anchor) } } }] as const));
 });
 

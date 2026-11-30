@@ -7,8 +7,8 @@ import { patch } from '@decimalturn/toml-patch';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import type { ExecutorContext } from '@nx/devkit';
-import { globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
-import { above, below, PLATFORM } from '@rasm/nx/inference';
+import { globWithWorkspaceContext } from '@nx/devkit/internal';
+import { above, below, line, PLATFORM } from '@rasm/nx/inference';
 import { installed, packaged } from '@rasm/nx/release';
 import { spawned } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
@@ -259,9 +259,9 @@ const HOSTS: readonly Host[] = [
         build: {
             executor: 'extension-build',
             command: 'blender_ext.py build',
-            help: ['uv', ...BUILDER, 'build', '--help'].map(quoteShellArg).join(' '),
+            help: line(['uv', ...BUILDER, 'build', '--help']),
             lock: 'uv.lock',
-            runtime: [['uv', ...PYTHON, `import hashlib, os, shutil; print(hashlib.file_digest(open(${LOCATED}, 'rb'), 'sha256').hexdigest())`].map(quoteShellArg).join(' ')],
+            runtime: [line(['uv', ...PYTHON, `import hashlib, os, shutil; print(hashlib.file_digest(open(${LOCATED}, 'rb'), 'sha256').hexdigest())`])],
         },
         operations: { check: 'blender_ext.py validate' },
         install: {

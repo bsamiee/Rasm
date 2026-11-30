@@ -3,8 +3,8 @@ import { dirname, join, posix, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { loadConfig } from '@cloudflare/config';
 import { normalizePath, type PackageManager, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
-import { getCatalogManager, getLockFileName, quoteShellArg } from '@nx/devkit/internal';
-import { type Anchor, caching, manifested, type Pass, projected, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
+import { getCatalogManager, getLockFileName } from '@nx/devkit/internal';
+import { type Anchor, caching, line, manifested, type Pass, projected, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, Record, Schema, UndefinedOr } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
@@ -121,7 +121,7 @@ const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageM
     const { prune } = MANAGERS[manager];
     const pruned = [[manager, ...prune]];
     const lock = getLockFileName(manager);
-    const knip = ['knip', ...(UndefinedOr.map(knipConfig, (at) => ['--config', at]) ?? [])].map(quoteShellArg).join(' ');
+    const knip = line(['knip', ...(UndefinedOr.map(knipConfig, (at) => ['--config', at]) ?? [])]);
     const configured = Option.orElse(yield* Effect.findFirst(['.jscpd.json', '.config/jscpd.json', '.config/.jscpd.json'], (at) => FileSystem.FileSystem.use((fs) => fs.exists(join(workspaceRoot, at)))), () => Option.liftPredicate(MANIFEST, () => jscpd !== undefined));
     const current = yield* Effect.gen(function* () {
         const config = yield* Effect.fromOption(configured);

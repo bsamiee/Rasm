@@ -34,6 +34,7 @@ import {
     type PackageJson,
     PluginCache,
     parseExecutor,
+    quoteShellArg,
     readModulePackageJson,
     workspaceDataDirectory,
 } from '@nx/devkit/internal';
@@ -97,6 +98,10 @@ const contains = (folder: string) => {
 const within = (at: string) => inside('.')(at) && !at.split('/').includes('node_modules');
 
 const child = (root: string) => (at: string) => posix.relative(root, posix.dirname(at)) === '';
+
+const joined: { (that: Verbs): (self: Verbs) => Verbs; (self: Verbs, that: Verbs): Verbs } = Function.dual(2, (self: Verbs, that: Verbs): Verbs => Record.union(self, that, (base, stated) => Record.union(base, stated, (held, over) => mergeTargetConfigurations(over, held))));
+
+const line = (argv: readonly string[]) => argv.map(quoteShellArg).join(' ');
 
 const templated = (root: string) => (at: string) => (root !== '.' && inside(root)(at) ? posix.join('{projectRoot}', posix.relative(root, at)) : posix.join('{workspaceRoot}', at));
 
@@ -338,4 +343,4 @@ const linking = () => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { above, aggregated, type Anchor, anchored, below, caching, contains, EXECUTORS, extended, inferring, inferringFiles, inside, linking, manifested, Named, namedInput, child, parsed, type Pass, PLATFORM, projected, required, Root, Stated, tagged, templated, type Verbs, within };
+export { above, aggregated, type Anchor, anchored, below, caching, contains, EXECUTORS, extended, inferring, inferringFiles, inside, joined, line, linking, manifested, Named, namedInput, child, parsed, type Pass, PLATFORM, projected, required, Root, Stated, tagged, templated, type Verbs, within };

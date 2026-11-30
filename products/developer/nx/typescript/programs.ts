@@ -1,7 +1,7 @@
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
-import { findProjectForPath, getCatalogManager, globWithWorkspaceContext, hashFile, isRelativePath, type ProjectRootMappings, quoteShellArg } from '@nx/devkit/internal';
-import { type Anchor, caching, inside, projected, required, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
+import { findProjectForPath, getCatalogManager, globWithWorkspaceContext, hashFile, isRelativePath, type ProjectRootMappings } from '@nx/devkit/internal';
+import { type Anchor, caching, inside, joined, line, projected, required, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
 import { imported } from '@rasm/nx/runtime';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, Function, flow, Glob, Option, type PlatformError, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
@@ -102,7 +102,7 @@ const resolved = (workspaceRoot: string, solution: Effect.Success<ReturnType<typ
         return {
             absent: absent.map(local),
             included: [entry, ...members].flatMap(({ file, parsed: { raw } }) => included(local(dirname(file)), raw)),
-            commands: Array.zipWith(checked, configs, ({ parsed: { projectReferences = [] } }, at) => ['tsc', ...(projectReferences.length > 0 ? ['--build'] : []), ...[at].filter((named) => named !== CONFIG).flatMap((named) => (projectReferences.length > 0 ? [named] : ['-p', named]))].map(quoteShellArg).join(' ')),
+            commands: Array.zipWith(checked, configs, ({ parsed: { projectReferences = [] } }, at) => line(['tsc', ...(projectReferences.length > 0 ? ['--build'] : []), ...[at].filter((named) => named !== CONFIG).flatMap((named) => (projectReferences.length > 0 ? [named] : ['-p', named]))])),
             outputs: Array.dedupe(placed.flatMap(({ emitted }) => emitted)),
             informed: Array.dedupe(placed.flatMap(({ informed }) => informed)),
             chain: entry.chain.map(local).filter(hashed),
@@ -192,14 +192,14 @@ const compiled =
                 return {
                     check: {
                         oxlint: {
-                            command: argv.map(quoteShellArg).join(' '),
+                            command: line(argv),
                             ...run,
                             cache: true,
                             outputs: [],
                             metadata: { technologies: ['oxlint'], description: `Lints ${scope} with oxlint, its type-aware rules reading the programs of each file's tsconfig.json and warnings failing through --deny-warnings`, help },
                         },
                     },
-                    fix: { oxlint: { command: [...argv, '--fix'].map(quoteShellArg).join(' '), ...run, metadata: { technologies: ['oxlint'], description: `Applies the oxlint fixes to ${scope} with oxlint --fix`, help } } },
+                    fix: { oxlint: { command: line([...argv, '--fix']), ...run, metadata: { technologies: ['oxlint'], description: `Applies the oxlint fixes to ${scope} with oxlint --fix`, help } } },
                 };
             },
         });
@@ -214,16 +214,7 @@ const compiled =
                 },
             }),
         });
-        return Option.as(
-            Option.liftPredicate(commands, Array.isReadonlyArrayNonEmpty),
-            projected(
-                root,
-                'typescript',
-                Record.union(verbs, oxlint, (compiles, lints) => ({ ...compiles, ...lints })),
-                stated,
-                anchor,
-            ),
-        );
+        return Option.as(Option.liftPredicate(commands, Array.isReadonlyArrayNonEmpty), projected(root, 'typescript', joined(verbs, oxlint), stated, anchor));
     };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

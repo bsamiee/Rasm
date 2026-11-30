@@ -1,8 +1,8 @@
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { AggregateCreateNodesError, type CreateNodes, DependencyType, getOutputsForTargetAndConfiguration, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
-import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, mergeTargetConfigurations, workspaceDataDirectory } from '@nx/devkit/internal';
-import { aggregated, anchored, caching, inferring, inside, linking, manifested, type Verbs, within } from '@rasm/nx/inference';
+import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, workspaceDataDirectory } from '@nx/devkit/internal';
+import { aggregated, anchored, caching, inferring, inside, joined, linking, manifested, type Verbs, within } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import which from 'which';
@@ -44,8 +44,6 @@ const current = Effect.fnUntraced(function* (workspaceRoot: string, binary: stri
         Effect.filterOrFail(Array.isArrayEmpty, (named) => new Cause.UnknownError(named, `the ${CORE} core predates ${named.join(', ')}, ${BUILDER} rebuilds it`)),
     );
 });
-
-const joined = (left: Verbs, right: Verbs): Verbs => Record.union(left, right, (base, stated) => Record.union(base, stated, (held, over) => mergeTargetConfigurations(over, held)));
 
 const analyze = Effect.fnUntraced(function* (workspaceRoot: string, options: Options, files: readonly string[], { developer, compiled, xcconfig }: { readonly developer: Option.Option<string>; readonly compiled: Result.Result<string, string>; readonly xcconfig: Option.Option<string> }) {
     const fs = yield* FileSystem.FileSystem;

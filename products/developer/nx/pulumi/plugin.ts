@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, getFilesInDirectoryUsingContext, globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
-import { aggregated, anchored, inferring, manifested, namedInput, type Verbs } from '@rasm/nx/inference';
+import { aggregated, anchored, inferring, line, manifested, namedInput, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Option, Predicate, pipe, Record, Schema, String } from 'effect';
 import { exports as resolved } from 'resolve.exports';
@@ -110,7 +110,7 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
                           executor: 'nx:run-commands',
                           options: {
                               commands: sdks.flatMap(([name, { source, version, parameters }]) => [
-                                  ['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', SDK.language, '--local', '--out', posix.join(SDK.folder, name), '--', ...parameters].map(quoteShellArg).join(' '),
+                                  line(['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', SDK.language, '--local', '--out', posix.join(SDK.folder, name), '--', ...parameters]),
                                   `cd ${quoteShellArg(posix.join(SDK.folder, name, SDK.language))} && node scripts/postinstall.js`,
                               ]),
                               cwd: root,
@@ -137,7 +137,7 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
         const written = Record.keys(packaged['codegen'] ?? {}).map((tool) => `codegen--${tool}`);
         const generated = hosted ? written.map((target) => ({ projects: [program], target })) : ['codegen--*'];
         const verbs = Record.map(VERBS, ({ args, ordered, configurations }, verb): Readonly<Record<string, TargetConfiguration>> => {
-            const command = ['node', posix.relative(root, entry), ...args].map(quoteShellArg).join(' ');
+            const command = line(['node', posix.relative(root, entry), ...args]);
             return {
                 pulumi: {
                     command,
