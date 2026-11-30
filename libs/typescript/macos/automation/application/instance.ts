@@ -9,9 +9,9 @@ const Usage = Schema.Struct({ ...spent, footprint: Schema.Finite, powerAssertion
 const Report = Schema.Struct({
     url: Schema.URLFromString,
     kind: Schema.Literals(['crash', 'hang', 'diag', 'spin']),
-    date: Schema.String,
+    date: Schema.DateTimeUtcFromString,
     pid: Schema.Int,
-    launched: Schema.optionalKey(Schema.String),
+    launched: Schema.optionalKey(Schema.DateTimeUtcFromString),
     name: Schema.optionalKey(Schema.String),
     executable: Schema.optionalKey(Schema.String),
     coalition: Schema.optionalKey(Schema.String),

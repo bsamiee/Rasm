@@ -78,7 +78,7 @@ const Pasteboard = Schema.Struct({
     content: Schema.optionalKey(Schema.TaggedUnion({ text: { value: Schema.String }, withheld: {}, concealed: {} })),
 });
 const LogEntry = Schema.Struct({
-    timestamp: Schema.String,
+    timestamp: Schema.DateTimeUtcFromString,
     messageType: Schema.Literals(['Debug', 'Info', 'Default', 'Error', 'Fault']),
     processID: Schema.Int,
     processImagePath: Schema.String,

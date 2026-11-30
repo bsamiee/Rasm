@@ -25,7 +25,7 @@ const Change = Schema.TaggedUnion({
     sampled: { report: Schema.URLFromString },
     exited: { termination: Instance.State.Termination },
 });
-const Changed = Schema.Struct({ instance: Instance.fields.instance, sequence: Schema.Int, at: Schema.String, change: Change });
+const Changed = Schema.Struct({ instance: Instance.fields.instance, sequence: Schema.Int, at: Schema.DateTimeUtcFromString, change: Change });
 const Event = Object.assign(
     Schema.TaggedUnion({
         installations: Installation.Listing.fields,

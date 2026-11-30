@@ -80,7 +80,7 @@ const Diagnostics = {
             onSuccess: (events) => {
                 const entries = events.map(({ timestamp, messageType, subsystem, category, processImagePath, senderImagePath, eventMessage }) => ({
                     process: basename(processImagePath),
-                    at: DateTime.make(timestamp),
+                    at: Option.some(timestamp),
                     text: [messageType, subsystem, category, ...(senderImagePath === processImagePath ? [] : [`from ${basename(senderImagePath)}`]), eventMessage].filter(String.isNonEmpty).join(' '),
                 }));
                 return Record.collect(
@@ -90,7 +90,7 @@ const Diagnostics = {
             },
         });
         const lines = [
-            ...reports.map((report) => new Row({ head: [report.kind, report.date], value: Format.path(report.url), rows: Report.of(Struct.pick(report, ['event', 'exception', 'termination'])).rows })),
+            ...reports.map((report) => new Row({ head: [report.kind, DateTime.formatIso(report.date)], value: Format.path(report.url), rows: Report.of(Struct.pick(report, ['event', 'exception', 'termination'])).rows })),
             ...Report.of({ samples: samples.map(Format.path), unreadable: unreadable.map(({ message }) => message) }).rows,
             ...Record.collect(
                 Array.groupBy(recorded, ({ file }) => file),
