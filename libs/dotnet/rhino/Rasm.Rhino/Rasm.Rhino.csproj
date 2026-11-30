@@ -15,7 +15,7 @@
         <_NativeRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', '..', '..', 'cpp', 'rhino'))</_NativeRoot>
         <_CMakeSourceDir>$([MSBuild]::NormalizeDirectory($([MSBuild]::GetDirectoryNameOfFileAbove('$(_NativeRoot)', 'CMakePresets.json'))))</_CMakeSourceDir>
         <_NativeMember>$([MSBuild]::MakeRelative('$(_CMakeSourceDir)', '$(_NativeRoot)'))</_NativeMember>
-        <_NativeBuild>$([MSBuild]::NormalizeDirectory('$(_CMakeSourceDir)', '.artifacts', 'cmake', 'xcode', '$(_NativeMember)'))</_NativeBuild> <!-- Restates binaryDir ${sourceDir}/.artifacts/cmake/${presetName} of CMakePresets.json preset xcode, as MSBuild evaluates no preset -->
+        <_NativeBuild>$([MSBuild]::NormalizeDirectory('$(_CMakeSourceDir)', '.artifacts', 'cmake', 'xcode', '$(_NativeMember)'))</_NativeBuild>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
