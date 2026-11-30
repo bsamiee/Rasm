@@ -173,15 +173,20 @@ const toRotatingFile = Effect.fnUntraced(function* <Message>(self: Logger.Logger
         return { fd, stat: fstatSync(fd) };
     };
     const due = (stat: Stats, bytes: number, expiry: number) => stat.size > 0 && (stat.size + bytes > size || stat.birthtimeMs <= expiry);
-    const rotate = (stale: number, bytes: number, expiry: number) => {
-        closeSync(stale);
+    const rotate = (bytes: number, expiry: number, stale?: number) => {
+        if (stale !== undefined) {
+            closeSync(stale);
+        }
         {
             using held = new DisposableStack();
             const locked = held.adopt(open(lock), ({ fd }) => closeSync(fd));
-            const shifted = due(locked.stat, bytes, expiry) && statSync(file, { throwIfNoEntry: false })?.ino === locked.stat.ino ? Array.makeBy(backups + 1, (step) => backups - step) : [];
-            const [kept, expired] = Array.partition(shifted, (index) => (index < backups && (statSync(backup(index), { throwIfNoEntry: false })?.mtimeMs ?? expiry) > expiry ? Result.succeed(index) : Result.fail(index)));
+            const shifting = due(locked.stat, bytes, expiry) && statSync(file, { throwIfNoEntry: false })?.ino === locked.stat.ino;
+            const [kept, expired] = Array.partition(
+                Array.makeBy(shifting ? backups + 1 : backups, (step) => backups - step),
+                (index) => ((index < backups || !shifting) && (statSync(backup(index), { throwIfNoEntry: false })?.mtimeMs ?? expiry) > expiry ? Result.succeed(index) : Result.fail(index)),
+            );
             expired.forEach((index) => rmSync(backup(index), { force: true }));
-            kept.forEach((index) => renameSync(backup(index), backup(index + 1)));
+            (shifting ? kept : []).forEach((index) => renameSync(backup(index), backup(index + 1)));
         }
         return open(0);
     };
@@ -189,7 +194,7 @@ const toRotatingFile = Effect.fnUntraced(function* <Message>(self: Logger.Logger
         const [bytes, expiry, found] = [Buffer.byteLength(line), now - Duration.seconds(age).pipe(Duration.toMillis), statSync(file, { throwIfNoEntry: false })];
         const opened = MutableRef.getAndSet(writer, Option.none()).pipe(
             Option.match({
-                onNone: () => open(0),
+                onNone: () => rotate(bytes, expiry),
                 onSome: (held) => {
                     if (found !== undefined && found.ino === held.ino) {
                         return { fd: held.fd, stat: found };
@@ -199,7 +204,7 @@ const toRotatingFile = Effect.fnUntraced(function* <Message>(self: Logger.Logger
                 },
             }),
         );
-        const current = due(opened.stat, bytes, expiry) ? rotate(opened.fd, bytes, expiry) : opened;
+        const current = due(opened.stat, bytes, expiry) ? rotate(bytes, expiry, opened.fd) : opened;
         MutableRef.set(writer, Option.some({ fd: current.fd, ino: current.stat.ino }));
         writeSync(current.fd, line);
     };
