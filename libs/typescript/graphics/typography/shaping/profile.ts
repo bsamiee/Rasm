@@ -53,7 +53,7 @@ class Profile extends Data.Class<{
         return new Map(Array.flatMapNullishOr(Array.fromIterable(left.right), ([band, edge]) => UndefinedOr.map(right.left.get(band + lifted - raised), (facing) => [band + lifted, left.advance + facing - edge] as const)));
     };
 
-    bounded(side: Side, { slant, top, foot }: { readonly slant: number; readonly top: number; readonly foot: number }) {
+    bound(side: Side, { slant, top, foot }: { readonly slant: number; readonly top: number; readonly foot: number }) {
         const sign = side === 'left' ? 1 : -1;
         const [low, high] = [foot * this.bandsPerEm, top * this.bandsPerEm];
         const line = Array.range(Math.floor(low), Math.ceil(high))

@@ -42,19 +42,19 @@ class Measured extends Data.Class<
         return new Measured({ ...item, run, shaped, base: bases(item, shaped), scales: new Map(), added: {}, amounts: { word: 0, letter: 0, glyph: 0 } });
     };
 
-    reshaped(run: Item['run'], scales: ReadonlyMap<number, number> = this.scales, font: Font = this.face.font): Measured {
+    reshape(run: Item['run'], scales: ReadonlyMap<number, number> = this.scales, font: Font = this.face.font): Measured {
         const { text, glyphs, missing } = ShapedText.of({ font, em: this.face.em }, run, this.settings);
         const shaped = ShapedText.make({ text, glyphs: glyphs.map((glyph) => UndefinedOr.match(scales.get(glyph.cluster), { onUndefined: () => glyph, onDefined: (scale) => ({ ...rescaled(glyph, scale), xAdvance: glyph.xAdvance * scale }) })), missing });
         return new Measured({ ...this, run, scales, shaped, base: bases(this, shaped) });
     }
-    featured(feature: Feature, limit: number) {
-        const next = this.reshaped({ ...this.run, features: [...this.run.features, feature] });
+    applyFeature(feature: Feature, limit: number) {
+        const next = this.reshape({ ...this.run, features: [...this.run.features, feature] });
         return Option.liftPredicate({ next, gain: next.shaped.advance - this.shaped.advance }, ({ gain }) => gain > 0 && gain <= limit);
     }
     addedWidth(mechanism: string) {
         return this.added[mechanism] ?? 0;
     }
-    gained(mechanism: string, width: number) {
+    gain(mechanism: string, width: number) {
         return new Measured({ ...this, added: { ...this.added, [mechanism]: this.addedWidth(mechanism) + width } });
     }
 }
@@ -94,11 +94,11 @@ const lineWidth = (line: Array.NonEmptyReadonlyArray<Measured>) =>
             return measured.shaped.advance + word - measured.base.word + letter + glyph - measured.base.glyph;
         }),
     );
-const prepared = (item: Item): Measured => {
+const prepare = (item: Item): Measured => {
     const { run, settings } = item;
     const featured = { ...run, features: Option.isSome(alternate(settings)) ? [new Feature(Layout.justificationAlternates, 0), ...run.features] : run.features };
     const measured = Measured.of(item, ShapedText.convert(featured, settings));
-    return Option.match(behaviorOf(item.scriptFamily, 'justification'), { onNone: () => measured, onSome: (family) => family.prepared(measured) });
+    return Option.match(behaviorOf(item.scriptFamily, 'justification'), { onNone: () => measured, onSome: (family) => family.prepare(measured) });
 };
 const ranks = (line: Array.NonEmptyReadonlyArray<Measured>) =>
     Array.dedupe(
@@ -114,9 +114,9 @@ const alternates = (measured: Measured, rank: number): readonly Mechanism[] =>
         Option.filter(() => measured.settings.justification.alternates === rank),
         Option.map((value) => new Feature(Layout.justificationAlternates, value)),
         Option.map((feature) => ({
-            capacity: Option.match(measured.featured(feature, globalThis.Number.POSITIVE_INFINITY), { onNone: () => 0, onSome: Struct.get('gain') }),
+            capacity: Option.match(measured.applyFeature(feature, globalThis.Number.POSITIVE_INFINITY), { onNone: () => 0, onSome: Struct.get('gain') }),
             continuous: false,
-            take: (current: Measured, amount: number) => Option.match(current.featured(feature, amount), { onNone: () => current, onSome: ({ next, gain }) => next.gained('alternates', gain) }),
+            take: (current: Measured, amount: number) => Option.match(current.applyFeature(feature, amount), { onNone: () => current, onSome: ({ next, gain }) => next.gain('alternates', gain) }),
         })),
         Option.toArray,
     );
@@ -155,7 +155,7 @@ const finish = (measured: Measured) => {
     const { word: spaces, letter: letterWidth, glyph: glyphWidth } = widths(measured);
     const widening = Option.getOrElse(Number.divide(glyphWidth, original.glyph), () => spacing.glyph.desired);
     const wdth = Array.findFirst(measured.face.axes, ({ tag }) => widening !== 1 && tag === 'wdth');
-    const set = Option.match(wdth, { onNone: () => measured, onSome: ({ value }) => measured.reshaped(measured.run, measured.scales, measured.face.instance({ wdth: value * widening })) });
+    const set = Option.match(wdth, { onNone: () => measured, onSome: ({ value }) => measured.reshape(measured.run, measured.scales, measured.face.instance({ wdth: value * widening })) });
     const { base } = set;
     const scale = Option.getOrElse(Number.divide(glyphWidth, base.glyph), () => 1);
     const wordRatio = Option.getOrElse(Number.divide(spaces, base.word), () => spacing.word.desired);
@@ -186,4 +186,4 @@ const finish = (measured: Measured) => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { distribute, finish, type Item, lineWidth, MECHANISMS, Measured, prepared, ranks, SPACINGS, type Styled };
+export { distribute, finish, type Item, lineWidth, MECHANISMS, Measured, prepare, ranks, SPACINGS, type Styled };

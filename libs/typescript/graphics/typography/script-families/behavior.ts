@@ -20,7 +20,7 @@ interface Mechanism {
 }
 interface JustificationBehavior {
     readonly mechanism: string;
-    readonly prepared: (measured: Measured) => Measured;
+    readonly prepare: (measured: Measured) => Measured;
     readonly ranks: (style: TextStyle) => readonly number[];
     readonly mechanisms: (measured: Measured, rank: number) => readonly Mechanism[];
 }

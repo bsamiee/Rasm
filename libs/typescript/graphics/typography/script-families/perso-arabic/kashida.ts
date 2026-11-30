@@ -81,8 +81,8 @@ const lengthen = (run: Measured['run'], chosen: readonly number[], tatweels: num
 const insert = (measured: Measured, chosen: readonly number[], tatweels: number, scale: number): Measured => {
     const { shifted, run } = lengthen(measured.run, chosen, tatweels);
     const scales = [...measured.scales.entries().map(([cluster, ratio]) => [shifted(cluster, Number.isLessThanOrEqualTo), ratio] as const), ...chosen.flatMap((cluster) => Array.makeBy(tatweels, (index) => [shifted(cluster, Number.isLessThan) + index, scale] as const))];
-    const elongated = measured.reshaped(run, new Map(scales));
-    return elongated.gained(MECHANISM, elongated.shaped.advance - measured.shaped.advance);
+    const elongated = measured.reshape(run, new Map(scales));
+    return elongated.gain(MECHANISM, elongated.shaped.advance - measured.shaped.advance);
 };
 const eligible = (measured: Measured, rows: Parameters<typeof kashidaPlaces>[1], stretched: boolean, stage: (typeof rows)[number]['stage']) => {
     const { face, settings, run, shaped } = measured;
@@ -140,13 +140,13 @@ const elongate = (measured: Measured, elongation: Parameters<typeof solve>[0], c
     }).pipe(Option.getOrElse(() => measured));
 const probe = (current: Measured, cluster: number, left: number) => {
     const values = Option.toArray(Array.findFirst(current.shaped.glyphs, (each) => each.cluster === cluster)).flatMap(({ glyph }) => current.face.layout.variants(Layout.justificationAlternates, glyph));
-    const probes = Array.getSomes(values.map((_, index) => Option.map(current.featured(new Feature(Layout.justificationAlternates, index + 1, cluster, cluster + 1), left), ({ next, gain }) => next.gained(MECHANISM, gain))));
+    const probes = Array.getSomes(values.map((_, index) => Option.map(current.applyFeature(new Feature(Layout.justificationAlternates, index + 1, cluster, cluster + 1), left), ({ next, gain }) => next.gain(MECHANISM, gain))));
     return Option.getOrElse(Option.map(Option.liftPredicate(probes, Array.isArrayNonEmpty), Array.max(Order.mapInput(Order.Number, (measured: Measured) => measured.addedWidth(MECHANISM)))), () => current);
 };
 
 // --- [JUSTIFICATION]
 
-const kashidaPrepared = (measured: Measured) =>
+const kashidaPrepare = (measured: Measured) =>
     Option.match(elongationOf(measured.settings), {
         onNone: () => measured,
         onSome: (elongation) => elongate(measured, elongation, eligible(measured, elongation.places, false, 'text').map(Struct.get('cluster')), Option.none()),
@@ -166,7 +166,7 @@ const kashidaMechanisms = (measured: Measured, rank: number) =>
     });
 const kashidaJustification: JustificationBehavior = {
     mechanism: MECHANISM,
-    prepared: kashidaPrepared,
+    prepare: kashidaPrepare,
     ranks: kashidaRanks,
     mechanisms: kashidaMechanisms,
 };

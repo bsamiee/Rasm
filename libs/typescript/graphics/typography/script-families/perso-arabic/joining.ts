@@ -95,7 +95,7 @@ const nest: Calibration['kern'] = ({ text, preceding, following, left, right, si
     const named = { following: Array.take(joiningGroups(text.slice(following.span.start, following.word.end)), 2), preceding: Array.takeRight(joiningGroups(preceding.span.slice(text)), 1) };
     const { boundary, correction } = Array.findFirst(rows, (row) => named[row.side].some(({ group }) => row.groups.includes(group))).pipe(Option.getOrElse(() => fallback));
     const { ascender, descender } = preceding.face.metrics.extents.horizontal;
-    const bounded = (side === 'right' ? left : right).bounded(side, { slant: boundary.slant, top: Option.getOrElse(boundary.top, () => ascender), foot: Option.getOrElse(boundary.foot, () => descender) });
+    const bounded = (side === 'right' ? left : right).bound(side, { slant: boundary.slant, top: Option.getOrElse(boundary.top, () => ascender), foot: Option.getOrElse(boundary.foot, () => descender) });
     const [placedLeft, placedRight] = side === 'right' ? [bounded, right] : [left, bounded];
     const reach = Math.round(rise * left.bandsPerEm);
     const fits = Array.filterMap(Array.range(-reach, reach), (lift) => {
