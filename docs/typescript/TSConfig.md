@@ -79,7 +79,7 @@ Options that stay unwritten:
 Options for one case alone:
 - UXP programs take `lib` `es2023`, `dom`, and every `es2024` library except `es2024.promise`, as V8 11.8 of every UXP host lacks `Promise.withResolvers`
 - UXP programs take `types` `["node", "@adobe-uxp-types/uxp/with-protocol"]`, as `with-protocol` declares each `adobe:` module by re-exporting a Node one
-- UXP programs holding a `?inline` import add `vite/client` to `types`, which declares that import as a string
+- UXP programs holding a `with { type: 'macro' }` import reference their package's `tsconfig.node.json`, whose declaration output types the imported `.node.ts` export
 - Application packages map their `adobe:<app>` module in `paths` to their typings package, and each program reading their declarations states the same row, as `with-protocol` declares no application module
 - ExtendScript programs take `lib` `["es5"]`, as their hosts run ES3 with `es5-shim` and `es5-sham` loaded first
 - `UxpManifest.engine` names the Chrome release of the V8 every UXP host embeds, Vite `build.target` and swc `env.targets` both derive from it

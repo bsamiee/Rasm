@@ -46,6 +46,7 @@
         "@types/photoshop": "catalog:",
         "@typescript/native": "catalog:",
         "indesign-uxp-types": "catalog:",
+        "unplugin-macros": "catalog:",
         "uxp-after-effects": "catalog:",
         "vite": "catalog:"
     },

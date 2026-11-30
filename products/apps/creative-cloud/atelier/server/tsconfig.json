@@ -2,7 +2,7 @@
     "extends": "../../../../../tsconfig.base.json",
     "compilerOptions": {
         "noEmit": true,
-        "types": ["node", "vite/client"]
+        "types": ["node"]
     },
     "include": ["**/*", "package.json"],
     "references": [

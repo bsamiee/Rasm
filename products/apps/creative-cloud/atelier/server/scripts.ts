@@ -1,12 +1,11 @@
 import { homedir } from 'node:os';
-import dialogs from '@rasm/acrobat/scripting/dialogs.es5?inline';
 import { AcrobatEnvelope } from '@rasm/acrobat/scripting/envelope.node';
 import { Report, Row } from '@rasm/agent-report';
 import type { Target } from '@rasm/application-tools/target';
 import { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
 import { Completion } from '@rasm/extendscript/completion';
-import host from '@rasm/extendscript/host?inline';
 import { lower, originalLine } from '@rasm/extendscript/node';
+import { bundle } from '@rasm/extendscript/vite' with { type: 'macro' };
 import { AlertSuppression } from '@rasm/illustrator/scripting/alerts.es5';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
 import { AutomationServer } from '@rasm/macos-automation/client';
@@ -19,8 +18,6 @@ import { PluginsInfo, UXP_HOSTS, UxpManifest } from '@rasm/uxp/manifest';
 import { Evaluation } from '@rasm/uxp/requests';
 import { Array, Cache, Data, Duration, Effect, Exit, FileSystem, Function, Match, Option, Order, Path, Predicate, pipe, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import type { RpcGroup } from 'effect/rpc';
-import shim from 'es5-shim?inline';
-import sham from 'es5-shim/es5-sham.js?inline';
 import { Applications } from '#/applications';
 import { Declarations } from '#/declarations';
 
@@ -39,6 +36,10 @@ type Route = Data.TaggedEnum<{
 const UXP: Record.ReadonlyRecord<string, typeof DoScriptEnvelope> = { [UXP_HOSTS.ID.product]: DoScriptEnvelope };
 const EXTENDSCRIPT: Record.ReadonlyRecord<string, typeof AlertSuppression> = { [UXP_HOSTS.AI.product]: AlertSuppression };
 const AROUND = String(<A>(_: unknown, body: () => A): A => body());
+const HOST = await bundle('@rasm/extendscript/host', 'host');
+const DIALOGS = await bundle('@rasm/acrobat/scripting/dialogs.es5', 'dialogs');
+const SHIM = await bundle('es5-shim', 'shim');
+const SHAM = await bundle('es5-shim/es5-sham.js', 'sham');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -124,11 +125,11 @@ const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnTy
                         Effect.raceFirst(exited),
                         Effect.andThen(linked),
                     ),
-                Uxp: ({ parameter, script }) => execute({ direct: script.wrap(lowered, host, label), [parameter]: { _tag: 'enumerator', name: script.language } }),
-                Acrobat: () => execute({ direct: AcrobatEnvelope.wrap(lowered, host, dialogs) }),
+                Uxp: ({ parameter, script }) => execute({ direct: script.wrap(lowered, HOST, label), [parameter]: { _tag: 'enumerator', name: script.language } }),
+                Acrobat: () => execute({ direct: AcrobatEnvelope.wrap(lowered, HOST, DIALOGS) }),
                 Script: () =>
                     execute({
-                        direct: `(function (self) {\n${lowered}\nif (typeof Object.keys !== 'function') {\n${shim}\n${sham}\n}\n${host}\nreturn encodeURIComponent(host.reply(function () { return around(self, function () { return { result: body.call(self) }; }, host); }));\n})(this)`,
+                        direct: `(function (self) {\n${lowered}\nif (typeof Object.keys !== 'function') {\n${SHIM}\n${SHAM}\n}\n${HOST}\nreturn encodeURIComponent(host.reply(function () { return around(self, function () { return { result: body.call(self) }; }, host); }));\n})(this)`,
                     }),
             });
             return yield* Effect.catchTag(

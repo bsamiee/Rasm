@@ -1,15 +1,13 @@
-import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { layerDigest } from '@effect/platform-node/NodeCrypto';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { lower, originalLine, readCoreOmv, readOmv } from '@rasm/extendscript/node';
-import { inlineExtendScript } from '@rasm/extendscript/vite';
+import { bundle } from '@rasm/extendscript/vite';
 import { parse } from 'acorn';
 import { Array, Cause, Effect, FileSystem, Formatter, Layer, Match, Option, Path, PlatformError, Predicate, Ref, Schema, Sink, Stream, Struct } from 'effect';
 import { Zip } from 'effect/encoding';
 import { ChildProcessSpawner } from 'effect/process';
-import { build } from 'vite';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -65,8 +63,6 @@ const Expression: Schema.Codec<Expression> = Schema.Union([
     Schema.Struct({ op: Schema.Literals(['||', '&&']), left: Schema.suspend(() => Expression), right: Schema.suspend(() => Expression) }),
     Schema.Struct({ test: Schema.suspend(() => Expression), consequent: Schema.suspend(() => Expression), alternate: Schema.suspend(() => Expression) }),
 ]);
-const Inlined = Schema.Struct({ output: Schema.NonEmptyArray(Schema.Struct({ code: Schema.String })) });
-const InlineModule = Schema.Struct({ default: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -160,19 +156,13 @@ describe(lower, () => {
     );
 });
 
-describe(inlineExtendScript, () => {
+describe(bundle, () => {
     it.effect(
         'builds the host script as a strict ES3 script whose writer answers JSON',
         Effect.fnUntraced(function* () {
-            const host = fileURLToPath(import.meta.resolve('@rasm/extendscript/host'));
-            const built = yield* Effect.tryPromise({
-                try: () => build({ configFile: false, logLevel: 'silent', plugins: [inlineExtendScript(host, 'host')], build: { write: false, rolldownOptions: { input: `${host}?inline`, preserveEntrySignatures: 'exports-only', output: { format: 'es' } } } }),
-                catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)),
-            });
-            const { code } = Array.headNonEmpty((yield* Schema.decodeUnknownEffect(Inlined)(built)).output);
-            const script = yield* Effect.promise((): Promise<unknown> => import(`data:text/javascript,${encodeURIComponent(code)}`)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(InlineModule)));
-            yield* Effect.try({ try: () => parse(script.default, ES3), catch: (cause) => new Cause.UnknownError(cause, script.default) });
-            assert.strictEqual(runInNewContext(`${script.default}\nhost.stringify({ ink: [1, "two"] });`), '{"ink":[1,"two"]}');
+            const script = yield* Effect.tryPromise({ try: () => bundle.call({ id: import.meta.filename }, '@rasm/extendscript/host', 'host'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) });
+            yield* Effect.try({ try: () => parse(script, ES3), catch: (cause) => new Cause.UnknownError(cause, script) });
+            assert.strictEqual(runInNewContext(`${script}\nhost.stringify({ ink: [1, "two"] });`), '{"ink":[1,"two"]}');
         }),
     );
 });

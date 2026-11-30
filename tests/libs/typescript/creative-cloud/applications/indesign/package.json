@@ -13,7 +13,6 @@
         "@types/node": "catalog:",
         "effect": "catalog:",
         "indesign-uxp-types": "catalog:",
-        "vite": "catalog:",
         "vitest": "catalog:"
     }
 }

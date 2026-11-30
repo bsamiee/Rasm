@@ -110,8 +110,7 @@
         "@adobe-uxp-types/uxp": "catalog:",
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "indesign-uxp-types": "catalog:",
-        "vite": "catalog:"
+        "indesign-uxp-types": "catalog:"
     },
     "peerDependencies": {
         "effect": "catalog:peers"

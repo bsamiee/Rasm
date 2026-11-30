@@ -36,7 +36,7 @@ import indesign, {
     type XmlStory,
 } from 'adobe:indesign';
 import { Array, Context, Effect, Function, Option, Predicate, PubSub, Record, Result, Schema } from 'effect';
-import declarations from '#/scripting/declarations.node?inline';
+import { readModel } from '#/scripting/declarations.node' with { type: 'macro' };
 import { undoStep } from '#/scripting/undo.shared';
 import type { FindChangeMode } from '#/search/records.shared';
 
@@ -79,7 +79,7 @@ const DeclarationJson = Schema.fromJsonString(Declaration.Model);
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/application/InDesign', {
-    make: Effect.zipWith(Schema.decodeEffect(DeclarationJson)(declarations), PubSub.unbounded<readonly [string, Event]>(), (declared, hub) => {
+    make: Effect.zipWith(Schema.decodeEffect(DeclarationJson)(readModel()).pipe(Effect.orDie), PubSub.unbounded<readonly [string, Event]>(), (declared, hub) => {
         const inherit: <T extends object>(prototype: T) => T = Object.create;
         const domObject = owning('toSpecifier');
         const application = owning('menuActions');

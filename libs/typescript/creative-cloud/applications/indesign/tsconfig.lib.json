@@ -1,8 +1,7 @@
 {
     "extends": "../../platform/uxp/tsconfig.base.json",
     "compilerOptions": {
-        "paths": { "adobe:indesign": ["${configDir}/node_modules/indesign-uxp-types/flat/module.d.ts"] },
-        "types": ["node", "vite/client", "@adobe-uxp-types/uxp/with-protocol"]
+        "paths": { "adobe:indesign": ["${configDir}/node_modules/indesign-uxp-types/flat/module.d.ts"] }
     },
     "exclude": ["dist", "**/*.node.ts", "**/*.shared.ts"],
     "references": [
@@ -26,6 +25,9 @@
         },
         {
             "path": "./tsconfig.shared.json"
+        },
+        {
+            "path": "./tsconfig.node.json"
         }
     ],
     "nx": {

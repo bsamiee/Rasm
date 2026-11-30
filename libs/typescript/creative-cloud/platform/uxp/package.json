@@ -61,7 +61,8 @@
         "core-js": "catalog:",
         "culori": "catalog:",
         "image-size": "catalog:",
-        "jsonc-parser": "catalog:"
+        "jsonc-parser": "catalog:",
+        "unplugin-macros": "catalog:"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",

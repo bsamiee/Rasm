@@ -234,6 +234,10 @@
             "rules": { "typescript/no-implied-eval": "off", "typescript/no-unsafe-call": "off" }
         },
         {
+            "files": ["**/creative-cloud/platform/extendscript/vite.node.ts"], // unplugin-macros calls a macro export with its `MacroContext` as `this`
+            "rules": { "oxc/no-this-in-exported-function": "off" }
+        },
+        {
             "files": ["**/*.test.{ts,tsx}"],
             "plugins": ["vitest"],
             "rules": {

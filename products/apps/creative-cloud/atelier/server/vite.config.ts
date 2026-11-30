@@ -1,12 +1,12 @@
-import { createRequire, findPackageJSON } from 'node:module';
+import { findPackageJSON } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
-import { inlineExtendScript } from '@rasm/extendscript/vite';
 import { run } from '@rasm/process';
 import { checks } from '@rasm/vite/checks';
 import { singleExecutable } from '@rasm/vite/single-executable';
 import { Array, Effect, FileSystem, Struct } from 'effect';
+import Macros from 'unplugin-macros/vite';
 import type { Plugin, Rolldown, UserConfigFnPromise } from 'vite';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -24,7 +24,6 @@ const listFiles = (fs: FileSystem.FileSystem, root: string, kept: RegExp) =>
 export default Effect.fnUntraced(
     function* () {
         const directory = import.meta.dirname;
-        const resolved = createRequire(join(directory, 'package.json')).resolve;
         const [context, fs] = yield* Effect.all([Effect.context<Effect.Services<ReturnType<typeof run>>>(), FileSystem.FileSystem]);
         const compiler = Effect.map(Effect.fromNullishOr(findPackageJSON(`@typescript/typescript-${process.platform}-${process.arch}`, import.meta.resolve('@typescript/native/package.json'))), (found) => join(dirname(found), 'lib'));
         const assets = Effect.gen(function* () {
@@ -55,15 +54,7 @@ export default Effect.fnUntraced(
         } satisfies Plugin;
         return {
             build: { rolldownOptions: { output: { codeSplitting: false } } },
-            plugins: [
-                checks(),
-                declarations,
-                inlineExtendScript(resolved('@rasm/extendscript/host'), 'host'),
-                inlineExtendScript(resolved('@rasm/acrobat/scripting/dialogs.es5'), 'dialogs'),
-                inlineExtendScript(resolved('es5-shim'), 'shim'),
-                inlineExtendScript(resolved('es5-shim/es5-sham.js'), 'sham'),
-                yield* singleExecutable(join(directory, 'main.ts'), 'server'),
-            ],
+            plugins: [checks(), Macros(), declarations, yield* singleExecutable(join(directory, 'main.ts'), 'server')],
         };
     },
     Effect.provide(layer),

@@ -61,7 +61,7 @@ Packages compiling more than one TypeScript program mark each file's runtime by 
 - `.node.ts` runs on Node, `.es5.ts` in ExtendScript or Acrobat JavaScript
 - `.shared.ts` runs in every runtime of its package, its program reading no runtime's types
 - Each runtime takes one TypeScript program selecting its files by suffix
-- UXP code reads a value only Node computes through a `?inline` import of a `.node.ts` module, and `@rasm/uxp/vite` inlines the text its `inline` effect yields
+- UXP code reads a value only Node computes through a `with { type: 'macro' }` import of a `.node.ts` export, and `@rasm/uxp/vite` runs that export at build and inlines its return value
 - `uxp` names the UXP platform package alone
 
 ## [07]-[PLACEMENT]

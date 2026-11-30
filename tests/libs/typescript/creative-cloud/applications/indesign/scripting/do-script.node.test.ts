@@ -1,11 +1,9 @@
-import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { assert, it } from '@effect/vitest';
 import { Completion } from '@rasm/extendscript/completion';
-import { inlineExtendScript } from '@rasm/extendscript/vite';
+import { bundle } from '@rasm/extendscript/vite';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
 import { Array, Cause, Context, Effect, Formatter, Layer, Schema, Struct } from 'effect';
-import { build } from 'vite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,22 +13,12 @@ const CLOSED = { constructorName: 'Page', isValid: false, name: 'gone', toSpecif
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Inlined = Schema.Struct({ output: Schema.NonEmptyArray(Schema.Struct({ code: Schema.String })) });
 const Answer = Schema.fromJsonString(Completion);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class HostLibrary extends Context.Service<HostLibrary, string>()('@rasm/test-indesign/scripting/do-script.node.test/HostLibrary') {
-    static readonly layer = Effect.gen(function* () {
-        const host = fileURLToPath(import.meta.resolve('@rasm/extendscript/host'));
-        const built = yield* Effect.tryPromise({
-            try: () => build({ configFile: false, logLevel: 'silent', plugins: [inlineExtendScript(host, 'host')], build: { write: false, rolldownOptions: { input: `${host}?inline`, preserveEntrySignatures: 'exports-only', output: { format: 'es' } } } }),
-            catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)),
-        });
-        const { code } = Array.headNonEmpty((yield* Schema.decodeUnknownEffect(Inlined)(built)).output);
-        const inlined = yield* Effect.promise((): Promise<{ readonly default: unknown }> => import(`data:text/javascript,${encodeURIComponent(code)}`));
-        return yield* Schema.decodeUnknownEffect(Schema.String)(inlined.default);
-    }).pipe(Layer.effect(HostLibrary));
+    static readonly layer = Effect.tryPromise({ try: () => bundle.call({ id: import.meta.filename }, '@rasm/extendscript/host', 'host'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) }).pipe(Layer.effect(HostLibrary));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
