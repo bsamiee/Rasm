@@ -117,7 +117,7 @@ Blender extension loading and bundled packages:
 Environments and tool sources of each task:
 - `python.uv_venv_auto = "source"` of mise exports the `.venv` of the uv root around the shell's folder as `VIRTUAL_ENV`, which ty and mypy rank first
 - Processes keep the `VIRTUAL_ENV` their shell exported, and ty or mypy started outside `uv run` in another uv root checks against that root's `site-packages`
-- `@rasm/nx-uv` runs ty once per uv root and mypy, refurb, and pytest once per member, through `uv run --frozen --exact --no-active`
+- `@rasm/nx-uv` runs ty once per uv root and mypy, refurb, vulture, and pytest once per member, through `uv run --frozen --exact --no-active`
 - Option `environmentPath` of `nx.json` places one environment per member and dependency group at `.cache/uv-environments/<member>/<group>`
 - Tools a member itself declares run in `<member>/.venv` there, and each member's `.mypy_cache`, `.refurb_cache`, and `.pytest_cache` sit beside its environments
 - `uv run --isolated` builds a temporary environment per run where `environmentPath` is absent
@@ -126,8 +126,8 @@ Environments and tool sources of each task:
 - Locks behind their manifests leave each member a project with no checker, test, or build target, and one warning names the lock and `uv lock`
 - Members take a checker or `test--pytest` target where uv resolves the tool for them, from their dependencies or the first group of theirs or their root holding it
 - `nx clean <member> -c cache` empties the member's folder under `environmentPath`, removes its `__pycache__` folders, and removes the `.venv` of a uv root, which `mise install` syncs again
-- `ruff` and `tombi` come from mise `[tools]` and `vulture` from the root `dev` group on `PATH`, as hk runs them over the files or member folder it names
-- Root `.venv` runs no Nx task and serves `pixi run --locked python`, `rg` over `site-packages`, editors, ty's language server, hand `uv run`, and hk's vulture
+- `ruff` and `tombi` come from mise `[tools]`, as hk runs them over the files it names
+- Root `.venv` runs no Nx task and serves `pixi run --locked python`, `rg` over `site-packages`, editors, ty's language server, and hand `uv run`
 - Task environments hold their members, every extra, and the group stating their tool alone, as each `uv run` passes `--no-default-groups`
 - `default-groups = "all"` reaches the shared `.venv` and hand commands targeting the root project alone
 - `UV_PYTHON_PREFERENCE = "only-managed"` in mise `[env]` limits uv to Pythons it installs itself

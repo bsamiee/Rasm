@@ -18,6 +18,7 @@ const CHECKERS = {
     ty: {
         verb: 'check',
         once: true,
+        resolves: true,
         variables: ['TY_UV', 'TY_CONFIG_FILE'],
         plugins: undefined,
         configs: ['ty.toml', 'pyproject.toml'],
@@ -33,6 +34,7 @@ const CHECKERS = {
     mypy: {
         verb: 'check',
         once: false,
+        resolves: true,
         variables: ['MYPYPATH'],
         plugins: undefined,
         configs: MYPY,
@@ -48,6 +50,7 @@ const CHECKERS = {
     refurb: {
         verb: 'check',
         once: false,
+        resolves: true,
         variables: ['MYPYPATH'],
         plugins: 'refurb.plugins',
         configs: MYPY,
@@ -60,9 +63,26 @@ const CHECKERS = {
         description: 'Reports the findings of the member with refurb over a mypy build',
         help: 'refurb --help',
     },
+    vulture: {
+        verb: 'check',
+        once: false,
+        resolves: false,
+        variables: [],
+        plugins: undefined,
+        configs: ['pyproject.toml'],
+        settings: FIXED,
+        table: 'vulture',
+        matches: ['*.py'],
+        sources: ['*.py'],
+        folder: (_: string, base: string) => base,
+        command: (paths: readonly string[], { config }: Flags) => ['vulture', ...flagged('--config', config), ...paths],
+        description: 'Reports the code of the member nothing reads with vulture, under the nearest [tool.vulture] table',
+        help: 'vulture --help',
+    },
     pytest: {
         verb: 'test',
         once: false,
+        resolves: true,
         variables: ['PYTEST_ADDOPTS', 'PYTEST_PLUGINS', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD'],
         plugins: undefined,
         configs: [...Record.keys(PYTEST), 'conftest.py'],
@@ -135,6 +155,20 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
                 },
             ),
         ];
+        const resolving = [
+            PLATFORM,
+            '^default',
+            ...Array.match(
+                stated.projects.filter((name) => name !== member.name),
+                {
+                    onEmpty: () => [],
+                    onNonEmpty: (projects) => [
+                        { input: 'default', projects },
+                        { input: 'default', projects, dependencies: true },
+                    ],
+                },
+            ),
+        ];
         const target: TargetConfiguration = {
             command: line(argv),
             options: { cwd, ...Option.match(environment, { onNone: () => ({}), onSome: (at) => ({ env: { UV_PROJECT_ENVIRONMENT: posix.relative(member.workspace, at) } }) }) },
@@ -144,20 +178,9 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
                 ...built,
                 ...Array.cartesianWith(Array.dedupe([cwd, ...stated.paths, ...Array.fromNullishOr(stated.config).map(posix.dirname)].flatMap(above)), row.configs, (at, file) => posix.join('{workspaceRoot}', at, file)),
                 ...row.variables.map((env) => ({ env })),
-                PLATFORM,
                 { runtime: line(['uv', '--color', 'never', 'python', 'find', '--show-version', '--directory', member.workspace]) },
-                '^default',
                 ...project,
-                ...Array.match(
-                    stated.projects.filter((name) => name !== member.name),
-                    {
-                        onEmpty: () => [],
-                        onNonEmpty: (projects) => [
-                            { input: 'default', projects },
-                            { input: 'default', projects, dependencies: true },
-                        ],
-                    },
-                ),
+                ...(row.resolves ? resolving : []),
                 { externalDependencies: [] },
             ],
             metadata: { description: row.description, help: { command: `uv run ${row.help}`, example: {} } },
