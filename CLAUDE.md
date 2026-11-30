@@ -1,42 +1,33 @@
 # [MONOREPO_STANDARDS]
 
+At the start of a session, before acting on a prompt or message, list the following:
+- TOOLING: List every MCP server and Plugin available to you
+- MAPPING: List all root level files and folders to a depth of 2 (to see all folders nested within the 1st level of folders)
+
 @README.md
 
 - Every language uses functional programming: domain logic stays pure and expression-oriented, imperative code stays at system boundaries
-- Data dependency decides composition: dependent operations bind and short-circuit, independent operations combine and accumulate every error
 - Defects and findings are fixed at their cause, never suppressed, lowered, or guarded
 - Removals delete every mention and adjust each consumer to the absence, nothing stands in for removed content
 - Apps and windows an agent opens take no focus and stay behind the user's work, inside or outside the project unless requested
 - Settings differing by project, platform, or build mode use the tool's own switch (profile, condition, glob, per-OS file), never a script or flag
 - Tasks and sessions delete scratch files written to reach a result (downloads, extractions, captures, conversions) once the result is recorded
 - Tests are written only at the user's request
-- Each change is one atomic commit made as soon as the change is done, holding that change's hunks alone, as other agents edit the same tree at once
-- Pushes go out once, after every running agent's commits land and the workspace checks pass, never per commit
 
 ## [01]-[TOOLING]
 
 [TOOL_ROUTING]:
 - ALWAYS load the coding skill of each language a change writes or reviews
 - Use `claudeCodeDocs`/`openaiDeveloperDocs`/`googleDeveloperDocs` MCP for any fact about Claude Code, Codex, or Antigravity, configuration included
-- Use `chrome:browser` skill for any work in the user's Chrome, web pages and chrome:// pages alike
 - Use `Atelier` app to drive all work inside Adobe apps (InDesign, Illustrator, Photoshop, Acrobat, etc)
 - Use `Rasad` app to drive all work inside any app, in place of computer use, `osascript`, or System Events, `Atelier` is used for Adobe apps
-- Use `blender:host` skill for any work against a live Blender or a `bpy` member of the installed build
-- Use `cpp:unreal` skill for any work against a running Unreal Engine, its debugging, reloads, and logs
-- Use `rhino:host` skill for any work against a live Rhino document, `.3dm` file, or Grasshopper 2 canvas
-- Use `tool:inspect` skill for a vendor host fact its docs lack or contradict, read from installed files, logs, and binaries before any launch
-- Use `code:rebuild` skill whenever code or configuration is written, rebuilt, or judged for quality
-- Use `code:reduce` skill for focused passes cutting a target's lines, declarations, exports, and nesting
 - Use `search:web` skill for any fact outside the repository
 - Use `search:code` skill for any fact regarding an external dependency
-- Use `terminal:history` skill before rerunning, re-deriving, or asking what earlier work ran, printed, found, or settled
-- Use `tool:google` skill for any Google account or service, every account holding every scope
-- Use `tool:phone` skill for any work reading or driving the owner's paired iPhone
 - Use `writing:prose` skill for when writing, editing, or reviewing prose of any kind
-- Use `dotnet:codelens` skill to read, trace, or change any file in a .NET solution
-- Use `nx build`/`nx test` for Xcode builds and tests, `xcrun simctl` and `xcresulttool` for simulators and results
 
 [CLI_TOOLING]:
+
+- Use `nx build`/`nx test` for Xcode builds and tests, `xcrun simctl` and `xcresulttool` for simulators and results
 
 | [INDEX] | [TOOL]      | [GUIDANCE]                                                                                                                |
 | :-----: | :---------- | :------------------------------------------------------------------------------------------------------------------------ |
@@ -56,41 +47,25 @@
 
 Values come from the code, host, or package that already states them:
 - Code calls the API that provides a capability directly, and a layer adding what it lacks attaches where that API's own adapters do
+- ALWAYS derive values and logic from the host, packages, and declarations, a hand-rolled, hardcoded, or wrapped form of them is a defect
 - ALWAYS make invalid states unrepresentable at construction, every consumer receives a validated value without re-validating it
 - ALWAYS reference members by compiler-checked symbol or generated accessor, never a name string, hand-written lookup per member, or custom generator
 - ALWAYS derive values from the operation and its target, a caller passing what the operation knows (value, flag, description) is a defect
-
-## [03]-[DEPENDENCY_POLICY]
+- NEVER let a string decide behavior: rebuild the logic over the value it stands for, never an enum renaming the strings
+- NEVER nest code more than 3 levels, flatten it by rebuilding the logic chain, never by extracting helpers or forwarding
+- Checkers report defects: a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
+- Libraries solve their field's problem once in general form, callers pick paths, policy, runtime, and transport, and products adapt to them
+- Products keep only logic no other product needs, extend a field's library in its general form, and never import, call, or stand in for another
+- Category folders name a field outliving their members, never a mechanism, a project is one capability, and its folders group files of one concept
 
 [DEPENDENCY_SOURCES]: External dependencies, SDKs, and APIs are primary sources
+- ALWAYS treat external packages as first class: newest release, every capability integrated, deep usage over surface usage
 - ALWAYS group project file items and dependency rows by responsibility and order each group consistently
 - ALWAYS close a dependency gap with a package, its configuration, a newer release, or a typed decode at the boundary, never a copy of its types
 - ALWAYS target the newest package, host, and language release, prereleases included, an older release from memory is a defect
-- ALWAYS pin versions in locks, root catalogs, or root settings lines catalog rows read, a missing dependency joins its declaring file, entries stay
 - ALWAYS reference a package directly in every project that names its types, a transitive reference supplies no global using, alias, or analyzer
 
-## [04]-[CODE_QUALITY]
-
-Architecture: no flat folders, no tiny or oversized files, no `.d.ts`, no `src/`, no coined names (`writing:prose`):
-- Rebuild code with its consumers
-- Reduce surface (internal and external), lines, and logic by removing content and folding its capability into a smaller surface, never into nesting
-- Category folders name a field outliving their members, never a mechanism, a project is one capability, and its folders group files of one concept
-- Libraries solve their field's problem once in general form, callers pick paths, policy, runtime, and transport, and products adapt to them
-- Products keep only logic no other product needs, extend a field's library in its general form, and never import, call, or stand in for another
-- Checkers report defects: a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
-- Public API and capability a plan names never go for lacking readers, reader count folds private declarations alone, weak API is rebuilt in place
-- New code adds a capability the existing code lacked, at the depth and quality of the code it joins
-
-- ALWAYS treat external packages as first class: newest release, every capability integrated, deep usage over surface usage
-- ALWAYS derive values and logic from the host, packages, and declarations, a hand-rolled, hardcoded, or wrapped form of them is a defect
-- NEVER let a string decide behavior: rebuild the logic over the value it stands for, never an enum renaming the strings
-- NEVER nest code more than 3 levels, flatten it by rebuilding the logic chain, never by extracting helpers or forwarding
-- Declared structs, enums, types, constants, and strings stay only where no host, package, or declaration states their fact and they remove logic
-- Fewer, richer objects: one object replaces objects of different types, and consumers are rebuilt to its shape
-- Values and control flow are algebraic: one parameterized value, field, or member replaces a family of near-identical ones
-- Logic walks and parses its input once, bounds recursion, and looks keyed data up by key, never a repeated pass or linear search
-
-## [05]-[FILE_ORGANIZATION]
+## [03]-[FILE_ORGANIZATION]
 
 Source files group declarations into sections and a type's members into groups named by what they do, `<marker>` is the language's line comment:
 

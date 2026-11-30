@@ -37,6 +37,8 @@ Rasm/
 ├── infra/                    # Pulumi programs for the repository, machines, and hosting
 ├── plugins/                  # Agent harness plugins, shared or per host
 ├── docs/                     # Repo guides and standards by topic and language
+├── Rasm.xcworkspace/         # Swift, one Xcode build folder and package clone for every app and root package
+├── Package.swift             # Swift workspace and central package catalog
 ├── nx.json                   # Nx plugins, release, and conformance
 ├── package.json              # TypeScript
 ├── pnpm-workspace.yaml       # TypeScript workspace and central package catalog
@@ -52,16 +54,14 @@ Rasm/
 ├── Directory.Build.props     # .NET
 ├── Directory.Build.targets   # .NET
 ├── NuGet.config              # .NET
-├── Package.swift             # Swift workspace and central package catalog
-├── Rasm.xcworkspace/         # Swift, one Xcode build folder and package clone for every app and root package
-├── Cargo.toml                # Rust workspace and central package catalog
-├── rust-toolchain.toml       # Rust
-├── .cargo/                   # Rust
 ├── CMakeLists.txt            # C++ workspace
 ├── CMakePresets.json         # C++
 ├── vcpkg.json                # C++ central package catalog
 ├── sgconfig.yml              # ast-grep
 ├── .editorconfig
+├── Cargo.toml                # Rust workspace and central package catalog
+├── rust-toolchain.toml       # Rust
+├── .cargo/                   # Rust
 ├── .github/
 ├── .config/                  # Tool configuration
 ├── .claude-plugin/           # Marketplace for Claude Code and Codex
@@ -77,10 +77,11 @@ Rasm/
 - Tool behavior comes from its source and docs at the installed version, and configuration sets only what departs from it
 - Tools read configuration from `.config/` where a setting names its path, else from their fixed path, and checkers report every finding as an error
 - Each ecosystem pins every version, root tooling included, in its root catalog and lock, and targets build from the committed lock
-- State sits in the folder its lifetime matches, inside the folder a cache saves or outside the folder a reinstall replaces
 - Changes start from reading the file and log line their claim cites, as docs and reviews state facts those files contradict
 - `hk check <paths>` and `hk fix <paths>` run `.config/hk.pkl` steps over named paths and its `commit-msg` hook over commit messages
 - Checkers reading named files or folders run as hk steps, tools reading an environment or repository as cached Nx targets, neither calling the other
+- `Doppler` project `rasm` and 1Password `op` hold every secret
+- SQL schemas reconcile the live database to owning types with no migration files, and drop or retype only what an owning type retires
 
 ## [03]-[FLOW]
 
@@ -140,16 +141,11 @@ mise installs every tool, `[env]` holds process variables, and `[bootstrap]` hol
 - `mise bootstrap` configures a machine for the workspace after a clone or a pull changing a `[bootstrap]` table
 - `mise install` installs every tool and project dependency and sets the rustup default to the pinned toolchain
 - `mise install` runs `cargo clean` in a checkout with a build folder another compiler wrote, read from the `.rustc_info.json` Cargo keeps there
-- New compilers rebuild every crate beside the old one's artifacts Cargo keeps, and a new Rust toolchain prunes the old one with its compiler source
 - `.config/mise.toml` `[tools]` rows stay at `latest` where a backend lists releases, and a `version_regex` excludes development builds and release candidates missing a locked platform
 - Platform rows sit in the `.config/mise.<os>.toml` mise loads, as only a file limits a row to one OS
-- `.config/mise/locks/` holds the dependency lock mise writes for each npm and PyPI tool row, and a locked install fails without it
-- Checkers a uv or pnpm catalog can hold sit there, never in an npm or PyPI tool row
 - Targets `check--mise` and `fix--mise` run `mise lock --check` and `mise lock` per locked environment, as a row a lock lacks fails locked installs
 - Lockfiles stay unwritten once one tool fails on a `lockfile_platforms` platform, so each row takes a source publishing every locked platform per release
-- LLVM comes from its release archives on Linux and Windows and from conda-forge on macOS, as LLVM publishes no macOS archive for some releases
 - `[env]` rows calling `exec()` take no `tools = true`, which multiplies their cost in every mise process, and run commands of the inherited PATH
-- `Doppler` project `rasm` and 1Password `op` hold every secret
 
 ## [05]-[WORKSPACES]
 
@@ -165,6 +161,7 @@ Projects inherit versions and settings from their ecosystem root:
 |  [06]   | C++         | LLVM rows of mise, `vcpkg.json` `builtin-baseline`         | `CMakeLists.txt` flags, `CMakePresets.json` presets       |
 
 Roots split, nest, or hold more where a host or tool decides:
+- LLVM comes from its release archives on Linux and Windows and from conda-forge on macOS, as LLVM publishes no macOS archive for some releases
 - Each uv root resolves one Python range, host Pythons take a root pinned to what each host bundles, and shared members require the lowest version
 - `[tool.uv]` applies from the root being locked alone, and nested uv roots take a `[deps.<root>]` mise row
 - Pixi supplies native libraries for sdists, and `pixi run --locked python` runs Python with them on the library search path
@@ -177,7 +174,6 @@ Roots split, nest, or hold more where a host or tool decides:
 - Xcode app projects build through root `Rasm.xcworkspace`, as projects built apart each clone every package and compile it again
 - Root `Package.swift` builds and tests in that workspace through shared scheme `Rasm-Package`, which lists every module, in place of SwiftPM
 - Scheme `Rasm-Package` tests through default plan `.config/Rasm-Package.xctestplan`, and `.config/Performance.xctestplan` measures
-- Plans list test targets by name
 - Nx project `Rasm-Package` at `Rasm.xcworkspace` holds the root package's Swift and Xcode targets, and root project `rasm` holds none
 - Workspace `Package.resolved` links to the root one, which `swift package update` moves and `xcodebuild` reads and writes through the link
 - User default `IDEPackageOnlyUseVersionsFromResolvedFile` of mise `[bootstrap]` holds Xcode windows to resolved versions, as builds are
@@ -187,11 +183,11 @@ Roots split, nest, or hold more where a host or tool decides:
 - App projects base each configuration on `.config/app.xcconfig`, which sets app signing and packaging and includes both other xcconfig files
 - C++ packages each declare their own `project()`, and toolchain, presets, CI, and release stay whole before any package exists
 - Unreal plug-ins sit beside the project enabling them, and name each C++ package they build with their engine's compiler in `.uplugin` `nx.packages`
-- SQL schemas reconcile the live database to owning types with no migration files, and drop or retype only what an owning type retires
 
 ## [06]-[NX]
 
 Nx runs project-level work over a graph its plugins infer:
+- Use `docs/Nx.md` for Nx behavior plugins and `nx.json` rows rely on
 - Plugins use what Nx and its official plugins provide, and behavior an `nx.json` field or plugin option can state stays out of plugin code
 - Plugins infer every project, target, and dependency from manifests and tool output, and manifest `nx` tables add only facts no tool reports
 - Plugin globs match only files marking a project at their path, as a changed match reconfigures its project and a deleted one selects every task
@@ -206,7 +202,6 @@ Nx runs project-level work over a graph its plugins infer:
 - Tools keep their own incremental state, and Nx caches results around it in one remote cache that pull request runs read alone
 - `nx sync` writes executor schemas and tsconfig `references`, and non-terminal runs outside CI stop on stale ones until it runs, never `--skip-sync`
 - `nx conformance:check` runs `nx.json` conformance rules over the graph and every target
-- Use `docs/Nx.md` for Nx behavior plugins and `nx.json` rows rely on
 
 `nx <target> <project>` runs one project, each target one operation in every ecosystem:
 - `codegen` writes source a project's tools derive from its schemas and configuration
