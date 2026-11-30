@@ -1,136 +1,166 @@
 # [MEMORY]
 
-## [01]-[OWNERSHIP]
+Covers where data sits and how hot passes read it, from storage and field layout to kernels, lanes, parallel accumulation, byte formats, and checked sizes.
 
-Lease length selects storage, and no view outlives the owner it reads:
+## [01]-[STORAGE]
 
-| [INDEX] | [LEASE]                                    | [TYPE]                                                                     |
-| :-----: | :----------------------------------------- | :------------------------------------------------------------------------- |
-|  [01]   | One call                                   | `std::span<const T>` input, `std::span<T>` destination, `std::mdspan` grid |
-|  [02]   | Scratch of one call, bound at compile time | `std::array<T, N>` local                                                   |
-|  [03]   | Scratch of one call, sized by its data     | `std::pmr::vector<T>` over the caller's memory resource                    |
-|  [04]   | Scratch reused across calls                | `std::vector<T>` member cleared per call, capacity kept                    |
-|  [05]   | Scratch of a parallel pass                 | One `std::vector<T>` under a `std::mdspan`, a row per band                 |
-|  [06]   | Storage a receiver keeps                   | `std::vector<T>` by value, moved into place                                |
-|  [07]   | Text a C call or formatter fills           | `std::string` grown through `resize_and_overwrite`                         |
-|  [08]   | Storage a host or the OS allocates         | Move-only owner releasing it once, views from its accessors                |
+Storage comes from the shortest lifetime covering every read of it:
 
-- Owners outlive every view and every worker reading one, so a `std::jthread` crew is declared after the storage it borrows
-- `std::span<const T>` refuses writes through itself alone, and another view of the same storage still writes it
+| [INDEX] | [LIFETIME]                           | [STORAGE]                                                         |
+| :-----: | :----------------------------------- | :---------------------------------------------------------------- |
+|  [01]   | One call, size fixed at compile time | `std::array<T, N>` local                                          |
+|  [02]   | One call, size from its data         | `std::pmr` container over the caller's memory resource            |
+|  [03]   | Each call of a repeated operation    | Member container cleared per call, capacity kept                  |
+|  [04]   | Each event of an engine              | Member `std::pmr::monotonic_buffer_resource` over a member buffer |
+|  [05]   | One share of a parallel loop         | Local of the function each share calls                            |
+
+- `std::pmr::monotonic_buffer_resource::release()` frees upstream chunks and rewinds the initial buffer, so an event fitting it allocates nothing
+- Use `references/ownership.md` for functions taking their caller's memory resource
 
 ## [02]-[LAYOUT]
 
-Fields sit in descending alignment:
+Fields sit in descending alignment, as each field pads to its own alignment:
 
 ```cpp
 #include <cstdint>
 
+namespace rasm::rhino {
+
 struct Loose {
     bool selected;
-    std::uint64_t object;
-    std::uint16_t material;
-    float depth;
+    double depth;
+    std::uint16_t grip;
+    std::uint32_t object;
 };
 
 struct Dense {
-    std::uint64_t object;
-    float depth;
-    std::uint16_t material;
+    double depth;
+    std::uint32_t object;
+    std::uint16_t grip;
     bool selected;
 };
 
 static_assert(sizeof(Loose) == 24 && sizeof(Dense) == 16);
+
+}
 ```
 
-Both hold one sample of a render's object, depth, and material channels. `clang++ -c -o /dev/null -Xclang -fdump-record-layouts-simple <file>` prints size, alignment, and field offsets of each record a unit uses, and `-Wpadded` names each padded field.
+Both hold one pick candidate: its depth as `ON_PickPoint::m_depth` states it, the object's runtime serial, a grip index, and its selection. `Loose` pads 7 bytes before `depth` and 2 before `object`, and `Dense` drops both. `clang++ -std=c++2c -c -o /dev/null -Xclang -fdump-record-layouts-complete <file>` prints each field's offset and each complete record's size and alignment, and `-Wpadded` names each padding the compiler adds.
 
 ## [03]-[COLUMNS]
 
-Fields a pass reads without their neighbors are one array each, behind a type that keeps their lengths equal:
+Fields a pass reads without their neighbors are one array each, behind a type keeping their lengths equal:
 
 ```cpp
 #include <algorithm>
-#include <array>
+#include <cmath>
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <vector>
 
+namespace rasm::rhino {
+
+struct Point3f {
+    float x;
+    float y;
+    float z;
+};
+
+struct Vector3f {
+    float x;
+    float y;
+    float z;
+};
+
 class Mesh {
 public:
-    auto add(std::array<float, 3> vertex, std::array<float, 3> normal, std::uint32_t color) -> void {
+    auto add(Point3f vertex, Vector3f normal, std::uint32_t color) -> void {
         vertices_.push_back(vertex);
         normals_.push_back(normal);
         colors_.push_back(color);
     }
 
-    [[nodiscard]] auto vertices() const noexcept [[clang::lifetimebound]] -> std::span<const std::array<float, 3>> { return vertices_; }
+    template <typename Self>
+    auto vertices(this Self& self [[clang::lifetimebound]]) noexcept {
+        return std::span{self.vertices_};
+    }
 
 private:
-    std::vector<std::array<float, 3>> vertices_;
-    std::vector<std::array<float, 3>> normals_;
+    std::vector<Point3f> vertices_;
+    std::vector<Vector3f> normals_;
     std::vector<std::uint32_t> colors_;
 };
 
-[[nodiscard]] inline auto floor_of(const Mesh& mesh) -> std::optional<float> {
+inline auto measure(const Mesh& mesh, Point3f grip, float radius, std::span<float> distances) -> void {
     const auto vertices = mesh.vertices();
-    const auto lowest = std::ranges::min_element(vertices, {}, [](const std::array<float, 3>& vertex) { return vertex[2]; });
-    return lowest == vertices.end() ? std::nullopt : std::optional{(*lowest)[2]};
+    const auto destination = distances.first(vertices.size());
+    std::ranges::transform(vertices, destination.begin(), [grip, radius](const Point3f& vertex) { return std::hypot(vertex.x - grip.x, vertex.y - grip.y, vertex.z - grip.z) / radius; });
+}
+
 }
 ```
 
-openNURBS keeps mesh vertices, normals, and colors as separate arrays (`m_V`, `m_N`, `m_C`), and `floor_of` loads vertices alone, leaving normals and colors out of the cache.
+openNURBS stores `ON_Mesh` vertices, normals, and colors the same way, in `m_V`, `m_N`, and `m_C`. `measure` writes each vertex's distance from a grip as a fraction of the falloff radius and loads positions alone, where an array of whole vertices carries each normal and color through the cache beside its position. `first(vertices.size())` traps under libc++ hardening where the caller's destination is short.
+
+- Fields a hot pass never reads (a name, a creation time) sit in another column or behind an index, off each cache line the pass loads
 
 ## [04]-[HANDLES]
 
-References into a pool that reuses its slots are an index with a generation:
+References into a pool reusing its slots are an index with a generation:
 
 ```cpp
+#include <concepts>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <optional>
+#include <type_traits>
 #include <utility>
 #include <vector>
+
+namespace rasm::rhino {
 
 struct Slot {
     std::uint32_t index;
     std::uint32_t generation;
-
-    friend constexpr auto operator==(Slot, Slot) noexcept -> bool = default;
 };
 
-template <typename Value>
+template <std::move_constructible Value>
 class Pool {
 public:
-    [[nodiscard]] constexpr auto add(Value value) -> std::optional<Slot> {
+    template <std::invocable<Slot> Make>
+        requires std::same_as<std::invoke_result_t<Make, Slot>, Value>
+    constexpr auto add(Make make) -> std::optional<Slot> {
         if (!free_.empty()) {
-            const auto index = free_.back();
+            const Slot slot{.index = free_.back(), .generation = generations_[free_.back()]};
             free_.pop_back();
-            values_[index].emplace(std::move(value));
-            return Slot{.index = index, .generation = generations_[index]};
+            values_[slot.index].emplace(std::invoke(std::move(make), slot));
+            return slot;
         }
         if (!std::in_range<std::uint32_t>(values_.size())) {
             return std::nullopt;
         }
-        const auto index = static_cast<std::uint32_t>(values_.size());
-        values_.emplace_back(std::move(value));
-        generations_.push_back(0);
-        return Slot{.index = index, .generation = 0};
+        const Slot slot{.index = static_cast<std::uint32_t>(values_.size()), .generation = 1};
+        values_.emplace_back(std::invoke(std::move(make), slot));
+        generations_.push_back(slot.generation);
+        return slot;
     }
 
-    [[nodiscard]] constexpr auto find(Slot slot) noexcept [[clang::lifetimebound]] -> std::optional<Value&> {
-        return slot.index < values_.size() && generations_[slot.index] == slot.generation ? std::optional<Value&>{*values_[slot.index]} : std::nullopt;
+    template <typename Self>
+    constexpr auto find(this Self& self [[clang::lifetimebound]], Slot slot) noexcept {
+        using Found = std::optional<std::remove_reference_t<decltype(*self.values_.front())>&>;
+        return slot.index < self.values_.size() && self.generations_[slot.index] == slot.generation ? Found{*self.values_[slot.index]} : Found{};
     }
 
-    constexpr auto remove(Slot slot) -> void {
+    constexpr auto remove(Slot slot) -> std::optional<Value> {
         if (!find(slot)) {
-            return;
+            return std::nullopt;
         }
-        values_[slot.index].reset();
         generations_[slot.index] += 1;
         if (generations_[slot.index] != std::numeric_limits<std::uint32_t>::max()) {
             free_.push_back(slot.index);
         }
+        return std::exchange(values_[slot.index], std::nullopt);
     }
 
 private:
@@ -138,32 +168,49 @@ private:
     std::vector<std::uint32_t> generations_;
     std::vector<std::uint32_t> free_;
 };
-```
 
-Slots survive growth of `values_`, and a slot removed and reused answers `std::nullopt` to its old holder. Removal destroys the value at once, and a slot whose generation reaches its maximum retires, so no generation a stale holder keeps comes back.
+static_assert([] {
+    Pool<std::uint32_t> pool;
+    const Slot first = *pool.add([](Slot) { return std::uint32_t{7}; });
+    const auto removed = pool.remove(first);
+    const Slot second = *pool.add([](Slot slot) { return slot.generation; });
+    return !pool.find(Slot{}) && removed == 7U && !pool.find(first) && second.index == first.index && *pool.find(second) == 2U;
+}());
 
-## [05]-[SCRATCH]
-
-Text for a hot path is formatted into storage its caller owns, and a text longer than that storage is an absence:
-
-```cpp
-#include <cstdint>
-#include <format>
-#include <iterator>
-#include <optional>
-#include <span>
-#include <string_view>
-
-[[nodiscard]] inline auto label_of(std::span<char> buffer, std::uint32_t pass, std::uint32_t tile) -> std::optional<std::string_view> {
-    const auto written = std::format_to_n(buffer.begin(), std::ssize(buffer), "pass {} tile {}", pass, tile);
-    return written.size > std::ssize(buffer) ? std::nullopt : std::optional{std::string_view{buffer.begin(), written.out}};
 }
 ```
 
-Metal debug labels name each pass and tile of a frame with no heap string per encoder.
+`add` hands its factory the slot it fills, so a value calling back with its own slot (an engine) is built holding it. Slots survive growth of `values_`, and a slot removed and reused answers `std::nullopt` to its old holder. Generations start at 1, so a zeroed slot (a C# `default` handle) names nothing, and a slot whose generation reaches its maximum retires, so no generation a stale holder keeps comes back. `remove` finishes its bookkeeping before it moves the value out, so the value ends in its caller's expression and a destructor entering the pool again finds it consistent.
 
-- Kernels write their destination directly, and one copy precedes a stage that overwrites an input a later step reads
-- `std::vector` value-initializes each element it adds, so scratch a kernel writes whole reuses a member's capacity across calls
+- References `find` returns end at the next `add`, which can relocate every value, and holders keep the slot in their place
+- Values whose address a host keeps (an engine Rhino calls) sit in the pool as `std::unique_ptr`, so relocation moves the owner alone
+
+## [05]-[SCRATCH]
+
+Text a frame draws formats into storage on the stack or its caller's, and a hot path builds no heap string:
+
+```cpp rhino
+#include <array>
+#include <format>
+#include <iterator>
+
+namespace rasm::rhino {
+
+inline auto draw_rise(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& at, double rise) -> void {
+    std::array<wchar_t, 16> label{};
+    std::format_to_n(label.begin(), std::ssize(label) - 1, L"{:.4g}", rise);
+    pipeline.DrawDot(at, label.data());
+}
+
+}
+```
+
+`CRhinoDisplayPipeline::DrawDot` reads NUL-terminated text, so `format_to_n` stops one element short of the value-initialized array, whose last element ends the text. `{:.4g}` writes 11 characters at most (`-1.235e+308`), so a grip's rise label draws each frame from 16 wide characters on the stack.
+
+- Formats with no width bound test the result's `size` against the buffer, and a longer text is a refusal
+- Strings a C call fills grow through `resize_and_overwrite`, which skips the zero fill and keeps the length its operation returns
+- Reused scratch refills through `clear` and `append_range` over its producing view, as `resize` zero-fills each element it adds
+- Kernels write their caller's destination directly, and one copy precedes a stage overwriting an input a later stage reads
 
 ## [06]-[VIEWS]
 
@@ -176,17 +223,22 @@ Views reshape storage in place of copying it, and a strided mapping selects one 
 #include <optional>
 #include <span>
 
+namespace rasm::imaging {
+
 using Plane = std::mdspan<float, std::dims<2>, std::layout_stride>;
 
-[[nodiscard]] inline auto plane_of(std::span<float> rgba, std::dims<2> extents, std::size_t pitch, std::size_t channel) -> std::optional<Plane> {
+inline auto plane_of(std::span<float> rgba, std::dims<2> extents, std::size_t pitch, std::size_t channel) -> std::optional<Plane> {
     const std::layout_stride::mapping<std::dims<2>> mapping{extents, std::array{pitch, std::size_t{4}}};
     return channel < 4 && channel + mapping.required_span_size() <= rgba.size() ? std::optional{Plane{rgba.subspan(channel).data(), mapping}} : std::nullopt;
 }
+
+}
 ```
 
-Metal textures state their pitch in `bytesPerRow` and host pixmaps in their step, so a row stride of `pitch` floats and a column stride of 4 read one channel, and the size test refuses a pitch and extent that reach past the storage. `std::submdspan` is absent from both libraries, so strided views come from `std::layout_stride::mapping` itself.
+Metal's `getBytes:bytesPerRow:fromRegion:mipmapLevel:` writes texture rows `bytesPerRow` apart, so a row stride of `pitch` floats and a column stride of 4 read one channel, and the size test refuses a channel, pitch, or extent reaching past the storage.
 
-- Rows a kernel reads at vector alignment take `std::aligned_accessor<T, N>` once `std::is_sufficiently_aligned<N>(pointer)` holds
+- Column-major sources take `std::layout_left`, so `[row, column]` reads them in place
+- Rows read at vector alignment take `std::aligned_accessor<T, N>` once `std::is_sufficiently_aligned<N>(pointer)` holds, as each access assumes it
 
 ## [07]-[KERNELS]
 
@@ -194,41 +246,45 @@ Kernel sets are a `std::variant` of stateless kernel types visited once per span
 
 ```cpp
 #include <algorithm>
-#include <cmath>
-#include <ranges>
+#include <concepts>
 #include <span>
 #include <variant>
 
-struct Multiply {
-    static constexpr auto blend(float under, float over) noexcept -> float { return under * over; }
+namespace rasm::rhino {
+
+template <typename Kernel>
+concept FalloffKernel = requires(float distance) {
+    { Kernel::weight(distance) } -> std::same_as<float>;
 };
 
-struct Screen {
-    static constexpr auto blend(float under, float over) noexcept -> float { return 1.0F - ((1.0F - under) * (1.0F - over)); }
+struct Linear {
+    static constexpr auto weight(float distance) noexcept -> float { return 1.0F - distance; }
 };
 
-struct Darken {
-    static constexpr auto blend(float under, float over) noexcept -> float { return std::min(under, over); }
+struct Smooth {
+    static constexpr auto weight(float distance) noexcept -> float { return 1.0F - (distance * distance * (3.0F - (2.0F * distance))); }
 };
 
-using BlendMode = std::variant<Multiply, Screen, Darken>;
+struct Sharp {
+    static constexpr auto weight(float distance) noexcept -> float { return (1.0F - distance) * (1.0F - distance); }
+};
 
-inline auto composite(const BlendMode& mode, std::span<float> under, std::span<const float> over, std::span<const float> weights) -> void {
-    mode.visit([&](auto kernel) {
-        std::ranges::transform(std::views::zip(under, over, weights), under.begin(), [](const auto& samples) {
-            const auto [below, above, weight] = samples;
-            return std::lerp(below, decltype(kernel)::blend(below, above), weight);
-        });
-    });
+using Falloff = std::variant<Linear, Smooth, Sharp>;
+
+inline auto weigh(const Falloff& falloff, std::span<float> distances) -> void {
+    falloff.visit([distances]<FalloffKernel Kernel>(Kernel) { std::ranges::transform(distances, distances.begin(), [](float distance) { return Kernel::weight(std::clamp(distance, 0.0F, 1.0F)); }); });
+}
+
 }
 ```
 
-- Kernels holding inputs (weights, a window, a border) are a struct the loop's template takes by value, its members read in place
-- Apple-hosted units call vDSP, vForce, and vImage of Accelerate for each kernel they define, a loop staying for an operation none computes
+`weigh` replaces each distance `measure` wrote with its falloff weight, 1 at the grip and 0 from the radius out. Its arm names the kernel through a template parameter list constrained by `FalloffKernel`, so an alternative lacking `weight` fails the constraint and `visit` stops compiling, as an arm per type would. A `std::function` or virtual call per vertex keeps the loop from inlining and vectorizing its operation.
+
+- Apple-hosted units call Accelerate's vDSP, vForce, and vImage for each kernel those define, a loop staying for an operation none computes
 
 ## [08]-[LANES]
 
-Lanes are Clang vector types, which every build family compiles, as `std::simd` is absent from both libraries. Masks come from a comparison and select through `?:`:
+Lanes are Clang vector types (`vector_size`), and masks come from a comparison selecting through `?:`:
 
 ```cpp
 #include <algorithm>
@@ -236,124 +292,131 @@ Lanes are Clang vector types, which every build family compiles, as `std::simd` 
 #include <bit>
 #include <span>
 
+namespace rasm::imaging {
+
 using Lanes = float __attribute__((vector_size(4 * sizeof(float))));
 
-[[nodiscard]] inline auto unassociated(Lanes pixel) noexcept -> Lanes {
+inline auto unpremultiply(Lanes pixel) noexcept -> Lanes {
     const Lanes alpha = __builtin_shufflevector(pixel, pixel, 3, 3, 3, 3);
     const Lanes color = alpha > Lanes{} ? pixel / alpha : Lanes{};
     return __builtin_shufflevector(color, pixel, 0, 1, 2, 7);
 }
 
-inline auto unassociate(std::span<std::array<float, 4>> pixels) noexcept -> void {
-    std::ranges::transform(pixels, pixels.begin(), [](const std::array<float, 4>& pixel) { return std::bit_cast<std::array<float, 4>>(unassociated(std::bit_cast<Lanes>(pixel))); });
+inline auto unpremultiply(std::span<std::array<float, 4>> pixels) noexcept -> void {
+    std::ranges::transform(pixels, pixels.begin(), [](const std::array<float, 4>& pixel) { return std::bit_cast<std::array<float, 4>>(unpremultiply(std::bit_cast<Lanes>(pixel))); });
+}
+
 }
 ```
 
-`unassociated` divides color by alpha in every lane, keeps zero where alpha is zero, and restores alpha from lane 7 of the joined pair. Apple-hosted units call `vImageUnpremultiplyData_RGBAFFFF` for this pass.
+`unpremultiply` divides color by alpha in every lane, keeps zero where alpha is zero, and restores alpha from lane 7 of the joined pair, as `__builtin_shufflevector` numbers the second vector's lanes after the first's. Apple-hosted units call `vImageUnpremultiplyData_RGBAFFFF` for this pass.
 
-- Floating-point sums keep source order, as no build reassociates them, so a reduction loop runs one lane unless it accumulates explicit lanes
+- Floating-point sums keep source order, as no family reassociates them, so a reduction loop runs one lane unless it accumulates explicit lanes
 - NEON registers hold 4 floats on arm64, and a wider vector type splits into one operation per register
 
-## [09]-[PARALLEL_PASSES]
+## [09]-[PARALLEL_ACCUMULATION]
 
-Parallel passes split rows into bands writing disjoint outputs, and an accumulating pass gives each band one row of a `bands × bins` buffer merged after the join:
+Parallel passes accumulate into a local per share and merge it once that share ends, so no thread writes a common total per element:
 
 ```cpp
-#include <algorithm>
+#include <exec/static_thread_pool.hpp>
+#include <stdexec/execution.hpp>
+
+#include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
+#include <cstdlib>
 #include <mdspan>
 #include <ranges>
 #include <span>
-#include <stop_token>
-#include <thread>
 #include <vector>
 
-using Image = std::mdspan<const std::uint8_t, std::dims<2>>;
-using Bins = std::mdspan<std::uint32_t, std::dims<2>>;
+namespace rasm::imaging {
 
-inline auto count_band(const std::stop_token& stop, Image image, Bins bins, std::size_t band) -> void {
-    const auto rows = image.extent(0);
-    const auto bands = bins.extent(0);
-    for (const auto row : std::views::iota(rows * band / bands, rows * (band + 1) / bands) | std::views::take_while([&](std::size_t) { return !stop.stop_requested(); })) {
-        for (const auto column : std::views::indices(image.extent(1))) {
-            ++bins[band, image[row, column]];
-        }
-    }
+using Levels = std::mdspan<const std::uint8_t, std::dims<2>>;
+
+template <stdexec::scheduler Scheduler>
+auto histogram(Scheduler scheduler, Levels image, std::span<std::uint32_t, 256> counts) {
+    return stdexec::schedule(scheduler) | stdexec::bulk_chunked(stdexec::par, image.extent(0), [image, counts](std::size_t first, std::size_t last) noexcept {
+               std::array<std::uint32_t, 256> share{};
+               for (const auto row : std::views::iota(first, last)) {
+                   for (const auto column : std::views::indices(image.extent(1))) {
+                       ++share[image[row, column]];
+                   }
+               }
+               for (const auto [count, total] : std::views::zip(share, counts)) {
+                   std::atomic_ref<std::uint32_t>{total}.fetch_add(count, std::memory_order_relaxed);
+               }
+           });
 }
 
-inline auto count(Image image, Bins bins) -> void {
-    const auto crew = std::views::indices(bins.extent(0)) | std::views::transform([&](std::size_t band) { return std::jthread{count_band, image, bins, band}; }) | std::ranges::to<std::vector>();
 }
 
-[[nodiscard]] inline auto histogram(Image image, std::size_t bands) -> std::vector<std::uint32_t> {
-    std::vector<std::uint32_t> counts(bands * 256);
-    count(image, Bins{counts.data(), bands, std::size_t{256}});
-    const auto merged = std::span{counts}.first(256);
-    for (const auto band : std::views::indices(bands) | std::views::drop(1)) {
-        std::ranges::transform(merged, std::span{counts}.subspan(band * 256, 256), merged.begin(), std::plus{});
-    }
-    counts.resize(256);
-    return counts;
+auto main() -> int {
+    exec::static_thread_pool pool;
+    const std::vector<std::uint8_t> pixels(1080UZ * 1920UZ, std::uint8_t{128});
+    std::array<std::uint32_t, 256> counts{};
+    return stdexec::sync_wait(rasm::imaging::histogram(pool.get_scheduler(), rasm::imaging::Levels{pixels.data(), 1080UZ, 1920UZ}, counts)) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 ```
 
-`histogram` counts 8-bit luminance for Darkroom's scopes over one band or more, and `count` returns once its crew joins, before the merge reads any row.
+`histogram` adds the 8-bit level counts of an image to `counts`. `exec::static_thread_pool` calls the function `bulk_chunked` takes once per thread with an even share of the rows, so each share counts into an array on its own stack and adds each bin to `counts` once, 256 atomic adds per share in place of one per pixel. Integer adds reach one total in any order, and the loop's completion orders every add before its caller reads `counts`, so each add is relaxed.
 
-- Band count arrives from the caller and bounds both scratch rows and threads
-- One level runs in parallel, bands or the kernel inside them, as both draw on one machine's cores
-- `std::hardware_destructive_interference_size` is 256 under Apple clang 21 and 128 under LLVM 23 on arm64 macOS, so a type aligned to it keeps one layout per family and stays off a C face
+- Floating-point totals take one row per band of a count their caller fixes, summed in band order after the loop, as shares vary with core count
+- One level runs in parallel, the shares or the kernel inside them, as both draw on one machine's cores
+- `std::hardware_destructive_interference_size` is 256 under Apple clang 21 and 128 under LLVM 23 on arm64 macOS, where `hw.cachelinesize` is 128
+- Types aligned to `std::hardware_destructive_interference_size` take one layout per family, so none crosses a C face or passes between families
+- Use `references/concurrency.md` for the loop form each unit takes and the scheduler reaching it
 
 ## [10]-[BINARY_FORMATS]
 
-Formats read each field at its offset in its stated byte order, and a `std::mdspan` with a fixed row width views records in a byte buffer:
+Formats read each field at its offset in its stated byte order, from bytes a bounds test reached:
 
 ```cpp
 #include <array>
 #include <bit>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <mdspan>
-#include <ranges>
+#include <optional>
 #include <span>
-#include <vector>
 
-struct Rgb {
-    float red;
-    float green;
-    float blue;
+namespace rasm::imaging {
+
+struct Chunk {
+    std::array<std::byte, 4> type;
+    std::span<const std::byte> data;
 };
 
-[[nodiscard]] constexpr auto little_endian(std::array<std::byte, 4> bytes) noexcept -> std::uint32_t {
-    const auto word = std::bit_cast<std::uint32_t>(bytes);
-    return std::endian::native == std::endian::little ? word : std::byteswap(word);
+constexpr auto big_endian(std::span<const std::byte, 4> field) noexcept -> std::uint32_t {
+    const auto word = std::bit_cast<std::uint32_t>(std::array{field[0], field[1], field[2], field[3]});
+    if constexpr (std::endian::native == std::endian::big) {
+        return word;
+    } else {
+        return std::byteswap(word);
+    }
 }
 
-[[nodiscard]] inline auto shared_exponent(std::span<const std::byte> texels) -> std::vector<Rgb> {
-    const std::mdspan<const std::byte, std::extents<std::size_t, std::dynamic_extent, 4>> words{texels.data(), texels.size() / 4};
-    return std::views::indices(words.extent(0)) | std::views::transform([&](std::size_t texel) {
-               const auto word = little_endian({words[texel, 0], words[texel, 1], words[texel, 2], words[texel, 3]});
-               const auto scale = std::ldexp(1.0F, static_cast<int>(word >> 27U) - 24);
-               return Rgb{
-                   .red = static_cast<float>(word & 0x1FFU) * scale,
-                   .green = static_cast<float>((word >> 9U) & 0x1FFU) * scale,
-                   .blue = static_cast<float>((word >> 18U) & 0x1FFU) * scale,
-               };
-           })
-           | std::ranges::to<std::vector>();
+constexpr auto chunk_at(std::span<const std::byte> stream, std::size_t offset) noexcept -> std::optional<Chunk> {
+    if (offset > stream.size() || stream.size() - offset < 12) {
+        return std::nullopt;
+    }
+    const auto header = stream.subspan(offset).first<8>();
+    const auto body = stream.subspan(offset + 8);
+    const std::size_t length = big_endian(header.first<4>());
+    return length > body.size() - 4 ? std::nullopt : std::optional{Chunk{.type = {header[4], header[5], header[6], header[7]}, .data = body.first(length)}};
+}
+
 }
 ```
 
-`MTLPixelFormatRGB9E5Float` texels hold a 9-bit mantissa per channel and a shared 5-bit exponent biased by 15 in one little-endian word, so each channel is its mantissa times 2 to the exponent minus 24. `std::byteswap` applies only where `std::endian::native` differs from the format's order.
+PNG stores each integer wider than a byte in network byte order, and a chunk holds its data's length, a 4-byte type, the data, and a CRC-32. `chunk_at` refuses an offset or a length reaching past the stream before it reads the data, and `big_endian` swaps on every little-endian target. `if constexpr` drops the arm a target never runs, where a conditional expression on `std::endian::native` leaves an arm `-Wunreachable-code` reports on every target.
 
-- Headers copy each field's bytes from its offset into a `std::array<std::byte, N>` and read the field through `std::bit_cast`
-- Records matching a format's layout and byte order copy out whole through one `std::bit_cast`, as `std::start_lifetime_as_array` is absent from both libraries
+- Records matching a format's layout and byte order copy out through one `std::bit_cast`, as a `reinterpret_cast` reads an object no lifetime began
 
 ## [11]-[ARITHMETIC]
 
-Sizes multiply in the wide type, and an operation that can overflow it goes through a checked member:
+Sizes an input decides go through a checked operation returning an outcome:
 
 ```cpp
 #include <stdckdint.h>
@@ -362,32 +425,45 @@ Sizes multiply in the wide type, and an operation that can overflow it goes thro
 #include <cstdint>
 #include <optional>
 
-[[nodiscard]] constexpr auto bytes_for(std::uint32_t width, std::uint32_t height, std::uint32_t channels) noexcept -> std::optional<std::size_t> {
-    std::size_t bytes{};
-    return ckd_mul(&bytes, std::uint64_t{width} * height, channels) ? std::nullopt : std::optional{bytes};
+namespace rasm::rhino {
+
+struct MeshBytes {
+    std::size_t positions;
+    std::size_t indices;
+};
+
+constexpr auto mesh_bytes(int vertices, int faces) noexcept -> std::optional<MeshBytes> {
+    MeshBytes bytes{.positions = 0, .indices = 0};
+    return ckd_mul(&bytes.positions, vertices, 3 * sizeof(float)) || ckd_mul(&bytes.indices, faces, 4 * sizeof(std::uint32_t)) ? std::nullopt : std::optional{bytes};
+}
+
+static_assert(!mesh_bytes(-1, 0) && mesh_bytes(4, 1)->positions == 48 && mesh_bytes(4, 1)->indices == 16);
+
 }
 ```
 
-`ckd_mul` is a macro of Clang's `<stdckdint.h>`, and both compilers ship that header.
+`ON_Mesh::VertexCount()` and `FaceCount()` return `int`, and `ckd_mul` computes each product exactly before testing it against `std::size_t`, so a negative count fails the test an overflowing one does, with no `std::in_range` before it. Each face takes four indices, as `ON_MeshFace` repeats a triangle's third index in its fourth. `ckd_add`, `ckd_sub`, and `ckd_mul` are macros of the `<stdckdint.h>` both compilers ship, each over its `__builtin_*_overflow`.
 
-- Saturating members carry different names: libc++ 22 in Xcode spells `std::add_sat` and `std::saturate_cast`, libc++ 23 `std::saturating_add` and `std::saturating_cast`
-- Shared code clamps in the wide type through `std::clamp` before its one narrowing, as neither saturating name compiles in both families
+- Products no input can overflow multiply in the wide type, each operand widened first (`std::uint64_t{width} * height`)
+- Channel values a format bounds clamp in the wide type through `std::clamp` before their one narrowing
 
 ## [12]-[ANTI_PATTERNS]
 
-| [INDEX] | [WRONG_FORM]                                                  | [CORRECT_FORM]                                         |
-| :-----: | :------------------------------------------------------------ | :----------------------------------------------------- |
-|  [01]   | Pointer and length parameters                                 | `std::span`                                            |
-|  [02]   | `[(row * width) + column]` index, or a division finding a row | `std::mdspan` indexed `[row, column]`                  |
-|  [03]   | Channel copied out of interleaved texels into its own buffer  | `std::layout_stride` plane over the same storage       |
-|  [04]   | `reinterpret_cast` of a byte buffer to a record               | `std::bit_cast` of a `std::array<std::byte, N>`        |
-|  [05]   | Byte order swapped by shifts per field                        | `std::byteswap` where `std::endian::native` differs    |
-|  [06]   | `std::function`, virtual call, or `visit` per element         | Kernel type visited once per span                      |
-|  [07]   | Branch per lane on a lane value                               | Comparison mask selecting through `?:`                 |
-|  [08]   | Atomic increment or lock per element on a shared total        | Band rows merged after the join                        |
-|  [09]   | `new T[]` or a local `std::vector` as scratch per call        | Caller's memory resource, or a member cleared per call |
-|  [10]   | `std::string` resized, then filled by a C call                | `resize_and_overwrite`                                 |
-|  [11]   | `std::format` into a heap string on a hot path                | `std::format_to_n` into caller storage                 |
-|  [12]   | Overflow test written by hand (`a > max / b`)                 | `ckd_add`, `ckd_sub`, `ckd_mul`                        |
-|  [13]   | `alignas(64)` against false sharing                           | `alignas(std::hardware_destructive_interference_size)` |
-|  [14]   | Pointer or index into a pool reusing its slots                | Slot holding an index and a generation                 |
+| [INDEX] | [WRONG_FORM]                                                 | [CORRECT_FORM]                                         |
+| :-----: | :----------------------------------------------------------- | :----------------------------------------------------- |
+|  [01]   | Array of records a pass reads one field of                   | Column per field behind one type                       |
+|  [02]   | Channel copied out of interleaved texels into its own buffer | `std::layout_stride` plane over the same storage       |
+|  [03]   | `reinterpret_cast` of a byte buffer to a record              | `std::bit_cast` of a `std::array<std::byte, N>`        |
+|  [04]   | Byte order swapped by shifts, or by `?:` on the native order | `std::byteswap` under `if constexpr`                   |
+|  [05]   | `std::function`, virtual call, or `visit` per element        | Kernel type visited once per span                      |
+|  [06]   | Branch per lane on a lane value                              | Comparison mask selecting through `?:`                 |
+|  [07]   | Atomic increment or lock per element on a shared total       | Local per share, merged once per share                 |
+|  [08]   | Floating-point total merged per thread share                 | Caller's band rows, merged in band order               |
+|  [09]   | `new T[]` or a local `std::vector` as scratch per call       | Caller's memory resource, or a member cleared per call |
+|  [10]   | `resize`, then overwrite, of reused scratch                  | `clear`, then `append_range`                           |
+|  [11]   | `std::string` resized, then filled by a C call               | `resize_and_overwrite`                                 |
+|  [12]   | `std::format` into a heap string on a hot path               | `std::format_to_n` into stack or caller storage        |
+|  [13]   | Overflow or sign test written by hand (`a > max / b`)        | `ckd_add`, `ckd_sub`, `ckd_mul`                        |
+|  [14]   | `alignas(64)` against false sharing                          | `alignas(std::hardware_destructive_interference_size)` |
+|  [15]   | Pointer or index into a pool reusing its slots               | Slot holding an index and a generation                 |
+|  [16]   | Generation 0 on a live slot                                  | Generations from 1, a zeroed slot naming nothing       |
