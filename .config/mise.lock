@@ -183,27 +183,27 @@ url = "https://github.com/carapace-sh/carapace-bin/releases/download/v1.8.5/cara
 url_api = "https://api.github.com/repos/carapace-sh/carapace-bin/releases/assets/782913452"
 
 [[tools.cargo-deny]]
-version = "0.22.1"
+version = "0.22.2"
 backend = "aqua:EmbarkStudios/cargo-deny"
 specifiers = ["latest"]
 
 [tools.cargo-deny."platforms.linux-x64"]
-checksum = "sha256:13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d"
+checksum = "sha256:9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf"
 checksum_source = "mise-versions"
-url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/EmbarkStudios/cargo-deny/releases/assets/787898547"
+url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/cargo-deny-0.22.2-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/EmbarkStudios/cargo-deny/releases/assets/801043672"
 
 [tools.cargo-deny."platforms.macos-arm64"]
-checksum = "sha256:2afa2d672d2b2ee012835528d0c2acb73693ee973a8dc377db0e09d7d8dee9a2"
+checksum = "sha256:901e729e66a544985d85762b75d6e109e06a67372c8176a4faf7ef30ec2468cd"
 checksum_source = "mise-versions"
-url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/cargo-deny-0.22.1-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/EmbarkStudios/cargo-deny/releases/assets/787899185"
+url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/cargo-deny-0.22.2-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/EmbarkStudios/cargo-deny/releases/assets/801047236"
 
 [tools.cargo-deny."platforms.windows-x64"]
-checksum = "sha256:b8d7e473f54c328cc528ef8aea221c40b5ccac3d63844aa056f86ed0886800a2"
+checksum = "sha256:da696b3647f5a661d599807cadb13ed120e56fb421ee3ef113082c274194572c"
 checksum_source = "mise-versions"
-url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/cargo-deny-0.22.1-x86_64-pc-windows-msvc.tar.gz"
-url_api = "https://api.github.com/repos/EmbarkStudios/cargo-deny/releases/assets/787903142"
+url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/cargo-deny-0.22.2-x86_64-pc-windows-msvc.tar.gz"
+url_api = "https://api.github.com/repos/EmbarkStudios/cargo-deny/releases/assets/801050064"
 
 [[tools.cargo-insta]]
 version = "1.49.0"
@@ -401,7 +401,7 @@ backend = "dotnet:Microsoft.AITools.BinlogMcp"
 specifiers = ["latest"]
 
 [[tools."dotnet:RoslynCodeLens.Mcp"]]
-version = "2.20.0"
+version = "2.21.2"
 backend = "dotnet:RoslynCodeLens.Mcp"
 specifiers = ["latest"]
 
@@ -820,7 +820,7 @@ url = "https://github.com/microsoft/vcpkg-tool/releases/download/2026-10-29/vcpk
 url_api = "https://api.github.com/repos/microsoft/vcpkg-tool/releases/assets/690264684"
 
 [[tools."github:pmd/pmd"]]
-version = "7.29.0"
+version = "7.30.0"
 backend = "github:pmd/pmd"
 specifiers = ["latest"]
 
@@ -829,33 +829,33 @@ version_prefix = "pmd_releases/"
 version_regex = '^pmd_releases/\d+\.\d+\.\d+(-rc\d+)?$'
 
 [tools."github:pmd/pmd"."platforms.linux-x64"]
-checksum = "sha256:d27177c185b837fa57f097e482d1253468aa035379c5eb2671fa0a279109b179"
+checksum = "sha256:14fbf34dbcb51e895e27c33898cd6d7e9d028b1cc22ae23a5e8b100f7538446e"
 checksum_source = "mise-versions"
-url = "https://github.com/pmd/pmd/releases/download/pmd_releases/7.29.0/pmd-dist-7.29.0-bin.zip"
-url_api = "https://api.github.com/repos/pmd/pmd/releases/assets/691607210"
+url = "https://github.com/pmd/pmd/releases/download/pmd_releases/7.30.0/pmd-dist-7.30.0-bin.zip"
+url_api = "https://api.github.com/repos/pmd/pmd/releases/assets/799722424"
 
 [tools."github:pmd/pmd"."platforms.macos-arm64"]
-checksum = "sha256:d27177c185b837fa57f097e482d1253468aa035379c5eb2671fa0a279109b179"
+checksum = "sha256:14fbf34dbcb51e895e27c33898cd6d7e9d028b1cc22ae23a5e8b100f7538446e"
 checksum_source = "mise-versions"
-url = "https://github.com/pmd/pmd/releases/download/pmd_releases/7.29.0/pmd-dist-7.29.0-bin.zip"
-url_api = "https://api.github.com/repos/pmd/pmd/releases/assets/691607210"
+url = "https://github.com/pmd/pmd/releases/download/pmd_releases/7.30.0/pmd-dist-7.30.0-bin.zip"
+url_api = "https://api.github.com/repos/pmd/pmd/releases/assets/799722424"
 
 [tools."github:pmd/pmd"."platforms.windows-x64"]
-checksum = "sha256:d27177c185b837fa57f097e482d1253468aa035379c5eb2671fa0a279109b179"
+checksum = "sha256:14fbf34dbcb51e895e27c33898cd6d7e9d028b1cc22ae23a5e8b100f7538446e"
 checksum_source = "mise-versions"
-url = "https://github.com/pmd/pmd/releases/download/pmd_releases/7.29.0/pmd-dist-7.29.0-bin.zip"
-url_api = "https://api.github.com/repos/pmd/pmd/releases/assets/691607210"
+url = "https://github.com/pmd/pmd/releases/download/pmd_releases/7.30.0/pmd-dist-7.30.0-bin.zip"
+url_api = "https://api.github.com/repos/pmd/pmd/releases/assets/799722424"
 
 [[tools."github:rudrankriyam/App-Store-Connect-CLI"]]
-version = "7.6.0"
+version = "7.8.0"
 backend = "github:rudrankriyam/App-Store-Connect-CLI"
 specifiers = ["latest"]
 
 [tools."github:rudrankriyam/App-Store-Connect-CLI"."platforms.macos-arm64"]
-checksum = "sha256:89b46efd54a8ee0fe0432aaf3cd8b9adea9d23074f1c58f0f830847bf6943ba6"
+checksum = "sha256:45a21745c5cc2f180e9a73b0fafffb22ca4d83d0f67c54275eecc9703daa659a"
 checksum_source = "mise-versions"
-url = "https://github.com/rudrankriyam/App-Store-Connect-CLI/releases/download/7.6.0/asc_7.6.0_macOS_arm64"
-url_api = "https://api.github.com/repos/rudrankriyam/App-Store-Connect-CLI/releases/assets/793694033"
+url = "https://github.com/rudrankriyam/App-Store-Connect-CLI/releases/download/7.8.0/asc_7.8.0_macOS_arm64"
+url_api = "https://api.github.com/repos/rudrankriyam/App-Store-Connect-CLI/releases/assets/805158689"
 
 [[tools."github:sparkle-project/Sparkle"]]
 version = "2.11.0-beta.1"
@@ -1219,25 +1219,25 @@ url = "https://github.com/sharkdp/hyperfine/releases/download/v2.0.0/hyperfine-v
 url_api = "https://api.github.com/repos/sharkdp/hyperfine/releases/assets/619834237"
 
 [[tools.jactionlint]]
-version = "2.6.0"
+version = "2.7.0"
 backend = "packslip:github.com/jdx/jactionlint"
 specifiers = ["latest"]
 
 [tools.jactionlint."platforms.linux-x64"]
-checksum = "sha256:d5400967b8f0d3a5ae9a4cee21f56400a50eb3f05d0cbb4ef17184f17f0760c8"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.6.0/jactionlint_2.6.0_linux_amd64.tar.gz"
+checksum = "sha256:a86405db17b2dd04c0b431d07da7c4cc3ff49f13f5b3c0f72d732d72af4bee7a"
+url = "https://github.com/jdx/jactionlint/releases/download/v2.7.0/jactionlint_2.7.0_linux_amd64.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
 repository_ids = { repository = "1404951382" }
 
 [tools.jactionlint."platforms.macos-arm64"]
-checksum = "sha256:c3f373c7eac668aacb390b9c802cf4b5e2ad1a11b0b0c0aea6b04ca0cfa0c018"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.6.0/jactionlint_2.6.0_darwin_arm64.tar.gz"
+checksum = "sha256:2d5b5cad53212b5d6eee235596715c24d25acbcdbe73e347fe49785395458814"
+url = "https://github.com/jdx/jactionlint/releases/download/v2.7.0/jactionlint_2.7.0_darwin_arm64.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
 repository_ids = { repository = "1404951382" }
 
 [tools.jactionlint."platforms.windows-x64"]
-checksum = "sha256:e939dd8c0eeeb620e70d30aa9aa21c671be078876660a831a82d07e372f0fa4d"
-url = "https://github.com/jdx/jactionlint/releases/download/v2.6.0/jactionlint_2.6.0_windows_amd64.zip"
+checksum = "sha256:61909e844575bf04f0418df0d1e1aa2674bff760597f85fa64eccbcee5cfdc86"
+url = "https://github.com/jdx/jactionlint/releases/download/v2.7.0/jactionlint_2.7.0_windows_amd64.zip"
 signer = "sigstore-oidc:https://github.com/jdx/jactionlint/.github/workflows/release.yaml"
 repository_ids = { repository = "1404951382" }
 
@@ -1390,8 +1390,8 @@ allow_builds = '["@adobe-fixed-uxp/uxp-devtools-helper"]'
 allow_low_downloads = "true"
 
 [[tools."npm:@debugmcp/mcp-debugger"]]
-version = "0.26.0"
-aube = { path = "mise/locks/npm-debugmcp-mcp-debugger/0.26.0", digest = "sha256:e7496387ec9feb4dfbaa51f663955d0b25a6ec51b0592a770847487e47801dbe" }
+version = "0.27.0"
+aube = { path = "mise/locks/npm-debugmcp-mcp-debugger/0.27.0", digest = "sha256:aca21a55e7024f527545a2cab431af415ec90b3bc674839cc9911819ff2c6b3e" }
 backend = "npm:@debugmcp/mcp-debugger"
 specifiers = ["latest"]
 
@@ -1463,27 +1463,27 @@ url = "https://github.com/apple/pkl/releases/download/0.33.1/pkl-windows-amd64.e
 url_api = "https://api.github.com/repos/apple/pkl/releases/assets/764390372"
 
 [[tools.pnpm]]
-version = "12.24.0"
+version = "12.25.1"
 backend = "aqua:pnpm/pnpm"
 specifiers = ["latest"]
 
 [tools.pnpm."platforms.linux-x64"]
-checksum = "sha256:1c67021e5203fb4c9cf11d9a4ade225417b299e6ef0316203e15b85cbe374585"
+checksum = "sha256:390495e98adbed7ff00d8c2828d68ee39ad0b5bd95490e1e1be745e5fdbb7723"
 checksum_source = "mise-versions"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-linux-x64.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/796266454"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.25.1/pnpm-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/810135310"
 
 [tools.pnpm."platforms.macos-arm64"]
-checksum = "sha256:ea91160035f953190935084d392f0ae43f7a34eb27de5d447fa3485c57f97a64"
+checksum = "sha256:4085aac529c6583d0e6805079a4826faec4f1dbf7c6b5bceb178badf7b58d489"
 checksum_source = "mise-versions"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-darwin-arm64.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/796266449"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.25.1/pnpm-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/810135316"
 
 [tools.pnpm."platforms.windows-x64"]
-checksum = "sha256:1477274e0c9d4713fcfedcbec74202a655d0086a11f83276bcfc42c190f279d7"
+checksum = "sha256:729c9e30a2d00c1d8fb36e179e7e90d1d0da885da6ce4df8c22fb393c390d101"
 checksum_source = "mise-versions"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-win32-x64.zip"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/796266461"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.25.1/pnpm-win32-x64.zip"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/810135329"
 
 [[tools.pulumi]]
 version = "3.278.0"
@@ -1514,10 +1514,10 @@ backend = "pypi:git+https://projects.blender.org/lab/blender_mcp.git#subdirector
 specifiers = ["v1"]
 
 [[tools."pypi:mcp-for-blender"]]
-version = "2.3.1"
+version = "2.4.0"
 backend = "pypi:mcp-for-blender"
 specifiers = ["latest"]
-uv = { path = "mise/locks/pypi-mcp-for-blender/2.3.1", digest = "sha256:77f7e626ad3d1aff8a68fce209332fe41c8fe0db50b2ca63743799a96736b5f6" }
+uv = { path = "mise/locks/pypi-mcp-for-blender/2.4.0", digest = "sha256:8eabf716ec6b5c21e3a842a5ed2a0891a0b19c422001c0f5a31fdbc17f1c9bcb" }
 
 [[tools.resvg]]
 version = "0.50.0"
