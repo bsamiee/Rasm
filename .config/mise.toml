@@ -280,9 +280,7 @@ pulumi                                      = "latest"
 
 # --- [AGENT_TOOLS]
 
-"npm:@modelcontextprotocol/conformance"                                      = "latest"
-"pypi:git+https://projects.blender.org/lab/blender_mcp.git#subdirectory=mcp" = { os = ["macos"], version = "v1" }
-"pypi:mcp-for-blender"                                                       = { os = ["macos"], version = "latest" }
+"npm:@modelcontextprotocol/conformance" = "latest"
 
 # --- [HOST_UTILITIES]
 
