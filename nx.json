@@ -76,7 +76,13 @@
                 "outputPath": ".artifacts/storybook/{projectName}"
             }
         },
-        "@rasm/nx-docker"
+        {
+            "plugin": "@rasm/nx-docker",
+            "options": {
+                "memory": 8,
+                "disk": 20
+            }
+        }
     ],
     "pluginsConfig": {
         "@nx/js": {

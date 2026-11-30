@@ -9,29 +9,37 @@ import { Array, Config, Effect, FileSystem, Option, Record, Schema } from 'effec
 
 const MANIFEST = 'package.json';
 const ENGINE = 'docker';
-const CLIENTS: ReadonlySet<string> = new Set(['testcontainers', '@pulumi/docker']);
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+const Options = Schema.Struct({
+    clients: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(['testcontainers', '@pulumi/docker']))),
+    memory: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+    disk: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+}).annotate({
+    description: 'clients: engine client packages whose dependents, direct or through one of their dependencies, take tag host:docker. memory and disk: GiB of memory and of data disk install--docker starts the Colima VM with, absent leaving the size Colima defaults to',
+});
 
 const Required = Schema.fromJsonString(
     Schema.Struct({
         dependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         devDependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }),
-).annotate({ description: 'The dependencies and devDependencies of a package.json, a package requiring an engine client of CLIENTS, itself or through one of its dependencies, taking tag host:docker' });
+).annotate({ description: 'The dependencies and devDependencies of a package.json, a package requiring an engine client of option clients, itself or through one of its dependencies, taking tag host:docker' });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const nodes = inferring(Schema.Struct({}), run, function* (files, _, { workspaceRoot }) {
+const nodes = inferring(Options, run, function* (files, { clients, memory, disk }, { workspaceRoot }) {
     const [fs, anchor] = [yield* FileSystem.FileSystem, anchored(workspaceRoot)];
+    const sized = [...Option.toArray(Option.fromUndefinedOr(memory)).map((size) => `--memory ${size}`), ...Option.toArray(Option.fromUndefinedOr(disk)).map((size) => `--disk ${size}`)];
+    const engines = new Set(clients);
     const colima = {
         install: {
             [ENGINE]: {
-                command: `mkdir -p "$COLIMA_HOME" && { colima status > /dev/null 2>&1 || colima start --activate=false --ssh-config=false --mount none --port-forwarder grpc --memory 8 --disk 20 --cpus "$(($(getconf _NPROCESSORS_ONLN) / 2))"; } && colima ssh -- sudo sh -c 'tune2fs -o discard "$(findmnt -nvo SOURCE -T /var/lib/docker)" && mount -o remount,discard /var/lib/docker'`,
+                command: `mkdir -p "$COLIMA_HOME" && { colima status > /dev/null 2>&1 || colima start --activate=false --ssh-config=false --mount none --port-forwarder grpc ${sized.map((flag) => `${flag} `).join('')}--cpus "$(($(getconf _NPROCESSORS_ONLN) / 2))"; } && colima ssh -- sudo sh -c 'tune2fs -o discard "$(findmnt -nvo SOURCE -T /var/lib/docker)" && mount -o remount,discard /var/lib/docker'`,
                 inputs: [{ externalDependencies: [] }],
                 metadata: {
-                    description:
-                        'Starts the Colima VM of profile COLIMA_PROFILE holding the Docker Engine DOCKER_HOST names on half the cores of this machine with a data disk capped at 20 GiB, in the COLIMA_HOME folder it creates first as Colima reads that variable only once the folder exists, returning once the engine answers and leaving the VM up after the run, with colima start where colima status finds no VM running, then stores discard as a default mount option of the disk holding /var/lib/docker with tune2fs and remounts it with it, so blocks the VM frees return to this machine as it frees them',
+                    description: `Starts the Colima VM of profile COLIMA_PROFILE holding the Docker Engine DOCKER_HOST names on half the cores of this machine${Option.match(Option.fromUndefinedOr(disk), { onNone: () => '', onSome: (size) => ` with a data disk capped at ${size} GiB` })}, in the COLIMA_HOME folder it creates first as Colima reads that variable only once the folder exists, returning once the engine answers and leaving the VM up after the run, with colima start where colima status finds no VM running, then stores discard as a default mount option of the disk holding /var/lib/docker with tune2fs and remounts it with it, so blocks the VM frees return to this machine as it frees them`,
                     help: { command: 'colima start --help', example: { args: ['--verbose'] } },
                 },
             },
@@ -92,7 +100,7 @@ const nodes = inferring(Schema.Struct({}), run, function* (files, _, { workspace
             const { dependencies, devDependencies } = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), Schema.decodeEffect(Required));
             const named = Record.keys({ ...dependencies, ...devDependencies });
             const reached = Array.getSomes(named.map((name) => Option.liftThrowable(readModulePackageJson)(name, [join(workspaceRoot, posix.dirname(file))])));
-            return [...named, ...reached.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))].some((name) => CLIENTS.has(name));
+            return [...named, ...reached.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))].some((name) => engines.has(name));
         }),
         { concurrency: 'unbounded' },
     );
