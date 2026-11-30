@@ -20,11 +20,14 @@ Parallel loops run on threads their host already keeps, each element written by 
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <exception>
 #include <mdspan>
 #include <ranges>
 #include <vector>
 
 namespace rasm::imaging {
+
+namespace {
 
 using Plane = std::mdspan<std::array<float, 4>, std::dims<2>>;
 
@@ -40,15 +43,20 @@ auto expose(Scheduler scheduler, Plane plane, float stops) {
 
 }
 
-auto main() -> int {
+}
+
+auto main() -> int try {
     exec::static_thread_pool pool;
     std::vector<std::array<float, 4>> texels(1080UZ * 1920UZ);
     return stdexec::sync_wait(rasm::imaging::expose(pool.get_scheduler(), rasm::imaging::Plane{texels.data(), 1080UZ, 1920UZ}, 1.0F)) ? EXIT_SUCCESS : EXIT_FAILURE;
+} catch (const std::exception&) {
+    return EXIT_FAILURE;
 }
 ```
 
 `expose` scales each texel's color by 2 raised to `stops`, a photographic exposure change in linear light, and keeps its alpha. `sync_wait` returns once every row ran, so `texels` outlives each iteration reading it, and rows one iteration writes alone need no lock. `exec::static_thread_pool` runs a `bulk` as one contiguous share of its shape per thread (`_even_share` in `exec/thread_pool_base.hpp`), so a shape of rows keeps each thread's writes in one stretch of memory:
 - Pools belong to a composition root and reach a loop as a scheduler, as threads started per call are created again on each call
+- Composition roots catch `std::exception` around a pool, as its constructor rethrows the `std::system_error` of a thread the system refuses
 - Loops start from `stdexec::schedule(scheduler)`, as a pool refuses a `bulk` with a predecessor completing on another scheduler
 - `stdexec::par` and `par_unseq` spread iterations over a pool's threads, and `stdexec::seq` runs them as one agent
 - `stdexec::bulk_chunked` calls its function once per share with a `[begin, end)` range, so setup a share needs runs once
@@ -59,7 +67,7 @@ auto main() -> int {
 - `exec::libdispatch_queue` submits one `dispatch_async_f` per index at default priority, so Apple-hosted loops call `dispatch_apply_f`
 - `ParallelFor` bodies neither block nor run long, as `Async/ParallelFor.h` states, and `EParallelForFlags::Unbalanced` serves unequal costs
 - `ParallelForWithTaskContext` gives each task a context it changes without a lock, and its caller merges every context after it returns
-- Use `references/memory.md` for band partitions and accumulation rows merged after a loop
+- Use `references/memory.md` for parallel accumulation into a local per share, merged once that share ends
 
 ## [02]-[GUARDED_STATE]
 
