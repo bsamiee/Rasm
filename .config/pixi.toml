@@ -20,8 +20,9 @@ libpango    = "*"
 
 # --- [FORMATS]
 
-hdf5     = "2.2.*"
-libmagic = "*"
+hdf5         = "2.2.*"
+libmagic     = "*"
+libpdal-core = "2.10.*"
 
 # --- [OPENMP]
 
@@ -31,6 +32,7 @@ llvm-openmp = "*"
 
 [environments.default.target.linux.dependencies]
 openblas = "*" # `sparsediffpy` builds from its sdist against a BLAS CMake finds, Accelerate on macOS
+openssl  = "*" # `pyroscope-io` links OpenSSL through `pkg-config` on Linux, Security.framework on macOS
 
 # --- [ACTIVATION] -----------------------------------------------------------------------
 
@@ -40,6 +42,9 @@ CPATH             = "$CONDA_PREFIX/include"
 HDF5_DIR          = "$CONDA_PREFIX"
 LDFLAGS           = "-L$CONDA_PREFIX/lib -Wl,-rpath,$CONDA_PREFIX/lib"
 PKG_CONFIG_PATH   = "$CONDA_PREFIX/lib/pkgconfig"
+
+[environments.default.target.osx.activation.env]
+CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCLUDES_LLVM23" # libc++ 23 keeps the headers it included before up to C++20, as sdists `pdal` and `pyroscope-io` name types from them unincluded
 
 [environments.default.target.win.activation.env]
 CMAKE_PREFIX_PATH          = "%CONDA_PREFIX%\\Library"
