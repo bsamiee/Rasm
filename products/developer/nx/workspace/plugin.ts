@@ -45,7 +45,7 @@ const Options = Schema.Struct({ remoteCacheTimeout: Schema.optionalKey(Schema.Du
 const ROOT = (environments: readonly string[]): readonly [string, Verbs] => {
     const scoped = Array.isReadonlyArrayNonEmpty(environments) ? ['--env', environments.join(',')] : [];
     const lock = ['mise', ...scoped, 'lock', '--bump'];
-    const checked = [[], ...environments.map((environment) => ['--env', environment])].map((env) => line(['mise', ...env, 'lock', '--check']));
+    const locking = (...mode: readonly string[]) => [[], ...environments.map((environment) => ['--env', environment])].map((env) => line(['mise', ...env, 'lock', ...mode]));
     const { dir } = posix.parse(MISE);
     return [
         MISE,
@@ -53,13 +53,25 @@ const ROOT = (environments: readonly string[]): readonly [string, Verbs] => {
             check: {
                 mise: {
                     executor: 'nx:run-commands',
-                    options: { cwd: '.', commands: checked, parallel: false },
+                    options: { cwd: '.', commands: locking('--check'), parallel: false },
                     cache: true,
                     inputs: [...['mise*.toml', 'mise*.lock', 'mise/locks/**/*'].map((files) => posix.join('{workspaceRoot}', dir, files)), '{workspaceRoot}/rust-toolchain.toml', { runtime: 'mise --version' }, { externalDependencies: [] }],
                     metadata: {
                         technologies: ['mise'],
                         description: `Reports a tool row of ${MISE} or of an environment config beside it that its lock lacks for a locked platform, with mise lock --check under no environment and under each environment holding a lock`,
                         help: { command: 'mise lock --help', example: { args: ['--check'] } },
+                    },
+                },
+            },
+            fix: {
+                mise: {
+                    executor: 'nx:run-commands',
+                    options: { cwd: '.', commands: locking(), parallel: false },
+                    inputs: [{ externalDependencies: [] }],
+                    metadata: {
+                        technologies: ['mise'],
+                        description: `Writes the lock rows check--mise reports missing, every locked platform of each tool row of ${MISE} and of the environment configs beside it, with mise lock under no environment and under each environment holding a lock, moving no pinned version`,
+                        help: { command: 'mise lock --help', example: { args: ['--platform', 'linux-x64'] } },
                     },
                 },
             },

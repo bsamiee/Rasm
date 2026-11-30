@@ -145,7 +145,7 @@ mise installs every tool, `[env]` holds process variables, and `[bootstrap]` hol
 - Platform rows sit in the `.config/mise.<os>.toml` mise loads, as only a file limits a row to one OS
 - `.config/mise/locks/` holds the dependency lock mise writes for each npm and PyPI tool row, and a locked install fails without it
 - Checkers a uv or pnpm catalog can hold sit there, never in an npm or PyPI tool row
-- Target `check--mise` runs `mise lock --check` under no environment and each locked one, as a row its lock lacks fails every locked install
+- Targets `check--mise` and `fix--mise` run `mise lock --check` and `mise lock` per locked environment, as a row a lock lacks fails locked installs
 - Lockfiles stay unwritten once one tool fails on a `lockfile_platforms` platform, so each row takes a source publishing every locked platform per release
 - LLVM comes from its release archives on Linux and Windows and from conda-forge on macOS, as LLVM publishes no macOS archive for some releases
 - `[env]` rows calling `exec()` take no `tools = true`, which multiplies their cost in every mise process, and run commands of the inherited PATH
