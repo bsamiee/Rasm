@@ -63,12 +63,11 @@
                 "options": {
                     "commands": [
                         "rm -rf .cache/harfbuzzjs dist",
-                        "git clone --quiet --depth 1 --branch v1.6.4 --recurse-submodules --shallow-submodules https://github.com/harfbuzz/harfbuzzjs.git .cache/harfbuzzjs",
-                        "git -C .cache/harfbuzzjs checkout --quiet 3f162fa2c6ba68b40839fe2c11502a26632e20df",
+                        "git -c advice.detachedHead=false clone --quiet --depth 1 --revision 3f162fa2c6ba68b40839fe2c11502a26632e20df --recurse-submodules --shallow-submodules https://github.com/harfbuzz/harfbuzzjs.git .cache/harfbuzzjs",
                         "mkdir dist",
                         "ln -s ../../dist .cache/harfbuzzjs/dist",
                         "ln -s ../../node_modules .cache/harfbuzzjs/node_modules",
-                        "make --jobs --directory .cache/harfbuzzjs all --old-file node_modules CXX='em++ -I../..'"
+                        "npm_config_loglevel=warn make --jobs --directory .cache/harfbuzzjs all --old-file node_modules CXX='em++ -I../..'"
                     ],
                     "cwd": "{projectRoot}",
                     "parallel": false
