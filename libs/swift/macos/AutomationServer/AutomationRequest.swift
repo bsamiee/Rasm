@@ -175,7 +175,7 @@ extension AutomationRequest {
                 let watch = await watches.watch(instance)
                 let usage = Result { () throws(Errno) in try ResourceUsage(of: process) }
                 guard let snapshot = InstanceSnapshot(instance, state: await watch.current, language: await watch.language, usage: usage) else {
-                    throw ApplicationFailure(subject: "The instance", reason: instance.application.bundleURL == nil ? .noPath : .noIdentifier)
+                    throw ApplicationFailure(subject: "process \(process.pid)", reason: instance.application.bundleURL == nil ? .noPath : .noIdentifier)
                 }
                 return .value(snapshot)
             case .release(let process):
@@ -268,7 +268,7 @@ extension AutomationRequest {
                 return try await .value(dictionaries.dictionary(of: Installation(at: url, matching: predicate)))
             case .execute(let process, let arguments):
                 let instance = try await watches.instance(process, matching: matching)
-                guard let url = instance.application.bundleURL else { throw ApplicationFailure(subject: "The instance", reason: .noPath) }
+                guard let url = instance.application.bundleURL else { throw ApplicationFailure(subject: "process \(process.pid)", reason: .noPath) }
                 let watch = await watches.watch(instance)
                 await watch.consent()
                 let dictionary = try await dictionaries.dictionary(of: Installation(at: url))

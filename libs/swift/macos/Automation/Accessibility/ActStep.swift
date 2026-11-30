@@ -414,7 +414,7 @@ extension ActStep {
     }
 
     fileprivate func plan(on element: AXUIElement?, presented: Bool) throws(ApplicationFailure) -> Plan {
-        guard let element else { throw ApplicationFailure(subject: "the reference", reason: .notOpen(nearest: [])) }
+        guard let element else { throw ApplicationFailure(subject: action.ref.map { (ref: Int) -> String in "reference \(ref)" } ?? describe(placing: false), reason: .notOpen(nearest: [])) }
         let accessible: Bool = from.map { kind in kind == .accessibility } ?? true
         let shown: [String] =
             switch action {
@@ -429,7 +429,7 @@ extension ActStep {
                 case .press: false
                 case .set, .select, .replace, .input: try read.element.text(kAXSubroleAttribute) == kAXSecureTextFieldSubrole ? !element.settable(kAXValueAttribute) : false
             }
-        guard !secure else { throw ApplicationFailure(subject: "the element", reason: .secureField) }
+        guard !secure else { throw ApplicationFailure(subject: element.name, reason: .secureField) }
         let point: CGPoint? = read.element.activation ?? read.element.frame.map { (frame: CGRect) -> CGPoint in CGPoint(x: frame.midX, y: frame.midY) }
         let sample: Input.Sample? = point.map { (point: CGPoint) -> Input.Sample in Input.Sample(at: SIMD2(point.x, point.y), pressure: nil, tilt: nil) }
         let answering: pid_t? = element.process
@@ -464,7 +464,7 @@ extension ActStep {
         }
         let pressable: [AXUIElement] = held.compactMap { (entry: (item: AXUIElement, pressable: Bool)) -> AXUIElement? in entry.pressable ? entry.item : nil }
         switch (action, read.element.facts[kAXEnabledAttribute]?.bool) {
-            case (.press, false), (.set, false), (.select, false), (.replace, false): throw ApplicationFailure(subject: "the element", reason: .disabled)
+            case (.press, false), (.set, false), (.select, false), (.replace, false): throw ApplicationFailure(subject: element.name, reason: .disabled)
             case (.press, _) where presented: return (read.element.window, .proven(.change), [])
             case (.press, _) where pressable.count == 1:
                 let inner: Plan = try plan(on: pressable[0], presented: presented)
@@ -475,7 +475,7 @@ extension ActStep {
             case (.press, _) where pressable.count > 1:
                 let candidates: [String] = pressable.map(\.name)
                 throw ApplicationFailure(
-                    subject: "the container",
+                    subject: element.name,
                     reason: .unmatched(Unmatched(subject: "press of its own, press one of its items by reference", query: nil, candidates: candidates)),
                 )
             case (.press(_, kAXPressAction), _) where hosted: return try (read.element.window, click.get(), [])
@@ -496,7 +496,7 @@ extension ActStep {
                         return (read.element.window, click, [Delivery.Attempt(route: .accessibility, failure: refusal)])
                     case (.actionUnsupported, _, _):
                         let taken: [String] = read.element.actions.filter { (held: String) -> Bool in held != named }
-                        throw ApplicationFailure(subject: "the element", reason: .unmatched(Unmatched(subject: "action", query: action, candidates: taken)))
+                        throw ApplicationFailure(subject: element.name, reason: .unmatched(Unmatched(subject: "action", query: action, candidates: taken)))
                     case (.failure, kAXPressAction, .success(let click)):
                         return (read.element.window, click, [Delivery.Attempt(route: .accessibility, failure: refusal)])
                     case (_, _, _): throw refusal
@@ -515,9 +515,9 @@ extension ActStep {
                 let after: CGRect? = placed.facts[kAXPositionAttribute]?.point.flatMap { origin in placed.facts[kAXSizeAttribute]?.size.map { size in CGRect(origin: origin, size: size) } }
                 switch (answer, after == frame) {
                     case (.none, true): return (read.element.window, .proven(.value), [])
-                    case (.none, false): throw ApplicationFailure(subject: "the window", reason: .readBack(after.map(Fact.Scalar.rect)))
+                    case (.none, false): throw ApplicationFailure(subject: "frame of \(element.name)", reason: .readBack(after.map(Fact.Scalar.rect)))
                     case (.some(let answer), _):
-                        throw ApplicationFailure(answer, subject: "moving the window", process: element.process, call: .action)
+                        throw ApplicationFailure(answer, subject: "moving \(element.name)", process: element.process, call: .action)
                 }
             case (.set(let ref, let value), _): return try assign(value, to: element, at: ref, read: read, click: click, presented: presented, accessible: accessible)
             case (.select(_, let range), _): return try select(range, in: element, read: read, replacing: nil)
@@ -557,7 +557,7 @@ extension ActStep {
         let listed: AXError = unsafe AXUIElementCopyParameterizedAttributeNames(element, &names)
         guard [.success, .noValue, .attributeUnsupported, .notImplemented].contains(listed) else { throw element.failure(listed, reading: "the text search") }
         let parameterized: [String] = names as? [String] ?? []
-        let unmatched = ApplicationFailure(subject: "the text", reason: .unmatched(Unmatched(subject: "text", query: "\(range)", candidates: [])))
+        let unmatched = ApplicationFailure(subject: "text of \(element.name)", reason: .unmatched(Unmatched(subject: "text", query: "\(range)", candidates: [])))
         if case .text(let sought) = range, parameterized.contains(kAXSelectTextWithCriteriaParameterizedAttribute) {
             let replacing: [String: Any] = text.map { (text: String) -> [String: Any] in [kAXSelectTextActivity: kAXSelectTextActivityFindAndReplace, kAXSelectTextReplacementString: text] } ?? [:]
             let criteria: [String: Any] = replacing.merging([kAXSelectTextSearchStrings: [sought]]) { (first: Any, _: Any) -> Any in first }
@@ -735,7 +735,7 @@ extension ActStep {
             let after: Double? = try answer == .success ? axis.bar.read([kAXValueAttribute]).element.facts[kAXValueAttribute]?.number : nil
             return after.map { (after: Double) -> Bool in after != axis.before } ?? false
         }
-        guard moved.contains(true) else { throw ApplicationFailure(subject: "the scroll bar", reason: .readBack(nil)) }
+        guard moved.contains(true) else { throw ApplicationFailure(subject: "scroll bars of \(aimed?.name ?? "process \(process)")", reason: .readBack(nil)) }
         return (window, host, position, .value, [], try showing())
     }
 
@@ -788,7 +788,7 @@ extension ActStep {
                 switch pressed.course {
                     case .posting(let route, let inputs, _): .posting(route: route, inputs: inputs, readBack: readBack)
                     case .proven, .answered: .answered(readBack)
-                    case .opening: throw ApplicationFailure(subject: "the value", reason: .readBack(shown))
+                    case .opening: throw ApplicationFailure(subject: "value of \(element.name)", reason: .readBack(shown))
                 }
             return (pressed.window, course, tried + pressed.tried)
         }
@@ -808,9 +808,9 @@ extension ActStep {
                     case (.success, true, _, _): return (read.element.window, .proven(.value), [])
                     case (_, false, .some, _): return try typed([attempt])
                     case (_, false, .none, .bool): return try toggled([attempt])
-                    case (.success, false, .none, _): throw ApplicationFailure(subject: "the value", reason: .readBack(after))
+                    case (.success, false, .none, _): throw ApplicationFailure(subject: "value of \(element.name)", reason: .readBack(after))
                     case (_, _, _, _):
-                        throw ApplicationFailure(answer, subject: "writing the value", process: element.process, call: .action)
+                        throw ApplicationFailure(answer, subject: "writing the value of \(element.name)", process: element.process, call: .action)
                 }
             case (false, .some(let item), true, _): return try choose(item, on: element, listing: menus, opening: opening, read: read, click: click, presented: presented)
             case (false, _, _, .some(let goal)):
@@ -820,13 +820,13 @@ extension ActStep {
                     let next = try answer == .success ? current()?.number ?? reached : reached
                     held = answer != .success || abs(goal - next) < abs(goal - reached) ? next : nil
                 }
-                guard answer == .success else { throw ApplicationFailure(answer, subject: "stepping the value", process: element.process, call: .action) }
+                guard answer == .success else { throw ApplicationFailure(answer, subject: "stepping the value of \(element.name)", process: element.process, call: .action) }
                 let after: Fact.Scalar? = try current()
-                guard after?.states(.number(goal), within: step) == true else { throw ApplicationFailure(subject: "the value", reason: .readBack(after)) }
+                guard after?.states(.number(goal), within: step) == true else { throw ApplicationFailure(subject: "value of \(element.name)", reason: .readBack(after)) }
                 return (read.element.window, .proven(.value), [])
             case (false, .some, _, .none): return try typed([])
             case (false, .none, _, .none):
-                guard case .bool = value else { throw ApplicationFailure(subject: "the value", reason: .readBack(shown)) }
+                guard case .bool = value else { throw ApplicationFailure(subject: "value of \(element.name)", reason: .readBack(shown)) }
                 return try toggled([])
         }
     }
@@ -1011,7 +1011,7 @@ extension ActStep {
                     let reached: (sample: Input.Sample, window: CGWindowID?, tried: [Delivery.Attempt], scrolled: Delivery.Scrolled?) =
                         switch aim {
                             case .point(let sample): (sample, nil, [], nil)
-                            case .element(let ref): try await watch.perform(on: ref) { element throws(ApplicationFailure) in try Self.reach(element, revealing: contact == .hover) }
+                            case .element(let ref): try await watch.perform(on: ref) { element throws(ApplicationFailure) in try Self.reach(element, at: ref, revealing: contact == .hover) }
                         }
                     (samples, numbers, tried, revealed) = (
                         samples + [reached.sample], numbers + (reached.window.map { number in [number] } ?? []), tried + reached.tried, reached.scrolled ?? revealed,
@@ -1038,7 +1038,7 @@ extension ActStep {
                 let window: CGWindowID? = scrolled?.window ?? shown ?? numbers.first ?? focused
                 let input = Input(contact: contact, path: samples, hold: hold, modifiers: modifiers, schedule: schedule, edges: edges)
                 guard let route = keyed ? InputRoute.process(receiver: receiver) : window.map(InputRoute.window(number:)) else {
-                    throw ApplicationFailure(subject: "the point", reason: .noWindow)
+                    throw ApplicationFailure(subject: describe(placing: true), reason: .noWindow)
                 }
                 let position: [Double] = scrolled?.position ?? []
                 let readBack: ReadBack = position.isEmpty ? ReadBack(contact: contact, edges: edges) : .position(before: position)
@@ -1118,7 +1118,7 @@ extension ActStep {
                             await watch.prove(after: started.duration(to: clock.now))
                             return (.value, nil, nil)
                         case (false, true): return (undrawn, nil, nil)
-                        case (false, false): throw ApplicationFailure(subject: "the value", reason: .readBack(read))
+                        case (false, false): throw ApplicationFailure(subject: "\(attribute) after \(describe(placing: false))", reason: .readBack(read))
                     }
                 case .position(let before):
                     let answer: Duration = await watch.answerTime
@@ -1285,9 +1285,10 @@ extension ActStep {
 
     private static func reach(
         _ element: AXUIElement?,
+        at ref: Int,
         revealing: Bool,
     ) throws(ApplicationFailure) -> (sample: Input.Sample, window: CGWindowID?, tried: [Delivery.Attempt], scrolled: Delivery.Scrolled?) {
-        guard let element else { throw ApplicationFailure(subject: "the reference", reason: .notOpen(nearest: [])) }
+        guard let element else { throw ApplicationFailure(subject: "reference \(ref)", reason: .notOpen(nearest: [])) }
         let bars: [String] = [kAXHorizontalScrollBarAttribute, kAXVerticalScrollBarAttribute]
         let aimed: CGRect? = try element.read(frameAttributes).element.frame
         var (next, scrolled): (AXUIElement?, Delivery.Scrolled?) = (try element.elements(kAXParentAttribute).first, nil)
