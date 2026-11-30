@@ -2,7 +2,7 @@ import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { isAbsolute, posix, resolve } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, readNxJson } from '@nx/devkit';
-import { createTaskId, getTargetInputs, resolveNxTokensInOptions } from '@nx/devkit/internal';
+import { createTaskId, getExecutorNameForTask, getTargetInputs, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { Clean } from '@rasm/nx/executors/clean';
 import { above, below, EXECUTORS, inside } from '@rasm/nx/inference';
 import { Array, Config, ConfigProvider, DateTime, Effect, Function, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
@@ -40,12 +40,12 @@ const reaching = (edges: Record.ReadonlyRecord<string, readonly string[]>, held:
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default createConformanceRule<{ readonly clean: string }>({
+export default createConformanceRule({
     name: 'tasks',
     category: 'reliability',
     description:
-        'Keeps each output of a cached target, under each configuration, in a folder git ignores and apart from the outputs of every other cached target, as a replay deletes and restores it; names every cached target declaring outputs in the targets of a @rasm/nx:clean target of its project, as a clean run removes those alone, and keeps every cached task from depending on a `clean` task; and keeps the checkout, home, or temporary folder, a user or host name segment, and a past timestamp out of every project caching a target and out of every variable a cached task hashes, and a path outside the workspace out of the input filesets, outputs, working folder, and hashed variables of every cached target, as one remote cache serves every runner',
-    implementation: ({ tree, projectGraph, ruleOptions: { clean } }) => {
+        'Keeps each output of a cached target, under each configuration, in a folder git ignores and apart from the outputs of every other cached target, as a replay deletes and restores it; names every cached target declaring outputs in the targets of a @rasm/nx:clean target of its project, as a clean run removes those alone, and keeps every cached task from depending on a @rasm/nx:clean task; and keeps the checkout, home, or temporary folder, a user or host name segment, and a past timestamp out of every project caching a target and out of every variable a cached task hashes, and a path outside the workspace out of the input filesets, outputs, working folder, and hashed variables of every cached target, as one remote cache serves every runner',
+    implementation: ({ tree, projectGraph }) => {
         const { root } = tree;
         const outside = (path: string) => !inside(root)(resolve(root, path));
         const ignored = createGitIgnoreChecker(tree);
@@ -67,12 +67,16 @@ export default createConformanceRule<{ readonly clean: string }>({
         const texts = declared.filter(({ node }) => caching.has(node.name)).flatMap(({ node, target, configuration }) => strings(Struct.pick(configuration, ['inputs', 'outputs', 'options', 'configurations']), `${node.name}:${target}`).map(([at, text]) => ({ node, at, text })));
         const graph = createTaskGraph(projectGraph, {}, Array.dedupe(declared.map(({ node }) => node.name)), Array.dedupe(declared.map(({ target }) => target)), undefined, {});
         const edges = Record.map(graph.tasks, (_, id) => [...(graph.dependencies[id] ?? []), ...(graph.continuousDependencies[id] ?? [])].map(Struct.get('id')));
-        const cleaning = new Set(Object.values(graph.tasks).flatMap(({ id, target }) => (target.target === clean ? [id, ...(edges[id] ?? [])] : [])));
+        const cleaning = new Set(
+            Object.values(graph.tasks)
+                .filter((task) => getExecutorNameForTask(task, projectGraph) === EXECUTORS.clean)
+                .map(Struct.get('id')),
+        );
         const reached = reaching(edges, cleaning);
         const found = [
             ...Object.values(graph.tasks)
                 .filter(({ id, cache }) => cache && !cleaning.has(id) && reached.has(id))
-                .map(({ id, target }) => ({ sourceProject: target.project, message: `${id} is cached and depends on a ${clean} task, which deletes outputs before every replay, drop that dependsOn entry` })),
+                .map(({ id, target }) => ({ sourceProject: target.project, message: `${id} is cached and depends on a ${EXECUTORS.clean} task, which deletes outputs before every replay, drop that dependsOn entry` })),
             ...bases
                 .filter(({ base }) => !isAbsolute(base) && inside('.')(base) && !(below('.')(base) && (ignored.isIgnoredDirectory(base) || ignored.isIgnoredFile(base))))
                 .map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` })),

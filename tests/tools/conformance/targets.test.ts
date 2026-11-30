@@ -10,7 +10,7 @@ const run = (target: Omit<TargetConfiguration, 'executor' | 'options'> = {}): Ta
 
 const aggregate = (name: string, inputs?: TargetConfiguration['inputs']): TargetConfiguration => ({ executor: 'nx:noop', dependsOn: [{ target: `${name}--*`, params: 'forward' }], ...(inputs === undefined ? {} : { inputs }) });
 
-const checked = (...projects: readonly ProjectNodesWithFiles[]) => violations(rule, { separator: '--' }, { projects });
+const checked = (...projects: readonly ProjectNodesWithFiles[]) => violations(rule, undefined, { projects });
 
 const app = project('app', { targets: { codegen: aggregate('codegen'), 'codegen--cf': run(), clean: aggregate('clean'), 'clean--docker': run(), test: aggregate('test'), 'test--vitest': run() } });
 
@@ -66,13 +66,13 @@ describe('targets', () => {
         expect(reported(await checked(app, lib), rows)).toStrictEqual(rows);
     });
 
-    it('reports a tool target without its aggregate, an aggregate without tools or running a command, an input one side states alone, and a target depending on an aggregate', async () => {
+    it('reports a tool target without the aggregate other projects forward to it, an aggregate without tools or running a command, an input one side states alone, and a target depending on an aggregate', async () => {
         const rows = [
             'lib | lib holds pack--pnpm and no pack target',
-            'lib | lib test runs no test--<tool> target',
+            'lib | lib test runs no target matching test--*',
             'lib | lib build runs nx:run-commands after ["^build"]',
             'lib | lib build lacks input "^production" of build--tsc',
-            'lib | lib build states input "{workspaceRoot}/README.md" no build--<tool> target reads',
+            'lib | lib build states input "{workspaceRoot}/README.md" no target matching build--* reads',
             'lib | lib build depends on build,',
             'lib | lib build--tsc depends on codegen,',
         ];
@@ -84,6 +84,7 @@ describe('targets', () => {
                 'build--tsc': run({ inputs: ['default', '^production'], dependsOn: ['app:codegen'] }),
             },
         });
-        expect(reported(await checked(app, lib), rows)).toStrictEqual(rows);
+        const peer = project('peer', { targets: { build: aggregate('build'), 'build--tsc': run(), pack: aggregate('pack'), 'pack--pnpm': run() } });
+        expect(reported(await checked(app, lib, peer), rows)).toStrictEqual(rows);
     });
 });

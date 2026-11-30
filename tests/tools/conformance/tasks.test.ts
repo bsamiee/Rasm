@@ -9,9 +9,10 @@ import { project, reported, violations } from '#/workspace';
 
 const run = ({ options = {}, ...target }: Omit<TargetConfiguration<Readonly<Record<string, string>>>, 'executor'> = {}): TargetConfiguration => ({ executor: 'nx:run-commands', ...target, options: { command: 'true', ...options } });
 
-const cleaned = (name: string, targets: Readonly<Record<string, TargetConfiguration>>, files: readonly string[] = []) => project(name, { targets: { clean: { executor: 'nx:noop' }, 'clean--tool': { executor: '@rasm/nx:clean', options: { targets: Object.keys(targets) } }, ...targets } }, files);
+const cleaned = (name: string, targets: Readonly<Record<string, TargetConfiguration>>, files: readonly string[] = []) =>
+    project(name, { targets: { clean: { executor: 'nx:noop', dependsOn: [{ target: 'clean--*', params: 'forward' }] }, 'clean--tool': { executor: '@rasm/nx:clean', options: { targets: Object.keys(targets) } }, ...targets } }, files);
 
-const checked = (...projects: readonly ProjectNodesWithFiles[]) => violations(rule, { clean: 'clean' }, { projects, files: { '.gitignore': '.artifacts/\ndist/\n' } });
+const checked = (...projects: readonly ProjectNodesWithFiles[]) => violations(rule, undefined, { projects, files: { '.gitignore': '.artifacts/\ndist/\n' } });
 
 const stubbed = (variable: string, value: string) => {
     vi.stubEnv(variable, value);
@@ -59,7 +60,7 @@ describe('tasks', () => {
     });
 
     it('reports a cached task depending on clean', async () => {
-        const rows = ['lib | lib:build--tsc is cached and depends on a clean task'];
+        const rows = ['lib | lib:build--tsc is cached and depends on a @rasm/nx:clean task'];
         expect(reported(await checked(cleaned('lib', { 'build--tsc': run({ cache: true, dependsOn: ['clean'] }) })), rows)).toStrictEqual(rows);
     });
 
