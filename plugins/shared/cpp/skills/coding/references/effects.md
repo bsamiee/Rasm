@@ -21,13 +21,9 @@ Functions reading a hidden input take its value as a parameter, and functions wr
 
 namespace rasm::rhino {
 
-namespace {
-
-auto handles(const ON_Line& baseline, const ON_3dVector& up, double rise) -> std::vector<ON_Line> {
+inline auto handles(const ON_Line& baseline, const ON_3dVector& up, double rise) -> std::vector<ON_Line> {
     const ON_3dPoint midpoint = baseline.Midpoint();
     return {baseline, ON_Line{midpoint, midpoint + (rise * up)}};
-}
-
 }
 
 class HandleConduit final : public CRhinoDisplayConduit {
@@ -66,8 +62,11 @@ Dependencies arrive in the narrowest form a consumer reads:
 |  [05]   | Time inside sender work (delay, deadline)         | Timed scheduler parameter, `exec::now`, `exec::schedule_after` |
 
 ```cpp
+#include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
+#include <exception>
 #include <print>
 #include <ranges>
 #include <span>
@@ -75,14 +74,12 @@ Dependencies arrive in the narrowest form a consumer reads:
 
 namespace rasm::imaging {
 
+namespace {
+
 struct Tile {
     std::uint32_t index;
     std::chrono::steady_clock::time_point rendered;
 };
-
-auto cached_tiles() -> std::vector<Tile>;
-
-namespace {
 
 auto expired_tiles(std::span<const Tile> tiles, std::chrono::steady_clock::time_point now, std::chrono::steady_clock::duration lifetime) -> std::vector<std::uint32_t> {
     return tiles | std::views::filter([now, lifetime](const Tile& tile) { return now - tile.rendered > lifetime; }) | std::views::transform(&Tile::index) | std::ranges::to<std::vector>();
@@ -92,9 +89,13 @@ auto expired_tiles(std::span<const Tile> tiles, std::chrono::steady_clock::time_
 
 }
 
-auto main() -> int {
+auto main() -> int try {
     const auto now = std::chrono::steady_clock::now();
-    std::println("{} tiles expired", rasm::imaging::expired_tiles(rasm::imaging::cached_tiles(), now, std::chrono::seconds{2}).size());
+    const std::array tiles{rasm::imaging::Tile{.index = 0, .rendered = now - std::chrono::seconds{3}}, rasm::imaging::Tile{.index = 1, .rendered = now}};
+    std::println("{} tiles expired", rasm::imaging::expired_tiles(tiles, now, std::chrono::seconds{2}).size());
+    return EXIT_SUCCESS;
+} catch (const std::exception&) {
+    return EXIT_FAILURE;
 }
 ```
 
@@ -126,6 +127,7 @@ Senders describe work and run nothing until a consumer connects and starts them,
 #include <array>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <expected>
 #include <functional>
 #include <span>
@@ -166,12 +168,14 @@ auto normalization(Scheduler scheduler, std::span<float> plane) {
 
 }
 
-auto main() -> int {
+auto main() -> int try {
     exec::static_thread_pool pool{2};
     std::array samples{0.2F, 0.6F, 1.4F};
     const auto normalized = rasm::imaging::normalization(pool.get_scheduler(), samples);
     const auto outcome = stdexec::sync_wait(normalized);
     return outcome && std::get<0>(*outcome) ? EXIT_SUCCESS : EXIT_FAILURE;
+} catch (const std::exception&) {
+    return EXIT_FAILURE;
 }
 ```
 
@@ -199,6 +203,8 @@ Receivers carry an environment answering queries, and a sender reads it once sta
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
+#include <exception>
 #include <print>
 #include <span>
 #include <tuple>
@@ -207,14 +213,12 @@ namespace rasm::geometry {
 
 namespace {
 
-struct GetTolerance {
+struct GetTolerance : stdexec::forwarding_query_t {
     template <typename Env>
         requires requires(const Env& env, const GetTolerance& query) { env.query(query); }
     constexpr auto operator()(const Env& env) const noexcept -> double {
         return env.query(*this);
     }
-
-    static consteval auto query(stdexec::forwarding_query_t) noexcept -> bool { return true; }
 };
 
 constexpr GetTolerance get_tolerance{};
@@ -227,17 +231,21 @@ auto joinable_ends(std::span<const double> gaps) {
 
 }
 
-auto main() -> int {
+auto main() -> int try {
     const std::array gaps{0.0004, 0.02, 0.0009};
     if (const auto joined = stdexec::sync_wait(stdexec::write_env(rasm::geometry::joinable_ends(gaps), stdexec::prop{rasm::geometry::get_tolerance, 0.001}))) {
         std::println("{} joinable ends", std::get<0>(*joined));
     }
+    return EXIT_SUCCESS;
+} catch (const std::exception&) {
+    return EXIT_FAILURE;
 }
 ```
 
 `read_env(get_tolerance)` completes with its receiver environment's answer, and `then` projects it. `write_env` answers the queries its environment holds for its child and passes every other query to the receiver's environment, so a host sets Rhino's model tolerance (`CRhinoDoc::AbsoluteTolerance()`) once around a whole pipeline:
 - `stdexec::prop` holds one query's answer, and `stdexec::env` joins more than one, the first answering a query winning
-- Queries are callable types whose `operator()` calls `env.query(*this)`, and adaptors forward to their child only queries whose `query(forwarding_query_t)` answers `true`
+- Queries are callable types with an `operator()` calling `env.query(*this)`
+- Queries deriving from `forwarding_query_t` pass through adaptors filtering their child's environment (`exec::finally`, `exec::repeat_until`)
 - Values every step reads (a tolerance, a unit scale, a device) become a query, and a value one step reads stays its parameter
 
 ## [05]-[SCOPES]
@@ -253,10 +261,6 @@ namespace rasm::rhino {
 enum class Refusal : std::uint8_t {
     Declined,
 };
-
-auto add_arch(CRhinoDoc& document, const ON_Arc& profile) -> std::expected<void, Refusal>;
-
-namespace {
 
 class UndoRecord {
 public:
@@ -275,9 +279,7 @@ private:
     unsigned int serial_;
 };
 
-}
-
-auto add_arch(CRhinoDoc& document, const ON_Arc& profile) -> std::expected<void, Refusal> {
+inline auto add_arch(CRhinoDoc& document, const ON_Arc& profile) -> std::expected<void, Refusal> {
     const UndoRecord record{document, L"Arch"};
     return document.AddCurveObject(profile) != nullptr ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Declined};
 }
@@ -285,7 +287,7 @@ auto add_arch(CRhinoDoc& document, const ON_Arc& profile) -> std::expected<void,
 }
 ```
 
-`add_arch`'s first declaration stands for its package header. Changes outside a command (a modeless properties page) open their own undo record, as `rhinoSdkDoc.h` describes `BeginUndoRecordEx`, and `record` ends it on every path out of `add_arch`, its refusal included. `BeginUndoRecordEx` returns 0 while a record is open or undo is disabled, and an active record's serial is above 0 (`CurrentUndoRecordSerialNumber`), so a nested owner ends nothing and the outer record holds every edit:
+Changes outside a command (a modeless properties page) open their own undo record, as `rhinoSdkDoc.h` describes `BeginUndoRecordEx`, and `record` ends it on every path out of `add_arch`, its refusal included. `BeginUndoRecordEx` returns 0 while a record is open or undo is disabled, and an active record's serial is above 0 (`CurrentUndoRecordSerialNumber`), so a nested owner ends nothing and the outer record holds every edit:
 - Owners of work a scope owes delete copy and move with a reason, as that work belongs to the declaring scope, where a resource owner moves
 - Use `references/ownership.md` for the reference member and the five special members such an owner declares
 
@@ -302,6 +304,7 @@ Senders extend a scope across asynchronous work:
 #include <stdexec/execution.hpp>
 
 #include <cstdlib>
+#include <exception>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -315,7 +318,7 @@ auto encode_preview(std::span<const float> tile) noexcept -> void;
 
 }
 
-auto main() -> int {
+auto main() -> int try {
     exec::static_thread_pool pool{2};
     stdexec::counting_scope scope;
     for (std::vector<float> tile : rasm::imaging::rendered_tiles() | std::views::as_rvalue) {
@@ -324,6 +327,8 @@ auto main() -> int {
             scope.get_token());
     }
     return stdexec::sync_wait(scope.join()) ? EXIT_SUCCESS : EXIT_FAILURE;
+} catch (const std::exception&) {
+    return EXIT_FAILURE;
 }
 ```
 
@@ -347,10 +352,12 @@ Libraries complete with their refusal, and the application composes each policy 
 #include <exec/variant_sender.hpp>
 #include <stdexec/execution.hpp>
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <expected>
 #include <span>
 #include <tuple>
@@ -358,6 +365,8 @@ Libraries complete with their refusal, and the application composes each policy 
 #include <utility>
 
 namespace rasm::imaging {
+
+namespace {
 
 enum class Refusal : std::uint8_t {
     Empty,
@@ -369,11 +378,15 @@ struct Range {
     float maximum;
 };
 
-auto range_of(std::span<const float> plane) noexcept -> std::expected<Range, Refusal>;
-
-namespace {
-
 using Ranges = std::expected<std::array<Range, 3>, Refusal>;
+
+auto range_of(std::span<const float> plane) noexcept -> std::expected<Range, Refusal> {
+    if (plane.empty()) {
+        return std::unexpected{Refusal::Empty};
+    }
+    const auto [minimum, maximum] = std::ranges::minmax(plane);
+    return minimum < maximum ? std::expected<Range, Refusal>{Range{.minimum = minimum, .maximum = maximum}} : std::unexpected{Refusal::Flat};
+}
 
 template <typename Value, typename Error>
 auto lift(std::expected<Value, Error> result) noexcept(std::is_nothrow_move_constructible_v<Value> && std::is_nothrow_move_constructible_v<Error>) {
@@ -390,7 +403,7 @@ auto plane_ranges(Scheduler scheduler, Planes... planes) {
 
 }
 
-auto main() -> int {
+auto main() -> int try {
     exec::static_thread_pool pool{3};
     const std::array red{0.1F, 0.9F};
     const std::array green{0.4F, 0.4F};
@@ -399,10 +412,12 @@ auto main() -> int {
                                            | stdexec::then([](auto... found) noexcept { return rasm::imaging::Ranges{std::array{found...}}; })
                                            | stdexec::upon_error([](rasm::imaging::Refusal refusal) noexcept { return rasm::imaging::Ranges{std::unexpect, refusal}; }));
     return ranges && std::get<0>(*ranges) ? EXIT_SUCCESS : EXIT_FAILURE;
+} catch (const std::exception&) {
+    return EXIT_FAILURE;
 }
 ```
 
-`range_of` is a library function returning its refusal, and `lift` moves that refusal onto the error channel through an `exec::variant_sender` of `just` and `just_error`, as stdexec ships no adaptor from `std::expected`. Green's flat plane refuses `Flat`, so `when_all` requests stop on the children still queued, completes with that refusal, and drops any later one, and `upon_error` folds it into `Ranges` before `sync_wait`. Children whose `then` returns `std::expected` with no `lift` all run, and `when_all` completes with every outcome:
+`range_of` returns its refusal, and `lift` moves that refusal onto the error channel through an `exec::variant_sender` of `just` and `just_error`, as stdexec ships no adaptor from `std::expected`. Green's flat plane refuses `Flat`, so `when_all` requests stop on the children still queued, completes with that refusal, and drops any later one, and `upon_error` folds it into `Ranges` before `sync_wait`. Children whose `then` returns `std::expected` with no `lift` all run, and `when_all` completes with every outcome:
 - Libraries hold no hidden alternative path, so a host lacking a capability (a GPU path Rhino disallows) sees the refusal in place of a slower copy
 - Retries wrap only a failure its source documents as transient, under a bound the application passes, as a refusal repeats on every attempt
 - `exec::when_any` completes as its first child does and stops the rest, so a deadline is a child refusing after `exec::schedule_after`
