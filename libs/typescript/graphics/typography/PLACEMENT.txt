@@ -1,6 +1,6 @@
 Root holds package.json, tsconfig.json, and this file alone.
 Code joins the folder naming its concept: style for settings, font for faces and their tables, shaping for runs, bidi levels, and outlines, composition for lines, kerning, columns, and verse, script-families for what one script family adds.
 Direction is set first, in style/direction.ts, and justification, kerning, and line composition work on either direction from it, as no file outside script-families names a family.
-Two script families hold behavior, latin.ts for Latin and perso-arabic/ for Arabic, Persian, and their relatives, each a row of script-families/behavior.ts.
+Two script families hold behavior, latin.ts for Latin and perso-arabic/ for Arabic, Persian, and their relatives, each a row of script-families/behavior.ts, which states the contracts they fill.
 A new script family takes a row in script-families/script-family.ts and script-families/behavior.ts, and its file or folder beside latin.ts.
-UXP plugins bundle style/, font/source.ts, font/tables.ts, font/error.ts, script-families/script-family.ts, and script-families/perso-arabic/style.ts, which import no icu, harfbuzzjs, fontkit, or node: module.
+UXP plugins bundle style/, font/source.ts, font/tables.ts, script-families/script-family.ts, and script-families/perso-arabic/style.ts, which import no icu, harfbuzzjs, fontkit, or node: module.
