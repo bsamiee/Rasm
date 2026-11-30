@@ -23,18 +23,18 @@ storeDir: .cache/pnpm/store
 patchedDependencies:
     '@leeoniya/ufuzzy@1.0.19': .config/patches/@leeoniya__ufuzzy@1.0.19.patch # Number unions in place of ambient const enums `isolatedModules` refuses, until the package declares `IntraMode` and `BoundMode` as values
     '@types/node@26.6.11': .config/patches/@types__node@26.6.11.patch # `ListenOptions.fd`, `DynamicLibrary` `functions` and `toFunction`, and number arguments for 64-bit FFI types, until the declarations reach Node 27
-    effect@4.1.6: .config/patches/effect@4.1.6.patch # Initialize-era MCP revisions the `@rasm/mcp` suites negotiate, until `McpClient.ProtocolVersion` lists them, and an NDJSON decode scanning each chunk once, until `RpcSerialization.makeNdjson` stops rescanning the held line per chunk
+    effect@4.1.7: .config/patches/effect@4.1.7.patch # An NDJSON decode scanning each chunk once, until `RpcSerialization.makeNdjson` stops rescanning the held line per chunk
 
 # --- [CATALOG] --------------------------------------------------------------------------
 
 catalog:
     # --- [CORE]
 
-    '@effect/platform-browser': 4.1.6
-    '@effect/platform-bun': 4.1.6
-    '@effect/platform-cloudflare': 4.1.6
-    '@effect/platform-node': 4.1.6
-    effect: 4.1.6
+    '@effect/platform-browser': 4.1.7
+    '@effect/platform-bun': 4.1.7
+    '@effect/platform-cloudflare': 4.1.7
+    '@effect/platform-node': 4.1.7
+    effect: 4.1.7
 
     # --- [SERIALIZATION]
 
@@ -154,7 +154,7 @@ catalog:
 
     # --- [OBSERVABILITY]
 
-    '@effect/opentelemetry': 4.1.6
+    '@effect/opentelemetry': 4.1.7
     '@opentelemetry/api': 1.10.0
     '@opentelemetry/api-logs': 0.223.2 # Severity numbers `@effect/opentelemetry` imports, `@opentelemetry/api` holds every other log type
     '@opentelemetry/baggage-span-processor': 0.6.1
@@ -196,19 +196,19 @@ catalog:
 
     # --- [LANGUAGE_MODELS]
 
-    '@effect/ai-anthropic': 4.1.6
-    '@effect/ai-cloudflare': 4.1.6
-    '@effect/ai-openai': 4.1.6
-    '@effect/ai-openai-compat': 4.1.6
-    '@effect/ai-openrouter': 4.1.6
-    '@effect/ai-typesafe': 4.1.6
+    '@effect/ai-anthropic': 4.1.7
+    '@effect/ai-cloudflare': 4.1.7
+    '@effect/ai-openai': 4.1.7
+    '@effect/ai-openai-compat': 4.1.7
+    '@effect/ai-openrouter': 4.1.7
+    '@effect/ai-typesafe': 4.1.7
     '@modelcontextprotocol/ext-apps': 2.1.0 # MCP application protocol and browser client
 
     # --- [USER_INTERFACE]
 
     '@dnd-kit/helpers': 0.5.3
     '@dnd-kit/react': 0.5.3
-    '@effect/atom-react': 4.1.6
+    '@effect/atom-react': 4.1.7
     '@floating-ui/react': 0.27.20
     '@panzoom/panzoom': 4.6.2 # Pan and zoom gestures over snapshots
     '@react-aria/live-announcer': 3.5.1
@@ -270,13 +270,13 @@ catalog:
 
     '@clickhouse/client': 1.25.0 # ClickHouse HTTP client with row streams, typed settings, and query parameters
     '@clickhouse/client-web': 1.25.0 # ClickHouse HTTP client over `fetch` for browsers and Workers
-    '@effect/sql-clickhouse': 4.1.6
-    '@effect/sql-d1': 4.1.6
-    '@effect/sql-pg': 4.1.6
-    '@effect/sql-sqlite-bun': 4.1.6
-    '@effect/sql-sqlite-do': 4.1.6
-    '@effect/sql-sqlite-node': 4.1.6
-    '@effect/sql-sqlite-wasm': 4.1.6
+    '@effect/sql-clickhouse': 4.1.7
+    '@effect/sql-d1': 4.1.7
+    '@effect/sql-pg': 4.1.7
+    '@effect/sql-sqlite-bun': 4.1.7
+    '@effect/sql-sqlite-do': 4.1.7
+    '@effect/sql-sqlite-node': 4.1.7
+    '@effect/sql-sqlite-wasm': 4.1.7
     '@electric-sql/d2mini': 0.1.8
     '@electric-sql/d2ts': 0.1.8
     '@pgsql/traverse': 18.8.15
@@ -522,9 +522,9 @@ catalog:
 
     # --- [GENERATORS]
 
-    '@effect/docgen': 4.1.6
-    '@effect/graphql-generator': 4.1.6
-    '@effect/openapi-generator': 4.1.6
+    '@effect/docgen': 4.1.7
+    '@effect/graphql-generator': 4.1.7
+    '@effect/openapi-generator': 4.1.7
 
     # --- [LINTING]
 
@@ -567,7 +567,7 @@ catalog:
 
     '@axe-core/playwright': 4.14.2-ff3a772.0.sha-ff3a772
     '@cloudflare/vitest-plugin': 1.9.2
-    '@effect/vitest': 4.1.6
+    '@effect/vitest': 4.1.7
     '@octokit/webhooks-methods': 6.0.0 # GitHub reference sign and verify a webhook suite exchanges signatures with
     '@playwright/test': 1.66.0-alpha-2026-11-26
     '@storybook/addon-a11y': 11.0.0-rc.0
