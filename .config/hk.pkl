@@ -171,20 +171,7 @@ steps {
     }
     diagnostic_format = "gcc"
   }
-  local claudeCode = List("libs/typescript/ai/harness/claude-code", "plugins/claude")
-  ["oxlint"] = (Builtins.ox_lint) {
-    exclude = claudeCode
-  }
-  ["oxlint-claude-code"] = (Builtins.ox_lint) {
-    glob =
-      claudeCode.flatMap((folder) ->
-        (Builtins.ox_lint.glob as List<String>).map((files) -> "\(folder)/\(files)")
-      )
-    profiles = List("!ci") // CI runners hold no Claude Code engine declarations, which these programs list in `files`
-  }
-  ["oxfmt"] = (Builtins.oxfmt) {
-    depends = List("oxlint", "oxlint-claude-code", "ryl", "stylelint")
-  }
+  ["oxfmt"] = (Builtins.oxfmt) { depends = List("ryl", "stylelint") }
   ["pkl-format"] = (Builtins.pkl_format) { depends = "editorconfig-checker" }
   ["ruff"] = (Builtins.ruff)
   ["ruff-format"] = (Builtins.ruff_format) { depends = "ruff" }

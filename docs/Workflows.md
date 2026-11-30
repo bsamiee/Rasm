@@ -49,9 +49,7 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Linux rows delete the Android SDK, system .NET, GHC, and CodeQL in the background, as mise supplies .NET and a row's tools outgrow the free disk
 - Rows pull public test images with no Docker Hub sign-in, as Docker Hub applies no rate limit to GitHub-hosted runners
 - Jobs leave out `host:claude-code` projects, as no runner holds the engine declarations their programs list
-- Hk profile `ci` of workflow env `HK_PROFILE` skips step `oxlint-claude-code`, as type-aware oxlint reports each such program as an invalid tsconfig
 - Rows `Linux` and `macOS` run `nx sync:check` and `nx conformance:check`, as CI task runs skip sync, no Nx task runs conformance, and Apple projects enter the macOS graph alone
-- Row `Linux` runs every `codegen` target before `nx sync:check`, as type-aware lint reads sources code generation writes
 - Rows `Linux` and `macOS` run `nx conformance:check` and `hk check` from base to head as background steps, and tasks run past a failed check once code generation passed
 - Configuration `ci` of row `Linux` adds GitHub annotations to `check--knip` findings
 - Row `macOS` runs `hk check` steps `swiftlint`, `swift-format`, `plutil`, and `xcprojformatter`, as hk defines them on macOS alone

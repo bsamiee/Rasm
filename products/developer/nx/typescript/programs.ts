@@ -13,6 +13,12 @@ import { MANIFEST } from '#/workspace';
 type Resolved = Result.Result.Success<ReturnType<typeof resolved>>;
 type Program = Resolved & { readonly ignored: readonly string[]; readonly folder: string; readonly installed: readonly string[] };
 type Solution = Result.Result.Success<Effect.Success<ReturnType<typeof solved>>[number][1]>;
+interface Lint {
+    readonly paths: readonly string[];
+    readonly nested: readonly string[];
+    readonly inputs: NonNullable<TargetConfiguration['inputs']>;
+    readonly packages: readonly string[];
+}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -155,22 +161,46 @@ const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler:
 });
 
 const compiled =
-    (root: string, stated: Stated, packages: readonly string[], linted: boolean, synced: boolean, anchor: Anchor) =>
+    (root: string, stated: Stated, packages: readonly string[], linted: boolean, synced: boolean, anchor: Anchor, lint: Option.Option<Lint>) =>
     ({ commands, outputs, informed, sources, ignored }: Program): Option.Option<ProjectConfiguration> => {
         const [token, unlisted] = [tokened(root), new Set(Array.cartesianWith(['{workspaceRoot}'], ignored, posix.join))];
-        const tsc = {
-            executor: 'nx:run-commands',
-            options: { commands, cwd: root, parallel: false },
+        const typed = {
             dependsOn: ['codegen--*', '^codegen--*', 'typegen--*', '^typegen--*', '^build--tsc'],
-            cache: true,
             inputs: [
                 ...Array.dedupe(Array.cartesianWith(['{workspaceRoot}'], [posix.join(root, MANIFEST), ...sources], posix.join)).map((fileset) => (unlisted.has(fileset) ? { fileset, includeIgnored: true } : fileset)),
                 `^{projectRoot}/${MANIFEST}`,
                 { dependentTasksOutputFiles: '**/*.{d.ts,d.cts,d.mts}', transitive: true },
-                { externalDependencies: [...packages] },
             ],
+        } satisfies TargetConfiguration;
+        const tsc = {
+            executor: 'nx:run-commands',
+            options: { commands, cwd: root, parallel: false },
+            dependsOn: typed.dependsOn,
+            cache: true,
+            inputs: [...typed.inputs, { externalDependencies: [...packages] }],
             ...(synced && { syncGenerators: ['@nx/js:typescript-sync'] }),
         } satisfies TargetConfiguration;
+        const scope = root === '.' ? 'the files no other project folder holding a TypeScript program contains' : 'the files of the project folder';
+        const oxlint = Option.match(lint, {
+            onNone: (): Verbs => ({}),
+            onSome: ({ paths, nested, inputs, packages: linters }): Verbs => {
+                const argv = ['oxlint', '--deny-warnings', ...nested.flatMap((at) => ['--ignore-pattern', posix.join(at, '**')]), ...paths];
+                const help = { command: `${anchor.exec} oxlint --help`, example: { args: ['--type-check'] } };
+                const run = { options: { cwd: root }, dependsOn: typed.dependsOn, inputs: [...typed.inputs, ...inputs, { externalDependencies: [...linters] }] };
+                return {
+                    check: {
+                        oxlint: {
+                            command: argv.map(quoteShellArg).join(' '),
+                            ...run,
+                            cache: true,
+                            outputs: [],
+                            metadata: { technologies: ['oxlint'], description: `Lints ${scope} with oxlint, its type-aware rules reading the programs of each file's tsconfig.json and warnings failing through --deny-warnings`, help },
+                        },
+                    },
+                    fix: { oxlint: { command: [...argv, '--fix'].map(quoteShellArg).join(' '), ...run, metadata: { technologies: ['oxlint'], description: `Applies the oxlint fixes to ${scope} with oxlint --fix`, help } } },
+                };
+            },
+        });
         const verbs: Verbs = Array.match(outputs, {
             onEmpty: () => ({
                 check: { tsc: { ...tsc, outputs: informed.map(token), metadata: { description: 'Type-checks every program of the project with tsc', help: { command: `${anchor.exec} tsc --help`, example: { args: ['--extendedDiagnostics'] } } } } },
@@ -193,9 +223,18 @@ const compiled =
                 },
             }),
         });
-        return Option.as(Option.liftPredicate(commands, Array.isReadonlyArrayNonEmpty), projected(root, 'typescript', verbs, stated, anchor));
+        return Option.as(
+            Option.liftPredicate(commands, Array.isReadonlyArrayNonEmpty),
+            projected(
+                root,
+                'typescript',
+                Record.union(verbs, oxlint, (compiles, lints) => ({ ...compiles, ...lints })),
+                stated,
+                anchor,
+            ),
+        );
     };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { compiled, CONFIG, connected, Declared, programmed };
+export { compiled, CONFIG, connected, Declared, type Lint, programmed };

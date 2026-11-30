@@ -17,6 +17,7 @@ Root `package.json` and the settings beside it:
 - Root manifest states no `packageManager`, `workspaces`, or `pnpm` field, as mise pins pnpm and `pnpm-workspace.yaml` holds members and settings
 - Root `package.json` holding an `nx` key becomes an Nx project, and `"includedScripts": []` there keeps `prepare` from becoming a target
 - Root targets `check--jscpd` and `check--knip` read the workspace files their tool selects
+- Each project holding a `tsconfig.json` program runs type-aware oxlint over its folder as `check--oxlint` and `fix--oxlint`, and the root project over each file outside those folders
 - `nx.json` sets `useDaemonProcess: false` while the Nx daemon forces debug logs into an unrotated `daemon.log` and restarts graphs edits interrupt
 - Mise `[env]` sets `NX_ISOLATE_PLUGINS` to `false`, as in-process plugins build an identical warm graph sooner than plugin workers
 - `virtualStoreType` stays `project`, as `effect-tsgo patch` rewrites files under `node_modules` and a global virtual store refuses the writes
