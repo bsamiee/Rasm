@@ -20,6 +20,10 @@ CLOUDSDK_PYTHON = "python3"
 
 GHIDRA_PROJECT_DIR = "{{ env.HOME }}/Library/Caches/rasm/ghidra/projects"
 
+# --- [LLVM]
+
+CLANG_NO_DEFAULT_CONFIG = "1"
+
 # --- [XCODE]
 
 SDKROOT             = '{{ exec(command="xcrun --show-sdk-path 2>/dev/null || true", cache_duration="1h") }}'

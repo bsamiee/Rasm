@@ -140,11 +140,13 @@ mise installs every tool, `[env]` holds process variables, and `[bootstrap]` hol
 - `mise install` installs every tool and project dependency and sets the rustup default to the pinned toolchain
 - `mise install` runs `cargo clean` in a checkout with a build folder another compiler wrote, read from the `.rustc_info.json` Cargo keeps there
 - New compilers rebuild every crate beside the old one's artifacts Cargo keeps, and a new Rust toolchain prunes the old one with its compiler source
-- `.config/mise.toml` `[tools]` rows stay at `latest` where a backend lists releases, and a `version_regex` excludes development builds
+- `.config/mise.toml` `[tools]` rows stay at `latest` where a backend lists releases, and a `version_regex` excludes development builds and release candidates missing a locked platform
 - Platform rows sit in the `.config/mise.<os>.toml` mise loads, as only a file limits a row to one OS
 - `.config/mise/locks/` holds the dependency lock mise writes for each npm and PyPI tool row, and a locked install fails without it
 - Checkers a uv or pnpm catalog can hold sit there, never in an npm or PyPI tool row
 - `hk check` runs `mise lock --check` under no environment, `ci`, `ci-linux`, and `ci-llvm`, as a row its lock lacks fails every locked install
+- Lockfiles stay unwritten once one tool fails on a `lockfile_platforms` platform, so each row takes a source publishing every locked platform per release
+- LLVM comes from its release archives on Linux and Windows and from conda-forge on macOS, as LLVM publishes no macOS archive for some releases
 - `[env]` rows calling `exec()` take no `tools = true`, which multiplies their cost in every mise process, and run commands of the inherited PATH
 - `Doppler` project `rasm` and 1Password `op` hold every secret
 
@@ -159,7 +161,7 @@ Projects inherit versions and settings from their ecosystem root:
 |  [03]   | .NET        | `dotnet` row of mise, root `Directory.*.props`             | Root and folder `Directory.Build.props`, folder sets kind |
 |  [04]   | Rust        | `rust-toolchain.toml`, `[workspace.dependencies]`          | `Cargo.toml` `[workspace.*]`, `.cargo/config.toml`        |
 |  [05]   | Swift       | `xcode-select`, root `Package.swift` `dependencies`        | `Package.swift` `swiftSettings`                           |
-|  [06]   | C++         | LLVM row of mise, `vcpkg.json` `builtin-baseline`          | `CMakeLists.txt` flags, `CMakePresets.json` presets       |
+|  [06]   | C++         | LLVM rows of mise, `vcpkg.json` `builtin-baseline`         | `CMakeLists.txt` flags, `CMakePresets.json` presets       |
 
 Roots split, nest, or hold more where a host or tool decides:
 - Each uv root resolves one Python range, host Pythons take a root pinned to what each host bundles, and shared members require the lowest version

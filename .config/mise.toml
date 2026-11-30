@@ -230,9 +230,12 @@ cargo-insta                   = "latest"
 cargo-nextest                 = "latest"
 "cargo:cargo-edit"            = "latest"
 cmake                         = "latest"
+"conda:clang-format"          = { os = ["macos"], version = "latest" }
+"conda:clang-tools"           = { os = ["macos"], version = "latest" }
+"conda:clangxx"               = { os = ["macos"], version = "latest" }
 "conda:pkgconf"               = "latest"
 dotnet                        = "latest"
-"github:llvm/llvm-project"    = { bin_path = "bin", matching_regex = '^(clang\+)?(?i:llvm)-\d', strip_components = 1, version = "latest", version_prefix = "llvmorg-" }
+"github:llvm/llvm-project"    = { bin_path = "bin", matching_regex = '^(clang\+)?(?i:llvm)-\d', os = ["linux", "windows"], strip_components = 1, version = "latest", version_prefix = "llvmorg-", version_regex = '^llvmorg-\d+\.\d+\.\d+$' }
 "github:microsoft/vcpkg-tool" = { additional_asset_patterns = ["vcpkg-standalone-bundle.tar.gz"], bin = "vcpkg", version = "latest" }
 "http:emsdk"                  = { bin_path = "upstream/emscripten", depends = ["uv"], postinstall = '''{% if os() == "windows" %}{% set at = "%MISE_TOOL_INSTALL_PATH%" %}{% set version = "%MISE_TOOL_VERSION%" %}{% else %}{% set at = "$MISE_TOOL_INSTALL_PATH" %}{% set version = "$MISE_TOOL_VERSION" %}{% endif %}uv run --directory "{{ at }}" emsdk.py install {{ version }} && uv run --directory "{{ at }}" emsdk.py activate {{ version }}''', strip_components = 1, url = "https://github.com/emscripten-core/emsdk/archive/refs/tags/{{ version }}.tar.gz", version = "4.0.13" }
 "http:rustc-source"           = { os = ["unix"], postinstall = { run = 'rm -rf "$MISE_TOOL_INSTALL_PATH/src/llvm-project" && ln -sfn "$MISE_TOOL_INSTALL_PATH" "$MISE_CONFIG_ROOT/.cargo/rustc-source"', when = "always" }, strip_components = 1, url = "https://static.rust-lang.org/dist/{{ version }}/rustc-nightly-src.tar.xz", version = "{{ read_toml(path=config_root ~ '/rust-toolchain.toml')['toolchain']['channel'] | trim_start(pat='nightly-') }}" }
