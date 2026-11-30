@@ -1,5 +1,5 @@
 name: Tools
-description: Installs the mise tools and project dependencies of its mise environments, restoring cached analyzers on GitHub-hosted runners, and exports mise env
+description: Installs the mise tools and project dependencies of its mise environments and, on macOS, the selected Xcode's Metal toolchain, restoring cached analyzers on GitHub-hosted runners, and exports mise env
 
 inputs:
     mise-env:
@@ -51,6 +51,11 @@ runs:
               cache: ${{ runner.environment == 'github-hosted' }}
               cache_save: ${{ inputs.save == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
               cache_key: "{{cache_key_prefix}}-{{platform}}-{{bootstrap_hash}}-${{ hashFiles('.config/mise.lock', '.config/mise.ci*', 'rust-toolchain.toml') }}"
+        - if: ${{ runner.os == 'macOS' }}
+          shell: bash
+          run: |-
+              status="$(xcodebuild -showComponent MetalToolchain -json | jq --raw-output '.status')"
+              [[ "${status}" == installed ]] || xcodebuild -downloadComponent MetalToolchain
         - if: ${{ steps.analyzers.outcome == 'success' && steps.analyzers.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
