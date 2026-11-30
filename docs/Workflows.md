@@ -68,7 +68,6 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 Composite actions and the mise environments jobs load:
 - Workflows name composite actions and reusable workflows by `$/` paths, read from the archive of the commit a run started from
 - Runners fail a job before its first step where a tracked symlink of the archive names an untracked file
-- Action `tools` runs `mise bootstrap --only tools` under the environment input `mise-env` names, and mise hook `postinstall` installs project dependencies
 - Action `tools` replaces a restored mise with its newest release, as an older mise refuses a newer lock format
 - Mise caches hold one entry per platform keyed by its locks, saved by one row each, and row `Linux` installs `ci-llvm` tools over it
 - Job containers install mise tools in the runner's tool cache, outside the checkout
@@ -99,7 +98,7 @@ Actions caches and cargo state of each workflow:
 - `jdx/mise-action` saves hosted jobs' tools by platform, mise environment, bootstrap arguments, `mise.lock`, the environment's file, and `rust-toolchain.toml`
 - Tool cache keys leave out `mise.toml` and the OS and machine mise files, as `mise.lock` pins every tool and those files change with hooks and rows no tool reads
 - GitHub-hosted jobs hold rustup and cargo homes inside the mise folder `jdx/mise-action` caches, and a restored cache holds the Rust toolchain
-- Hosted jobs restore both analyzers and mise freshness state as one entry, as two entries overwrote each other's freshness rows
+- Hosted jobs restore both analyzers and mise freshness state as one entry, as an entry per analyzer overwrote the other's freshness rows
 - Analyzer entries key on both analyzers' sources and `mise.lock`, and save from pushes to `main` that restored no exact entry
 - Analyzer caches save a new entry where the mise file holding the analyzer row changed, as mise rebuilds where restored state names another command
 - GitHub-hosted jobs cache no pnpm store, as restoring its archive takes longer than the downloads a warm store saves

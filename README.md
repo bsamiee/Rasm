@@ -137,7 +137,7 @@ flowchart LR
 ## [04]-[MISE]
 
 mise installs every tool, `[env]` holds process variables, and `[bootstrap]` holds what a machine's OS keeps across boots:
-- `mise bootstrap` configures a machine for the workspace after a clone
+- `mise bootstrap` configures a machine for the workspace after a clone or a pull changing a `[bootstrap]` table
 - `mise install` installs every tool and project dependency and sets the rustup default to the pinned toolchain
 - `mise install` runs `cargo clean` in a checkout with a build folder another compiler wrote, read from the `.rustc_info.json` Cargo keeps there
 - New compilers rebuild every crate beside the old one's artifacts Cargo keeps, and a new Rust toolchain prunes the old one with its compiler source
@@ -222,7 +222,7 @@ Nx runs project-level work over a graph its plugins infer:
 Workspace commands run from the root:
 - `nx upgrade` moves every project to newer releases, then every mise tool row and the lock of each environment
 - `nx migrate <version>`, `nx migrate --run-migrations`, then `pnpm dedupe` apply a new Nx release
-- `nx clean` removes every output in and outside the repository, and `nx clean -c cache` removes them with every cache, Nx's task cache and workspace data through `nx reset` once its tasks end
+- `nx clean` removes every output in and outside the repository, `nx clean -c cache` also every cache, workspace data through `nx reset` as tasks end
 
 ## [07]-[TESTING]
 
@@ -261,8 +261,6 @@ Products deliver through the same targets in every ecosystem, development builds
 ## [09]-[MACHINES]
 
 `infra/` Pulumi programs declare what runs on each machine and how it is reached:
-- Machines take a `hosts` row in `infra/platform-stack.ts` and a `[bootstrap.remote.hosts]` row, and accounts and tailnet addresses stay in services
-- Roles in a `hosts` row decide a machine's services, and a role's OS state sits in the mise environment its bootstrap row loads
 - Stacks declare every image a machine runs, Unreal job images included, and build those no registry publishes, and `.github/` builds none
 - App `hosting.config.ts` targets name Cloudflare or a machine with role `Apps`, and `nx install @rasm/infra` runs role `Apps` under `rasm.localhost`
 - Container engines run under systemd on machines and, on the owner's Mac, in a Colima VM `DOCKER_HOST` names
@@ -271,3 +269,4 @@ Products deliver through the same targets in every ecosystem, development builds
 - Colima keeps its VM in `.cache/colima` under profile `COLIMA_PROFILE`, as Docker contexts take a profile name and a `default` profile elsewhere owns context `colima`
 - `install--docker` moves a VM it starts to the newest container runtime with `colima update`, as the Colima image pins an older Docker Engine
 - `install--docker` mounts Colima's data disk with online discard, `clean--docker` prunes images and build cache, and `nx clean -c cache` deletes the VM
+- Use `docs/Infrastructure.md` for each machine's roles, OS state, and reinstall

@@ -44,16 +44,20 @@ Pulumi state and operations of each stack:
 - Operation `destroy` walks stacks in reverse order over stack state alone, refreshing nothing and running no program, as a lost machine answers neither
 - Stack `rasm` declares `Rasm` and each adopted repository with its Doppler project, environments, and branch configs
 - Adopted repositories naming existing resources take option `import` for one deploy, as a kept import ID turns a rename into a replacement
+- `nx run @rasm/infra:deploy--pulumi --operation=destroy --stack=<name>.<zone>` destroys one machine's stack
 
 ## [05]-[MACHINES]
 
 Machines, their roles, and their reinstall:
 - Table `hosts` keys machines by DNS name, names state no role, provider, or location, and each service a role runs takes a DNS alias
+- Machines take a `hosts` row in `infra/platform-stack.ts` and a `[bootstrap.remote.hosts]` row, and accounts and tailnet addresses stay in services
 - Each machine holds DNS record `<name>.<zone>`, tailnet name `<name>`, and a Pulumi stack named by its DNS name
-- `[bootstrap.remote]` loads `machine`, and a host row with a role file names `machine` and that file, as `mise bootstrap remote` sends no miserc
+- Roles in a `hosts` row decide a machine's services, and a role's OS state file joins `machine` in the host's `[bootstrap.remote.hosts]` row
+- `[bootstrap.remote]` loads environment `machine`, as `mise bootstrap remote` sends no miserc
 - `mise bootstrap remote` sends folder `.config` and applies its parts as `root@<name>` over Tailscale SSH
+- Parts the machine and role files declare join the `--only` list of job `deploy`, as `.config/mise.toml` tools and its final hook serve checkouts
 - Remote bootstrap rows sit in `.config/mise.remote.toml` and Sparkle settings in `.config/sparkle.xcconfig`, files `deploy--pulumi` hashes whole
-- Environment `remote` loads the remote rows, and job `deploy` adds it for its bootstrap step, as `mise -E remote bootstrap remote` does by hand
+- Environment `remote` loads the remote rows, and job `deploy` adds it for its bootstrap step
 - Config files mise loads beside `mise.toml` outside an environment take the lock rows of tools a version file names, and locked installs of Rust then fail
 - Deploy starts for those files and no other mise or Xcode setting, as named input `deployed` names what `deploy--pulumi` reads
 - Role `Cache` runs the Nx cache server with its proxy and object storage
@@ -74,13 +78,15 @@ Machines, their roles, and their reinstall:
 - Service containers log to the journal under their name across replacements, and containers a job starts keep the daemon's `local` driver, removed with them
 - `[bootstrap]` keeps root's user manager running, as one started for each SSH session wrote half of each journal
 - `systemd-coredump` holds crash dumps under its own size limits, as Docker's units allow core files of any size
+- Storage machines reinstall after their stack's destroy, as their provider cannot refresh a lost store
+- Reinstalls follow `tscli delete device`, as a machine joining beside its old device takes a numbered name
+- `hostinger vps virtual-machines recreate <id> --template-id <id> --post-install-script-id <id> --password <password>` reinstalls a machine
+- Reinstalls pass Doppler `deploy` row `<NAME>_ROOT_PASSWORD` as `--password`, as `recreate` otherwise sets a random root password
 - Stack `rasm` holds a Hostinger post-install script joining reinstalled machines to the tailnet with Tailscale SSH
 - `set-hostname` restores a machine's hostname after its tailnet join and resets it with no shutdown, and post-install scripts flush writes first
-- `hostinger vps virtual-machines recreate <id> --template-id <id> --post-install-script-id <id>` reinstalls a machine and erases its hostname
-- Reinstalls follow `tscli delete device`, as a machine joining beside its old device takes a numbered name, and `mise bootstrap remote` follows
-- Reinstalls of a storage machine follow `node stacks.ts deploy --operation=destroy --stack=<name>`, as its provider cannot refresh a lost store
+- After `set-hostname`, `gh api repos/{owner}/{repo}/dispatches -f event_type=deploy` starts a Deploy run to bootstrap and apply every machine
 - Storage volumes lost unplanned leave their MinIO service account in stack state, which `pulumi state delete <urn>` retires before a deploy
-- Host rows leave table `hosts` after `node stacks.ts deploy --operation=destroy --stack=<name>`, as a removed row leaves its stack unvisited
+- Host rows leave table `hosts` and `[bootstrap.remote.hosts]` after their stack's destroy, as a removed row leaves its stack unvisited
 - Reach machines off the tailnet through their provider's browser console as `root` with `<NAME>_ROOT_PASSWORD`
 
 ## [06]-[IMAGES]
