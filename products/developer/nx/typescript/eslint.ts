@@ -1,9 +1,8 @@
-import { createRequire } from 'node:module';
 import { join, posix, relative } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getFilesInDirectoryUsingContext, isRelativePath } from '@nx/devkit/internal';
 import { above, caching, required } from '@rasm/nx/inference';
+import { imported } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Filter, Function, Option, Record, Result, Schema, Stream, Struct } from 'effect';
 import type { ESLint } from 'eslint';
 import { connected } from '#/programs';
@@ -25,7 +24,7 @@ const Calculated = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const imported = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, configs: Array.NonEmptyReadonlyArray<string>) {
+const traced = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, configs: Array.NonEmptyReadonlyArray<string>) {
     const api = yield* connected(workspaceRoot, compiler, Array.headNonEmpty(configs));
     const specified = (file: string) =>
         Effect.map(Effect.acquireDisposable(Effect.try({ try: () => api.createSourceFileFromFile(file), catch: (cause) => new Cause.UnknownError(cause, `${compiler}/sync parses no ${file}`) })), ({ sourceFile }) =>
@@ -49,7 +48,7 @@ const imported = Effect.fnUntraced(function* (workspaceRoot: string, compiler: s
 
 const inspected = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, exec: string, rows: Array.NonEmptyReadonlyArray<{ readonly root: string; readonly scope: string; readonly owned: readonly string[] }>) {
     const unanswered = (cause: unknown) => new Cause.UnknownError(cause, `eslint resolved from ${workspaceRoot} answers no config or ignore question`);
-    const { ESLint: Linter } = yield* Effect.tryPromise({ try: (): Promise<{ readonly ESLint: typeof ESLint }> => import(pathToFileURL(createRequire(join(workspaceRoot, MANIFEST)).resolve('eslint')).href), catch: unanswered });
+    const { ESLint: Linter } = yield* imported<{ readonly ESLint: typeof ESLint }>('eslint', join(workspaceRoot, MANIFEST));
     const eslint = new Linter({ cwd: workspaceRoot });
     const linting = (file: string) => Effect.map(Effect.tryPromise({ try: () => eslint.isPathIgnored(join(workspaceRoot, file)), catch: unanswered }), (ignored) => !ignored);
     const reading = (file: string) =>
@@ -69,7 +68,7 @@ const inspected = Effect.fnUntraced(function* (workspaceRoot: string, compiler: 
     const imports = new Map(
         yield* Array.match(Array.dedupe(Array.getSomes(governed.map(({ config }) => config))), {
             onEmpty: () => Effect.succeed([]),
-            onNonEmpty: (configs) => imported(workspaceRoot, compiler, configs),
+            onNonEmpty: (configs) => traced(workspaceRoot, compiler, configs),
         }),
     );
     return new Map(

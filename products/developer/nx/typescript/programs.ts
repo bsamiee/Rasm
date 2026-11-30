@@ -1,9 +1,8 @@
-import { createRequire } from 'node:module';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getCatalogManager, globWithWorkspaceContext, hashFile, isRelativePath, type ProjectRootMappings, quoteShellArg } from '@nx/devkit/internal';
 import { type Anchor, caching, inside, projected, required, type Stated, tokened, type Verbs, within } from '@rasm/nx/inference';
+import { imported } from '@rasm/nx/runtime';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, Function, flow, Glob, Option, type PlatformError, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
@@ -53,7 +52,7 @@ const hashed = (at: string) => within(at) && at !== getRootTsConfigFileName();
 const referenced = ({ projectReferences = [] }: ParsedCommandLine) => projectReferences.map(({ path: at }) => (extname(at) === '.json' ? at : join(at, CONFIG)));
 
 const connected = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, from: string) {
-    const native = yield* Effect.tryPromise({ try: (): Promise<{ readonly API: typeof API }> => import(pathToFileURL(createRequire(resolve(workspaceRoot, from)).resolve(`${compiler}/sync`)).href), catch: (cause) => new Cause.UnknownError(cause, `${workspaceRoot} resolves no ${compiler}/sync`) });
+    const native = yield* imported<{ readonly API: typeof API }>(`${compiler}/sync`, resolve(workspaceRoot, from));
     return yield* Effect.acquireDisposable(Effect.sync(() => new native.API({ cwd: workspaceRoot })));
 });
 

@@ -13,7 +13,7 @@ type Resolved = Effect.Success<ReturnType<typeof read>>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Options = Schema.Struct({ outputPath: Schema.OptionFromOptionalKey(Schema.String) }).annotate({ description: 'outputPath: workspace folder storybook build writes to, {projectName} naming the project, absent writes storybook-static in the project' });
+const Options = Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }).annotate({ description: 'outputPath: workspace folder storybook build writes to, {projectName} naming the project, absent writes storybook-static in the project' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -70,7 +70,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
     const resolved = yield* pass.recall(file, read(context.workspaceRoot, file));
     const stated = yield* manifested(context.workspaceRoot, root);
     const chain = extended(anchor, root).filter(Predicate.not(owned(root)));
-    return { projects: { [root]: projected(root, 'storybook', targets(root, resolved, chain, namedInput(root, context) === 'production', outputPath, anchor.exec), stated, anchor) } };
+    return { projects: { [root]: projected(root, 'storybook', targets(root, resolved, chain, namedInput(root, context) === 'production', Option.fromUndefinedOr(outputPath), anchor.exec), stated, anchor) } };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

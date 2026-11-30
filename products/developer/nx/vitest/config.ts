@@ -1,12 +1,11 @@
-import { createRequire } from 'node:module';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { env } from 'node:process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { normalizePath, readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
 import { above, type Anchor, owned, parsed, required, within } from '@rasm/nx/inference';
-import { NxError, request } from '@rasm/nx/runtime';
+import { imported, NxError, request } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Glob, Option, Predicate, Record, Schema } from 'effect';
 import type { Vite } from 'vitest/node';
 import plugin from '#/package.json' with { type: 'json' };
@@ -39,8 +38,6 @@ const Surveyed = Schema.TaggedUnion({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const loaded = <A>(file: string, entry: string, specifier: string) => Effect.tryPromise({ try: (): Promise<A> => import(pathToFileURL(createRequire(entry).resolve(specifier)).href), catch: (cause) => new Cause.UnknownError(cause, `${file} resolves no ${specifier}`) });
-
 const surveyed = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, file: string, { root, attachmentsDir, reports, triggers, listed, dependencies, projects }: typeof Surveyed.cases.Suite.Type) {
     const entry = join(workspaceRoot, file);
     const local = (at: string) => normalizePath(relative(workspaceRoot, at));
@@ -57,7 +54,7 @@ const surveyed = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, 
     ).pipe(Effect.map(Array.getSomes));
     const selectable = Array.dedupe(probes.map(({ project }) => project));
     const depended = Array.dedupe(dependencies.map(local)).filter(within);
-    const vite = yield* loaded<typeof Vite>(file, entry, 'vite');
+    const vite = yield* imported<typeof Vite>('vite', entry);
     const imports = yield* parsed(vite.parseSync, workspaceRoot, depended);
     const { installed } = yield* required([['vitest', entry], ['vite', entry], ...imports]);
     const grouped = Array.groupBy(probes, ({ owner }) => owner);
@@ -107,4 +104,4 @@ const read = (anchor: Anchor, file: string, outputPath: string | undefined) => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ATTACHMENTS, EXTENSIONS, loaded, MODE, read, SUITE };
+export { ATTACHMENTS, EXTENSIONS, MODE, read, SUITE };

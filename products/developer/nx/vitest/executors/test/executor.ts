@@ -5,10 +5,10 @@ import { dirname, relative, resolve } from 'node:path';
 import process, { env } from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { type BatchExecutorTaskResult, findProjectForPath, hashObject } from '@nx/devkit/internal';
-import { batched, executor, NxError, request } from '@rasm/nx/runtime';
+import { batched, executor, imported, NxError, request, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Clock, Effect, Exit, Formatter, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import type { CliOptions, parseCLI, TestModule, TestsNotFoundError, Vitest } from 'vitest/node';
-import { loaded, MODE } from '#/config';
+import { MODE } from '#/config';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ class Test extends Schema.Opaque<Test>()(
         config: Schema.String.annotate({ description: 'Vitest configuration file the run loads, relative to the workspace root, whose folder the run starts from' }),
         projects: Schema.Array(Schema.String).annotate({ description: 'Vitest projects the task runs, passed as --project, every project the configuration resolves where empty' }),
         attachmentsDir: Schema.optionalKey(Schema.String).annotate({ description: "Folder the task's projects write attachments to, relative to the workspace root, the run's attachmentsDir where the task runs alone" }),
-        __unparsed__: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Words after -- of the run, parsed as vitest run arguments', $default: { $source: 'unparsed' }, hidden: true, 'x-priority': 'internal' }),
+        __unparsed__: Words,
     }).annotate({
         title: 'Test',
         description:
@@ -47,7 +47,7 @@ const reported = (module: TestModule) =>
 const tested = Effect.fnUntraced(function* (root: string, group: Array.NonEmptyReadonlyArray<Planned>) {
     const { config, attachmentsDir, __unparsed__: words = [] } = Array.headNonEmpty(group).options;
     const entry = resolve(root, config);
-    const node = yield* loaded<{ readonly createVitest: (options: CliOptions) => Promise<Vitest>; readonly parseCLI: typeof parseCLI; readonly TestsNotFoundError: typeof TestsNotFoundError }>(config, entry, 'vitest/node');
+    const node = yield* imported<{ readonly createVitest: (options: CliOptions) => Promise<Vitest>; readonly parseCLI: typeof parseCLI; readonly TestsNotFoundError: typeof TestsNotFoundError }>('vitest/node', entry);
     const { filter, options: parsed } = node.parseCLI(['vitest', 'run', ...words]);
     const stated: CliOptions = {
         allowOnly: false,

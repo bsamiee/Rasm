@@ -14,11 +14,11 @@ type Resolved = Effect.Success<ReturnType<typeof read>>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }).annotate({ description: 'outputPath: workspace folder a suite writes its reports to, {projectName} naming the project, absent leaves each reporter its own folder' })) {}
+const Options = Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }).annotate({ description: 'outputPath: workspace folder a suite writes its reports to, {projectName} naming the project, absent leaves each reporter its own folder' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>, { outputPath }: Options, context: CreateNodesContext, anchor: Anchor) {
+const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>, { outputPath }: typeof Options.Type, context: CreateNodesContext, anchor: Anchor) {
     const { suites, triggers, shared } = yield* pass.recall(file, read(anchor, file, outputPath));
     const owner = Array.findFirst(above(dirname(file)), anchor.holds);
     const homeless = Option.filter(owner, (at) => Array.isReadonlyArrayNonEmpty(suites) && !suites.some(({ root }) => root === at));

@@ -1,10 +1,10 @@
-import { createRequire, findPackageJSON } from 'node:module';
+import { findPackageJSON } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { normalizePath } from '@nx/devkit';
 import { below, inside, parsed, required, within } from '@rasm/nx/inference';
-import { NxError, request } from '@rasm/nx/runtime';
+import { imported, NxError, request } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, Schema } from 'effect';
 import type { parseSync } from 'vite';
 
@@ -43,7 +43,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, o
         Resolution,
         NxError.of({ _tag: 'Unloaded', tool: 'vite' }, file),
     );
-    const [resolution, vite] = yield* Effect.all([resolved, Effect.tryPromise({ try: (): Promise<{ readonly parseSync: typeof parseSync }> => import(pathToFileURL(createRequire(at).resolve('vite')).href), catch: (cause) => new Cause.UnknownError(cause, `${file} resolves no vite`) })], { concurrency: 'unbounded' });
+    const [resolution, vite] = yield* Effect.all([resolved, imported<{ readonly parseSync: typeof parseSync }>('vite', at)], { concurrency: 'unbounded' });
     const loaded = Array.dedupe([file, ...resolution.dependencies.map(local)]).filter(within);
     const { packages, installed } = yield* required([['vite', at], ...(yield* parsed(vite.parseSync, workspaceRoot, loaded))]);
     const emitted = yield* Effect.forEach(
