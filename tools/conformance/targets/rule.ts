@@ -55,7 +55,7 @@ export default createConformanceRule({
         const aggregates = forwarding.filter(({ aggregate }) => !forwarding.some(({ tools }) => tools.has(aggregate)));
         const patterns = Array.groupBy(aggregates, Struct.get('aggregate'));
         const violations = [
-            ...nodes.filter(({ data }) => !configured(data)).map(({ name }) => ({ sourceProject: name, message: `${name} ${validator.errorsText(configured.errors)}` })),
+            ...Array.filterMap(nodes, ({ name, data }) => (configured(data) ? Result.failVoid : Result.succeed({ sourceProject: name, message: `${name} ${validator.errorsText(configured.errors)}` }))),
             ...pipe(
                 declared,
                 Array.flatMap(({ name, target, configuration }) => ['', ...Record.keys(configuration.configurations ?? {})].map((named) => ({ name, label: createTaskId(name, target, named), configuration, named }))),
