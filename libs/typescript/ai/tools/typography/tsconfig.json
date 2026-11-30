@@ -1,0 +1,20 @@
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "types": ["node"]
+    },
+    "references": [
+        {
+            "path": "../../../graphics/typography"
+        },
+        {
+            "path": "../../protocol/mcp"
+        },
+        {
+            "path": "../../../data/search"
+        },
+        {
+            "path": "../../protocol/report"
+        }
+    ]
+}

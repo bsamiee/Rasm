@@ -1,7 +1,7 @@
 import { AYAH_MARK, ayahMark, type MarkKind, Mushaf } from '@quran.ws/text';
 import { Digits } from '@rasm/search/digits';
 import { Unmatched } from '@rasm/search/unmatched';
-import { Array, Effect, Equivalence, Number, Option, Order, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Equivalence, FileSystem, Number, Option, Order, Record, Schema, Stream, Struct } from 'effect';
 import { Csv } from 'effect/encoding';
 import { ayahsInPart, formatSurahAyah, generatePartBlocks, getListsOfRiwaya, isValidSurah, isValidSurahAyah, partNames, type RiwayaData, type RiwayaName, type RiwayasNames, type SurahAyah, type SurahNames, surahNamesAr, surahNamesEn } from 'quran-meta';
 import { TypographyError } from '#/font/error';
@@ -19,6 +19,7 @@ const headers = <F extends Schema.Struct.Fields>(row: Schema.Struct<F>) => Schem
 const AyahRow = Schema.Struct({ surah: Digits.Numeral, number: Digits.Numeral, text: Schema.String });
 const SurahRow = Schema.Struct({ number: Digits.Numeral, name: Schema.String });
 const Ordinal = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+const AbsolutePath = Schema.String.check(Schema.isStartingWith('/'));
 const Riwayah = Schema.Literals(['Bazzi', 'Douri', 'Hafs', 'Qalun', 'Qunbul', 'Shuba', 'Sousi', 'Warsh'] as const satisfies Readonly<RiwayasNames>).annotate({ description: 'Riwayah counting surah and ayah numbers and divisions' });
 class Bounds extends Schema.Opaque<Bounds>()(
     Schema.Struct({
@@ -91,6 +92,10 @@ class Quran extends Schema.Class<Quran, { readonly brand: unique symbol }>('Qura
         marks: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literals(['waqf', 'division', 'sajdah', 'sajdah_line', 'sah', 'raised_dot'] as const satisfies readonly MarkKind[]).pipe(Schema.Array, Schema.mutable)]).annotate({ description: 'Signs printed against words, true for every kind' })),
         lines: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Break text where printed lines break' })),
     }).annotate({ description: 'Signs and line breaks written into mushaf ayah text' });
+    static readonly Source = Schema.TaggedUnion({
+        Csv: { ayahs: AbsolutePath.annotate({ description: 'Ayah CSV path' }), surahs: AbsolutePath.annotate({ description: 'Surah CSV path' }), columns: Quran.Columns, riwayah: Quran.fields.riwayah },
+        Mushaf: { file: Schema.OptionFromOptionalKey(AbsolutePath.annotate({ description: 'Mushaf JSON path of any riwayah, bundled Hafs when absent' })), render: Schema.optionalKey(Quran.Render) },
+    }).annotate({ description: 'Caller CSV files, or mushaf JSON from @quran.ws/text' });
     static readonly mushaf = Effect.fn('Quran.mushaf')(function* (json: Option.Option<string> = Option.none(), render: Parameters<Mushaf['surahs'][number]['ayahs'][number]['render']>[0] = {}, tables: readonly SurahNames[] = NAMES) {
         const mushaf = yield* Option.match(json, {
             onNone: () => Effect.tryPromise({ try: () => Mushaf.hafs(), catch: TypographyError.unreadable('bundled Hafs mushaf') }),
@@ -103,6 +108,13 @@ class Quran extends Schema.Class<Quran, { readonly brand: unique symbol }>('Qura
             return { number: surah.number, names: titled(surah.number, [surah.nameAr, surah.nameEn], tables), ayahs: surah.ayahs.map((ayah) => ({ number: ayah.number, text: ayah.render(render), ...Record.getSomes({ basmalah: ayah.number === 1 ? basmalah : Option.none() }) })) };
         };
         return yield* Schema.decodeEffect(Quran)({ riwayah, surahs: mushaf.surahs.map(encoded) });
+    });
+    static readonly read = Effect.fn('Quran.read')(function* (source: typeof Quran.Source.Type, tables: readonly SurahNames[] = NAMES) {
+        const files = yield* FileSystem.FileSystem;
+        return yield* Quran.Source.match(source, {
+            Csv: ({ ayahs, surahs, columns, riwayah }) => Effect.flatMap(Effect.all({ ayahs: files.readFileString(ayahs), surahs: files.readFileString(surahs) }), (csv) => Quran.decode(csv, columns, riwayah, tables)),
+            Mushaf: ({ file, render }) => Effect.flatMap(Effect.transposeOption(Option.map(file, files.readFileString)), (json) => Quran.mushaf(json, render, tables)),
+        });
     });
     static readonly select = (quran: Quran) =>
         Quran.Selection.match({
@@ -117,12 +129,13 @@ class Quran extends Schema.Class<Quran, { readonly brand: unique symbol }>('Qura
             return marked.join('');
         });
 
+    readonly #ayahs = new Map(this.surahs.map(({ number, ayahs }) => [number, new Map(ayahs.map((ayah) => [ayah.number, ayah] as const))] as const));
     surah(query: string) {
         return Unmatched.single(this.surahs, 'surah', Option.some(query), ({ names, number }) => Array.append(names, String(number)));
     }
     ayah(reference: SurahAyah): Effect.Effect<Ayah, Unmatched> {
         const [surah, number] = reference;
-        const found = Array.findFirst(this.surahs, (candidate) => candidate.number === surah).pipe(Option.flatMap(({ ayahs }) => Array.findFirst(ayahs, (ayah) => ayah.number === number)));
+        const found = Option.fromUndefinedOr(this.#ayahs.get(surah)).pipe(Option.flatMapNullishOr((ayahs) => ayahs.get(number)));
         return Effect.fromOption(found, () => Unmatched.of({ subject: 'ayah text', query: Option.some(formatSurahAyah(reference)) }));
     }
 }

@@ -321,6 +321,9 @@
             "path": "./libs/typescript/ai/tools/applications"
         },
         {
+            "path": "./libs/typescript/ai/tools/typography"
+        },
+        {
             "path": "./libs/typescript/macos/darwin"
         },
         {

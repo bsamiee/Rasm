@@ -2,9 +2,10 @@ import { layerDigest } from '@effect/platform-node/NodeCrypto';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
+import { Target } from '@rasm/application-tools/target';
 import { ApplicationTools } from '@rasm/application-tools/toolkit';
 import { Darwin } from '@rasm/darwin';
-import { Typeset } from '@rasm/indesign/requests/records';
+import { FontName, Typeset } from '@rasm/indesign/requests/records';
 import { Program } from '@rasm/launchd';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { Installed } from '@rasm/macos-automation/installed';
@@ -15,23 +16,33 @@ import { Upstream } from '@rasm/mcp/upstream';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Link } from '@rasm/rpc/link';
 import { teardown } from '@rasm/telemetry/node';
+import { TypographyTools } from '@rasm/typography-tools';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Dialogs, Evaluation, Render } from '@rasm/uxp/requests';
-import { Effect, Layer, Predicate, Schema } from 'effect';
+import { Array, Context, Effect, FileSystem, Layer, Option, Predicate, Schema, Struct } from 'effect';
 import { Applications } from '#/applications';
 import { Declarations, declarations } from '#/declarations';
 import { Native } from '#/native';
 import manifest from '#/package.json' with { type: 'json' };
 import { scripts } from '#/scripts';
-import { typography } from '#/typography';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const tools = Effect.fnUntraced(function* (identifier: string) {
     const links = yield* Link.listen(Evaluation.Rpcs.merge(Render.Rpcs, Typeset.Rpcs, InterfaceDescription.Rpcs, LinkedTools.Rpcs).middleware(Dialogs), UxpManifest.origin);
-    const applications = yield* Applications;
+    const [applications, files, built] = yield* Effect.all([Applications, FileSystem.FileSystem, Effect.map(Effect.context<AutomationServer | Installed>(), Context.pick(AutomationServer, Installed))]);
     yield* Upstream.serve([Upstream.fromLinks(links), Native.upstreams], { route: applications.route });
     yield* declarations;
+    const typesetting = Link.serves(Typeset.Rpcs);
+    const typesetter = Target.current.pipe(
+        Effect.flatMap(({ row }) => links.call(Predicate.and(Link.runsIn(row), typesetting), `linked plugin of ${row.name} serving typesetting`)),
+        Effect.provide(built),
+    );
+    const readSource = Effect.fnUntraced(function* (client: Effect.Success<typeof typesetter>, name: string, text: string) {
+        const file = yield* files.makeTempFileScoped({ suffix: '.otf' });
+        const found = yield* client('fontSource', { name, text, file });
+        return yield* Effect.transposeOption(Option.map(found, ({ file: path, postscriptName }) => files.readFile(path).pipe(Effect.bindTo('data'), Effect.map(Struct.assign({ postscriptName })))));
+    }, Effect.scoped);
     return Layer.merge(
         ApplicationTools.layer({
             descriptions: {
@@ -51,7 +62,16 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
             source: (row) => Effect.map(links.call(Predicate.and(Link.runsIn(row), Link.serves(InterfaceDescription.Rpcs)), `linked plugin of ${row.name} describing its interface`), (client) => ({ describe: (payload) => client('describe', payload), operate: (operation) => client('operate', operation) })),
             toolbar: applications.toolbar,
         }),
-        yield* typography(links),
+        TypographyTools.layer({
+            available: Effect.map(links.peers, Array.some(typesetting)),
+            typesetter: Effect.map(typesetter, (client) => ({
+                runs: (target) => client('runs', { target }),
+                font: (name) => Effect.flatMap(client('font', { name }), Schema.encodeEffect(FontName.Result)),
+                source: (name, text) => readSource(client, name, text),
+                kern: (request) => client('kerns', request),
+                typeset: (request) => client('typeset', request),
+            })),
+        }),
     );
 }, Layer.unwrap);
 Effect.gen(function* () {

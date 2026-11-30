@@ -10,7 +10,7 @@
             "path": "../../../../../libs/typescript/creative-cloud/platform/uxp"
         },
         {
-            "path": "../../../../../libs/typescript/graphics/typography"
+            "path": "../../../../../libs/typescript/ai/tools/typography"
         },
         {
             "path": "../../../../../libs/typescript/observability/telemetry"
