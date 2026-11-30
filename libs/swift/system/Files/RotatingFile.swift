@@ -44,10 +44,12 @@ extension RotatingFile {
     private func rotate(adding count: Int, before expiry: Duration) throws -> (descriptor: FileDescriptor, stat: Stat) {
         let locked = try open(.exclusiveLock)
         try locked.descriptor.closeAfter {
-            guard needsRotation(locked.stat, adding: count, before: expiry), try url.ifPresent({ () throws(Errno) in try path.stat().inode }) == locked.stat.inode else { return }
-            for index in stride(from: backups, through: 0, by: -1) {
+            let shifting = try needsRotation(locked.stat, adding: count, before: expiry) && url.ifPresent({ () throws(Errno) in try path.stat().inode }) == locked.stat.inode
+            for index in stride(from: backups, through: shifting ? 0 : 1, by: -1) {
                 let source = file(index).path(percentEncoded: false)
-                let kept = try index < backups && file(index).ifPresent({ () throws(Errno) in try FilePath(source).stat().st_mtim }).map { modified in Duration(modified) > expiry } == true
+                let kept =
+                    try (index < backups || !shifting) && file(index).ifPresent({ () throws(Errno) in try FilePath(source).stat().st_mtim }).map { modified in Duration(modified) > expiry } == true
+                guard shifting || !kept else { continue }
                 if unsafe (kept ? rename(source, file(index + 1).path(percentEncoded: false)) : unlink(source)) != 0, errno != ENOENT { throw Errno(rawValue: errno) }
             }
         }
@@ -63,7 +65,7 @@ extension RotatingFile {
                     switch (held.writer.take(), found) {
                         case (let writer?, let stat?) where writer.inode == stat.inode: (writer.descriptor, stat)
                         case (let writer?, _): try writer.descriptor.closeAfter { try open() }
-                        case (nil, _): try open()
+                        case (nil, _): try rotate(adding: data.count, before: expiry)
                     }
                 let current =
                     if needsRotation(opened.stat, adding: data.count, before: expiry) {
