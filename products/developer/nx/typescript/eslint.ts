@@ -76,12 +76,12 @@ const inspected = Effect.fnUntraced(function* (workspaceRoot: string, compiler: 
         governed.map(({ root, scope, config, lintable, typed }) => {
             const held = Option.flatMapNullishOr(config, (at) => imports.get(at));
             const target = Option.map(lintable ? held : Option.none(), ({ config: at, files, packages, linked }): TargetConfiguration => ({
-                command: root === scope ? 'eslint .' : `eslint ./${scope}`,
+                command: `eslint --max-warnings=0 ${root === scope ? '.' : `./${scope}`}`,
                 options: { cwd: root },
                 cache: true,
                 inputs: ['default', ...(typed ? ['^default'] : []), ...Array.cartesianWith(['{workspaceRoot}'], files, posix.join), ...Array.match(linked, { onEmpty: () => [], onNonEmpty: (projects) => [{ input: 'default', projects: [...projects] }] }), { externalDependencies: [...packages] }],
                 outputs: [],
-                metadata: { description: `Lints the files ${at} governs in the project with eslint`, help: { command: `${exec} eslint --help`, example: { args: ['--max-warnings', '0'] } } },
+                metadata: { description: `Lints the files ${at} governs in the project with eslint`, help: { command: `${exec} eslint --help`, example: { args: ['--format', 'json'] } } },
             }));
             const read = Array.fromOption(held).flatMap(Struct.get('read'));
             return [root, Result.succeed({ root, sources: [...Array.cartesianWith(above(root), ESLINT, posix.join), ...read], installed: Array.fromOption(held).flatMap(Struct.get('installed')), targets: Option.toArray(target), typed })] as const;

@@ -1,6 +1,6 @@
 import { basename, dirname, join, posix, relative } from 'node:path';
 import { type CreateDependencies, type CreateNodes, createNodesFromFiles, DependencyType, detectPackageManager, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, readJsonFile } from '@nx/devkit';
-import { createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getCatalogManager, getLockFileName, globWithWorkspaceContext, hashObject, isRelativePath } from '@nx/devkit/internal';
+import { createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getCatalogManager, getLockFileName, globWithWorkspaceContext, hashObject, isRelativePath, mergeTargetConfigurations } from '@nx/devkit/internal';
 import { anchored, below, caching, inferring, inside, owned, projected, Root, tagged } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Cause, Combiner, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Result, Schema, Struct } from 'effect';
@@ -100,11 +100,11 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
         const branch = yield* Match.value({ file, name: basename(file) }).pipe(
             Match.when({ file: MANIFEST }, () => Effect.asSome(workspace(anchor, manager, settings.knipConfig, settings, described))),
             Match.when({ name: PROJECT }, () => Effect.succeedNone),
-            Match.when({ name: CONFIG }, () => Effect.map(looked(programs, file), compiled(root, described.stated, settings.compilerPackages, described.manifest.version !== undefined && installed('publint', join(workspaceRoot, file)), synced, anchor, lint))),
+            Match.when({ name: CONFIG }, () => Effect.map(looked(programs, file), compiled(root, described.stated, settings.compilerPackages, synced, anchor, lint))),
             Match.when({ name: WORKER }, () => Effect.when(worker(anchor, described.stated, file, configured.recall), Effect.succeed(installed('cf', join(workspaceRoot, file))))),
             Match.orElse(() => Effect.succeed(tarball(manager, settings.outputPath, described, root, tagged(context.nxJsonConfiguration), anchor))),
         );
-        return { projects: Record.getSomes({ [root]: Option.makeReducer(Combiner.make<ProjectConfiguration>((prior, next) => ({ ...prior, ...next, targets: { ...prior.targets, ...next.targets } }))).combine(linting, branch) }) };
+        return { projects: Record.getSomes({ [root]: Option.makeReducer(Combiner.make<ProjectConfiguration>((prior, next) => ({ ...prior, ...next, targets: Record.union(prior.targets ?? {}, next.targets ?? {}, (base, target) => mergeTargetConfigurations(target, base)) }))).combine(linting, branch) }) };
     });
     return yield* Effect.promise(() => createNodesFromFiles((file) => run(read(file)), nested, settings, context));
 });

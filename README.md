@@ -44,6 +44,7 @@ Rasm/
 ├── vitest.config.ts          # TypeScript
 ├── .oxlintrc.json            # TypeScript and JavaScript
 ├── .oxfmtrc.json             # TypeScript, JavaScript, and data files
+├── eslint.config.ts          # Nx plugin collections
 ├── pyproject.toml            # Python workspace and central package catalog
 ├── Workspace.slnx            # .NET workspace
 ├── global.json               # .NET

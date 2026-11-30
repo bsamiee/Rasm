@@ -161,7 +161,7 @@ const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler:
 });
 
 const compiled =
-    (root: string, stated: Stated, packages: readonly string[], linted: boolean, synced: boolean, anchor: Anchor, lint: Option.Option<Lint>) =>
+    (root: string, stated: Stated, packages: readonly string[], synced: boolean, anchor: Anchor, lint: Option.Option<Lint>) =>
     ({ commands, outputs, informed, sources, ignored }: Program): Option.Option<ProjectConfiguration> => {
         const [token, unlisted] = [tokened(root), new Set(Array.cartesianWith(['{workspaceRoot}'], ignored, posix.join))];
         const typed = {
@@ -209,17 +209,6 @@ const compiled =
                 build: { tsc: { ...tsc, outputs: Array.dedupe([...written, ...informed]).map(token), metadata: { description: 'Emits JavaScript and declarations with tsc, type-checking every program it builds', help: { command: `${anchor.exec} tsc --help`, example: { args: ['--listEmittedFiles'] } } } } },
                 check: {
                     tsc: { executor: 'nx:noop', dependsOn: ['build--tsc'], inputs: tsc.inputs, metadata: { description: 'Type-checks through the build--tsc compile with tsc', help: { command: `${anchor.exec} tsc --help`, example: { args: ['--extendedDiagnostics'] } } } },
-                    ...(linted && {
-                        publint: {
-                            command: 'publint --strict',
-                            options: { cwd: root },
-                            dependsOn: ['build--*'],
-                            cache: true,
-                            inputs: ['default', { dependentTasksOutputFiles: '**/*' }, { externalDependencies: ['publint'] }],
-                            outputs: [],
-                            metadata: { description: 'Lints the tarball the package manager packs against its package.json with publint, warnings failing through --strict', help: { command: `${anchor.exec} publint run --help`, example: { args: ['--level', 'warning'] } } },
-                        },
-                    }),
                 },
             }),
         });

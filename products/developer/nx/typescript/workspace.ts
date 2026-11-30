@@ -22,8 +22,10 @@ const MANAGERS = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Manifest = Schema.fromJsonString(Schema.Struct({ version: Schema.optionalKey(Schema.String), os: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))), jscpd: Schema.optionalKey(Schema.Unknown) })).annotate({
-    description: "The version, os, and jscpd rows of a project's package.json, jscpd reading its configuration from the jscpd row",
+const Manifest = Schema.fromJsonString(
+    Schema.Struct({ version: Schema.optionalKey(Schema.String), private: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))), os: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))), jscpd: Schema.optionalKey(Schema.Unknown) }),
+).annotate({
+    description: "The version, private, os, and jscpd rows of a project's package.json, npm publish refusing a private package and jscpd reading its configuration from the jscpd row",
 });
 const Exported = Schema.fromJsonString(Schema.Struct({ exports: Schema.Struct({ '.': Schema.Struct({ import: Schema.String }) }) })).annotate({ description: 'The import entry of the root export of @cloudflare/config, the package cf loads cloudflare.config.ts through' });
 const Plugged = Schema.Struct({ Plugins: Schema.Record(Schema.String, Schema.Struct({ config: Schema.optionalKey(Schema.Unknown), isRootOnly: Schema.optionalKey(Schema.Boolean) })) }).annotate({
@@ -47,31 +49,47 @@ const loaded = Effect.fnUntraced(function* (workspaceRoot: string, root: string)
 
 const installed = (name: string, from: string) => UndefinedOr.liftThrowable(findPackageJSON)(name, pathToFileURL(from)) !== undefined;
 
-const tarball = (manager: PackageManager, outputPath: string | undefined, { manifest: { version, os }, stated }: { readonly manifest: typeof Manifest.Type; readonly stated: Stated }, root: string, released: readonly string[], anchor: Anchor) => {
+const tarball = (manager: PackageManager, outputPath: string | undefined, { manifest: { version, private: unpublished, os }, stated }: { readonly manifest: typeof Manifest.Type; readonly stated: Stated }, root: string, released: readonly string[], anchor: Anchor) => {
     const { argv, to } = MANAGERS[manager];
     const catalogs = getCatalogManager(anchor.workspaceRoot)?.getCatalogDefinitionFilePaths() ?? [];
     const packed = `pack--${manager}`;
+    const packing = {
+        dependsOn: ['codegen--*', 'build--*'],
+        cache: true,
+        inputs: [
+            'default',
+            '^{projectRoot}/package.json',
+            ...Array.match(
+                catalogs.filter((file) => file !== MANIFEST),
+                { onEmpty: () => [{ json: posix.join('{workspaceRoot}', MANIFEST), fields: ['workspaces'] }], onNonEmpty: (files) => files.map((file) => posix.join('{workspaceRoot}', file)) },
+            ),
+            { dependentTasksOutputFiles: '**/*' },
+        ],
+    } satisfies TargetConfiguration;
     const verbs: Verbs = {
         pack: {
             [manager]: {
                 executor: `${plugin.name}:pack`,
                 options: UndefinedOr.match(outputPath, { onUndefined: () => ({ argv }), onDefined: (at) => ({ argv: [...argv, ...to(posix.relative(root, at))], outputPath: at }) }),
-                dependsOn: ['codegen--*', 'build--*'],
-                cache: true,
-                inputs: [
-                    'default',
-                    '^{projectRoot}/package.json',
-                    ...Array.match(
-                        catalogs.filter((file) => file !== MANIFEST),
-                        { onEmpty: () => [{ json: posix.join('{workspaceRoot}', MANIFEST), fields: ['workspaces'] }], onNonEmpty: (files) => files.map((file) => posix.join('{workspaceRoot}', file)) },
-                    ),
-                    { dependentTasksOutputFiles: '**/*' },
-                    { externalDependencies: [] },
-                ],
+                ...packing,
+                inputs: [...packing.inputs, { externalDependencies: [] }],
                 outputs: [tokened(root)(posix.join(outputPath ?? root, '*.tgz'))],
                 metadata: { description: `Packs the package into one tarball named for it with ${argv.join(' ')}`, help: { command: `${argv.join(' ')} --help`, example: { args: ['--json'] } } },
             },
         },
+        ...(!unpublished &&
+            installed('publint', join(anchor.workspaceRoot, root, MANIFEST)) && {
+                check: {
+                    publint: {
+                        command: 'publint --strict',
+                        options: { cwd: root },
+                        ...packing,
+                        inputs: [...packing.inputs, { externalDependencies: ['publint'] }],
+                        outputs: [],
+                        metadata: { description: 'Lints the tarball the package manager packs for npm publish against its package.json with publint, warnings failing through --strict', help: { command: `${anchor.exec} publint run --help`, example: { args: ['--level', 'warning'] } } },
+                    },
+                },
+            }),
         attach: { gh: { dependsOn: [packed] } },
     };
     const systems = os.filter((system) => !system.startsWith('!')).map((system) => `os:${system}`);
@@ -117,8 +135,7 @@ const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageM
         knip: Option.map(plugged, (configs) => ({
             command: knip,
             inputs: [posix.join('{workspaceRoot}', '**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}'), ...configs, posix.join('{workspaceRoot}', lock), { externalDependencies: ['knip'] }],
-            configurations: { ci: { args: '--reporter symbols --reporter github-actions' } },
-            metadata: { description: `Reports unused files, exports, and dependencies of every workspace package with ${knip}, adding GitHub annotations under the ci configuration`, help: { command: `${anchor.exec} knip --help`, example: { args: ['--production'] } } },
+            metadata: { description: `Reports unused files, exports, and dependencies of every workspace package with ${knip}`, help: { command: `${anchor.exec} knip --help`, example: { args: ['--production'] } } },
         })),
     });
     return projected(
