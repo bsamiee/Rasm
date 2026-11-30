@@ -17,7 +17,7 @@ const PROJECTS = ['.csproj', '.fsproj', '.vbproj'];
 const SOLUTIONS = ['.slnx', '.sln'];
 const FILES = `**/*{${[...PROJECTS, ...SOLUTIONS].join(',')}}`;
 const SIDES = combineGlobPatterns(['*{.props,.targets,.globalconfig}', 'global.json', 'Directory.Build.rsp', 'nuget.config', 'NuGet.config', 'NuGet.Config', '.editorconfig'].map((file) => `**/${file}`));
-const PLATFORMS: Readonly<Record<string, NodeJS.Platform>> = { windows: 'win32', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin' };
+const PLATFORMS: Readonly<Record<string, NodeJS.Platform>> = { windows: 'win32', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux' };
 const SOURCE = format({ dir: dirname(dirname(ANALYZER)), name: parse(ANALYZER).name, ext: '.csproj' });
 const SUMS = format({ dir: dirname(ANALYZER), name: parse(ANALYZER).name, ext: '.sha256' });
 
@@ -111,14 +111,14 @@ const projected = (nodes: readonly Node[], manifests: readonly Stated[], anchor:
         const closure = reached(referenced, node);
         const mapped = Array.getSomes(node.platforms.map((identifier) => Record.get(PLATFORMS, identifier.toLowerCase())));
         const supported = Array.dedupe(mapped);
-        const limited = node.test && mapped.length > 0 && mapped.length === node.platforms.length;
+        const limited = mapped.length > 0 && mapped.length === node.platforms.length && supported.length < Array.dedupe(Record.values(PLATFORMS)).length;
         const tags = [...(releasable(node) ? ['release'] : []), ...(limited ? supported.map((held) => `os:${held}`) : []), ...node.tags];
         const listed = Option.liftPredicate(relative(anchor.workspaceRoot, listing(node)), () => node.external.length > 0);
         const project = {
             root: dirname(node.file),
             name: node.name,
             metadata: { technologies: ['dotnet', node.language] },
-            targets: aggregated(targets({ ...node, inputs: Array.dedupe(closure.flatMap(({ inputs }) => inputs)), test: limited ? supported.some((held) => held === platform) : node.test }, solution(closure), listed), manifest, 'dotnet', anchor, publishing(node)),
+            targets: aggregated(targets({ ...node, inputs: Array.dedupe(closure.flatMap(({ inputs }) => inputs)), test: node.test && (!limited || supported.includes(platform)) }, solution(closure), listed), manifest, 'dotnet', anchor, publishing(node)),
             ...(releasable(node) && { release: { version: { versionActions: `${plugin.name}/release/version-actions`, versionActionsOptions: { manifest: basename(node.file), releases: Array.dedupeWith(carried(node), Equivalence.mapInput(Equivalence.String, Struct.get('unshipped'))) } } } }),
             ...(tags.length > 0 && { tags }),
             ...(node.implicit.length > 0 && { implicitDependencies: [...node.implicit] }),

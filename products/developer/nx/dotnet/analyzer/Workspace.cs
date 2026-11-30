@@ -235,7 +235,10 @@ internal static partial class Workspace {
                     .Map(results => Relative(root, results))
                     .Distinct()
                     .Order(StringComparer.Ordinal)],
-                [.. evaluated.Map(static instance => instance.GetPropertyValue("TargetPlatformIdentifier")).Distinct().Order(StringComparer.Ordinal)],
+                [.. evaluated
+                    .Bind(static instance => instance.GetPropertyValue("TargetPlatformIdentifier") is { Length: > 0 } targeted ? Seq(targeted) : toSeq(instance.GetItems("SupportedPlatform")).Map(static item => item.EvaluatedInclude))
+                    .Distinct()
+                    .Order(StringComparer.Ordinal)],
                 [.. toSeq(outer.GetItems("NxImplicitDependency")).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)],
                 [.. instances.Bind(static instance => toSeq(instance.GetItems("NxTag"))).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)],
                 [.. instances.Bind(static instance => toSeq(instance.GetItems("NxEnvironmentInput"))).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)],

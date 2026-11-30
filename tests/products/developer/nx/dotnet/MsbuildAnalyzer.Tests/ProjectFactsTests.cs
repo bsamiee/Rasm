@@ -83,13 +83,13 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
     // --- [STATED]
 
     [Fact]
-    public void TagsEnvironmentInputsAndTargetPlatformsComeFromEveryFrameworkEvaluationAndImplicitDependenciesFromTheProject() {
+    public void TagsEnvironmentInputsAndPlatformsComeFromEveryFrameworkEvaluationAndImplicitDependenciesFromTheProject() {
         JsonElement node = analyzed.Node("stated/Plugin/Plugin.csproj");
 
         Assert.Equal(["host:rhino", "os:windows"], node.Strings("tags"));
         Assert.Equal(["HOST_INSTALLER"], node.Strings("environment"));
         Assert.Equal(["Host"], node.Strings("implicit"));
-        Assert.Equal(["", "Windows"], node.Strings("platforms"));
+        Assert.Equal(["Linux", "Windows", "macOS"], node.Strings("platforms"));
     }
 
     [Fact]
