@@ -7,20 +7,15 @@ Covers the owner's signed-in Chrome through CLI `chrome-devtools`, web and `chro
 One `chrome-devtools` daemon per user attaches to running Chrome, and every Claude Code and Codex session shares it through `/tmp/chrome-devtools-mcp-<uid>/server.sock`:
 
 ```bash
+pgrep -xq 'Google Chrome' || open -g -a 'Google Chrome'
 chrome-devtools status | rg -q -- --auto-connect || chrome-devtools start --autoConnect --categoryExtensions --experimentalIncludeAllPages \
     --experimentalDevtools --workspace=/
 ```
 
-- Commands with no daemon running start one with default flags on a scratch headless Chrome, so the line above runs before a session's first command
+- Commands with no daemon running start one with default flags on a scratch headless Chrome, so the lines above run before a session's first command
 - Pages keep the owner's sign-ins, extensions, and settings, and `--output-format json` prints each result as JSON
-- Chrome serves CDP while `chrome://inspect/#remote-debugging` toggle `Allow remote debugging for this browser instance` is on
 - Chrome asks the owner to Allow each new CDP connection and remembers no answer, so `start` runs only when `status` lacks `--auto-connect`, the spelling `status` prints
-- Connections last until the daemon stops, Chrome quits, or `restartBrowser()` runs, and the next command waits on a new Allow dialog
-
-`Could not connect to Chrome` takes the first case that holds:
-- `macOS blocked reading DevToolsActivePort` -> grant the agent's terminal Google Chrome access in Privacy & Security, Files & Folders
-- `pgrep -x 'Google Chrome'` prints nothing -> `open -g -a 'Google Chrome'`, then the failed command again
-- Chrome running -> `open -g -a 'Google Chrome' 'chrome://inspect/#remote-debugging'`, Rasad turns the toggle on, then the failed command again
+- Connections end when the daemon stops, Chrome quits, or `restartBrowser()` runs, and a new one takes the lines above and an Allow
 
 ## [02]-[PAGES]
 
