@@ -110,7 +110,7 @@ Each process pays for every loaded catalog before it reads its input, one 11 KB 
 |  [01]   | Seven catalogs, 900 of it deserializing   | 1,900            | Config holding fewer catalogs |
 |  [02]   | Bundled catalog                           | 156              | `--no-default-outline-rules`  |
 |  [03]   | Walk filter over every catalog's language | 70               | `-l`, `--stdin`               |
-|  [04]   | `languageInjections`                      | 29               | Config holding fewer rows     |
+|  [04]   | `languageInjections`                      | 12               | Config holding fewer rows     |
 |  [05]   | Process start                             | 26               | Nothing                       |
 |  [06]   | Parse and extract                         | 17               | Nothing                       |
 

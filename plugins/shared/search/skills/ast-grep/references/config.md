@@ -55,7 +55,7 @@ File-to-language resolution:
 - Mise `[env]` sets `AST_GREP_TRUST_DIR` to `.cache/ast-grep`, and `[deps.ast-grep]` writes the checkout's path there on every `mise install`, CI included
 - Callers under mise (shell, hk, Nx, agent Bash calls, CI) load custom languages with no flag
 - Missing libraries then fail every command at exit 79
-- Emptied caches remove the store beside the links, and ast-grep falls back to built-in parsers until `mise install` writes both again
+- Emptied caches remove the store and links, `scan` then exits 1 at a util naming a custom language, `run` and `outline` parse with built-in parsers
 - Rules name the custom language (`pythonlang`), a rule naming the built-in language reads no file a custom row claims, `--inspect entity` printing `appliedRuleCount=0`
 - TypeScript and C# rows load the npm prebuilds `node_modules/<package>/prebuilds/<platform>/<package>.node`
 - Python, Rust, and Swift rows load `.cache/ast-grep/<language>.so`, which mise rows `http:tree-sitter-<language>` build and link on Unix through `vars.tree_sitter_parser`
