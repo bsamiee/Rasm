@@ -1,0 +1,14 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "dryRun": {
+            "type": "boolean",
+            "description": "Prints each change and makes none, as NX_DRY_RUN=true does"
+        }
+    },
+    "additionalProperties": true,
+    "title": "Upgrade",
+    "description": "Moves the version of each package nx.metadata.pulumi.packages of the project's package.json names to the newest GitHub release of its Pulumi plugin, tag v<version> of pulumi/pulumi-<source>, and the provider version of each package whose parameters name a Terraform provider address, [<host>/]<namespace>/<type>, and its version to the newest version the provider registry of that host lists, registry.opentofu.org where the address names none, prereleases included, among the releases published at or after the pinned one where the source dates them, rewriting each version in place; under a dry run prints each move and writes nothing"
+}

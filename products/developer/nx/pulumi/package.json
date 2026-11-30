@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-pulumi",
     "version": "0.1.0",
-    "description": "Nx plugin running each Pulumi Automation API program as install, deploy, and dry-run targets of its project and of each package holding the file its manifest names, after generating the SDKs its manifest names",
+    "description": "Nx plugin running each Pulumi Automation API program as install, deploy, and dry-run targets of its project and of each package holding the file its manifest names, after generating the SDKs its manifest names, whose upgrade target moves them to their newest releases",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -10,16 +10,30 @@
     },
     "files": [
         "dist/**/*.js",
-        "dist/**/*.d.ts"
+        "dist/**/*.d.ts",
+        "executors.json",
+        "executors/*/schema.json"
     ],
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts",
+        "#/*.json": "./*.json"
+    },
     "exports": {
         ".": "./plugin.ts",
+        "./executors.json": "./executors.json",
+        "./executors/*": "./executors/*/executor.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js",
+            "#/*.json": "./*.json"
+        },
         "exports": {
             ".": "./dist/plugin.js",
+            "./executors.json": "./executors.json",
+            "./executors/*": "./dist/executors/*/executor.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -28,7 +42,8 @@
         "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
         "effect": "catalog:",
-        "resolve.exports": "catalog:"
+        "resolve.exports": "catalog:",
+        "yaml": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",
@@ -39,5 +54,6 @@
     },
     "engines": {
         "node": ">=27"
-    }
+    },
+    "executors": "./executors.json"
 }

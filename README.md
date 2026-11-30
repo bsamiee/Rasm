@@ -212,7 +212,7 @@ Nx runs project-level work over a graph its plugins infer:
 - `test` runs a project's test runners
 - `serve` runs a project's development servers until the run ends
 - `preview` builds a project, then serves its build output as `serve` does
-- `upgrade` moves an ecosystem root's dependency requirements and locks to newer releases through its own tool
+- `upgrade` moves a project's dependency requirements and locks to newer releases, through its ecosystem's own tool where one moves them
 - `clean` removes the outputs a project's targets declare through its tool's clean, and configuration `cache` also empties the caches its tools keep
 
 Workspace commands run from the root:

@@ -1,10 +1,11 @@
 import { posix } from 'node:path';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, getFilesInDirectoryUsingContext, globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
-import { aggregated, anchored, manifested, namedInput } from '@rasm/nx/inference';
+import { aggregated, anchored, manifested, namedInput, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Option, Predicate, pipe, Record, Schema, String } from 'effect';
 import { exports as resolved } from 'resolve.exports';
+import plugin from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,6 +16,7 @@ const CLEAN: TargetConfiguration = {
 };
 const VERBS = { install: { args: ['install'], ordered: true }, deploy: { args: ['deploy'], ordered: true }, 'dry-run': { args: ['deploy', '--operation=preview'], ordered: false } } as const;
 const SDK = { folder: 'sdks', language: 'nodejs', dependencies: ['@pulumi/pulumi', '@types/node'], compilers: ['typescript'] } as const;
+const TABLE = 'nx.metadata.pulumi.packages';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -95,26 +97,39 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
     const stated = yield* Effect.forEach(selected, ({ root }) => manifested(context.workspaceRoot, root), { concurrency: 'unbounded' });
     const results = Array.zipWith(selected, stated, ({ root, file, program, entry, folder, sdks }, held): readonly [string, CreateNodesResult] => {
         const [named, ran, hosted] = [namedInput(root, context), namedInput(folder, context), root !== folder];
-        const codegen: Readonly<Record<string, TargetConfiguration>> = Array.isReadonlyArrayNonEmpty(sdks)
+        const table = { json: '{projectRoot}/package.json', fields: [TABLE] };
+        const packaged: Verbs = Array.isReadonlyArrayNonEmpty(sdks)
             ? {
-                  pulumi: {
-                      executor: 'nx:run-commands',
-                      options: {
-                          commands: sdks.flatMap(([name, { source, version, parameters }]) => [
-                              ['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', SDK.language, '--local', '--out', posix.join(SDK.folder, name), '--', ...parameters].map(quoteShellArg).join(' '),
-                              `cd ${quoteShellArg(posix.join(SDK.folder, name, SDK.language))} && node scripts/postinstall.js`,
-                          ]),
-                          cwd: root,
-                          parallel: false,
+                  codegen: {
+                      pulumi: {
+                          executor: 'nx:run-commands',
+                          options: {
+                              commands: sdks.flatMap(([name, { source, version, parameters }]) => [
+                                  ['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', SDK.language, '--local', '--out', posix.join(SDK.folder, name), '--', ...parameters].map(quoteShellArg).join(' '),
+                                  `cd ${quoteShellArg(posix.join(SDK.folder, name, SDK.language))} && node scripts/postinstall.js`,
+                              ]),
+                              cwd: root,
+                              parallel: false,
+                          },
+                          cache: true,
+                          inputs: [table, { runtime: 'pulumi version' }, { externalDependencies: [...SDK.dependencies, ...compilers] }],
+                          outputs: [posix.join('{projectRoot}', SDK.folder)],
+                          metadata: { description: `Generates the Node SDK of each package ${TABLE} names into ${SDK.folder}/<name>/${SDK.language} with pulumi package gen-sdk --local, then compiles it with the scripts/postinstall.js it holds` },
                       },
-                      cache: true,
-                      inputs: [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.pulumi.packages'] }, { runtime: 'pulumi version' }, { externalDependencies: [...SDK.dependencies, ...compilers] }],
-                      outputs: [posix.join('{projectRoot}', SDK.folder)],
-                      metadata: { description: `Generates the Node SDK of each package nx.metadata.pulumi.packages names into ${SDK.folder}/<name>/${SDK.language} with pulumi package gen-sdk --local, then compiles it with the scripts/postinstall.js it holds` },
+                  },
+                  upgrade: {
+                      pulumi: {
+                          executor: `${plugin.name}:upgrade`,
+                          inputs: [table, { externalDependencies: [] }],
+                          metadata: {
+                              description: `Moves each package ${TABLE} names to the newest release of its Pulumi plugin, and the Terraform provider it bridges to the newest version its registry lists, prereleases included`,
+                              help: { command: `${anchor.exec} nx run --help`, example: { options: { dryRun: true } } },
+                          },
+                      },
                   },
               }
             : {};
-        const written = Record.keys(codegen).map((tool) => `codegen--${tool}`);
+        const written = Record.keys(packaged['codegen'] ?? {}).map((tool) => `codegen--${tool}`);
         const generated = hosted ? written.map((target) => ({ projects: [program], target })) : ['codegen--*'];
         const verbs = Record.map(VERBS, ({ args, ordered }, verb): Readonly<Record<string, TargetConfiguration>> => {
             const command = ['node', posix.relative(root, entry), ...args].map(quoteShellArg).join(' ');
@@ -139,7 +154,7 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
                 },
             };
         });
-        return [file, { projects: { [root]: { root, metadata: { technologies: ['pulumi'] }, targets: aggregated({ ...(hosted ? {} : { clean: { pulumi: CLEAN }, codegen }), ...verbs }, held, 'pulumi', anchor) } } }];
+        return [file, { projects: { [root]: { root, metadata: { technologies: ['pulumi'] }, targets: aggregated({ ...(hosted ? {} : { clean: { pulumi: CLEAN }, ...packaged }), ...verbs }, held, 'pulumi', anchor) } } }];
     });
     return yield* failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError(failures, results));
 });
@@ -150,4 +165,4 @@ const createNodes: CreateNodes = [combineGlobPatterns(['**/package.json', '**/pr
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { createNodes };
+export { createNodes, Manifest, TABLE };
