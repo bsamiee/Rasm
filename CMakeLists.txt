@@ -19,7 +19,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ".config/cmake/tr
 # --- [MEMBERS] --------------------------------------------------------------------------
 
 option(BUILD_TESTING "Whether the test project of each package builds" ON)
-file(GLOB manifests CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "libs/cpp/*/*/CMakeLists.txt" "libs/cpp/rhino/*/*/CMakeLists.txt")
+file(GLOB manifests CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "libs/cpp/*/CMakeLists.txt" "libs/cpp/*/*/CMakeLists.txt")
 if(CMAKE_DISABLE_FIND_PACKAGE_macos_sdk)
     list(FILTER manifests EXCLUDE REGEX "^libs/cpp/macos/")
 endif()
