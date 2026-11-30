@@ -25,7 +25,7 @@ file(GLOB faces CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "includ
 target_sources(rasm-rhino PRIVATE ${units})
 target_sources(rasm-rhino PRIVATE FILE_SET concepts TYPE HEADERS FILES ${concepts})
 target_sources(rasm-rhino PUBLIC FILE_SET HEADERS BASE_DIRS include FILES ${faces})
-target_link_libraries(rasm-rhino PRIVATE rhino_sdk_cpp::RhCore macos_sdk::Foundation macos_sdk::Metal)
+target_link_libraries(rasm-rhino PRIVATE rhino_sdk_cpp::RhCore rhino_sdk_cpp::RhMaterialEditor macos_sdk::Foundation macos_sdk::Metal)
 
 # --- [INSTALL] --------------------------------------------------------------------------
 
