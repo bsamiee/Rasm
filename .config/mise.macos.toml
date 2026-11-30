@@ -3,7 +3,7 @@
 [env]
 # --- [PATH]
 
-_.path = ['''{% set props = config_root ~ "/Directory.Build.props" %}/Applications/Rhino {{ exec(command="xmllint --xpath 'substring-before(//PropertyGroup[@Label=\"Rhino\"]/RhinoVersion, \".\")' '" ~ props ~ "'", cache_key="rhino-major-" ~ props | hash_file) }}.app/Contents/Resources/bin''', "{{ env.HOME }}/Library/Application Support/McNeel/Rhinoceros/ai/bin"]
+_.path = ['''{% set props = config_root ~ "/Directory.Build.props" %}/Applications/Rhino {{ exec(command="xmllint --xpath 'substring-before(//PropertyGroup[@Label=\"Rhino\"]/RhinoVersion, \".\")' '" ~ props ~ "'", cache_key="rhino-major-" ~ props | hash_file) }}.app/Contents/Resources/bin''']
 
 # --- [CONTAINERS]
 
