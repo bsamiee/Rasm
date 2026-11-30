@@ -11,12 +11,12 @@ use core::hash::BuildHasher as _;
 use core::mem::{self, DropGuard, MaybeUninit};
 use core::num::NonZero;
 use core::pin::{Pin, pin};
-use core::time::Duration;
-use core::{fmt, iter};
 #[cfg(any(windows, target_vendor = "apple"))]
 use core::ptr;
 #[cfg(windows)]
 use core::slice;
+use core::time::Duration;
+use core::{fmt, iter};
 use std::collections::VecDeque;
 #[cfg(target_vendor = "apple")]
 use std::collections::{BTreeMap, BTreeSet};
