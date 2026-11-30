@@ -2,7 +2,7 @@
     "$schema": "../node_modules/knip/schema.json",
     "exclude": ["catalog"],
     "treatConfigHintsAsErrors": true,
-    "ignoreDependencies": ["@effect/language-service", "@rasm/process", "adobe", "claude-code", "indesign-uxp-types"],
+    "ignoreDependencies": ["@effect/language-service", "adobe", "claude-code", "indesign-uxp-types"],
     "ignoreExportsUsedInFile": true,
     "ignoreIssues": {
         "package.json": ["dependencies", "devDependencies", "optionalPeerDependencies"],
@@ -19,12 +19,15 @@
         "infra": {
             "project": ["**/*.ts", "!sdks/**"]
         },
+        "libs/typescript/ai/harness/claude-code": {
+            "ignoreBinaries": ["jq"]
+        },
         "libs/typescript/creative-cloud/applications/mediaencoder": {
             "ignoreDependencies": ["@rasm/search"]
         },
         "libs/typescript/graphics/harfbuzz": {
             "ignoreBinaries": ["make"],
-            "ignoreDependencies": ["@types/emscripten", "tsdown"]
+            "ignoreDependencies": ["@types/emscripten"]
         },
         "plugins/claude/sazandeh": {
             "entry": ["skills/*/templates/*.ts", "skills/*/scripts/*/hooks/register.js"],
