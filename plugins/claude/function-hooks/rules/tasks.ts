@@ -2,10 +2,9 @@ import type { Table, Verdict } from '@rasm/agent-policy/policy';
 import { Call } from '@rasm/agent-report';
 import { tasks as projectGraph } from '@rasm/nx/project-graph';
 import type { Invocation } from '@rasm/shell/invocation';
-import type { Script } from '@rasm/shell/script';
-import { Array, Effect, Equal, FileSystem, Function, Match, Option, Path, Predicate, Record, Schema, String } from 'effect';
-import { RedirOperator, type Stmt, type Word } from 'sh-syntax';
-import { covers, execute, findUp } from '#/rules/rule';
+import { Array, Effect, FileSystem, Function, Match, Option, Path, Predicate, Record, Schema, String } from 'effect';
+import type { Word } from 'sh-syntax';
+import { covers, execute } from '#/rules/rule';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,15 +43,15 @@ const launcherOf = (invocation: Invocation): Option.Option<readonly [Word, Word]
         return Option.all([Array.head(args), Array.get(args, args.indexOf(word) - 1)]);
     });
 const extentOf = (invocation: Invocation): Option.Option<readonly [Word, Word]> => (invocation.within.length === 0 ? invocation.span : Option.all([Option.map(launcherOf(invocation), ([first]) => first), Option.map(invocation.span, ([, last]) => last)]));
-const isLaunchedBy = (invocation: Invocation, programs: ReadonlySet<string>) => invocation.within.every((within) => within._tag === 'Wrapper' && programs.has(within.name));
-const isRaw = (invocation: Invocation, programs: ReadonlySet<string>) => invocation.inner.length === 0 && Option.isNone(invocation.repeated) && invocation.assigns.length === 0 && !invocation.runs('nx', 'hk') && isLaunchedBy(invocation, programs);
-const loopOf = ({ tree }: Script, invocation: Invocation): Option.Option<Stmt> =>
-    Option.flatMap(invocation.node, (body) => {
-        const [stmt, clause] = Array.takeRight(tree.path(body), 3).map(({ node }) => node);
-        const sole = clause?.type === 'ForClause' && clause.loop?.type === 'WordIter' && clause.do.length === 1 && clause.do[0] === body;
-        const bare = body.redirs.length === 0 && body.cmd?.type === 'CallExpr' && body.cmd.assigns.length === 0 && !body.background && !body.negated;
-        return stmt?.type === 'Stmt' && stmt.redirs.length === 0 && sole && bare ? Option.some(stmt) : Option.none();
-    });
+const isRaw = (invocation: Invocation, programs: ReadonlySet<string>) => invocation.inner.length === 0 && Option.isNone(invocation.repeated) && invocation.assigns.length === 0 && !invocation.runs('nx', 'hk') && invocation.within.every((within) => within._tag === 'Wrapper' && programs.has(within.name));
+const findUp = Effect.fnUntraced(function* (cwd: string, marker: string) {
+    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    const ancestors = Array.unfold(
+        Option.some(path.resolve(cwd)),
+        Option.map((folder) => [folder, Option.liftPredicate(path.dirname(folder), (parent) => parent !== folder)] as const),
+    );
+    return yield* Effect.findFirst(ancestors, (folder) => Effect.orElseSucceed(fs.exists(path.join(folder, marker)), () => false));
+});
 const readGraph = Effect.fnUntraced(function* (cwd: string) {
     const root = yield* Effect.fromOption(yield* findUp(cwd, 'nx.json'));
     return { ...(yield* projectGraph(root)), root };
@@ -246,30 +245,6 @@ const tasks: Table = {
             ]);
         }),
     },
-    'nx.daemonless': {
-        program: 'nx',
-        decide: (nx) =>
-            Option.toArray(nx.node)
-                .flatMap(({ cmd }) => (cmd?.type === 'CallExpr' ? cmd.assigns : []))
-                .filter(({ name }) => name?.value === 'NX_DAEMON')
-                .map((assign) => ({ edit: (editor) => [editor.remove(assign)] })),
-    },
-    'nx.launcher': {
-        program: 'nx',
-        decide: (nx) => (Array.isReadonlyArrayNonEmpty(nx.within) && isLaunchedBy(nx, LAUNCHER_PROGRAMS) ? nx.pipe(launcherOf, Option.toArray).map((launcher) => ({ edit: (editor) => [editor.remove(launcher)] })) : []),
-    },
-    'nx.quieted': {
-        program: 'nx',
-        decide: (nx, { invocations, script }) => {
-            const parsed = invocations.some((next) => next.runs('jq') && nx.feeds(next));
-            const redirects = Option.toArray(nx.node).flatMap(({ redirs }) => redirs.map((redirect) => ({ redirect, target: Option.flatMap(Option.fromNullOr(redirect.word), (word) => script.expanded(word)) })));
-            const discarded = redirects.filter(({ target }) => Option.contains(target, '/dev/null'));
-            const silent = discarded.some(({ redirect }) => redirect.n === null && redirect.op === RedirOperator.RdrOut);
-            const merged = redirects.filter(({ redirect, target }) => (parsed || silent) && Option.contains(target, '1') && redirect.n?.value === '2' && redirect.op === RedirOperator.DplOut);
-            const hidden = [...discarded, ...merged];
-            return Option.exists(nx.operand(), (verb) => verb === 'show' || verb === 'graph') && Array.isReadonlyArrayNonEmpty(hidden) ? [{ edit: (editor) => hidden.map(({ redirect }) => editor.remove(redirect)) }] : [];
-        },
-    },
     'nx.bounded': {
         program: 'nx',
         decide: Effect.fnUntraced(function* (nx, { cwd }) {
@@ -304,29 +279,6 @@ const tasks: Table = {
                         Match.orElse((): readonly Verdict<'Shell'>[] => [{ subject: `nx ${name}`, deny: `runs ${tools.length} tools, arguments after -- reach none of them`, values: { instead: `pass them to one of: ${tools.map((tool) => `nx run ${project}:${tool}`).join(', ')}` } }]),
                     ),
             });
-        }),
-    },
-    'nx.loop': {
-        program: 'nx',
-        decide: Effect.fnUntraced(function* (nx, { invocations, script, shell }) {
-            const runs = invocations.filter((other) => other.runs('nx') && Option.isSome(nx.repeated) && Equal.equals(other.repeated, nx.repeated));
-            const spelled = Option.getOrElse(Option.all(runs.map(({ argv }) => argv)), Array.empty<readonly string[]>);
-            const [first = [], ...rest] = spelled;
-            const varying = first.flatMap((word, at) => (rest.some((other) => other[at] !== word) ? [at] : []));
-            const items = Array.dedupe(spelled.map((words) => words[varying[0] ?? 0] ?? ''));
-            const verb = first[1] ?? '';
-            const single = varying.length === 1 && rest.every((other) => other.length === first.length) && verb !== 'show' && verb !== 'graph' && !first.includes('--graph');
-            const plan = Match.value({ verb, at: single ? varying[0] : undefined }).pipe(
-                Match.when({ at: Match.undefined }, () => Option.none()),
-                Match.when({ verb: 'run', at: 2 }, () => Option.some({ targets: Array.dedupe(items.map((item) => item.split(':')[1] ?? '')), projects: Array.dedupe(items.map((item) => item.split(':')[0] ?? '')) })),
-                Match.when({ verb: 'run' }, () => Option.none()),
-                Match.when({ at: 2 }, () => Option.some({ targets: [verb], projects: items })),
-                Match.when({ at: 1 }, () => Option.some({ targets: items, projects: [first[2] ?? ''] })),
-                Match.orElse(() => Option.none()),
-            );
-            const folded = Option.filter(Option.all([plan, loopOf(script, nx)]), ([{ targets, projects }]) => nx === runs[0] && targets.length * projects.length === items.length);
-            const command = yield* Effect.transposeOption(Option.map(folded, ([{ targets, projects }]) => shell.script(script.dialect)`nx run-many -t ${targets.join(',')} -p ${projects.join(',')} ${first.slice(3)}`));
-            return Option.toArray(Option.all([command, folded])).flatMap(([many, [, stmt]]) => [{ edit: (editor) => [editor.command(stmt, many)] }, { subject: 'loop over nx', note: "became one nx run-many, sharing one run's cache and parallelism", once: 'agent' as const }]);
         }),
     },
     'nx.target': {

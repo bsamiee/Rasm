@@ -74,7 +74,7 @@ Projects saved under `$GHIDRA_PROJECT_DIR`, a listed project takes no second imp
 `<headless>` opens project `<name>` with the scripts bundle:
 
 ```bash
-analyzeHeadless "$GHIDRA_PROJECT_DIR" <name> -scriptPath scripts
+analyzeHeadless "$GHIDRA_PROJECT_DIR" <name> -scriptPath scripts -log <main>/.artifacts/logs/ghidra.log -scriptlog <main>/.artifacts/logs/ghidra-script.log
 ```
 
 Program paths of project `<name>`, index files under `<name>.rep` belong to Ghidra alone:

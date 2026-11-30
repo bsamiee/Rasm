@@ -1,190 +1,85 @@
 import type { FlagEdit, Table, Verdict } from '@rasm/agent-policy/policy';
 import type { Invocation } from '@rasm/shell/invocation';
-import { Array, Cause, Effect, FileSystem, Match, Option, Path, Record } from 'effect';
-import type { Word } from 'sh-syntax';
-import { covers, execute, findUp, patternOf, rewrite, roots } from '#/rules/rule';
+import { Array, Effect, Option, Record, String } from 'effect';
+import { covers, execute } from '#/rules/rule';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Bound = Invocation['flags'][number];
+type Clause = ReturnType<typeof parseExec>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PLACEHOLDER = /\{(?:\/{0,2}|\/?\.)\}/u;
-const MODULES = { inside: /(?:^|\/)node_modules(?:\/|$)/u, exclusion: /^!?(?:\.?\/|\*\*\/)?node_modules(?:\/(?:\*\*?)?)?$/u, path: /^[.*/]*node_modules[*/]*$/u };
-const BASIC_SYNTAX = /\\\\|\\(?<escaped>[(){}+?|])|(?<plain>^\*|[(){}+?|])/gu;
-const BACKREFERENCE = /\\[1-9]/u;
 const BATCHABLE: ReadonlySet<string> = new Set(['du', 'stat', 'ls', 'file', 'wc', 'shasum', 'sha1sum', 'sha256sum', 'sha512sum', 'md5', 'md5sum', 'cksum', 'cat', 'rm', 'touch', 'chmod', 'chown', 'xattr']);
 const perResult = 1000;
 const walkers = {
-    fd: { execs: ['--exec', '--exec-batch'], nul: ['--print0'], capped: (words: Array.NonEmptyReadonlyArray<string>) => Array.appendAll(words, ['--max-results', `${perResult + 1}`]) },
-    find: { execs: ['-exec', '-execdir', '-ok', '-okdir'], nul: ['-print0'], capped: (words: Array.NonEmptyReadonlyArray<string>) => Array.make('/bin/sh', '-c', `"$@" | head -n ${perResult + 1}`, 'sh', ...words) },
+    fd: {
+        aliases: ['fdfind'],
+        each: ['--exec'],
+        execs: ['--exec', '--exec-batch'],
+        nul: ['--print0'],
+        appended: true,
+        capped: (words: Array.NonEmptyReadonlyArray<string>) => Array.appendAll(words, ['--max-results', `${perResult + 1}`]),
+        batch: ({ bound }: Clause): Option.Option<Verdict<'Shell'> | FlagEdit> => Option.some({ rename: { '--exec': bound.spelling.startsWith('--') ? '--exec-batch' : '-X' } }),
+        instead: 'pass -X where the command takes many paths, --format for a path template, else narrow the search',
+    },
+    find: {
+        aliases: ['gfind'],
+        each: ['-exec', '-execdir'],
+        execs: ['-exec', '-execdir', '-ok', '-okdir'],
+        nul: ['-print0'],
+        appended: false,
+        capped: (words: Array.NonEmptyReadonlyArray<string>) => Array.make('/bin/sh', '-c', `"$@" | head -n ${perResult + 1}`, 'sh', ...words),
+        batch: ({ terminator }: Clause): Option.Option<Verdict<'Shell'> | FlagEdit> =>
+            Option.map(
+                Option.flatMap(terminator, ({ node }) => node),
+                (word) => ({ edit: (editor) => [editor.replace(word, ['+'])] }),
+            ),
+        instead: 'end -exec with {} + where the command takes many paths, else narrow the search',
+    },
 } as const;
-const printers: Readonly<Record<string, string>> = { basename: '{/}', dirname: '{//}' };
-const unrestricted = ['--no-ignore', '--no-ignore-vcs', '--unrestricted'];
-const fdOptions: Readonly<Record<string, readonly string[]>> = { '-type': ['-t'], '-maxdepth': ['-d'], '-mindepth': ['--min-depth'], '-name': ['-g'], '-iname': ['-i', '-g'] };
-const rgOptions = {
-    dropped: ['--recursive', '--dereference-recursive', '--extended-regexp', '--with-filename', '--exclude-dir'],
-    kept: ['--line-number', '--ignore-case', '--files-with-matches', '--count', '--word-regexp', '--invert-match', '--only-matching', '--after-context', '--before-context', '--context', '--regexp', '--fixed-strings', '--no-filename', '--include'],
-    renamed: { '-h': '-I', '--include': '-g' },
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const translate = (pattern: string) => pattern.replaceAll(BASIC_SYNTAX, (matched: string, escaped?: string, plain?: string) => escaped ?? (plain === undefined ? matched : `\\${plain}`));
-const parseExec = ({ words }: Invocation, { spelled, values }: Invocation['flags'][number], appended: boolean) => {
-    const [program = '', ...rest] = values.map(({ text }) => Option.getOrElse(text, () => ''));
+const parseExec = ({ words }: Invocation, bound: Bound, appended: boolean) => {
+    const [program = '', ...rest] = bound.values.map(({ text }) => Option.getOrElse(text, () => ''));
     const holes = rest.filter((word) => PLACEHOLDER.test(word)).length;
     const trailing = (appended && holes === 0) || (holes === 1 && rest.at(-1) === '{}');
-    const terminator = Option.filter(Array.get(words, words.indexOf(Option.getOrElse(Array.last(values), () => spelled)) + 1), (word) => word.spells(';'));
-    return { program, trailing, batches: trailing && BATCHABLE.has(program), alone: trailing && rest.length === holes, terminator };
+    const terminator = Option.filter(Array.get(words, words.indexOf(Option.getOrElse(Array.last(bound.values), () => bound.spelled)) + 1), (word) => word.spells(';'));
+    return { bound, program, batches: trailing && BATCHABLE.has(program), terminator };
 };
-const results = Effect.fnUntraced(function* (invocation: Invocation, { execs, nul, capped }: (typeof walkers)[keyof typeof walkers]) {
-    const among = (names: readonly string[]) => invocation.flags.filter(({ flag }) => flag.spells(...names));
-    const dropped = new Set([...among(execs).flatMap((bound) => [bound.spelled, ...bound.values, ...Option.toArray(parseExec(invocation, bound, false).terminator)]), ...among(nul).map(({ spelled }) => spelled)]);
-    const words = Option.filter(Option.all(invocation.words.filter((word) => !dropped.has(word)).map(({ text }) => text)), Array.isArrayNonEmpty);
-    const folder = Option.filter(invocation.cwd, () => !invocation.has('-delete', '-ok', '-okdir', '-fprint', '-fprint0', '-fls'));
-    const found = yield* Effect.transposeOption(Option.map(Option.all([words, folder]), ([given, at]) => execute(at)(capped(given))));
-    return Option.flatMap(found, ({ stdout, code }) => Option.liftPredicate(stdout.split('\n').filter((line) => line !== '').length, () => code === 0));
-});
-const ignores = Effect.fnUntraced(function* (invocation: Invocation, cwd: string) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const searched = roots(invocation, cwd);
-    const repository = Option.filter(yield* findUp(cwd, '.git'), (root) => !invocation.has(...unrestricted) && searched.every((file) => covers(path, root, file)));
-    const paths = Option.match(repository, { onNone: () => [], onSome: (root) => searched.filter((file) => file !== root) });
-    const real = yield* Effect.forEach(paths, (file) => fs.realPath(file).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(file))));
-    const judged = Option.filter(
-        Option.map(repository, (root) => ({ root, held: real.filter((file) => covers(path, root, file)) })),
-        ({ held }) => Array.isReadonlyArrayNonEmpty(held),
-    );
-    const { code } = yield* Option.match(judged, { onNone: () => Effect.succeed({ code: 1 }), onSome: ({ root, held }) => execute(root)(['git', 'check-ignore', '--no-index', '--', ...held]) });
-    yield* Effect.when(new Cause.UnknownError(code, `git check-ignore exited ${code} on ${real.join(' ')}`), Effect.succeed(code > 1));
-    return { repository, ignored: code === 0 || paths.some((file) => MODULES.inside.test(file)) };
-});
-
 // --- [RULES] ---------------------------------------------------------------------------
 
 const search: Table = {
-    'fd.hidden': { program: 'fd', aliases: ['fdfind'], ensure: ['--hidden'], unless: ['--no-hidden', '--unrestricted'] },
-    'fd.batched': {
-        program: 'fd',
-        aliases: ['fdfind'],
-        decide: Effect.fnUntraced(function* (fd) {
-            const clauses = fd.flags
-                .filter(({ flag }) => flag.spells('--exec'))
-                .map((bound) => {
-                    const parsed = parseExec(fd, bound, true);
-                    const format = Option.filter(Record.get(printers, parsed.program), () => parsed.alone);
-                    const end = Option.flatMap(
-                        Option.orElse(parsed.terminator, () => Array.last(bound.values)),
-                        ({ node }) => node,
+    ...Record.fromEntries(
+        Record.collect(walkers, (program, walker) => [
+            `${program}.batched`,
+            {
+                program,
+                aliases: walker.aliases,
+                decide: Effect.fnUntraced(function* (invocation: Invocation) {
+                    const clauses = invocation.flags
+                        .filter(({ flag }) => flag.spells(...walker.each))
+                        .map((bound) => parseExec(invocation, bound, walker.appended))
+                        .filter(({ terminator }) => walker.appended || Option.isSome(terminator));
+                    const batched = clauses.map((clause) => (clause.batches ? walker.batch(clause) : Option.none()));
+                    const among = (names: readonly string[]) => invocation.flags.filter(({ flag }) => flag.spells(...names));
+                    const dropped = new Set([...among(walker.execs).flatMap((bound) => [bound.spelled, ...bound.values, ...Option.toArray(parseExec(invocation, bound, walker.appended).terminator)]), ...among(walker.nul).map(({ spelled }) => spelled)]);
+                    const words = Option.filter(Option.all(invocation.words.filter((word) => !dropped.has(word)).map(({ text }) => text)), Array.isArrayNonEmpty);
+                    const folder = Option.filter(invocation.cwd, () => batched.some(Option.isNone) && !invocation.has('-delete', '-ok', '-okdir', '-fprint', '-fprint0', '-fls'));
+                    const found = yield* Effect.transposeOption(Option.map(Option.all([words, folder]), ([given, at]) => execute(at)(walker.capped(given))));
+                    const flood = Option.exists(found, ({ stdout, code }) => code === 0 && stdout.split('\n').filter(String.isNonEmpty).length > perResult);
+                    return Array.zip(clauses, batched).flatMap(([{ bound, program: spawned }, batch]) =>
+                        Option.match(batch, {
+                            onSome: (verdict) => [verdict],
+                            onNone: (): readonly (Verdict<'Shell'> | FlagEdit)[] => (flood ? [{ subject: `${program} ${bound.spelling} ${spawned}`, deny: `starts one process per result, past ${perResult} results, a spawn rate that exhausts the kernel task table`, values: { instead: walker.instead } }] : []),
+                        }),
                     );
-                    return { ...parsed, bound, printed: Option.all([format, bound.spelled.node, end]) };
-                });
-            const found = clauses.some(({ printed, batches }) => Option.isNone(printed) && !batches) ? yield* results(fd, walkers.fd) : Option.none();
-            return clauses.flatMap<Verdict<'Shell'> | FlagEdit>(({ program, trailing, batches, bound, printed }) =>
-                Match.value({ printed: Option.getOrUndefined(printed), batches, trailing, flood: Option.exists(found, (count) => count > perResult) }).pipe(
-                    Match.when({ printed: Match.defined }, ({ printed: [template, flag, last] }): readonly Verdict<'Shell'>[] => [{ edit: (editor) => [editor.replace([flag, last], ['--format', template])] }]),
-                    Match.when({ batches: true }, () => [{ rename: { '--exec': bound.spelling.startsWith('--') ? '--exec-batch' : '-X' } }]),
-                    Match.when({ flood: true }, (): readonly Verdict<'Shell'>[] => [
-                        { subject: `fd -x ${program}`, deny: `starts one process per result, past ${perResult} results, a spawn rate that exhausts the kernel task table`, values: { instead: 'pass -X where the command takes many paths, else narrow the search' } },
-                    ]),
-                    Match.when({ trailing: true }, (): readonly Verdict<'Shell'>[] => [{ subject: `fd -x ${program}`, note: 'starts one process per result, -X passes every path to one run of a command taking many', once: 'agent' }]),
-                    Match.orElse(() => []),
-                ),
-            );
-        }),
-    },
-    'find.batched': {
-        program: 'find',
-        aliases: ['gfind'],
-        decide: Effect.fnUntraced(function* (find) {
-            const clauses = find.flags
-                .filter(({ flag }) => flag.spells('-exec', '-execdir'))
-                .map((bound) => {
-                    const parsed = parseExec(find, bound, false);
-                    return {
-                        ...parsed,
-                        plus: Option.filter(
-                            Option.flatMap(parsed.terminator, ({ node }) => node),
-                            () => parsed.batches,
-                        ),
-                    };
-                });
-            const found = clauses.some(({ plus, terminator }) => Option.isNone(plus) && Option.isSome(terminator)) ? yield* results(find, walkers.find) : Option.none();
-            return clauses.flatMap(({ program, trailing, terminator, plus }) =>
-                Match.value({ plus: Option.getOrUndefined(plus), each: Option.isSome(terminator), trailing, flood: Option.exists(found, (count) => count > perResult) }).pipe(
-                    Match.when({ plus: Match.defined }, ({ plus: word }): readonly Verdict<'Shell'>[] => [{ edit: (editor) => [editor.replace(word, ['+'])] }]),
-                    Match.when({ each: true, flood: true }, (): readonly Verdict<'Shell'>[] => [
-                        { subject: `find -exec ${program}`, deny: `starts one process per result, past ${perResult} results, a spawn rate that exhausts the kernel task table`, values: { instead: 'end -exec with {} + where the command takes many paths, else narrow the search' } },
-                    ]),
-                    Match.when({ each: true, trailing: true }, (): readonly Verdict<'Shell'>[] => [{ subject: `find -exec ${program}`, note: 'starts one process per result, {} + passes every path to one run of a command taking many', once: 'agent' }]),
-                    Match.orElse(() => []),
-                ),
-            );
-        }),
-    },
-    'find.fd': {
-        program: 'find',
-        aliases: ['gfind'],
-        decide: (find, { invocations }) => {
-            const piped = invocations.some((next) => next.runs('xargs') && find.feeds(next));
-            const excluded = find.flags.flatMap(({ flag }, at) => (flag.spells('-not') && Option.exists(Array.get(find.flags, at + 1), (next) => next.flag.spells('-path') && next.values.every((value) => value.test(MODULES.path))) ? [at, at + 1] : []));
-            const options = Option.all(find.flags.map(({ flag, values }, at) => (excluded.includes(at) ? Option.some<readonly string[]>([]) : Option.map(Option.all([Option.fromUndefinedOr(fdOptions[flag.spellings[0]]), Option.all(values.map(({ text }) => text))]), ([spelling, given]) => [...spelling, ...given]))));
-            const folders = Option.filter(Option.all(find.operands.map(({ word }) => word.text)), (given) => given.every((folder) => !/^[-(!]/u.test(folder)));
-            const simple = find.inner.length === 0 && !piped && find.values('-name', '-iname').length <= 1;
-            return Option.toArray(Option.filter(Option.all([options, folders]), () => simple)).flatMap(([flags, given]) =>
-                rewrite(find, Array.make('fd', '--hidden', '--no-ignore', ...(excluded.length > 0 ? ['-E', 'node_modules'] : []), ...flags.flat(), ...(find.has('-name', '-iname') ? [] : ['-g', '*']), ...given.filter((folder) => folder !== '.'))),
-            );
-        },
-    },
-    'grep.rg': {
-        program: 'grep',
-        decide: Effect.fnUntraced(function* (grep, { cwd }) {
-            const entries = yield* Effect.orElseSucceed(
-                FileSystem.FileSystem.use((fs) => fs.readDirectory(cwd)),
-                Array.empty<string>,
-            );
-            const includes = grep.flags.flatMap(({ flag, spelled, values }) => {
-                const unmatched = Option.exists(spelled.field.matching, (matching) => matching._tag === 'Paths' && matching.unmatched._tag === 'Kept') && entries.every((entry) => Option.contains(spelled.field.matches(entry), false));
-                const attached = Option.filter(Array.head(values), ({ node }) => Option.isNone(node));
-                const glob = Option.flatMap(attached, ({ field }) => patternOf(field.pieces));
-                return flag.spells('--include') && unmatched ? Option.toArray(Option.all([spelled.node, glob])) : [];
-            });
-            const literal = grep.has('--extended-regexp', '--fixed-strings');
-            const written = [...grep.operands.filter(({ roles }) => !roles.includes('read')).map(({ word }) => word), ...grep.values('--regexp')];
-            const patterns = Option.all(written.map(({ text, node }) => Option.map(text, (basic) => ({ node, basic, extended: literal ? basic : translate(basic) }))));
-            const translatable = Option.filter(patterns, (given) => given.every(({ node, basic, extended }) => !BACKREFERENCE.test(basic) && (basic === extended || Option.isSome(node))));
-            const known = grep.only(...rgOptions.dropped, ...rgOptions.kept) && grep.flags.every(({ spelled }) => Option.isSome(spelled.text) || includes.some(([word]) => Option.contains(spelled.node, word)));
-            const scoped = grep.values('--exclude-dir').every((value) => value.test(MODULES.inside));
-            const rg = Array.make('rg', ...(grep.has('--exclude-dir') ? [] : ['--no-ignore']), '--hidden');
-            return Option.match(
-                Option.filter(Option.all([grep.head, translatable]), () => grep.has('--recursive', '--dereference-recursive') && known && scoped),
-                {
-                    onNone: () => [],
-                    onSome: ([head, given]) => [
-                        { edit: (editor) => [editor.replace(head, rg), ...given.flatMap(({ node, basic, extended }) => (basic === extended ? [] : Option.toArray(node).map((word) => editor.replace(word, [extended])))), ...includes.map(([word, glob]) => editor.replace(word, ['-g', glob]))] },
-                        { drop: rgOptions.dropped },
-                        { rename: rgOptions.renamed },
-                    ],
-                },
-            );
-        }),
-    },
-    'search.ignored': {
-        program: 'fd',
-        aliases: ['fdfind', 'rg'],
-        decide: Effect.fnUntraced(function* (invocation, { cwd }) {
-            const { repository, ignored } = yield* ignores(invocation, cwd);
-            const exclusions = invocation.flags
-                .filter(({ flag, values }) => flag.spells('--exclude', '--glob', '--iglob') && values.every((value) => value.test(MODULES.exclusion)))
-                .flatMap(({ spelled, values }) => {
-                    const value = Option.flatMap(Array.last(values), ({ node }) => node);
-                    return Option.toArray(Option.orElse<Word | readonly [Word, Word], Word>(Option.all([spelled.node, value]), () => spelled.node));
-                });
-            return Match.value({ ignored, redundant: Option.isSome(repository) && Array.isReadonlyArrayNonEmpty(exclusions) }).pipe(
-                Match.when({ ignored: true }, () => [{ ensure: Array.of('--no-ignore') }]),
-                Match.when({ redundant: true }, (): readonly Verdict<'Shell'>[] => [{ edit: (editor) => exclusions.map((exclusion) => editor.remove(exclusion)) }]),
-                Match.orElse(() => []),
-            );
-        }),
-    },
+                }),
+            },
+        ]),
+    ),
     'walk.wide': {
         action: 'Shell',
         decide: ({ dialect }, { invocations, path }) => {
