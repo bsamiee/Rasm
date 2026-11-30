@@ -10,6 +10,10 @@
             "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
             "errors": { "author": true, "deprecated": true, "experimental": true, "installAbsoluteDestination": true, "nonTargetDirective": true, "policy": true, "strict": true },
             "cacheVariables": {
+                "CMAKE_CXX_STANDARD": "26",
+                "CMAKE_CXX_SCAN_FOR_MODULES": false,
+                "CMAKE_DISABLE_FIND_PACKAGE_macos_sdk": true,
+                "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": true,
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
                 "CMAKE_VERIFY_INTERFACE_HEADER_SETS": true,
                 "CMAKE_VERIFY_PRIVATE_HEADER_SETS": true,
@@ -20,30 +24,46 @@
             "name": "llvm",
             "hidden": true,
             "inherits": "tree",
-            "cacheVariables": { "CMAKE_CXX_SCAN_FOR_MODULES": true, "VCPKG_TARGET_TRIPLET": "llvm", "VCPKG_HOST_TRIPLET": "llvm", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake", "VCPKG_MANIFEST_FEATURES": "tests" }
+            "cacheVariables": { "VCPKG_TARGET_TRIPLET": "llvm", "VCPKG_HOST_TRIPLET": "llvm", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake", "VCPKG_MANIFEST_FEATURES": "tests" }
+        },
+        {
+            "name": "tidy",
+            "hidden": true,
+            "cacheVariables": {
+                "CMAKE_CXX_CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.config/.clang-tidy;--format-style=file:${sourceDir}/.config/.clang-format",
+                "CMAKE_OBJCXX_CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.config/.clang-tidy;--format-style=file:${sourceDir}/.config/.clang-format"
+            }
         },
         { "name": "default", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         { "name": "release", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
         { "name": "asan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "address;undefined" } },
         { "name": "tsan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "thread" } },
         { "name": "fuzz", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "fuzzer-no-link;address;undefined" } },
-        {
-            "name": "lint",
-            "inherits": "llvm",
-            "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "Debug",
-                "CMAKE_CXX_CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.config/.clang-tidy;--format-style=file:${sourceDir}/.config/.clang-format",
-                "CMAKE_OBJCXX_CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.config/.clang-tidy;--format-style=file:${sourceDir}/.config/.clang-format"
-            }
-        },
+        { "name": "lint", "inherits": ["llvm", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         {
             "name": "unreal",
             "inherits": "tree",
             "condition": { "type": "inList", "string": "${hostSystemName}", "list": ["Darwin", "Linux"] },
             "binaryDir": "${sourceDir}/.artifacts/cmake/${presetName}$env{UNREAL_ENGINE_ROOT}",
             "installDir": "${sourceDir}/.artifacts/cmake/${presetName}$env{UNREAL_ENGINE_ROOT}/prefix",
-            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_SCAN_FOR_MODULES": false, "BUILD_TESTING": false, "VCPKG_TARGET_TRIPLET": "unreal", "VCPKG_HOST_TRIPLET": "unreal", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/unreal.cmake" }
-        }
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_STANDARD": "20", "BUILD_TESTING": false, "VCPKG_TARGET_TRIPLET": "unreal", "VCPKG_HOST_TRIPLET": "unreal", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/unreal.cmake" }
+        },
+        {
+            "name": "xcode",
+            "inherits": "tree",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+            "vendor": { "rasm.dev/nx-cmake": { "inputs": ["Directory.Build.props", ".config/xcode.xcconfig"] } },
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_DISABLE_FIND_PACKAGE_macos_sdk": false,
+                "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": false,
+                "BUILD_TESTING": false,
+                "VCPKG_TARGET_TRIPLET": "xcode",
+                "VCPKG_HOST_TRIPLET": "xcode",
+                "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/xcode.cmake"
+            }
+        },
+        { "name": "xcode-lint", "inherits": ["xcode", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } }
     ],
     "buildPresets": [
         { "name": "default", "configurePreset": "default" },
@@ -52,7 +72,9 @@
         { "name": "tsan", "configurePreset": "tsan" },
         { "name": "fuzz", "configurePreset": "fuzz" },
         { "name": "lint", "configurePreset": "lint" },
-        { "name": "unreal", "configurePreset": "unreal" }
+        { "name": "unreal", "configurePreset": "unreal" },
+        { "name": "xcode", "configurePreset": "xcode" },
+        { "name": "xcode-lint", "configurePreset": "xcode-lint" }
     ],
     "testPresets": [
         { "name": "report", "hidden": true, "output": { "outputOnFailure": true }, "execution": { "noTestsAction": "ignore" } },
@@ -134,6 +156,20 @@
             "steps": [
                 { "type": "configure", "name": "unreal" },
                 { "type": "build", "name": "unreal" }
+            ]
+        },
+        {
+            "name": "xcode",
+            "steps": [
+                { "type": "configure", "name": "xcode" },
+                { "type": "build", "name": "xcode" }
+            ]
+        },
+        {
+            "name": "xcode-lint",
+            "steps": [
+                { "type": "configure", "name": "xcode-lint" },
+                { "type": "build", "name": "xcode-lint" }
             ]
         }
     ]

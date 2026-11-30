@@ -5,6 +5,14 @@
 set(CMAKE_C_FLAGS_INIT "-fvisibility-ms-compat")
 set(CMAKE_CXX_FLAGS_INIT "${CMAKE_C_FLAGS_INIT} -fvisibility-inlines-hidden -fno-rtti")
 
+# --- [HARDENING]
+
+string(APPEND CMAKE_CXX_FLAGS_INIT " -ffp-contract=off")
+set(CMAKE_CXX_FLAGS_DEBUG_INIT "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG")
+foreach(config IN ITEMS RELEASE RELWITHDEBINFO MINSIZEREL)
+    set(CMAKE_CXX_FLAGS_${config}_INIT "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE")
+endforeach()
+
 # --- [PLATFORM_SDKS]
 
 if(CMAKE_HOST_APPLE)
@@ -14,7 +22,13 @@ if(CMAKE_HOST_APPLE)
     set(CMAKE_C_COMPILER /usr/bin/clang)
     set(CMAKE_CXX_COMPILER /usr/bin/clang++)
     set(CMAKE_OBJCXX_COMPILER "${CMAKE_CXX_COMPILER}")
-    set(CMAKE_OBJCXX_FLAGS_INIT "${CMAKE_CXX_FLAGS_INIT}")
+    foreach(
+        variable
+        IN
+        ITEMS FLAGS FLAGS_DEBUG FLAGS_RELEASE FLAGS_RELWITHDEBINFO FLAGS_MINSIZEREL
+    )
+        set(CMAKE_OBJCXX_${variable}_INIT "${CMAKE_CXX_${variable}_INIT}")
+    endforeach()
 else()
     file(READ "$ENV{UNREAL_ENGINE_ROOT}/Engine/Config/Linux/Linux_SDK.json" sdk)
     string(JSON release GET "${sdk}" MainVersion)

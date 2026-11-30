@@ -4,3 +4,8 @@ If:
     PathMatch: [libs/cpp/.*, tests/libs/cpp/.*]
 CompileFlags:
     CompilationDatabase: .artifacts/cmake/default
+---
+If:
+    PathMatch: [libs/cpp/macos/.*, libs/cpp/rhino/.*]
+CompileFlags:
+    CompilationDatabase: .artifacts/cmake/xcode

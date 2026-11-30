@@ -1,9 +1,3 @@
-# --- [OBJECTIVE_CXX] --------------------------------------------------------------------
-
-if(CMAKE_OBJCXX_COMPILER_LOADED)
-    string(APPEND CMAKE_OBJCXX_FLAGS " ${RASM_FLAGS} -fobjc-arc")
-endif()
-
 # --- [CPACK] ----------------------------------------------------------------------------
 
 if(NOT DEFINED PROJECT_VERSION)

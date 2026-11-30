@@ -5,18 +5,17 @@ project(rasm LANGUAGES CXX)
 # --- [POLICY] ---------------------------------------------------------------------------
 
 set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_LINK_LIBRARIES_ONLY_TARGETS ON)
 
-# --- [FLAGS] ----------------------------------------------------------------------------
+# --- [COMPILE_OPTIONS] ------------------------------------------------------------------
 
-# --- [CHECKS]
-
-set(RASM_FLAGS
+add_compile_options(
     -Wall
     -Wextra
     -Wpedantic
-    -Wshadow
+    -Wshadow-all
     -Wconversion
     -Wdouble-promotion
     -Wold-style-cast
@@ -27,31 +26,46 @@ set(RASM_FLAGS
     -Wformat=2
     -Wimplicit-fallthrough
     -Wthread-safety
-    -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE
+    -Wextra-semi
+    -Wcomma
+    -Wundef
+    -Wcovered-switch-default
+    -Wswitch-enum
+    -Wmissing-noreturn
+    -Wmissing-prototypes
+    -Wmissing-variable-declarations
+    -Wunused-member-function
+    -Wunused-template
+    -Wunreachable-code-aggressive
+    -Wloop-analysis
+    -Wsuggest-override
+    -Winconsistent-missing-destructor-override
+    -Wdeprecated
+    -Wexit-time-destructors
+    -Wglobal-constructors
+    -Wcast-function-type-strict
+    -Wassign-enum
+    -Wnullable-to-nonnull-conversion
+    -Wunsafe-buffer-usage
+    "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;-Warc-repeated-use-of-weak;-Wobjc-missing-super-calls;-Wimplicit-retain-self;-Wexplicit-ownership-type;-Wstrict-selector-match;-Wundeclared-selector;-Wcompletion-handler>"
 )
-
-# --- [INSTRUMENTATION]
-
-set(RASM_SANITIZERS "" CACHE STRING "Sanitizers every target compiles and links with")
-if(RASM_SANITIZERS)
-    list(JOIN RASM_SANITIZERS "," sanitizers)
-    list(APPEND RASM_FLAGS -fsanitize=${sanitizers} -fno-sanitize-recover=all -fno-omit-frame-pointer)
-endif()
-
-# --- [LANGUAGES]
-
-list(JOIN RASM_FLAGS " " RASM_FLAGS)
-string(APPEND CMAKE_CXX_FLAGS " ${RASM_FLAGS}")
 
 # --- [PACKAGING] ------------------------------------------------------------------------
 
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake")
 set(CMAKE_PROJECT_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake/package.cmake")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ".config/cmake/triplets/${VCPKG_TARGET_TRIPLET}.cmake" ".config/cmake/triplets/${VCPKG_HOST_TRIPLET}.cmake")
 
 # --- [MEMBERS] --------------------------------------------------------------------------
 
 option(BUILD_TESTING "Whether the test project of each package builds" ON)
-file(GLOB manifests CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "libs/cpp/*/*/CMakeLists.txt")
+file(GLOB manifests CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "libs/cpp/*/*/CMakeLists.txt" "libs/cpp/rhino/*/*/CMakeLists.txt")
+if(CMAKE_DISABLE_FIND_PACKAGE_macos_sdk)
+    list(FILTER manifests EXCLUDE REGEX "^libs/cpp/macos/")
+endif()
+if(CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp)
+    list(FILTER manifests EXCLUDE REGEX "^libs/cpp/rhino/")
+endif()
 if(BUILD_TESTING)
     enable_testing()
     set(CMAKE_CATCH_DISCOVER_TESTS_DISCOVERY_MODE PRE_TEST)
