@@ -1732,6 +1732,17 @@ checksum_source = "mise-versions"
 url = "https://github.com/pulumi/pulumi/releases/download/v3.278.0/pulumi-v3.278.0-windows-x64.zip"
 url_api = "https://api.github.com/repos/pulumi/pulumi/releases/assets/789041754"
 
+[[tools."pypi:git+https://projects.blender.org/lab/blender_mcp.git#subdirectory=mcp"]]
+version = "v1.0.3"
+backend = "pypi:git+https://projects.blender.org/lab/blender_mcp.git#subdirectory=mcp"
+specifiers = ["v1"]
+
+[[tools."pypi:mcp-for-blender"]]
+version = "2.4.0"
+backend = "pypi:mcp-for-blender"
+specifiers = ["latest"]
+uv = { path = "mise/locks/pypi-mcp-for-blender/2.4.0", digest = "sha256:8eabf716ec6b5c21e3a842a5ed2a0891a0b19c422001c0f5a31fdbc17f1c9bcb" }
+
 [[tools.resvg]]
 version = "0.50.0"
 backend = "github:linebender/resvg"

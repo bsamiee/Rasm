@@ -280,9 +280,11 @@ pulumi                                      = "latest"
 
 # --- [AGENT_TOOLS]
 
-"dotnet:Microsoft.AITools.BinlogMcp"    = "latest"
-"dotnet:RoslynCodeLens.Mcp"             = "latest"
-"npm:@modelcontextprotocol/conformance" = "latest"
+"dotnet:Microsoft.AITools.BinlogMcp"                                         = "latest"
+"dotnet:RoslynCodeLens.Mcp"                                                  = "latest"
+"npm:@modelcontextprotocol/conformance"                                      = "latest"
+"pypi:git+https://projects.blender.org/lab/blender_mcp.git#subdirectory=mcp" = { os = ["macos"], version = "v1" }
+"pypi:mcp-for-blender"                                                       = { os = ["macos"], version = "latest" }
 
 # --- [HOST_UTILITIES]
 
