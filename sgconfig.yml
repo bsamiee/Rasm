@@ -113,26 +113,3 @@ languageInjections:
                 inside: { kind: array, inside: { kind: pair, field: value, has: { field: key, regex: '^"commands"$' } } }
       utils:
           text: { kind: string, not: { has: { kind: escape_sequence } }, has: { kind: string_content, pattern: $CONTENT } }
-    - hostLanguage: bash
-      injected: pythonlang
-      rule:
-          kind: heredoc_body
-          pattern: $CONTENT
-          not: { has: { kind: 'simple_expansion, expansion, command_substitution, arithmetic_expansion' } }
-          any:
-              - precedes: { kind: heredoc_end, regex: '^PY(?:THON)?(?:EOF)?$' }
-              - all:
-                    - precedes: { kind: heredoc_end, pattern: $END }
-                    - follows: { stopBy: { matches: run-end }, any: [{ matches: delimited }, { has: { stopBy: { not: { kind: 'list, pipeline' } }, matches: delimited } }] }
-              - all:
-                    - not: { follows: { kind: heredoc_end } }
-                    - precedes: { matches: run-end }
-                    - follows: { stopBy: { matches: run-end }, any: [{ matches: site }, { has: { stopBy: { not: { kind: 'list, pipeline' } }, matches: site } }] }
-      utils:
-          run-end: { kind: heredoc_end, not: { precedes: { kind: heredoc_body } } }
-          site:
-              kind: redirected_statement
-              all:
-                  - has: { kind: heredoc_redirect }
-                  - has: { field: body, kind: command, has: { field: name, regex: '(?:^|/)python(?:3(?:\.[0-9]+)?)?$' } }
-          delimited: { matches: site, has: { kind: heredoc_redirect, has: { kind: heredoc_start, pattern: $END } } }
