@@ -104,6 +104,12 @@
                         "{projectRoot}/.cache/harfbuzzjs"
                     ]
                 },
+                "configurations": {
+                    "cache": {
+                        "targets": [],
+                        "patterns": []
+                    }
+                },
                 "inputs": [
                     "default",
                     "^default",

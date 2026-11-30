@@ -135,9 +135,17 @@ const packageParts = (options: Options, local: Package, described: ReadonlyMap<s
         },
     };
     return [
-        { module: manifest.name, name: compiler, at: home, own: owned, swept: [['swift', 'package', '--package-path', root, 'clean']], description: `Removes the build folder of ${manifest.name} with swift package clean, then the outputs its targets declare` },
-        ...modules.map((module) => ({ module: module.name, name: module.name, at: join(root, module.path), own: Record.empty<string, Verbs[string]>(), swept: [], description: `Removes the outputs the targets of ${module.name} declare` })),
-    ].map(({ module, name, at, own, swept, description }): Part => {
+        {
+            module: manifest.name,
+            name: compiler,
+            at: home,
+            own: owned,
+            swept: [['swift', 'package', '--package-path', root, 'clean']],
+            reset: [['swift', 'package', '--package-path', root, 'reset']],
+            description: `Removes the build folder of ${manifest.name} with swift package clean, then the outputs its targets declare, and under configuration cache removes the build folder whole, dependency checkouts and repositories included, with swift package reset`,
+        },
+        ...modules.map((module) => ({ module: module.name, name: module.name, at: join(root, module.path), own: Record.empty<string, Verbs[string]>(), swept: [], reset: [], description: `Removes the outputs the targets of ${module.name} declare` })),
+    ].map(({ module, name, at, own, swept, reset, description }): Part => {
         const product = Option.fromUndefinedOr(products.get(module));
         const signing = Option.getOrUndefined(Option.zipWith(product, Record.get(entitled, module), (_, entitlements) => ({ entitlements })));
         const zipped = Option.zipWith(product, Record.get(plists, module), (held, plist) => ({ held, plist, folder: options.outputPath === undefined ? bins.release : join(options.outputPath, held) }));
@@ -180,7 +188,15 @@ const packageParts = (options: Options, local: Package, described: ReadonlyMap<s
             tools: {
                 ...tools,
                 ...(swept.length + removed.length > 0 && {
-                    clean: { 'swift-package': { executor: EXECUTORS.clean, inputs, options: { commands: swept, cwd: '.', targets: removed }, metadata: { technologies: ['swift'], description, help: { command: 'swift package clean --help', example: {} } } } },
+                    clean: {
+                        'swift-package': {
+                            executor: EXECUTORS.clean,
+                            inputs,
+                            options: { commands: swept, cwd: '.', targets: removed },
+                            ...(reset.length > 0 && { configurations: { cache: { commands: reset } } }),
+                            metadata: { technologies: ['swift'], description, help: { command: 'swift package clean --help', example: {} } },
+                        },
+                    },
                 }),
             },
             ...Option.getOrUndefined(Option.map(zipped, ({ plist }) => ({ release: { version: { versionActions: `${PLUGIN}/release/version-actions`, versionActionsOptions: { manifest: relative(at, plist) } } } }))),

@@ -8,7 +8,7 @@ import { type CreateNodes, type CreateNodesContext, createNodesFromFiles, hashAr
 import { buildPackageJsonPatterns, findProjectForPath, globWithWorkspaceContext, hashObject, type PackageJson } from '@nx/devkit/internal';
 import { above, aggregated, type Anchor, anchored, below, EXECUTORS, extended, fingerprinted, inferring, manifested, namedInput, owned, parsed, type Pass, PLATFORM, required, tokened, within } from '@rasm/nx/inference';
 import { NxError, request, run } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, Function, Glob, Option, Predicate, Record, Schema } from 'effect';
+import { Array, Cause, Effect, Function, Glob, Option, Predicate, Record, Schema, String } from 'effect';
 import type { Vite } from 'vitest/node';
 import plugin from '#/package.json' with { type: 'json' };
 
@@ -111,7 +111,22 @@ const read = (anchor: Anchor, file: string, outputPath: string | undefined) => {
 
 const inferred = Effect.fnUntraced(function* (pass: Pass<Resolved>, anchor: Anchor, context: CreateNodesContext, { outputPath }: Options, file: string) {
     const { suites, triggers, shared } = yield* pass.recall(file, read(anchor, file, outputPath));
+    const owner = Array.findFirst(above(dirname(file)), anchor.holds);
+    const homeless = Option.filter(owner, (at) => Array.isReadonlyArrayNonEmpty(suites) && !suites.some(({ root }) => root === at));
     const manifests = yield* Effect.forEach(suites, ({ root }) => manifested(context.workspaceRoot, root));
+    const cleared = (removed: readonly string[], root: string): Record<string, TargetConfiguration> => {
+        const clearing = Option.exists(owner, (at) => at === root);
+        const described = [...(removed.length > 0 ? [`Removes the outputs ${removed.join(', ')} declare`] : []), ...(clearing ? [`under configuration cache empties every Vitest cache of ${file} with vitest --clearCache`] : [])].join(', and ');
+        return {
+            vitest: {
+                executor: EXECUTORS.clean,
+                options: { targets: removed },
+                ...(clearing && { configurations: { cache: { commands: [['vitest', '--clearCache', '--config', basename(file)]], cwd: dirname(file) } } }),
+                inputs: ['default', '^default', { externalDependencies: ['vitest'] }],
+                metadata: { description: String.capitalize(described), help: { command: `${pass.exec} vitest --help`, example: { args: ['--clearCache'] } } },
+            },
+        };
+    };
     const projects = Array.zipWith(suites, manifests, ({ root, projects: selected, setup: declared, providers, written, loaded: configs, packages }, stated) => {
         const setup = declared.filter((at) => existsSync(join(context.workspaceRoot, at)));
         const chain = [root, ...setup.map(dirname)].flatMap((at) => extended(context.workspaceRoot, at));
@@ -132,18 +147,14 @@ const inferred = Effect.fnUntraced(function* (pass: Pass<Resolved>, anchor: Anch
                 },
             },
         } satisfies Record<string, TargetConfiguration>;
-        const removed = Record.collect(test, (tool) => `test--${tool}`);
-        const clean = {
-            vitest: {
-                executor: EXECUTORS.clean,
-                options: { targets: removed, commands: [['vitest', '--clearCache']], cwd: dirname(file) },
-                inputs: ['default', '^default', { externalDependencies: ['vitest'] }],
-                metadata: { description: `Removes the outputs ${removed.join(', ')} declare and every Vitest cache with vitest --clearCache`, help: { command: `${pass.exec} vitest --help`, example: { args: ['--clearCache'] } } },
-            },
-        };
+        const clean = cleared(
+            Record.collect(test, (tool) => `test--${tool}`),
+            root,
+        );
         return { root, ...(providers.length > 0 && { tags: ['host:browser'] }), metadata: { technologies: ['vitest', ...providers] }, targets: aggregated({ test, clean }, stated, 'vitest', anchor) };
     });
-    return { projects: Record.fromIterableBy(projects, ({ root }) => root) };
+    const housed = yield* Effect.forEach(Option.toArray(homeless), (root) => Effect.map(manifested(context.workspaceRoot, root), (stated) => ({ root, metadata: { technologies: ['vitest'] }, targets: aggregated({ clean: cleared([], root) }, stated, 'vitest', anchor) })));
+    return { projects: Record.fromIterableBy([...projects, ...housed], ({ root }) => root) };
 });
 
 const nodes = inferring(Options, run, function* (matched, settings, context, cached) {

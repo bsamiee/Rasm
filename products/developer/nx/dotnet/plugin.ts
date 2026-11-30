@@ -184,8 +184,7 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
                 const purged = ['dotnet', 'nuget', 'locals', 'all', '--clear'] as const;
                 const clean: TargetConfiguration = {
                     executor: EXECUTORS.clean,
-                    options: { cwd: dirname(file) },
-                    configurations: { cache: { commands: [purged] } },
+                    configurations: { cache: { commands: [purged], cwd: dirname(file) } },
                     inputs: [{ externalDependencies: [] }],
                     metadata: { description: `Under configuration cache, empties every NuGet local folder ${basename(file)} reads, the global packages, HTTP cache, temp, and plugin cache, with ${line(purged)}`, help: { command: 'dotnet nuget locals --help', example: { args: [] } } },
                 };

@@ -24,16 +24,16 @@ const FILES = combineGlobPatterns(Array.dedupe([...HOSTS.map(({ manifest }) => `
 const UPSTREAM = { dependentTasksOutputFiles: '**/*' } as const;
 const RECEIVED: NonNullable<TargetConfiguration['inputs']> = [UPSTREAM, { externalDependencies: [] }];
 const UNSTATED: NonNullable<TargetConfiguration['inputs']> = ['default', '^default', { externalDependencies: [] }];
-const PRUNED = [['mise', 'prune', '--yes']];
 const ROOT: Verbs = {
     clean: {
         mise: {
             executor: EXECUTORS.clean,
-            options: { commands: PRUNED },
-            configurations: { cache: { commands: PRUNED } },
+            options: { commands: [['mise', 'prune', '--yes']] },
+            configurations: { cache: { commands: [['mise', 'cache', 'clear']] } },
             inputs: UNSTATED,
             metadata: {
-                description: 'Deletes the installed tool versions no config file or tool stub mise tracks selects and no running process was started from, and forgets tracked config files that no longer exist, with mise prune --yes, under configuration cache as well',
+                description:
+                    'Deletes the installed tool versions no config file or tool stub mise tracks selects and no running process was started from, and forgets tracked config files that no longer exist, with mise prune --yes, and under configuration cache deletes the version lists, release metadata, and downloads mise caches with mise cache clear',
                 help: { command: 'mise prune --help', example: { args: ['--dry-run'] } },
             },
         },
