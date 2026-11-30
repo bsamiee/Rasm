@@ -16,7 +16,7 @@ steps {
 
   ["ast-grep"] {
     glob =
-      "**/*.{cs,swift,swiftinterface,ts,tsx,mts,cts,js,jsx,mjs,cjs,py,py3,pyi,yml,yaml,json,sh,bash,zsh,java}"
+      "**/*.{cs,swift,swiftinterface,ts,tsx,mts,cts,js,jsx,mjs,cjs,py,py3,pyi,yml,yaml,json,bash,bats,cgi,command,env,fcgi,ksh,sh,tmux,tool,zsh,java}"
     check = new CommandSpec {
       command = new Command {
         argv = List("ast-grep", "scan", "--report-style", "short", "{{files}}")
