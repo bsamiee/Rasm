@@ -92,7 +92,6 @@ it.layer(Dialects.layer, { excludeTestServices: true })('programs', (suite) => {
         { source: 'xargs rm', commands: [['rm', '<Input>']] },
         { source: 'xargs -I X mv X X.bak', commands: [['mv', '<Input>', '<Input>.bak']] },
         { source: 'xargs -I X echo hi', commands: [['echo', 'hi']] },
-        { source: 'xargs -J X echo hi', commands: [['echo', 'hi', '<Input>']] },
         { source: 'parallel gzip', commands: [['gzip', '<Input>']] },
         { source: 'parallel mv {} {.}.gz', commands: [['mv', '<Input>', '<Input>.gz']] },
         { source: "parallel echo {1} {#} '{= uc =}'", commands: [['echo', '<Input>', '<Input>', '<Input>']] },
@@ -114,6 +113,17 @@ it.layer(Dialects.layer, { excludeTestServices: true })('programs', (suite) => {
             const [first] = yield* Effect.flatMap(shell.read(source, { dialect: named.bash, cwd: '/' }), (script) => script.invocations);
             const written = (first?.inner ?? []).map(({ words }) => words.map(spelled));
             assert.deepStrictEqual(written, commands);
+        }),
+    );
+
+    suite.effect(
+        'reads xargs -J as the xargs of the platform does: BSD xargs puts the item in place of its token, and GNU xargs refuses the option, which the binding marks ambiguous',
+        Effect.fnUntraced(function* () {
+            const [shell, oracle, { named }] = yield* Effect.all([Shell, Oracle, Dialects]);
+            const xargs = yield* oracle.located('xargs');
+            const [[first], { records }] = yield* Effect.all([Effect.flatMap(shell.read(`${xargs} -J X rec hi`, { dialect: named.bash, cwd: '/' }), (script) => script.invocations), oracle.run(['/bin/sh', '-c', `echo item | ${xargs} -J X rec hi`])]);
+            const ran = Array.isReadonlyArrayNonEmpty(records);
+            assert.deepStrictEqual({ ambiguous: first?.arguments.ambiguous, ...(ran ? { commands: (first?.inner ?? []).map(({ words }) => words.map(spelled)), args: records.map(Struct.get('args')) } : {}) }, { ambiguous: !ran, ...(ran ? { commands: [['rec', 'hi', '<Input>']], args: [['hi', 'item']] } : {}) });
         }),
     );
 });

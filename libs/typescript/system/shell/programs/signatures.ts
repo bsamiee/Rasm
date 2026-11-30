@@ -330,7 +330,7 @@ const signatures: readonly Row[] = [
         operands: [{ roles: ['assignment'], count: 'rest' }, command],
         interspersed: false,
     },
-    { name: 'xargs', flags: [['one', '-a', '--arg-file']], values: { '-I': { roles: ['placeholder'] }, '-J': { roles: ['placeholder'] }, '-a': file }, operands: toggle({ ...command, appends: true }, command, '-I'), interspersed: false, input: { roles: ['command'], unless: ['-a'] } },
+    { name: 'xargs', values: { '-I': { roles: ['placeholder'] }, '-J': { roles: ['placeholder'] }, '-a': file }, operands: toggle({ ...command, appends: true }, command, '-I'), interspersed: false, input: { roles: ['command'], unless: ['-a'] } },
     {
         name: 'parallel',
         flags: [
