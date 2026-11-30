@@ -36,37 +36,40 @@ utils:
         all:
             - has: { field: function, matches: { effect-module-member: { module: { regex: '(?-u:\b)Effect$' }, member: { regex: '^map$' } } } }
             - has: { field: arguments, has: { matches: fold, nthChild: { position: 1, reverse: true, ofRule: { not: { kind: 'comment, html_comment' } } } } }
-    copy:
-        any:
-            - kind: call_expression
-              all:
-                  - has:
-                        field: function
-                        any:
-                            - { matches: typescript-global-reference, regex: '^(globalThis\.)?Array\.from$' }
-                            - matches: { effect-module-member: { module: { regex: '(?-u:\b)Array$' }, member: { regex: '^fromIterable$' } } }
-                  - has: { field: arguments, all: [{ has: { nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }, matches: collected } }, { not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, html_comment' } } } } } }] }
-            - kind: array
-              all:
-                  - has: { nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }, kind: spread_element, has: { matches: collected } }
-                  - not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, html_comment' } } } } }
 rule:
     any:
-        - matches: copy
-          pattern: $COPY
-        - pattern: $FOLD
+        - kind: call_expression
+          regex: runCollect
           any:
-              - kind: call_expression
-                all:
-                    - has: { field: arguments, all: [{ has: { nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }, matches: collected } }, { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, html_comment' } } }, matches: fold } }] }
+              - all:
+                    - has:
+                          field: function
+                          any:
+                              - { regex: '^(globalThis\.)?Array\.from$', matches: typescript-global-reference }
+                              - matches: { effect-module-member: { module: { regex: '(?-u:\b)Array$' }, member: { regex: '^fromIterable$' } } }
+                    - has: { field: arguments, all: [{ has: { nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }, matches: collected } }, { not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, html_comment' } } } } } }] }
+                    - pattern: $COPY
+              - all:
                     - has: { field: function, matches: { effect-module-member: { module: { regex: '(?-u:\b)Effect$' }, member: { regex: '^map$' } } } }
-              - kind: call_expression
-                all:
+                    - has: { field: arguments, all: [{ has: { nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }, matches: collected } }, { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, html_comment' } } }, matches: fold } }] }
+                    - pattern: $FOLD
+              - all:
                     - has: { field: function, kind: member_expression, all: [{ has: { field: property, regex: '^pipe$' } }, { has: { field: object, matches: collected } }] }
                     - has: { field: arguments, has: { nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }, matches: fold-step } }
+                    - pattern: $FOLD
+        - kind: array
+          regex: runCollect
+          all:
+              - has: { nthChild: { position: 1, ofRule: { not: { kind: 'comment, html_comment' } } }, kind: spread_element, has: { matches: collected } }
+              - not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, html_comment' } } } } }
+              - pattern: $COPY
+        - kind: member_expression
+          regex: 'runCollect$'
+          all:
               - matches: collect-member
-                inside: { kind: arguments }
-                precedes: { matches: fold-step, stopBy: { not: { regex: '^,$' } } }
+              - inside: { kind: arguments }
+              - precedes: { matches: fold-step, stopBy: { not: { regex: '^,$' } } }
+              - pattern: $FOLD
 transform:
     COPY_SPREAD: { replace: { source: $COPY, replace: '(?s)^\[[\t-\r \x{A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{2060}\x{3000}\x{FEFF}]*\.\.\..*$', by: '[...]' } }
     COPY_HEAD: { replace: { source: $COPY_SPREAD, replace: '(?s)^([^(]+)\(.*$', by: '$1' } }
