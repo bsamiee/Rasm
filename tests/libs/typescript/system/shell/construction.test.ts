@@ -40,7 +40,9 @@ it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) 
                     heredocs[form].build(script(named[shell]), body),
                     oracle.located(shell),
                 ]);
-                const ran = yield* Effect.all([...Result.match(attempt, { onFailure: () => [], onSuccess: (built) => [oracle.run(built.argv(...operands, Redacted.make('kept')), charsets[charset])] }), oracle.run(heredoc.argv(), charsets[charset])], { concurrency: 'unbounded' });
+                const written = oracle.run(heredoc.argv(), charsets[charset]);
+                const executions = attempt.pipe(Result.match({ onFailure: () => [written], onSuccess: (built) => [oracle.run(built.argv(...operands, Redacted.make('kept')), charsets[charset]), written] }));
+                const ran = yield* Effect.all(executions, { concurrency: 'unbounded' });
                 assert.deepStrictEqual(
                     [Result.match(attempt, { onFailure: ({ reason }) => [reason, named[shell].supports('nestedquotes')], onSuccess: () => [] }), ran.flatMap(Struct.get('records')).map(Struct.pick(['args', 'input']))],
                     [
