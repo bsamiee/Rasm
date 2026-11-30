@@ -89,7 +89,7 @@ struct Manual {
 #[command(next_help_heading = "Process")]
 struct Named {
     #[arg(long, global = true, value_name = "DIRECTORY", value_hint = ValueHint::DirPath, value_parser = Lenient(Utf8PathBuf::from_str))]
-    #[arg(help = "Folder of logs, images, video, and audio, each kind in its own subfolder, default the per-user log folder and the program's cache folder by kind")]
+    #[arg(help = "Folder of logs, images, video, and audio, each kind in its own subfolder, default the program's own per-user log folder and its cache folder by kind")]
     output_dir: Option<Stated<Utf8PathBuf>>,
     #[arg(long, global = true, value_name = "DIRECTORY", value_hint = ValueHint::DirPath, value_parser = Lenient(Utf8PathBuf::from_str))]
     #[arg(help = "Folder of cached files, default the per-user cache folder")]
@@ -300,9 +300,9 @@ where
     let folders = EnumMap::from_fn(|folder| {
         let shared = || match folder {
             Folder::Output(Artifact::Log) => cfg_select! {
-                target_vendor = "apple" => dirs::home_dir().map(|home| home.join("Library").join("Logs")),
-                windows => dirs::data_local_dir().map(|data| data.join("logs")),
-                _ => dirs::state_dir(),
+                target_vendor = "apple" => dirs::home_dir().map(|home| owned(home.join("Library").join("Logs"))),
+                windows => dirs::data_local_dir().map(|data| owned(data).join("logs")),
+                _ => dirs::state_dir().map(owned),
             },
             Folder::Output(Artifact::Image | Artifact::Video | Artifact::Audio) => dirs::cache_dir().map(|cache| owned(cache).join(folder.to_string())),
             Folder::Cache => dirs::cache_dir().map(owned),
