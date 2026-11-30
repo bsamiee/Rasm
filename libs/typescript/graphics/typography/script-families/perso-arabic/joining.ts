@@ -1,5 +1,5 @@
 import { Array, Effect, Option, Order, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
-import { JoiningGroup, JoiningType } from 'icu';
+import { CodePointMapData8, JoiningGroup, JoiningType } from 'icu';
 import { TypographyError } from '#/font/error';
 import type { Face } from '#/font/face';
 import type { Calibration, KerningBehavior } from '#/script-families/behavior';
@@ -24,6 +24,15 @@ const LONE_PUNCTUATION = /^\p{P}$/u;
 const UNJOINED = new Set([JoiningType.NonJoining, JoiningType.Transparent]);
 const JOINS_FORWARD = new Set([JoiningType.DualJoining, JoiningType.LeftJoining, JoiningType.JoinCausing]);
 const JOINS_BACKWARD = new Set([JoiningType.DualJoining, JoiningType.RightJoining, JoiningType.JoinCausing]);
+const DUAL_JOINING = Array.unfold(CodePointMapData8.createJoiningType().iterRangesForValue(JoiningType.DualJoining.toIntegerValue()), (ranges) =>
+    Option.map(
+        Option.liftPredicate(ranges.next(), ({ done }) => !done),
+        (range) => [range, ranges] as const,
+    ),
+)
+    .flatMap(({ start, end }) => Array.range(start, end))
+    .map((point) => String.fromCodePoint(point))
+    .filter((letter) => Option.contains(ScriptFamily.of(letter), 'perso-arabic'));
 const BY_FIT = Order.mapInput(Order.Tuple([Order.Number, Order.flip(Order.Number)]), ({ gap, rise }: { readonly gap: number; readonly rise: number }) => [gap - Math.abs(rise), Math.abs(rise)] as const);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -79,7 +88,7 @@ const joiningGroups = (text: string) =>
 
 // --- [KERNING]
 
-const nested: Calibration['kern'] = ({ text, preceding, following, left, right, side, stated }, { joins: { rows, fallback, rise } }) => {
+const nest: Calibration['kern'] = ({ text, preceding, following, left, right, side, stated }, { joins: { rows, fallback, rise } }) => {
     if (LONE_PUNCTUATION.test(following.span.slice(text))) {
         return Option.none();
     }
@@ -99,23 +108,18 @@ const nested: Calibration['kern'] = ({ text, preceding, following, left, right, 
     );
 };
 const drawsJoins = (face: Face) =>
-    [...face.font.face.collectUnicodes()]
-        .values()
-        .filter((point) => JoiningType.forChar(point) === JoiningType.DualJoining)
-        .map((point) => String.fromCodePoint(point))
-        .filter((letter) => Option.contains(ScriptFamily.of(letter), 'perso-arabic'))
-        .some((letter) => {
-            const glyphs = (count: number) => new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter.repeat(count) })).glyphs.map(Struct.get('glyph')));
-            return !glyphs(3).isSubsetOf(glyphs(1));
-        });
+    DUAL_JOINING.filter((letter) => face.draws(letter)).some((letter) => {
+        const glyphs = (count: number) => new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter.repeat(count) })).glyphs.map(Struct.get('glyph')));
+        return !glyphs(3).isSubsetOf(glyphs(1));
+    });
 const joinKerning: KerningBehavior = {
     units: (text, word) =>
         Array.window([word.start, ...joins(text, word).flatMap((join) => [join.start, join.end]), word.end], 2)
             .map(([start, end]) => Span.make({ start, end }))
             .filter((span, at) => at % 2 === 1 || LONE_PUNCTUATION.test(span.slice(text))),
     separators: /^[\p{Zs}\u{200C}]?$/u,
-    calibrated: (face) =>
-        Effect.succeed({ fit: Option.none(), kern: nested }).pipe(
+    calibrate: (face) =>
+        Effect.succeed({ fit: Option.none(), kern: nest }).pipe(
             Effect.filterOrFail(
                 () => drawsJoins(face),
                 () => TypographyError.unsupported(`Arabic joins of ${Option.getOrElse(Option.firstSomeOf([face.postscriptName, face.fullName, face.family]), () => 'unnamed face')}`),

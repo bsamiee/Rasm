@@ -1,4 +1,4 @@
-import { Array, Effect, Equal, Function, Number, Option, Record, Schema, SchemaGetter, SchemaIssue, Struct, Tuple, UndefinedOr } from 'effect';
+import { Array, Effect, Equal, Function, Number, Option, Order, Record, Schema, SchemaGetter, SchemaIssue, Struct, Tuple, UndefinedOr } from 'effect';
 import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, GlyphClass, GlyphFlag, otTagToLanguage, otTagToScript, shape } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Tag } from '#/font/tables';
@@ -8,6 +8,7 @@ import { TextStyle } from '#/style/text';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const UNSTYLED = TextStyle.make({});
+const BUFFER = new Buffer();
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -64,7 +65,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
     });
     static readonly enclosing = (boxes: readonly Record.ReadonlyRecord<'minX' | 'minY' | 'maxX' | 'maxY', number>[]) =>
         Option.map(Option.liftPredicate(boxes, Array.isReadonlyArrayNonEmpty), (enclosed) => enclosed.reduce((box, each) => ({ minX: Math.min(box.minX, each.minX), minY: Math.min(box.minY, each.minY), maxX: Math.max(box.maxX, each.maxX), maxY: Math.max(box.maxY, each.maxY) })));
-    static readonly converted = (run: typeof ShapedText.Run.Type, settings: TextStyle) => {
+    static readonly convert = (run: typeof ShapedText.Run.Type, settings: TextStyle) => {
         const offset = (at: number) => (at > run.text.length ? at : settings.digits(run.text.slice(0, at)).length);
         return {
             ...run,
@@ -75,24 +76,12 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
         };
     };
     static readonly of = ({ font, em }: Pick<Face, 'font' | 'em'>, run: typeof ShapedText.Run.Type, settings = UNSTYLED) => {
-        const { text, item, features, kerns, language, script, direction, vertical, clusterLevel, flags } = ShapedText.converted(run, settings);
-        const buffer = new Buffer();
-        const span = Option.getOrElse(item, () => Span.make({ start: 0, end: text.length }));
-        buffer.addText(text, span.start, span.length);
-        buffer.setClusterLevel(ClusterLevel[clusterLevel]);
-        buffer.setFlags(Number.sumAll(Array.map(flags, (flag) => BufferFlag[flag])));
-        Option.match(language, { onNone: Function.constVoid, onSome: (tag) => buffer.setLanguage(otTagToLanguage(tag)) });
-        Option.match(script, { onNone: Function.constVoid, onSome: (tag) => buffer.setScript(otTagToScript(tag)) });
-        Option.match(vertical ? Option.some('TTB' as const) : direction, { onNone: Function.constVoid, onSome: (key) => buffer.setDirection(Direction[key]) });
-        buffer.guessSegmentProperties();
-        const characters = buffer.getGlyphInfos();
-        shape(font, buffer, [...Record.collect(settings.features, (tag, value) => new Feature(tag, value)), ...features]);
-        const infos = buffer.getGlyphInfos();
+        const { text, kerns, direction, span, characters, infos, positions } = position({ font }, run, settings);
         const unmapped = new Set(infos.filter(({ codepoint }) => codepoint === 0).map(Struct.get('cluster')));
-        const shaped = Array.zipWith(infos, buffer.getGlyphPositions(), ({ codepoint, cluster, flags: glyphFlags }, position) => ({
+        const shaped = Array.zipWith(infos, positions, ({ codepoint, cluster, flags: glyphFlags }, placed) => ({
             glyph: codepoint,
             cluster,
-            ...Record.map(position, em),
+            ...Record.map(placed, em),
             extents: Option.map(Option.fromUndefinedOr(font.glyphExtents(codepoint)), Record.map(em)),
             scale: 1,
             class: Option.getOrThrow(Option.map(Record.findFirst(GlyphClass, Equal.equals(font.face.getGlyphClass(codepoint))), Tuple.get(0))),
@@ -101,9 +90,31 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
         const backward = Option.match(direction, { onNone: () => Option.exists(Option.all([Array.head(infos), Array.last(infos)]), ([first, last]) => first.cluster > last.cluster), onSome: (given) => given === 'RTL' });
         return ShapedText.make({
             text,
-            glyphs: kerned(offsetMarks(shaped, settings.marks), kerns, span, backward),
+            glyphs: kern(offsetMarks(shaped, settings.marks), kerns, span, backward),
             missing: Array.dedupe(characters.filter(({ cluster }) => unmapped.has(cluster)).map(({ codepoint }) => String.fromCodePoint(codepoint))),
         });
+    };
+    static readonly kerning = (face: Pick<Face, 'font' | 'em'>, run: typeof ShapedText.Run.Type) => {
+        const kerned = position(face, run, UNSTYLED);
+        const unkerned = position(face, { ...run, features: [...run.features, new Feature('kern', 0)] }, UNSTYLED);
+        const owners = Map.groupBy(kerned.infos.keys(), (at) => Array.getUnsafe(kerned.infos, at).cluster);
+        const edges = (span: Span) =>
+            Option.map(
+                Option.liftPredicate(
+                    Array.range(span.start, span.end - 1).flatMap((offset) => owners.get(offset) ?? []),
+                    Array.isArrayNonEmpty,
+                ),
+                (held) => ({ first: Array.min(held, Order.Number), last: Array.max(held, Order.Number) }),
+            );
+        const shift = ({ positions }: typeof kerned, from: number, to: number) => Number.sumAll(positions.slice(from, to).map(Struct.get('xAdvance'))) + Array.getUnsafe(positions, to).xOffset - Array.getUnsafe(positions, from).xOffset;
+        return (preceding: Span, following: Span) =>
+            Option.match(Option.all([edges(preceding), edges(following)]), {
+                onNone: () => 0,
+                onSome: ([own, next]) => {
+                    const [left, right] = own.first < next.first ? [own.last, next.first] : [next.last, own.first];
+                    return face.em(shift(kerned, left, right) - shift(unkerned, left, right));
+                },
+            });
     };
 
     get advance() {
@@ -128,13 +139,29 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const position = ({ font }: Pick<Face, 'font'>, run: typeof ShapedText.Run.Type, settings: TextStyle) => {
+    const converted = ShapedText.convert(run, settings);
+    const { text, item, features, language, script, direction, vertical, clusterLevel, flags } = converted;
+    const span = Option.getOrElse(item, () => Span.make({ start: 0, end: text.length }));
+    BUFFER.reset();
+    BUFFER.addText(text, span.start, span.length);
+    BUFFER.setClusterLevel(ClusterLevel[clusterLevel]);
+    BUFFER.setFlags(Number.sumAll(Array.map(flags, (flag) => BufferFlag[flag])));
+    Option.match(language, { onNone: Function.constVoid, onSome: (tag) => BUFFER.setLanguage(otTagToLanguage(tag)) });
+    Option.match(script, { onNone: Function.constVoid, onSome: (tag) => BUFFER.setScript(otTagToScript(tag)) });
+    Option.match(vertical ? Option.some('TTB' as const) : direction, { onNone: Function.constVoid, onSome: (key) => BUFFER.setDirection(Direction[key]) });
+    BUFFER.guessSegmentProperties();
+    const characters = BUFFER.getGlyphInfos();
+    shape(font, BUFFER, [...Record.collect(settings.features, (tag, value) => new Feature(tag, value)), ...features]);
+    return { ...converted, span, characters, infos: BUFFER.getGlyphInfos(), positions: BUFFER.getGlyphPositions() };
+};
 const offsetMarks = (glyphs: ShapedText['glyphs'], marks: TextStyle['marks']): ShapedText['glyphs'] => {
     const bases = glyphs.filter((glyph) => glyph.class !== 'MARK').toSorted((left, right) => right.cluster - left.cluster);
     const center = ({ yOffset, extents }: Pick<ShapedText['glyphs'][number], 'yOffset' | 'extents'>) => Option.map(extents, ({ yBearing, height }) => yOffset + yBearing + height / 2);
     const below = (glyph: ShapedText['glyphs'][number]) => Option.exists(Option.all([center(glyph), Array.findFirst(bases, ({ cluster }) => cluster <= glyph.cluster).pipe(Option.flatMap(center))]), ([own, base]) => own < base);
     return glyphs.map((glyph) => (glyph.class === 'MARK' ? { ...glyph, xOffset: glyph.xOffset + marks.x, yOffset: glyph.yOffset + (below(glyph) ? -marks.y : marks.y) } : glyph));
 };
-const kerned = (glyphs: ShapedText['glyphs'], kerns: (typeof ShapedText.Run.Type)['kerns'], item: Span, backward: boolean): ShapedText['glyphs'] =>
+const kern = (glyphs: ShapedText['glyphs'], kerns: (typeof ShapedText.Run.Type)['kerns'], item: Span, backward: boolean): ShapedText['glyphs'] =>
     Array.match(kerns, {
         onEmpty: () => glyphs,
         onNonEmpty: (rows) => {

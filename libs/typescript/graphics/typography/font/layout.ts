@@ -4,9 +4,7 @@ import { TypographyError } from '#/font/error';
 import type { Member } from '#/font/member';
 import type { Names } from '#/font/names';
 import { Lookup, type Tables } from '#/font/tables';
-import type { Span } from '#/shaping/segmentation';
-import { ShapedText } from '#/shaping/shaped-text';
-import type { TextStyle } from '#/style/text';
+import type { ShapedText } from '#/shaping/shaped-text';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -39,26 +37,12 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
 }) {
     static readonly justificationAlternates = 'jalt';
     static readonly Choice = Schema.Struct({ cluster: Schema.Int, glyph: Schema.Int, feature: Schema.String }).annotate({ description: 'Alternate glyph of one shaped cluster, feature selecting it in run features' });
-    static readonly kerning = (face: Parameters<typeof ShapedText.of>[0], run: typeof ShapedText.Run.Type, settings?: TextStyle) => {
-        const shaped = (features: readonly Feature[]) => {
-            const { glyphs } = ShapedText.of(face, { ...run, features }, settings);
-            const [, inked] = Array.mapAccum(glyphs, 0, (pen, { xAdvance, xOffset }) => [pen + xAdvance, pen + xOffset] as const);
-            return { glyphs, inked };
-        };
-        const { glyphs, inked } = shaped(run.features);
-        const drift = Array.zipWith(inked, shaped([...run.features, new Feature('kern', 0)]).inked, (kerned, unkerned) => kerned - unkerned);
-        const edges = (span: Span) => Option.all({ first: Array.findFirstIndex(glyphs, ({ cluster }) => span.contains(cluster)), last: Array.findLastIndex(glyphs, ({ cluster }) => span.contains(cluster)) });
-        return (preceding: Span, following: Span) =>
-            Option.match(Option.all([edges(preceding), edges(following)]), {
-                onNone: () => 0,
-                onSome: ([own, next]) => {
-                    const [left, right] = own.first < next.first ? [own, next] : [next, own];
-                    return Array.getUnsafe(drift, right.first) - Array.getUnsafe(drift, left.last);
-                },
-            });
-    };
-    static readonly of = Effect.fn('Layout.of')(function* ({ handle, sfnt, names }: Pick<Member, 'handle' | 'sfnt' | 'names'>, tables: Tables) {
-        const records = yield* Effect.try({ try: () => featureRecords(handle, names), catch: TypographyError.unreadable('GSUB FeatureParams') });
+    static readonly of = Effect.fn('Layout.of')(function* ({ handle, sfnt, names }: Pick<Member, 'handle' | 'sfnt' | 'names'>, tables: Tables, data: Uint8Array) {
+        const gsub = Option.map(
+            Option.filter(Record.get(tables.directory.tables, 'GSUB'), ({ length }) => length > 0),
+            ({ offset, length }) => new DataView(data.buffer, data.byteOffset + offset, length),
+        );
+        const records = yield* Effect.try({ try: () => featureRecords(handle, names, gsub), catch: TypographyError.unreadable('GSUB FeatureParams') });
         const substituting = records.filter(({ table, tag }) => table === 'GSUB' && (tag === Layout.justificationAlternates || CHOOSABLE.test(tag) || STYLISTIC.test(tag)));
         const indexes = Array.dedupe(substituting.flatMap(Struct.get('lookups')));
         const decoded = yield* Effect.forEach(Option.match(tables.GSUB, { onNone: () => [], onSome: ({ lookupList }) => indexes.map((index) => lookupList.get(index)) }), (table) => Schema.decodeUnknownEffect(Lookup)(table));
@@ -98,10 +82,7 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const featureRecords = (handle: Face, names: Names) => {
-    const gsub = Option.map(Option.fromUndefinedOr(handle.referenceTable('GSUB')), (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
-    return LayoutTable.literals.flatMap((table) => handle.getTableFeatureTags(table).map((tag, at) => featureRecord(handle, names, gsub, { table, tag, at })));
-};
+const featureRecords = (handle: Face, names: Names, gsub: Option.Option<DataView>) => LayoutTable.literals.flatMap((table) => handle.getTableFeatureTags(table).map((tag, at) => featureRecord(handle, names, gsub, { table, tag, at })));
 const featureRecord = (handle: Face, names: Names, gsub: Option.Option<DataView>, { table, tag, at }: { readonly table: Layout['languageSystems'][number]['table']; readonly tag: string; readonly at: number }) => ({
     table,
     tag,

@@ -37,6 +37,7 @@ interface Pair {
     readonly right: Profile;
     readonly side: 'left' | 'right';
     readonly stated: number;
+    readonly scale: number;
 }
 interface Calibration {
     readonly fit: Option.Option<{ readonly pairs: number; readonly residual: number }>;
@@ -45,7 +46,7 @@ interface Calibration {
 interface KerningBehavior {
     readonly units: (text: string, word: Span) => readonly Span[];
     readonly separators: RegExp;
-    readonly calibrated: (face: Face) => Effect.Effect<Calibration, TypographyError>;
+    readonly calibrate: (face: Face) => Effect.Effect<Calibration, TypographyError>;
 }
 interface Behavior {
     readonly joins?: (text: string, word: Span) => readonly Span[];

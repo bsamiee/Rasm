@@ -97,7 +97,7 @@ const lineWidth = (line: Array.NonEmptyReadonlyArray<Measured>) =>
 const prepared = (item: Item): Measured => {
     const { run, settings } = item;
     const featured = { ...run, features: Option.isSome(alternate(settings)) ? [new Feature(Layout.justificationAlternates, 0), ...run.features] : run.features };
-    const measured = Measured.of(item, ShapedText.converted(featured, settings));
+    const measured = Measured.of(item, ShapedText.convert(featured, settings));
     return Option.match(behaviorOf(item.scriptFamily, 'justification'), { onNone: () => measured, onSome: (family) => family.prepared(measured) });
 };
 const ranks = (line: Array.NonEmptyReadonlyArray<Measured>) =>

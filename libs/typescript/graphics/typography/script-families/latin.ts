@@ -1,6 +1,5 @@
 import { Array, Effect, Option, Order, Record, Result, Struct, UndefinedOr } from 'effect';
 import type { Face } from '#/font/face';
-import { Layout } from '#/font/layout';
 import type { Calibration, KerningBehavior } from '#/script-families/behavior';
 import { Profile } from '#/shaping/profile';
 import { Span } from '#/shaping/segmentation';
@@ -83,7 +82,7 @@ const calibrated = (face: Face): Calibration => {
     const height = Record.map(CASES, ({ height: letter, metric }) => Option.orElse(face.metrics[metric], () => face.height(letter.codePointAt(0) ?? 0)));
     const zones = Record.map(CASES, ({ round }, kind): Option.Option<Zone> => Option.map(height[kind], (top) => Option.match(extent(round), { onNone: () => [0, top] as const, onSome: ([bottom, peak]) => [Math.min(0, bottom), Math.max(top, peak)] as const })));
     const kernings = new Map<string, number>();
-    const stated = (first: string, second: string) => kernings.getOrInsertComputed(`${first}\t${second}`, () => Layout.kerning(face, ShapedText.Run.make({ text: `${first}${second}` }))(Span.make({ start: 0, end: first.length }), Span.make({ start: first.length, end: first.length + second.length })));
+    const stated = (first: string, second: string) => kernings.getOrInsertComputed(`${first}\t${second}`, () => ShapedText.kerning(face, ShapedText.Run.make({ text: `${first}${second}` }))(Span.make({ start: 0, end: first.length }), Span.make({ start: first.length, end: first.length + second.length })));
     const drawn = CANDIDATES.filter((character) => face.draws(character));
     const pairs = Array.cartesian(drawn, drawn).filter(([first, second]) => LETTER.test(`${first}${second}`));
     const kerned = pairs.filter(([first, second]) => stated(first, second) !== 0);
@@ -167,7 +166,7 @@ const calibrated = (face: Face): Calibration => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const latinKerning: KerningBehavior = { units: Span.graphemes, separators: /^$/u, calibrated: (face) => Effect.sync(() => calibrated(face)) };
+const latinKerning: KerningBehavior = { units: Span.graphemes, separators: /^$/u, calibrate: (face) => Effect.sync(() => calibrated(face)) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

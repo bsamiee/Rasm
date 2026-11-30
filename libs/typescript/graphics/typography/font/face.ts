@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
+import { hash } from 'node:crypto';
 import { Unmatched } from '@rasm/search/unmatched';
-import { Array, Effect, Equal, Function, flow, Match, Number, Option, Predicate, Record, Schema, SchemaGetter, Struct } from 'effect';
+import { Array, Effect, Equal, Function, flow, Match, MutableHashMap, Number, Option, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { create } from 'fontkit';
 import { AxisFlags, Blob, Font, Variation } from 'harfbuzzjs';
 import { Color } from '#/font/color';
@@ -11,6 +12,14 @@ import { Metrics } from '#/font/metrics';
 import { Names } from '#/font/names';
 import type { FontSource } from '#/font/source';
 import { Tables, Tag } from '#/font/tables';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Identity {
+    readonly digest: string;
+    readonly selection: FontSource['postscriptName'];
+    readonly instance: typeof Face.Instance.Type;
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -56,7 +65,25 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
         size: Schema.OptionFromOptionalKey(Schema.Finite.check(Schema.isGreaterThan(0)).annotate({ description: 'Point size for opsz axis, overrides opsz variation' })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     });
-    static readonly open = Effect.fn('Face.open')(function* ({ data, postscriptName: selection }: FontSource, { coordinates, variations, size }: typeof Face.Instance.Type = Face.Instance.make({})) {
+    static readonly #opened = MutableHashMap.empty<Identity, WeakRef<Face>>();
+    static readonly #released = new FinalizationRegistry<Identity>((identity) => {
+        Option.match(Face.#held(identity), { onNone: () => MutableHashMap.remove(Face.#opened, identity), onSome: Function.constVoid });
+    });
+    static readonly #held = (identity: Identity) => Option.flatMap(MutableHashMap.get(Face.#opened, identity), (opened) => Option.fromUndefinedOr(opened.deref()));
+    static readonly open = Effect.fn('Face.open')(function* (source: FontSource, instance: typeof Face.Instance.Type = Face.Instance.make({})) {
+        const identity = { digest: hash('sha256', source.data), selection: source.postscriptName, instance };
+        const held = Face.#held(identity);
+        const face = yield* Option.match(held, { onSome: Effect.succeed, onNone: () => Face.#read(source, instance) });
+        yield* Effect.when(
+            Effect.sync(() => {
+                MutableHashMap.set(Face.#opened, identity, new WeakRef(face));
+                Face.#released.register(face, identity);
+            }),
+            Effect.succeed(Option.isNone(held)),
+        );
+        return face;
+    });
+    static readonly #read = Effect.fnUntraced(function* ({ data, postscriptName: selection }: FontSource, { coordinates, variations, size }: typeof Face.Instance.Type) {
         const container = yield* Effect.try({ try: () => create(Buffer.from(data.buffer, data.byteOffset, data.byteLength)), catch: TypographyError.unreadable(Option.getOrElse(selection, () => 'default face')) });
         const fonts = yield* Match.value(container).pipe(
             Match.whenOr({ type: 'WOFF' }, { type: 'WOFF2' }, ({ type }) => TypographyError.unsupported(`${type} container`)),
@@ -99,8 +126,8 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             version: chosen.names.find('version'),
             unitsPerEm: chosen.handle.upem,
             glyphCount: chosen.sfnt.numGlyphs,
-            codePoints: chosen.handle.collectUnicodes().length,
-            outlines: Array.findFirst(Outlines.literals, (tag) => Predicate.isNotUndefined(chosen.handle.referenceTable(tag))),
+            codePoints: chosen.sfnt.characterSet.length,
+            outlines: Array.findFirst(Outlines.literals, (tag) => Option.exists(Record.get(tables.directory.tables, tag), ({ length }) => length > 0)),
             embedding: Option.map(tables['OS/2'], ({ fsType: { noEmbedding, viewOnly, editable, noSubsetting, bitmapOnly } }) => ({
                 permission: Option.match(Record.findFirst({ editable, preview: viewOnly, restricted: noEmbedding }, Function.identity), { onNone: () => 'installable' as const, onSome: ([permission]) => permission }),
                 subsetting: !noSubsetting,
@@ -109,7 +136,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             ...Record.map({ weight: 'usWeightClass', width: 'usWidthClass' } as const, (field) => Option.map(tables['OS/2'], Struct.get(field))),
             monospace: tables.post.isFixedPitch,
             metrics: Metrics.of({ font, tables, axes }),
-            layout: yield* Layout.of(chosen, tables),
+            layout: yield* Layout.of(chosen, tables, data),
             color: Color.of(chosen),
             axes,
             namedInstances: chosen.namedInstances.map(({ names: { style, postscriptName }, variations: values }) => ({ style, postscriptName, variations: values })),

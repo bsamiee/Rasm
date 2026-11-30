@@ -31,6 +31,7 @@ const Subtable: Schema.Codec<Substitution, unknown> = Schema.Union([
 ]).annotate({ description: 'GSUB subtable, a format without one coverage table reading as empty' });
 class Tables extends Schema.Opaque<Tables, { readonly brand: unique symbol }>()(
     Schema.Struct({
+        directory: Schema.Struct({ tables: Schema.Record(Schema.String, Schema.Struct(Struct.Record(['offset', 'length'], Schema.Int))) }).annotate({ description: 'sfnt table records by tag, offsets from the start of the font file' }),
         head: Schema.Struct(Struct.Record(['xMin', 'yMin', 'xMax', 'yMax'], Schema.Finite)),
         post: Schema.Struct({ isFixedPitch: Schema.Finite.pipe(Schema.decodeTo(Schema.Boolean, { decode: SchemaGetter.Boolean(), encode: SchemaGetter.Number() })), italicAngle: Schema.Finite }),
         'OS/2': Schema.OptionFromOptional(Schema.Struct({ usWeightClass: Schema.Int, usWidthClass: Schema.Int, fsType: Schema.Struct(Struct.Record(['noEmbedding', 'viewOnly', 'editable', 'noSubsetting', 'bitmapOnly'], Schema.Boolean)) })),

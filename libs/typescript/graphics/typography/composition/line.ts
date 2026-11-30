@@ -21,9 +21,9 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     slack: Schema.Finite.annotate({ description: 'Width left in em, negative when overfull' }),
     addedWidths: Schema.Record(Schema.String, Schema.Finite).annotate({ description: 'Width each mechanism added in em, keyed by spacing axis, alternates, or script family mechanism' }),
 }) {
-    static readonly natural = (runs: Array.NonEmptyReadonlyArray<Styled>) => lineWidth(Array.map(itemized(runs).items, ({ item }) => prepared(item)));
+    static readonly natural = (runs: Array.NonEmptyReadonlyArray<Styled>) => lineWidth(Array.map(itemize(runs).items, ({ item }) => prepared(item)));
     static readonly of = (runs: Array.NonEmptyReadonlyArray<Styled>, width: number, last = false): Line => {
-        const { text, direction, items } = itemized(runs);
+        const { text, direction, items } = itemize(runs);
         const alignment = Array.headNonEmpty(runs).settings.lineAlignment({ last, single: Span.words(text).length <= 1 });
         const aligned = { start: 0, center: 0.5, end: 1, justified: 0 }[alignment];
         const unjustified = Array.map(items, ({ item }) => prepared(item));
@@ -52,7 +52,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const itemized = (runs: Array.NonEmptyReadonlyArray<Styled>) => {
+const itemize = (runs: Array.NonEmptyReadonlyArray<Styled>) => {
     const [, placed] = Array.mapAccum(runs, 0, (at, styled) => {
         const span = Option.getOrElse(styled.run.item, () => Span.make({ start: 0, end: styled.run.text.length }));
         return [at + span.length, { ...styled, span, line: Span.make({ start: at, end: at + span.length }) }] as const;

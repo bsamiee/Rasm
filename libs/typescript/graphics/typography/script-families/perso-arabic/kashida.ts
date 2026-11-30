@@ -71,15 +71,15 @@ const kashidaPlaces = (text: string, rows: Parameters<typeof candidates>[2], all
 // --- [ELONGATION]
 
 const elongationOf = (settings: Pick<TextStyle, 'kashida'>) => Option.liftPredicate(settings.kashida, Kashida.elongated);
-const lengthened = (run: Measured['run'], chosen: readonly number[], tatweels: number) => {
+const lengthen = (run: Measured['run'], chosen: readonly number[], tatweels: number) => {
     const shifted = (offset: number, precedes: (cluster: number, offset: number) => boolean) => offset + tatweels * chosen.filter((cluster) => precedes(cluster, offset)).length;
     const text = chosen.reduceRight((inserting, cluster) => `${inserting.slice(0, cluster)}${String.fromCodePoint(TATWEEL).repeat(tatweels)}${inserting.slice(cluster)}`, run.text);
     const features = run.features.map(({ tag, value, start, end }) => new Feature(tag, value, shifted(start, Number.isLessThanOrEqualTo), Math.min(shifted(end, Number.isLessThan), Feature.GLOBAL_END)));
     const kerns = run.kerns.map(({ index, length, ...row }) => ({ ...row, index: shifted(index, Number.isLessThanOrEqualTo), length: shifted(index + length, Number.isLessThan) - shifted(index, Number.isLessThanOrEqualTo) }));
     return { shifted, run: { ...run, text, item: Option.map(run.item, ({ start, end }) => Span.make({ start: shifted(start, Number.isLessThanOrEqualTo), end: shifted(end, Number.isLessThan) })), features, kerns } };
 };
-const inserted = (measured: Measured, chosen: readonly number[], tatweels: number, scale: number): Measured => {
-    const { shifted, run } = lengthened(measured.run, chosen, tatweels);
+const insert = (measured: Measured, chosen: readonly number[], tatweels: number, scale: number): Measured => {
+    const { shifted, run } = lengthen(measured.run, chosen, tatweels);
     const scales = [...measured.scales.entries().map(([cluster, ratio]) => [shifted(cluster, Number.isLessThanOrEqualTo), ratio] as const), ...chosen.flatMap((cluster) => Array.makeBy(tatweels, (index) => [shifted(cluster, Number.isLessThan) + index, scale] as const))];
     const elongated = measured.reshaped(run, new Map(scales));
     return elongated.gained(MECHANISM, elongated.shaped.advance - measured.shaped.advance);
@@ -88,7 +88,15 @@ const eligible = (measured: Measured, rows: Parameters<typeof kashidaPlaces>[1],
     const { face, settings, run, shaped } = measured;
     const clusters = new Set(shaped.glyphs.map(Struct.get('cluster')));
     const alternated = new Set(shaped.glyphs.filter((glyph) => stretched && face.layout.covers(Layout.justificationAlternates, glyph.glyph)).map(Struct.get('cluster')));
-    const safe = SAFE_TO_INSERT.getOrInsertComputed(shaped, () => new Map());
+    const safe = SAFE_TO_INSERT.getOrInsertComputed(
+        shaped,
+        () =>
+            new Map(
+                ShapedText.of(face, { ...run, flags: Array.union(run.flags, ['PRODUCE_SAFE_TO_INSERT_TATWEEL' as const]) }, settings)
+                    .glyphs.filter(({ flags }) => flags.includes('SAFE_TO_INSERT_TATWEEL'))
+                    .map(({ cluster }) => [cluster, true] as const),
+            ),
+    );
     const forms = (shaping: Measured['run'], word: Span) => ShapedText.of(face, { ...shaping, item: Option.some(word) }, settings).glyphs.map(Struct.omit(['flags']));
     return kashidaPlaces(
         shaped.text,
@@ -99,18 +107,18 @@ const eligible = (measured: Measured, rows: Parameters<typeof kashidaPlaces>[1],
                 safe.getOrInsertComputed(cluster, () =>
                     Equal.equals(
                         forms(run, word),
-                        forms(lengthened(run, [cluster], 1).run, Span.make({ start: word.start, end: word.end + 1 }))
+                        forms(lengthen(run, [cluster], 1).run, Span.make({ start: word.start, end: word.end + 1 }))
                             .filter((glyph) => glyph.cluster !== cluster)
                             .map((glyph) => ({ ...glyph, cluster: glyph.cluster > cluster ? glyph.cluster - 1 : glyph.cluster })),
                     ),
                 )),
     );
 };
-const reached = (measured: Measured, rows: Parameters<typeof eligible>[1], stretched: boolean, rank: number) =>
+const reach = (measured: Measured, rows: Parameters<typeof eligible>[1], stretched: boolean, rank: number) =>
     eligible(measured, rows, stretched, 'line')
         .filter((place) => place.rank === rank)
         .map(Struct.get('cluster'));
-const solved = ({ lower, upper, limit }: Option.Option.Value<ReturnType<typeof elongationOf>>, count: number, room: Option.Option<number>) => {
+const solve = ({ lower, upper, limit }: Option.Option.Value<ReturnType<typeof elongationOf>>, count: number, room: Option.Option<number>) => {
     const most = Math.min(count, Option.getOrElse(limit, Function.constant(count)));
     const fitted = Option.match(room, {
         onNone: () => ({ count: most, length: lower }),
@@ -121,16 +129,16 @@ const solved = ({ lower, upper, limit }: Option.Option.Value<ReturnType<typeof e
     });
     return Option.liftPredicate(fitted, (solution) => solution.count > 0);
 };
-const tatweeled = (measured: Measured, elongation: Parameters<typeof solved>[0], clusters: readonly number[], room: Option.Option<number>) =>
+const elongate = (measured: Measured, elongation: Parameters<typeof solve>[0], clusters: readonly number[], room: Option.Option<number>) =>
     Option.gen(function* () {
         const [dot, extender] = yield* Option.all([nuqtaWidth(measured.face), tatweelAdvance(measured.face)]);
         const available = Option.map(room, (em) => Math.max(0, em) / dot);
-        const { count, length } = yield* solved(elongation, clusters.length, available);
+        const { count, length } = yield* solve(elongation, clusters.length, available);
         const span = length * dot;
         const tatweels = yield* Option.liftPredicate(elongation.fractional ? Math.ceil(span / extender) : Math.floor(span / extender), Number.isGreaterThan(0));
-        return inserted(measured, Array.sort(Array.take(clusters, count), Order.Number), tatweels, elongation.fractional ? span / (tatweels * extender) : 1);
+        return insert(measured, Array.sort(Array.take(clusters, count), Order.Number), tatweels, elongation.fractional ? span / (tatweels * extender) : 1);
     }).pipe(Option.getOrElse(() => measured));
-const probed = (current: Measured, cluster: number, left: number) => {
+const probe = (current: Measured, cluster: number, left: number) => {
     const values = Option.toArray(Array.findFirst(current.shaped.glyphs, (each) => each.cluster === cluster)).flatMap(({ glyph }) => current.face.layout.variants(Layout.justificationAlternates, glyph));
     const probes = Array.getSomes(values.map((_, index) => Option.map(current.featured(new Feature(Layout.justificationAlternates, index + 1, cluster, cluster + 1), left), ({ next, gain }) => next.gained(MECHANISM, gain))));
     return Option.getOrElse(Option.map(Option.liftPredicate(probes, Array.isArrayNonEmpty), Array.max(Order.mapInput(Order.Number, (measured: Measured) => measured.addedWidth(MECHANISM)))), () => current);
@@ -141,18 +149,18 @@ const probed = (current: Measured, cluster: number, left: number) => {
 const kashidaPrepared = (measured: Measured) =>
     Option.match(elongationOf(measured.settings), {
         onNone: () => measured,
-        onSome: (elongation) => tatweeled(measured, elongation, eligible(measured, elongation.places, false, 'text').map(Struct.get('cluster')), Option.none()),
+        onSome: (elongation) => elongate(measured, elongation, eligible(measured, elongation.places, false, 'text').map(Struct.get('cluster')), Option.none()),
     });
 const kashidaRanks = (settings: Pick<TextStyle, 'kashida'>) => Option.match(elongationOf(settings), { onNone: Array.empty<number>, onSome: ({ places }) => places.map(Struct.get('rank')) });
 const kashidaMechanisms = (measured: Measured, rank: number) =>
     Option.toArray(Option.all([elongationOf(measured.settings), nuqtaWidth(measured.face)])).map(([elongation, nuqta]) => {
         const stretched = Predicate.isTagged(elongation, 'Stretched');
         return {
-            capacity: Option.match(solved(elongation, reached(measured, elongation.places, stretched, rank).length, Option.some(globalThis.Number.POSITIVE_INFINITY)), { onNone: () => 0, onSome: ({ count, length }) => count * length * nuqta }),
+            capacity: Option.match(solve(elongation, reach(measured, elongation.places, stretched, rank).length, Option.some(globalThis.Number.POSITIVE_INFINITY)), { onNone: () => 0, onSome: ({ count, length }) => count * length * nuqta }),
             continuous: false,
             take: (current: Measured, amount: number) => {
-                const jalted = stretched ? reached(current, elongation.places, true, rank).reduce((probing, cluster) => probed(probing, cluster, amount - (probing.addedWidth(MECHANISM) - current.addedWidth(MECHANISM))), current) : current;
-                return tatweeled(jalted, elongation, reached(jalted, elongation.places, false, rank), Option.some(amount - (jalted.addedWidth(MECHANISM) - current.addedWidth(MECHANISM))));
+                const jalted = stretched ? reach(current, elongation.places, true, rank).reduce((probing, cluster) => probe(probing, cluster, amount - (probing.addedWidth(MECHANISM) - current.addedWidth(MECHANISM))), current) : current;
+                return elongate(jalted, elongation, reach(jalted, elongation.places, false, rank), Option.some(amount - (jalted.addedWidth(MECHANISM) - current.addedWidth(MECHANISM))));
             },
         };
     });
