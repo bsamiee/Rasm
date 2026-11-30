@@ -5250,15 +5250,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pdal"
-version = "3.5.5"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/e5/48/28718755984ab679f8b6aa997171ee1567443d335fdcd2ba4051f518c47f/pdal-3.5.5.tar.gz", hash = "sha256:2743ff09e368f092e821f3bd52c390a4fc4948d816384dcde818125fd68179b9", size = 31899, upload-time = "2026-07-31T15:14:35.574Z" }
-
-[[package]]
 name = "pdf-oxide"
 version = "0.3.78"
 source = { registry = "https://pypi.org/simple" }
@@ -7287,7 +7278,6 @@ geospatial = [
     { name = "laszip" },
     { name = "lazrs" },
     { name = "odc-stac" },
-    { name = "pdal" },
     { name = "planetary-computer" },
     { name = "polars-st" },
     { name = "pyogrio" },
@@ -7628,7 +7618,6 @@ geospatial = [
     { name = "laszip" },
     { name = "lazrs" },
     { name = "odc-stac" },
-    { name = "pdal" },
     { name = "planetary-computer" },
     { name = "polars-st" },
     { name = "pyogrio" },

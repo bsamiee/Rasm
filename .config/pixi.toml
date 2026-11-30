@@ -20,9 +20,8 @@ libpango    = "*"
 
 # --- [FORMATS]
 
-hdf5         = "2.2.*"
-libmagic     = "*"
-libpdal-core = "2.10.*"
+hdf5     = "2.2.*"
+libmagic = "*"
 
 # --- [OPENMP]
 

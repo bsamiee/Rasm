@@ -242,7 +242,7 @@ geospatial = [
     "laszip",                # Second LAZ backend for laspy.copc
     "lazrs",                 # Compressed-COPC LAZ backend for laspy.copc
     "odc-stac",              # Lazy dask cube from STAC items
-    "pdal",                  # Point-cloud pipeline
+    # pdal 3.5.5 fails to build because src/pdal/StreamableExecutor.hpp names std::exception_ptr without including <exception>, which libc++ 23 no longer reaches through <memory>
     "planetary-computer",    # STAC URL signing for pystac-client and odc.stac
     "polars-st",             # Spatially typed Polars frames for DGGS and spatial operations
     "pyogrio",               # GDAL vector IO
