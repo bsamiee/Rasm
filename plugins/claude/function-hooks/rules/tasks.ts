@@ -326,10 +326,9 @@ const tasks: Table = {
             const step = Array.findFirst(Record.toEntries(steps), ([, modes]) => argvOf(modes[mode])[0] === 'rustfmt');
             const folders = Option.isSome(step) ? yield* resolveCrates(cargo, cwd) : Option.none();
             const known = cargo.only('--check', '-p', '--package', '--all') && cargo.rest.length === 0 && cargo.operands.length <= 1;
-            return Match.value({ step: Option.getOrUndefined(step), routed: Option.getOrUndefined(Option.all([step, folders, extentOf(cargo)])) }).pipe(
-                Match.when({ routed: Match.defined }, ({ routed: [[name], crates, span] }): readonly Verdict<'Shell'>[] =>
-                    known ? [{ edit: (editor) => [editor.replace(span, Array.make('hk', mode, '--step', name, ...crates))] }] : [{ subject: 'cargo fmt option', deny: 'has no hk form', next: new Call({ tool: 'Bash', given: { command: ['hk', mode, '--step', name, ...crates].join(' ') } }) }],
-                ),
+            return Match.value({ step: Option.getOrUndefined(step), routed: Option.getOrUndefined(Option.all([step, folders])), span: Option.getOrUndefined(Option.filter(extentOf(cargo), () => known)) }).pipe(
+                Match.when({ routed: Match.defined, span: Match.defined }, ({ routed: [[name], crates], span }): readonly Verdict<'Shell'>[] => [{ edit: (editor) => [editor.replace(span, Array.make('hk', mode, '--step', name, ...crates))] }]),
+                Match.when({ routed: Match.defined }, ({ routed: [[name], crates] }): readonly Verdict<'Shell'>[] => [{ subject: 'cargo fmt', deny: 'has no hk form', next: new Call({ tool: 'Bash', given: { command: ['hk', mode, '--step', name, ...crates].join(' ') } }) }]),
                 Match.when({ step: Match.defined }, (): readonly Verdict<'Shell'>[] => [{ subject: 'cargo fmt', deny: 'resolves no crate here', values: { instead: 'pass --package <crate>, or run it in the crate folder' } }]),
                 Match.orElse((): readonly Verdict<'Shell'>[] => []),
             );
@@ -358,9 +357,13 @@ const tasks: Table = {
                 const stack = Option.flatMap(Array.head(pulumi.values('--stack')), ({ text }) => text);
                 const words = Array.isReadonlyArrayEmpty(args) && Option.isNone(stack) ? Array.make('nx', aggregate, project) : Array.make('nx', 'run', `${project}:${target}`, ...args, ...Option.toArray(Option.map(stack, (name) => `--stack=${name}`)));
                 const derived = Option.isSome(owner) && pulumi.only(...stackFlags) && (!applies || (pulumi.has('--yes', '-y', '--skip-preview') && Option.isSome(stack)));
-                return derived
-                    ? Option.toArray(pulumi.span).map((span) => ({ edit: (editor) => [editor.replace(span, words)] }))
-                    : [{ subject: `pulumi ${verb}`, deny: 'skips the stack programs Nx builds first', ...Option.match(owner, { onNone: () => ({ values: { instead: `run ${words.join(' ')}` } }), onSome: () => ({ next: new Call({ tool: 'Bash', given: { command: words.join(' ') } }) }) }) }];
+                return Option.match(
+                    Option.filter(pulumi.span, () => derived),
+                    {
+                        onSome: (span) => [{ edit: (editor) => [editor.replace(span, words)] }],
+                        onNone: () => [{ subject: `pulumi ${verb}`, deny: 'skips the stack programs Nx builds first', ...Option.match(owner, { onNone: () => ({ values: { instead: `run ${words.join(' ')}` } }), onSome: () => ({ next: new Call({ tool: 'Bash', given: { command: words.join(' ') } }) }) }) }],
+                    },
+                );
             });
         }),
     },
