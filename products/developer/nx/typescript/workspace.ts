@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import type { loadConfig } from '@cloudflare/config';
 import { normalizePath, type PackageManager, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
 import { getCatalogManager, getLockFileName, quoteShellArg } from '@nx/devkit/internal';
-import { type Anchor, aggregated, caching, EXEC, EXECUTORS, manifested, type Pass, type Stated, tokened, type Verbs, within } from '@rasm/nx/inference';
+import { type Anchor, caching, manifested, type Pass, projected, type Stated, tokened, type Verbs, within } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, Record, Schema, UndefinedOr } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
@@ -13,7 +13,6 @@ import plugin from '#/package.json' with { type: 'json' };
 
 const MANIFEST = 'package.json';
 const WORKER = 'cloudflare.config.ts';
-const UNPACKAGED: NonNullable<TargetConfiguration['inputs']> = ['default', '^default', { externalDependencies: [] }];
 const MANAGERS = {
     npm: { argv: ['npm', 'pack'], to: (at: string) => ['--pack-destination', at], lock: ['install', 'dedupe'], prune: ['cache', 'verify'], stored: [] },
     pnpm: { argv: ['pnpm', 'pack'], to: (at: string) => ['--out', posix.join(at, '%s.tgz')], lock: ['dedupe'], prune: ['store', 'prune'], stored: ['store', 'path'] },
@@ -46,8 +45,6 @@ const loaded = Effect.fnUntraced(function* (workspaceRoot: string, root: string)
     return [root, yield* Effect.result(Effect.all({ manifest, stated: manifested(workspaceRoot, root) }, { concurrency: 'unbounded' }))] as const;
 });
 
-const projected = (root: string, technology: string, verbs: Verbs, stated: Stated, anchor: Anchor, extra: Partial<ProjectConfiguration> = {}) => ({ root, metadata: { technologies: [technology] }, ...extra, targets: aggregated(verbs, stated, technology, anchor) }) satisfies ProjectConfiguration;
-
 const installed = (name: string, from: string) => UndefinedOr.liftThrowable(findPackageJSON)(name, pathToFileURL(from)) !== undefined;
 
 const tarball = (manager: PackageManager, outputPath: string | undefined, { manifest: { version, os }, stated }: { readonly manifest: typeof Manifest.Type; readonly stated: Stated }, root: string, released: readonly string[], anchor: Anchor) => {
@@ -75,18 +72,7 @@ const tarball = (manager: PackageManager, outputPath: string | undefined, { mani
                 metadata: { description: `Packs the package into one tarball named for it with ${argv.join(' ')}`, help: { command: `${argv.join(' ')} --help`, example: { args: ['--json'] } } },
             },
         },
-        clean: { [manager]: { executor: EXECUTORS.clean, options: { targets: [packed] }, inputs: UNPACKAGED, metadata: { description: `Removes the outputs ${packed} declare`, help: { command: `${EXEC[manager]} nx run --help`, example: { options: { targets: [packed] } } } } } },
-        attach: {
-            gh: {
-                executor: EXECUTORS.attach,
-                dependsOn: [packed],
-                inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }],
-                metadata: {
-                    description: `Uploads the files ${packed} wrote to the GitHub release of the tag nx release made for the project at the checked-out commit with gh release upload, creating that release with gh release create where none exists`,
-                    help: { command: 'gh release upload --help', example: { options: { dryRun: true } } },
-                },
-            },
-        },
+        attach: { gh: { dependsOn: [packed] } },
     };
     const systems = os.filter((system) => !system.startsWith('!')).map((system) => `os:${system}`);
     return UndefinedOr.match(version, {
@@ -132,7 +118,7 @@ const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageM
             command: knip,
             inputs: [posix.join('{workspaceRoot}', '**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}'), ...configs, posix.join('{workspaceRoot}', lock), { externalDependencies: ['knip'] }],
             configurations: { ci: { args: '--reporter symbols --reporter github-actions' } },
-            metadata: { description: `Reports unused files, exports, and dependencies of every workspace package with ${knip}, adding GitHub annotations under the ci configuration`, help: { command: `${EXEC[manager]} knip --help`, example: { args: ['--production'] } } },
+            metadata: { description: `Reports unused files, exports, and dependencies of every workspace package with ${knip}, adding GitHub annotations under the ci configuration`, help: { command: `${anchor.exec} knip --help`, example: { args: ['--production'] } } },
         })),
     });
     return projected(
@@ -144,14 +130,12 @@ const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageM
                     executor: `${plugin.name}:upgrade`,
                     options: { catalogs: getCatalogManager(workspaceRoot)?.getCatalogDefinitionFilePaths() ?? [] },
                     inputs: [{ externalDependencies: [] }],
-                    metadata: { description: `Moves every exact version of the catalogs and package manifests to the newest dist-tag head published since, then installs and deduplicates the lockfile with ${manager}`, help: { command: `${EXEC[manager]} nx run --help`, example: { options: { dryRun: true } } } },
+                    metadata: { description: `Moves every exact version of the catalogs and package manifests to the newest dist-tag head published since, then installs and deduplicates the lockfile with ${manager}`, help: { command: `${anchor.exec} nx run --help`, example: { options: { dryRun: true } } } },
                 },
             },
             clean: {
                 [manager]: {
-                    executor: EXECUTORS.clean,
                     configurations: { cache: { commands: pruned } },
-                    inputs: [{ externalDependencies: [] }],
                     metadata: {
                         description: `Under configuration cache, removes the packages of the store or cache of ${manager} that no file of a project links with ${manager} ${prune.join(' ')}, every package where installs clone files in place of linking them`,
                         help: { command: `${manager} ${prune.join(' ')} --help`, example: { args: [] } },
@@ -165,7 +149,7 @@ const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageM
     );
 });
 
-const worker = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageManager, stated: Stated, file: string, recall: Pass<{ readonly sources: readonly string[]; readonly installed: readonly string[] }>['recall']) {
+const worker = Effect.fnUntraced(function* (anchor: Anchor, stated: Stated, file: string, recall: Pass<{ readonly sources: readonly string[]; readonly installed: readonly string[] }>['recall']) {
     const fs = yield* FileSystem.FileSystem;
     const [root, at] = [dirname(file), join(anchor.workspaceRoot, file)];
     const unresolved = (cause: unknown) => new Cause.UnknownError(cause, `${file} resolves no @cloudflare/config through cf`);
@@ -191,11 +175,10 @@ const worker = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageMana
                     outputs: ['{projectRoot}/.cloudflare/types'],
                     metadata: {
                         description: typed ? `Generates the Worker binding types from ${WORKER} with cf workers types, runtime types coming from @cloudflare/workers-types` : `Generates the Worker binding and runtime types from ${WORKER} with cf workers types`,
-                        help: { command: `${EXEC[manager]} cf workers types --help`, example: { args: ['--mode', 'production'] } },
+                        help: { command: `${anchor.exec} cf workers types --help`, example: { args: ['--mode', 'production'] } },
                     },
                 },
             },
-            clean: { cf: { executor: EXECUTORS.clean, options: { targets: ['codegen--cf'] }, inputs: UNPACKAGED, metadata: { description: 'Removes the outputs codegen--cf declare', help: { command: `${EXEC[manager]} nx run --help`, example: { options: { targets: ['codegen--cf'] } } } } } },
         },
         stated,
         anchor,
@@ -204,4 +187,4 @@ const worker = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageMana
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { installed, loaded, MANAGERS, MANIFEST, projected, tarball, worker, WORKER, workspace };
+export { installed, loaded, MANAGERS, MANIFEST, tarball, worker, WORKER, workspace };

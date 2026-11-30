@@ -2,7 +2,7 @@ import { basename, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RawProjectGraphDependency, TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { below, EXECUTORS, PLATFORM, removable, tokened, type Verbs } from '@rasm/nx/inference';
+import { below, EXECUTORS, PLATFORM, tokened, type Verbs } from '@rasm/nx/inference';
 import { runner } from '@rasm/nx/runtime';
 import { Array, Context, Layer, Option, Record, Ref, Schema } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
@@ -97,7 +97,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
         inputs,
         metadata: metadata(Array.headNonEmpty(Array.headNonEmpty(commands)), description),
     });
-    const tools: Verbs = {
+    return {
         build: {
             dotnet: {
                 executor: `${plugin.name}:build`,
@@ -159,30 +159,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
                 `Applies the code style and analyzer fixes of ${node.name} with dotnet format style and analyzers`,
             ),
         },
-    };
-    return {
-        ...tools,
-        clean: {
-            dotnet: {
-                executor: EXECUTORS.clean,
-                inputs: compiled,
-                options: { targets: removable(tools) },
-                metadata: metadata('clean', `Removes the outputs every configuration of the build and pack targets of ${node.name} declares`),
-            },
-        },
-        attach: {
-            ...(node.packable && {
-                gh: {
-                    executor: EXECUTORS.attach,
-                    dependsOn: ['pack--dotnet'],
-                    inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }],
-                    metadata: {
-                        description: "Uploads the files pack--dotnet wrote to the GitHub release of the version the project's manifest states with gh release upload, creating that release with gh release create where none exists",
-                        help: { command: 'gh release upload --help', example: { options: { dryRun: true } } },
-                    },
-                },
-            }),
-        },
+        attach: { ...(node.packable && { gh: { dependsOn: ['pack--dotnet'] } }) },
     };
 };
 

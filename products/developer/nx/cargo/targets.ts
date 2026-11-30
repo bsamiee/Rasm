@@ -1,6 +1,6 @@
 import { dirname, posix, relative } from 'node:path';
 import { normalizePath, type TargetConfiguration } from '@nx/devkit';
-import { type Anchor, aggregated, EXECUTORS, removable, type Verbs } from '@rasm/nx/inference';
+import { type Anchor, aggregated, type Verbs } from '@rasm/nx/inference';
 import { Array, Option, Record } from 'effect';
 import type { Cargo, Command } from '#/executors/cargo/executor';
 import plugin from '#/package.json' with { type: 'json' };
@@ -160,7 +160,6 @@ const projectTargets = (workspace: Workspace, member: Option.Option<Member>, sta
         ),
     );
     const tools = [...Option.toArray(Option.map(member, (held) => crateTargets(workspace, held))), ...(Option.isNone(nested) ? [workspaceTargets(workspace)] : []), { pack: Record.getSomes({ cargo: packed }) }].reduce(joined);
-    const removed = removable(tools);
     const cleaned = Option.match(nested, {
         onNone: () => {
             const [collected, linted] = [workspace.unstable.includes('gc'), workspace.libraries.length > 0];
@@ -182,22 +181,10 @@ const projectTargets = (workspace: Workspace, member: Option.Option<Member>, sta
     return aggregated(
         {
             ...tools,
-            attach: Record.getSomes({
-                gh: Option.as(packed, {
-                    executor: EXECUTORS.attach,
-                    dependsOn: ['pack--cargo'],
-                    inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }],
-                    metadata: {
-                        description: "Uploads the file pack--cargo wrote to the GitHub release of the version the project's manifest states with gh release upload, creating that release with gh release create where none exists",
-                        help: { command: 'gh release upload --help', example: { options: { dryRun: true } } },
-                    },
-                }),
-            }),
+            attach: Record.getSomes({ gh: Option.as(packed, { dependsOn: ['pack--cargo'] }) }),
             clean: {
                 cargo: {
-                    executor: EXECUTORS.clean,
-                    inputs: SOURCES,
-                    options: { commands: cleaned.commands, cwd: workspace.root, targets: removed },
+                    options: { commands: cleaned.commands, cwd: workspace.root },
                     configurations: cleaned.configurations,
                     metadata: { description: cleaned.description, help: { command: 'cargo clean --help', example: { args: ['--dry-run'] } } },
                 },

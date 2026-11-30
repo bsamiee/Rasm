@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
-import { aggregated, anchored, caching, EXECUTORS, inferring, removable } from '@rasm/nx/inference';
+import { aggregated, anchored, caching, EXECUTORS, inferring } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { it, type Workspace } from '@rasm/testing/nx';
 import { Effect, Schema } from 'effect';
@@ -123,7 +123,9 @@ describe('cache passes', () => {
 });
 
 describe('clean targets', () => {
-    it('names each target whose tool declares outputs, by verb then tool', () => {
-        expect(removable({ build: { tsc: { outputs: ['{projectRoot}/dist'] }, vite: {} }, test: { vitest: { outputs: [] } }, pack: { npm: { outputs: ['{projectRoot}/*.tgz'] } } })).toStrictEqual(['build--tsc', 'pack--npm']);
+    it('derives one clean target naming each target whose tool declares outputs, by verb then tool, under the technology where tools differ', () => {
+        const targets = aggregated({ build: { tsc: { outputs: ['{projectRoot}/dist'] }, vite: {} }, test: { vitest: { outputs: [] } }, pack: { npm: { outputs: ['{projectRoot}/*.tgz'] } } }, {}, 'typescript', anchored(import.meta.dirname));
+
+        expect([targets['clean--typescript']?.options, targets['clean--typescript']?.metadata?.description]).toStrictEqual([{ targets: ['build--tsc', 'pack--npm'] }, 'Removes the outputs build--tsc and pack--npm declare']);
     });
 });

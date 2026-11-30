@@ -1,8 +1,8 @@
 import { posix } from 'node:path';
 import type { TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { type Anchor, above, aggregated, EXECUTORS, inside, PLATFORM, removable, type Stated, type Verbs } from '@rasm/nx/inference';
-import { Array, Glob, identity, Option, pipe, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { type Anchor, above, aggregated, EXECUTORS, inside, PLATFORM, type Stated, type Verbs } from '@rasm/nx/inference';
+import { Array, Glob, identity, Option, pipe, Record, Schema, Struct, UndefinedOr } from 'effect';
 import type { Member } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -228,42 +228,26 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
             Struct.assign<Verbs[string], Verbs[string]>,
         ),
     );
-    const removed = removable(tools);
     const emptied = Option.toArray(Option.filter(environed, () => Array.isReadonlyArrayNonEmpty(member.checks))).map((at) => ({ variable: 'NX_WORKSPACE_ROOT', segments: at.split('/') }));
     const scattered = member.leaf ? [posix.join('{projectRoot}', '**', '__pycache__')] : [];
     const [pruned, environment] = member.root === member.workspace ? [[['uv', 'cache', 'prune']], [Glob.escape(posix.join(member.root, '.venv'))]] : [[], []];
-    const cleared = [...(removed.length > 0 ? [`removes the outputs ${removed.join(', ')} declare`] : []), ...(pruned.length > 0 ? ['removes the unused entries and cached environments of the uv cache with uv cache prune'] : [])];
     const verbs: Verbs = {
         ...tools,
         clean: {
-            ...([...removed, ...emptied, ...scattered, ...pruned, ...environment].length > 0 && {
+            ...([...emptied, ...scattered, ...pruned, ...environment].length > 0 && {
                 uv: {
-                    executor: EXECUTORS.clean,
-                    options: { targets: removed, commands: pruned, cwd: member.root },
+                    options: { commands: pruned, cwd: member.root },
                     configurations: { cache: { folders: emptied, patterns: [...scattered, ...environment] } },
-                    inputs: ['default', '^default', posix.join('{workspaceRoot}', member.lock), { externalDependencies: [] }],
                     metadata: {
-                        description: String.capitalize(
-                            [...cleared, 'under configuration cache empties the folder environmentPath names for the project (its environments and the caches of its checkers and tests) and removes each __pycache__ folder under a project holding no other and the .venv a uv root syncs'].join(', and '),
-                        ),
-                        help: { command: 'nx run --help', example: { options: { targets: removed } } },
+                        description: [
+                            ...(pruned.length > 0 ? ['Removes the unused entries and cached environments of the uv cache with uv cache prune'] : []),
+                            'under configuration cache empties the folder environmentPath names for the project (its environments and the caches of its checkers and tests) and removes each __pycache__ folder under a project holding no other and the .venv a uv root syncs',
+                        ].join(', and '),
                     },
                 },
             }),
         },
-        attach: {
-            ...(member.packaged && {
-                gh: {
-                    executor: EXECUTORS.attach,
-                    dependsOn: ['build--uv'],
-                    inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }],
-                    metadata: {
-                        description: "Uploads the files build--uv wrote to the GitHub release of the version the project's manifest states with gh release upload, creating that release with gh release create where none exists",
-                        help: { command: 'gh release upload --help', example: { options: { dryRun: true } } },
-                    },
-                },
-            }),
-        },
+        attach: { ...(member.packaged && { gh: { dependsOn: ['build--uv'] } }) },
     };
     return aggregated(verbs, manifest, 'python', anchor, {
         ...(member.published && {

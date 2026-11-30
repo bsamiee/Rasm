@@ -1,6 +1,6 @@
 import { join, relative } from 'node:path';
 import { DependencyType, type RawProjectGraphDependency } from '@nx/devkit';
-import { EXECUTORS, inside, removable, type Verbs } from '@rasm/nx/inference';
+import { inside, type Verbs } from '@rasm/nx/inference';
 import { Array, Effect, Glob, Graph, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { ATTACH, INPUTS, type Options, type Part, PLUGIN, SWIFTPM, sequenced } from '#/targets';
 
@@ -142,9 +142,9 @@ const packageParts = (options: Options, local: Package, described: ReadonlyMap<s
             own: owned,
             swept: [['swift', 'package', '--package-path', root, 'clean']],
             reset: [['swift', 'package', '--package-path', root, 'reset']],
-            description: `Removes the build folder of ${manifest.name} with swift package clean, then the outputs its targets declare, and under configuration cache removes the build folder whole, dependency checkouts and repositories included, with swift package reset`,
+            description: `Removes the build folder of ${manifest.name} with swift package clean, and under configuration cache removes the build folder whole, dependency checkouts and repositories included, with swift package reset`,
         },
-        ...modules.map((module) => ({ module: module.name, name: module.name, at: join(root, module.path), own: Record.empty<string, Verbs[string]>(), swept: [], reset: [], description: `Removes the outputs the targets of ${module.name} declare` })),
+        ...modules.map((module) => ({ module: module.name, name: module.name, at: join(root, module.path), own: Record.empty<string, Verbs[string]>(), swept: [], reset: [], description: undefined })),
     ].map(({ module, name, at, own, swept, reset, description }): Part => {
         const product = Option.fromUndefinedOr(products.get(module));
         const signing = Option.getOrUndefined(Option.zipWith(product, Record.get(entitled, module), (_, entitlements) => ({ entitlements })));
@@ -179,7 +179,6 @@ const packageParts = (options: Options, local: Package, described: ReadonlyMap<s
                 })),
             ),
         };
-        const removed = removable(tools);
         return {
             root: at,
             name,
@@ -187,14 +186,12 @@ const packageParts = (options: Options, local: Package, described: ReadonlyMap<s
             technologies: ['swift'],
             tools: {
                 ...tools,
-                ...(swept.length + removed.length > 0 && {
+                ...((swept.length > 0 || Option.isSome(zipped)) && {
                     clean: {
                         'swift-package': {
-                            executor: EXECUTORS.clean,
-                            inputs,
-                            options: { commands: swept, cwd: '.', targets: removed },
+                            options: { commands: swept, cwd: '.' },
                             ...(reset.length > 0 && { configurations: { cache: { commands: reset } } }),
-                            metadata: { technologies: ['swift'], description, help: { command: 'swift package clean --help', example: {} } },
+                            metadata: { technologies: ['swift'], ...(description !== undefined && { description }), help: { command: 'swift package clean --help', example: {} } },
                         },
                     },
                 }),

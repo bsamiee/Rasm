@@ -100,8 +100,8 @@ describe('task hashes', () => {
 
 describe('affected selection', () => {
     it.for([
-        { case: 'a deleted workflow', file: '.github/workflows/old.yml', affected: { 'repo:clean': [{ kind: 'input-file' }], 'repo:upgrade': [{ kind: 'input-file' }] } },
-        { case: 'an edited mise file', file: '.config/mise.toml', affected: { 'repo:clean': [{ kind: 'input-file' }] } },
+        { case: 'a deleted workflow', file: '.github/workflows/old.yml', affected: { 'repo:upgrade': [{ kind: 'input-file' }] } },
+        { case: 'an edited mise file', file: '.config/mise.toml', affected: {} },
     ])('selects only the tasks reading $case, with no project configuration change', ({ file, affected }, { workspace }) => {
         workspace.install(import.meta.resolve('nx/package.json'), import.meta.resolve('@rasm/nx-distribution/package.json')).write(plugged);
 

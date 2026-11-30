@@ -2,10 +2,10 @@ import { join, posix, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, detectPackageManager, normalizePath, type PostTasksExecution, type PreTasksExecution, type ProjectConfiguration, type TargetConfiguration, type TaskResult } from '@nx/devkit';
+import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, normalizePath, type PostTasksExecution, type PreTasksExecution, type ProjectConfiguration, type TargetConfiguration, type TaskResult } from '@nx/devkit';
 import { combineGlobPatterns, emitPluginWorkerLog, quoteShellArg } from '@nx/devkit/internal';
 import { reset } from '@rasm/nx/executors/clean';
-import { above, type Anchor, aggregated, anchored, EXEC, EXECUTORS, inferring, inside, manifested, namedInput, removable, tagged, type Verbs } from '@rasm/nx/inference';
+import { above, type Anchor, aggregated, anchored, EXECUTORS, inferring, inside, manifested, namedInput, tagged, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Config, Duration, Effect, FileSystem, Formatter, Function, Option, pipe, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
@@ -28,7 +28,6 @@ const UNSTATED: NonNullable<TargetConfiguration['inputs']> = ['default', '^defau
 const ROOT: Verbs = {
     clean: {
         mise: {
-            executor: EXECUTORS.clean,
             options: { commands: [['mise', 'prune', '--yes']] },
             configurations: {
                 cache: {
@@ -38,7 +37,6 @@ const ROOT: Verbs = {
                     ],
                 },
             },
-            inputs: UNSTATED,
             metadata: {
                 description:
                     'Deletes the installed tool versions no config file or tool stub mise tracks selects and no running process was started from, and forgets tracked config files that no longer exist, with mise prune --yes, and under configuration cache then deletes the cache folder of mise, its version lists, release metadata, cached environment, and task artifacts, with mise cache clear, which keeps the downloads its download cache holds',
@@ -46,11 +44,9 @@ const ROOT: Verbs = {
             },
         },
         nx: {
-            executor: EXECUTORS.clean,
             dependsOn: [{ projects: '*', target: 'clean--!(nx)', params: 'forward' }],
             options: { folders: [{ variable: 'ARTIFACTS_DIR' }] },
             configurations: { cache: { folders: [{ variable: 'ARTIFACTS_DIR' }, { variable: 'CACHE_DIR' }] } },
-            inputs: UNSTATED,
             metadata: {
                 technologies: ['nx'],
                 description: `Empties the folder ARTIFACTS_DIR of ${MISE} names once every other clean target ran, and under configuration cache the folder CACHE_DIR names too, whose entry holding Nx workspace data nx reset empties once the run's tasks end`,
@@ -110,9 +106,7 @@ const PIXI = (manifests: Array.NonEmptyReadonlyArray<string>): readonly [string,
         {
             clean: {
                 pixi: {
-                    executor: EXECUTORS.clean,
                     configurations: { cache: { commands: [['pixi', 'clean']] } },
-                    inputs: [{ externalDependencies: [] }],
                     metadata: {
                         technologies: ['pixi'],
                         description: 'Under configuration cache, removes the installed Pixi environments and the caches of the .pixi folder of the workspace with pixi clean',
@@ -185,7 +179,7 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
         item.fields.folders === undefined ? declared.filter((other) => (other.fields.folders ?? []).some((folder) => inside(posix.join(other.root, folder))(item.root)) && !(other.fields.references ?? []).some((reference) => reference.name === item.fields.name && !reference.enabled)) : [item],
     );
     const uses = Function.memoize((item: (typeof declared)[number]) => declared.filter((other) => other !== item && (item.fields.references ?? []).some((reference) => reference.enabled && reference.name === other.fields.name)));
-    const [ran, release] = [`${EXEC[detectPackageManager(context.workspaceRoot)]} nx run --help`, tagged(context.nxJsonConfiguration)];
+    const [ran, release] = [`${anchor.exec} nx run --help`, tagged(context.nxJsonConfiguration)];
     return declared.map((item) => {
         const users = declared.filter((other) => !hosts(item).includes(other) && uses(other).includes(item));
         const loading = Array.dedupe([...hosts(item), ...users]);
@@ -268,25 +262,14 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
             pack: operated('pack', { cache: true, inputs: engined, dependsOn: [builder], outputs: [placed('pack')] }),
             install: installed,
         });
-        const work = Record.map(own, (target) => ({ [technology]: target }));
-        const removed = removable(work);
         const attached = Option.map(Option.fromUndefinedOr(archive), (): TargetConfiguration => ({
-            executor: EXECUTORS.attach,
             dependsOn: [packer, ...Array.match(item.dependents, { onEmpty: () => [], onNonEmpty: (dependents) => [{ projects: [...dependents], target: 'pack--*' }] })],
             inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }, { externalDependencies: [] }],
             metadata: {
                 description: `Uploads the files ${packer} wrote, with the visible files the pack targets of each package requiring the project wrote, to the GitHub release of the tag nx release made for the project at the checked-out commit with gh release upload, creating that release with gh release create where none exists`,
-                help: { command: 'gh release upload --help', example: { options: { dryRun: true } } },
             },
         }));
-        const verbs: Verbs = {
-            ...work,
-            clean: Array.match(removed, {
-                onEmpty: () => ({}),
-                onNonEmpty: (labels) => ({ [technology]: { executor: EXECUTORS.clean, options: { targets: labels }, inputs: UNSTATED, metadata: { description: `Removes the outputs ${labels.join(', ')} declare`, help: { command: ran, example: { options: { targets: labels } } } } } }),
-            }),
-            attach: Record.getSomes({ gh: attached }),
-        };
+        const verbs: Verbs = { ...Record.map(own, (target) => ({ [technology]: target })), attach: Record.getSomes({ gh: attached }) };
         const released = Option.filter(Option.fromUndefinedOr(write), () => item.fields.version !== undefined);
         const stored = Option.map(Option.fromUndefinedOr(publish), ({ store, command, credential }) => ({ store, command, variable: settings.storeCredentials?.[technology] ?? credential }));
         const published = Option.map(stored, ({ store, command, variable }): TargetConfiguration => ({

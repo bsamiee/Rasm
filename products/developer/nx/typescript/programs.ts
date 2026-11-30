@@ -1,12 +1,12 @@
 import { createRequire } from 'node:module';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { normalizePath, type PackageManager, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
+import { normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getCatalogManager, globWithWorkspaceContext, hashFile, isRelativePath, type ProjectRootMappings, quoteShellArg } from '@nx/devkit/internal';
-import { type Anchor, caching, EXEC, EXECUTORS, inside, required, type Stated, tokened, type Verbs, within } from '@rasm/nx/inference';
+import { type Anchor, caching, inside, projected, required, type Stated, tokened, type Verbs, within } from '@rasm/nx/inference';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, Function, flow, Glob, Option, type PlatformError, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
-import { MANIFEST, projected } from '#/workspace';
+import { MANIFEST } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -95,7 +95,6 @@ const resolved = (workspaceRoot: string, solution: Effect.Success<ReturnType<typ
             absent: absent.map(local),
             included: [entry, ...members].flatMap(({ file, parsed: { raw } }) => included(local(dirname(file)), raw)),
             commands: Array.zipWith(checked, configs, ({ parsed: { projectReferences = [] } }, at) => ['tsc', ...(projectReferences.length > 0 ? ['--build'] : []), ...[at].filter((named) => named !== CONFIG).flatMap((named) => (projectReferences.length > 0 ? [named] : ['-p', named]))].map(quoteShellArg).join(' ')),
-            configs,
             outputs: Array.dedupe(placed.flatMap(({ emitted }) => emitted)),
             informed: Array.dedupe(placed.flatMap(({ informed }) => informed)),
             chain: entry.chain.map(local).filter(within),
@@ -156,8 +155,8 @@ const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler:
 });
 
 const compiled =
-    (root: string, stated: Stated, packages: readonly string[], linted: boolean, synced: boolean, manager: PackageManager, anchor: Anchor) =>
-    ({ commands, configs, outputs, informed, sources, ignored }: Program): Option.Option<ProjectConfiguration> => {
+    (root: string, stated: Stated, packages: readonly string[], linted: boolean, synced: boolean, anchor: Anchor) =>
+    ({ commands, outputs, informed, sources, ignored }: Program): Option.Option<ProjectConfiguration> => {
         const [token, unlisted] = [tokened(root), new Set(Array.cartesianWith(['{workspaceRoot}'], ignored, posix.join))];
         const tsc = {
             executor: 'nx:run-commands',
@@ -172,23 +171,14 @@ const compiled =
             ],
             ...(synced && { syncGenerators: ['@nx/js:typescript-sync'] }),
         } satisfies TargetConfiguration;
-        const cleaned = (removed: string) => ({
-            tsc: {
-                executor: EXECUTORS.clean,
-                options: { targets: [removed], commands: configs.map((config) => ['tsc', '--build', '--clean', config]), cwd: root },
-                inputs: ['default', '^default', { externalDependencies: [...packages] }],
-                metadata: { description: `Removes the outputs ${removed} declare and each program output with tsc --build --clean`, help: { command: `${EXEC[manager]} tsc --build --help`, example: { args: ['--dry'] } } },
-            },
-        });
         const verbs: Verbs = Array.match(outputs, {
             onEmpty: () => ({
-                check: { tsc: { ...tsc, outputs: informed.map(token), metadata: { description: 'Type-checks every program of the project with tsc', help: { command: `${EXEC[manager]} tsc --help`, example: { args: ['--extendedDiagnostics'] } } } } },
-                ...(Array.isReadonlyArrayNonEmpty(informed) && { clean: cleaned('check--tsc') }),
+                check: { tsc: { ...tsc, outputs: informed.map(token), metadata: { description: 'Type-checks every program of the project with tsc', help: { command: `${anchor.exec} tsc --help`, example: { args: ['--extendedDiagnostics'] } } } } },
             }),
             onNonEmpty: (written) => ({
-                build: { tsc: { ...tsc, outputs: Array.dedupe([...written, ...informed]).map(token), metadata: { description: 'Emits JavaScript and declarations with tsc, type-checking every program it builds', help: { command: `${EXEC[manager]} tsc --help`, example: { args: ['--listEmittedFiles'] } } } } },
+                build: { tsc: { ...tsc, outputs: Array.dedupe([...written, ...informed]).map(token), metadata: { description: 'Emits JavaScript and declarations with tsc, type-checking every program it builds', help: { command: `${anchor.exec} tsc --help`, example: { args: ['--listEmittedFiles'] } } } } },
                 check: {
-                    tsc: { executor: 'nx:noop', dependsOn: ['build--tsc'], inputs: tsc.inputs, metadata: { description: 'Type-checks through the build--tsc compile with tsc', help: { command: `${EXEC[manager]} tsc --help`, example: { args: ['--extendedDiagnostics'] } } } },
+                    tsc: { executor: 'nx:noop', dependsOn: ['build--tsc'], inputs: tsc.inputs, metadata: { description: 'Type-checks through the build--tsc compile with tsc', help: { command: `${anchor.exec} tsc --help`, example: { args: ['--extendedDiagnostics'] } } } },
                     ...(linted && {
                         publint: {
                             command: 'publint --strict',
@@ -197,11 +187,10 @@ const compiled =
                             cache: true,
                             inputs: ['default', { dependentTasksOutputFiles: '**/*' }, { externalDependencies: ['publint'] }],
                             outputs: [],
-                            metadata: { description: 'Lints the tarball the package manager packs against its package.json with publint, warnings failing through --strict', help: { command: `${EXEC[manager]} publint run --help`, example: { args: ['--level', 'warning'] } } },
+                            metadata: { description: 'Lints the tarball the package manager packs against its package.json with publint, warnings failing through --strict', help: { command: `${anchor.exec} publint run --help`, example: { args: ['--level', 'warning'] } } },
                         },
                     }),
                 },
-                clean: cleaned('build--tsc'),
             }),
         });
         return Option.as(Option.liftPredicate(commands, Array.isReadonlyArrayNonEmpty), projected(root, 'typescript', verbs, stated, anchor));

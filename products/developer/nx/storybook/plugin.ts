@@ -3,7 +3,7 @@ import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { getRootTsConfigFileName } from '@nx/js';
 import web from '@nx/web/package.json' with { type: 'json' };
-import { aggregated, type Anchor, EXECUTORS, extended, inferringFiles, manifested, namedInput, owned, type Pass, tokened, type Verbs } from '@rasm/nx/inference';
+import { type Anchor, extended, inferringFiles, manifested, namedInput, owned, type Pass, projected, tokened, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Option, Predicate, Schema } from 'effect';
 import { read } from '#/config';
@@ -33,7 +33,6 @@ const targets = (root: string, { packages, linked, globs, sources }: Resolved, c
     ];
     const written = Option.getOrElse(output, () => posix.join(root, 'storybook-static'));
     const needs = { options: { cwd: root }, dependsOn: ['codegen--*', '^codegen--*'], inputs };
-    const built = ['build--storybook'];
     return {
         build: {
             storybook: {
@@ -47,7 +46,7 @@ const targets = (root: string, { packages, linked, globs, sources }: Resolved, c
         preview: {
             storybook: {
                 executor: `${web.name}:file-server`,
-                dependsOn: built,
+                dependsOn: ['build--storybook'],
                 continuous: true,
                 readyWhen: { signal: true },
                 inputs,
@@ -64,14 +63,6 @@ const targets = (root: string, { packages, linked, globs, sources }: Resolved, c
                 metadata: { description: 'Serves the project stories with storybook dev', help: { command: `${exec} storybook dev --help`, example: { args: ['--port=<port>'] } } },
             },
         },
-        clean: {
-            storybook: {
-                executor: EXECUTORS.clean,
-                options: { targets: built },
-                inputs: ['default', '^default', { externalDependencies: [] }],
-                metadata: { description: `Removes the outputs ${built.join(', ')} declare`, help: { command: `${exec} nx run --help`, example: { options: { targets: built } } } },
-            },
-        },
     };
 };
 
@@ -80,7 +71,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
     const resolved = yield* pass.recall(file, read(context.workspaceRoot, file));
     const stated = yield* manifested(context.workspaceRoot, root);
     const chain = extended(anchor, root).filter((config) => !owned(root)(config) && config !== getRootTsConfigFileName());
-    return { projects: { [root]: { root, metadata: { technologies: ['storybook'] }, targets: aggregated(targets(root, resolved, chain, namedInput(root, context) === 'production', outputPath, pass.exec), stated, 'storybook', anchor) } } };
+    return { projects: { [root]: projected(root, 'storybook', targets(root, resolved, chain, namedInput(root, context) === 'production', outputPath, anchor.exec), stated, anchor) } };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

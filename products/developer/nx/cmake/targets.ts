@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import type { TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { above, type Anchor, aggregated, EXECUTORS, inside, PLATFORM, removable, type Stated, tokened, type Verbs } from '@rasm/nx/inference';
+import { above, type Anchor, aggregated, EXECUTORS, inside, PLATFORM, type Stated, tokened, type Verbs } from '@rasm/nx/inference';
 import { Array, Option, Record, UndefinedOr } from 'effect';
 import { configured, PACKAGING, REGISTRY, type Tree, WORKING, type Workflow } from '#/workspace';
 
@@ -120,32 +120,15 @@ const memberTargets = (tree: Tree, member: Tree['members'][number], { outputPath
             }),
         }),
     };
-    const removed = removable(tools);
-    const cleaning: TargetConfiguration<Readonly<Record<string, unknown>>> = member.compiled
-        ? {
-              options: cleans(head),
-              parallelism: false,
-              ...varied(cleans),
-              metadata: { description: `Removes the outputs ${removed.join(', ')} declare and the build products of ${member.name} with cmake --build --target clean`, help: { command: 'cmake --build --help', example: { args: ['--verbose'] } } },
-          }
-        : { metadata: { description: `Removes the outputs ${removed.join(', ')} declare`, help: { command: 'nx run --help', example: { options: { targets: removed } } } } };
     return aggregated(
         {
             ...tools,
-            clean: { ...((member.compiled || removed.length > 0) && { cmake: { executor: EXECUTORS.clean, inputs: sources, ...cleaning, options: { ...cleaning.options, targets: removed } } }) },
-            attach: {
-                ...(Option.isSome(cpack) && {
-                    gh: {
-                        executor: EXECUTORS.attach,
-                        dependsOn: ['pack--cpack'],
-                        inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }],
-                        metadata: {
-                            description: "Uploads the files pack--cpack wrote to the GitHub release of the version the project's manifest states with gh release upload, creating that release with gh release create where none exists",
-                            help: { command: 'gh release upload --help', example: { options: { dryRun: true } } },
-                        },
-                    },
+            clean: {
+                ...(member.compiled && {
+                    cmake: { options: cleans(head), parallelism: false, ...varied(cleans), metadata: { description: `Removes the build products of ${member.name} with cmake --build --target clean`, help: { command: 'cmake --build --help', example: { args: ['--verbose'] } } } },
                 }),
             },
+            attach: { ...(Option.isSome(cpack) && { gh: { dependsOn: ['pack--cpack'] } }) },
         },
         declared,
         'cmake',

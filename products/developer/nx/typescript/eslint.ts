@@ -1,9 +1,9 @@
 import { createRequire } from 'node:module';
 import { join, posix, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { normalizePath, type PackageManager, type TargetConfiguration } from '@nx/devkit';
+import { normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getFilesInDirectoryUsingContext, isRelativePath } from '@nx/devkit/internal';
-import { above, caching, EXEC, required } from '@rasm/nx/inference';
+import { above, caching, required } from '@rasm/nx/inference';
 import { Array, Cause, Effect, Filter, Function, Option, Record, Result, Schema, Stream, Struct } from 'effect';
 import type { ESLint } from 'eslint';
 import { connected } from '#/programs';
@@ -47,7 +47,7 @@ const imported = Effect.fnUntraced(function* (workspaceRoot: string, compiler: s
     );
 }, Effect.scoped);
 
-const inspected = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, manager: PackageManager, rows: Array.NonEmptyReadonlyArray<{ readonly root: string; readonly scope: string; readonly owned: readonly string[] }>) {
+const inspected = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, exec: string, rows: Array.NonEmptyReadonlyArray<{ readonly root: string; readonly scope: string; readonly owned: readonly string[] }>) {
     const unanswered = (cause: unknown) => new Cause.UnknownError(cause, `eslint resolved from ${workspaceRoot} answers no config or ignore question`);
     const { ESLint: Linter } = yield* Effect.tryPromise({ try: (): Promise<{ readonly ESLint: typeof ESLint }> => import(pathToFileURL(createRequire(join(workspaceRoot, MANIFEST)).resolve('eslint')).href), catch: unanswered });
     const eslint = new Linter({ cwd: workspaceRoot });
@@ -81,7 +81,7 @@ const inspected = Effect.fnUntraced(function* (workspaceRoot: string, compiler: 
                 cache: true,
                 inputs: ['default', ...(typed ? ['^default'] : []), ...Array.cartesianWith(['{workspaceRoot}'], files, posix.join), ...Array.match(linked, { onEmpty: () => [], onNonEmpty: (projects) => [{ input: 'default', projects: [...projects] }] }), { externalDependencies: [...packages] }],
                 outputs: [],
-                metadata: { description: `Lints the files ${at} governs in the project with eslint`, help: { command: `${EXEC[manager]} eslint --help`, example: { args: ['--max-warnings', '0'] } } },
+                metadata: { description: `Lints the files ${at} governs in the project with eslint`, help: { command: `${exec} eslint --help`, example: { args: ['--max-warnings', '0'] } } },
             }));
             const read = Array.fromOption(held).flatMap(Struct.get('read'));
             return [root, Result.succeed({ root, sources: [...Array.cartesianWith(above(root), ESLINT, posix.join), ...read], installed: Array.fromOption(held).flatMap(Struct.get('installed')), targets: Option.toArray(target), typed })] as const;
@@ -89,7 +89,7 @@ const inspected = Effect.fnUntraced(function* (workspaceRoot: string, compiler: 
     );
 });
 
-const linted = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, manager: PackageManager, roots: readonly { readonly root: string; readonly scope: string }[], options: unknown) {
+const linted = Effect.fnUntraced(function* (workspaceRoot: string, compiler: string, exec: string, roots: readonly { readonly root: string; readonly scope: string }[], options: unknown) {
     const owners = new Map(roots.map(({ root }) => [root, root] as const));
     const scopes = new Map(roots.map(({ root, scope }) => [root, scope] as const));
     const owned = (root: string) =>
@@ -99,7 +99,7 @@ const linted = Effect.fnUntraced(function* (workspaceRoot: string, compiler: str
         );
     const pass = yield* caching<{ readonly root: string; readonly sources: readonly string[]; readonly installed: readonly string[]; readonly targets: readonly TargetConfiguration[]; readonly typed: boolean }>({ name: 'typescript-eslint.hash', modules: [import.meta.url], options, extra: ({ root }) => owned(root) });
     const row = (root: string) => Effect.map(owned(root), (files) => ({ root, scope: scopes.get(root) ?? root, owned: files }));
-    const found = yield* pass.recallAll(roots.map(Struct.get('root')), (missed) => Effect.flatMap(Effect.forEach(missed, row, { concurrency: 'unbounded' }), (rows) => inspected(workspaceRoot, compiler, manager, rows)));
+    const found = yield* pass.recallAll(roots.map(Struct.get('root')), (missed) => Effect.flatMap(Effect.forEach(missed, row, { concurrency: 'unbounded' }), (rows) => inspected(workspaceRoot, compiler, exec, rows)));
     return new Map(Array.filterMap(Array.getSuccesses([...found.values()]), ({ root, targets, typed }) => Result.map(Result.fromOption(Array.head(targets), Function.constVoid), (target) => [root, { target, typed }] as const)));
 });
 

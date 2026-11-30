@@ -1,7 +1,7 @@
 import { join, posix, relative, resolve } from 'node:path';
 import { type CreateNodes, type CreateNodesResultArray, detectPackageManager, hashArray, normalizePath } from '@nx/devkit';
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
-import { aggregated, anchored, caching, EXECUTORS, inferring, within } from '@rasm/nx/inference';
+import { aggregated, anchored, caching, inferring, within } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Config, Effect, FileSystem, Option, Record, Schema } from 'effect';
 
@@ -38,7 +38,6 @@ const nodes = inferring(Schema.Struct({}), run, function* (files, _, { workspace
         },
         clean: {
             [ENGINE]: {
-                executor: EXECUTORS.clean,
                 dependsOn: [`install--${ENGINE}`],
                 options: {
                     commands: [
@@ -47,7 +46,6 @@ const nodes = inferring(Schema.Struct({}), run, function* (files, _, { workspace
                     ],
                 },
                 configurations: { cache: { commands: [['colima', 'delete', '--data', '--force']] } },
-                inputs: [{ externalDependencies: [] }],
                 metadata: {
                     description:
                         'Removes images no container uses and dangling build cache with docker image prune and docker builder prune, their blocks returning to this machine through the discard mount option install--docker sets on the disk holding /var/lib/docker, and under configuration cache deletes the VM with its data with colima delete --data',

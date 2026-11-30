@@ -56,29 +56,6 @@
     },
     "nx": {
         "targets": {
-            "codegen": {
-                "executor": "nx:noop",
-                "dependsOn": [
-                    {
-                        "target": "codegen--*",
-                        "params": "forward"
-                    }
-                ],
-                "inputs": [
-                    "{projectRoot}/programs/codegen.ts",
-                    "{projectRoot}/programs/carapace.ts",
-                    "{projectRoot}/programs/usage.ts",
-                    {
-                        "runtime": "carapace --version"
-                    },
-                    {
-                        "runtime": "node -p process.platform+process.arch"
-                    },
-                    {
-                        "externalDependencies": []
-                    }
-                ]
-            },
             "codegen--carapace": {
                 "command": "node programs/codegen.ts",
                 "options": {

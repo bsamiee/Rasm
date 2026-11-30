@@ -2,7 +2,7 @@ import { isAbsolute, join } from 'node:path';
 import { arch, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
-import { EXECUTORS, inside, PLATFORM, type Verbs } from '@rasm/nx/inference';
+import { inside, PLATFORM, type Verbs } from '@rasm/nx/inference';
 import { type Array, Cause, Effect, FileSystem, Schema } from 'effect';
 import type { Run } from '#/executors/run/executor';
 import plugin from '#/package.json' with { type: 'json' };
@@ -29,15 +29,7 @@ const SIGNED = { development: 'Apple Development', distribution: 'Developer ID A
 const APPCAST = { key: 'SPARKLE_ED_PRIVATE_KEY', bucket: 'SPARKLE_FEED_BUCKET' } as const;
 const SWIFTPM = ['--force-resolved-versions', '--disable-index-store'] as const;
 const INPUTS: NonNullable<TargetConfiguration['inputs']> = [{ runtime: 'swift -print-target-info | plutil -extract compilerVersion raw - && xcrun --show-sdk-build-version' }, PLATFORM, { externalDependencies: [] }];
-const ATTACH: TargetConfiguration = {
-    executor: EXECUTORS.attach,
-    dependsOn: ['pack--ditto'],
-    inputs: [{ dependentTasksOutputFiles: '**/*.{dmg,zip}' }, { externalDependencies: [] }],
-    metadata: {
-        description: 'Uploads the disk images and zips pack--ditto wrote to the GitHub release of the tag nx release made for the project at the checked-out commit with gh release upload, creating that release with gh release create where none exists',
-        help: { command: 'gh release upload --help', example: { options: { dryRun: true } } },
-    },
-};
+const ATTACH: TargetConfiguration = { dependsOn: ['pack--ditto'], inputs: [{ dependentTasksOutputFiles: '**/*.{dmg,zip}' }, { externalDependencies: [] }] };
 
 // --- [MODELS] --------------------------------------------------------------------------
 

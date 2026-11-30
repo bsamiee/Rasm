@@ -1,12 +1,12 @@
 import { basename, dirname, join, posix, relative } from 'node:path';
 import { type CreateDependencies, type CreateNodes, createNodesFromFiles, DependencyType, detectPackageManager, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
 import { createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getCatalogManager, getLockFileName, hashObject } from '@nx/devkit/internal';
-import { anchored, caching, inferring, owned, Root, tagged } from '@rasm/nx/inference';
+import { anchored, caching, inferring, owned, projected, Root, tagged } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Combiner, Effect, FileSystem, Match, Option, Order, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { linted } from '#/eslint';
 import { compiled, CONFIG, Declared, programmed } from '#/programs';
-import { installed, loaded, MANIFEST, projected, tarball, worker, WORKER, workspace } from '#/workspace';
+import { installed, loaded, MANIFEST, tarball, worker, WORKER, workspace } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -39,7 +39,7 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
     const manifests = new Map(yield* Effect.forEach(Array.dedupe(nested.map(dirname)), (root) => loaded(workspaceRoot, root), { concurrency: 'unbounded' }));
     const programs = yield* programmed(workspaceRoot, Array.headNonEmpty(settings.compilerPackages), settings, held, nested);
     const standalone = yield* Effect.findFirst(listed.has(MANIFEST) ? ['src', 'lib'] : [], (at) => FileSystem.FileSystem.use((fs) => fs.exists(join(workspaceRoot, at))));
-    const lints = yield* linted(workspaceRoot, Array.headNonEmpty(settings.compilerPackages), manager, installed('eslint', join(workspaceRoot, MANIFEST)) ? [...[...held].map((root) => ({ root, scope: root })), ...Option.toArray(Option.map(standalone, (scope) => ({ root: '.', scope })))] : [], settings);
+    const lints = yield* linted(workspaceRoot, Array.headNonEmpty(settings.compilerPackages), anchor.exec, installed('eslint', join(workspaceRoot, MANIFEST)) ? [...[...held].map((root) => ({ root, scope: root })), ...Option.toArray(Option.map(standalone, (scope) => ({ root: '.', scope })))] : [], settings);
     const chained = (root: string) => Array.fromOption(Option.flatMap(Option.fromUndefinedOr(programs.get(posix.join(root, CONFIG))), Option.getSuccess)).flatMap(({ chain }) => Array.cartesianWith(['{workspaceRoot}'], chain.filter(Predicate.not(owned(root))), posix.join));
     const read = Effect.fnUntraced(function* (file: string) {
         const root = dirname(file);
@@ -51,8 +51,8 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
         const branch = yield* Match.value({ file, name: basename(file) }).pipe(
             Match.when({ file: MANIFEST }, () => Effect.asSome(workspace(anchor, manager, settings.knipConfig, settings, described))),
             Match.when({ name: PROJECT }, () => Effect.succeedNone),
-            Match.when({ name: CONFIG }, () => Effect.map(looked(programs, file), compiled(root, described.stated, settings.compilerPackages, described.manifest.version !== undefined && installed('publint', join(workspaceRoot, file)), synced, manager, anchor))),
-            Match.when({ name: WORKER }, () => Effect.when(worker(anchor, manager, described.stated, file, configured.recall), Effect.succeed(installed('cf', join(workspaceRoot, file))))),
+            Match.when({ name: CONFIG }, () => Effect.map(looked(programs, file), compiled(root, described.stated, settings.compilerPackages, described.manifest.version !== undefined && installed('publint', join(workspaceRoot, file)), synced, anchor))),
+            Match.when({ name: WORKER }, () => Effect.when(worker(anchor, described.stated, file, configured.recall), Effect.succeed(installed('cf', join(workspaceRoot, file))))),
             Match.orElse(() => Effect.succeed(tarball(manager, settings.outputPath, described, root, tagged(context.nxJsonConfiguration), anchor))),
         );
         return { projects: Record.getSomes({ [root]: Option.makeReducer(Combiner.make<ProjectConfiguration>((prior, next) => ({ ...prior, ...next, targets: { ...prior.targets, ...next.targets } }))).combine(linting, branch) }) };

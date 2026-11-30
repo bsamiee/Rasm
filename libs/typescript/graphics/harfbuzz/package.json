@@ -35,29 +35,6 @@
     },
     "nx": {
         "targets": {
-            "codegen": {
-                "executor": "nx:noop",
-                "dependsOn": [
-                    {
-                        "target": "codegen--*",
-                        "params": "forward"
-                    }
-                ],
-                "inputs": [
-                    "{projectRoot}/config-override.h",
-                    {
-                        "runtime": "em++ --version"
-                    },
-                    {
-                        "externalDependencies": [
-                            "@types/emscripten",
-                            "@types/node",
-                            "tsdown",
-                            "typescript"
-                        ]
-                    }
-                ]
-            },
             "codegen--emscripten": {
                 "executor": "nx:run-commands",
                 "options": {

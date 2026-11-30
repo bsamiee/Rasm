@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import type { CreateNodes, CreateNodesContext, TargetConfiguration } from '@nx/devkit';
 import { getReadyCheckReadyWhen, quoteShellArg } from '@nx/devkit/internal';
-import { aggregated, type Anchor, EXECUTORS, extended, inferringFiles, manifested, namedInput, owned, type Pass, tokened } from '@rasm/nx/inference';
+import { type Anchor, extended, inferringFiles, manifested, namedInput, owned, type Pass, projected, tokened } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
 import { read } from '#/config';
@@ -43,32 +43,25 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
             dependsOn: [...needs.dependsOn, '^build--vite'],
             cache: true,
             outputs: written.map(tokened(root)),
-            metadata: { description: 'Builds every environment of the Vite config with vite build', help: { command: `${pass.exec} vite build --help`, example: { args: ['--mode', 'production'] } } },
+            metadata: { description: 'Builds every environment of the Vite config with vite build', help: { command: `${anchor.exec} vite build --help`, example: { args: ['--mode', 'production'] } } },
         })),
     });
-    const removed = Record.collect(build, (tool) => `build--${tool}`);
     const verbs = {
         build,
-        clean: Record.map(build, () => ({
-            executor: EXECUTORS.clean,
-            options: { targets: removed },
-            inputs: ['default', '^default', { externalDependencies: [] }],
-            metadata: { description: `Removes the outputs ${removed.join(', ')} declare`, help: { command: `${pass.exec} nx run --help`, example: { options: { targets: removed } } } },
-        })),
         ...(served && {
-            serve: { vite: { ...server, readyWhen: ready('serve'), command: 'vite', metadata: { description: 'Serves every environment of the Vite config with vite', help: { command: `${pass.exec} vite --help`, example: { args: ['--port', '<port>'] } } } } },
+            serve: { vite: { ...server, readyWhen: ready('serve'), command: 'vite', metadata: { description: 'Serves every environment of the Vite config with vite', help: { command: `${anchor.exec} vite --help`, example: { args: ['--port', '<port>'] } } } } },
             preview: {
                 vite: {
                     ...server,
                     readyWhen: ready('preview'),
                     command: ['vite', 'preview', ...Array.fromNullishOr(outDir).flatMap((at) => ['--outDir', at])].map(quoteShellArg).join(' '),
-                    dependsOn: removed,
-                    metadata: { description: 'Serves the build output of the Vite config with vite preview', help: { command: `${pass.exec} vite preview --help`, example: { args: ['--port', '<port>'] } } },
+                    dependsOn: Record.collect(build, (tool) => `build--${tool}`),
+                    metadata: { description: 'Serves the build output of the Vite config with vite preview', help: { command: `${anchor.exec} vite preview --help`, example: { args: ['--port', '<port>'] } } },
                 },
             },
         }),
     };
-    return { projects: { [root]: { root, ...(folders !== undefined && { projectType: type }), metadata: { technologies: ['vite'] }, targets: aggregated(verbs, stated, 'vite', anchor) } } };
+    return { projects: { [root]: projected(root, 'vite', verbs, stated, anchor, folders === undefined ? {} : { projectType: type }) } };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { env } from 'node:process';
 import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, globWithWorkspaceContext, hashObject, quoteShellArg } from '@nx/devkit/internal';
-import { aggregated, type Anchor, EXECUTORS, extended, inferringFiles, manifested, namedInput, owned, type Pass, PLATFORM, tokened } from '@rasm/nx/inference';
+import { type Anchor, extended, inferringFiles, manifested, namedInput, owned, type Pass, PLATFORM, projected, tokened } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Filter, Option, Record, Schema, Struct } from 'effect';
 import { read } from '#/config';
@@ -51,7 +51,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
         cache: true,
         inputs: ['default', ...(namedInput(home, context) === 'production' ? ['^production', '^{projectRoot}/tsconfig*.json'] : ['^default']), ...Object.values(outside), { dependentTasksOutputFiles: '**/*', transitive: true }, { externalDependencies: Array.dedupe(['@playwright/test', ...packages]) }],
     };
-    const help = { command: `${pass.exec} playwright test --help`, example: { args: ['--project', '<name>'] } };
+    const help = { command: `${anchor.exec} playwright test --help`, example: { args: ['--project', '<name>'] } };
     const test = Array.isReadonlyArrayNonEmpty(tested)
         ? {
               playwright: {
@@ -76,18 +76,14 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
               },
           }
         : {};
-    const removed = Record.collect({ test, pack }, (verb, tools) => Object.keys(tools).map((tool) => `${verb}--${tool}`)).flat();
     const clean = {
         playwright: {
-            executor: EXECUTORS.clean,
-            options: { targets: removed, cwd: home },
-            configurations: { cache: { commands: [['playwright', 'clear-cache']] } },
-            inputs: ['default', '^default', { externalDependencies: ['@playwright/test'] }],
-            metadata: { description: `Removes the outputs ${removed.join(', ')} declare, and under configuration cache empties the Playwright transform cache with playwright clear-cache`, help: { command: `${pass.exec} playwright clear-cache --help`, example: { args: ['--config', '<file>'] } } },
+            configurations: { cache: { commands: [['playwright', 'clear-cache']], cwd: home } },
+            metadata: { description: 'Under configuration cache, empties the Playwright transform cache with playwright clear-cache', help: { command: `${anchor.exec} playwright clear-cache --help`, example: { args: ['--config', '<file>'] } } },
         },
     };
     const stated = yield* manifested(context.workspaceRoot, home);
-    return { projects: { [home]: { root: home, tags: ['host:browser'], metadata: { technologies: ['playwright'] }, targets: aggregated({ test, pack, clean }, stated, 'playwright', anchor) } } };
+    return { projects: { [home]: projected(home, 'playwright', { test, pack, clean }, stated, anchor, { tags: ['host:browser'] }) } };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

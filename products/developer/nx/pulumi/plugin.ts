@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, getFilesInDirectoryUsingContext, globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
-import { aggregated, anchored, EXECUTORS, manifested, namedInput } from '@rasm/nx/inference';
+import { aggregated, anchored, manifested, namedInput } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Option, Predicate, pipe, Record, Schema, String } from 'effect';
 import { exports as resolved } from 'resolve.exports';
@@ -10,9 +10,7 @@ import { exports as resolved } from 'resolve.exports';
 
 const REMOVED = ['pulumi', 'plugin', 'rm', '--all', '--yes'];
 const CLEAN: TargetConfiguration = {
-    executor: EXECUTORS.clean,
     configurations: { cache: { commands: [REMOVED] } },
-    inputs: [{ externalDependencies: [] }],
     metadata: { description: `Under configuration cache, removes every plugin the Pulumi CLI downloaded into its home with ${REMOVED.join(' ')}`, help: { command: 'pulumi plugin rm --help', example: { args: [] } } },
 };
 const VERBS = { install: { args: ['install'], ordered: true }, deploy: { args: ['deploy'], ordered: true }, 'dry-run': { args: ['deploy', '--operation=preview'], ordered: false } } as const;
