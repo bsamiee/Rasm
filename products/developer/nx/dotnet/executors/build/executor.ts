@@ -1,9 +1,9 @@
 import type { TaskGraph } from '@nx/devkit';
 import type { TaskResult } from '@nx/devkit/internal';
 import { batched, executor, spawned, Words } from '@rasm/nx/runtime';
-import { run } from '@rasm/process';
 import { Array, Console, DateTime, Effect, Equal, FileSystem, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
+import { CommandLine } from 'effect/process';
 import { ANALYZER, ENVIRONMENT } from '#/targets';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -64,11 +64,12 @@ const built = Effect.fnUntraced(function* (root: string, group: Array.NonEmptyRe
     yield* Stream.fromIterable(Xml.toEvents(traversal)).pipe(Stream.pipeThroughChannel(Xml.encode()), Stream.run(fs.sink(file)));
     const contents = yield* Stream.fromIterable(Xml.toEvents({ name: 'SolutionConfiguration', attributes: {}, children: assigned })).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString);
     const started = yield* DateTime.now;
-    const {
-        command: invoked,
-        stdout,
-        stderr: said,
-    } = yield* run(['dotnet', Array.headNonEmpty(command), file, ...Array.tailNonEmpty(command), ...(assigned.length > 0 ? [`-p:CurrentSolutionConfigurationContents=${escaped(contents)}`] : []), `-bl:${log}`, ...words], { cwd: root }).pipe(Effect.catchTag('ExitError', (exited) => Effect.succeed(exited)));
+    const argv = ['dotnet', Array.headNonEmpty(command), file, ...Array.tailNonEmpty(command), ...(assigned.length > 0 ? [`-p:CurrentSolutionConfigurationContents=${escaped(contents)}`] : []), `-bl:${log}`, ...words] as const;
+    const { stdout, stderr: said } = yield* spawned(argv, { cwd: root }).pipe(
+        Effect.map((printed) => ({ stdout: printed, stderr: '' })),
+        Effect.catchReason('NxError', 'Exited', (exited) => Effect.succeed(exited)),
+    );
+    const invoked = CommandLine.display(argv);
     const finished = yield* DateTime.now;
     const outcomes = yield* Effect.flatMap(spawned(['dotnet', ANALYZER, 'results', root, log], { cwd: root, env: ENVIRONMENT }), Schema.decodeEffect(Outcomes));
     return Array.zipWith(group, projects, ([task], project) => {

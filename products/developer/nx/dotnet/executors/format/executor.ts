@@ -1,9 +1,9 @@
 import type { TaskResult } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/inference';
-import { batched, executor, Folder, located, Words } from '@rasm/nx/runtime';
-import { run } from '@rasm/process';
+import { batched, executor, Folder, located, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Clock, Console, Effect, FileSystem, flow, Option, Order, Path, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
+import { CommandLine } from 'effect/process';
 import { grouped } from '#/executors/build/executor';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -39,7 +39,12 @@ const formatted = Effect.fnUntraced(function* (root: string, group: Array.NonEmp
         commands,
         Effect.fnUntraced(function* (command, index) {
             const report = path.join(folder, `${index}.json`);
-            const { command: invoked, stdout, stderr, code } = yield* run(['dotnet', ...command, target, '--report', report, ...words], { cwd: root, env: Option.match(tmpdir, { onNone: () => ({}), onSome: (TMPDIR) => ({ TMPDIR }) }) }).pipe(Effect.catchTag('ExitError', (exited) => Effect.succeed(exited)));
+            const argv = ['dotnet', ...command, target, '--report', report, ...words] as const;
+            const { stdout, stderr, code } = yield* spawned(argv, { cwd: root, env: Option.match(tmpdir, { onNone: () => ({}), onSome: (TMPDIR) => ({ TMPDIR }) }) }).pipe(
+                Effect.map((printed) => ({ stdout: printed, stderr: '', code: 0 })),
+                Effect.catchReason('NxError', 'Exited', (exited) => Effect.succeed(exited)),
+            );
+            const invoked = CommandLine.display(argv);
             const changed = yield* Effect.option(Effect.flatMap(fs.readFileString(report), Schema.decodeEffect(Report)));
             const owners = changed.pipe(
                 Option.filter(() => code === 2),
