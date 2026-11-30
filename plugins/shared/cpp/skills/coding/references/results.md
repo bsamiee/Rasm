@@ -71,9 +71,9 @@ Adobe's Cube LUT specification bounds `LUT_3D_SIZE` to 2 through 256 and require
 Dependent steps chain through `std::expected` members, a failed step skips each later one, and each step returns what its successor reads:
 
 ```cpp rhino
+#include <cstdint>
 #include <expected>
 #include <functional>
-#include <type_traits>
 
 extern "C" {
 
@@ -90,7 +90,7 @@ typedef enum RasmRhinoStatus {
 
 namespace rasm::rhino {
 
-enum class Refusal : std::underlying_type_t<RasmRhinoStatus> {
+enum class Refusal : std::uint8_t {
     Declined = RasmRhinoStatusDeclined,
     Missing = RasmRhinoStatusMissing,
     Invalid = RasmRhinoStatusInvalid,
@@ -99,27 +99,21 @@ enum class Refusal : std::underlying_type_t<RasmRhinoStatus> {
     Unsupported = RasmRhinoStatusUnsupported,
 };
 
-auto solid_volume(unsigned int document, const ON_UUID& id) -> std::expected<double, Refusal>;
-
-namespace {
-
-auto object_of(unsigned int document, const ON_UUID& id) -> std::expected<std::reference_wrapper<const CRhinoObject>, Refusal> {
+inline auto object_of(unsigned int document, const ON_UUID& id) -> std::expected<std::reference_wrapper<const CRhinoObject>, Refusal> {
     const CRhinoObject* const object = CRhinoObject::FromId(document, id);
     return object != nullptr ? std::expected<std::reference_wrapper<const CRhinoObject>, Refusal>{*object} : std::unexpected{Refusal::Missing};
 }
 
-auto mesh_of(const CRhinoObject& object) -> std::expected<std::reference_wrapper<const ON_Mesh>, Refusal> {
+inline auto mesh_of(const CRhinoObject& object) -> std::expected<std::reference_wrapper<const ON_Mesh>, Refusal> {
     const ON_Mesh* const mesh = ON_Mesh::Cast(object.Geometry());
     return mesh != nullptr ? std::expected<std::reference_wrapper<const ON_Mesh>, Refusal>{*mesh} : std::unexpected{Refusal::Mismatched};
 }
 
-auto solid_of(const ON_Mesh& mesh) -> std::expected<std::reference_wrapper<const ON_Mesh>, Refusal> {
+inline auto solid_of(const ON_Mesh& mesh) -> std::expected<std::reference_wrapper<const ON_Mesh>, Refusal> {
     return mesh.IsSolid() ? std::expected<std::reference_wrapper<const ON_Mesh>, Refusal>{mesh} : std::unexpected{Refusal::Invalid};
 }
 
-}
-
-auto solid_volume(unsigned int document, const ON_UUID& id) -> std::expected<double, Refusal> {
+inline auto solid_volume(unsigned int document, const ON_UUID& id) -> std::expected<double, Refusal> {
     return object_of(document, id).and_then(mesh_of).and_then(solid_of).transform([](const ON_Mesh& mesh) { return mesh.Volume(mesh.BoundingBox().Center()); });
 }
 
@@ -167,27 +161,21 @@ struct Fault {
     Refusal refusal;
 };
 
-auto parse_samples(std::span<const std::string_view> lines) -> std::expected<std::vector<float>, std::vector<Fault>>;
-
-namespace {
-
 struct Partition {
     std::vector<float> values;
     std::vector<Fault> faults;
 };
 
-auto parse_sample(std::string_view line) noexcept -> std::expected<float, Refusal> {
+inline auto parse_sample(std::string_view line) noexcept -> std::expected<float, Refusal> {
     float value{};
-    const auto [end, code] = std::from_chars(line.data(), std::to_address(line.end()), value);
+    const auto [end, code] = std::from_chars(std::to_address(line.begin()), std::to_address(line.end()), value);
     return code == std::errc::result_out_of_range || (code == std::errc{} && !std::isfinite(value)) ? std::unexpected{Refusal::Range}
            : code != std::errc{} || end != std::to_address(line.end())                              ? std::unexpected{Refusal::Malformed}
                                                                                                     : std::expected<float, Refusal>{value};
 }
 
-}
-
-auto parse_samples(std::span<const std::string_view> lines) -> std::expected<std::vector<float>, std::vector<Fault>> {
-    auto [values, faults] = std::ranges::fold_left(std::views::zip(std::views::iota(0uz), lines), Partition{}, [](Partition partition, const auto& entry) {
+inline auto parse_samples(std::span<const std::string_view> lines) -> std::expected<std::vector<float>, std::vector<Fault>> {
+    auto [values, faults] = std::ranges::fold_left(std::views::zip(std::views::indices(lines.size()), lines), Partition{}, [](Partition partition, const auto& entry) {
         const auto& [index, line] = entry;
         const auto sample = parse_sample(line);
         if (sample) {
@@ -242,19 +230,13 @@ struct Fault {
     std::error_code cause;
 };
 
-auto is_stale(const std::filesystem::path& source, const std::filesystem::path& baked) -> std::expected<bool, Fault>;
-
-namespace {
-
-auto write_time(const std::filesystem::path& file) noexcept -> std::expected<std::filesystem::file_time_type, std::error_code> {
+inline auto write_time(const std::filesystem::path& file) noexcept -> std::expected<std::filesystem::file_time_type, std::error_code> {
     std::error_code cause;
     const std::filesystem::file_time_type time = std::filesystem::last_write_time(file, cause);
     return cause ? std::unexpected{cause} : std::expected<std::filesystem::file_time_type, std::error_code>{time};
 }
 
-}
-
-auto is_stale(const std::filesystem::path& source, const std::filesystem::path& baked) -> std::expected<bool, Fault> {
+inline auto is_stale(const std::filesystem::path& source, const std::filesystem::path& baked) -> std::expected<bool, Fault> {
     return write_time(source)
         .transform_error([&source](std::error_code cause) { return Fault{.refusal = Refusal::Unreadable, .subject = source, .cause = cause}; })
         .and_then([&baked](std::filesystem::file_time_type source_time) {
@@ -319,9 +301,9 @@ struct std::formatter<rasm::imaging::Refusal> : std::formatter<std::string_view>
 
 template <>
 struct std::formatter<rasm::imaging::Fault> {
-    constexpr auto parse(std::format_parse_context& context) -> std::format_parse_context::iterator { return context.begin(); }
+    static constexpr auto parse(std::format_parse_context& context) -> std::format_parse_context::iterator { return context.begin(); }
 
-    auto format(const rasm::imaging::Fault& fault, std::format_context& context) const -> std::format_context::iterator {
+    static auto format(const rasm::imaging::Fault& fault, std::format_context& context) -> std::format_context::iterator {
         return std::format_to(context.out(), "sample {}: {}", fault.index, fault.refusal);
     }
 };
@@ -342,6 +324,7 @@ Entry points decode their input once, run their workflow, and translate its outc
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <expected>
 #include <format>
 #include <print>
@@ -368,12 +351,12 @@ auto parse_samples(std::span<const std::string_view> lines) -> std::expected<std
 
 template <>
 struct std::formatter<rasm::imaging::Fault> {
-    constexpr auto parse(std::format_parse_context& context) -> std::format_parse_context::iterator { return context.begin(); }
+    static constexpr auto parse(std::format_parse_context& context) -> std::format_parse_context::iterator { return context.begin(); }
 
-    auto format(const rasm::imaging::Fault& fault, std::format_context& context) const -> std::format_context::iterator;
+    static auto format(const rasm::imaging::Fault& fault, std::format_context& context) -> std::format_context::iterator;
 };
 
-auto main(int count, char** values) -> int {
+auto main(int count, char** values) -> int try {
 #pragma clang unsafe_buffer_usage begin
     const std::span arguments{values, static_cast<std::size_t>(count)};
 #pragma clang unsafe_buffer_usage end
@@ -387,18 +370,24 @@ auto main(int count, char** values) -> int {
     }
     std::println("{} samples", parsed->size());
     return EXIT_SUCCESS;
+} catch (const std::exception&) {
+    return EXIT_FAILURE;
 }
 ```
 
-`argv` arrives as a pointer and a count, so one `unsafe_buffer_usage` region holds the `std::span` built from them. Failures print to `stderr` through `std::println`, and the status comes from `EXIT_SUCCESS` and `EXIT_FAILURE`.
+`argv` arrives as a pointer and a count, so one `unsafe_buffer_usage` region holds the `std::span` built from them. Failures print to `stderr` through `std::println`, and the status comes from `EXIT_SUCCESS` and `EXIT_FAILURE`. Standard members `main` reaches throw (`std::ranges::to` or a sized `std::vector` allocating, `std::println` on a short write, a thread pool's constructor), and an exception leaving `main` calls `std::terminate`, so every `main` is a function `try` block catching `std::exception` and returning `EXIT_FAILURE`.
 
 - Entry points test an outcome once and read its value through `*` or `->` after that test, where a step inside a workflow binds
 
 C faces return their package's status enumeration, and each refusal enumerator takes the value of its status enumerator:
 
 ```cpp rhino
+#include <concepts>
+#include <cstdint>
 #include <expected>
+#include <memory>
 #include <type_traits>
+#include <utility>
 
 extern "C" {
 
@@ -415,7 +404,7 @@ typedef enum RasmRhinoStatus {
 
 namespace rasm::rhino {
 
-enum class Refusal : std::underlying_type_t<RasmRhinoStatus> {
+enum class Refusal : std::uint8_t {
     Declined = RasmRhinoStatusDeclined,
     Missing = RasmRhinoStatusMissing,
     Invalid = RasmRhinoStatusInvalid,
@@ -427,18 +416,22 @@ enum class Refusal : std::underlying_type_t<RasmRhinoStatus> {
 constexpr auto status_of(const std::expected<void, Refusal>& result) noexcept -> RasmRhinoStatus { return result ? RasmRhinoStatusDone : static_cast<RasmRhinoStatus>(result.error()); }
 
 template <typename Value>
-auto status_of(const std::expected<Value, Refusal>& result, Value* _Nonnull out) noexcept -> RasmRhinoStatus {
-    if (!result) {
-        return static_cast<RasmRhinoStatus>(result.error());
-    }
-    *out = *result;
-    return RasmRhinoStatusDone;
+    requires std::is_trivially_copyable_v<Value>
+auto status_of(const std::expected<Value, Refusal>& result, Value& out) noexcept -> RasmRhinoStatus {
+    return status_of(result.transform([&out](const Value& value) noexcept { out = value; }));
+}
+
+template <typename Owned, typename Out>
+    requires std::assignable_from<Out&, Owned*>
+auto status_of(std::expected<std::unique_ptr<Owned>, Refusal> result, Out& out) noexcept -> RasmRhinoStatus {
+    return status_of(std::move(result).transform([&out](std::unique_ptr<Owned> owned) noexcept { out = owned.release(); }));
 }
 
 }
 ```
 
 - Conversion is one `static_cast`, and `Done` exists in the status alone, as no refusal means success
-- Out parameters are written on success alone, so a refused call leaves the caller's storage as it was
+- Out parameters are references an entry binds through its `_Nonnull` pointer, written on success alone, so a refusal leaves that storage as it was
+- Owned results release their `std::unique_ptr` into the out parameter, so the caller owns the object from `Done` on
 - Values convert to their C aggregate through `transform` before `status_of`, and no text crosses, as the managed side adds a subject to the reason it maps each status to
 - Use `references/c-abi.md` for the face these entries export
