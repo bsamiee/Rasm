@@ -94,8 +94,7 @@ Actions caches and cargo state of each workflow:
 - Graph caches save whether a run passes or fails, keyed by a hash of every `*.hash` file, as those files change with plugin entries alone
 - Graph cache saves skip a hash the restored key ends with
 - Graph caches save from runs on `main` and `jdx/mise-action` tool caches from pushes to `main` alone, as a pull request's cache serves its own re-runs alone
-- Analyzer caches save from every ref, as a composite action's `actions/cache` step takes no save condition
-- `jdx/mise-action` saves hosted jobs' tools by platform, mise environment, bootstrap arguments, `mise.lock`, the environment's file, and `rust-toolchain.toml`
+- `jdx/mise-action` keys hosted jobs' tools by platform, bootstrap arguments, `mise.lock`, the `mise.ci*` environment files, and `rust-toolchain.toml`
 - Tool cache keys leave out `mise.toml` and the OS and machine mise files, as `mise.lock` pins every tool and those files change with hooks and rows no tool reads
 - GitHub-hosted jobs hold rustup and cargo homes inside the mise folder `jdx/mise-action` caches, and a restored cache holds the Rust toolchain
 - Hosted jobs restore both analyzers and mise freshness state as one entry, as an entry per analyzer overwrote the other's freshness rows

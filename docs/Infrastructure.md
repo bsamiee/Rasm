@@ -40,6 +40,7 @@ Pulumi state and operations of each stack:
 - Pulumi state sits in Pulumi Cloud for `deploy` and in local backend `file://~` for `install`
 - `codegen--pulumi` generates Hostinger and MinIO SDKs from Terraform providers `nx.metadata.pulumi.packages` names, as neither has a current npm package
 - `nx upgrade` moves each bridge that table names to its newest GitHub release and each provider to its newest registry version
+- `nx upgrade` moves each release asset `nx.metadata.pulumi.assets` names to the same asset of its repository's newest release, with the digest GitHub lists
 - Operation `up` alone creates a missing stack, as `preview` and `destroy` select an existing one
 - Operation `destroy` walks stacks in reverse order over stack state alone, refreshing nothing and running no program, as a lost machine answers neither
 - Stack `rasm` declares `Rasm` and each adopted repository with its Doppler project, environments, and branch configs
@@ -96,6 +97,7 @@ Images stacks build, push, and pull:
 - Builds run in a BuildKit container the build provider creates per client, and previews build no image
 - Docker Engine bounds its build cache by its disk-relative defaults, as deploy builds run on BuildKit builders each deploy removes
 - Locally built images lost from their machine stay in stack state until a deploy replaces their `docker-build:Image` resource
+- Pulled image tags sit in `nx.metadata.docker.images` of `infra/package.json`, and `nx upgrade` moves each to the newest tag of its form
 - Pulled images and each built image's `FROM` base take name `<tag>@<digest>` from the registry digest each deploy reads
 - Moved tags replace a pulled image, then its containers, and a moved base rebuilds its image
 - Machines remove dangling images on a weekly timer `.config/mise.machine.toml` sets, as replaced pulls and rebuilt images leave their old image untagged
