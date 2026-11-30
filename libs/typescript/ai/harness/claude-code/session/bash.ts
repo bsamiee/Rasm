@@ -1,6 +1,6 @@
 import { Shell } from '@rasm/shell';
 import type { Script } from '@rasm/shell/script';
-import { Array, Cache, Config, Context, Duration, Effect, Exit, FiberSet, FileSystem, Glob, Hash, Layer, Option, Order, Path, PlatformError, Predicate, Record, Redacted, Result, Sink, Stream, String } from 'effect';
+import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, Glob, Hash, Layer, Option, Order, Path, PlatformError, Predicate, Record, Redacted, Result, Sink, Stream, String } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import 'sh-syntax/vendors/wasm_exec';
 import { getProcessor } from 'sh-syntax/sync';
@@ -91,7 +91,6 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-code/session/bash', {
                     exec: exec(cwd),
                 };
             }),
-            fork: FiberSet.run(yield* FiberSet.make()),
         };
     }),
 }) {

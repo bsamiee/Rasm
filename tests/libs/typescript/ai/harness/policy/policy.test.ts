@@ -2,13 +2,12 @@ import { assert, it } from '@effect/vitest';
 import { Outcome } from '@rasm/agent-policy/action';
 import { Policy, type Table } from '@rasm/agent-policy/policy';
 import { environment, folder, printed, services, shell } from '@rasm/testing/policy';
-import { Array, Cause, Deferred, Duration, Effect, Exit, Fiber, MutableRef, Option } from 'effect';
+import { Array, Cause, Deferred, Effect, Exit, Fiber, MutableRef, Option } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const files = { lines: 'pattern\nPATTERN\nother\n', needle: 'PATTERN\n' };
 const caller = { call: 'call', agent: Option.none<string>() };
-const task = { ...caller, _tag: 'Task', id: 'b1', output: '/tmp/b1.output', again: Duration.infinity } as const;
 const respelled = [
     { name: 'a short flag renamed long inside a cluster keeps the value of the flag beside it', row: { program: 'grep', rename: { '-i': '--ignore-case' } }, asked: 'grep -ie PATTERN lines' },
     { name: 'a renamed flag keeps a value no reading of the script knows', row: { program: 'grep', rename: { '--regexp': '-e' } }, asked: 'grep --regexp="$(cat needle)" lines' },
@@ -49,9 +48,7 @@ const notes: Table = {
 };
 const stated: Table = { 'git.stash': { program: 'git', path: ['stash'], deny: 'hides work' }, 'git.revert': { program: 'git', path: ['revert'], deny: 'undoes work' } };
 const replaced: Table = { 'git.stash': null, 'git.revert': { program: 'git', path: ['revert'], deny: 'is replaced', values: { instead: 'read the new row' } } };
-const kinds: Table = {
-    look: { action: 'Task', decide: ({ resting }) => [{ again: resting ? Duration.minutes(5) : Duration.zero }] },
-};
+const kinds: Table = { look: { action: 'Read', subject: 'held file', deny: 'is held', values: { instead: 'read another' } } };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -128,12 +125,12 @@ it.layer(services, { excludeTestServices: true })('policy', (suite) => {
             assert.deepStrictEqual([Exit.hasInterrupts(yield* Fiber.await(deciding)), MutableRef.get(later)], [true, false]);
         }),
     );
-    suite.effect('a row over another kind of act restates it', () =>
+    suite.effect('a row over another kind of act judges it alone', () =>
         Effect.gen(function* () {
             const policy = new Policy(kinds);
-            const [watched, ended] = [yield* policy.decide({ ...task, resting: true }, environment()), yield* policy.decide({ ...task, resting: false }, environment())];
-            assert.deepStrictEqual(watched, { _tag: 'Rewrite', action: { ...task, resting: true, again: Duration.minutes(5) }, rules: ['look'], notes: [], faults: [] });
-            assert.deepStrictEqual([ended._tag, policy.appliesTo('Task'), policy.appliesTo('Read')], ['Allow', true, false]);
+            const refused = yield* policy.decide({ ...caller, _tag: 'Read', path: '/held' }, environment());
+            assert.deepStrictEqual(refused, { _tag: 'Deny', reasons: [Outcome.of(['look'], { subject: 'held file', reason: 'is held', values: { instead: 'read another' } })], notes: [], faults: [] });
+            assert.deepStrictEqual([policy.appliesTo('Read'), policy.appliesTo('Shell')], [true, false]);
         }),
     );
 });

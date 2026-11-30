@@ -6,7 +6,7 @@ import { Context, Data, DateTime, Effect, Exit, HashMap, Layer, Match, Option, S
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Command = Pick<typeof Action.cases.Shell.Type, 'command' | 'run'>;
-type Facts = Partial<Pick<Use, 'end' | 'ran' | 'rules' | 'task' | 'output' | 'commit' | 'programs' | 'changes'>>;
+type Facts = Partial<Pick<Use, 'end' | 'ran' | 'rules' | 'commit' | 'programs' | 'changes'>>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -21,8 +21,6 @@ class Use extends Data.Class<{
     readonly rules: readonly string[];
     readonly start: DateTime.Utc;
     readonly end: Option.Option<DateTime.Utc>;
-    readonly task: Option.Option<string>;
-    readonly output: Option.Option<string>;
     readonly commit: Option.Option<string>;
     readonly programs: readonly Program[];
     readonly changes: readonly Change[];
@@ -30,12 +28,7 @@ class Use extends Data.Class<{
 const Answer = Schema.Union([
     Schema.Struct({ tool: Schema.Literals(['Write', 'Edit']), result: Schema.Struct({ filePath: Schema.String, staged: Schema.optional(Schema.Boolean) }) }),
     Schema.Struct({ tool: Schema.Literal('NotebookEdit'), result: Schema.Struct({ notebook_path: Schema.String }) }),
-    Schema.Struct({ tool: Schema.Literal('Monitor'), result: Schema.Struct({ taskId: Schema.String }) }),
-    Schema.Struct({
-        tool: Schema.Literal('Bash'),
-        text: Schema.optional(Schema.String),
-        result: Schema.Struct({ backgroundTaskId: Schema.optional(Schema.String), gitOperation: Schema.optional(Schema.Struct({ commit: Schema.optional(Schema.Struct({ sha: Schema.String })) })) }),
-    }),
+    Schema.Struct({ tool: Schema.Literal('Bash'), result: Schema.Struct({ gitOperation: Schema.optional(Schema.Struct({ commit: Schema.optional(Schema.Struct({ sha: Schema.String })) })) }) }),
 ]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -49,13 +42,7 @@ const read = (tool: string, answered: Option.Option<ToolCallResult>): Facts =>
                 Match.value(answer).pipe(
                     Match.discriminator('tool')('Write', 'Edit', ({ result: { filePath, staged } }): Facts => ({ changes: staged === true ? [] : [new Change({ path: filePath, removed: false })] })),
                     Match.discriminator('tool')('NotebookEdit', ({ result: { notebook_path: path } }): Facts => ({ changes: [new Change({ path, removed: false })] })),
-                    Match.discriminator('tool')('Monitor', ({ result: { taskId } }): Facts => ({ task: Option.some(taskId) })),
-                    Match.discriminator('tool')('Bash', ({ result: { backgroundTaskId, gitOperation }, text }): Facts => ({
-                        ...(backgroundTaskId === undefined
-                            ? {}
-                            : { task: Option.some(backgroundTaskId), output: Option.flatMapNullishOr(Option.fromUndefinedOr(text), (body) => new RegExp(String.raw`^[^]*(?<=^|[\s"'\x60(])(?<output>/[^\n"'\x60]*/tasks/${RegExp.escape(backgroundTaskId)}\.output)`, 'u').exec(body)?.groups?.['output']) }),
-                        ...(gitOperation?.commit === undefined ? {} : { commit: Option.some(gitOperation.commit.sha) }),
-                    })),
+                    Match.discriminator('tool')('Bash', ({ result: { gitOperation } }): Facts => (gitOperation?.commit === undefined ? {} : { commit: Option.some(gitOperation.commit.sha) })),
                     Match.exhaustive,
                 ),
         },
@@ -94,14 +81,11 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-code/session/ledger
         return {
             uses,
             track: Effect.fnUntraced(function* <E, R>(e: Frozen<ToolCallInput>, asked: Option.Option<Command>, run: Effect.Effect<ToolCallResult, E, R>) {
-                const use = new Use({ call: e.tool_use_id, agent: Option.fromUndefinedOr(e.agentId), tool: e.tool, asked, ran: asked, rules: [], start: yield* DateTime.now, end: Option.none(), task: Option.none(), output: Option.none(), commit: Option.none(), programs: [], changes: [] });
+                const use = new Use({ call: e.tool_use_id, agent: Option.fromUndefinedOr(e.agentId), tool: e.tool, asked, ran: asked, rules: [], start: yield* DateTime.now, end: Option.none(), commit: Option.none(), programs: [], changes: [] });
                 yield* SubscriptionRef.update(uses, HashMap.set(use.call, use));
                 return yield* Effect.onExit(run, (exit) => settle(use.call, read(e.tool, Exit.getSuccess(exit))));
             }),
-            amend: (call: string, { invocations, answered, ...facts }: Pick<Facts, 'ran' | 'rules'> & { readonly invocations?: readonly Invocation[]; readonly answered?: { readonly tool: string; readonly result: ToolCallResult } }) => {
-                const [answer, parsed]: readonly [Facts, Facts] = [answered === undefined ? {} : read(answered.tool, Option.some(answered.result)), invocations === undefined ? {} : parse(invocations)];
-                return apply(call, { ...facts, ...answer, ...parsed, changes: [...(answer.changes ?? []), ...(parsed.changes ?? [])] });
-            },
+            amend: (call: string, { invocations, ...facts }: Pick<Facts, 'ran' | 'rules'> & { readonly invocations?: readonly Invocation[] }) => apply(call, { ...facts, ...(invocations === undefined ? {} : parse(invocations)) }),
         };
     }),
 }) {

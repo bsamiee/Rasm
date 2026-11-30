@@ -2,7 +2,7 @@ import { Shell } from '@rasm/shell';
 import type { Editor } from '@rasm/shell/edit';
 import type { Invocation } from '@rasm/shell/invocation';
 import type { Script } from '@rasm/shell/script';
-import { Array, Cause, Combiner, ConfigProvider, Data, Duration, Effect, Equal, Exit, type FileSystem, Filter, HashSet, Match, Number, Option, Order, Ordering, Path, Predicate, Record, Reducer, Ref, Stream, Struct } from 'effect';
+import { Array, Cause, Combiner, ConfigProvider, Data, Effect, Equal, Exit, type FileSystem, Filter, HashSet, Match, Number, Option, Order, Ordering, Path, Predicate, Record, Reducer, Ref, Stream, Struct } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import { Action, Decision, Outcome } from '#/action';
 
@@ -30,9 +30,6 @@ interface Heard {
 interface Move extends Pick<typeof Action.cases.Shell.Type, 'run'> {
     readonly notes: readonly Heard[];
 }
-interface Watch extends Pick<typeof Action.cases.Task.Type, 'again'> {
-    readonly rules: readonly string[];
-}
 interface Ensure {
     readonly ensure: Array.NonEmptyReadonlyArray<string>;
     readonly unless?: readonly string[];
@@ -40,7 +37,6 @@ interface Ensure {
 type FlagEdit = Ensure | { readonly drop: readonly string[] } | { readonly rename: Readonly<Record<string, string>> };
 interface Stated {
     readonly Shell: Denial | Edit | (Pick<Move, 'run'> & Omit<Note, 'once'>);
-    readonly Task: Pick<typeof Action.cases.Task.Type, 'again'>;
     readonly Output: never;
 }
 type Verdict<K extends Kind> = Note | (K extends keyof Stated ? Stated[K] : Denial);
@@ -86,7 +82,6 @@ const Tally = Struct.makeReducer({
     faults: Array.getReadonlyReducerConcat<string>(),
     edits: Array.getReadonlyReducerConcat<Edit & { readonly rule: string }>(),
     move: Reducer.make<Move>((self, that) => Ordering.match(byRun(self, that), { onLessThan: () => that, onEqual: () => ({ ...self, notes: [...self.notes, ...that.notes] }), onGreaterThan: () => self }), { run: 'foreground', notes: [] }),
-    watch: Reducer.make<Watch>((self, that) => Ordering.match(Duration.Order(self.again, that.again), { onLessThan: () => self, onEqual: () => ({ ...self, rules: [...self.rules, ...that.rules] }), onGreaterThan: () => that }), { again: Duration.infinity, rules: [] }),
     drop: Array.getReadonlyReducerConcat<string>(),
     rename: Record.makeReducerUnion<string, string>(Combiner.last()),
     ensure: Array.getReadonlyReducerConcat<Ensure>(),
@@ -130,18 +125,11 @@ class Policy {
 
     decide<E, R>(action: Action, environment: Effect.Effect<Environment, E, R>) {
         const { shell, others } = this.#compiled;
-        const decideOther = (other: Action) =>
+        const decided = Action.matchOrElse(action, { Shell: (call) => decideShell(call, shell, environment) }, (other) =>
             Effect.map(
                 Effect.forEach(others, (decide) => decide(other)),
-                Tally.combineAll,
-            );
-        const decided = Action.matchOrElse(
-            action,
-            {
-                Shell: (call) => decideShell(call, shell, environment),
-                Task: (task) => Effect.map(decideOther(task), ({ watch: { again, rules }, ...sum }): Result => ({ ...sum, rules, instead: Option.liftPredicate(Action.cases.Task.make({ ...task, again }), () => Duration.isFinite(again) && Duration.isPositive(again)) })),
-            },
-            (other) => Effect.map(decideOther(other), (sum): Result => ({ ...sum, rules: [], instead: Option.none() })),
+                (sums): Result => ({ ...Tally.combineAll(sums), rules: [], instead: Option.none() }),
+            ),
         );
         return Effect.flatMap(decided, ({ reasons, notes, faults, instead, rules }) =>
             Effect.map(this.#fresh(action.agent, notes), (fresh) => {
@@ -171,7 +159,6 @@ const evaluate = (rule: string) => {
         Match.when({ deny: Match.string }, ({ deny, ...said }): Partial<Tally> => ({ reasons: [Outcome.of([rule], { ...said, reason: deny })] })),
         Match.when({ run: Match.string }, ({ run, note, ...said }): Partial<Tally> => ({ move: { run, notes: [{ outcome: Outcome.of([rule], { ...said, reason: note }), once: 'call' }] } })),
         Match.when({ note: Match.string }, ({ note, once, ...said }): Partial<Tally> => ({ notes: [{ outcome: Outcome.of([rule], { ...said, reason: note }), once }] })),
-        Match.when({ again: Duration.isDuration }, ({ again }): Partial<Tally> => ({ watch: { again, rules: [rule] } })),
         Match.when({ edit: Predicate.isFunction }, ({ edit }): Partial<Tally> => ({ edits: [{ rule, edit }] })),
         Match.when({ ensure: Match.defined }, (ensure): Partial<Tally> => ({ ensure: [ensure] })),
         Match.orElse((stated): Partial<Tally> => stated),

@@ -3,8 +3,8 @@ import type { Policy } from '@rasm/agent-policy/policy';
 import { Report, Row } from '@rasm/agent-report';
 import { Shell } from '@rasm/shell';
 import type { Frozen, NextBudget, ToolCallInput, ToolCallResult } from 'claude-code';
-import { Cause, Duration, Effect, HashMap, type Layer, Match, type PlatformError, Option, Path, Predicate, Record, Schedule, Schema, SchemaGetter, Struct, SubscriptionRef } from 'effect';
-import { Engine, Delivery } from '#/engine';
+import { Cause, Effect, HashMap, type Layer, Match, type PlatformError, Option, Path, Predicate, Record, Schema, SchemaGetter, Struct, SubscriptionRef } from 'effect';
+import { Engine } from '#/engine';
 import type { Proceed } from '#/host/dispatch';
 import type { Mod } from '#/mod';
 import { Bash } from '#/session/bash';
@@ -55,31 +55,8 @@ const decide = (policy: Policy, action: Action, budget: Option.Option<NextBudget
         Effect.map(Option.getOrElse(() => ALLOW)),
         Effect.annotateLogs({ action: action._tag, call: action.call }),
     );
-const watch = Effect.fnUntraced(function* (policy: Policy, { call, agent }: Action, task: Pick<typeof Action.cases.Task.Type, 'id' | 'output'>) {
-    const [engine, bash] = yield* Effect.all([Engine, Bash]);
-    const listed = Option.match(agent, { onNone: () => Effect.succeed(true), onSome: (id) => Effect.map(engine.agents, Record.has(id)) });
-    yield* bash.fork(
-        Effect.gen(function* () {
-            const [live, running] = yield* Effect.all([listed, engine.isRunning(agent)]);
-            const decision = live ? yield* decide(policy, Action.cases.Task.make({ ...task, call, agent, resting: !running, again: Duration.infinity }), Option.none()) : ALLOW;
-            yield* Effect.forEach(decision.notes, (note) => engine.deliver(Delivery.Message({ text: report(note), agent })), { discard: true });
-            return Decision.$is('Rewrite')(decision) && Action.guards.Task(decision.action) ? decision.action.again : Duration.infinity;
-        }).pipe(
-            Effect.repeat({
-                while: Duration.isFinite,
-                schedule: Schedule.forever.pipe(
-                    Schedule.setInputType<Duration.Duration>(),
-                    Schedule.addDelay(({ input }) => Effect.succeed(input)),
-                ),
-            }),
-            Effect.catchCause((cause) => Effect.logWarning('task watch failed', cause).pipe(Effect.annotateLogs({ task: task.id }))),
-        ),
-    );
-});
 const monitor = Effect.fnUntraced(function* (e: Frozen<ToolCallInput>, command: string) {
-    const [engine, ledger] = yield* Effect.all([Engine, Ledger]);
-    const called = yield* engine.callTool({ tool: 'Monitor', input: { command, description: Predicate.isString(e['description']) ? e['description'] : command, ...(Predicate.isNumber(e['timeout']) ? { timeout_ms: e['timeout'] } : {}) }, ...Struct.pick(e, ['agentId']) });
-    yield* ledger.amend(e.tool_use_id, { answered: { tool: 'Monitor', result: called } });
+    const called = yield* Engine.use((engine) => engine.callTool({ tool: 'Monitor', input: { command, description: Predicate.isString(e['description']) ? e['description'] : command, ...(Predicate.isNumber(e['timeout']) ? { timeout_ms: e['timeout'] } : {}) }, ...Struct.pick(e, ['agentId']) }));
     return Match.value(called).pipe(
         Match.withReturnType<ToolCallResult>(),
         Match.when({ deny: Match.string }, (refused) => refused),
@@ -114,7 +91,7 @@ const inspect = (policy: Policy, e: Frozen<ToolCallInput>, budget: NextBudget, r
         onNone: () => Effect.succeed(result),
         onSome: (text) => Effect.map(decide(policy, Action.cases.Output.make({ call: e.tool_use_id, agent: Option.fromUndefinedOr(e.agentId), tool: e.tool, text, readOnly: result.isReadOnly === true }), Option.some(budget)), ({ notes }) => attach(result, notes)),
     });
-const trace = Effect.fnUntraced(function* (policy: Policy, action: typeof Action.cases.Shell.Type) {
+const trace = Effect.fnUntraced(function* (action: typeof Action.cases.Shell.Type) {
     const [ledger, bash, shell] = yield* Effect.all([Ledger, Bash, Shell]);
     const use = HashMap.get(yield* SubscriptionRef.get(ledger.uses), action.call);
     const { environment, path } = yield* bash.shell(action.agent);
@@ -130,7 +107,6 @@ const trace = Effect.fnUntraced(function* (policy: Policy, action: typeof Action
             ),
         { discard: true },
     );
-    yield* Effect.forEach(Option.toArray(Option.flatMap(use, ({ task, output }) => Option.filter(Option.all({ id: task, output }), () => policy.appliesTo('Task')))), (task) => watch(policy, action, task), { discard: true });
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -146,7 +122,7 @@ function enforce(policy: Policy): Mod<Layer.Success<typeof Bash.layer>, Layer.Er
                 const shell = Option.filter(action, Action.guards.Shell);
                 const ran = Option.match(action, { onNone: () => proceed(called), onSome: (held) => judge(policy, called, proceed, held) }).pipe(Effect.flatMap((answered) => inspect(policy, called, proceed.budget, answered)));
                 const result = yield* Ledger.use((ledger) => ledger.track(called, Option.map(shell, Struct.pick(['command', 'run'])), ran));
-                yield* Effect.forEach(Option.toArray(Option.filter(shell, () => result.deny === undefined)), (held) => trace(policy, held), { discard: true });
+                yield* Effect.forEach(Option.toArray(Option.filter(shell, () => result.deny === undefined)), trace, { discard: true });
                 return result;
             }),
         },
