@@ -187,7 +187,7 @@ extension NSWorkspace {
                 await opening
                 ? Task.race {
                     let dictionary: ScriptingDictionary
-                    switch await Result({ () async throws(ApplicationFailure) in try await dictionaries.dictionary(of: installation) }) {
+                    switch await Result(catching: { () async throws(ApplicationFailure) -> ScriptingDictionary in try await dictionaries.dictionary(of: installation) }) {
                         case .success(let read): dictionary = read
                         case .failure(let failure): return [.failed(failure: failure)]
                     }

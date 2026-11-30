@@ -100,8 +100,11 @@ extension InputRoute {
             return chords.contains(chord) ? "key code \(chord.x) with \(held.map(\.rawValue).formatted())" : nil
         }
         guard claimed.isEmpty else { throw ApplicationFailure(subject: "\(claimed.formatted()) on the \(subject)", reason: .systemShortcut) }
-        let focused = WindowServerConnection.focusedProcesses()
-        let focus: (front: pid_t?, keyFocus: pid_t?)? = try tapped ? (focused.front.get(), focused.keyFocus.get()) : nil
+        let holders: (front: Result<pid_t?, ApplicationFailure>, keyFocus: Result<pid_t?, ApplicationFailure>)? = tapped ? WindowServerConnection.focusedProcesses() : nil
+        let focus: (front: pid_t?, keyFocus: pid_t?)? = try holders.map {
+            (held: (front: Result<pid_t?, ApplicationFailure>, keyFocus: Result<pid_t?, ApplicationFailure>)) throws(ApplicationFailure) -> (front: pid_t?, keyFocus: pid_t?) in
+            (try held.front.get(), try held.keyFocus.get())
+        }
         if let focus, pointing, focus.front != process {
             throw ApplicationFailure(subject: subject, reason: .frontElsewhere(focus.front.flatMap(NSRunningApplication.init(processIdentifier:))?.localizedName))
         }

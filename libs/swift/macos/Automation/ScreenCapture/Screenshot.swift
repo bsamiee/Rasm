@@ -272,7 +272,7 @@ extension CGImage {
     }
 
     func drew(after first: CGImage, _ second: CGImage) -> Bool {
-        let bitmaps: [[UInt8]] = [first, second, self].map { (image: Self) -> [UInt8] in
+        let bitmaps: [[UInt8]] = [first, second, self].map { image -> [UInt8] in
             var bytes: [UInt8] = Array(repeating: 0, count: image.width * image.height * 4)
             unsafe rendering.render(
                 CIImage(cgImage: image),

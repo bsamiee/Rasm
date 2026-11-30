@@ -1,5 +1,6 @@
 package import AppKit
 @unsafe @preconcurrency import ApplicationServices
+import CasePathsCore
 import Encoding
 import Processes
 import Synchronization
