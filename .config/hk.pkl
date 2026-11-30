@@ -274,7 +274,7 @@ hooks {
       ["conventional-commit"] {
         check = new CommandSpec {
           command =
-            #"hk util check-conventional-commit --allowed-scopes="$(node -p "Object.keys(require('nx/src/project-graph/nx-deps-cache').readProjectGraphCache().projectGraph.nodes).join()" 2>/dev/null || nx show projects --json | jq -r 'join(",")')" "{{commit_msg_file}}""#
+            #"scopes="$(jq -r '.nodes | keys | join(",")' "${NX_WORKSPACE_DATA_DIRECTORY:-.nx/workspace-data}/project-graph.json" 2>/dev/null || nx show projects --json | jq -r 'join(",")')"; [ -n "$scopes" ] || { printf 'commit-msg: no project list, as the Nx graph does not load: run nx show projects and fix the error it prints\n' >&2; exit 1; }; hk util check-conventional-commit --allowed-scopes="$scopes" "{{commit_msg_file}}""#
           effect = "read"
         }
       }
