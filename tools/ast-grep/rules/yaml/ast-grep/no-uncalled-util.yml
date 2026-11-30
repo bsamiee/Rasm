@@ -4,8 +4,9 @@ severity: error
 rule:
     kind: &pair block_mapping_pair, flow_pair
     all:
-        - inside: { stopBy: end, kind: document, has: { kind: &node 'block_node, flow_node', has: { kind: &map 'block_mapping, flow_mapping', has: { kind: *pair, has: { field: key, regex: '^["'']?language["'']?$' } } } } }
-        - inside: { kind: *map, inside: { kind: *node, inside: { kind: *pair, has: { field: key, regex: '^["'']?utils["'']?$' } } } }
+        - not: { not: { has: { field: value, has: { kind: 'block_mapping, flow_mapping, alias' } } } }
+        - inside: { kind: &map 'block_mapping, flow_mapping', inside: { kind: &node 'block_node, flow_node', inside: { kind: *pair, has: { field: key, regex: '^["'']?utils["'']?$' } } } }
+        - inside: { stopBy: end, kind: document, has: { kind: *node, has: { kind: *map, has: { kind: *pair, has: { field: key, regex: '^["'']?language["'']?$' } } } } }
         - has: { field: key, pattern: $UTIL }
         - not:
               inside:
