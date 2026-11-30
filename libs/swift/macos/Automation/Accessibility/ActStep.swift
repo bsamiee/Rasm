@@ -233,11 +233,35 @@ package struct ActStep: Decodable, Hashable, Sendable, CustomStringConvertible {
     let action: Action
     let from: InputRoute.Kind?
 
-    init(_ action: Action, from: InputRoute.Kind? = nil) {
-        self.action = action
-        self.from = from
-    }
+    package var description: String { describe(placing: true) }
 
+    func describe(placing: Bool) -> String {
+        switch action {
+            case .press(_, let action): return "press of \(action)"
+            case .set(_, let value): return "value \(value)"
+            case .select(_, let range): return "selection of \(range)"
+            case .replace(_, let range, let text): return "replacement of \(range) with \(text.debugDescription)"
+            case .input(let contact, let path, _, _, let modifiers, let schedule, let edges, _):
+                let edge: Input.Edge? = edges.count == 1 ? edges.first : nil
+                let pen: Bool = path.contains { aim in aim[case: \.point].map { sample in sample.pressure != nil || sample.tilt != nil } == true }
+                let (gesture, times): (String, Int) =
+                    switch (contact, edge, path.count > 1, pen, schedule.count) {
+                        case (_, .some(let edge), _, _, _): ("\(contact) \(edge.rawValue)", schedule.count)
+                        case (.button, .none, true, true, _): ("pen stroke", 1)
+                        case (.button, .none, true, false, _): ("\(contact) drag", 1)
+                        case (.button, .none, false, _, 2): ("\(contact) double click", 1)
+                        case (.button, .none, false, _, let count): ("\(contact) click", count)
+                        case (.hover, .none, _, _, _), (.wheel, .none, _, _, _), (.key, .none, _, _, _), (.modifiers, .none, _, _, _): ("\(contact)", schedule.count)
+                    }
+                let held: String? = modifiers.isEmpty ? nil : "with \(Modifier.allCases.filter(modifiers.contains).map(\.rawValue).formatted())"
+                let start: String? = placing ? path.first?[case: \.point].map { sample in "\(path.count > 1 ? "from" : "at") \(sample)" } : nil
+                let end: String? = placing ? path.dropFirst().last?[case: \.point].map { sample in "to \(sample)" } : nil
+                return [gesture, held, start, end, times > 1 ? "\(times) times" : nil].compactMap(\.self).joined(separator: " ")
+        }
+    }
+}
+
+extension ActStep {
     package init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         let deadline: Double = NSAppleEventDescriptor.replyDeadline / .milliseconds(1)
@@ -342,33 +366,6 @@ package struct ActStep: Decodable, Hashable, Sendable, CustomStringConvertible {
         }
         let broken: [Rule] = rules.filter(\.broken)
         guard broken.isEmpty else { throw DecodingError.dataCorruptedError(forKey: broken[0].key, in: fields, debugDescription: broken.map(\.rule).formatted()) }
-    }
-
-    package var description: String { describe(placing: true) }
-
-    func describe(placing: Bool) -> String {
-        switch action {
-            case .press(_, let action): return "press of \(action)"
-            case .set(_, let value): return "value \(value)"
-            case .select(_, let range): return "selection of \(range)"
-            case .replace(_, let range, let text): return "replacement of \(range) with \(text.debugDescription)"
-            case .input(let contact, let path, _, _, let modifiers, let schedule, let edges, _):
-                let edge: Input.Edge? = edges.count == 1 ? edges.first : nil
-                let pen: Bool = path.contains { aim in aim[case: \.point].map { sample in sample.pressure != nil || sample.tilt != nil } == true }
-                let (gesture, times): (String, Int) =
-                    switch (contact, edge, path.count > 1, pen, schedule.count) {
-                        case (_, .some(let edge), _, _, _): ("\(contact) \(edge.rawValue)", schedule.count)
-                        case (.button, .none, true, true, _): ("pen stroke", 1)
-                        case (.button, .none, true, false, _): ("\(contact) drag", 1)
-                        case (.button, .none, false, _, 2): ("\(contact) double click", 1)
-                        case (.button, .none, false, _, let count): ("\(contact) click", count)
-                        case (.hover, .none, _, _, _), (.wheel, .none, _, _, _), (.key, .none, _, _, _), (.modifiers, .none, _, _, _): ("\(contact)", schedule.count)
-                    }
-                let held: String? = modifiers.isEmpty ? nil : "with \(Modifier.allCases.filter(modifiers.contains).map(\.rawValue).formatted())"
-                let start: String? = placing ? path.first?[case: \.point].map { sample in "\(path.count > 1 ? "from" : "at") \(sample)" } : nil
-                let end: String? = placing ? path.dropFirst().last?[case: \.point].map { sample in "to \(sample)" } : nil
-                return [gesture, held, start, end, times > 1 ? "\(times) times" : nil].compactMap(\.self).joined(separator: " ")
-        }
     }
 }
 
@@ -785,7 +782,7 @@ extension ActStep {
             }
         let step: Double? = read.element.facts[kAXValueIncrementAttribute]?.number.flatMap { (step: Double) -> Double? in step > 0 ? step : nil }
         let toggled = { (tried: [Delivery.Attempt]) throws(ApplicationFailure) -> Plan in
-            let pressed: Plan = try ActStep(.press(ref: ref, action: kAXPressAction), from: from).plan(on: element, presented: presented)
+            let pressed: Plan = try ActStep(action: .press(ref: ref, action: kAXPressAction), from: from).plan(on: element, presented: presented)
             let readBack: ReadBack = .value(attribute: attribute, before: shown, after: value)
             let course: Course =
                 switch pressed.course {
@@ -1060,7 +1057,7 @@ extension ActStep {
                     (meaning, meant) = (takes || read.element.role.map([kAXWindowRole, kAXApplicationRole].contains) == true ? nil : parent, takes ? current : nil)
                 }
                 let named: Int? = if let meant { await watch.reference(of: meant) } else { nil }
-                let pressed: Plan? = if let meant, let named { try ActStep(.press(ref: named, action: kAXPressAction), from: from).plan(on: meant, presented: false) } else { nil }
+                let pressed: Plan? = if let meant, let named { try ActStep(action: .press(ref: named, action: kAXPressAction), from: from).plan(on: meant, presented: false) } else { nil }
                 let answered: Bool = pressed.map { (pressed: Plan) -> Bool in pressed.course.is(\.proven) || pressed.course.is(\.answered) } == true
                 resolution = answered ? named.map { (ref: Int) -> Delivery.Resolved in Delivery.Resolved(ref: ref, effect: effect) } : nil
                 planned =
