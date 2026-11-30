@@ -32,7 +32,6 @@ steps {
   }
   ["check-symlinks"] = Builtins.check_symlinks
   ["clang-format"] = (Builtins.clang_format) {
-    depends = "ast-grep"
     glob = "**/*.{c,cpp,cppm,ixx,cc,cxx,m,mm,hpp,hh,hxx,h,ipp,inl,tpp}"
     local style = "--style=file:.config/.clang-format"
     batch = true
@@ -67,7 +66,6 @@ steps {
   ["editorconfig-checker"] = (Builtins.editorconfig_checker) {
     glob = "**/*.{csproj,fsproj,vbproj,props,targets,slnx,pkl,plist,entitlements}"
     local checker = List("editorconfig-checker", "-format", "gcc", "-no-color")
-    depends = "ast-grep"
     check { command { argv = checker + List("{{files}}") } }
     fix { command { argv = checker + List("-fix", "{{files}}") } }
     diagnostic_format = "gcc"
@@ -92,7 +90,6 @@ steps {
         "--cache-dir",
         ".cache/gersemi",
       )
-    depends = "ast-grep"
     check_diff = new CommandSpec {
       command = new Command { argv = gersemi + List("--check", "--diff", "{{files}}") }
       effect = "read"
@@ -103,7 +100,6 @@ steps {
     }
   }
   ["google-java-format"] = (Builtins.google_java_format) {
-    depends = "ast-grep"
     check {
       command {
         argv =
@@ -118,7 +114,6 @@ steps {
   ["hk"] = Builtins.hk_validate
   ["jactionlint"] = (Builtins.jactionlint) {
     local jactionlint = List("jactionlint", "--strict-exit")
-    depends = "ast-grep"
     check { command { argv = jactionlint + List("--format", "gcc", "{{files}}") } }
     check_diff {
       command {
@@ -183,11 +178,9 @@ steps {
   }
   local claudeCode = List("libs/typescript/ai/harness/claude-code", "plugins/claude")
   ["oxlint"] = (Builtins.ox_lint) {
-    depends = "ast-grep"
     exclude = claudeCode
   }
   ["oxlint-claude-code"] = (Builtins.ox_lint) {
-    depends = "ast-grep"
     glob =
       claudeCode.flatMap((folder) ->
         (Builtins.ox_lint.glob as List<String>).map((files) -> "\(folder)/\(files)")
@@ -198,10 +191,9 @@ steps {
     depends = List("oxlint", "oxlint-claude-code", "ryl", "stylelint")
   }
   ["pkl-format"] = (Builtins.pkl_format) { depends = "editorconfig-checker" }
-  ["ruff"] = (Builtins.ruff) { depends = "ast-grep" }
+  ["ruff"] = (Builtins.ruff)
   ["ruff-format"] = (Builtins.ruff_format) { depends = "ruff" }
   ["rustfmt"] = (Builtins.rustfmt) {
-    depends = "ast-grep"
     local rustfmt =
       List("rustfmt", "--config-path", ".config/rustfmt.toml", "--config", "skip_children=true")
     batch = true
@@ -218,10 +210,9 @@ steps {
     fix { command { argv = ryl + List("--fix", "{{files}}") } }
     diagnostic_format = "stylish"
   }
-  ["shellcheck"] = (Builtins.shellcheck) { depends = "ast-grep" }
+  ["shellcheck"] = (Builtins.shellcheck)
   ["shfmt"] = (Builtins.shfmt) { depends = "shellcheck" }
   ["stylelint"] = (Builtins.stylelint) {
-    depends = "ast-grep"
     local stylelint =
       List("stylelint", "--config", ".config/stylelint.config.ts", "--max-warnings", "0")
     env { ["NODE_OPTIONS"] = "--throw-deprecation" }
@@ -229,7 +220,6 @@ steps {
     fix { command { argv = stylelint + List("--fix", "{{files}}") } }
   }
   ["tombi"] = (Builtins.tombi) {
-    depends = "ast-grep"
     check {
       command { argv = List("tombi", "lint", "--quiet", "--error-on-warnings", "{{files}}") }
     }
@@ -256,7 +246,6 @@ steps {
       }
     }
     ["swiftlint"] = (Builtins.swiftlint) {
-      depends = "ast-grep"
       local swiftlint = List("swiftlint", "lint", "--quiet", "--config", ".config/swiftlint.yml")
       check { command { argv = swiftlint + List("{{files}}") } }
       fix { command { argv = swiftlint + List("--fix", "{{files}}") } }
@@ -281,7 +270,6 @@ steps {
     }
     ["xcprojformatter"] {
       glob = "**/project.xcproj"
-      depends = "ast-grep"
       check_diff = new CommandSpec {
         command = new Command {
           argv = List("hk", "util", "format-diff", "{{files}}", "--", "xcrun", "xcprojformatter")
