@@ -85,12 +85,6 @@
         }
     },
     "targetDefaults": {
-        "{deploy,dry-run}--pulumi": {
-            "configurations": {
-                "release": { "args": "--production" },
-                "converged": { "args": "--expect-no-changes" }
-            }
-        },
         "@nx/js:release-publish": {
             "executor": "@rasm/nx:publish",
             "dependsOn": ["pack--*"],

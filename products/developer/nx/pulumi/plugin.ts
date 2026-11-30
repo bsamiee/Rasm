@@ -14,7 +14,12 @@ const CLEAN: TargetConfiguration = {
     configurations: { cache: { commands: [REMOVED] } },
     metadata: { description: `Under configuration cache, removes every plugin the Pulumi CLI downloaded into its home with ${REMOVED.join(' ')}, keeping the stacks, backups, and history of its local backend, which are state`, help: { command: 'pulumi plugin rm --help', example: { args: [] } } },
 };
-const VERBS = { install: { args: ['install'], ordered: true }, deploy: { args: ['deploy'], ordered: true }, 'dry-run': { args: ['deploy', '--operation=preview'], ordered: false } } as const;
+const STACKED = { release: { args: '--production' }, converged: { args: '--expect-no-changes' } } as const;
+const VERBS = {
+    install: { args: ['install'], ordered: true, configurations: {} },
+    deploy: { args: ['deploy'], ordered: true, configurations: STACKED },
+    'dry-run': { args: ['deploy', '--operation=preview'], ordered: false, configurations: STACKED },
+} as const;
 const SDK = { folder: 'sdks', language: 'nodejs', dependencies: ['@pulumi/pulumi', '@types/node'], compilers: ['typescript'] } as const;
 const TABLE = 'nx.metadata.pulumi.packages';
 
@@ -131,12 +136,13 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
             : {};
         const written = Record.keys(packaged['codegen'] ?? {}).map((tool) => `codegen--${tool}`);
         const generated = hosted ? written.map((target) => ({ projects: [program], target })) : ['codegen--*'];
-        const verbs = Record.map(VERBS, ({ args, ordered }, verb): Readonly<Record<string, TargetConfiguration>> => {
+        const verbs = Record.map(VERBS, ({ args, ordered, configurations }, verb): Readonly<Record<string, TargetConfiguration>> => {
             const command = ['node', posix.relative(root, entry), ...args].map(quoteShellArg).join(' ');
             return {
                 pulumi: {
                     command,
                     options: { cwd: root },
+                    configurations,
                     dependsOn: [...generated, ...(ordered ? [...(hosted || !tracked.has(entry) ? ['build--*'] : []), ...(!hosted && (!tracked.has(entry) || built[program] === true) ? ['^build--*'] : []), `^${verb}--*`, ...(hosted ? [{ projects: [program], target: `${verb}--*` }] : [])] : [])],
                     parallelism: false,
                     inputs: [
