@@ -292,6 +292,7 @@
           "Microsoft.Extensions.Primitives": "[10.0.15, 11.0.0)",
           "NLog": "[6.2.2, )",
           "NLog.Extensions.Logging": "[6.3.0, )",
+          "NLog.Targets.AtomicFile": "[6.2.2, )",
           "OpenTelemetry": "[1.20.1, 1.21.0)",
           "OpenTelemetry.Api": "[1.20.1, 1.21.0)",
           "OpenTelemetry.Api.ProviderBuilderExtensions": "[1.20.1, 1.21.0)",
@@ -505,6 +506,15 @@
         "dependencies": {
           "Microsoft.Extensions.Configuration.Abstractions": "10.0.0",
           "Microsoft.Extensions.Logging": "10.0.0",
+          "NLog": "6.2.2"
+        }
+      },
+      "NLog.Targets.AtomicFile": {
+        "type": "CentralTransitive",
+        "requested": "[6.2.2, )",
+        "resolved": "6.2.2",
+        "contentHash": "RrX67lNu9DjmnZBjEaY8O/uT3wyi0EVpusf/5mABYPadyBBfYxnjtsG/qcxo6zAcLSTxgHO30JBgr31hA9UPFg==",
+        "dependencies": {
           "NLog": "6.2.2"
         }
       },

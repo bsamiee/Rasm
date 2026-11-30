@@ -117,6 +117,15 @@
           "NLog": "6.2.2"
         }
       },
+      "NLog.Targets.AtomicFile": {
+        "type": "Direct",
+        "requested": "[6.2.2, )",
+        "resolved": "6.2.2",
+        "contentHash": "RrX67lNu9DjmnZBjEaY8O/uT3wyi0EVpusf/5mABYPadyBBfYxnjtsG/qcxo6zAcLSTxgHO30JBgr31hA9UPFg==",
+        "dependencies": {
+          "NLog": "6.2.2"
+        }
+      },
       "OpenTelemetry": {
         "type": "Direct",
         "requested": "[1.20.1, 1.21.0)",

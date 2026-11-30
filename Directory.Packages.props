@@ -637,7 +637,7 @@
     <ItemGroup Label="Observability">
         <PackageVersion Include="NLog"                                                    Version="6.2.2" />                               <!-- Logging framework with layouts, targets, and routing rules -->
         <PackageVersion Include="NLog.Extensions.Logging"                                 Version="6.3.0" />                               <!-- Logger provider routing Microsoft logging calls into NLog targets -->
-        <PackageVersion Include="NLog.Targets.ConcurrentFile"                             Version="6.2.2" />                               <!-- File target several processes append to, archived by size and period -->
+        <PackageVersion Include="NLog.Targets.AtomicFile"                                 Version="6.2.2" />                               <!-- File target several processes append to through the OS atomic append -->
         <PackageVersion Include="OpenTelemetry"                                           Version="1.21.0" />                              <!-- Telemetry SDK implementing traces, metrics, and logs collection -->
         <PackageVersion Include="OpenTelemetry.Api"                                       Version="1.21.0" />                              <!-- Tracing, metrics, baggage, and context propagation API for instrumented libraries -->
         <PackageVersion Include="OpenTelemetry.Api.ProviderBuilderExtensions"             Version="1.21.0" />                              <!-- Provider builder contracts shared by the SDK and instrumentation libraries -->

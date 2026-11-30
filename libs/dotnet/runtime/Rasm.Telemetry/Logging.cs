@@ -17,8 +17,8 @@ namespace Rasm.Telemetry;
 
 [SmartEnum<string>]
 public sealed partial class LogTarget {
-    public static readonly LogTarget File = new("file", static (file, name, record) => new FileTarget {
-        FileName = Layout.FromLiteral(Path.Join(file.Directory, string.Create(CultureInfo.InvariantCulture, $"{name}.{Environment.ProcessId}.log"))),
+    public static readonly LogTarget File = new("file", static (file, name, record) => new AtomicFileTarget {
+        FileName = Layout.FromLiteral(Path.Join(file.Directory, $"{name}.log")),
         ArchiveAboveSize = file.Size,
         ArchiveEvery = file.Age,
         MaxArchiveFiles = file.Files - 1,
@@ -33,12 +33,12 @@ public sealed partial class LogTarget {
 public sealed record LogFile(LogTarget Target, string Directory, long Size, FileArchivePeriod Age, int Files) {
     public const string OutputSetting = "OUTPUT_DIR";
 
-    public static LogFile Default => new(LogTarget.File, UserDirectory, 8L << 20, FileArchivePeriod.Day, 7);
+    public static LogFile Default(string name) => new(LogTarget.File, UserDirectory(name), 8L << 20, FileArchivePeriod.Day, 7);
 
-    public static string UserDirectory =>
-        OperatingSystem.IsMacOS() ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Logs")
-        : OperatingSystem.IsWindows() ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "logs")
-        : Environment.GetEnvironmentVariable("XDG_STATE_HOME") ?? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state");
+    public static string UserDirectory(string name) =>
+        OperatingSystem.IsMacOS() ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Logs", name)
+        : OperatingSystem.IsWindows() ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), name, "Logs")
+        : Path.Join(Environment.GetEnvironmentVariable("XDG_STATE_HOME") ?? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state"), name);
 }
 
 public sealed record SettingRejection(string Setting, string Value, string Accepted);
@@ -66,7 +66,7 @@ public sealed record LogSettings(LogFile File, Seq<LoggerFilterRule> Rules, Seq<
     // --- [READS]
 
     public static LogSettings Read(IConfiguration settings, string name, Seq<string> roots) {
-        (LogFile file, Seq<SettingRejection> refused) = Rows.Fold((File: LogFile.Default, Refused: Seq<SettingRejection>()), (read, row) =>
+        (LogFile file, Seq<SettingRejection> refused) = Rows.Fold((File: LogFile.Default(name), Refused: Seq<SettingRejection>()), (read, row) =>
             Optional(settings[row.Setting]).Match(
                 Some: text => row.Parsed(text, read.File).Match(Some: file => (file, read.Refused), None: () => (read.File, read.Refused.Add(new SettingRejection(row.Setting, text, row.Accepted)))),
                 None: () => read));
