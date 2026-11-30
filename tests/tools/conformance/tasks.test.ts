@@ -58,9 +58,9 @@ describe('tasks', () => {
         expect(reported(await checked(lib, project('root', { root: '.', targets: { clean: { executor: 'nx:noop' }, 'build--tsc': run({ cache: true, outputs: ['{projectRoot}'] }) } })), rows)).toStrictEqual(rows);
     });
 
-    it('reports a task cycle and a cached task depending on clean', async () => {
-        const rows = ['workspace | Task cycle lib:', 'lib | lib:build--tsc is cached and depends on a clean task'];
-        expect(reported(await checked(cleaned('lib', { first: run({ dependsOn: ['second'] }), second: run({ dependsOn: ['first'] }), 'build--tsc': run({ cache: true, dependsOn: ['clean'] }) })), rows)).toStrictEqual(rows);
+    it('reports a cached task depending on clean', async () => {
+        const rows = ['lib | lib:build--tsc is cached and depends on a clean task'];
+        expect(reported(await checked(cleaned('lib', { 'build--tsc': run({ cache: true, dependsOn: ['clean'] }) })), rows)).toStrictEqual(rows);
     });
 
     it('reports cached outputs git tracks under a configuration or holding another cached output, an output outside the workspace, and outputs in a project without clean', async () => {

@@ -47,6 +47,7 @@ How `nx affected` reaches tasks:
 ## [04]-[EXECUTION]
 
 Task runs and their order:
+- Runs stop before their first task on a task cycle, unless `NX_IGNORE_CYCLES` or `--nxIgnoreCycles` is set, and on a continuous dependency either end of which sets `parallelism: false`
 - Nx runs one batch at a time, starts no other task while it runs, and stores its results when it ends
 - Targets running `xcodebuild` set `parallelism: false`, as builds into one build folder queue behind each other
 - Concurrent first package resolutions into one build folder can fail

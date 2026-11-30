@@ -4,10 +4,9 @@ import { createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, readNxJson } from '@nx/devkit';
 import { createTaskId, getTargetInputs, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { above, below, inside } from '@rasm/nx/inference';
-import { Array, Config, ConfigProvider, DateTime, Effect, Formatter, Function, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
+import { Array, Config, ConfigProvider, DateTime, Effect, Function, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { getInputs } from 'nx/src/hasher/task-hasher';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
-import { assertTaskGraphDoesNotContainInvalidTargets, findCycle } from 'nx/src/tasks-runner/task-graph-utils';
 import { createGitIgnoreChecker } from 'nx/src/utils/ignore';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -43,7 +42,7 @@ export default createConformanceRule<{ readonly clean: string }>({
     name: 'tasks',
     category: 'reliability',
     description:
-        'Plans every target of every project as Nx runs it with no task cycle; keeps each output of a cached target, under each configuration, in a folder git ignores and apart from the outputs of every other cached target, as a replay deletes and restores it; gives every project declaring outputs a `clean` target no cached task depends on; and keeps the checkout, home, or temporary folder, a user or host name segment, and a past timestamp out of every project caching a target and out of every variable a cached task hashes, and a path outside the workspace out of the input filesets, outputs, working folder, and hashed variables of every cached target, as one remote cache serves every runner',
+        'Keeps each output of a cached target, under each configuration, in a folder git ignores and apart from the outputs of every other cached target, as a replay deletes and restores it; gives every project declaring outputs a `clean` target no cached task depends on; and keeps the checkout, home, or temporary folder, a user or host name segment, and a past timestamp out of every project caching a target and out of every variable a cached task hashes, and a path outside the workspace out of the input filesets, outputs, working folder, and hashed variables of every cached target, as one remote cache serves every runner',
     implementation: ({ tree, projectGraph, ruleOptions: { clean } }) => {
         const { root } = tree;
         const outside = (path: string) => !inside(root)(resolve(root, path));
@@ -66,10 +65,6 @@ export default createConformanceRule<{ readonly clean: string }>({
         const cleaning = new Set(Object.values(graph.tasks).flatMap(({ id, target }) => (target.target === clean ? [id, ...(edges[id] ?? [])] : [])));
         const reached = reaching(edges, cleaning);
         const found = [
-            ...Array.fromNullishOr(findCycle(graph)).map((cycle) => ({ workspaceViolation: true, message: `Task cycle ${cycle.join(' -> ')}, drop one dependsOn entry of it` })),
-            ...Result.try(() => assertTaskGraphDoesNotContainInvalidTargets(graph))
-                .pipe(Result.getFailure, Option.toArray)
-                .map((cause) => ({ workspaceViolation: true, message: Error.isError(cause) ? cause.message : Formatter.format(cause) })),
             ...Object.values(graph.tasks)
                 .filter(({ id, cache }) => cache && !cleaning.has(id) && reached.has(id))
                 .map(({ id, target }) => ({ sourceProject: target.project, message: `${id} is cached and depends on a ${clean} task, which deletes outputs before every replay, drop that dependsOn entry` })),
