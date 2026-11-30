@@ -10,17 +10,15 @@ import SPI
 
 let messagingTimeout: Duration = .seconds(1)
 let numberFormat: FloatingPointFormatStyle<Double> = FloatingPointFormatStyle(locale: Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.significantDigits(1...17))
-let frameAttribute: String = "AXFrame"
-let manualAccessibilityAttribute: String = "AXManualAccessibility"
 let userInputLabelsAttribute: String = NSAccessibility.Attribute.userInputLabels.rawValue
 let fullScreenAttribute: String = NSAccessibility.Attribute.fullScreen.rawValue
 let sectionsAttribute: String = NSAccessibility.Attribute.sections.rawValue
 let contentSizeAttribute: String = NSAccessibility.Attribute.contentSize.rawValue
-let frameAttributes: [String] = [frameAttribute, NSAccessibility.Attribute.activationPoint.rawValue]
+let frameAttributes: [String] = [kAXFrameAttribute, NSAccessibility.Attribute.activationPoint.rawValue]
 let elementAttributes: [String] = [
     kAXRoleAttribute, kAXSubroleAttribute, kAXRoleDescriptionAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXIdentifierAttribute, kAXDOMIdentifierAttribute,
     userInputLabelsAttribute, kAXValueAttribute, kAXEnabledAttribute, kAXFocusedAttribute, kAXSelectedAttribute, kAXParentAttribute, kAXChildrenAttribute,
-    kAXTitleUIElementAttribute, kAXPlaceholderValueAttribute, kAXExpandedAttribute, kAXVisibleCharacterRangeAttribute, frameAttribute,
+    kAXTitleUIElementAttribute, kAXPlaceholderValueAttribute, kAXExpandedAttribute, kAXVisibleCharacterRangeAttribute, kAXFrameAttribute,
 ]
 let windowAttributes: [String] =
     elementAttributes + [
@@ -33,7 +31,7 @@ let webAttributes: [String] = [
 let menuAttributes: [String] = [
     kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXIdentifierAttribute, kAXEnabledAttribute, kAXSelectedAttribute,
     kAXMenuItemCmdCharAttribute, kAXMenuItemCmdVirtualKeyAttribute, kAXMenuItemCmdGlyphAttribute, kAXMenuItemCmdModifiersAttribute, kAXMenuItemMarkCharAttribute, kAXURLAttribute,
-    kAXChildrenAttribute, kAXParentAttribute, frameAttribute,
+    kAXChildrenAttribute, kAXParentAttribute, kAXFrameAttribute,
 ]
 private let declaredActions: Set<String> = [
     kAXPressAction, kAXIncrementAction, kAXDecrementAction, kAXConfirmAction, kAXPickAction, kAXCancelAction, kAXRaiseAction, kAXShowMenuAction, kAXShowAlternateUIAction,
@@ -118,7 +116,7 @@ struct Element: Hashable, Sendable {
 
     var role: String? { text(kAXRoleAttribute) }
 
-    var frame: CGRect? { facts[frameAttribute]?.rect }
+    var frame: CGRect? { facts[kAXFrameAttribute]?.rect }
 
     var activation: CGPoint? { facts[NSAccessibility.Attribute.activationPoint.rawValue]?.point }
 }

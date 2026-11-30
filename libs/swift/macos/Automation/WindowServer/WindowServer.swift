@@ -35,20 +35,20 @@ enum WindowNotification: String, CaseIterable, Encodable, Sendable {
         let spaced: Int = MemoryLayout<UInt64>.size
         let addressed: Int = MemoryLayout<(minorVersion: UInt16, majorVersion: UInt16, length: UInt32, connection: Int32)>.size
         return switch self {
-            case .created: (811, 0, nil, nil)
-            case .destroyed: (804, 0, nil, nil)
-            case .moved: (806, 0, nil, nil)
-            case .resized: (807, 0, nil, nil)
-            case .reordered: (808, 0, nil, nil)
-            case .shown: (815, 0, nil, nil)
-            case .hidden: (816, 0, nil, nil)
-            case .addedToSpace: (1325, spaced, nil, 0)
-            case .removedFromSpace: (1326, spaced, nil, 0)
-            case .activeSpaceChanged: (1401, nil, nil, nil)
-            case .appUnresponsive: (750, nil, addressed, nil)
-            case .appResponsive: (751, nil, addressed, nil)
-            case .secureInputEnabled: (752, nil, nil, nil)
-            case .secureInputDisabled: (753, nil, nil, nil)
+            case .created: (windowCreatedNotification, 0, nil, nil)
+            case .destroyed: (windowDestroyedNotification, 0, nil, nil)
+            case .moved: (windowMovedNotification, 0, nil, nil)
+            case .resized: (windowResizedNotification, 0, nil, nil)
+            case .reordered: (windowReorderedNotification, 0, nil, nil)
+            case .shown: (windowShownNotification, 0, nil, nil)
+            case .hidden: (windowHiddenNotification, 0, nil, nil)
+            case .addedToSpace: (windowAddedToSpaceNotification, spaced, nil, 0)
+            case .removedFromSpace: (windowRemovedFromSpaceNotification, spaced, nil, 0)
+            case .activeSpaceChanged: (activeSpaceChangedNotification, nil, nil, nil)
+            case .appUnresponsive: (applicationUnresponsiveNotification, nil, addressed, nil)
+            case .appResponsive: (applicationResponsiveNotification, nil, addressed, nil)
+            case .secureInputEnabled: (secureInputEnabledNotification, nil, nil, nil)
+            case .secureInputDisabled: (secureInputDisabledNotification, nil, nil, nil)
             case .levelChanged: nil
         }
     }
@@ -93,8 +93,8 @@ package final class PermittedFrontList: Sendable {
         init(journal: FileHandle) {
             self.journal = journal
             launches = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willLaunchApplicationNotification, object: nil, queue: nil) { notification in
-                let high = notification.userInfo?["NSApplicationProcessSerialNumberHigh"] as? UInt32
-                let low = notification.userInfo?["NSApplicationProcessSerialNumberLow"] as? UInt32
+                let high = notification.userInfo?[kNSApplicationProcessSerialNumberHighKey] as? UInt32
+                let low = notification.userInfo?[kNSApplicationProcessSerialNumberLowKey] as? UInt32
                 guard let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, let high, let low else { return }
                 let serial = ProcessSerialNumber(highLongOfPSN: high, lowLongOfPSN: low)
                 PermittedFrontList.shared.held.withLock { (held: inout Self?) in
@@ -135,7 +135,7 @@ package final class PermittedFrontList: Sendable {
 
     private init() {}
 
-    package static var entries: Int { (metaInformation(-2, permittedFrontKey) as? [AnyObject])?.count ?? 0 }
+    package static var entries: Int { (metaInformation(defaultSession, permittedFrontKey) as? [AnyObject])?.count ?? 0 }
 
     package static func recover() throws(ApplicationFailure) {
         do throws(ApplicationFailure) { try clear(try open([.exclusiveLock, .nonBlocking])) } catch  where error.reason == .system(.wouldBlock) {}

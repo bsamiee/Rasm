@@ -570,7 +570,7 @@ extension InterfaceModel {
             let listed: [Fact] = members.indices.map { (index: Int) -> Fact in .element(id: id - 1 - index) }
             let content: [String: Fact] = [kAXChildrenAttribute: .list(values: listed), sectionsAttribute: .list(values: sections)]
             let window: [String: Fact?] = [
-                kAXRoleAttribute: .text(value: menu ? kAXMenuRole : kAXWindowRole), kAXTitleAttribute: row.title.map(Fact.text(value:)), frameAttribute: .rect(value: row.frame),
+                kAXRoleAttribute: .text(value: menu ? kAXMenuRole : kAXWindowRole), kAXTitleAttribute: row.title.map(Fact.text(value:)), kAXFrameAttribute: .rect(value: row.frame),
             ]
             let host: Element? = unreadable[row.number].flatMap { host in read[host] }
             let framed: [String: Fact] = window.compactMapValues { (fact: Fact?) -> Fact? in fact }.merging(content) { (stated: Fact, _: Fact) -> Fact in stated }
@@ -581,7 +581,7 @@ extension InterfaceModel {
                     return Element(id: host.id, facts: facts, actions: host.actions, window: host.window, descriptions: host.descriptions, counts: host.counts, settable: host.settable)
                 } ?? synthetic
             let shown: [Element] = members.enumerated().map { offset, member -> Element in
-                let facts: [String: Fact] = member.facts.merging([frameAttribute: .rect(value: member.frame)]) { (stated: Fact, _: Fact) -> Fact in stated }
+                let facts: [String: Fact] = member.facts.merging([kAXFrameAttribute: .rect(value: member.frame)]) { (stated: Fact, _: Fact) -> Fact in stated }
                 return Element(id: id - 1 - offset, facts: facts, actions: [], window: row.number)
             }
             return (head: head, members: shown, hosted: host != nil)

@@ -392,7 +392,7 @@ extension ActStep {
         while let held = host {
             let served: [AXUIElement] = try held.elements(kAXChildrenAttribute).filter { (child: AXUIElement) -> Bool in child.actualProcess != held.actualProcess }
             let holding: [AXUIElement?] = try served.map { (child: AXUIElement) throws(ApplicationFailure) -> AXUIElement? in
-                try child.read([frameAttribute]).element.frame?.contains(point) == true ? child : nil
+                try child.read([kAXFrameAttribute]).element.frame?.contains(point) == true ? child : nil
             }
             let deeper: AXUIElement? = holding.compactMap(\.self).first.flatMap(hit)
             (under, host) = (deeper ?? under, deeper.flatMap { (deeper: AXUIElement) -> AXUIElement? in deeper.actualProcess == held.actualProcess ? nil : deeper })
@@ -400,7 +400,7 @@ extension ActStep {
         let (drawing, presenting): (CGWindowID?, CGWindowID?) = (under?.drawingWindow, first?.window)
         let described: (bounds: CGRect, owner: pid_t)? = drawing.flatMap(windowDescription(of:))
         let named: Bool = numbers.isEmpty || [drawing, under?.window, presenting].contains { (window: CGWindowID?) -> Bool in window.map(numbers.contains) == true }
-        let frame: CGRect? = try under.flatMap { (under: AXUIElement) throws(ApplicationFailure) -> CGRect? in try under.read([frameAttribute]).element.frame }
+        let frame: CGRect? = try under.flatMap { (under: AXUIElement) throws(ApplicationFailure) -> CGRect? in try under.read([kAXFrameAttribute]).element.frame }
         if let drawing, let described, named { return (drawing, described.owner, under, presenting, frame) }
         let own: CGWindowID? = InstanceState.Window.all(.optionOnScreenOnly, of: process)[process, default: []].first { row in
             (numbers.isEmpty || numbers.contains(row.number)) && row.frame.contains(point)
@@ -668,7 +668,7 @@ extension ActStep {
         let asked: [Int] = bars.indices.filter { (axis: Int) -> Bool in distance[axis] != 0 }
         var (next, area): (AXUIElement?, (read: Read, span: SIMD2<Double>?)?) = (under, nil)
         while let current = next, area == nil {
-            let up: Read = try current.read([kAXRoleAttribute, kAXParentAttribute, frameAttribute, contentSizeAttribute] + bars)
+            let up: Read = try current.read([kAXRoleAttribute, kAXParentAttribute, kAXFrameAttribute, contentSizeAttribute] + bars)
             let span: SIMD2<Double>? = up.element.facts[contentSizeAttribute]?.size.flatMap { (content: CGSize) -> SIMD2<Double>? in
                 up.element.frame.map { (frame: CGRect) -> SIMD2<Double> in SIMD2(content.width - frame.width, content.height - frame.height) }
             }
@@ -705,7 +705,7 @@ extension ActStep {
                 list.map { (list: (list: AXUIElement, rows: [AXUIElement])) -> AXError in unsafe AXUIElementGetAttributeValueCount(list.list, kAXRowsAttribute as CFString, &total) } ?? .noValue
             let labels: [String] = [kAXTitleAttribute, kAXDescriptionAttribute, userInputLabelsAttribute, kAXFilenameAttribute, kAXValueAttribute]
             let rows: [Delivery.Scrolled.Row] = try (list?.rows ?? []).map { (row: AXUIElement) throws(ApplicationFailure) -> Delivery.Scrolled.Row? in
-                let placed: Element = try row.read([kAXIndexAttribute, frameAttribute] + labels).element
+                let placed: Element = try row.read([kAXIndexAttribute, kAXFrameAttribute] + labels).element
                 let index: Int? = placed.facts[kAXIndexAttribute]?.number.map(Int.init)
                 guard let index, placed.frame.map({ (frame: CGRect) -> Bool in area.read.element.frame?.intersects(frame) ?? true }) ?? true else { return nil }
                 let cells: [AXUIElement] = try row.elements(kAXChildrenAttribute).map { (cell: AXUIElement) throws(ApplicationFailure) -> [AXUIElement] in
@@ -1295,7 +1295,7 @@ extension ActStep {
         let aimed: CGRect? = try element.read(frameAttributes).element.frame
         var (next, scrolled): (AXUIElement?, Delivery.Scrolled?) = (try element.elements(kAXParentAttribute).first, nil)
         while let current = next, let aimed, scrolled == nil {
-            let area: Read = try current.read([kAXRoleAttribute, kAXParentAttribute, frameAttribute, contentSizeAttribute] + bars)
+            let area: Read = try current.read([kAXRoleAttribute, kAXParentAttribute, kAXFrameAttribute, contentSizeAttribute] + bars)
             let frame: CGRect? = area.element.role == kAXScrollAreaRole ? area.element.frame : nil
             let content: CGSize? = area.element.facts[contentSizeAttribute]?.size
             let shown: Bool = frame.map { (frame: CGRect) -> Bool in frame.contains(CGPoint(x: aimed.midX, y: aimed.midY)) } ?? true

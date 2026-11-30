@@ -15,17 +15,11 @@ typedef CF_OPTIONS(uint32_t, SLSWindowCaptureOptions) {
 } CF_SWIFT_NAME(WindowCaptureOptions);
 
 typedef CF_OPTIONS(uint64_t, SLSWindowQueryOptions) {
-    kSLSWindowQueryTitles = 1ULL << 0,
-    kSLSWindowQueryAttachedWindows = 1ULL << 1,
-    kSLSWindowQuerySpaces = 1ULL << 2,
-    kSLSWindowQueryDisplays = 1ULL << 3,
+    kSLSWindowQuerySpaces CF_SWIFT_NAME(spaces) = 1ULL << 2,
 } CF_SWIFT_NAME(WindowQueryOptions);
 
 typedef CF_OPTIONS(uint64_t, SLSSpaceAttributes) {
-    kSLSSpaceOrderedIn = 1ULL << 0,
-    kSLSSpaceOrderedOut = 1ULL << 1,
-    kSLSSpaceTiled = 1ULL << 2,
-    kSLSSpaceTopLevel = 1ULL << 3,
+    kSLSSpaceOrderedIn CF_SWIFT_NAME(orderedIn) = 1ULL << 0,
 } CF_SWIFT_NAME(SpaceAttributes);
 
 typedef const struct CF_BRIDGED_TYPE(id) SLSWindowQuery* SLSWindowQueryRef CF_SWIFT_NAME(WindowQuery);
@@ -43,6 +37,10 @@ typedef struct SLSEventRecord SLSEventRecord;
 #define kAXSelectTextActivityFindAndReplace CFSTR("AXSelectTextActivityFindAndReplace")
 #define kAXSelectTextReplacementString CFSTR("AXSelectTextReplacementString")
 #define kAXSelectTextSearchStrings CFSTR("AXSelectTextSearchStrings")
+#define kAXFrameAttribute CFSTR("AXFrame")
+#define kAXManualAccessibilityAttribute CFSTR("AXManualAccessibility")
+#define kNSApplicationProcessSerialNumberHighKey CFSTR("NSApplicationProcessSerialNumberHigh")
+#define kNSApplicationProcessSerialNumberLowKey CFSTR("NSApplicationProcessSerialNumberLow")
 
 extern const CFStringRef _kLSPermittedFrontASNsArrayKey CF_SWIFT_NAME(permittedFrontKey);
 APPKIT_EXTERN const NSAccessibilityAttributeName NSAccessibilityContentSizeAttribute NS_SWIFT_NAME(contentSize);
@@ -60,6 +58,21 @@ static const CGEventType kCGSEventAppKitDefined CF_SWIFT_NAME(appKitDefinedEvent
 static const CGEventField kCGSEventWindowNumber CF_SWIFT_NAME(windowNumberField) = (CGEventField)51;
 static const CGEventField kCGSEventCompoundSubtype CF_SWIFT_NAME(compoundSubtypeField) = (CGEventField)83;
 static const AXMenuItemModifiers kAXMenuItemModifierFunction CF_SWIFT_NAME(functionModifier) = (AXMenuItemModifiers)(1U << 4);
+static const int kLSDefaultSessionID CF_SWIFT_NAME(defaultSession) = -2;
+static const uint32_t kSLSWindowCreatedNotification CF_SWIFT_NAME(windowCreatedNotification) = 811;
+static const uint32_t kSLSWindowDestroyedNotification CF_SWIFT_NAME(windowDestroyedNotification) = 804;
+static const uint32_t kSLSWindowMovedNotification CF_SWIFT_NAME(windowMovedNotification) = 806;
+static const uint32_t kSLSWindowResizedNotification CF_SWIFT_NAME(windowResizedNotification) = 807;
+static const uint32_t kSLSWindowReorderedNotification CF_SWIFT_NAME(windowReorderedNotification) = 808;
+static const uint32_t kSLSWindowShownNotification CF_SWIFT_NAME(windowShownNotification) = 815;
+static const uint32_t kSLSWindowHiddenNotification CF_SWIFT_NAME(windowHiddenNotification) = 816;
+static const uint32_t kSLSWindowAddedToSpaceNotification CF_SWIFT_NAME(windowAddedToSpaceNotification) = 1325;
+static const uint32_t kSLSWindowRemovedFromSpaceNotification CF_SWIFT_NAME(windowRemovedFromSpaceNotification) = 1326;
+static const uint32_t kSLSActiveSpaceChangedNotification CF_SWIFT_NAME(activeSpaceChangedNotification) = 1401;
+static const uint32_t kSLSApplicationUnresponsiveNotification CF_SWIFT_NAME(applicationUnresponsiveNotification) = 750;
+static const uint32_t kSLSApplicationResponsiveNotification CF_SWIFT_NAME(applicationResponsiveNotification) = 751;
+static const uint32_t kSLSSecureInputEnabledNotification CF_SWIFT_NAME(secureInputEnabledNotification) = 752;
+static const uint32_t kSLSSecureInputDisabledNotification CF_SWIFT_NAME(secureInputDisabledNotification) = 753;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

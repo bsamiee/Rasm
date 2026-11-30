@@ -798,11 +798,11 @@ package actor InstanceObserver {
                 let written: AXError? =
                     switch (held, driving) {
                         case (false, .owed):
-                            try applicationElement.settable(manualAccessibilityAttribute)
-                                ? AXUIElementSetAttributeValue(applicationElement, manualAccessibilityAttribute as CFString, kCFBooleanTrue) : .success
+                            try applicationElement.settable(kAXManualAccessibilityAttribute)
+                                ? AXUIElementSetAttributeValue(applicationElement, kAXManualAccessibilityAttribute as CFString, kCFBooleanTrue) : .success
                         case (true, _), (_, .watched), (_, .answered): nil
                     }
-                let refused: ApplicationFailure? = written.flatMap { answer in answer == .success ? nil : applicationElement.failure(answer, reading: manualAccessibilityAttribute) }
+                let refused: ApplicationFailure? = written.flatMap { answer in answer == .success ? nil : applicationElement.failure(answer, reading: kAXManualAccessibilityAttribute) }
                 if let refused, refused.reason.is(\.unanswered) || refused.reason.is(\.unansweredMayHaveRun) || refused.reason == .system(.noSuchProcess) { throw refused }
                 if written != nil { driving = .answered }
                 if let refused { send(.failure(refused)) }
@@ -987,7 +987,7 @@ package actor InstanceObserver {
     // --- [MENUS]
 
     private func track(_ menu: AXUIElement, openedBy control: Control? = nil) throws(ApplicationFailure) {
-        let head: Element = read(menu, [kAXRoleAttribute, frameAttribute, kAXParentAttribute]).element
+        let head: Element = read(menu, [kAXRoleAttribute, kAXFrameAttribute, kAXParentAttribute]).element
         guard head.role == kAXMenuRole, let frame = head.frame, !frame.isEmpty else { return }
         let row: InstanceState.Window? = rows.filter { row in row.onScreen && row.band == .popUpMenu && row.frame.contains(frame) }
             .min { first, second in first.frame.width * first.frame.height < second.frame.width * second.frame.height }
@@ -1118,7 +1118,7 @@ package actor InstanceObserver {
         guard action != kAXShowMenuAction || shown.actions.contains(kAXShowMenuAction) else { throw ApplicationFailure(subject: subject, reason: .refused) }
         let process: pid_t = instance.process.pid
         if shown.frame?.isEmpty != false, extra {
-            throw ApplicationFailure(subject: "\(frameAttribute) of \(element.name)", reason: .absent)
+            throw ApplicationFailure(subject: "\(kAXFrameAttribute) of \(element.name)", reason: .absent)
         }
         if native, opener.role == kAXMenuBarItemRole {
             let owner: NSRunningApplication? = NSWorkspace.shared.menuBarOwningApplication
@@ -1215,7 +1215,7 @@ package actor InstanceObserver {
             let row: InstanceState.Window? = InstanceState.Window.all(.optionIncludingWindow, relativeTo: number).values.joined().first { (row: InstanceState.Window) -> Bool in row.number == number }
             guard row?.onScreen == true else { return false }
         }
-        let (answer, read) = read(element, [frameAttribute])
+        let (answer, read) = read(element, [kAXFrameAttribute])
         return answer == .success && read.frame?.isEmpty == false
     }
 
@@ -1409,8 +1409,8 @@ package actor InstanceObserver {
         }
         let element = try await resolve(ref)
         let (answer, shown): (AXError, Element) = read(element, frameAttributes)
-        guard answer == .success else { throw element.failure(answer, reading: frameAttribute) }
-        guard let frame = shown.frame else { throw ApplicationFailure(subject: "\(frameAttribute) of \(element.name)", reason: .absent) }
+        guard answer == .success else { throw element.failure(answer, reading: kAXFrameAttribute) }
+        guard let frame = shown.frame else { throw ApplicationFailure(subject: "\(kAXFrameAttribute) of \(element.name)", reason: .absent) }
         return (open[controls[ref]?.container ?? ref]?.window, frame)
     }
 
