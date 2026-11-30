@@ -20,6 +20,11 @@ permissions:
     actions: read
 
 env:
+    GIT_CONFIG_COUNT: '2'
+    GIT_CONFIG_KEY_0: advice.defaultBranchName
+    GIT_CONFIG_VALUE_0: 'false'
+    GIT_CONFIG_KEY_1: diff.renames
+    GIT_CONFIG_VALUE_1: 'false'
     HK_PROFILE: ci
     HK_LIBGIT2: 'false'
     NX_PARALLEL: 100%
@@ -108,6 +113,7 @@ jobs:
                       mise: ci
                       targets: test
                       configuration: headless
+                      host: tag:host:rhino
                       exclude: '*,!tag:os:win32,!tag:host:rhino,tag:host:claude-code'
         runs-on: ${{ matrix.runner }}
         timeout-minutes: 120
@@ -150,7 +156,7 @@ jobs:
               with:
                   p12-file-base64: ${{ env.APPLE_DEVELOPMENT_P12 }}
                   p12-password: ${{ secrets.APPLE_DEVELOPMENT_P12_PASSWORD }}
-            - if: ${{ runner.os == 'Windows' }}
+            - if: ${{ matrix.host == 'tag:host:rhino' }}
               run: |-
                   major="$(yq -p xml -oy '.Project.PropertyGroup[] | select(.+@Label == "Rhino") | .RhinoVersion | split(".") | .[0]' Directory.Build.props)"
                   installer="$(curl -fsS -o /dev/null -w '%{redirect_url}' --get --data-urlencode "slug=rhino-for-windows/${major}/latest" --data-urlencode "email=${RHINO_EMAIL}" https://www.rhino3d.com/www-api/download/direct)"
@@ -168,14 +174,16 @@ jobs:
             - if: ${{ !cancelled() && matrix.hk && steps.codegen.outcome != 'failure' }}
               background: true
               run: hk check ${{ matrix.steps }} --from-ref "${NX_BASE}" --to-ref "${NX_HEAD}"
-            - id: cargo
-              if: ${{ matrix.cargo }}
+            - id: scope
+              if: ${{ matrix.cargo || matrix.host }}
               run: |-
-                  projects="$(nx show projects --affected --withTarget="${TARGETS}" --exclude="${EXCLUDE}" --json)"
+                  projects="$(nx show projects --affected --withTarget="${TARGETS}" --exclude="${EXCLUDE}" --projects="${SCOPE}" --json)"
                   affected="$(jq 'length > 0' <<< "${projects}")"
                   printf "affected=%s\n" "${affected}" >> "${GITHUB_OUTPUT}"
+              env:
+                  SCOPE: ${{ matrix.host || '*' }}
             - id: state
-              if: ${{ steps.cargo.outputs.affected == 'true' }}
+              if: ${{ matrix.cargo && steps.scope.outputs.affected == 'true' }}
               uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: &bucket
                   RUNS_ON_S3_BUCKET_CACHE: ${{ secrets.RUNS_ON_S3_BUCKET_CACHE }}
@@ -194,22 +202,18 @@ jobs:
                       ~/.local/share/mise/cargo/git/db
                   key: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
                   restore-keys: cargo-${{ matrix.cargo }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
-            - id: affected
-              if: ${{ !cancelled() && steps.codegen.outcome != 'failure' }}
-              run: nx affected --targets="${TARGETS}" ${{ matrix.configuration && format('--configuration={0}', matrix.configuration) || '' }} --exclude="${EXCLUDE}" || { [[ "${RUNNER_OS}" == Windows ]] && printf "missed=true\n" >> "${GITHUB_OUTPUT}"; }
-              env:
-                  NX_SKIP_NX_CACHE: ${{ inputs.uncached == true || github.event_name == 'push' && steps.state.outputs.cache-hit == 'false' }}
-            - if: ${{ steps.affected.outputs.missed == 'true' }}
+            - if: ${{ matrix.host == 'tag:host:rhino' && steps.scope.outputs.affected == 'true' }}
               uses: mcneel/setup-rhino3d@095a5ff63cdb7dc8383e229fc40ffa779915b0af # v4.0.0
               with:
                   email-address: ${{ secrets.RHINO_EMAIL }}
                   download-url: ${{ env.RHINO_INSTALLER }}
-            - if: ${{ steps.affected.outputs.missed == 'true' }}
-              run: nx affected --targets="${TARGETS}" --configuration=${{ matrix.configuration }} --exclude="${EXCLUDE}"
+            - if: ${{ !cancelled() && steps.codegen.outcome != 'failure' }}
+              run: nx affected --targets="${TARGETS}" ${{ matrix.configuration && format('--configuration={0}', matrix.configuration) || '' }} --exclude="${EXCLUDE}"
               env:
-                  RHINO_TOKEN: ${{ secrets.RHINO_TOKEN }}
+                  NX_SKIP_NX_CACHE: ${{ inputs.uncached == true || github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
+                  RHINO_TOKEN: ${{ case(matrix.host == 'tag:host:rhino', secrets.RHINO_TOKEN, '') }}
             - wait-all: true
-            - if: ${{ !cancelled() && github.event_name == 'push' && steps.state.outputs.cache-hit == 'false' }}
+            - if: ${{ !cancelled() && github.event_name == 'push' && steps.state.outcome == 'success' && steps.state.outputs.cache-hit != 'true' }}
               uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
               env: *bucket
               with:

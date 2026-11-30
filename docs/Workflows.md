@@ -32,6 +32,8 @@ Workflow `CI` concurrency, bases, and checkouts:
 - `nx affected` compares file names between base and head, and reads lockfiles and root manifests changed between them at base
 - Rows clone every commit without file contents (`filter: blob:none`), each read at base costing one request
 - Fork pull requests hold no secret and run on their local cache
+- Workflows turn Git's `advice.defaultBranchName` off through `GIT_CONFIG_*` variables, as each checkout's `git init` prints its hint
+- Workflow `CI` turns `diff.renames` off the same way, as `hk check` lists changed files through `git diff`, whose rename detection warns past its limit
 
 ## [03]-[CI_JOBS]
 
@@ -57,8 +59,7 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Workflow env `HK_LIBGIT2` runs `hk check` through `git`, as libgit2 fails on a file a partial clone lacks where `git` lists names without it
 - Row `Windows` runs no graph check, hk step, or background step, as background steps on Windows hit `event.json` locks and a cancel stops every step
 - Row `Windows` exports as `RHINO_INSTALLER` the installer URL McNeel's download redirect names for the pinned Rhino major, which every `host:rhino` task hashes
-- Row `Windows` runs its projects without Rhino first, which passes where every task hits the cache
-- Row `Windows` installs Rhino where the run without it fails, from a cache miss or a failing test, then runs those projects again with core-hour token `RHINO_TOKEN`
+- Row `Windows` installs Rhino only where `nx show projects --affected` lists a `host:rhino` project for its targets, then runs every task once with core-hour token `RHINO_TOKEN`
 - Selenium Manager downloads stable Firefox and `geckodriver` for WebDriver suites, and the runner image holds the libraries Firefox loads
 - `pack--playwright` renders on row `Browser`, extension UI in the runner image's Linux `system-ui`
 - Job `unreal` runs on derby's runner, labels `self-hosted` and `unreal`, in push and manual runs alone, as a pull request would run its code on the machine
@@ -75,7 +76,8 @@ Composite actions and the mise environments jobs load:
 - Action `tools` replaces a restored mise once a newer release is a day old, as an older mise refuses a newer lock format
 - Job containers install mise tools in the runner's tool cache, outside the checkout
 - CMake checks uninitialized variables in each file inside the source tree, vcpkg's toolchain file included where mise installs it there
-- Windows jobs install mise tools under `C:/mise`, as `cmd.exe` finds no command once `PATH` passes 8191 characters
+- Windows jobs keep mise tools in `<workspace drive>/mise`, as `cmd.exe` finds no command past 8191 `PATH` characters and `C:` writes slower
+- Action `tools` sets `RUSTUP_INIT_SKIP_PATH_CHECK`, as macOS runner images hold a Homebrew rustup that `rustup-init` reports as an installed Rust before mise installs its own
 - Hosted Linux rows load mise environment `ci-linux` with a second environment per row, and macOS, Windows, and Unreal jobs load `ci`
 - Environment `ci` sets `enable_tools` to the tools its jobs' steps, Nx tasks, and graph creation run, and skips Python environments and Playwright browsers
 - Environment `ci-linux` sets `disable_tools` to the tools no Linux job runs, as the full Linux set outgrows the free disk, and a new tool row joins Linux jobs by itself
@@ -110,6 +112,7 @@ Actions caches and cargo state of each workflow:
 - Cargo state keys name row, architecture, `rust-toolchain.toml`, and `Cargo.lock`, and a changed lock restores the newest state of its toolchain
 - Rust rows restore state only where `nx show projects --affected` lists a project for their targets
 - Pushes missing the exact state key run Rust tasks past the Nx cache, then save state, as state saved over cache hits lacks the new build
+- Restores holding no state count as a miss, as `runs-on/cache` leaves `cache-hit` empty where it restores nothing and `false` for a prefix match alone
 
 ## [06]-[DEPLOY]
 

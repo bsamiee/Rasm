@@ -11,11 +11,12 @@ runs:
     steps:
         - shell: bash
           env:
-              TOOLS: ${{ case(job.container.id != '', format('{0}/mise', runner.tool_cache), runner.os == 'Windows', 'C:/mise', '') }}
+              TOOLS: ${{ case(job.container.id != '', format('{0}/mise', runner.tool_cache), '') }}
           run: |-
+              [[ "${RUNNER_OS}" != Windows ]] || TOOLS="${GITHUB_WORKSPACE:0:2}/mise"
               [[ -z "${TOOLS}" ]] || printf "%s\n" "MISE_DATA_DIR=${TOOLS}" >> "${GITHUB_ENV}"
               tools="${TOOLS:-${HOME}/.local/share/mise}"
-              printf "%s\n" "TMPDIR=${RUNNER_TEMP}" "RUSTUP_HOME=${tools}/rustup" "CARGO_HOME=${tools}/cargo" >> "${GITHUB_ENV}"
+              printf "%s\n" "TMPDIR=${RUNNER_TEMP}" "RUSTUP_HOME=${tools}/rustup" "CARGO_HOME=${tools}/cargo" "RUSTUP_INIT_SKIP_PATH_CHECK=yes" >> "${GITHUB_ENV}"
         - if: ${{ runner.os == 'macOS' }}
           uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
@@ -40,7 +41,7 @@ runs:
               path: .cache/uv
               key: uv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock', '.config/pixi.lock') }}
               restore-keys: uv-${{ runner.os }}-${{ runner.arch }}-
-        - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
           with:
               mise_env: ${{ inputs.mise-env }}
               auto_update: true

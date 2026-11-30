@@ -25,6 +25,9 @@ concurrency:
 cache-mode: none
 
 env:
+    GIT_CONFIG_COUNT: '1'
+    GIT_CONFIG_KEY_0: advice.defaultBranchName
+    GIT_CONFIG_VALUE_0: 'false'
     GH_TOKEN: ${{ github.token }}
 
 defaults:
