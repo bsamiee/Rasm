@@ -111,6 +111,7 @@ References into a pool reusing its slots are an index with a generation:
 ```cpp
 #include <concepts>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -120,70 +121,93 @@ References into a pool reusing its slots are an index with a generation:
 
 namespace rasm::rhino {
 
-struct Slot {
+struct Handle {
     std::uint32_t index;
     std::uint32_t generation;
 };
 
-template <std::move_constructible Value>
+enum class Refusal : std::uint8_t {
+    Missing,
+    Outside,
+};
+
+template <typename Value>
+    requires std::is_nothrow_move_constructible_v<Value>
 class Pool {
 public:
-    template <std::invocable<Slot> Make>
-        requires std::same_as<std::invoke_result_t<Make, Slot>, Value>
-    constexpr auto add(Make make) -> std::optional<Slot> {
-        if (!free_.empty()) {
-            const Slot slot{.index = free_.back(), .generation = generations_[free_.back()]};
-            free_.pop_back();
-            values_[slot.index].emplace(std::invoke(std::move(make), slot));
-            return slot;
+    template <std::invocable<Handle> Make>
+        requires std::same_as<std::invoke_result_t<Make, Handle>, Value>
+    constexpr auto add(Make make) -> std::expected<Handle, Refusal> {
+        if (!free_ && std::in_range<std::uint32_t>(slots_.size())) {
+            slots_.push_back(Slot{.value = std::nullopt, .generation = 1U, .next = std::nullopt});
+            free_ = static_cast<std::uint32_t>(slots_.size() - 1);
         }
-        if (!std::in_range<std::uint32_t>(values_.size())) {
-            return std::nullopt;
+        if (!free_) {
+            return std::unexpected{Refusal::Outside};
         }
-        const Slot slot{.index = static_cast<std::uint32_t>(values_.size()), .generation = 1};
-        values_.emplace_back(std::invoke(std::move(make), slot));
-        generations_.push_back(slot.generation);
-        return slot;
+        Slot& slot = slots_[*free_];
+        const Handle handle{.index = *free_, .generation = slot.generation};
+        free_ = slot.next;
+        slot.value.emplace(std::invoke(std::move(make), handle));
+        return handle;
     }
 
-    template <typename Self>
-    constexpr auto find(this Self& self [[clang::lifetimebound]], Slot slot) noexcept {
-        using Found = std::optional<std::remove_reference_t<decltype(*self.values_.front())>&>;
-        return slot.index < self.values_.size() && self.generations_[slot.index] == slot.generation ? Found{*self.values_[slot.index]} : Found{};
+    constexpr auto find(Handle handle) noexcept [[clang::lifetimebound]] -> std::expected<std::reference_wrapper<Value>, Refusal> {
+        if (handle.index >= slots_.size()) {
+            return std::unexpected{Refusal::Missing};
+        }
+        Slot& slot = slots_[handle.index];
+        return slot.generation == handle.generation && slot.value ? std::expected<std::reference_wrapper<Value>, Refusal>{*slot.value} : std::unexpected{Refusal::Missing};
     }
 
-    constexpr auto remove(Slot slot) -> std::optional<Value> {
-        if (!find(slot)) {
-            return std::nullopt;
+    constexpr auto remove(Handle handle) noexcept -> std::expected<void, Refusal> {
+        return find(handle).transform([this, handle](Value&) noexcept { vacate(handle.index); });
+    }
+
+    constexpr auto release(Handle handle) noexcept -> void {
+        if (find(handle)) {
+            vacate(handle.index);
         }
-        generations_[slot.index] += 1;
-        if (generations_[slot.index] != std::numeric_limits<std::uint32_t>::max()) {
-            free_.push_back(slot.index);
-        }
-        return std::exchange(values_[slot.index], std::nullopt);
     }
 
 private:
-    std::vector<std::optional<Value>> values_;
-    std::vector<std::uint32_t> generations_;
-    std::vector<std::uint32_t> free_;
+    struct Slot {
+        std::optional<Value> value;
+        std::uint32_t generation;
+        std::optional<std::uint32_t> next;
+    };
+
+    constexpr auto vacate(std::uint32_t index) noexcept -> void {
+        std::optional<Value> taken = std::exchange(slots_[index].value, std::nullopt);
+        slots_[index].generation += 1U;
+        if (slots_[index].generation != std::numeric_limits<std::uint32_t>::max()) {
+            slots_[index].next = std::exchange(free_, index);
+        }
+        taken.reset();
+    }
+
+    std::vector<Slot> slots_;
+    std::optional<std::uint32_t> free_;
 };
 
 static_assert([] {
     Pool<std::uint32_t> pool;
-    const Slot first = *pool.add([](Slot) { return std::uint32_t{7}; });
-    const auto removed = pool.remove(first);
-    const Slot second = *pool.add([](Slot slot) { return slot.generation; });
-    return !pool.find(Slot{}) && removed == 7U && !pool.find(first) && second.index == first.index && *pool.find(second) == 2U;
+    const auto first = pool.add([](Handle) { return std::uint32_t{7}; });
+    const auto removed = pool.remove(*first);
+    const auto second = pool.add([](Handle handle) { return handle.generation; });
+    pool.release(*first);
+    return !pool.find(Handle{}) && removed && pool.remove(*first).error() == Refusal::Missing && second->index == first->index && pool.find(*second)->get() == 2U;
 }());
 
 }
 ```
 
-`add` hands its factory the slot it fills, so a value calling back with its own slot (an engine) is built holding it. Slots survive growth of `values_`, and a slot removed and reused answers `std::nullopt` to its old holder. Generations start at 1, so a zeroed slot (a C# `default` handle) names nothing, and a slot whose generation reaches its maximum retires, so no generation a stale holder keeps comes back. `remove` finishes its bookkeeping before it moves the value out, so the value ends in its caller's expression and a destructor entering the pool again finds it consistent.
+`add` calls its factory with a handle to the slot it fills once that slot exists, so a refusal (`Outside`, once every 32-bit index names a slot) constructs nothing, and an engine calling back with its own handle is built holding it. Handles survive growth of `slots_`, and `find` answers `Missing` once a handle's slot empties or takes a later value. Generations start at 1, so a zeroed handle (a C# `default`) names nothing, and a slot whose generation reaches its maximum retires, so no generation a stale holder keeps comes back. Freed slots chain from `free_` through `next` into the list `add` takes from first, so `remove` and `release` allocate nothing and stay `noexcept`. Both finish their bookkeeping before a value's destructor runs, so a destructor entering its pool again finds it consistent.
 
-- References `find` returns end at the next `add`, which can relocate every value, and holders keep the slot in their place
+- `release` serves owners' destructors, where `bugprone-unused-return-value` refuses discarding `remove`'s outcome, and ignores a stale handle
+- References `find` returns end at the next `add`, which can relocate every value, and holders keep the handle in their place
 - Values whose address a host keeps (an engine Rhino calls) sit in the pool as `std::unique_ptr`, so relocation moves the owner alone
+- Values move without throwing (`std::is_nothrow_move_constructible_v`), as `vacate` moves each one out inside `noexcept`
 
 ## [05]-[SCRATCH]
 
@@ -327,12 +351,15 @@ Parallel passes accumulate into a local per share and merge it once that share e
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <mdspan>
 #include <ranges>
 #include <span>
 #include <vector>
 
 namespace rasm::imaging {
+
+namespace {
 
 using Levels = std::mdspan<const std::uint8_t, std::dims<2>>;
 
@@ -353,11 +380,15 @@ auto histogram(Scheduler scheduler, Levels image, std::span<std::uint32_t, 256> 
 
 }
 
-auto main() -> int {
+}
+
+auto main() -> int try {
     exec::static_thread_pool pool;
     const std::vector<std::uint8_t> pixels(1080UZ * 1920UZ, std::uint8_t{128});
     std::array<std::uint32_t, 256> counts{};
     return stdexec::sync_wait(rasm::imaging::histogram(pool.get_scheduler(), rasm::imaging::Levels{pixels.data(), 1080UZ, 1920UZ}, counts)) ? EXIT_SUCCESS : EXIT_FAILURE;
+} catch (const std::exception&) {
+    return EXIT_FAILURE;
 }
 ```
 
@@ -465,5 +496,5 @@ static_assert(!mesh_bytes(-1, 0) && mesh_bytes(4, 1)->positions == 48 && mesh_by
 |  [12]   | `std::format` into a heap string on a hot path               | `std::format_to_n` into stack or caller storage        |
 |  [13]   | Overflow or sign test written by hand (`a > max / b`)        | `ckd_add`, `ckd_sub`, `ckd_mul`                        |
 |  [14]   | `alignas(64)` against false sharing                          | `alignas(std::hardware_destructive_interference_size)` |
-|  [15]   | Pointer or index into a pool reusing its slots               | Slot holding an index and a generation                 |
-|  [16]   | Generation 0 on a live slot                                  | Generations from 1, a zeroed slot naming nothing       |
+|  [15]   | Pointer or index into a pool reusing its slots               | Handle holding an index and a generation               |
+|  [16]   | Generation 0 on a live slot                                  | Generations from 1, a zeroed handle naming nothing     |
