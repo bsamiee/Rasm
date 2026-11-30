@@ -1,0 +1,48 @@
+#pragma once
+
+#include <rasm/rhino/scripting.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum RasmRhinoCurveForm {
+    RasmRhinoCurveFormOpen,
+    RasmRhinoCurveFormClosed,
+} RasmRhinoCurveForm;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+typedef struct RasmRhinoRadiusSplineData {
+    double t;
+    double distance;
+} RasmRhinoRadiusSplineData;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_modeling_straighten(const void* _Nonnull geometry, double tolerance, void* _Nullable* _Nonnull straightened);
+
+__attribute__((nothrow)) RasmRhinoStatus
+rasm_rhino_modeling_merge_faces(const void* _Nonnull brep, int32_t face0, int32_t face1, double tolerance, double angle_tolerance, void* _Nullable* _Nonnull merged);
+
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_modeling_combine_topology(const void* _Nonnull brep,
+                                                                              const int32_t* _Nullable vertex_marks,
+                                                                              size_t vertex_count,
+                                                                              const int32_t* _Nullable edge_marks,
+                                                                              size_t edge_count,
+                                                                              double tolerance,
+                                                                              void* _Nullable* _Nonnull combined);
+
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_modeling_linearize(const void* _Nonnull surface, double tolerance, void* _Nullable* _Nonnull linear);
+
+__attribute__((nothrow)) RasmRhinoStatus
+rasm_rhino_modeling_radius_spline(RasmRhinoInterval domain, const RasmRhinoRadiusSplineData* _Nullable data, size_t count, RasmRhinoCurveForm form, void* _Nullable* _Nonnull spline);
+
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_modeling_offset_normal(
+    const void* _Nonnull surface, const void* _Nonnull curve, const void* _Nonnull heights, const double* _Nullable parameters, size_t count, void* _Nullable* _Nonnull offset);
+
+#ifdef __cplusplus
+}
+#endif
