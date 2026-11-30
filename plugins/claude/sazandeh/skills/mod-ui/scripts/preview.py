@@ -2,6 +2,9 @@
 # /// script
 # requires-python = ">=3.15"
 # dependencies = ["anyio", "cyclopts", "expression", "msgspec", "rich"]
+#
+# [tool.uv]
+# prerelease = "allow"
 # ///
 """Previews a built Claude Code mod: validation, terminal paint per layout, recorded calls and trees, kit mounts per surface, and a headless session on the remote surfaces."""
 

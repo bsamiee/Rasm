@@ -2,6 +2,9 @@
 # /// script
 # requires-python = ">=3.15"
 # dependencies = ["anyio", "cyclopts", "markdown-it-py", "mdit-py-plugins", "msgspec", "pygments", "regex", "wcwidth"]
+#
+# [tool.uv]
+# prerelease = "allow"
 # ///
 """Checks and fixes Markdown and source comments."""
 
