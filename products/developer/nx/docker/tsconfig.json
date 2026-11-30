@@ -7,5 +7,6 @@
         {
             "path": "../../../../libs/typescript/developer/nx"
         }
-    ]
+    ],
+    "include": ["**/*", "package.json", "executors.json"]
 }

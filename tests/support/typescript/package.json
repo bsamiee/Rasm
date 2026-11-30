@@ -15,6 +15,10 @@
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts",
+        "#/*.json": "./*.json"
+    },
     "exports": {
         "./containers": "./containers.ts",
         "./errors": "./errors.ts",
@@ -116,5 +120,17 @@
     },
     "engines": {
         "node": ">=27"
+    },
+    "nx": {
+        "metadata": {
+            "docker": {
+                "images": {
+                    "postgres": "postgres:19.0-alpine3.24",
+                    "clickhouse": "clickhouse/clickhouse-server:26.10.10.3-alpine",
+                    "rustfs": "rustfs/rustfs:1.0.7",
+                    "ryuk": "testcontainers/ryuk:0.14.0"
+                }
+            }
+        }
     }
 }

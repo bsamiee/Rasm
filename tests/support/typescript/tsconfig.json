@@ -1,9 +1,19 @@
 {
     "extends": "../../../tsconfig.base.json",
     "compilerOptions": {
-        "lib": ["esnext", "dom"],
-        "types": ["chrome", "node"]
+        "lib": [
+            "esnext",
+            "dom"
+        ],
+        "types": [
+            "chrome",
+            "node"
+        ]
     },
+    "include": [
+        "**/*",
+        "package.json"
+    ],
     "references": [
         {
             "path": "../../../libs/typescript/developer/vite"

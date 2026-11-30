@@ -55,6 +55,13 @@
                         ]
                     }
                 }
+            },
+            "docker": {
+                "images": {
+                    "traefik": "traefik:v3.8.0",
+                    "atuin": "ghcr.io/atuinsh/atuin:18.25.1",
+                    "authelia": "authelia/authelia:4.39.28"
+                }
             }
         },
         "namedInputs": {

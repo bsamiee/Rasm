@@ -1,14 +1,18 @@
 import { join, posix, relative, resolve } from 'node:path';
 import { type CreateNodes, type CreateNodesResultArray, detectPackageManager, hashArray, normalizePath } from '@nx/devkit';
 import { getLockFileName, readModulePackageJson } from '@nx/devkit/internal';
-import { aggregated, anchored, caching, inferring, within } from '@rasm/nx/inference';
+import { aggregated, anchored, caching, executors, inferring, within } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Config, Effect, FileSystem, Option, Record, Schema } from 'effect';
+import collection from '#/executors.json' with { type: 'json' };
+import plugin from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'package.json';
 const ENGINE = 'docker';
+const IMAGES = 'nx.metadata.docker.images';
+const EXECUTORS = executors(plugin.name, collection.executors);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,12 +24,15 @@ const Options = Schema.Struct({
     description: 'clients: engine client packages whose dependents, direct or through one of their dependencies, take tag host:docker. memory and disk: GiB of memory and of data disk install--docker starts the Colima VM with, absent leaving the size Colima defaults to',
 });
 
-const Required = Schema.fromJsonString(
+const Imaged = Schema.fromJsonString(
     Schema.Struct({
         dependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         devDependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+        nx: Schema.optionalKey(Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ docker: Schema.optionalKey(Schema.Struct({ images: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) })) })) })),
     }),
-).annotate({ description: 'The dependencies and devDependencies of a package.json, a package requiring an engine client of option clients, itself or through one of its dependencies, taking tag host:docker' });
+).annotate({
+    description: `The dependencies, devDependencies, and ${IMAGES} of a package.json: a package requiring an engine client of option clients, itself or through one of its dependencies, takes tag host:docker, and one naming images takes upgrade--docker`,
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -93,23 +100,38 @@ const nodes = inferring(Options, run, function* (files, { clients, memory, disk 
         ({ root, verbs }) => [MANIFEST, { projects: { [root]: { root, name: ENGINE, targets: aggregated(verbs, {}, ENGINE, anchor) } } }] as const,
     );
     const sources = files.filter((file) => anchor.holds(posix.dirname(file)));
-    const pass = yield* caching<{ readonly sources: readonly string[]; readonly tagged: readonly string[] }>({ name: 'docker.hash', modules: [import.meta.url] });
-    const tagging = Effect.filter(
+    const pass = yield* caching<{ readonly sources: readonly string[]; readonly read: readonly { readonly file: string; readonly tagged: boolean; readonly imaged: boolean }[] }>({ name: 'docker.hash', modules: [import.meta.url] });
+    const reading = Effect.forEach(
         sources,
         Effect.fnUntraced(function* (file) {
-            const { dependencies, devDependencies } = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), Schema.decodeEffect(Required));
+            const { dependencies, devDependencies, nx } = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), Schema.decodeEffect(Imaged));
             const named = Record.keys({ ...dependencies, ...devDependencies });
             const reached = Array.getSomes(named.map((name) => Option.liftThrowable(readModulePackageJson)(name, [join(workspaceRoot, posix.dirname(file))])));
-            return [...named, ...reached.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))].some((name) => engines.has(name));
+            return { file, tagged: [...named, ...reached.flatMap(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}))].some((name) => engines.has(name)), imaged: !Record.isEmptyRecord(nx?.metadata?.docker?.images ?? {}) };
         }),
         { concurrency: 'unbounded' },
     );
-    const { tagged } = yield* pass.recall(hashArray(sources), tagging.pipe(Effect.map((held) => ({ sources: [getLockFileName(detectPackageManager(workspaceRoot)), ...sources], tagged: held }))));
-    return [...Option.toArray(engine), ...tagged.map((file): CreateNodesResultArray[number] => [file, { projects: { [posix.dirname(file)]: { root: posix.dirname(file), tags: ['host:docker'] } } }])];
+    const { read } = yield* pass.recall(hashArray(sources), reading.pipe(Effect.map((held) => ({ sources: [getLockFileName(detectPackageManager(workspaceRoot)), ...sources], read: held }))));
+    const upgrade = {
+        [ENGINE]: {
+            executor: EXECUTORS.upgrade,
+            inputs: [{ externalDependencies: [] }],
+            metadata: {
+                description: `Moves the tag of each image ${IMAGES} names to the newest tag regctl tag ls lists for its repository in the same form, the same leading v, count of version numbers, and text after them`,
+                help: { command: 'regctl tag ls --help', example: { options: { dryRun: true } } },
+            },
+        },
+    };
+    return [
+        ...Option.toArray(engine),
+        ...read
+            .filter(({ tagged, imaged }) => tagged || imaged)
+            .map(({ file, tagged, imaged }): CreateNodesResultArray[number] => [file, { projects: { [posix.dirname(file)]: { root: posix.dirname(file), ...(tagged && { tags: ['host:docker'] }), ...(imaged && { targets: aggregated({ upgrade }, {}, ENGINE, anchor) }) } } }]),
+    ];
 });
 
 const createNodes: CreateNodes = [`**/${MANIFEST}`, nodes];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { createNodes };
+export { createNodes, IMAGES, Imaged };

@@ -1,0 +1,9 @@
+{
+    "executors": {
+        "upgrade": {
+            "implementation": "./dist/executors/upgrade/executor#execute",
+            "schema": "./executors/upgrade/schema.json",
+            "description": "Moves the tag of each image nx.metadata.docker.images of the project's package.json names to the newest tag regctl tag ls lists for its repository in the same form, the same leading v, count of version numbers, and text after them, rewriting each reference in place; under a dry run prints each move and writes nothing"
+        }
+    }
+}

@@ -13,6 +13,7 @@ import { containers } from '@rasm/testing/containers';
 import type { deploy } from '@rasm/web-hosting/deploy';
 import { Identity } from '@rasm/web-hosting/identity';
 import { Array, Data, Duration, Effect, Function, Option, Predicate, Record, String, Struct, UndefinedOr } from 'effect';
+import manifest from '#/package.json' with { type: 'json' };
 import type { configs, identified } from '#/repository-stack';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -49,6 +50,7 @@ const hosts = {
     },
 } as const satisfies Record.ReadonlyRecord<string, Row>;
 const entrypoints = { web: 80, websecure: 443 } as const;
+const { images } = manifest.nx.metadata.docker;
 const local = { host: 'local.rasm.localhost', owner: 'owner@rasm.localhost' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -161,7 +163,7 @@ const tailnet = Function.memoize((machine: Machine) => getDeviceOutput({ hostnam
 const proxied = Function.memoize((machine: Machine) => {
     const secure = Machine.entrypoint.toUpperCase();
     return machine.contained('traefik', ['CMD', 'traefik', 'healthcheck'], {
-        image: machine.pulled('traefik:v3.8.0'),
+        image: machine.pulled(images.traefik),
         envs: [
             ...Record.collect(entrypoints, (name, port) => `TRAEFIK_ENTRYPOINTS_${name.toUpperCase()}_ADDRESS=:${port}`),
             `TRAEFIK_ENTRYPOINTS_WEB_HTTP_REDIRECTIONS_ENTRYPOINT_TO=${Machine.entrypoint}`,
@@ -270,7 +272,7 @@ const synced = (machine: Machine, { name }: Data.TaggedEnum.Value<Role, 'History
         name,
         [],
         {
-            image: machine.pulled('ghcr.io/atuinsh/atuin:18.25.1'),
+            image: machine.pulled(images.atuin),
             entrypoints: ['/bin/sh', '-c'],
             command: [`(atuin-server admin user create --email "${owner}@users.noreply.github.com" "${owner}" < ${file} || atuin-server admin user set-password "${owner}" < ${file}) && exec atuin-server start`],
             envs: ['ATUIN_HOST=0.0.0.0', `ATUIN_PORT=${port}`, 'ATUIN_DB_URI=sqlite:///config/atuin.db', 'RUST_LOG=warn,atuin_server=info'],
@@ -303,7 +305,7 @@ const hosted = (machine: Machine, { owner }: Data.TaggedEnum.Args<Role, 'Apps'>,
         guard,
         [],
         {
-            image: machine.pulled('authelia/authelia:4.39.28'),
+            image: machine.pulled(images.authelia),
             envs: Array.map(['AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY'] as const, (row) => interpolate`${row}=${secret(rows[row])}`),
             uploads: [
                 { file: '/config/configuration.yml', content: jsonStringify(configuration) },

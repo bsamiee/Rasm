@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-docker",
     "version": "0.1.0",
-    "description": "Nx plugin inferring project docker, the Docker Engine a Colima VM at a COLIMA_HOME inside the workspace holds or the system service manager keeps running, and tagging packages requiring a container engine client host:docker",
+    "description": "Nx plugin inferring project docker, the Docker Engine a Colima VM at a COLIMA_HOME inside the workspace holds or the system service manager keeps running, tagging packages requiring a container engine client host:docker, and moving the image tags a package.json names to their newest release",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -10,16 +10,30 @@
     },
     "files": [
         "dist/**/*.js",
-        "dist/**/*.d.ts"
+        "dist/**/*.d.ts",
+        "executors.json",
+        "executors/*/schema.json"
     ],
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts",
+        "#/*.json": "./*.json"
+    },
     "exports": {
         ".": "./plugin.ts",
+        "./executors.json": "./executors.json",
+        "./executors/*": "./executors/*/executor.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
+        "imports": {
+            "#/*": "./dist/*.js",
+            "#/*.json": "./*.json"
+        },
         "exports": {
             ".": "./dist/plugin.js",
+            "./executors.json": "./executors.json",
+            "./executors/*": "./dist/executors/*/executor.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -27,7 +41,8 @@
     "dependencies": {
         "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
-        "effect": "catalog:"
+        "effect": "catalog:",
+        "yaml": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",
@@ -38,5 +53,6 @@
     },
     "engines": {
         "node": ">=27"
-    }
+    },
+    "executors": "./executors.json"
 }

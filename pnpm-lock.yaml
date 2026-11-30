@@ -2339,6 +2339,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.1.7(patch_hash=f0fd39554e4f4ef6541062d62989fbd33b7bc70fb6dda6d09038bc222fcbbac3)
+      yaml:
+        specifier: 'catalog:'
+        version: 3.0.0-2
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
