@@ -217,6 +217,7 @@ Call sites name themselves through a `std::source_location::current()` default a
 #include <concepts>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <format>
 #include <print>
 #include <source_location>
@@ -243,12 +244,14 @@ auto report(Diagnostic<std::type_identity_t<Args>...> diagnostic, Args&&... args
 
 }
 
-auto main(int count, char**) -> int {
+auto main(int count, char**) -> int try {
     if (count != 2) {
         report("{} arguments, one LUT path expected", count - 1);
         return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;
+} catch (const std::exception&) {
+    return EXIT_FAILURE;
 }
 ```
 
@@ -259,3 +262,4 @@ auto main(int count, char**) -> int {
 - `std::source_location` holds one pointer to a record the compiler emits, so it passes and stores by value
 - `file_name()` and `function_name()` return text the compiler chooses, printed for a reader and never compared
 - One `std::println` per line keeps a line whole beside other writers, as each call formats one string and writes it through one `fwrite`
+- `std::println` throws `std::system_error` on a short write, and `main` maps each exception onto `EXIT_FAILURE` in a function `try` block
