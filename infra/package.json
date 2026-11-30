@@ -19,8 +19,8 @@
         "@pulumi/docker-build": "catalog:",
         "@pulumi/gcp": "catalog:",
         "@pulumi/github": "catalog:",
-        "@pulumi/hostinger": "file:sdks/hostinger",
-        "@pulumi/minio": "file:sdks/minio",
+        "@pulumi/hostinger": "link:sdks/hostinger/nodejs",
+        "@pulumi/minio": "link:sdks/minio/nodejs",
         "@pulumi/pulumi": "catalog:",
         "@pulumi/tailscale": "catalog:",
         "@pulumiverse/doppler": "catalog:",
@@ -36,7 +36,25 @@
     "nx": {
         "metadata": {
             "pulumi": {
-                "hosts": "hosting.config.ts"
+                "hosts": "hosting.config.ts",
+                "packages": {
+                    "hostinger": {
+                        "source": "terraform-provider",
+                        "version": "1.5.1",
+                        "parameters": [
+                            "hostinger/hostinger",
+                            "0.1.23"
+                        ]
+                    },
+                    "minio": {
+                        "source": "terraform-provider",
+                        "version": "1.5.1",
+                        "parameters": [
+                            "aminueza/minio",
+                            "3.48.0"
+                        ]
+                    }
+                }
             }
         },
         "namedInputs": {

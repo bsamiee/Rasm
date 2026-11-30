@@ -650,8 +650,6 @@ overrides:
     '@effect/opentelemetry>@opentelemetry/sdk-logs': 'catalog:'
     '@effect/opentelemetry>@opentelemetry/sdk-metrics': 'catalog:'
     '@opentelemetry/api': 'catalog:' # `@pulumi/pulumi` and the OpenTelemetry packages under it hold an older API, and a second copy splits every `vitest` snapshot
-    '@pulumi/hostinger>typescript': 'catalog:' # Generated SDKs require an older TypeScript, and a second `@pulumi/pulumi` peer variant splits its `Output` type
-    '@pulumi/minio>typescript': 'catalog:'
     '@pulumi/pulumi': 'catalog:'
     '@types/ssh2>@types/node': 'catalog:'
     '@vitejs/plugin-react>oxc-transform-react': 'catalog:'
@@ -670,8 +668,6 @@ allowBuilds:
     '@pulumi/command': false
     '@pulumi/docker': false
     '@pulumi/docker-build': false
-    '@pulumi/hostinger@file:infra/sdks/hostinger': true
-    '@pulumi/minio@file:infra/sdks/minio': true
     core-js: true
     cpu-features: false
     esbuild: true

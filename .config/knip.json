@@ -16,9 +16,6 @@
             "entry": [],
             "project": []
         },
-        "infra": {
-            "project": ["**/*.ts", "!sdks/**"]
-        },
         "libs/typescript/ai/harness/claude-code": {
             "ignoreBinaries": ["jq"]
         },

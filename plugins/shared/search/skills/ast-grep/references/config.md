@@ -62,7 +62,7 @@ File-to-language resolution:
 - Grammar extensions `tools/ast-grep/grammars/<language>.js` regenerate the crate's parser before the build, a row without one builds the crate's parser
 - Python's extension adds PEP 810 `lazy import` and `lazy from` as an optional leading token of both import kinds, and `lazy` stays an identifier elsewhere
 - Rust's extension adds field defaults, trait aliases, `try bikeshed`, and `gen fn`
-- `tsxlang` reads an angle-bracket assertion (`<T>x`) in a `.ts` file as JSX, an `ERROR` that can swallow the lines after it (generated SDKs under `infra/sdks`)
+- `tsxlang` reads an angle-bracket assertion (`<T>x`) in a `.ts` file as JSX, an `ERROR` that can swallow the lines after it
 
 ## [03]-[YAML]
 

@@ -25,6 +25,7 @@ __pycache__/
 .build/
 .cloudflare/
 dist/
+infra/sdks/
 libs/typescript/system/shell/usage/
 storybook-static/
 

@@ -5,7 +5,6 @@ import "pkl:platform"
 
 // --- [SETTINGS] -------------------------------------------------------------------------
 
-exclude = "infra/sdks/**"
 fail_fast = false
 recheck_after_fix = true
 

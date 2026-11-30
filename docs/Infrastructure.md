@@ -38,6 +38,7 @@ Doppler configs and their readers:
 
 Pulumi state and operations of each stack:
 - Pulumi state sits in Pulumi Cloud for `deploy` and in local backend `file://~` for `install`
+- `codegen--pulumi` generates the Hostinger and MinIO SDKs from Terraform providers `nx.metadata.pulumi.packages` pins, as neither has a current npm package
 - Operation `up` alone creates a missing stack, as `preview` and `destroy` select an existing one
 - Operation `destroy` walks stacks in reverse order over stack state alone, refreshing nothing and running no program, as a lost machine answers neither
 - Stack `rasm` declares `Rasm` and each adopted repository with its Doppler project, environments, and branch configs
