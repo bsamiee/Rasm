@@ -269,4 +269,5 @@ Products deliver through the same targets in every ecosystem, development builds
 - Project `docker` exists on every machine, and its `install--docker` starts the Colima VM a workspace `COLIMA_HOME` names or confirms systemd's engine answers
 - Packages requiring an engine client take tag `host:docker`, and their `test--*` and `install--*` tasks depend on `docker:install--docker`
 - Colima keeps its VM in `.cache/colima` under profile `COLIMA_PROFILE`, as Docker contexts take a profile name and a `default` profile elsewhere owns context `colima`
+- `install--docker` moves a VM it starts to the newest container runtime with `colima update`, as the Colima image pins an older Docker Engine
 - `install--docker` mounts Colima's data disk with online discard, `clean--docker` prunes images and build cache, and `nx clean -c cache` deletes the VM
