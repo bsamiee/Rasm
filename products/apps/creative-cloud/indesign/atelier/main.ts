@@ -19,7 +19,6 @@ import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';
 import { Render } from '@rasm/uxp/requests';
 import { createElement, createPicker } from '@rasm/uxp/spectrum';
 import { Array, Cause, Effect, Function, flow, Layer, Match, Number, Option, Record, Result, Schema, Scope, Semaphore, Stream, Struct } from 'effect';
-import declarations from 'indesign-uxp-types/flat?inline';
 import { Tools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -49,7 +48,7 @@ const nudge = Effect.fnUntraced(function* (deltas: Option.Option<(steps: Steps) 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const [host, permit] = Effect.runSync(Effect.all([InDesign.make(declarations), Semaphore.make(1)]));
+const [host, permit] = Effect.runSync(Effect.all([InDesign.make, Semaphore.make(1)]));
 const hosted = Effect.provideService(InDesign, host);
 const scripting = hosted(Effect.andThen(Semaphore.takeScoped(permit, 1), suppressDialogs));
 const runScript = <A, E, R>(effect: Effect.Effect<A, E, R>) => hosted(Effect.scopedWith((scope) => Effect.andThen(Scope.provide(scripting, scope), effect)));

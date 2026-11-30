@@ -1,11 +1,11 @@
 import { isBuiltin } from 'node:module';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { TextDecoder, TextDecoderStream, TextEncoder, TextEncoderStream } from '@exodus/bytes/encoding-lite.js';
 import { paint } from '@rasm/icons';
 import { checks } from '@rasm/vite/checks';
-import { Array, Effect, FileSystem, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Record, Result, Schema, String, Struct } from 'effect';
 import { applyEdits, type JSONPath, modify } from 'jsonc-parser';
 import { defaultClientConditions, defaultServerConditions, type Plugin, type UserConfig } from 'vite';
 import { ICON_SIZES, THEMES, UxpManifest } from '#/manifest.shared';
@@ -13,8 +13,14 @@ import { ICON_SIZES, THEMES, UxpManifest } from '#/manifest.shared';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const HOST_MODULE = /^adobe:/u;
+const INLINE_IMPORT = /^(?<path>.+\.node\.ts)\?inline$/u;
 const SCALES = [1, 2];
 const TONES = Array.groupBy(Struct.keys(THEMES), (theme): string => THEMES[theme]);
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const InlineModule = Schema.Struct({ inline: Schema.declare((value): value is Effect.Effect<unknown> => Effect.isEffect(value)) });
+const Quoted = Schema.fromJsonString(Schema.String);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,6 +56,18 @@ const uxpBuild = ({ link }: { readonly link: URL }): UserConfig => {
                     handler(id, importer) {
                         return isBuiltin(id) ? this.error(`${importer ?? id} imports ${id}, a Node builtin the UXP host lacks`) : undefined;
                     },
+                },
+                load: {
+                    filter: { id: INLINE_IMPORT },
+                    handler: (id) =>
+                        Effect.fromNullishOr(INLINE_IMPORT.exec(id)?.groups?.['path']).pipe(
+                            Effect.flatMap((path) => Effect.tryPromise({ try: (): Promise<unknown> => import(pathToFileURL(path).href), catch: (cause) => new Cause.UnknownError(cause, `Import of ${path} failed`) })),
+                            Effect.flatMap(Schema.decodeUnknownEffect(InlineModule)),
+                            Effect.flatMap(({ inline }) => inline),
+                            Effect.flatMap(Schema.encodeUnknownEffect(Quoted)),
+                            Effect.map((code) => `export default ${code}`),
+                            Effect.runPromise,
+                        ),
                 },
                 generateBundle(_, bundle) {
                     return Effect.gen({ self: this }, function* () {

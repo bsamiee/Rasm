@@ -44,16 +44,16 @@ Vendors hold `applications/<application>` packages beside `platform/<package>` p
 
 Application packages share one folder template, and a concept one host alone states takes its own folder:
 
-| [INDEX] | [FOLDER]       | [HOLDS]                                                    |
-| :-----: | :------------- | :--------------------------------------------------------- |
-|  [01]   | `scripting/`   | Application service, object access, undo, script envelopes |
-|  [02]   | `events/`      | Host events as streams                                     |
-|  [03]   | `document/`    | Document model and its records                             |
-|  [04]   | `text/`        | Text and fonts mapped onto `graphics/typography`           |
-|  [05]   | `export/`      | Renders and file output                                    |
-|  [06]   | `workspace/`   | Panels, menus, tools, canvas input, shortcut sets          |
-|  [07]   | `preferences/` | Preference files and preference objects                    |
-|  [08]   | `requests/`    | Records another process sends, keyed by specifier          |
+| [INDEX] | [FOLDER]       | [HOLDS]                                                                  |
+| :-----: | :------------- | :----------------------------------------------------------------------- |
+|  [01]   | `scripting/`   | Application service, object access, declarations, undo, script envelopes |
+|  [02]   | `events/`      | Host events as streams                                                   |
+|  [03]   | `document/`    | Document model and its records                                           |
+|  [04]   | `text/`        | Text and fonts mapped onto `graphics/typography`                         |
+|  [05]   | `export/`      | Renders and file output                                                  |
+|  [06]   | `workspace/`   | Panels, menus, tools, canvas input, shortcut sets                        |
+|  [07]   | `preferences/` | Preference files and preference objects                                  |
+|  [08]   | `requests/`    | Records another process sends, keyed by specifier                        |
 
 ## [06]-[RUNTIMES]
 
@@ -61,6 +61,7 @@ Packages compiling more than one TypeScript program mark each file's runtime by 
 - `.node.ts` runs on Node, `.es5.ts` in ExtendScript or Acrobat JavaScript
 - `.shared.ts` runs in every runtime of its package, its program reading no runtime's types
 - Each runtime takes one TypeScript program selecting its files by suffix
+- UXP code reads a value only Node computes through a `?inline` import of a `.node.ts` module, and `@rasm/uxp/vite` inlines the text its `inline` effect yields
 - `uxp` names the UXP platform package alone
 
 ## [07]-[PLACEMENT]

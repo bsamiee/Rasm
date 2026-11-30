@@ -36,6 +36,7 @@ import indesign, {
     type XmlStory,
 } from 'adobe:indesign';
 import { Array, Context, Effect, Function, Option, Predicate, PubSub, Record, Result, Schema } from 'effect';
+import declarations from '#/scripting/declarations.node?inline';
 import { undoStep } from '#/scripting/undo.shared';
 import type { FindChangeMode } from '#/search/records.shared';
 
@@ -78,70 +79,69 @@ const DeclarationJson = Schema.fromJsonString(Declaration.Model);
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/application/InDesign', {
-    make: (text: string) =>
-        Effect.zipWith(Schema.decodeEffect(DeclarationJson)(text), PubSub.unbounded<readonly [string, Event]>(), (declared, hub) => {
-            const inherit: <T extends object>(prototype: T) => T = Object.create;
-            const domObject = owning('toSpecifier');
-            const application = owning('menuActions');
-            const ancestors = (object: unknown, link: keyof Pick<Owned['basedOn'], 'parent' | 'basedOn'> = 'parent'): readonly InDesignDOMObject<unknown>[] => Array.unfold(object, (above: unknown) => (domObject(above) && !application(above) ? Option.some([above, Reflect.get(above, link)] as const) : Option.none()));
-            const attached = new Set<string>();
-            return Object.assign(inherit(indesign), {
-                subscribe: PubSub.subscribe(hub),
-                listen: (target: EventTargetDOMObject<unknown>, type: keyof InDesignEventMap, plugin: string) => {
-                    const name = `${plugin}:${type}`;
-                    const key = `${target.toSpecifier()} ${name}`;
-                    if (attached.has(key)) {
-                        return key;
-                    }
-                    const stale = target.eventListeners.itemByName(name);
-                    if (stale.isValid) {
-                        stale.remove();
-                    }
-                    target.eventListeners.add(
-                        type,
-                        (event: Event) => {
-                            PubSub.publishUnsafe(hub, [key, event]);
-                        },
-                        false,
-                        { name },
-                    );
-                    attached.add(key);
+    make: Effect.zipWith(Schema.decodeEffect(DeclarationJson)(declarations), PubSub.unbounded<readonly [string, Event]>(), (declared, hub) => {
+        const inherit: <T extends object>(prototype: T) => T = Object.create;
+        const domObject = owning('toSpecifier');
+        const application = owning('menuActions');
+        const ancestors = (object: unknown, link: keyof Pick<Owned['basedOn'], 'parent' | 'basedOn'> = 'parent'): readonly InDesignDOMObject<unknown>[] => Array.unfold(object, (above: unknown) => (domObject(above) && !application(above) ? Option.some([above, Reflect.get(above, link)] as const) : Option.none()));
+        const attached = new Set<string>();
+        return Object.assign(inherit(indesign), {
+            subscribe: PubSub.subscribe(hub),
+            listen: (target: EventTargetDOMObject<unknown>, type: keyof InDesignEventMap, plugin: string) => {
+                const name = `${plugin}:${type}`;
+                const key = `${target.toSpecifier()} ${name}`;
+                if (attached.has(key)) {
                     return key;
-                },
-                owning,
-                domObject,
-                collection,
-                named: owning('name'),
-                application,
-                document: owning('createTOC'),
-                page: owning('documentOffset'),
-                spread: owning('spreadHidden'),
-                masterSpread: owning('namePrefix'),
-                layer: owning('layerColor'),
-                link: owning('linkResourceURI'),
-                swatch: owning('parentColorGroup'),
-                item: owning('itemLayer'),
-                story: owning('textContainers'),
-                textContainer: owning('texts'),
-                text: owning('parentTextFrames'),
-                textDefault: (value: unknown): value is TextDefault => domObject(value) && value.constructorName === ('TextDefault' satisfies TextDefault['constructorName']),
-                frame: owning('textFrameIndex'),
-                style: owning('basedOn'),
-                paragraphStyle: owning('nestedGrepStyles'),
-                overridable: owning('textHasOverrides'),
-                storied: owning('parentStory'),
-                font: owning('postscriptName'),
-                preflightProcess: owning('aggregatedResults'),
-                ancestors,
-                owner: (object: unknown): Option.Option<Document> => Array.findFirst(ancestors(object), owning('createTOC')),
-                declared,
-                declaration: (kind: string) => Option.getOrElse(Record.get(declared.classes, kind), () => Declaration.Model.fields.classes.value.make({ fields: {}, methods: {} })),
-                enumeration,
-                enumerator,
-                nothing,
-                members,
-            });
-        }),
+                }
+                const stale = target.eventListeners.itemByName(name);
+                if (stale.isValid) {
+                    stale.remove();
+                }
+                target.eventListeners.add(
+                    type,
+                    (event: Event) => {
+                        PubSub.publishUnsafe(hub, [key, event]);
+                    },
+                    false,
+                    { name },
+                );
+                attached.add(key);
+                return key;
+            },
+            owning,
+            domObject,
+            collection,
+            named: owning('name'),
+            application,
+            document: owning('createTOC'),
+            page: owning('documentOffset'),
+            spread: owning('spreadHidden'),
+            masterSpread: owning('namePrefix'),
+            layer: owning('layerColor'),
+            link: owning('linkResourceURI'),
+            swatch: owning('parentColorGroup'),
+            item: owning('itemLayer'),
+            story: owning('textContainers'),
+            textContainer: owning('texts'),
+            text: owning('parentTextFrames'),
+            textDefault: (value: unknown): value is TextDefault => domObject(value) && value.constructorName === ('TextDefault' satisfies TextDefault['constructorName']),
+            frame: owning('textFrameIndex'),
+            style: owning('basedOn'),
+            paragraphStyle: owning('nestedGrepStyles'),
+            overridable: owning('textHasOverrides'),
+            storied: owning('parentStory'),
+            font: owning('postscriptName'),
+            preflightProcess: owning('aggregatedResults'),
+            ancestors,
+            owner: (object: unknown): Option.Option<Document> => Array.findFirst(ancestors(object), owning('createTOC')),
+            declared,
+            declaration: (kind: string) => Option.getOrElse(Record.get(declared.classes, kind), () => Declaration.Model.fields.classes.value.make({ fields: {}, methods: {} })),
+            enumeration,
+            enumerator,
+            nothing,
+            members,
+        });
+    }),
 }) {
     static readonly current = InDesign.use(({ app, document }) => {
         const open = app.documents.everyItem().getElements();

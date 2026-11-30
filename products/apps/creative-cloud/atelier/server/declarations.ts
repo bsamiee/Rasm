@@ -4,6 +4,7 @@ import { isSea } from 'node:sea';
 import { readDocuments } from '@rasm/aftereffects/scripting/declarations.node';
 import type { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
 import { readCoreOmv, readOmv } from '@rasm/extendscript/node';
+import { source } from '@rasm/indesign/scripting/declarations.node';
 import { Folders } from '@rasm/mcp/cli';
 import { registerResourceTemplate } from '@rasm/mcp/resource';
 import { Handles } from '@rasm/mcp/server';
@@ -29,7 +30,7 @@ const UXP = { types: ['@adobe/cc-ext-uxp-types/uxp'], lib: base.compilerOptions.
 const CHECKED = {
     photoshop: { product: UXP_HOSTS.PS.product, root: '@types/photoshop', ...UXP, preamble: "declare function require(id: 'photoshop'): typeof import('photoshop');\ndeclare function resolve(specifier: string): unknown;", enumeration: Option.none<string>() },
     premierepro: { product: UXP_HOSTS.premierepro.product, root: '@adobe/premierepro', ...UXP, preamble: "declare function require(id: 'premierepro'): import('@adobe/premierepro').premierepro;\ndeclare function resolve(specifier: string): unknown;", enumeration: Option.none<string>() },
-    indesign: { product: UXP_HOSTS.ID.product, root: 'indesign-uxp-types/flat', ...UXP, types: [...UXP.types, 'indesign-uxp-types'], preamble: "declare function require(id: 'indesign'): typeof import('indesign');", enumeration: Option.some('Enumeration') },
+    indesign: { product: UXP_HOSTS.ID.product, ...UXP, ...source, types: [...UXP.types, ...source.types], preamble: "declare function require(id: 'indesign'): typeof import('indesign');" },
 } as const;
 const PRODUCTS = Record.fromIterableWith(Record.toEntries(CHECKED), ([host, { product }]) => [product, host] as const);
 
@@ -86,7 +87,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
                 onNone: () => Effect.void,
                 onSome: (host) =>
                     compiled[host].pipe(
-                        Effect.flatMap((source) => source.check(program)),
+                        Effect.flatMap((held) => held.check(program)),
                         Effect.flatMap(Array.match({ onEmpty: () => Effect.void, onNonEmpty: (listed) => refuse(row, line, host, listed) })),
                     ),
             });
