@@ -1,9 +1,9 @@
 import { basename, dirname, join, posix, relative } from 'node:path';
 import { type CreateDependencies, type CreateNodes, createNodesFromFiles, DependencyType, detectPackageManager, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
-import { createProjectRootMappingsFromProjectConfigurations, findProjectForPath } from '@nx/devkit/internal';
-import { anchored, caching, inferring, owned, tagged } from '@rasm/nx/inference';
+import { createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getCatalogManager, getLockFileName, hashObject } from '@nx/devkit/internal';
+import { anchored, caching, inferring, owned, Root, tagged } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Combiner, Effect, FileSystem, Match, Option, Order, Predicate, Record, Result, Schema } from 'effect';
+import { Array, Combiner, Effect, FileSystem, Match, Option, Order, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { linted } from '#/eslint';
 import { compiled, CONFIG, Declared, programmed } from '#/programs';
 import { installed, loaded, MANIFEST, projected, tarball, worker, WORKER, workspace } from '#/workspace';
@@ -62,6 +62,7 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
 
 const aliased = Effect.fnUntraced(function* (workspaceRoot: string, projects: Record<string, ProjectConfiguration>) {
     const fs = yield* FileSystem.FileSystem;
+    const pass = yield* caching<{ readonly sources: readonly string[]; readonly edges: RawProjectGraphDependency[] }>({ name: 'typescript-aliases.hash', modules: [import.meta.url] });
     const roots = createProjectRootMappingsFromProjectConfigurations(projects);
     const linked = (source: string, root: string, sourceFile: string) => (name: string) =>
         fs.realPath(join(workspaceRoot, root, 'node_modules', name)).pipe(
@@ -72,7 +73,7 @@ const aliased = Effect.fnUntraced(function* (workspaceRoot: string, projects: Re
             }),
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
         );
-    const edges = yield* Effect.forEach(
+    const read = Effect.forEach(
         Record.toEntries(projects),
         ([source, { root }]) =>
             fs.readFileString(join(workspaceRoot, root, MANIFEST)).pipe(
@@ -83,14 +84,19 @@ const aliased = Effect.fnUntraced(function* (workspaceRoot: string, projects: Re
             ),
         { concurrency: 'unbounded' },
     );
-    return edges.flat();
+    const manifests = Record.collect(projects, (_, { root }) => posix.join(root, MANIFEST));
+    const sources = [getLockFileName(detectPackageManager(workspaceRoot)), ...(getCatalogManager(workspaceRoot)?.getCatalogDefinitionFilePaths() ?? []), ...manifests];
+    return (yield* pass.recall(
+        hashObject(Record.map(projects, Struct.get('root'))),
+        Effect.map(read, (edges) => ({ sources, edges: edges.flat() })),
+    )).edges;
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const createNodes: CreateNodes = [`**/{${CONFIG},${MANIFEST},${WORKER},${PROJECT}}`, nodes];
 
-const createDependencies: CreateDependencies = (_, { projects, workspaceRoot }) => run(aliased(workspaceRoot, projects));
+const createDependencies: CreateDependencies = (_, { projects, workspaceRoot }) => run(aliased(workspaceRoot, projects).pipe(Effect.provideService(Root, workspaceRoot)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
