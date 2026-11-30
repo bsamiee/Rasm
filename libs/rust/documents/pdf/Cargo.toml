@@ -7,6 +7,9 @@ edition.workspace = true
 publish           = false
 description       = "PDF documents authored, edited, read, signed, validated, and soft-proofed"
 
+[package.metadata.cargo-shear]
+ignored = ["rsa"] # Enables the `pkcs1v15` feature `pdf_oxide` signs through, no source names it
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [lib]
@@ -29,7 +32,6 @@ indexmap             = { workspace = true }
 itertools            = { workspace = true }
 rasn                 = { workspace = true }
 rasn-cms             = { workspace = true }
-nutype               = { workspace = true }
 strict-num           = { workspace = true }
 typed_floats         = { workspace = true }
 jiff                 = { workspace = true }

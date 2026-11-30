@@ -135,8 +135,29 @@ const workspaceTargets = (workspace: Workspace): Verbs => {
             },
         ],
     );
+    const sheared = Array.match(workspace.sheared ? workspace.members : [], {
+        onEmpty: () => ({ check: {}, fix: {} }),
+        onNonEmpty: (members) => {
+            const shear = ['cargo', 'shear', LOCKED, '--deny-warnings', ...members.flatMap(({ crate }) => ['--package', crate.name])];
+            const help = { command: 'cargo shear --help', example: { args: ['--expand'] } };
+            const read = [...graph, ...members.map(({ root }) => tokened(posix.join(root, '**/*.rs'))), version('shear'), { externalDependencies: [] }];
+            return {
+                check: {
+                    'cargo-shear': {
+                        cache: true,
+                        executor: 'nx:run-commands',
+                        options: { cwd: workspace.root, command: shear.join(' ') },
+                        inputs: read,
+                        metadata: { description: 'Reports the dependencies no source of a workspace member names and the source files no module tree links, with cargo shear over every member, failing on any warning', help },
+                    },
+                },
+                fix: { 'cargo-shear': { executor: 'nx:run-commands', options: { cwd: workspace.root, command: [...shear, '--fix'].join(' ') }, inputs: read, metadata: { description: 'Removes the dependencies no source of a workspace member names with cargo shear --fix over every member', help } } },
+            };
+        },
+    });
     return {
-        check,
+        check: { ...check, ...sheared.check },
+        fix: sheared.fix,
         upgrade: {
             cargo: {
                 executor: `${plugin.name}:upgrade`,

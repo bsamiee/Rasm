@@ -11,6 +11,11 @@ edition.workspace = true
 [package.metadata.nx]
 implicitDependencies = ["rasm_lints"]
 
+# --- [CARGO_SHEAR]
+
+[package.metadata.cargo-shear]
+ignored-paths = ["examples/orphan_module/**", "examples/single_reader/**"] # Fixture trees the orphan-module and single-reader suites compile, holding files no module tree links
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
 # --- [EXAMPLE]

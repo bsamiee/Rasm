@@ -2,7 +2,7 @@ import { basename, dirname, join, posix, relative, resolve } from 'node:path';
 import { normalizePath } from '@nx/devkit';
 import { above, below, inside, Stated } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Graph, Option, Predicate, pipe, Record, Result, Schema, String, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Graph, Option, Predicate, pipe, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import plugin from '#/package.json' with { type: 'json' };
 
@@ -52,6 +52,7 @@ const Package = Schema.Struct({
     features: Schema.Record(Schema.String, Schema.Array(Schema.String)),
     metadata: Schema.NullOr(
         Schema.Struct({
+            'cargo-shear': Schema.optionalKey(Schema.Unknown),
             nx: Schema.optionalKey(
                 Schema.Struct({
                     implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey),
@@ -68,7 +69,7 @@ const Metadata = Schema.fromJsonString(
         packages: Schema.Array(Package),
         workspace_root: Schema.String,
         target_directory: Schema.String,
-        metadata: Schema.NullOr(Schema.Struct({ dylint: Schema.optionalKey(Schema.Struct({ libraries: Schema.Array(Schema.Struct({ path: Schema.optionalKey(Schema.String) })) })) })),
+        metadata: Schema.NullOr(Schema.Struct({ 'cargo-shear': Schema.optionalKey(Schema.Unknown), dylint: Schema.optionalKey(Schema.Struct({ libraries: Schema.Array(Schema.Struct({ path: Schema.optionalKey(Schema.String) })) })) })),
     }),
 );
 const Crate = Schema.Struct({ root: Schema.String, name: Schema.String }).annotate({ description: 'Workspace crate by its folder, relative to the Nx workspace root, and package name' });
@@ -212,6 +213,7 @@ const resolved = (workspaceRoot: string, { metadata, profile, host, toolchain, c
             const excluded = Array.difference(Array.dedupe([...others, ...crates.map((member) => member.root).filter((nested) => folder !== '.' && below(folder)(nested))]), included);
             return [...included.map((at) => tokened(posix.join(at, '**/*'))), ...excluded.map((at) => `!${tokened(posix.join(at, '**/*'))}`)];
         }),
+        sheared: [metadata.metadata, ...metadata.packages.map(Struct.get('metadata'))].some((held) => held?.['cargo-shear'] !== undefined),
         configs: configs.map(tokened),
         lock,
         toolchain: toolchain.map((name) => `+${name}`),

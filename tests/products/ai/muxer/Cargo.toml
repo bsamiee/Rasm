@@ -4,6 +4,9 @@
 name              = "mcp-muxer-tests"
 edition.workspace = true
 
+[package.metadata.cargo-shear]
+ignored = ["mcp-muxer"] # Artifact dependency the suite reads through `CARGO_BIN_FILE_MCP_MUXER`, no source names it
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [lib]

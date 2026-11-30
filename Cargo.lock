@@ -10420,7 +10420,6 @@ dependencies = [
  "lopdf",
  "moxcms 0.9.2",
  "nonempty-collections",
- "nutype",
  "pdf_oxide",
  "rand 0.10.4",
  "rasm-drawing",

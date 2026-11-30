@@ -7,6 +7,9 @@ edition.workspace = true
 publish           = false
 description       = "Proximity queries over placed shapes: clashes, separations, rays, neighbors, and registration"
 
+[package.metadata.cargo-shear]
+ignored = ["glamx"] # Enables the `nalgebra` feature converting parry poses to nalgebra isometries, no source names it
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [lib]
