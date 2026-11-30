@@ -33,7 +33,6 @@ steps {
   ["check-symlinks"] = Builtins.check_symlinks
   ["clang-format"] = (Builtins.clang_format) {
     depends = "ast-grep"
-    profiles = List("!ci") // CI runners hold no LLVM, whose 12 GB install the hosted Linux disk cannot spare
     glob = "**/*.{c,cpp,cppm,ixx,cc,cxx,m,mm,hpp,hh,hxx,h,ipp,inl,tpp}"
     local style = "--style=file:.config/.clang-format"
     batch = true
@@ -230,11 +229,12 @@ steps {
     fix { command { argv = stylelint + List("--fix", "{{files}}") } }
   }
   ["tombi"] = (Builtins.tombi) {
+    depends = "ast-grep"
     check {
       command { argv = List("tombi", "lint", "--quiet", "--error-on-warnings", "{{files}}") }
     }
   }
-  ["tombi-format"] = (Builtins.tombi_format) { depends = "ast-grep" }
+  ["tombi-format"] = (Builtins.tombi_format) { depends = "tombi" }
   ["vulture"] {
     glob = "**/*.py"
     workspace_indicator = "pyproject.toml"
