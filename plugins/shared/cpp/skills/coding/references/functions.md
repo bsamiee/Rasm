@@ -1,70 +1,85 @@
 # [FUNCTIONS]
 
-Covers callables as values, from standard function objects to the entry point specializing them.
+Covers callables as values, from standard combinators to the composition root binding them.
 
 ## [01]-[COMBINATORS]
 
-Standard function objects call, negate, and project callables, and range adaptor closures compose into one closure value:
+Standard function objects build a callable from callables, `Both` marking a member both libraries declare:
+
+| [INDEX] | [JOB]                               | [MEMBER]                           | [BUILDS] |
+| :-----: | :---------------------------------- | :--------------------------------- | :------- |
+|  [01]   | Call any callable                   | `std::invoke(f, args...)`          | Both     |
+|  [02]   | Negate a function or member pointer | `std::not_fn<f>()`                 | Both     |
+|  [03]   | Negate a callable object            | `std::not_fn(f)`                   | Both     |
+|  [04]   | Fix leading arguments               | `std::bind_front(f, args...)`      | Both     |
+|  [05]   | Fix leading arguments of a function | `std::bind_front<f>(args...)`      | LLVM 23  |
+|  [06]   | Fix trailing arguments              | `std::bind_back(f, args...)`       | Both     |
+|  [07]   | Pass a value through                | `std::identity`                    | Both     |
+|  [08]   | Name an operator                    | `std::plus<>`, `std::ranges::less` | Both     |
+|  [09]   | Compose range steps                 | Range adaptor closures piped       | Both     |
+
+Closures piped from range adaptors are one value a constant holds:
 
 ```cpp
+#include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <ranges>
 #include <span>
-#include <string>
-#include <string_view>
-#include <vector>
 
 struct Layer {
-    std::string name;
+    std::uint64_t objects;
     bool visible;
     bool locked;
 };
 
-inline constexpr auto editable = std::views::filter(&Layer::visible) | std::views::filter(std::not_fn(&Layer::locked)) | std::views::transform(&Layer::name);
+inline constexpr auto editable = std::views::filter(&Layer::visible) | std::views::filter(std::not_fn<&Layer::locked>());
 
-constexpr auto editable_names(std::span<const Layer> layers) -> std::vector<std::string_view> { return layers | editable | std::ranges::to<std::vector<std::string_view>>(); }
+constexpr auto editable_objects(std::span<const Layer> layers) noexcept -> std::uint64_t {
+    return std::ranges::fold_left(layers | editable | std::views::transform(&Layer::objects), std::uint64_t{0}, std::plus{});
+}
 ```
 
-`editable` composes its adaptors once, and `layers | editable` runs them lazily per element. `std::not_fn` negates a callable a lambda would restate, and member pointers serve as predicate and projection through `std::invoke`.
-- `std::invoke` calls every callable form, member pointers included, so generic code calls through it
-- `std::identity` is the default projection, and `std::plus<>`, `std::ranges::less`, and their siblings stand for an operator a lambda would restate
-- `std::not_fn<f>()` stores no function pointer, and both libc++ releases declare it
-- Composition of plain functions is a lambda calling each step in order, as `<functional>` declares no composition or pipe member
+`editable` keeps layers whose objects a user can select, as Rhino selects no object on a hidden or locked layer. Its filters compose once, and `layers | editable` runs them lazily wherever a range meets `editable`:
+- Generic code calls each callable parameter through `std::invoke`, as `std::ranges` algorithms do, so a member pointer serves as a function
+- `std::not_fn<f>()` takes its function or member pointer as a template argument and holds none, where `std::not_fn(f)` holds `f`
+- `std::identity` is the default projection, and transparent operators stand for an operator a lambda would restate
+- Plain functions compose through a lambda calling each step in order, as the standard declares no composition member outside range adaptor closures
 
 ## [02]-[FUNCTIONS_AS_DATA]
 
-Generic operations take a function choosing a value as a projection parameter, as `std::ranges` algorithms do, so each statistic passes a function in place of copying the traversal:
+Generic operations take the function varying between uses as a parameter, as `std::ranges` algorithms take a projection, so each measure passes a function in place of a copied traversal:
 
 ```cpp
 #include <algorithm>
 #include <concepts>
-#include <cstdint>
 #include <functional>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <type_traits>
 
-struct Rgb {
-    std::uint8_t red;
-    std::uint8_t green;
-    std::uint8_t blue;
-};
+namespace rasm::goldens {
 
-template <std::regular_invocable<const Rgb&> Channel>
-constexpr auto mean(std::span<const Rgb> pixels, Channel channel) -> std::optional<double> {
-    return pixels.empty() ? std::nullopt : std::optional{std::ranges::fold_left(pixels | std::views::transform(channel), 0.0, std::plus{}) / static_cast<double>(pixels.size())};
+template <std::regular_invocable<float, float> Error>
+constexpr auto mean_error(std::span<const float> rendered, std::span<const float> golden, Error error) noexcept(std::is_nothrow_invocable_v<Error&, float, float>) -> std::optional<double> {
+    return rendered.size() != golden.size() || rendered.empty()
+               ? std::nullopt
+               : std::optional{std::ranges::fold_left(std::views::zip_transform(error, rendered, golden), 0.0, std::plus{}) / static_cast<double>(rendered.size())};
+}
+
 }
 ```
 
-`mean(pixels, &Rgb::green)` averages one channel, and a lambda weighting channels by Rec. 709 luma coefficients (0.2126, 0.7152, 0.0722) averages luminance through the same traversal.
+`mean_error` averages per-sample error between a rendered frame and its golden image: an absolute difference yields mean absolute error, and a squared difference yields mean squared error, which a peak signal-to-noise ratio reads.
 
-Rows pairing a predicate with a result are a `constexpr` array of aggregates holding a function pointer, as a captureless lambda converts to one in a constant expression and the table needs no allocation or type erasure:
+Rows pairing a predicate with a result are a `constexpr` array of aggregates holding a function pointer, as a captureless lambda converts to one in a constant expression and a table needs no allocation or type erasure:
 
 ```cpp
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <optional>
+#include <expected>
 #include <span>
 
 enum class Refusal : std::uint8_t {
@@ -75,36 +90,37 @@ enum class Refusal : std::uint8_t {
 
 struct MeshFacts {
     std::uint32_t faces;
-    std::uint32_t naked_edges;
-    std::uint32_t non_manifold_edges;
+    bool closed;
+    bool manifold;
 };
 
-struct Check {
-    bool (*violated)(const MeshFacts&);
+struct Rule {
+    bool (*violated)(const MeshFacts&) noexcept;
     Refusal refusal;
 };
 
-inline constexpr std::array<Check, 3> printable{{
-    {.violated = [](const MeshFacts& mesh) { return mesh.faces == 0; }, .refusal = Refusal::Empty},
-    {.violated = [](const MeshFacts& mesh) { return mesh.naked_edges > 0; }, .refusal = Refusal::Open},
-    {.violated = [](const MeshFacts& mesh) { return mesh.non_manifold_edges > 0; }, .refusal = Refusal::NonManifold},
+inline constexpr std::array<Rule, 3> printable{{
+    {.violated = [](const MeshFacts& mesh) noexcept { return mesh.faces == 0; }, .refusal = Refusal::Empty},
+    {.violated = [](const MeshFacts& mesh) noexcept { return !mesh.closed; }, .refusal = Refusal::Open},
+    {.violated = [](const MeshFacts& mesh) noexcept { return !mesh.manifold; }, .refusal = Refusal::NonManifold},
 }};
 
-constexpr auto first_violation(const MeshFacts& mesh, std::span<const Check> checks) -> std::optional<Refusal> {
-    const auto found = std::ranges::find_if(checks, [&mesh](auto violated) { return violated(mesh); }, &Check::violated);
-    return found == checks.end() ? std::nullopt : std::optional{found->refusal};
+constexpr auto check(const MeshFacts& mesh, std::span<const Rule> rules) noexcept -> std::expected<void, Refusal> {
+    const auto found = std::ranges::find_if(rules, [&mesh](auto violated) { return violated(mesh); }, &Rule::violated);
+    return found == rules.end() ? std::expected<void, Refusal>{} : std::unexpected{found->refusal};
 }
 ```
 
-`first_violation(facts, printable)` checks a mesh for 3D printing against facts `ON_Mesh::IsClosed` and `ON_Mesh::IsManifold` state. Row order is part of its meaning, and `std::nullopt` is an explicit fallback making the decision total.
-- `std::ranges::all_of` over rules stating what valid input satisfies stops at the first failure and answers `true` for an empty set
-- `std::ranges::any_of` over rules describing a violation stops at the first one found and answers `false` for an empty set
+`check(facts, printable)` tests a mesh for 3D printing against facts read once from `ON_Mesh::FaceUnsignedCount`, `IsClosed`, and `IsManifold`. Row order is part of its meaning, as its first violated row names its refusal, and a mesh violating no row passes, a fallback making each decision total. The field's pointer type carries `noexcept`, which only a `noexcept` lambda converts to, so `check` states a fact every row keeps:
+- Repeatedly called callables are `std::regular_invocable`, stating each call equality-preserving, and `std::invocable` keeps one with an effect
+- Higher-order functions state `noexcept(std::is_nothrow_invocable_v<F&, Args...>)` over each callable they call, the form `std::invoke` declares
+- Yes-or-no tables take `std::ranges::all_of` over rules valid input meets or `any_of` over violations, an empty table answering `true` and `false`
 - Rows needing data hold it in a field their function pointer receives, as each capturing lambda has a type of its own
 - Returned lambdas narrow a wide object to one operation its consumer calls, holding the object by an init-capture
 
 ## [03]-[SPECIALIZATION]
 
-`std::bind_front` fixes leading arguments and returns a function of the rest:
+`std::bind_front` fixes leading arguments and returns a function of the rest, so a function taking its configuration first specializes with no lambda restating each parameter:
 
 ```cpp
 #include <algorithm>
@@ -124,18 +140,16 @@ constexpr auto coincident(double tolerance, Point3d left, Point3d right) noexcep
     return (dx * dx) + (dy * dy) + (dz * dz) <= tolerance * tolerance;
 }
 
-constexpr auto degenerate(std::span<const Point3d> polyline, double tolerance) noexcept -> bool {
-    return std::ranges::adjacent_find(polyline, std::bind_front(coincident, tolerance)) != polyline.end();
-}
+constexpr auto distinct(std::span<const Point3d> polyline, double tolerance) noexcept -> bool { return std::ranges::adjacent_find(polyline, std::bind_front(coincident, tolerance)) == polyline.end(); }
 ```
 
-`std::bind_front(coincident, tolerance)` is a binary predicate `adjacent_find` calls, with the document's absolute tolerance fixed once, and `degenerate` finds consecutive polyline vertices closer than it. A lambda restating both points to fix the tolerance goes.
-- `std::bind_front` and `std::bind_back` store decayed copies of their bound arguments, and a bound `std::cref(value)` borrows a value outliving the returned function
-- `std::bind_back` fixes trailing arguments of a foreign function taking its fixed argument last
-- `std::bind_front<coincident>(tolerance)` stores no function pointer and exists in LLVM 23's libc++ alone, as libc++ 22 in Xcode defines `__cpp_lib_bind_front` as `202306L` with no such overload
-- `std::bind` and its placeholders go, as a bound object discards extra call arguments silently and calls a nested bind expression before the outer function
-- Curried form (a lambda returned per argument) stays for a consumer receiving one argument per call
-- Lambdas fix a middle argument or reorder arguments, naming each parameter they forward
+`distinct` holds where each polyline point lies farther than `tolerance` from its successor, the sequential-point test `ON_Polyline::IsValid` states, and `std::bind_front(coincident, tolerance)` is a binary predicate `adjacent_find` calls with a document's absolute tolerance fixed once:
+- Bound arguments are decayed copies, so a bound `std::span` or `std::cref(value)` still borrows, its target outliving the bound object
+- `std::bind_back` fixes trailing arguments of a function taking its fixed argument last
+- Bound objects hold their function's address, so a hot path storing one takes `std::bind_front<f>` in `llvm` units, else a lambda naming `f`
+- `std::bind` and placeholders go, as a bound object drops extra arguments silently and calls a nested bind expression before its outer function
+- Lambdas fix a middle argument or reorder arguments, naming each parameter they forward, as `<functional>` declares no `flip`
+- Lambdas returning a lambda per argument (curried form) serve a consumer receiving one argument per call alone
 
 ## [04]-[ADAPTERS]
 
@@ -144,31 +158,46 @@ Callables pass by name only as objects, so algorithm function objects and transp
 ```cpp
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <optional>
+#include <ranges>
 #include <span>
 
-constexpr auto worst(std::span<const float> residuals) noexcept -> std::optional<float> {
-    return residuals.empty() ? std::nullopt : std::optional{std::ranges::max(residuals, {}, [](float residual) { return std::abs(residual); })};
+namespace rasm::goldens {
+
+inline auto max_error(std::span<const float> rendered, std::span<const float> golden) noexcept -> std::optional<float> {
+    return rendered.size() != golden.size() || rendered.empty()
+               ? std::nullopt
+               : std::optional{std::ranges::max(std::views::zip_transform(std::minus{}, rendered, golden), {}, [](float difference) { return std::abs(difference); })};
+}
+
 }
 ```
 
-`worst` returns the residual farthest from zero with its sign, as a comparison against a golden image reports it. `std::abs` holds one overload per arithmetic type and is a standard function no program takes the address of, so a projection lambda calls it.
-- Standard functions outside the designated addressable set are called, never passed, as `&std::sqrt`, `std::tolower`, or `std::max` as an argument is unspecified or ill-formed (`[namespace.std]`)
+`max_error` returns the signed difference farthest from zero, `std::minus{}` passing by name and `std::abs`, an overload set of standard functions, passing through a projection lambda:
+- Standard functions (`std::abs`, `std::tolower`, `std::max`) are called, never named as values, unless `[namespace.std]` designates them addressable
+- Member functions of standard types (`&std::string::size`) take a lambda alike, as `[namespace.std]` leaves a pointer to one unspecified
 - Overloaded names and function templates are no object, and a lambda calling one passes in its place
-- Algorithm function objects (`std::ranges::max`, `std::ranges::find`), customization point objects (`std::ranges::begin`), and transparent operators (`std::plus<>`) pass by name
-- Member function and data member pointers pass wherever a callee calls through `std::invoke` (projections, `std::bind_front`, `std::not_fn`), and `std::mem_fn` adds nothing there
-- Argument order changes in a lambda forwarding to the original, as `<functional>` declares no `flip`
+- Algorithm function objects (`std::ranges::max`), customization point objects (`std::ranges::begin`), and transparent operators pass by name
+- Member pointers of Rasm and SDK types pass by name, and `std::mem_fn` wrapping one adds nothing for a callee calling through `std::invoke`
+- C calls taking a function pointer beside a `void*` context (`dispatch_apply_f`) take a captureless lambda casting the context back to its callable
 
 ## [05]-[COMPOSITION_ROOT]
 
-Consumers take each dependency as the narrowest callable they call, and an entry point (`main`, a plug-in's load, a module's startup) builds each once and passes it:
+Consumers take each dependency as the narrowest callable they call, and an entry point (`main`, a C face's opening entry, a gesture's first event) builds each once and passes it:
 
 ```cpp
 #include <concepts>
 #include <functional>
 #include <optional>
+#include <span>
 #include <type_traits>
 #include <utility>
+
+namespace rasm::rhino {
+
+template <typename Callable, typename Result, typename... Args>
+concept Returns = std::regular_invocable<const Callable&, Args...> && std::same_as<std::invoke_result_t<const Callable&, Args...>, Result>;
 
 struct Point3d {
     double x;
@@ -176,26 +205,41 @@ struct Point3d {
     double z;
 };
 
-template <std::regular_invocable<Point3d> Constrain, std::invocable<Point3d> Snap, std::invocable<Point3d> Commit>
-    requires std::same_as<std::invoke_result_t<Constrain, Point3d>, Point3d> && std::same_as<std::invoke_result_t<Snap, Point3d>, std::optional<Point3d>>
-class Drag {
-public:
-    constexpr Drag(Constrain constrain, Snap snap, Commit commit)
-        : constrain_{std::move(constrain)}, snap_{std::move(snap)}, commit_{std::move(commit)} {}
+struct Line {
+    Point3d from;
+    Point3d to;
+};
 
-    constexpr auto operator()(Point3d cursor) -> void {
+auto closest_point(const Line& line, Point3d point) noexcept -> Point3d;
+
+auto snap_point(std::span<const Point3d> snaps, double tolerance, Point3d point) noexcept -> std::optional<Point3d>;
+
+template <Returns<Point3d, Point3d> Constrain, Returns<std::optional<Point3d>, Point3d> Snap>
+class GripMotion {
+public:
+    constexpr GripMotion(Constrain constrain, Snap snap)
+        : constrain_{std::move(constrain)}, snap_{std::move(snap)} {}
+
+    constexpr auto operator()(Point3d cursor) const noexcept(std::is_nothrow_invocable_v<const Constrain&, Point3d> && std::is_nothrow_invocable_v<const Snap&, Point3d>) -> Point3d {
         const auto constrained = std::invoke(constrain_, cursor);
-        std::invoke(commit_, std::invoke(snap_, constrained).value_or(constrained));
+        return std::invoke(snap_, constrained).value_or(constrained);
     }
 
 private:
     Constrain constrain_;
     Snap snap_;
-    Commit commit_;
 };
+
+constexpr auto apex_motion(const Line& rise, std::span<const Point3d> snaps [[clang::lifetimebound]], double tolerance) {
+    return GripMotion{std::bind_front(closest_point, rise), std::bind_front(snap_point, snaps, tolerance)};
+}
+
+}
 ```
 
-`Drag` stores its callables as type parameters, so each call is direct, and class template argument deduction names them at construction. A grip handler builds one per gesture, `Drag drag{std::bind_front(onto, plane), std::bind_front(snapped, snaps), std::bind_front(moved, grip)};`, with `onto`, `snapped`, and `moved` the host-facing functions it binds.
+`GripMotion` moves a dragged point onto a constraint, then onto a snap point within tolerance where one exists. `apex_motion` is a composition root an arch's apex grip calls from `OnMouseDown`, binding its rise line, snap points, and tolerance once per gesture, and each `OnDrag` passes Rhino's point to the motion and sets its grip at the answer through `SetGripLocation`. Bound views keep borrowing, so `snaps` carries `[[clang::lifetimebound]]`, and `Returns` is declared once a second parameter reads it, as `std::is_invocable_r` accepts any result convertible to its type:
 - Consumers needing one operation take one callable, never an interface holding it beside operations they never call
 - Composition is function application at the entry point, with no container, locator, or registry resolving a dependency by type or name
 - Hosts and suites pass their own callables to one consumer, with no single-implementation interface between them
+- Template consumers keep each callable as a type parameter, and `std::function` holds callables of differing types in one member or container
+- `std::function` copies its target, which must be copyable, and allocates one larger than libc++'s three-pointer buffer
