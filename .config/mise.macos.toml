@@ -34,8 +34,8 @@ XCODE_XCCONFIG_FILE = "{{ config_root }}/.config/xcode.xcconfig"
 [deps.nx-apple]
 depends = ["pnpm"]
 dir     = "products/developer/nx/apple/analyzer"
-outputs = [".build/out/Products/Release/nx-apple-analyzer", ".build/out/Products/Release/nx-apple-analyzer.hash"]
-run     = '''swift build --configuration release --force-resolved-versions --disable-index-store && node --input-type=module -e "import { workspaceRoot } from '@nx/devkit'; import { globWithWorkspaceContext, hashFile } from '@nx/devkit/internal'; import { writeFileSync } from 'node:fs'; import { join, relative } from 'node:path'; import { fileURLToPath } from 'node:url'; const sources = [relative(workspaceRoot, process.cwd()) + '/{Package.swift,Package.resolved,Sources/**/*}']; writeFileSync(fileURLToPath(import.meta.resolve('@rasm/nx-apple-darwin-arm64/nx-apple-analyzer')) + '.hash', JSON.stringify({ sources, files: Object.fromEntries((await globWithWorkspaceContext(workspaceRoot, sources)).map((file) => [file, hashFile(join(workspaceRoot, file))])) }))"'''
+outputs = ["dist/out/Products/Release/nx-apple-analyzer", "dist/out/Products/Release/nx-apple-analyzer.hash"]
+run     = '''swift build --configuration release --scratch-path dist --force-resolved-versions --disable-index-store && node --input-type=module -e "import { workspaceRoot } from '@nx/devkit'; import { globWithWorkspaceContext, hashFile } from '@nx/devkit/internal'; import { writeFileSync } from 'node:fs'; import { join, relative } from 'node:path'; import { fileURLToPath } from 'node:url'; const sources = [relative(workspaceRoot, process.cwd()) + '/{Package.swift,Package.resolved,Sources/**/*}']; writeFileSync(fileURLToPath(import.meta.resolve('@rasm/nx-apple-darwin-arm64/nx-apple-analyzer')) + '.hash', JSON.stringify({ sources, files: Object.fromEntries((await globWithWorkspaceContext(workspaceRoot, sources)).map((file) => [file, hashFile(join(workspaceRoot, file))])) }))"'''
 sources = ["Package.swift", "Package.resolved", "Sources/**/*"]
 
 # --- [BOOTSTRAP] ------------------------------------------------------------------------

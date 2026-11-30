@@ -9,7 +9,7 @@
         "directory": "products/developer/nx/apple/analyzer"
     },
     "files": [
-        ".build/out/Products/Release/nx-apple-analyzer"
+        "dist/out/Products/Release/nx-apple-analyzer"
     ],
     "os": [
         "darwin"
@@ -19,13 +19,13 @@
     ],
     "type": "module",
     "exports": {
-        "./nx-apple-analyzer": "./.build/out/Products/Release/nx-apple-analyzer",
+        "./nx-apple-analyzer": "./dist/out/Products/Release/nx-apple-analyzer",
         "./package.json": "./package.json"
     },
     "publishConfig": {
         "access": "public",
         "executableFiles": [
-            "./.build/out/Products/Release/nx-apple-analyzer"
+            "./dist/out/Products/Release/nx-apple-analyzer"
         ]
     }
 }

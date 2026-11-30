@@ -34,7 +34,7 @@ vi.mock(import('node:url'), async (actual) => {
 
 const placed = vi.hoisted((): { folder?: string } => ({}));
 const TOOLS = '// swift-tools-version: 6.4\nimport PackageDescription\n\n';
-const BINARY = '.build/out/Products/Release/nx-apple-analyzer';
+const BINARY = 'dist/out/Products/Release/nx-apple-analyzer';
 const PACKAGE = `${TOOLS}let package = Package(name: "Proj", products: [.library(name: "Lib", targets: ["Lib"])], targets: [.target(name: "Lib")])\n`;
 const PROJECT = (name: string) =>
     `{ "default-configuration": "Release", "configurations": [ "Debug", "Release" ], "localizations": { "development": "en", "supported": [ "Base" ] }, "files": [ { "kind": "group", "name": "Products", "children": [ { "path": "<PRODUCTS>/${name}.app", "id": "A10000000000000000000001", "type": "wrapper.application", "index": false } ] } ], "targets": [ { "name": "${name}", "id": "A10000000000000000000002", "product": "Products/${name}.app", "product-type": "application", "build-phases": [ "compile-sources" ] } ], "build-settings": { "PRODUCT_NAME": "$(TARGET_NAME)", "SDKROOT": "macosx" } }\n`;
