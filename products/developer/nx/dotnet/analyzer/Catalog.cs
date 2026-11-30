@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using System.Xml;
 using LanguageExt.ClassInstances;
 using Microsoft.Build.Construction;
@@ -32,8 +33,11 @@ internal sealed record Pin(ProjectElement Element, string Written, VersionRange 
 
 // --- [OPERATIONS] -----------------------------------------------------------------------
 
-internal static class Catalog {
+internal static partial class Catalog {
     private static readonly Seq<string> Pinning = Seq("PackageVersion", "GlobalPackageReference");
+
+    [GeneratedRegex("^g?[0-9a-f]{7,40}$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex Commit { get; }
 
     public static IO<int> Upgrade(string root, string solution, bool dry) =>
         from pins in IO.lift(() => Pinned(solution))
@@ -126,7 +130,7 @@ internal static class Catalog {
             (from id in pin.Ids
              let prior = Release(released, id, current).Bind(static found => Optional(found.Published))
              select Release(released, id, version).Exists(found =>
-                 (!version.IsPrerelease || prior.ForAll(published => found.Published >= published)) && pin.Consumers.ForAll(consumer => Dependencies(found, consumer.Framework).IsSome && consumer.Supplied.Find(id).ForAll(supplied => (version.Major, version.Minor).CompareTo((supplied.Major, supplied.Minor)) <= 0))))
+                 (!version.IsPrerelease || (!version.ReleaseLabels.Any(Commit.IsMatch) && prior.ForAll(published => found.Published >= published))) && pin.Consumers.ForAll(consumer => Dependencies(found, consumer.Framework).IsSome && consumer.Supplied.Find(id).ForAll(supplied => (version.Major, version.Minor).CompareTo((supplied.Major, supplied.Minor)) <= 0))))
             .ForAll(identity);
         return Optional(pin.Range.MinVersion).ToSeq().Bind(current => toSeq(pin.Ids.Bind(id => released.Find(id).ToSeq()).Bind(static versions => versions.Keys.ToSeq()).Distinct().OrderDescending())
             .Filter(version => version > current && pin.Range.Satisfies(version) && Usable(current, version))

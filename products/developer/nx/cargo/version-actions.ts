@@ -1,9 +1,10 @@
 import { patch } from '@decimalturn/toml-patch';
 import type { ProjectGraph, Tree } from '@nx/devkit';
 import { relocked, texted } from '@rasm/nx/release';
-import { run, spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, flow, Option, Record, Schema, String, Struct } from 'effect';
+import { run } from '@rasm/nx/runtime';
+import { Array, Cause, Effect, Option, Record, Schema, SemVer, Struct } from 'effect';
 import { VersionActions } from 'nx/release';
+import { CRATES_IO, indexed, listed } from '#/registry';
 import { ACTIONS, MANIFEST, parsed, Table } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -19,7 +20,6 @@ const Manifest = Schema.Struct({
     package: Schema.optionalKey(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.Union([Schema.String, Schema.Struct({ workspace: Schema.Literal(true) })])) })),
     workspace: Schema.optionalKey(Schema.Struct({ package: Schema.optionalKey(Schema.Struct({ version: Schema.optionalKey(Schema.String) })) })),
 });
-const Found = Schema.Record(Schema.String, Schema.String);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -100,15 +100,11 @@ class CargoVersionActions extends VersionActions {
     readCurrentVersionFromRegistry(tree: Tree) {
         return run(
             Effect.gen({ self: this }, function* () {
-                const { manifest, registry } = yield* this.stated;
+                const { manifest, registry = CRATES_IO.name } = yield* this.stated;
                 const { manifest: held } = yield* read(tree, manifest);
                 const crate = yield* Effect.mapError(Effect.fromNullishOr(held.package?.name), () => new Cause.NoSuchElementError(`${manifest} states no package`));
-                const search = ['cargo', 'search', crate, '--limit', '1', '--color', 'never', ...Array.fromNullishOr(registry).flatMap((named) => ['--registry', named])] as const;
-                const shown = search.join(' ');
-                const stdout = yield* spawned(search, { cwd: tree.root });
-                const found = yield* Effect.flatMap(parsed(Array.headNonEmpty(String.split(stdout, '\n')), shown), flow(Schema.decodeUnknownEffect(Found), Effect.map(Record.get(crate))));
-                const currentVersion = yield* Effect.fromOption(found, () => new Cause.NoSuchElementError(`${shown} prints no row for ${crate}`));
-                return { currentVersion, logText: shown };
+                const newest = listed(yield* indexed(crate, { registry, cwd: tree.root }));
+                return Option.getOrNull(Option.map(newest, (version) => ({ currentVersion: SemVer.format(version), logText: `the ${registry} index` })));
             }),
         );
     }

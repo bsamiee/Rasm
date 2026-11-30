@@ -8,7 +8,7 @@ import { Worker } from 'node:worker_threads';
 import type { NodeServices } from '@effect/platform-node/NodeServices';
 import { createProjectFileMapUsingProjectGraph, type ExecutorContext, readCachedProjectGraph, type Tree } from '@nx/devkit';
 import { createTaskId, matchGlobPaths } from '@nx/devkit/internal';
-import { Array, Cause, Config, Effect, FileSystem, Function, Graph, Option, PlatformError, Record, Schema, String, Struct } from 'effect';
+import { Array, Cause, Config, DateTime, Effect, FileSystem, Function, Graph, Option, Order, PlatformError, Record, Schema, SemVer, String, Struct } from 'effect';
 import { type AfterAllProjectsVersioned, VersionActions } from 'nx/release';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { getLatestGitTagForPattern, sanitizeProjectNameForGitTag } from 'nx/src/command-line/release/utils/git';
@@ -20,6 +20,7 @@ import { NxError, request, run, spawned } from '#/runtime';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const COMMIT = /^g?[\da-f]{7,40}$/u;
 const errnoTags = new Map<number, PlatformError.SystemErrorTag>([
     [system.errno.ENOENT, 'NotFound'],
     [system.errno.EACCES, 'PermissionDenied'],
@@ -118,6 +119,15 @@ const relocked =
                 return { changedFiles: changed.map(Struct.get('lock')), deletedFiles: [] };
             }),
         );
+
+const newest = <A extends { readonly version: SemVer.SemVer; readonly published: DateTime.Utc }>(current: SemVer.SemVer, releases: readonly A[]): Option.Option<A> => {
+    const since = Option.map(
+        Array.findFirst(releases, ({ version }) => SemVer.equals(version, current)),
+        Struct.get('published'),
+    );
+    const counted = releases.filter(({ version, published }) => SemVer.isGreaterThan(version, current) && (!SemVer.isPrerelease(version) || (!version.prerelease.some((id) => COMMIT.test(`${id}`)) && Option.match(since, { onNone: () => true, onSome: (at) => DateTime.isGreaterThanOrEqualTo(published, at) }))));
+    return Option.map(Option.liftPredicate(counted, Array.isReadonlyArrayNonEmpty<A>), Array.max(Order.mapInput(SemVer.Order, ({ version }: A) => version)));
+};
 
 const credentialed = (variable: string) => Effect.map(Config.option(Config.String(variable)), Option.filter(String.isNonEmpty));
 
@@ -245,4 +255,4 @@ const installed = Effect.fnUntraced(function* <E = never, R = never>(pairs: read
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { credentialed, Dry, forwarded, installed, packaged, released, relocked, texted, versionActions };
+export { credentialed, Dry, forwarded, installed, newest, packaged, released, relocked, texted, versionActions };

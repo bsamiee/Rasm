@@ -1,23 +1,18 @@
+import { Dry, newest } from '@rasm/nx/release';
 import { dried, executor, spawned } from '@rasm/nx/runtime';
-import { Array, DateTime, Effect, Option, Order, Path, Record, Result, Schema, SchemaGetter, SemVer, SemVerRange, String } from 'effect';
-import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
+import { Array, Effect, Option, Path, Record, Result, Schema, SchemaGetter, SemVer } from 'effect';
+import { CRATES_IO, indexed, listed } from '#/registry';
 import { MANIFEST, toml } from '#/workspace';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const REGISTRY = { source: 'registry+https://github.com/rust-lang/crates.io-index', index: 'https://index.crates.io' } as const;
-const SHARDS: Readonly<Record<number, (name: string) => readonly string[]>> = { 1: () => ['1'], 2: () => ['2'], 3: (name) => ['3', name.slice(0, 1)] };
-const COMMIT = /^g?[\da-f]{7,40}$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Upgrade = Schema.Struct({
+    ...Dry.fields,
     cwd: Schema.String.annotate({ description: 'Cargo workspace root, relative to the Nx workspace root' }),
-    dryRun: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Prints each move and makes none, passing --dry-run to cargo upgrade and cargo update, as NX_DRY_RUN=true does' }),
 }).annotate({
     title: 'Upgrade',
     description:
-        'Moves every dependency requirement of a Cargo workspace to its newest release with cargo upgrade --incompatible allow, then each crates.io requirement on a stable release to the newest prerelease above it with cargo upgrade --package <crate>@<version>, then the lock with cargo update; a prerelease counts where it names no commit build and its line opened after the newest stable line, as cargo upgrade follows prereleases only from a requirement already on one',
+        'Moves every dependency requirement of a Cargo workspace to its newest release with cargo upgrade --incompatible allow, then each crates.io requirement on a stable release to the newest prerelease above it with cargo upgrade --package <crate>@<version>, then the lock with cargo update; a prerelease counts where it names no commit build and was published at or after the newest stable release, as cargo upgrade follows prereleases only from a requirement already on one',
 });
 const Dependencies = Schema.fromJsonString(Schema.Struct({ packages: Schema.Array(Schema.Struct({ dependencies: Schema.Array(Schema.Struct({ name: Schema.String, req: Schema.String, source: Schema.NullOr(Schema.String) })) })) }));
 const Row = Schema.Struct({ version: Schema.optionalKey(Schema.String), package: Schema.optionalKey(Schema.String), path: Schema.optionalKey(Schema.String), git: Schema.optionalKey(Schema.String), registry: Schema.optionalKey(Schema.String) });
@@ -26,29 +21,6 @@ const Shared = Schema.Struct({
         dependencies: Schema.Record(Schema.String, Schema.Union([Schema.String.pipe(Schema.decodeTo(Row, { decode: SchemaGetter.transform((version) => ({ version })), encode: SchemaGetter.transform((row) => row.version ?? '*') })), Row])).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({ dependencies: {} }))),
 });
-class Release extends Schema.Struct({ vers: Schema.SemVerFromString, yanked: Schema.Boolean, pubtime: Schema.DateTimeUtcFromString }).pipe(Schema.fromJsonString, Schema.Opaque<Release>()) {}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const byVersion = Order.mapInput(SemVer.Order, ({ vers }: Release) => vers);
-
-const newest = (releases: readonly Release[]) => {
-    const listed = releases.filter(({ yanked }) => !yanked);
-    const stable = listed.filter(({ vers }) => !SemVer.isPrerelease(vers));
-    const opened = Option.liftPredicate(stable, Array.isReadonlyArrayNonEmpty<Release>).pipe(
-        Option.map(Array.max(byVersion)),
-        Option.map((top) => stable.filter(({ vers }) => SemVerRange.matches(SemVerRange.caret(vers), top.vers)).reduce((earliest, { pubtime }) => DateTime.min(earliest, pubtime), top.pubtime)),
-    );
-    const offered = listed.filter(({ vers, pubtime }) => !SemVer.isPrerelease(vers) || (!vers.prerelease.some((id) => COMMIT.test(`${id}`)) && Option.match(opened, { onNone: () => true, onSome: (at) => DateTime.isGreaterThan(pubtime, at) })));
-    return Option.map(Option.liftPredicate(offered, Array.isReadonlyArrayNonEmpty<Release>), (held) => Array.max(held, byVersion).vers);
-};
-
-const indexed = Effect.fnUntraced(function* (name: string) {
-    const lower = name.toLowerCase();
-    const shard = SHARDS[lower.length]?.(lower) ?? [lower.slice(0, 2), lower.slice(2, 4)];
-    const response = yield* Effect.flatMap(HttpClient.get([REGISTRY.index, ...shard, lower].join('/')), HttpClientResponse.filterStatusOk);
-    return Array.filterMap(String.split(yield* response.text, '\n'), (row) => Schema.decodeResult(Release)(row));
-}, Effect.provide(FetchHttpClient.layer));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -60,10 +32,21 @@ const execute = executor(Upgrade, function* ({ cwd: root, dryRun }, context) {
     yield* spawned(['cargo', 'upgrade', '--incompatible', 'allow', ...words], shell);
     const [{ packages }, { workspace }] = yield* Effect.all([Effect.flatMap(spawned(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd }), Schema.decodeEffect(Dependencies)), toml(Shared, path.join(cwd, MANIFEST))]);
     const shared = Record.filterMap(workspace.dependencies, (row, key) => (row.version === undefined || row.path !== undefined || row.git !== undefined || row.registry !== undefined ? Result.failVoid : Result.succeed({ name: row.package ?? key, req: row.version })));
-    const required = Array.groupBy([...packages.flatMap(({ dependencies }) => dependencies.filter(({ source }) => source === REGISTRY.source)), ...Object.values(shared)], ({ name }) => name);
+    const required = Array.groupBy([...packages.flatMap(({ dependencies }) => dependencies.filter(({ source }) => source === CRATES_IO.source)), ...Object.values(shared)], ({ name }) => name);
     const stable = Record.keys(Record.filter(required, (rows) => rows.every(({ req }) => !req.includes('-') && !req.startsWith('='))));
-    const found = yield* Effect.forEach(stable, (name) => Effect.map(indexed(name), newest), { concurrency: 'unbounded' });
-    const specs = Array.getSomes(Array.zipWith(stable, found, (name, version) => Option.map(Option.filter(version, SemVer.isPrerelease), (held) => `${name}@${SemVer.format(held)}`)));
+    const found = yield* Effect.forEach(
+        stable,
+        Effect.fnUntraced(function* (name) {
+            const releases = yield* indexed(name, { cwd });
+            const offered = releases.filter(({ yanked }) => !yanked);
+            return Option.flatMap(
+                listed(releases, (version) => !SemVer.isPrerelease(version)),
+                (current) => newest(current, offered),
+            );
+        }),
+        { concurrency: 'unbounded' },
+    );
+    const specs = Array.getSomes(Array.zipWith(stable, found, (name, release) => Option.map(release, ({ version }) => `${name}@${SemVer.format(version)}`)));
     yield* Array.match(specs, {
         onEmpty: () => Effect.void,
         onNonEmpty: (selected) => spawned(['cargo', 'upgrade', '--incompatible', 'allow', ...selected.flatMap((spec) => ['--package', spec]), ...words], shell),
