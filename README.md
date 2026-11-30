@@ -209,6 +209,7 @@ Nx runs project-level work over a graph its plugins infer:
 
 `nx <target> <project>` runs one project, each target one operation in every ecosystem:
 - `codegen` writes source a project's tools derive from its schemas and configuration
+- `typegen` writes declarations a project's type checks read and no bundle loads
 - `build` compiles or packages a project into its declared outputs
 - `check` reports findings and `fix` applies fixes of checkers reading the project model
 - `test` runs a project's test runners

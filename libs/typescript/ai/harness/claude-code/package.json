@@ -37,7 +37,7 @@
             "host:claude-code"
         ],
         "targets": {
-            "codegen--claude-code": {
+            "typegen--claude-code": {
                 "command": "rm -rf .artifacts/claude-code && mkdir -p .artifacts/claude-code && version=\"$(claude --version | cut -d ' ' -f 1)\" && jq -r '.plugins[][].installPath + \"/.claude-plugin/types/claude-code/index.d.ts\"' \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json\" | xargs rg --no-messages --files-with-matches --max-count 1 --fixed-strings \"// Written by Claude Code ${version}.\" | head -n 1 | xargs -I {} cp {} .artifacts/claude-code/index.d.ts && test -s .artifacts/claude-code/index.d.ts || { printf 'No installed mod holds the declarations Claude Code %s writes; open an interactive session once\\n' \"${version}\" >&2; exit 1; }",
                 "cache": true,
                 "inputs": [
@@ -59,11 +59,11 @@
                 "executor": "@rasm/nx:clean",
                 "options": {
                     "targets": [
-                        "codegen--claude-code"
+                        "typegen--claude-code"
                     ]
                 },
                 "metadata": {
-                    "description": "Removes the declarations codegen--claude-code copies"
+                    "description": "Removes the declarations typegen--claude-code copies"
                 }
             }
         }

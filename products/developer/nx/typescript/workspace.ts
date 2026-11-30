@@ -166,7 +166,7 @@ const worker = Effect.fnUntraced(function* (anchor: Anchor, stated: Stated, file
         root,
         'cloudflare',
         {
-            codegen: {
+            typegen: {
                 cf: {
                     command: typed ? 'cf workers types --include-runtime=false' : 'cf workers types',
                     options: { cwd: root },

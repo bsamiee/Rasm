@@ -31,9 +31,9 @@ const CF = { 'npm:cf': { type: 'npm', name: 'npm:cf', data: { packageName: 'cf',
 
 const fingerprinted = async (workspace: Workspace) => {
     const graph = { ...(await workspace.graph({ createNodes })), externalNodes: CF };
-    const tasks = taskGraph(graph, ['edge'], ['codegen--cf']);
-    const task = tasks.tasks['edge:codegen--cf'];
-    assert(task !== undefined, 'edge:codegen--cf is a task of the graph');
+    const tasks = taskGraph(graph, ['edge'], ['typegen--cf']);
+    const task = tasks.tasks['edge:typegen--cf'];
+    assert(task !== undefined, 'edge:typegen--cf is a task of the graph');
     const { value } = await createTaskHasher(graph, readNxJson(workspace.root)).hashTask(task, tasks, env);
     return value;
 };
@@ -51,7 +51,7 @@ describe('Worker binding type generation', () => {
 
         const { dependencies } = await loadConfig(join(workspace.root, 'apps/edge/cloudflare.config.ts'));
         const reported = [...dependencies].map((at) => relative(workspace.root, at)).filter((at) => !(at.startsWith('..') || at.includes('node_modules')));
-        const hashed = new Set(inspector.inspectTaskInputs({ project: 'edge', target: 'codegen--cf' })['edge:codegen--cf']?.files);
+        const hashed = new Set(inspector.inspectTaskInputs({ project: 'edge', target: 'typegen--cf' })['edge:typegen--cf']?.files);
 
         expect(reported).toContain('shared/dates.ts');
         expect(reported.filter((at) => !hashed.has(at))).toStrictEqual([]);
@@ -62,7 +62,7 @@ describe('Worker binding type generation', () => {
         { case: 'a module it imports from inside the folder of a project nested in its own', edit: { 'apps/edge/sub/entry.ts': "export const entrypoint = './worker.ts';\nexport const unused = 1;\n" } },
         { case: 'a module it imports from a folder of its own outside the nested project', edit: { 'apps/edge/config/name.ts': "export const name = 'edge-renamed';\n" } },
         { case: 'a module it imports directly from its own folder', edit: { 'apps/edge/dates.ts': "export const compatibilityDate = '2026-10-02';\n" } },
-    ])('hashes codegen--cf of a project holding another project again after an edit to $case', async ({ edit }, { workspace }) => {
+    ])('hashes typegen--cf of a project holding another project again after an edit to $case', async ({ edit }, { workspace }) => {
         workspace.install(import.meta.resolve('cf/package.json')).write({
             ...EDGE,
             'apps/edge/cloudflare.config.ts':

@@ -161,7 +161,7 @@ const compiled =
         const tsc = {
             executor: 'nx:run-commands',
             options: { commands, cwd: root, parallel: false },
-            dependsOn: ['codegen--*', '^codegen--*', '^build--tsc'],
+            dependsOn: ['codegen--*', '^codegen--*', 'typegen--*', '^typegen--*', '^build--tsc'],
             cache: true,
             inputs: [
                 ...Array.dedupe(Array.cartesianWith(['{workspaceRoot}'], [posix.join(root, MANIFEST), ...sources], posix.join)).map((fileset) => (unlisted.has(fileset) ? { fileset, includeIgnored: true } : fileset)),

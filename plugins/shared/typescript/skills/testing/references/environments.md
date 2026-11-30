@@ -78,7 +78,7 @@ export default defineConfig({ worker: defineWorker({ name: 'database', compatibi
 ```
 
 Bindings reach tests through `env` of `cloudflare:workers`, and `env` and `SELF` of `cloudflare:test` are deprecated:
-- `codegen--cf` writes `.cloudflare/types` through `cf workers types --include-runtime=false` from that file, and `test--vitest` depends on `codegen--*`
+- `typegen--cf` writes `.cloudflare/types` through `cf workers types --include-runtime=false` from that file, and `check--tsc` depends on `typegen--*`
 - `reset()` of `cloudflare:test` deletes every attached binding's data, and a layer built per test runs it first, so each test starts empty
 - `cloudflare:test` also creates handler arguments (`createExecutionContext`, `createScheduledController`, `createMessageBatch`) and drives Durable Objects, D1 migrations, and Workflows
 
