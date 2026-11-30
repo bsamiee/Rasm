@@ -206,7 +206,7 @@ Debug sessions follow host rules:
 - Exception breakpoints set to `all` stop at every standard-library raise of an import, and `uncaught`, or `all` set at the first stop in the code under test, skips them
 - `get_output` holds the process's prints from the attach on under `redirectOutput` true alone
 - `get_variables` on a `Panel` instance inside `draw` crashes Blender in `Panel_bl_description_length`, so `evaluate_expression` reads its named members (`self.bl_label`) while `self` in a locals list stays safe
-- `debugpy.listen` warns on stderr that frozen modules can miss standard-library breakpoints, `PYDEVD_DISABLE_FILE_VALIDATION=1` silencing it
+- `debugpy.listen` warns frozen modules can miss standard-library breakpoints, `PYTHON_FROZEN_MODULES=off` with `--python-use-system-env` clearing it
 - Python attach takes a `port` alone, as `attach_to_process` refuses a `processId` for Python
 
 Startup code (an extension's module top level and `register()`) stops under startup module `debugpy_listen.py`, which listens on `BLENDER_DEBUGPY_PORT` and waits for a client when the variable is set:
