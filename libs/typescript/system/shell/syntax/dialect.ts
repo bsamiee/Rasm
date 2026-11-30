@@ -12,6 +12,7 @@ type Pair = readonly [name: string, value: string];
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const identifier = /^[A-Za-z_]\w*$/u;
+const braces = /\{[\s\S]*(?:,|\.\.)[\s\S]*\}/u;
 const sentinel = { format: String.raw`\0rasm\n\0`, text: '\0rasm\n\0' } as const;
 const report = `[ -z "$1" ] || . "$1"
 printf "$2"
@@ -50,6 +51,7 @@ const features = {
     listspaces: [`setopt shwordsplit 2>/dev/null; set -- a; x='  '; printf '<%s>' "$@"$x`, '<a>'],
     ifsjoin: ['setopt shwordsplit 2>/dev/null; IFS=:; set -- a :b; set -- $@; printf %s $#', '3'],
     quotedarithmetic: ['printf %s $(( "1" + 1 ))', '2'],
+    nestedquotes: ['printf %s "$(printf %s "{a,b}")"', '{a,b}'],
 } as const;
 const shells = {
     zsh: { variant: LangVariant.LangZsh, names: 'zsh', implied: [] },
@@ -105,6 +107,10 @@ class Dialect extends Data.Class<{
 }> {
     supports(feature: keyof typeof features): boolean {
         return this.features.has(feature);
+    }
+
+    bracesWithin(text: string): boolean {
+        return this.options.braceexpand && !this.supports('nestedquotes') && braces.test(text);
     }
 
     alias(name: string, command: boolean): Option.Option<string> {

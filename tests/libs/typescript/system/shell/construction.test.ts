@@ -1,7 +1,7 @@
 import { inspect } from 'node:util';
 import { assert, it } from '@effect/vitest';
 import { Shell } from '@rasm/shell';
-import { Arbitrary, Array, Effect, Formatter, Option, Redactable, Redacted, Schema, Struct } from 'effect';
+import { Arbitrary, Array, Effect, Formatter, Option, Redactable, Redacted, Result, Schema, Struct } from 'effect';
 import { charsets, Dialects, Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -29,21 +29,25 @@ const heredocs = [
 it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) => {
     Struct.keys(charsets).forEach((charset) => {
         suite.effect.prop(
-            `carries any value through every portable hole site and heredoc form, and any operands through argv, as exactly their text, under the ${charset} charset`,
+            `carries any value through every portable hole site and heredoc form, and any operands through argv, as exactly their text, or refuses one inside a quoted command substitution where the shell brace-expands quotes nested there, under the ${charset} charset`,
             [Arbitrary.schema(Schema.Literals(['sh', '/bin/sh', 'bash', 'zsh'])), value, value, Arbitrary.schema(Schema.Boolean), Arbitrary.array(value, { maxLength: 4 }), Arbitrary.schema(Schema.Literals([0, 1, 2, 3])), lined, Arbitrary.array(value, { maxLength: 3 })],
             Effect.fnUntraced(function* ([shell, held, other, same, list, form, body, operands]) {
                 const [{ script }, oracle, { localized }] = yield* Effect.all([Shell, Oracle, Dialects]);
                 const named = localized[charset];
                 const right = same ? held : other;
-                const [built, heredoc] = yield* Effect.all([
-                    script(named[shell])`case ${held} in ${right}) v=same;; *) v=apart;; esac; rec "$v" ${held} "<${held}>" '<${held}>' "$(printf %s ${held})" "$(printf %s "<${held}>")" "$(printf %s '<${held}>')" first ${list} last "$0" "$@"`,
+                const [attempt, heredoc, binary] = yield* Effect.all([
+                    Effect.result(script(named[shell])`case ${held} in ${right}) v=same;; *) v=apart;; esac; rec "$v" ${held} "<${held}>" '<${held}>' "$(printf %s ${held})" "$(printf %s "<${held}>")" "$(printf %s '<${held}>')" first ${list} last "$0" "$@"`),
                     heredocs[form].build(script(named[shell]), body),
+                    oracle.located(shell),
                 ]);
-                const ran = yield* Effect.all([oracle.run(built.argv(...operands, Redacted.make('kept')), charsets[charset]), oracle.run(heredoc.argv(), charsets[charset])], { concurrency: 'unbounded' });
-                assert.deepStrictEqual(ran.flatMap(Struct.get('records')).map(Struct.pick(['args', 'input'])), [
-                    { args: [held === right ? 'same' : 'apart', held, `<${held}>`, `<${held}>`, held.replace(/\n+$/u, ''), `<${held}>`, `<${held}>`, 'first', ...list, 'last', yield* oracle.located(shell), ...operands, 'kept'], input: '' },
-                    { args: [], input: `<${body}>\n` },
-                ]);
+                const ran = yield* Effect.all([...Result.match(attempt, { onFailure: () => [], onSuccess: (built) => [oracle.run(built.argv(...operands, Redacted.make('kept')), charsets[charset])] }), oracle.run(heredoc.argv(), charsets[charset])], { concurrency: 'unbounded' });
+                assert.deepStrictEqual(
+                    [Result.match(attempt, { onFailure: ({ reason }) => [reason, named[shell].supports('nestedquotes')], onSuccess: () => [] }), ran.flatMap(Struct.get('records')).map(Struct.pick(['args', 'input']))],
+                    [
+                        Result.isFailure(attempt) ? [{ _tag: 'Construction', hole: 5, kind: 'Braces' }, false] : [],
+                        [...(Result.isSuccess(attempt) ? [{ args: [held === right ? 'same' : 'apart', held, `<${held}>`, `<${held}>`, held.replace(/\n+$/u, ''), `<${held}>`, `<${held}>`, 'first', ...list, 'last', binary, ...operands, 'kept'], input: '' }] : []), { args: [], input: `<${body}>\n` }],
+                    ],
+                );
             }),
             runs,
         );
@@ -156,6 +160,16 @@ it.layer(Dialects.layer, { excludeTestServices: true })('construction', (suite) 
                 [[...bash, ...zsh].map(Struct.get('reason')), ran.flatMap(Struct.get('records')).map(({ args, input }) => [args, input])],
                 [[...rows.bash, ...rows.zsh].map(({ kind }) => ({ _tag: 'Construction', hole: 0, kind })), [...rows.bash, ...rows.zsh].flatMap(({ evaluated }) => [...evaluated, [['#'], '']])],
             );
+        }),
+    );
+
+    suite.effect.each(['/bin/sh', 'bash', 'dash'] as const)(
+        'refuses a value whose word %s brace-expands where its brace expansion reads quotes nested in a command substitution, and carries it where it keeps them, as that word written with the value shows',
+        Effect.fnUntraced(function* (shell) {
+            const [{ script }, oracle, { named }] = yield* Effect.all([Shell, Oracle, Dialects]);
+            const dialect = named[shell];
+            const [refused, { records }] = yield* Effect.all([Effect.match(script(dialect)`rec "$(printf %s "<${'{,}'}>")"`, { onSuccess: () => Option.none(), onFailure: ({ reason }) => Option.some(reason) }), oracle.run([dialect.binary, '-c', 'rec "$(printf %s "<{,}>")"'])]);
+            assert.deepStrictEqual([refused, records.map(({ args }) => args)], dialect.supports('nestedquotes') ? [Option.none(), [['<{,}>']]] : [Option.some({ _tag: 'Construction', hole: 0, kind: 'Braces' }), [['<>', '<>']]]);
         }),
     );
 

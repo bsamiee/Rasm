@@ -18,7 +18,7 @@ interface Link {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const refusals = ['Value', 'Position', 'Delimiter'] as const;
+const refusals = ['Value', 'Position', 'Delimiter', 'Braces'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

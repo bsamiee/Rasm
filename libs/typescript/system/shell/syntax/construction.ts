@@ -52,16 +52,16 @@ const grammarOf = Quoting.$match({
     Single: () => verbatim,
     Heredoc: ({ expands }) => (expands ? backslash.Heredoc.units : verbatim),
 });
-const keeps = (tree: Tree, word: Word, dialect: Dialect, body: string, spans: readonly (readonly [number, number])[]): boolean =>
+const breaks = (tree: Tree, word: Word, dialect: Dialect, body: string, spans: readonly (readonly [number, number])[]): Option.Option<Refusal> =>
     Option.match(tree.heredoc(word), {
-        onNone: Function.constTrue,
+        onNone: () => Option.liftPredicate('Braces' as const, () => word.parts.some((part) => part.type === 'DblQuoted' && part.parts.some((inner) => inner.type === 'CmdSubst')) && dialect.bracesWithin(body)),
         onSome: ({ redirect, strips }) => {
             const text = strips ? body.replace(/(?<=\n|^)\t+$/u, '') : body;
             const lines = new Set(Array.dropRight(text.split('\n'), 1).map((line) => (strips ? line.replace(/^\t+/u, '') : line)));
             const tabbed = spans.some(([from, to]) => text.slice(from, to + 1).includes('\n\t') || (text[from] === '\t' && /^\t*$/u.test(text.slice(text.lastIndexOf('\n', from - 1) + 1, from))));
             const delimiter = Option.flatMap(Option.fromNullOr(redirect.word), (closing) => unquote(closing, dialect));
             const closed = tree.located(word.end) === tree.end(word) || text === '' || text.endsWith('\n');
-            return closed && !(strips && tabbed) && Option.exists(delimiter, (closing) => !lines.has(closing));
+            return Option.liftPredicate('Delimiter' as const, () => !closed || (strips && tabbed) || !Option.exists(delimiter, (closing) => !lines.has(closing)));
         },
     });
 const quotingAt = (tree: Tree, node: Node, shape: (word: Word) => string, preceding: string, dialect: Dialect): Option.Option<Quoting> => {
@@ -198,8 +198,8 @@ const interpolate = Effect.fnUntraced(function* (
             const path = tree.path(leaf);
             const quoting = quotingAt(tree, leaf, (word) => shapeOf(word).replace(found, hole), strings[order] ?? '', at.dialect);
             const evaluated = yield* Effect.findFirst(commandsAt(path, literal), ({ words, target }) => evaluates(at.programs, words, target));
-            const bodies = path.flatMap(({ node }) => (node.type === 'Word' && Option.isSome(tree.heredoc(node)) ? [{ order, body: node }] : []));
-            return { order, quoting: Option.filter(quoting, () => Option.isNone(evaluated)), bodies };
+            const words = path.flatMap(({ node }) => (node.type === 'Word' ? [{ order, word: node }] : []));
+            return { order, quoting: Option.filter(quoting, () => Option.isNone(evaluated)), words };
         }),
     );
     const quotings = new Map(sites.map(({ order, quoting }) => [order, quoting]));
@@ -209,23 +209,23 @@ const interpolate = Effect.fnUntraced(function* (
             Effect.mapError(({ kind, cause }) => ShellError.of({ _tag: 'Construction', hole: order, kind }, `hole ${order}`)(cause)),
         ),
     );
-    const bodies = Array.dedupeWith(
-        sites.flatMap((site) => site.bodies),
-        (left, right) => left.body === right.body,
+    const words = Array.dedupeWith(
+        sites.flatMap((site) => site.words),
+        (left, right) => left.word === right.word,
     );
     const sources = fragments.map(({ source }) => source);
-    const ended = Array.findFirst(bodies, ({ body }) => {
-        const text = marked.slice(tree.start(body), tree.end(body));
+    const broken = Array.findFirst(words, ({ order, word }) => {
+        const text = marked.slice(tree.start(word), tree.end(word));
         const [, spans] = Array.mapAccum(text.matchAll(pattern), 0, (shift, found) => {
             const [start, put] = [found.index + shift, fill(found[0], sources)];
             return [shift + put.length - found[0].length, [start, start + put.length] as const];
         });
-        return !keeps(tree, body, at.dialect, fill(text, sources), spans);
+        return Option.map(breaks(tree, word, at.dialect, fill(text, sources), spans), (kind) => ({ order, kind }));
     });
-    yield* Effect.transposeOption(Option.map(ended, ({ order }) => ShellError.of({ _tag: 'Construction', hole: order, kind: 'Delimiter' }, `hole ${order}`)()));
+    yield* Effect.transposeOption(Option.map(broken, ({ order, kind }) => ShellError.of({ _tag: 'Construction', hole: order, kind }, `hole ${order}`)()));
     return Fragment.ReducerConcat.combineAll(strings.flatMap((text, order) => [Fragment.of(text), ...Array.fromNullishOr(fragments[order])]));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Content, grammarOf, hole, interpolate, keeps, quote, Quoting, quotingAt, type Refused, refusal, shapeOf };
+export { breaks, Content, grammarOf, hole, interpolate, quote, Quoting, quotingAt, type Refused, refusal, shapeOf };

@@ -1,5 +1,5 @@
 import { Array, Data, Glob, HashMap, HashSet, Match, Option, pipe, Predicate, Record, Redacted } from 'effect';
-import { type ArithmExpr, type BraceExp, LangVariant, type Lit, type ParamExp, ParExpOperator, ParNamesOperator, type Replace, type SglQuoted, type Slice, type Word, type WordPart } from 'sh-syntax';
+import { type ArithmExpr, type BraceExp, LangVariant, type Lit, type ParamExp, ParExpOperator, ParNamesOperator, type Replace, type SglQuoted, type Slice, walk, type Word, type WordPart } from 'sh-syntax';
 import { evaluate } from '#/evaluation/arithmetic';
 import { Content, Value } from '#/evaluation/parameter';
 import { Binding, binding, Expanded, type Expansion, Field, Matching, Origin, Piece, Refused, Role, Scope, Unmatched } from '#/evaluation/value';
@@ -137,6 +137,15 @@ const separators = (scope: Scope) => Option.orElse(scope.text('IFS'), () => Opti
 
 // --- [BRACES]
 
+const literals = (node: WordPart): string => {
+    const found: string[] = [];
+    walk(node, (held) => {
+        if (held.type === 'Lit' || held.type === 'SglQuoted') {
+            found.push(held.value);
+        }
+    });
+    return found.join(' ');
+};
 const enumerate = (from: number, to: number, by: number, zsh: boolean): Option.Option<readonly number[]> => {
     const stride = Math.abs(by) || 1;
     const count = Math.floor(Math.abs(to - from) / stride) + 1;
@@ -166,6 +175,7 @@ const choose = (part: WordPart, dialect: Dialect): Option.Option<readonly (reado
         }),
         Match.when({ type: 'BraceExp' }, ({ elems }) => Option.map(Option.all(elems.map(({ parts }) => alternate(parts, dialect))), Array.flatten)),
         Match.when({ type: 'Lit', value: (value: string) => dialect.options.braceccl && /\{[^{},]+\}/u.test(value) }, () => Option.none()),
+        Match.when({ type: 'DblQuoted', parts: (parts: readonly WordPart[]) => parts.some((inner) => inner.type === 'CmdSubst') }, (quoted) => Option.liftPredicate([[quoted]], () => !dialect.bracesWithin(literals(quoted)))),
         Match.orElse((plain) => Option.some([[plain]])),
     );
 const alternate = (parts: readonly WordPart[], dialect: Dialect): Option.Option<readonly (readonly WordPart[])[]> =>

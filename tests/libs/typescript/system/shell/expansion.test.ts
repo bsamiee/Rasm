@@ -19,7 +19,7 @@ interface Row {
     readonly operands?: readonly string[];
     readonly startup?: string;
     readonly fields: readonly string[];
-    readonly lacking?: { readonly feature: Feature; readonly fields: readonly string[] };
+    readonly lacking?: { readonly feature: Feature; readonly fields: readonly string[]; readonly exact?: boolean };
     readonly exact: boolean;
 }
 
@@ -222,6 +222,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('expansion', (suite) => 
         { shell: 'bash', word: `"$(printf 'a b')"`, fields: ['…'], exact: true },
         { shell: 'bash', word: `$(printf 'a b')`, fields: ['…'], exact: false },
         { shell: 'bash', word: '<(:)', fields: ['…'], exact: true },
+        { shell: '/bin/bash', word: 'x"$(printf %s "{a,b}")"', fields: ['x…'], lacking: { feature: 'nestedquotes', fields: ['…'], exact: false }, exact: true },
         { shell: 'zsh', word: '=nosuch', fields: ['…'], exact: true },
         { shell: 'zsh', word: '=rec', startup: 'setopt noequals', fields: ['Known'], exact: true },
         { shell: 'zsh', word: `\${x/a/b}=rec`, environment: { x: '' }, fields: ['…'], exact: true },
@@ -250,8 +251,8 @@ it.layer(Dialects.layer, { excludeTestServices: true })('expansion', (suite) => 
         '$shell expands $word under $environment, operands $operands, and startup "$startup" to $fields, or $lacking.fields where it lacks $lacking.feature, with exact $exact, which the real run fits',
         Effect.fnUntraced(function* ({ fields, lacking, exact, ...row }) {
             const { expansion, dialect, records } = yield* observed(row);
-            const expected = Option.match(Option.fromUndefinedOr(lacking), { onNone: () => fields, onSome: ({ feature, fields: otherwise }) => (dialect.supports(feature) ? fields : otherwise) });
-            assert.deepStrictEqual([described(expansion), expansion._tag === 'Refused' || expansion.exact, related(expansion, records)], [expected, exact, true], Formatter.format({ expansion, features: dialect.features, records: records.map(({ args }) => args) }));
+            const [expected, exactly] = Option.match(Option.fromUndefinedOr(lacking), { onNone: () => [fields, exact] as const, onSome: ({ feature, fields: otherwise, exact: inexact = exact }) => (dialect.supports(feature) ? ([fields, exact] as const) : ([otherwise, inexact] as const)) });
+            assert.deepStrictEqual([described(expansion), expansion._tag === 'Refused' || expansion.exact, related(expansion, records)], [expected, exactly, true], Formatter.format({ expansion, features: dialect.features, records: records.map(({ args }) => args) }));
         }),
     );
 
