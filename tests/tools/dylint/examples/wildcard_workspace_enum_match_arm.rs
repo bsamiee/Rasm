@@ -43,6 +43,28 @@ const fn refined(fault: Fault) -> Fault {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+enum Outer {
+    #[error("held")]
+    Held,
+    #[error(transparent)]
+    Fault(Fault),
+}
+
+const fn enclosed(fault: Fault) -> Outer {
+    match fault {
+        Fault::Held { signal: _ } => Outer::Held,
+        other => Outer::Fault(other),
+    }
+}
+
+const fn tagged(fault: Fault) -> Option<Fault> {
+    match fault {
+        Fault::Lost => None,
+        other => Some(other), //~ wildcard_workspace_enum_match_arm
+    }
+}
+
 fn windowed(read: Result<u8, Fault>) -> Result<u8, Fault> {
     let held = match read {
         Err(Fault::Held { signal: Signal::Stop }) => return Ok(0),
@@ -320,6 +342,8 @@ fn main() {
         tested_constants,
         Command::Wait,
         refined,
+        enclosed,
+        tagged,
         windowed,
         weighed,
         [Fault::Lost, Fault::Busy, Fault::Gone, Fault::Held { signal: Signal::Pause }],

@@ -5,7 +5,7 @@ use core::ops::ControlFlow;
 use clippy_utils::diagnostics::span_lint_hir_and_then;
 use clippy_utils::macros::{MacroCall, root_macro_call};
 use clippy_utils::paths::PathNS;
-use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
+use clippy_utils::res::{MaybeDef as _, MaybeQPath as _, MaybeResPath as _};
 use clippy_utils::visitors::{Descend, for_each_expr_without_closures};
 use clippy_utils::{expr_or_init, fn_def_id, is_refutable, is_wild, peel_blocks, peel_hir_expr_refs, peel_hir_pat_refs, recurse_or_patterns, sym};
 use itertools::{Either, Itertools as _};
@@ -202,6 +202,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let body = peel_blocks(arm.body);
             let relayed = match body.kind {
                 ExprKind::Match(Expr { kind: ExprKind::Call(_, [held]), .. }, _, MatchSource::TryDesugar(_)) => held,
+                ExprKind::Call(wrapper, [held]) if matches!(wrapper.res(typeck), Res::Def(DefKind::Ctor(..), _)) && is_error(cx, typeck.expr_ty(body)) => held,
                 _ => body,
             };
             relayed.res_local_id() == Some(binding)
