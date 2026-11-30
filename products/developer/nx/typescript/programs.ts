@@ -5,27 +5,41 @@ import { normalizePath, type PackageManager, type ProjectConfiguration, type Tar
 import { findProjectForPath, getCatalogManager, globWithWorkspaceContext, hashFile, isRelativePath, type ProjectRootMappings, quoteShellArg } from '@nx/devkit/internal';
 import { type Anchor, caching, EXEC, EXECUTORS, inside, required, type Stated, tokened, type Verbs, within } from '@rasm/nx/inference';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
-import { Array, Cause, Effect, FileSystem, Function, flow, Option, type PlatformError, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, FileSystem, Function, flow, Glob, Option, type PlatformError, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { MANIFEST, projected } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Resolved = Result.Result.Success<ReturnType<typeof resolved>>;
-type Program = Resolved & { readonly ignored: readonly string[]; readonly folder: string; readonly beside: readonly string[]; readonly installed: readonly string[] };
+type Program = Resolved & { readonly ignored: readonly string[]; readonly folder: string; readonly installed: readonly string[] };
 type Solution = Result.Result.Success<Effect.Success<ReturnType<typeof solved>>[number][1]>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CONFIG = 'tsconfig.json';
+const READ = '{ts,tsx,mts,cts,js,jsx,mjs,cjs,json}';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Declared = Schema.fromJsonString(Schema.Struct(Struct.Record(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'], Schema.optionalKey(Schema.Record(Schema.String, Schema.String))))).annotate({
     description: "The dependency fields of a project's package.json, each name linked under the project's node_modules by the package manager",
 });
-const Extending = Schema.Struct({ extends: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])) }).annotate({ description: 'The extends field of a tsconfig file as written, a package specifier resolving through node_modules where it is neither relative nor absolute' });
+const Raw = Schema.Struct({ extends: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])), files: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), include: Schema.String.pipe(Schema.Array, Schema.optionalKey) }).annotate({
+    description:
+        'The extends, files, and include fields of a tsconfig file as written: an extends package specifier resolves through node_modules where it is neither relative nor absolute, and a file the workspace gains joins the program where an include pattern matches it, include defaulting to **/* where neither field is set',
+});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const included = (from: string, raw: unknown): readonly string[] =>
+    Option.match(Schema.decodeUnknownOption(Raw)(raw), {
+        onNone: () => [posix.join(from, `**/*.${READ}`)],
+        onSome: ({ files, include = files === undefined ? ['**/*'] : [] }) =>
+            include.flatMap((pattern) => {
+                const base = Array.takeWhile(pattern.split('/'), (segment) => Glob.escape(segment) === segment).join('/');
+                return base === pattern ? [posix.join(from, pattern), posix.join(from, pattern, `**/*.${READ}`)] : [posix.join(from, base, `**/*.${READ}`)];
+            }),
+    });
 
 const referenced = ({ projectReferences = [] }: ParsedCommandLine) => projectReferences.map(({ path: at }) => (extname(at) === '.json' ? at : join(at, CONFIG)));
 
@@ -56,11 +70,11 @@ const solved = Effect.fnUntraced(function* (workspaceRoot: string, compiler: str
     const configured = (file: string) => Option.map(Option.fromNullishOr(snapshot.getConfiguredProject(file)), (project) => [file, { file, parsed: project.parsedCommandLine, chain: project.program.getConfigFileNames(), loaded: project.program.getSourceFileNames() }] as const);
     const opened = new Map(yield* Effect.try({ try: () => Array.getSomes(files.map(configured)), catch: unopened }));
     const members = (listed: readonly string[]) => Array.getSomes(listed.map((file) => Option.fromUndefinedOr(opened.get(file))));
-    return reads.map(([config, read]) => [config, Result.map(read, ({ entry, owned, external }) => ({ config, entry: opened.get(entry.file) ?? entry, members: members(owned), external: members(external) }))] as const);
+    return reads.map(([config, read]) => [config, Result.map(read, ({ entry, owned, external }) => ({ config, entry: opened.get(entry.file) ?? entry, members: members(owned), external: members(external), absent: Array.difference([...owned, ...external], [...opened.keys()]) }))] as const);
 }, Effect.scoped);
 
 const resolved = (workspaceRoot: string, solution: Effect.Success<ReturnType<typeof solved>>[number][1]) =>
-    Result.map(solution, ({ config, entry, members, external }) => {
+    Result.map(solution, ({ config, entry, members, external, absent }) => {
         const folder = join(workspaceRoot, dirname(config));
         const local = (at: string) => normalizePath(relative(workspaceRoot, at));
         const holding = [entry, ...members].filter(({ parsed }) => parsed.fileNames.length > 0);
@@ -78,6 +92,8 @@ const resolved = (workspaceRoot: string, solution: Effect.Success<ReturnType<typ
             };
         });
         return {
+            absent: absent.map(local),
+            included: [entry, ...members].flatMap(({ file, parsed: { raw } }) => included(local(dirname(file)), raw)),
             commands: Array.zipWith(checked, configs, ({ parsed: { projectReferences = [] } }, at) => ['tsc', ...(projectReferences.length > 0 ? ['--build'] : []), ...[at].filter((named) => named !== CONFIG).flatMap((named) => (projectReferences.length > 0 ? [named] : ['-p', named]))].map(quoteShellArg).join(' ')),
             configs,
             outputs: Array.dedupe(placed.flatMap(({ emitted }) => emitted)),
@@ -97,14 +113,13 @@ const linked = Effect.fnUntraced(function* (workspaceRoot: string, config: strin
     const local = Object.values(declared)
         .flatMap((fields) => Record.collect(fields, (name, spec) => [name, catalogs?.isCatalogReference(spec) === true ? catalogs.resolveCatalogReference(workspaceRoot, name, spec) : spec] as const))
         .filter(([, spec]) => spec?.startsWith('workspace:') === true);
-    const extended = parsed.flatMap(({ raw }) => Option.match(Schema.decodeUnknownOption(Extending)(raw), { onNone: () => [], onSome: (read) => Array.ensure(read.extends ?? []) })).filter((spec) => !isRelativePath(spec) && !isAbsolute(spec));
+    const extended = parsed.flatMap(({ raw }) => Option.match(Schema.decodeUnknownOption(Raw)(raw), { onNone: () => [], onSome: (read) => Array.ensure(read.extends ?? []) })).filter((spec) => !isRelativePath(spec) && !isAbsolute(spec));
     return (yield* required([...local.map(([name]) => [name, manifest] as const), ...extended.map((spec) => [spec, join(workspaceRoot, config)] as const)])).installed;
 });
 
 const completed = Effect.fnUntraced(function* (workspaceRoot: string, tracked: ReadonlySet<string>, config: string, { entry, members }: Solution, value: Resolved) {
     const installed = yield* linked(workspaceRoot, config, [entry, ...members].map(Struct.get('parsed')));
-    const outside = value.sources.filter(Predicate.not(inside(dirname(config))));
-    return { ...value, installed, folder: dirname(config), beside: Array.dedupe(outside.map(posix.dirname)), ignored: value.sources.filter((at) => !tracked.has(at)) };
+    return { ...value, installed, folder: dirname(config), ignored: value.sources.filter((at) => !tracked.has(at)) };
 });
 
 const reading = (workspaceRoot: string, compiler: string, owners: ProjectRootMappings) =>
@@ -129,8 +144,8 @@ const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler:
         name: 'typescript.hash',
         modules: [import.meta.url],
         options,
-        extra: Effect.fnUntraced(function* ({ folder, beside, ignored }: Program) {
-            const listed = yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [posix.join(folder, '**/*'), ...Array.cartesianWith(beside, ['*'], posix.join)]));
+        extra: Effect.fnUntraced(function* ({ folder, included: patterns, absent, ignored }: Program) {
+            const listed = yield* Array.match([...patterns, ...absent], { onEmpty: () => Effect.succeed([]), onNonEmpty: (globs) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, globs)) });
             return [...Array.fromNullishOr(hashFile(join(workspaceRoot, folder, MANIFEST))), ...listed, ...ignored.flatMap((at) => [at, ...Array.fromNullishOr(hashFile(join(workspaceRoot, at)))])];
         }),
     });

@@ -1,6 +1,6 @@
 import { basename, join, posix, relative } from 'node:path';
 import { normalizePath } from '@nx/devkit';
-import { combineGlobPatterns, globWithWorkspaceContext } from '@nx/devkit/internal';
+import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { above, below } from '@rasm/nx/inference';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Cause, Effect, Equivalence, FileSystem, Function, Graph, Option, pipe, Record, Result, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
@@ -17,7 +17,6 @@ const LOCK = 'uv.lock';
 const SCHEMA = 'preview';
 const MANIFEST = 'pyproject.toml';
 const LOADERS: ReadonlySet<string> = new Set(Object.values(CHECKERS).flatMap(({ plugins }) => plugins ?? []));
-const DECODED = combineGlobPatterns(CONFIGS.map((file) => `**/${file}`));
 const CLAUSES = new RegExp(RANGE_PATTERN, 'giu');
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -72,7 +71,6 @@ const floor = (range: string) => {
 const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string, metadata: Pick<Metadata, 'workspace' | 'members' | 'resolution'>) {
     const fs = yield* FileSystem.FileSystem;
     const { resolution } = metadata;
-    const files = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [DECODED])));
     const rooted = (at: string) => normalizePath(relative(workspaceRoot, at)) || '.';
     const sited = Record.filterMap(resolution, ({ source }) => Result.fromNullishOr(UndefinedOr.map(source.editable ?? source.virtual ?? source.directory ?? source.path, rooted), Function.constVoid));
     const grouped = new Set(Record.values(resolution).flatMap(({ dependency_groups }) => (dependency_groups ?? []).map(({ id }) => id)));
@@ -83,7 +81,9 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
     const workspace = rooted(metadata.workspace.path);
     const listed = metadata.members.map(({ name, id, path }) => ({ name, id, root: rooted(path), listed: true }));
     const members = listed.some(({ root }) => root === workspace) ? listed : [...listed, { name: basename(join(workspaceRoot, workspace)), id: metadata.workspace.id, root: workspace, listed: false }];
-    const present = Array.cartesianWith(Array.dedupe([workspace, ...members.map(({ root }) => root), ...Record.values(sited)].flatMap(above)), CONFIGS, posix.join).filter((at) => files.has(at));
+    const candidates = Array.cartesianWith(Array.dedupe([workspace, ...members.map(({ root }) => root), ...Record.values(sited)].flatMap(above)), CONFIGS, posix.join);
+    const files = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, candidates)));
+    const present = candidates.filter((at) => files.has(at));
     const read = yield* Effect.forEach(present, (at) => Effect.map(fs.readFileString(join(workspaceRoot, at)), (text) => [at, posix.extname(at) === '.toml' ? Toml.parse(text) : Result.succeed<unknown>(Ini.parse(text))] as const), { concurrency: 'unbounded' });
     const documented = new Map(
         yield* Effect.validate(read, ([at, parsed]) => Effect.fromResult(Result.mapBoth(parsed, { onSuccess: (table) => [at, table] as const, onFailure: (cause) => new Cause.UnknownError(cause, `${at} does not read as TOML or INI`) }))).pipe(
@@ -186,7 +186,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
             checks: Option.toArray(Record.get(checks, member.root)).flat(),
         };
     });
-    return { lock, sources: [lock, DECODED, ...members.map(({ root }) => posix.join(root, '__init__.py'))], members: shaped };
+    return { lock, sources: [lock, ...candidates, ...members.map(({ root }) => posix.join(root, '__init__.py'))], members: shaped };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
