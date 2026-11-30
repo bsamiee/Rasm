@@ -99,8 +99,8 @@ Actions caches and cargo state of each workflow:
 - `jdx/mise-action` saves hosted jobs' tools by platform, mise environment, bootstrap arguments, `mise.lock`, the environment's file, and `rust-toolchain.toml`
 - Tool cache keys leave out `mise.toml` and the OS and machine mise files, as `mise.lock` pins every tool and those files change with hooks and rows no tool reads
 - GitHub-hosted jobs hold rustup and cargo homes inside the mise folder `jdx/mise-action` caches, and a restored cache holds the Rust toolchain
-- Jobs on macOS restore the Apple analyzer, its stamp, and mise freshness state by analyzer sources
-- GitHub-hosted jobs restore the MSBuild analyzer and mise freshness state by analyzer sources and `mise.lock`
+- Hosted jobs restore both analyzers and mise freshness state as one entry, as two entries overwrote each other's freshness rows
+- Analyzer entries key on both analyzers' sources and `mise.lock`, and save from pushes to `main` that restored no exact entry
 - Analyzer caches save a new entry where the mise file holding the analyzer row changed, as mise rebuilds where restored state names another command
 - GitHub-hosted jobs cache no pnpm store, as restoring its archive takes longer than the downloads a warm store saves
 - Past the 10 GB repository limit GitHub evicts caches by oldest last access
