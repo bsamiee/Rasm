@@ -219,10 +219,6 @@
     "js/ts.tsdk.path": "./node_modules/@typescript/native",
     "js/ts.tsserver.automaticTypeAcquisition.enabled": false,
 
-    // --- [UXP] -------------------------------------------------------------------------
-
-    "uxpvalidator.enabled": false,
-
     // --- [YAML] ------------------------------------------------------------------------
 
     "yaml.format.enable": false
