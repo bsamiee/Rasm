@@ -134,9 +134,15 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, options: Opt
     };
     const owning = new Map(analyzed.containers.flatMap((container) => Array.getSomes(container.schemes.flatMap(Struct.get('containers')).map(local)).map((swiftPackage) => [swiftPackage, container] as const)));
     const packaged = (at: string) => Option.map(local(at), (swiftPackage) => UndefinedOr.map(owning.get(swiftPackage), titled) ?? swiftPackage.manifest.name);
+    const located = (container: Analyzed['containers'][number]) =>
+        Option.map(
+            Array.findFirst(analyzed.containers.filter(({ path }) => built(path) === container.path).flatMap(Struct.get('schemes')), (scheme) => scheme.containers.some((at) => Option.isNone(local(at)))),
+            Struct.get('name'),
+        );
     const xcode = new Map(
         analyzed.containers.map(
-            (container) => [container, xcodeParts(options, marker(container.path), container, titled(container), Array.dedupe([...container.inputs.flatMap(templated), ...configured, ...linkedSources(container)]), built(container.path), packaged, relative(workspaceRoot, workspaceDataDirectory))] as const,
+            (container) =>
+                [container, xcodeParts(options, marker(container.path), container, titled(container), Array.dedupe([...container.inputs.flatMap(templated), ...configured, ...linkedSources(container)]), built(container.path), located(container), packaged, relative(workspaceRoot, workspaceDataDirectory))] as const,
         ),
     );
     const covered = new Map([...owning].flatMap(([swiftPackage, container]) => Array.fromNullishOr(xcode.get(container)).map((part) => [swiftPackage, part] as const)));

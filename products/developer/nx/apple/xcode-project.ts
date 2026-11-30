@@ -31,7 +31,7 @@ class Analyzed extends Schema.Struct({ containers: Schema.Array(Container), fail
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const xcodeParts = (options: Options, file: string, container: Analyzed['containers'][number], name: string, inputs: readonly string[], built: string, packaged: (at: string) => Option.Option<string>, data: string): Part => {
+const xcodeParts = (options: Options, file: string, container: Analyzed['containers'][number], name: string, inputs: readonly string[], built: string, located: Option.Option<string>, packaged: (at: string) => Option.Option<string>, data: string): Part => {
     const workspace = extname(built) === '.xcworkspace';
     const lock = join(built, workspace ? 'xcshareddata/swiftpm/Package.resolved' : 'project.xcworkspace/xcshareddata/swiftpm/Package.resolved');
     const flags = [workspace ? '-workspace' : '-project', built, '-skipMacroValidation', '-skipPackagePluginValidation'];
@@ -93,7 +93,7 @@ done)
         },
         ...(Predicate.isTupleOf(launches, 1) && { defaultConfiguration: launches[0].toLowerCase() }),
     });
-    const purged = Option.filter(Array.head(schemes), () => built === container.path);
+    const purged = Option.filter(located, () => built === container.path);
     const work: Verbs = {
         ...(schemes.length > 0 && {
             build: {
@@ -207,13 +207,13 @@ done)
                     options: { commands: schemes.map(({ name: scheme }) => invoke('clean', scheme, [])), cwd: '.' },
                     configurations: {
                         cache: {
-                            commands: Option.toArray(Option.map(purged, ({ name: scheme }) => ['sh', '-c', 'set -eo pipefail; root=$("$@" | jq -er ".[0].buildSettings.BUILD_ROOT"); rm -rf "$(dirname "$(dirname "$root")")"', 'sh', ...invoke('-showBuildSettings', scheme, [...generic, '-json'])])),
+                            commands: Option.toArray(Option.map(purged, (scheme) => ['sh', '-c', 'set -eo pipefail; root=$("$@" | jq -er ".[0].buildSettings.BUILD_ROOT"); rm -rf "$(dirname "$(dirname "$root")")"', 'sh', ...invoke('-showBuildSettings', scheme, [...generic, '-json'])])),
                             patterns: [Glob.escape(cloned)],
                         },
                     },
                     metadata: {
                         technologies: ['xcode'],
-                        description: `Removes the build products of each shared scheme with xcodebuild clean, and under configuration cache removes the per-user DerivedData folder of ${name}, which the projects of a workspace build into and its workspace project alone removes, two folders above the BUILD_ROOT xcodebuild -showBuildSettings -json prints, and the package folder upgrade--xcodebuild resolves into, its git mirrors included`,
+                        description: `Removes the build products of each shared scheme with xcodebuild clean, and under configuration cache removes the per-user DerivedData folder of ${name}, which the projects of a workspace build into and its workspace project alone removes, two folders above the BUILD_ROOT xcodebuild -showBuildSettings -json prints for the first scheme building an Xcode project through the workspace, as it prints no settings for a scheme building Swift packages alone, and the package folder upgrade--xcodebuild resolves into, its git mirrors included`,
                         help: { command: 'xcodebuild -help', example: { args: ['-quiet'] } },
                     },
                 },
