@@ -8,6 +8,7 @@ set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_LINK_LIBRARIES_ONLY_TARGETS ON)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
 # --- [COMPILE_OPTIONS] ------------------------------------------------------------------
 
@@ -47,8 +48,14 @@ add_compile_options(
     -Wassign-enum
     -Wnullable-to-nonnull-conversion
     -Wunsafe-buffer-usage
+    -Wfunction-effects
+    -Wperf-constraint-implies-noexcept
     "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;-Warc-repeated-use-of-weak;-Wobjc-missing-super-calls;-Wimplicit-retain-self;-Wexplicit-ownership-type;-Wstrict-selector-match;-Wundeclared-selector;-Wcompletion-handler>"
 )
+
+# --- [LINK_OPTIONS] ---------------------------------------------------------------------
+
+add_link_options("$<$<AND:$<PLATFORM_ID:Darwin>,$<STREQUAL:$<TARGET_PROPERTY:TYPE>,SHARED_LIBRARY>>:LINKER:-exported_symbol,_rasm_*>")
 
 # --- [PACKAGING] ------------------------------------------------------------------------
 

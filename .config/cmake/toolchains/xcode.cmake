@@ -24,14 +24,7 @@ endforeach()
 
 # --- [HARDENING]
 
-set(CMAKE_CXX_FLAGS_INIT "-fstack-protector-strong -fstrict-flex-arrays=3 -ffp-contract=off")
-set(CMAKE_CXX_FLAGS_DEBUG_INIT "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG -ftrivial-auto-var-init=pattern")
-foreach(config IN ITEMS RELEASE RELWITHDEBINFO MINSIZEREL)
-    set(CMAKE_CXX_FLAGS_${config}_INIT "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE -ftrivial-auto-var-init=zero")
-endforeach()
-foreach(kind IN ITEMS EXE SHARED MODULE)
-    set(CMAKE_${kind}_LINKER_FLAGS_INIT "-Wl,-dead_strip")
-endforeach()
+include("${CMAKE_CURRENT_LIST_DIR}/../hardening.cmake")
 
 # --- [OBJECTIVE_CXX]
 
