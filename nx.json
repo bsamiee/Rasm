@@ -104,13 +104,7 @@
                 }
             }
         },
-        "{build,check,serve,preview}--*": {
-            "dependsOn": ["...", "^build--emscripten"]
-        },
         "{test,install}--*": [
-            {
-                "dependsOn": ["...", "^build--emscripten"]
-            },
             {
                 "filter": { "projects": ["tag:host:docker"] },
                 "dependsOn": ["...", "docker:install--docker"]

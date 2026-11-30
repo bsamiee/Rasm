@@ -35,11 +35,11 @@
     },
     "nx": {
         "targets": {
-            "build": {
+            "codegen": {
                 "executor": "nx:noop",
                 "dependsOn": [
                     {
-                        "target": "build--*",
+                        "target": "codegen--*",
                         "params": "forward"
                     }
                 ],
@@ -58,7 +58,7 @@
                     }
                 ]
             },
-            "build--emscripten": {
+            "codegen--emscripten": {
                 "executor": "nx:run-commands",
                 "options": {
                     "commands": [
@@ -98,7 +98,7 @@
                 "executor": "@rasm/nx:clean",
                 "options": {
                     "targets": [
-                        "build--emscripten"
+                        "codegen--emscripten"
                     ],
                     "patterns": [
                         "{projectRoot}/.cache/harfbuzzjs"
@@ -118,7 +118,7 @@
                     }
                 ],
                 "metadata": {
-                    "description": "Removes the outputs build--emscripten declare and the harfbuzzjs checkout it builds in"
+                    "description": "Removes the outputs codegen--emscripten declares and the harfbuzzjs checkout it builds in"
                 }
             }
         }
