@@ -11,6 +11,7 @@
 - Tasks and sessions delete scratch files written to reach a result (downloads, extractions, captures, conversions) once the result is recorded
 - Tests are written only at the user's request
 - Each change is one atomic commit made as soon as the change is done, holding that change's hunks alone, as other agents edit the same tree at once
+- Pushes go out once, after every running agent's commits land and the workspace checks pass, never per commit
 
 ## [01]-[TOOLING]
 
