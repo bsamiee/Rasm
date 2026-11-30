@@ -57,3 +57,9 @@ pub struct DroppedError;
 impl Drop for DroppedError {
     fn drop(&mut self) {}
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub fn chosen(choice: &Choice) {
+    core::assert_matches!(choice, Choice::First | Choice::Second, "a case the suite reading this library expects");
+}
