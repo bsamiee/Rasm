@@ -101,7 +101,7 @@ const crateTargets = (workspace: Workspace, { crate, root, linted }: Member): Ve
             }),
         },
         check: {
-            rustdoc: cargoTarget('doc', `Reports the rustdoc lint findings of ${crate.name} with cargo doc --no-deps`, { ...selected, commands: [{ args: ['doc', '--no-deps', ...COMPILED] }] }, { cache: true }),
+            rustdoc: cargoTarget('doc', `Reports the rustdoc lint findings of ${crate.name} under every feature with cargo doc --no-deps --all-features`, { ...selected, commands: [{ args: ['doc', '--no-deps', '--all-features', ...COMPILED] }] }, { cache: true }),
             clippy: cargoTarget('clippy', `Reports the clippy findings of ${crate.name} with cargo clippy`, { ...selected, commands: checked((selection) => ({ args: ['clippy', ...selection] })) }, { cache: true, inputs: [...SOURCES, ...linted, { env: 'CLIPPY_CONF_DIR' }] }),
         },
         fix: {
