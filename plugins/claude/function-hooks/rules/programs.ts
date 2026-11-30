@@ -198,6 +198,24 @@ const programs: Table = {
     'screencapture.interactive': { program: 'screencapture', drop: ['-i', '-W', '-U', '-P', '-M'] },
     'pnpm.patch': { program: 'pnpm', path: ['patch'], deny: 'copies a package into the tree', values: patched },
     'pnpm.patch-commit': { program: 'pnpm', path: ['patch-commit'], deny: 'writes a patched package into the tree', values: patched },
+    'brew.install': {
+        program: 'brew',
+        decide: (brew) =>
+            Option.exists(Array.head(brew.subcommands), (verb) => verb.spells('install', 'reinstall', 'tap', 'upgrade')) && Array.isReadonlyArrayNonEmpty(brew.operands)
+                ? [
+                      {
+                          subject: brew.label,
+                          deny: 'outside Parametric_Forge, next switch uninstalls unlisted packages',
+                          values: {
+                              'one-off': 'nix run nixpkgs#<name> -- <args>',
+                              'machine tool': 'Parametric_Forge Nix package or modules/darwin/homebrew/casks.nix cask',
+                              'workspace tool': 'Rasm .config/mise.toml [tools] row',
+                              'xcode build log': 'xcrun xcresulttool get log --type build --path <xcresult>',
+                          },
+                      },
+                  ]
+                : [],
+    },
     'sdef.launch': {
         program: 'sdef',
         decide: Effect.fnUntraced(function* (sdef, { cwd }) {
