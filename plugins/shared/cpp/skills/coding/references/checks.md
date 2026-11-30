@@ -1,88 +1,161 @@
 # [CHECKS]
 
-Covers what reports each rule of this skill: compiler warnings, published clang-tidy checks, Rasm's query checks, and sanitizers, each concern with one owner.
+Covers the warnings, clang-tidy checks, and sanitizers reporting each rule of this skill, and the forms they leave to review.
 
-## [01]-[OWNERS]
+## [01]-[RUNS]
 
-Concerns a compiler warning, a published check, or a run-time check reports stay with that owner, and `.config/.clang-tidy` turns off each check restating one, naming its owner beside it:
+Every finding fails its run:
+- `.config/cmake/package.cmake` sets one warning set on every member target, and `CMAKE_COMPILE_WARNING_AS_ERROR` in the root `CMakeLists.txt` fails each build of every family on any warning
+- `nx check <project>` builds a member under its first workflow whose preset sets `CMAKE_CXX_CLANG_TIDY` and `CMAKE_OBJCXX_CLANG_TIDY` (`lint` for `llvm`, `xcode-lint` for `xcode`)
+- Lint builds run clang-tidy beside each compile with `--experimental-custom-checks` and `--config-file=.config/.clang-tidy`
+- `WarningsAsErrors: '*'` raises each check, each compiler warning clang-tidy reports as `clang-diagnostic-<flag>`, and a query check failing to parse (`clang-tidy-config`)
+- Headers under `products/`, `libs/`, or `tests/` report their findings, and `.artifacts/` and system headers, SDK headers included, stay silent
+- `nx fix <project>` runs the lint build with findings as warnings, exports each fix-it, and applies them through `clang-apply-replacements --format`
+- `hk fix <paths>` formats C++, Objective-C++, and Metal units through clang-format and `.config/.clang-format`, and runs no clang-tidy
+- Findings are fixed at their cause, so `NOLINT` comments and `#pragma clang diagnostic` suppressions stay out
 
-| [INDEX] | [CONCERN]                                                 | [OWNER]                                      |
-| :-----: | :-------------------------------------------------------- | :------------------------------------------- |
-|  [01]   | Narrowing conversion                                      | `-Wconversion`                               |
-|  [02]   | Pointer arithmetic, raw array subscript, unsafe libc call | `-Wunsafe-buffer-usage`                      |
-|  [03]   | Container subscript past its bound                        | Hardened libc++                              |
-|  [04]   | Switch arm falling through                                | `-Wimplicit-fallthrough`                     |
-|  [05]   | Guarded member read outside its lock                      | `-Wthread-safety`                            |
-|  [06]   | View or reference outliving its owner                     | `-Wdangling` over `[[clang::lifetimebound]]` |
-|  [07]   | Inner pointer level of a C face without nullability       | `-Wnullability-completeness`                 |
-|  [08]   | Discarded result of a `rasm` function or outcome type     | `bugprone-unused-return-value`               |
-|  [09]   | `memcpy`, `memset`, `strlen`                              | `bugprone-unsafe-functions`                  |
-|  [10]   | Stream, `assert`, `<regex>`, `<execution>`, `setjmp`      | `portability-restrict-system-includes`       |
-|  [11]   | `OSSpinLock`                                              | `-Wdeprecated-declarations`                  |
-|  [12]   | Memory error, undefined behavior, data race               | Sanitizer workflow                           |
-|  [13]   | Rule of this skill no published check reads               | `custom-*` query check                       |
+## [02]-[OWNERS]
 
-- Lint workflows run clang-tidy in their build through the launcher each preset sets, with `--experimental-custom-checks` and `--config-file=.config/.clang-tidy`
-- `WarningsAsErrors` raises every finding, so `nx check <project>` fails on any of them
-- Headers under `products/`, `libs/`, or `tests/` report their findings, and system headers, SDK headers included, stay silent
-- `bugprone-unused-return-value` covers each `rasm` function and each `std::expected`, `std::optional`, `std::error_code`, or `std::unique_ptr` result
+Each concern has one owner, and `.config/.clang-tidy` turns off each published check restating another owner:
+
+| [INDEX] | [CONCERN]                                                        | [OWNER]                                             |
+| :-----: | :--------------------------------------------------------------- | :-------------------------------------------------- |
+|  [01]   | Narrowing conversion                                             | `-Wconversion`                                      |
+|  [02]   | Pointer arithmetic, raw array subscript, libc buffer call        | `-Wunsafe-buffer-usage`                             |
+|  [03]   | Container subscript past its bound                               | Hardened libc++                                     |
+|  [04]   | Discarded result of a `rasm` function or outcome type            | `bugprone-unused-return-value`                      |
+|  [05]   | `memcpy`, `memset`, `strlen`                                     | `bugprone-unsafe-functions`                         |
+|  [06]   | Stream, `assert`, `<regex>`, `<execution>`, `setjmp` header      | `portability-restrict-system-includes`              |
+|  [07]   | Destructor, copy, or move member declared without the other four | `cppcoreguidelines-special-member-functions`        |
+|  [08]   | Reference or `const` field of a copyable or movable class        | `cppcoreguidelines-avoid-const-or-ref-data-members` |
+|  [09]   | Public field beside a private one                                | `misc-non-private-member-variables-in-classes`      |
+|  [10]   | Identifier case                                                  | `readability-identifier-naming`                     |
+|  [11]   | Variable or parameter name under 2 characters                    | `readability-identifier-length`                     |
+|  [12]   | Lowercase literal suffix                                         | `readability-uppercase-literal-suffix`              |
+|  [13]   | `using namespace` other than a `std` literals namespace          | `google-build-using-namespace`                      |
+|  [14]   | Braced block nested past 4 levels                                | `readability-function-size`                         |
+|  [15]   | Cognitive complexity past 25                                     | `readability-function-cognitive-complexity`         |
+|  [16]   | Objective-C `@throw`, `[NSException raise:format:]`              | `google-objc-avoid-throwing-exception`              |
+|  [17]   | SDK member its header deprecates (`OSSpinLock`)                  | `-Wdeprecated-declarations`                         |
+|  [18]   | Memory error, undefined behavior, data race                      | Sanitizer workflow                                  |
+|  [19]   | Rule of this skill no published check reads                      | `custom-*` query check                              |
+
+- `bugprone-unused-return-value` reads each `rasm::` function and each `std::expected`, `std::optional`, `std::error_code`, or `std::unique_ptr` result
 - Discarding through `(void)` is a finding too, as `AllowCastToVoid` keeps its default
+- Members libc++ marks `[[nodiscard]]` (`empty`, `std::remove`) report through `-Wunused-result`, and C standard functions through `cert-err33-c`
 - `bugprone-unsafe-functions` reports byte functions where `-Wunsafe-buffer-usage` stays silent: inside an `unsafe_buffer_usage` region, `memset(&x, 0, sizeof(x))`, `strlen` over a literal
-- `darwin-avoid-spinlock` matches `OSSpinlockLock`, a spelling no SDK declares, so the deprecation warning reports `OSSpinLockLock`
+- `portability-restrict-system-includes` refuses `<iostream>`, `<sstream>`, and `<iomanip>` among stream headers, and `assert` and `setjmp` headers in both spellings
+- Classes declaring a destructor or any copy or move member declare all five, an `= delete` counting as declared
+- Types other objects point into declare their destructor beside their deleted copy and move members
+- Reference and `const` fields pass only in a class neither copied nor moved, and a copyable or movable class borrows through `std::optional<T&>` or a view
+- Classes holding a private field keep each field private, and aggregates with every field public pass
+- Names take `CamelCase` for types, enumerators, concepts, aliases, and template parameters, and `UPPER_CASE` for macros
+- Namespaces, functions, variables, parameters, and members take `lower_case`, and private members a `_` suffix
+- Overrides keep their base's name and `LLVMFuzzerTestOneInput` keeps libFuzzer's, as the naming check skips both
+- Variables and parameters take at least 2 characters, and `_` names a discarded binding
+- Literal suffixes are uppercase (`0.5F`, `1U`, `0UZ`)
+- `readability-function-size` counts the function body and each braced block inside it, lambda bodies included, and reports a fifth level
+- `InsertBraces` in `.config/.clang-format` braces every branch and loop body, so each counts as a level
+- Init-captures take a name of their own, as `-Wshadow-all` reports `[tile = std::move(tile)]` shadowing the local it moves
+- `clang-analyzer-core.NullDereference` reads a binding pack over a tuple-like type as undefined pointers, so binding packs bind aggregates alone
+- Use `references/attributes.md` for the warning each attribute feeds
 
-## [02]-[QUERY_CHECKS]
+## [03]-[QUERY_CHECKS]
 
 Rules no published check reads are query checks under `CustomChecks` of `.config/.clang-tidy`, each reporting as `custom-<name>`:
 
-| [INDEX] | [CHECK]              | [REPORTS]                                                      | [WRITE]                                      |
-| :-----: | :------------------- | :------------------------------------------------------------- | :------------------------------------------- |
-|  [01]   | `member-visit`       | `std::visit` over one variant                                  | Variant's `visit` member                     |
-|  [02]   | `variant-access`     | `std::get`, `std::get_if` on a variant                         | Variant's `visit` member                     |
-|  [03]   | `type-test`          | `holds_alternative`, `index()`, `is_same_v` in `if constexpr`  | `visit` member, overload per type            |
-|  [04]   | `rtti`               | `dynamic_cast`, `typeid`                                       | `visit` member, virtual member               |
-|  [05]   | `unscoped-enum`      | Unscoped `enum` outside `extern "C"`                           | `enum class` over a stated type              |
-|  [06]   | `index-sequence`     | `std::index_sequence`, `std::integer_sequence` family          | Pack index, binding pack, `template for`     |
-|  [07]   | `leading-return`     | Return type before a C++ function's name                       | `auto <name>(<parameters>) -> <type>`        |
-|  [08]   | `nullable-pointer`   | Pointer parameter or return                                    | Reference, `std::optional<T&>`, view         |
-|  [09]   | `pair-signature`     | `std::pair` or `std::tuple` parameter or return                | Aggregate naming each field                  |
-|  [10]   | `sentinel-return`    | `return -1`, `npos`, `NSNotFound`                              | `std::optional`, `std::expected`             |
-|  [11]   | `throw-expression`   | `throw`                                                        | `std::expected` return                       |
-|  [12]   | `throwing-member`    | `at`, `value` of an outcome, `std::sto*`                       | `operator[]`, `transform`, `std::from_chars` |
-|  [13]   | `static-local-state` | `static` or `thread_local` local other than `constexpr`        | `constexpr`, state passed in                 |
-|  [14]   | `lambda-state`       | `mutable` lambda                                               | State passed in, `this auto&& self`          |
-|  [15]   | `loop-accumulator`   | Loop folding into an outer variable or container               | Named reduction, `std::ranges::to`           |
-|  [16]   | `ambient-input`      | Clock, environment, locale, or random read off an entry point  | Argument its entry point reads               |
-|  [17]   | `stop-aware-thread`  | `std::thread`, `detach`, `std::async`, `pthread_create`, sleep | `std::jthread` reading its `std::stop_token` |
-|  [18]   | `runtime-binding`    | `dlopen`, `dlsym`, `NSClassFromString`, key-value coding       | Symbol named in code                         |
-|  [19]   | `c-export`           | Entry without `nothrow`, `bool`, `char`, `long`, bare pointer  | `nothrow`, fixed width, `_Nonnull`           |
-|  [20]   | `attribute-ban`      | Attribute `attributes.md` bans                                 | Form `attributes.md` names                   |
+| [INDEX] | [CHECK]              | [REPORTS]                                                               | [WRITE]                                |
+| :-----: | :------------------- | :---------------------------------------------------------------------- | :------------------------------------- |
+|  [01]   | `member-visit`       | `std::visit` over one variant                                           | Variant's `visit` member               |
+|  [02]   | `variant-access`     | `std::get`, `std::get_if` on a variant                                  | Variant's `visit` member               |
+|  [03]   | `type-test`          | `holds_alternative`, `index()`, `is_same_v` in `if constexpr`           | `visit` member, overload per type      |
+|  [04]   | `rtti`               | `dynamic_cast`, `typeid`                                                | `visit` member, virtual member         |
+|  [05]   | `unscoped-enum`      | Unscoped `enum` outside `extern "C"`                                    | `enum class` over a stated type        |
+|  [06]   | `index-sequence`     | `std::index_sequence`, `std::integer_sequence` family                   | Pack index, binding pack, `std::apply` |
+|  [07]   | `leading-return`     | Return type other than `void` before a function's name                  | `auto <name>(<parameters>) -> <type>`  |
+|  [08]   | `nullable-pointer`   | Pointer parameter or return                                             | Reference, `std::optional<T&>`, view   |
+|  [09]   | `pair-signature`     | `std::pair` or `std::tuple` parameter or return                         | Aggregate naming each field            |
+|  [10]   | `sentinel-return`    | `return -1`, `npos`, `NSNotFound`                                       | `std::optional`, `std::expected`       |
+|  [11]   | `throw-expression`   | `throw`                                                                 | `std::expected` return                 |
+|  [12]   | `throwing-member`    | `at`, `value` of an outcome, `std::sto*`                                | `operator[]`, `and_then`, `from_chars` |
+|  [13]   | `static-local-state` | `static` or `thread_local` local other than `constexpr`                 | `constexpr`, state passed in           |
+|  [14]   | `lambda-state`       | `mutable` lambda                                                        | State passed in, `this auto&& self`    |
+|  [15]   | `loop-accumulator`   | Loop folding into an outer local or parameter                           | Named reduction, `std::ranges::to`     |
+|  [16]   | `ambient-input`      | Clock, environment, locale, or random read off an entry point           | Argument its entry point reads         |
+|  [17]   | `stop-aware-thread`  | `std::thread`, `detach`, `std::async`, `pthread_create`, sleep          | `std::jthread` and its `stop_token`    |
+|  [18]   | `runtime-binding`    | `dlopen`, `dlsym`, `NSClassFromString`, key-value coding                | Symbol named in code                   |
+|  [19]   | `c-export`           | Entry without `nothrow`, `bool`, character, `long`, unqualified pointer | `nothrow`, fixed width, nullability    |
+|  [20]   | `attribute-ban`      | Attribute `attributes.md` bans                                          | Form `attributes.md` names             |
 
 - `member-visit` skips `std::visit` over more than one variant, which no member form takes
-- `throwing-member` skips `std::error_code::value`, which reports no failure
-- `unscoped-enum`, `nullable-pointer`, and `leading-return` skip `extern "C"` declarations
-- `c-export` reads C declarations in headers alone, as a face's definitions sit in `.mm` units
-- `nullable-pointer` and `pair-signature` skip `override` members, whose base states the signature
-- `nullable-pointer` passes pointer typedefs Clang or a system header declares (`SEL`, `CFStringRef`), as each names a handle
-- Signature checks read a template's pattern, and `pair-signature` skips a pair or tuple depending on a template parameter
-- Tuples over a pack hold unlike values in place of named fields, so generic code passes them
+- `throwing-member` reads `value` of `std::optional` and `std::expected` alone, so `std::error_code::value` passes
+- `unscoped-enum`, `nullable-pointer`, and `leading-return` skip C declarations, and `c-export` reads those in headers alone, as a face's definitions sit in `.mm` units
+- `leading-return` reads overrides, so an SDK override writes `auto OnKeyDown(unsigned int key, unsigned int flags) -> bool override`
+- `nullable-pointer` and `pair-signature` skip overrides, whose base states the signature, and read a template's pattern alone
+- `nullable-pointer` reads lambda parameters, and passes Objective-C object pointers (`id<MTLDevice>`) and pointer typedefs Clang or a system header declares (`SEL`, `CFStringRef`)
+- `pair-signature` skips a pair or tuple depending on a template parameter, as a tuple over a pack holds unlike values with no field names
 - `pair-signature` skips lambdas, whose `std::pair` return orders a projection lexicographically
 - `lambda-state` skips `static` lambdas and lambdas taking `this auto&& self`, which reach captures through the closure's value category
 - `loop-accumulator` skips a variable its loop condition reads, as that variable controls the loop
-- `ambient-input` reads no body of `main` or of an `extern "C"` function, as an entry point reads each input once and passes it on
-- `c-export` requires a nullability qualifier on each top-level pointer, and `-Wnullability-completeness` reports every inner level after it
+- `ambient-input` reads no body of `main` or of an `extern "C"` function (a face entry, `LLVMFuzzerTestOneInput`), and a lambda inside one is a callable of its own
+- `c-export` requires a nullability qualifier on each top-level pointer, and `-Wnullability-completeness` reports every inner level once one is qualified
 - `attribute-ban` matches a declaration attribute by kind, so `[[gnu::noinline]]`, `__attribute__((noinline))`, and `[[clang::noinline]]` report alike
+- `-Wunknown-attributes` reports `[[indeterminate]]`, which neither compiler declares
 
 Closures consuming a capture take an explicit object parameter in place of `mutable`:
 
 ```cpp
-auto task(std::string text) {
-    return [text = std::move(text)](this auto&& self) { return consume(std::forward_like<decltype(self)>(text)); };
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+namespace rasm::imaging {
+
+struct Tile {
+    std::uint32_t index;
+    std::vector<float> texels;
+};
+
+auto encode_preview(Tile tile) -> std::vector<std::uint8_t>;
+
+inline auto preview_job(Tile tile) {
+    return [pending = std::move(tile)](this auto&& self) { return encode_preview(std::forward_like<decltype(self)>(pending)); };
+}
+
 }
 ```
 
-`consume` takes a `std::string` by value. Calling a temporary closure moves `text` into `consume`, and calling a stored one copies it, as `std::forward_like` gives each capture the value category of `self`.
+For a `job` that `preview_job` returned, `std::move(job)()` moves the tile into `encode_preview` and `job()` copies it, as `std::forward_like` gives `pending` the value category of `self`, where a `mutable` closure moving its capture hands a second call a moved-from tile.
 
-## [03]-[AUTHORING]
+## [04]-[REVIEW]
+
+Forms below pass every check, so review refuses each:
+- `_Null_unspecified`, `_Nullable_result`, `clang::blocking`, and `clang::allocating`, type attributes no registered matcher reads
+- `#pragma clang assume_nonnull`, which leaves no node and makes each unqualified pointer in its region `_Nonnull`
+- `lifetime_capture_by` naming `this`, `global`, or `unknown` in either spelling, one attribute kind with a required `lifetime_capture_by(p)`
+- `__attribute__((nothrow))` on a C++ declaration, a non-throwing exception specification no matcher tells from `noexcept`
+- `if constexpr (std::same_as<T, U>)`, as no registered matcher names a concept specialization
+- `[[likely]]` or `[[unlikely]]` on a loop or on `return f(x)`, positions `attribute-ban` leaves to loop pragmas and `[[clang::musttail]]`
+- `std::ignore = f()`, which `bugprone-unused-return-value` reads as a use of its result
+- Accumulation through a reference capture in an algorithm's lambda, or into a member, which `loop-accumulator` reads past
+
+## [05]-[SANITIZERS]
+
+Workflow presets build the `llvm` family at `RelWithDebInfo` with debug hardening under each sanitizer set, and `nx test <project> -c <workflow>` runs a package's suites under one:
+
+| [INDEX] | [WORKFLOW] | [SANITIZERS]                             | [REPORTS]                                                                   |
+| :-----: | :--------- | :--------------------------------------- | :-------------------------------------------------------------------------- |
+|  [01]   | `asan`     | `address`, `undefined`                   | Out of bounds, use after free, return, or scope, leak, initialization order |
+|  [02]   | `tsan`     | `thread`                                 | Data race, lock order inversion                                             |
+|  [03]   | `fuzz`     | `fuzzer-no-link`, `address`, `undefined` | Crash or `asan` report on an input libFuzzer generates                      |
+
+- `undefined` reports signed overflow, a misaligned load, and a load of an invalid `bool` or enumerator
+- Each sanitizer ends its process at the first report, as `-fno-sanitize-recover=all` and `halt_on_error=1` in the `asan` and `tsan` test presets stop recovery
+- `add_fuzz_test` links a harness against libFuzzer under `fuzz` alone, running it over its corpus for `RUNS` inputs
+- Other workflows compile a harness's sources as an object library, which `lint` reads
+- Hardened libc++ traps a subscript past a container's bound in every build of every family, sanitized or not
+
+## [06]-[AUTHORING]
 
 Query checks take clang-query syntax at the installed LLVM release, one `let` per named matcher and one `match` per reported form:
 
@@ -97,49 +170,15 @@ CustomChecks:
             Message: '<found form>, <form to write>'
 ```
 
-- Matchers come from `clang/lib/ASTMatchers/Dynamic/Registry.cpp` at that release
-- Names it lacks (`attributedStmt`, `cxxTypeidExpr`, `traverse`) fail the parse with a `clang-tidy-config` error naming the check
-- `set`, `enable`, `file`, and `help` queries fail the same way, so traversal stays as-is and matchers see instantiations and implicit declarations
-- Instantiations report at their pattern's location, clang-tidy merges equal findings, and `isTemplateInstantiation`, `isInstantiated`, and `isImplicit` drop the rest
-- `Level` defaults to `Warning`, which `WarningsAsErrors` raises, and a message is a diagnostic format string, so `%` stays out of it
+- Matchers come from `clang/lib/ASTMatchers/Dynamic/Registry.cpp` at that release, which lacks `attributedStmt`, `cxxTypeidExpr`, and `traverse`
+- Names the registry lacks, and `set`, `enable`, `disable`, `file`, `help`, or `quit` queries, raise a `clang-tidy-config` error naming the check, which then matches nothing
+- Traversal stays as-is, so matchers see instantiations and implicit declarations, and `isTemplateInstantiation`, `isInstantiated`, and `isImplicit` drop them
+- Instantiations report at their pattern's location, and clang-tidy merges equal findings
+- `Level` takes `Warning`, its default, or `Note`, and a message is a diagnostic format string, so `%` stays out of it
 - `Type` matchers inside `anyOf`, `allOf`, or `unless` in a `QualType` position never match and raise no error, so each sits in `qualType(...)`
 - `equalsBoundNode` reads nodes earlier arguments bound, so an argument binding a node precedes one comparing against it
-- Statement attributes reach no `attr()` matcher, and no node matcher names their statement
-- `attribute-ban` finds an attributed statement as one no registered matcher names, holding no declaration and no expression beside a statement
+- `hasAttr` reads declaration attributes alone, and an attributed statement reaches a query as a statement no registered matcher names
 - Qualified types hide their unqualified location from `typeLoc`, so a type test reads a `const char` whole
-- C++ turns `nothrow` into a non-throwing exception specification and keeps no `NoThrow` attribute, so `isNoThrow()` reads it
-- Face entries defined in a `.mm` unit state `noexcept`, as `-Wmissing-exception-spec` refuses a definition dropping `nothrow`
-- Probes hold a positive and a negative unit per check in scratch, each run as `clang-tidy <launcher flags> <unit> -- -std=c++2c`
+- C++ turns `nothrow` into a non-throwing exception specification and keeps no attribute, so `isNoThrow()` reads it
+- Probes hold a positive and a negative unit per check in scratch, each run as `clang-tidy --experimental-custom-checks --config-file=.config/.clang-tidy <unit> -- -std=c++2c`
 - Probe headers sit under a `libs/` folder to pass the header filter, and `#pragma clang system_header` makes one stand for an SDK header
-
-## [04]-[LIMITS]
-
-Checker limits are options of `.config/.clang-tidy`, and forms no query reads go to review:
-- `readability-function-size` reports nesting past `NestingThreshold` 4
-- `readability-function-cognitive-complexity` keeps its default threshold of 25
-- Type attributes (`_Null_unspecified`, `_Nullable_result`, `clang::blocking`, `clang::allocating`) leave no node a query reads
-- `#pragma clang assume_nonnull` leaves no node either
-- `lifetime_capture_by_this`, `_global`, and `_unknown` share one kind with a required `lifetime_capture_by(p)`
-- `gnu::nothrow` on a C++ declaration leaves an exception specification `noexcept` also writes
-- `[[indeterminate]]` is unknown to both compilers, so `-Wunknown-attributes` reports it
-- Statement attributes read by position: likelihood on `return f(x)` inside a block has the form of `[[clang::musttail]]`, and Clang ignores it there
-- `if constexpr (std::same_as<T, U>)` passes `type-test`, as no matcher names a concept specialization
-- Accumulation inside an algorithm's lambda (`std::ranges::for_each` with a reference capture) passes `loop-accumulator`
-- `clang-analyzer-core.NullDereference` reads a binding pack over a tuple-like type as undefined pointers, and binding packs bind aggregates alone
-- Tuples expand through `template for` under LLVM 23 and through `std::apply` under Apple clang
-
-## [05]-[SANITIZERS]
-
-Workflow presets in `CMakePresets.json` build the llvm family under each sanitizer set, and `nx test <project> -c <workflow>` runs a package's suites under one:
-
-| [INDEX] | [WORKFLOW] | [REPORTS]                                                                              |
-| :-----: | :--------- | :------------------------------------------------------------------------------------- |
-|  [01]   | `asan`     | Out-of-bounds access, use after free or scope, signed overflow, misaligned or bad load |
-|  [02]   | `tsan`     | Data race, lock order inversion                                                        |
-|  [03]   | `fuzz`     | Crash or `asan` report on an input libFuzzer generates                                 |
-
-- AddressSanitizer and UndefinedBehaviorSanitizer end their process at the first report
-- ThreadSanitizer exits nonzero after a run holding a report, so each report fails its suite
-- ThreadSanitizer builds apart from AddressSanitizer, as one process takes one of them
-- `add_fuzz_test` links its target against libFuzzer under `fuzz` alone, running it over its corpus, and other workflows compile its sources as objects
-- Hardened libc++ traps a subscript past a container's bound in every build, sanitized or not
