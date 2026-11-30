@@ -4,7 +4,6 @@ import { host } from '@rasm/claude-code/mod';
 import type { On } from 'claude-code';
 import { ghidra } from '#/rules/ghidra';
 import { programs } from '#/rules/programs';
-import { removal } from '#/rules/removal';
 import { search } from '#/rules/search';
 import { tasks } from '#/rules/tasks';
 import { waits } from '#/rules/waits';
@@ -12,7 +11,7 @@ import { waits } from '#/rules/waits';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function register(on: On) {
-    host(on, enforce(new Policy(programs, search, removal, waits, tasks, ghidra)));
+    host(on, enforce(new Policy(programs, search, waits, tasks, ghidra)));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
