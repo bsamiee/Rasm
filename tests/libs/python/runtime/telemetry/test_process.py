@@ -19,7 +19,6 @@ from opentelemetry import trace
 from opentelemetry.sdk._logs import LogRecordProcessor
 from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 from opentelemetry.sdk.trace import SpanProcessor
-import portalocker
 import pytest
 import structlog
 
@@ -69,12 +68,12 @@ class _Stuck(SpanProcessor):
 
 
 def _bodies(folder: Path, /) -> list[tuple[object, object]]:
-    path = folder / f"suite.{os.getpid()}.log"
+    path = folder / "suite.log"
     return [(line["scope"], line["body"]) for line in map(msgspec.json.Decoder(dict[str, object]).decode, path.read_bytes().splitlines())]
 
 
 def test_entries_and_records_pass_the_levels_their_loggers_take(scope: Scope, tmp_path: Path) -> None:
-    """Loggers under `scopes` pass the settings' level, a logger the filter names its own, and every other logger `WARNING`, structlog entries and stdlib records alike, into `<service>.<pid>.log`."""
+    """Loggers under `scopes` pass the settings' level, a logger the filter names its own, and every other logger `WARNING`, structlog entries and stdlib records alike, into `<service>.log`."""
     with scope(settings=LogSettings(level="info", filter={"httpx": "debug"}), scopes=("suite",)):
         structlog.get_logger("suite.part").info("own info")
         logging.getLogger("httpx").debug("filtered debug")
@@ -141,31 +140,6 @@ def test_exit_waits_for_a_stuck_flush_no_longer_than_its_release(scope: Scope) -
     waited = time.monotonic() - started
     stuck.released.set()
     assert 0.2 <= waited < 1.5
-
-
-def test_entry_keeps_the_newest_logs_and_every_file_of_a_running_process(scope: Scope, tmp_path: Path) -> None:
-    """With two files kept, entry keeps the newest other log beside its own, removes older logs with their locks and orphaned locks, keeps every file of a process locking its crash log, and of exited crash logs keeps those holding a dump."""
-    files = {
-        "suite.101.log": b"old",
-        ".__suite.101.lock": b"",
-        "suite.102.log": b"newer",
-        ".__suite.102.lock": b"",
-        ".__suite.103.lock": b"",
-        "suite.104.log": b"running",
-        "suite.104.crash.log": b"",
-        "suite.105.crash.log": b"Fatal Python error",
-        "suite.106.crash.log": b"",
-        "other.107.log": b"another service",
-    }
-    for stamp, (name, content) in enumerate(files.items()):
-        (tmp_path / name).write_bytes(content)
-        os.utime(tmp_path / name, ns=(stamp * 10**9, stamp * 10**9))
-    with (tmp_path / "suite.104.crash.log").open("ab") as running:
-        portalocker.lock(running, portalocker.LockFlags.EXCLUSIVE)
-        with scope(settings=LogSettings(files=2)):
-            pass
-    kept = {path.name for path in tmp_path.iterdir()} - {f"suite.{os.getpid()}.log", f".__suite.{os.getpid()}.lock"}
-    assert kept == {"suite.102.log", ".__suite.102.lock", "suite.104.log", "suite.104.crash.log", "suite.105.crash.log", "other.107.log"}
 
 
 def test_a_crash_log_holding_a_dump_outlives_a_second_process(tmp_path: Path) -> None:

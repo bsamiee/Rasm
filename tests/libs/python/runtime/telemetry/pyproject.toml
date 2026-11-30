@@ -15,7 +15,6 @@ dependencies = [
 
     # --- [LOGGING]
 
-    "portalocker",                           # Lock a running process holds on its crash log
     "structlog",                             # Context-local fields, the process-wide configuration a scope sets, and processor types
 
     # --- [OPENTELEMETRY]
