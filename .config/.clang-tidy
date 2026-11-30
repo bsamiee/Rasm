@@ -53,6 +53,10 @@ Checks:
     - -misc-multiple-inheritance
     # `custom-leading-return` exempts C declarations inside `extern "C"`
     - -modernize-use-trailing-return-type
+    # `custom-const-cast` exempts a cast passed straight to a function a system header declares
+    - -cppcoreguidelines-pro-type-const-cast
+    # `custom-base-copy` exempts a base whose implicit copy constructor the standard deprecates
+    - -bugprone-copy-constructor-init
     # Unused parameters stay unnamed, as neither `[[maybe_unused]]` nor a comment names them
     - -readability-named-parameter
 WarningsAsErrors: '*'
@@ -65,6 +69,8 @@ ExcludeHeaderFilterRegex: '/\.artifacts/'
 # --- [CHECK_OPTIONS]
 
 CheckOptions:
+    # Sizes past `max_size` fail as `bad_alloc` does, and `custom-throwing-member` and `custom-variant-access` report each throwing access
+    bugprone-exception-escape.IgnoredExceptions: 'bad_array_new_length,length_error,bad_optional_access,bad_variant_access'
     # Clang names each binding a `template for` over a tuple declares `__u<N>`
     bugprone-reserved-identifier.AllowedIdentifiers: '^__u[0-9]+$'
     bugprone-unhandled-self-assignment.WarnOnlyIfThisHasSuspiciousField: false
@@ -109,6 +115,8 @@ CheckOptions:
     readability-identifier-naming.MemberCase: lower_case
     readability-identifier-naming.PrivateMemberSuffix: _
     readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
+    # Iterator aliases name a pointer under libc++ and a class under Microsoft's STL
+    readability-qualified-auto.IgnoreAliasing: false
 
 # --- [CUSTOM_CHECKS]
 
@@ -138,11 +146,28 @@ CustomChecks:
     - Name: rtti
       Query: |
           let typeInfo qualType(hasDeclaration(cxxRecordDecl(hasName("::std::type_info"))))
-          match cxxDynamicCastExpr().bind("query")
+          let foreign cxxRecordDecl(isExpansionInSystemHeader())
+          match cxxDynamicCastExpr(unless(hasDestinationType(qualType(anyOf(pointsTo(foreign), references(foreign)))))).bind("query")
           match expr(hasType(typeInfo), unless(anyOf(declRefExpr(), memberExpr(), callExpr(), castExpr(), parenExpr(), unaryOperator(), binaryOperator(), conditionalOperator(), binaryConditionalOperator(), opaqueValueExpr(), cxxDefaultArgExpr(), materializeTemporaryExpr(), exprWithCleanups(), constantExpr(), substNonTypeTemplateParmExpr()))).bind("query")
       Diagnostic:
           - BindName: query
             Message: 'Run-time type query, fold a variant through its `visit` member or dispatch through a virtual member'
+    - Name: const-cast
+      Query: |
+          let foreign callExpr(callee(functionDecl(isExpansionInSystemHeader())))
+          match cxxConstCastExpr(unless(hasParent(foreign)), unless(hasParent(implicitCastExpr(hasParent(foreign))))).bind("cast")
+      Diagnostic:
+          - BindName: cast
+            Message: '`const_cast` outside an argument of a system header function, take the object through a mutable reference from its owner'
+    - Name: base-copy
+      Query: |
+          let stated hasMethod(cxxConstructorDecl(isCopyConstructor(), unless(isImplicit())))
+          let deprecated hasMethod(cxxMethodDecl(anyOf(cxxDestructorDecl(), isCopyAssignmentOperator()), unless(isImplicit())))
+          let copyable cxxRecordDecl(anyOf(has(fieldDecl()), isDerivedFrom(cxxRecordDecl(has(fieldDecl())))), unless(hasMethod(cxxConstructorDecl(isCopyConstructor(), anyOf(isPrivate(), isDeleted())))), anyOf(stated, unless(deprecated)))
+          match cxxConstructorDecl(isCopyConstructor(), unless(isInstantiated()), hasAnyConstructorInitializer(cxxCtorInitializer(isBaseInitializer(), withInitializer(cxxConstructExpr(hasDeclaration(cxxConstructorDecl(isDefaultConstructor(), ofClass(copyable)))))))).bind("constructor")
+      Diagnostic:
+          - BindName: constructor
+            Message: 'Copy constructor default-constructing a copyable base, initialize the base from the source'
     - Name: unscoped-enum
       Query: |
           match enumDecl(unless(isScoped()), unless(hasAncestor(linkageSpecDecl())), unless(isExpansionInSystemHeader())).bind("enum")

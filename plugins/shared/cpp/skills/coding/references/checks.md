@@ -58,6 +58,10 @@ Each concern has one owner, and `.config/.clang-tidy` turns off each published c
 - `InsertBraces` in `.config/.clang-format` braces every branch and loop body, so each counts as a level
 - Init-captures take a name of their own, as `-Wshadow-all` reports `[tile = std::move(tile)]` shadowing the local it moves
 - `clang-analyzer-core.NullDereference` reads a binding pack over a tuple-like type as undefined pointers, so binding packs bind aggregates alone
+- `bugprone-exception-escape` ignores `bad_array_new_length` and `length_error`, a size past `max_size`, as it ignores `bad_alloc`
+- `bugprone-exception-escape` ignores `bad_optional_access` and `bad_variant_access`, which `throwing-member` and `variant-access` report at each access
+- Both throw inside libc++'s `optional::transform` and variant `visit` only after a test that exception analysis cannot read
+- `readability-qualified-auto` stops at the first type alias, as libc++ declares array and string view iterators as pointers and Microsoft's STL as classes
 - Use `references/attributes.md` for the warning each attribute feeds
 
 ## [03]-[QUERY_CHECKS]
@@ -70,28 +74,35 @@ Rules no published check reads are query checks under `CustomChecks` of `.config
 |  [02]   | `variant-access`     | `std::get`, `std::get_if` on a variant                                  | Variant's `visit` member               |
 |  [03]   | `type-test`          | `holds_alternative`, `index()`, `is_same_v` in `if constexpr`           | `visit` member, overload per type      |
 |  [04]   | `rtti`               | `dynamic_cast`, `typeid`                                                | `visit` member, virtual member         |
-|  [05]   | `unscoped-enum`      | Unscoped `enum` outside `extern "C"`                                    | `enum class` over a stated type        |
-|  [06]   | `union-access`       | Member access of a union outside `extern "C"`                           | `std::variant`, its `visit` member     |
-|  [07]   | `index-sequence`     | `std::index_sequence`, `std::integer_sequence` family                   | Pack index, binding pack, `std::apply` |
-|  [08]   | `leading-return`     | Return type other than `void` before a function's name                  | `auto <name>(<parameters>) -> <type>`  |
-|  [09]   | `nullable-pointer`   | Pointer parameter or return                                             | Reference, `std::optional<T&>`, view   |
-|  [10]   | `pair-signature`     | `std::pair` or `std::tuple` parameter or return                         | Aggregate naming each field            |
-|  [11]   | `sentinel-return`    | `return -1`, `npos`, `NSNotFound`                                       | `std::optional`, `std::expected`       |
-|  [12]   | `throw-expression`   | `throw`                                                                 | `std::expected` return                 |
-|  [13]   | `throwing-member`    | `at`, `value` of an outcome, `std::sto*`                                | `operator[]`, `and_then`, `from_chars` |
-|  [14]   | `static-local-state` | `static` or `thread_local` local other than `constexpr`                 | `constexpr`, state passed in           |
-|  [15]   | `lambda-state`       | `mutable` lambda                                                        | State passed in, `this auto&& self`    |
-|  [16]   | `loop-accumulator`   | Loop folding into an outer local or parameter                           | Named reduction, `std::ranges::to`     |
-|  [17]   | `ambient-input`      | Clock, environment, locale, or random read off an entry point           | Argument its entry point reads         |
-|  [18]   | `stop-aware-thread`  | `std::thread`, `detach`, `std::async`, `pthread_create`, sleep          | `std::jthread` and its `stop_token`    |
-|  [19]   | `runtime-binding`    | `dlopen`, `dlsym`, `NSClassFromString`, key-value coding                | Symbol named in code                   |
-|  [20]   | `c-export`           | Entry without `nothrow`, `bool`, character, `long`, unqualified pointer | `nothrow`, fixed width, nullability    |
-|  [21]   | `attribute-ban`      | Attribute `attributes.md` bans                                          | Form `attributes.md` names             |
+|  [05]   | `const-cast`         | `const_cast` outside a system header function's argument                | Mutable reference from the owner       |
+|  [06]   | `base-copy`          | Copy constructor default-constructing a copyable base                   | Base initialized from the source       |
+|  [07]   | `unscoped-enum`      | Unscoped `enum` outside `extern "C"`                                    | `enum class` over a stated type        |
+|  [08]   | `union-access`       | Member access of a union outside `extern "C"`                           | `std::variant`, its `visit` member     |
+|  [09]   | `index-sequence`     | `std::index_sequence`, `std::integer_sequence` family                   | Pack index, binding pack, `std::apply` |
+|  [10]   | `leading-return`     | Return type other than `void` before a function's name                  | `auto <name>(<parameters>) -> <type>`  |
+|  [11]   | `nullable-pointer`   | Pointer parameter or return                                             | Reference, `std::optional<T&>`, view   |
+|  [12]   | `pair-signature`     | `std::pair` or `std::tuple` parameter or return                         | Aggregate naming each field            |
+|  [13]   | `sentinel-return`    | `return -1`, `npos`, `NSNotFound`                                       | `std::optional`, `std::expected`       |
+|  [14]   | `throw-expression`   | `throw`                                                                 | `std::expected` return                 |
+|  [15]   | `throwing-member`    | `at`, `value` of an outcome, `std::sto*`                                | `operator[]`, `and_then`, `from_chars` |
+|  [16]   | `static-local-state` | `static` or `thread_local` local other than `constexpr`                 | `constexpr`, state passed in           |
+|  [17]   | `lambda-state`       | `mutable` lambda                                                        | State passed in, `this auto&& self`    |
+|  [18]   | `loop-accumulator`   | Loop folding into an outer local or parameter                           | Named reduction, `std::ranges::to`     |
+|  [19]   | `ambient-input`      | Clock, environment, locale, or random read off an entry point           | Argument its entry point reads         |
+|  [20]   | `stop-aware-thread`  | `std::thread`, `detach`, `std::async`, `pthread_create`, sleep          | `std::jthread` and its `stop_token`    |
+|  [21]   | `runtime-binding`    | `dlopen`, `dlsym`, `NSClassFromString`, key-value coding                | Symbol named in code                   |
+|  [22]   | `c-export`           | Entry without `nothrow`, `bool`, character, `long`, unqualified pointer | `nothrow`, fixed width, nullability    |
+|  [23]   | `attribute-ban`      | Attribute `attributes.md` bans                                          | Form `attributes.md` names             |
 
 - `member-visit` skips `std::visit` over more than one variant, which no member form takes
 - `throwing-member` reads `at` of standard and `immer` classes, and `value` of `std::optional` and `std::expected` alone, so `std::error_code::value` passes
 - `unscoped-enum`, `union-access`, `nullable-pointer`, and `leading-return` skip C declarations, and `c-export` reads those in headers alone, as a face's definitions sit in `.mm` units
 - `union-access` takes the place of `cppcoreguidelines-pro-type-union-access`, which reports a C face's tagged union, and skips unions a system header declares (`ON_U`)
+- `rtti` skips a `dynamic_cast` to a class a system header declares, as an SDK extending an interface through derived versions states no other route
+- `const-cast` takes the place of `cppcoreguidelines-pro-type-const-cast` and skips a cast passed straight to a function a system header declares
+- SDK lookups return `const` objects that the SDK's own functions take as mutable pointers, so the cast sits in that call's argument list
+- `base-copy` takes the place of `bugprone-copy-constructor-init` and skips a base whose implicit copy constructor the standard deprecates
+- Implicit copy constructors copy an owning pointer as a value, so a copy default-constructs such a base and copies state through its declared members
 - `leading-return` reads overrides, so an SDK override writes `auto OnKeyDown(unsigned int key, unsigned int flags) -> bool override`
 - `nullable-pointer` and `pair-signature` skip overrides, whose base states the signature, and read a template's pattern alone
 - `nullable-pointer` skips lambda parameters, which the lambda's caller states (a `dispatch_apply_f` context), and reads lambda returns
@@ -144,6 +155,7 @@ Forms below pass every check, so review refuses each:
 - `[[likely]]` or `[[unlikely]]` on `return f(x)`, the position `attribute-ban` leaves to `[[clang::musttail]]`
 - Clock, environment, or random read in an override of a template whose base parameter a Rasm class fills, which `ambient-input` reads as a host callback
 - `std::ignore = f()`, which `bugprone-unused-return-value` reads as a use of its result
+- `const_cast` in a system header function's argument over an object Rasm holds `const` by its own choice, which `const-cast` reads as an SDK lookup's result
 - Accumulation through a reference capture in an algorithm's lambda, or into a member, which `loop-accumulator` reads past
 
 ## [05]-[SANITIZERS]
