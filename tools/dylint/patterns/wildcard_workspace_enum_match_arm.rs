@@ -142,13 +142,6 @@ fn named<'tcx>(cx: &LateContext<'tcx>, typeck: &TypeckResults<'tcx>, pat: &'tcx 
     Some((cx.tcx.item_name(adt.did()), count))
 }
 
-fn relays(arm: &Arm<'_>) -> bool {
-    let PatKind::Binding(_, binding, _, None) = arm.pat.kind else { return false };
-    let body = peel_blocks(arm.body);
-    let relayed = if let ExprKind::Match(Expr { kind: ExprKind::Call(_, [held]), .. }, _, MatchSource::TryDesugar(_)) = body.kind { held } else { body };
-    relayed.res_local_id() == Some(binding)
-}
-
 fn report(cx: &LateContext<'_>, node: HirId, span: Span, message: String) {
     span_lint_hir_and_then(cx, WILDCARD_WORKSPACE_ENUM_MATCH_ARM, node, span, message, |diag| {
         diag.help("name each variant in a `match`, join variants that share a branch with an or-pattern, and keep a binding with `name @ (A | B)`");
@@ -204,6 +197,15 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     literal(first.body) == Some(!tail) && (middle.is_empty() || iter::once(first).chain(middle).all(|arm| arm.guard.is_none() && literal(arm.body) == Some(!tail)))
                 }))
         };
+        let relaying = |arm: &&Arm<'_>| {
+            let PatKind::Binding(_, binding, _, None) = arm.pat.kind else { return false };
+            let body = peel_blocks(arm.body);
+            let relayed = match body.kind {
+                ExprKind::Match(Expr { kind: ExprKind::Call(_, [held]), .. }, _, MatchSource::TryDesugar(_)) => held,
+                _ => body,
+            };
+            relayed.res_local_id() == Some(binding)
+        };
         match expr.kind {
             ExprKind::Match(_, [arm, ..], MatchSource::Normal)
                 if let Some(call) = matches_call(cx, expr)
@@ -217,7 +219,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 let (named, caught): (Vec<_>, Vec<_>) = shape(cx, typeck, arms.iter().filter(|arm| arm.guard.is_none()).map(|arm| arm.pat)).partition_map(identity);
                 let named = iter::chain(named, shape(cx, typeck, arms.iter().filter(|arm| arm.guard.is_some()).map(|arm| arm.pat)).filter_map(Either::left)).collect::<Vec<_>>();
                 let reported = reported_by_clippy(cx, typeck, scrutinee, arms);
-                let relays = arms.iter().filter(|arm| relays(arm)).map(|arm| arm.pat.span).collect::<Vec<_>>();
+                let relays = arms.iter().filter(relaying).map(|arm| arm.pat.span).collect::<Vec<_>>();
                 let held = typeck.expr_ty(scrutinee);
                 let raised = is_error(cx, held) || result_parts(cx, held).is_some_and(|(_, error)| is_error(cx, error));
                 let caught = caught.into_iter().filter(|(position, span)| !((position.is_empty() && reported.iter().any(|arm| arm.contains(*span))) || (raised && relays.contains(span))));

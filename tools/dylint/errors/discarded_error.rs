@@ -204,7 +204,7 @@ fn saturates<'tcx>(cx: &LateContext<'tcx>, call: &'tcx Expr<'tcx>, receiver: &'t
         let bounded = fn_def_id(cx, site).filter(|bounded| associated_trait(cx.tcx, *bounded).is_diag_item(cx, sym::Ord))?;
         match (cx.tcx.item_name(bounded), cause, limits) {
             (sym::min, Cause::Above, [bound]) | (sym::max, Cause::Below, [bound]) | (sym::clamp, Cause::Above, [_, bound]) | (sym::clamp, Cause::Below, [bound, _]) => Some((base, bound)),
-            _ => None,
+            (_, Cause::Above | Cause::Below | Cause::Layout, _) => None,
         }
     };
     let bound_after = || get_parent_expr(cx, call).and_then(bounding).filter(|(base, _)| base.hir_id == call.hir_id).map(|(_, bound)| bound);
