@@ -145,12 +145,10 @@ const route = Effect.fnUntraced(function* (invocation: Invocation, graph: Graph,
     const written = new Set(flags.flatMap(({ words }) => words));
     const fits = (help: (typeof peers)[number]) => {
         const others = peers.filter(({ row }) => row.project === help.row.project && row.target !== help.row.target);
-        const uncached = others.filter(({ row }) => !row.cached);
-        const loose = uncached.reduce((all, { configured }) => all.union(configured), new Set<string>());
         const folder = folderOf(graph, path, help.row);
         const consumed = flags.filter(({ words }) => !words.every((word) => help.configured.has(word))).every(({ paths: given }) => given.every((file) => file === folder || file === path.join(graph.root, help.row.root) || help.configured.has(path.relative(folder, file))));
         const excluded = [...asked].some((word) => !help.configured.has(word) && others.some(({ configured }) => configured.has(word)));
-        const same = help.lines.some((line) => [...line].every((word) => !word.startsWith('-') || written.has(word) || Array.isReadonlyArrayEmpty(uncached) || loose.has(word)));
+        const same = help.lines.some((line) => [...line].every((word) => !word.startsWith('-') || written.has(word)));
         return help.row.cached && flags.every(({ known }) => known) && consumed && !excluded && same;
     };
     const fit = peers.filter(fits);
