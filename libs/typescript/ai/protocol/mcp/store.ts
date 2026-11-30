@@ -23,7 +23,7 @@ interface HandleState {
     readonly calls: number;
     readonly polls: number;
     readonly answering: number;
-    readonly running: readonly { readonly call: number; readonly tool: string; readonly fiber: Fiber.Fiber<McpSchema.CallToolResult | McpSchema.InputRequired, McpSchema.InternalError>; readonly ends: Stream.Stream<Effect.Effect<string>> }[];
+    readonly running: readonly { readonly call: number; readonly tool: string; readonly fiber: Fiber.Fiber<McpSchema.CallToolResult | McpSchema.InputRequired, McpSchema.InternalError>; readonly ends: Stream.Stream<string> }[];
 }
 
 // --- [MODELS] --------------------------------------------------------------------------

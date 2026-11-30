@@ -222,7 +222,7 @@ const ends = Effect.gen(function* () {
     const [{ held }, { running }] = yield* Effect.all([Handle.use((handle) => handle.get(Key)), AutomationServer]);
     return Option.match(held, { onNone: () => Stream.never, onSome: ({ row, instance }) => track(running, instance, row.name) });
 });
-const blocking = ({ name, ...row }: Pick<Entry, 'url' | 'name'>) => Effect.map(AutomationServer, ({ running }) => SubscriptionRef.changes(running).pipe(Stream.map(Array.findFirst(Instance.runs(row))), Stream.filterMap(diagnose(name)), Stream.map(Effect.succeed)));
+const blocking = ({ name, ...row }: Pick<Entry, 'url' | 'name'>) => Effect.map(AutomationServer, ({ running }) => SubscriptionRef.changes(running).pipe(Stream.map(Array.findFirst(Instance.runs(row))), Stream.filterMap(diagnose(name))));
 const Target = Object.assign(Key, { layer: Watches.layer, Hold, current, find: remember((installed) => installed.find), resolve: remember((installed) => installed.resolve), set, hold, ends, blocking, open });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

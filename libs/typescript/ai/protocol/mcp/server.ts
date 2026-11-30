@@ -161,7 +161,7 @@ class Handles extends Context.Service<
                             Ref.make(Array.empty<McpSchema.ContentBlock>()),
                             Deferred.make<McpSchema.InputRequired>(),
                             SubscriptionRef.make({ last: -1, offset: 0 }),
-                            SubscriptionRef.make(Array.empty<Stream.Stream<Effect.Effect<string>>>()),
+                            SubscriptionRef.make(Array.empty<Stream.Stream<string>>()),
                             TxRef.make({ exit: Option.none<Parameters<typeof callResult>[0]>(), detached: Option.none<HandleState['running'][number]>() }),
                         ]);
                         const token = Schema.decodeUnknownOption(McpSchema.ProgressToken)(request.requestMetadata?.progressToken);
@@ -192,7 +192,7 @@ class Handles extends Context.Service<
                         const started = { call, tool: options.tool.name, fiber, ends };
                         const detach = settleCall(row, limit, numbered, settled, { detached: Option.some(started) });
                         yield* Effect.addFinalizer((exit) => (Exit.hasInterrupts(exit) ? Effect.andThen(detach, fiber.pipe(Fiber.interrupt, Effect.when(Deferred.isDone(draining)), Effect.asVoid)) : Effect.void));
-                        const returned = yield* Fiber.await(fiber).pipe(Effect.as(Option.none<string>()), Effect.raceFirst(Effect.asSome(Effect.flatMap(ended, Option.match({ onNone: () => Effect.never, onSome: Function.identity })))), Effect.interruptible);
+                        const returned = yield* Fiber.await(fiber).pipe(Effect.as(Option.none<string>()), Effect.raceFirst(Effect.filterOrElse(ended, Option.isSome, () => Effect.never)), Effect.interruptible);
                         yield* Effect.when(detach, Effect.succeed(Option.isSome(returned)));
                         const outcome = yield* Option.match(returned, {
                             onNone: () => Fiber.join(fiber),

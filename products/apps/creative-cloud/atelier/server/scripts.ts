@@ -118,7 +118,6 @@ const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnTy
                 Unlinked: () =>
                     new Report({ rows: [new Row({ head: [application.name, 'plugin'], value: 'unlinked', facts: ['script pending'] })] }).pipe(
                         Report.text,
-                        Effect.succeed,
                         Stream.succeed,
                         returnEarly,
                         Effect.andThen(links.changes.pipe(Stream.filter(Array.some(serving)), Stream.runHead)),

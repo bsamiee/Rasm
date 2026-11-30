@@ -14,7 +14,7 @@ const ToolCall = Object.assign(
         readonly add: (block: McpSchema.ContentBlock) => Effect.Effect<void>;
         readonly progress: (report: Omit<Parameters<McpServer.McpServer['Service']['notifications']['notifications/progress']>[0], 'progressToken' | '_meta'>) => Effect.Effect<void>;
         readonly input: (required: McpSchema.InputRequired) => Effect.Effect<never, McpSchema.InternalError>;
-        readonly returnEarly: (ends: Stream.Stream<Effect.Effect<string>>) => Effect.Effect<void>;
+        readonly returnEarly: (ends: Stream.Stream<string>) => Effect.Effect<void>;
         readonly awaitRunning: Effect.Effect<void>;
         readonly call: number;
     }>('@rasm/mcp/toolkit/ToolCall', {
