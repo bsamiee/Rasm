@@ -230,7 +230,7 @@ const released = ({ crate, versioned, packages }: Member, { root: cwd, lock }: W
                       options: { cwd, package: crate.name, packages, ...named },
                       dependsOn: ['^nx-release-publish'],
                       inputs: SOURCES,
-                      metadata: { technologies: ['rust'], description: `Publishes ${crate.name} with cargo publish at the version nx release tagged at the checked-out commit, skipping a version cargo info finds in its registry`, help: { command: 'cargo publish --help', example: { options: { dryRun: true } } } },
+                      metadata: { technologies: ['rust'], description: `Publishes ${crate.name} with cargo publish at the version nx release tagged at the checked-out commit, skipping a version the sparse index of its registry lists`, help: { command: 'cargo publish --help', example: { options: { dryRun: true } } } },
                   },
               };
     return versioned ? { tags: ['release'], release: { version: { versionActions: ACTIONS, versionActionsOptions: { workspace: posix.join(cwd, MANIFEST), lock, ...named } } }, targets: published } : { targets: {} };

@@ -1,7 +1,8 @@
 import { pathToFileURL } from 'node:url';
 import { credentialed, released } from '@rasm/nx/release';
 import { dried, executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Effect, Option, Path, Schema, String } from 'effect';
+import { Array, Effect, Equal, Option, Path, Schema, SemVer, String } from 'effect';
+import { indexed } from '#/registry';
 import { Crate } from '#/workspace';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -17,7 +18,7 @@ const Publish = Schema.Struct({
     title: 'Release publish',
     hidden: true,
     description:
-        "Publishes a crate with cargo publish at the version of the project's tag at the checked-out commit, the tag nx release made from release.releaseTag.pattern, where the registry token variable Cargo reads (CARGO_REGISTRY_TOKEN, or CARGO_REGISTRIES_<NAME>_TOKEN for a named registry) is set and cargo info finds no such version in the registry; names the variable where it is unset, publishes nothing where nx release released no version of the project at that commit or the registry holds it, and under a dry run runs cargo publish --dry-run over the crate and its workspace dependencies whatever the tags; runs through nx release publish",
+        "Publishes a crate with cargo publish at the version of the project's tag at the checked-out commit, the tag nx release made from release.releaseTag.pattern, where the registry token variable Cargo reads (CARGO_REGISTRY_TOKEN, or CARGO_REGISTRIES_<NAME>_TOKEN for a named registry) is set and the sparse index of the registry lists no such version; names the variable where it is unset, publishes nothing where nx release released no version of the project at that commit or the registry holds it, and under a dry run runs cargo publish --dry-run over the crate and its workspace dependencies whatever the tags; runs through nx release publish",
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -27,13 +28,12 @@ const execute = executor(Publish, function* ({ dryRun, cwd: root, package: named
     const cwd = path.resolve(context.root, root);
     const members = [{ root: node.data.root, name: named }, ...(dry ? packages : [])];
     const selected = members.flatMap((member) => ['--package', `path+${pathToFileURL(path.resolve(context.root, member.root)).href}#${member.name}`]);
-    const registries = Array.fromNullishOr(registry).flatMap((name) => ['--registry', name]);
     const publish = ['cargo', 'publish', ...selected, ...(dry ? ['--dry-run'] : []), '--locked', ...words] as const;
     const credential = registry === undefined ? 'CARGO_REGISTRY_TOKEN' : `CARGO_REGISTRIES_${String.kebabToSnake(registry).toUpperCase()}_TOKEN`;
     const [tagged, token] = yield* Effect.all([dry ? Effect.succeedNone : released(context), credentialed(credential)]);
     const published = yield* Option.match(
         Option.filter(tagged, () => Option.isSome(token)),
-        { onNone: () => Effect.succeedNone, onSome: ({ extractedVersion }) => Effect.map(Effect.isSuccess(spawned(['cargo', 'info', `${named}@${extractedVersion}`, ...registries], { cwd })), (held) => Option.liftPredicate(extractedVersion, () => held)) },
+        { onNone: () => Effect.succeedNone, onSome: ({ extractedVersion }) => indexed(named, { registry, cwd }).pipe(Effect.map(Array.map(({ version }) => SemVer.format(version))), Effect.map(Array.findFirst(Equal.equals(extractedVersion)))) },
     );
     const delivered = spawned(publish, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
     const skipped = Effect.annotateLogs(Effect.logWarning('skipped'), { package: named, unset: Option.isNone(token) ? [credential] : [], published: Option.getOrUndefined(published) });
