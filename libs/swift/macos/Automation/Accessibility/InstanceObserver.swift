@@ -129,7 +129,7 @@ package actor InstanceObserver {
     private var focused: Int?
     private var activation: (active: Bool, hidden: Bool)
     private var unanswered: ContinuousClock.Instant?
-    private var sampling: ContinuousClock.Instant?
+    private var sampling: (began: ContinuousClock.Instant, task: Task<Void, Never>)?
     private var sequence: Int = 0
     private var state: InstanceState
     private var living: Task<Void, Never>?
@@ -366,7 +366,7 @@ package actor InstanceObserver {
         for subscriber in ending.values { subscriber.finish() }
         let waiting: [String: [UUID: AsyncStream<Void>.Continuation]] = noticed.withLock { noticed in exchange(&noticed.waiting, with: [:]) }
         for waiter in waiting.values.flatMap(\.values) { waiter.finish() }
-        let running: [Task<Void, Never>] = exchange(&tasks, with: [])
+        let running: [Task<Void, Never>] = exchange(&tasks, with: []) + [exchange(&sampling, with: nil)?.task].compactMap(\.self)
         for task in running { task.cancel() }
         for task in running { await task.value }
     }
@@ -454,14 +454,14 @@ package actor InstanceObserver {
         if let after, after.status != before?.status { emit(.status(status: after.status)) }
         if driving != .watched, sampling == nil, after?.status.is(\.unresponsive) == true, before?.status.is(\.unresponsive) != true {
             let process: ProcessInstance = instance.process
-            sampling = ContinuousClock.now
-            tasks.append(
+            sampling = (
+                ContinuousClock.now,
                 Task {
                     let sampled: Result<URL, ProcessFailure> = await Result { () async throws(ProcessFailure) -> URL in try await process.sample(for: messagingTimeout) }
                     if self.state[case: \.running]?.status.is(\.unresponsive) == true { self.emit(sampled.map(InstanceEvent.Change.sampled(report:))) }
                     self.sampling = nil
                     self.beat()
-                }
+                },
             )
         }
         if let ending = next[case: \.exited], state[case: \.exited] != ending { emit(.exited(termination: ending)) }
@@ -790,7 +790,7 @@ package actor InstanceObserver {
             let pending: Duration? = try serial.flatMap { serial throws(ApplicationFailure) -> Duration? in try pendingEventAge(of: serial) }
             let held: Bool = [.stopped, .traced].contains(thread.state) || pending != nil
             let standing: Bool = state[case: \.running]?.status.is(\.unresponsive) == true
-            let inFlight: Duration? = [unanswered, sampling].compactMap(\.self).min().map { (began: ContinuousClock.Instant) -> Duration in began.duration(to: .now) }
+            let inFlight: Duration? = [unanswered, sampling?.began].compactMap(\.self).min().map { (began: ContinuousClock.Instant) -> Duration in began.duration(to: .now) }
             let stalled: Bool =
                 switch (pending, inFlight) {
                     case (.none, _): false

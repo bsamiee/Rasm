@@ -1,4 +1,5 @@
 package import AppKit
+import AppleEvents
 @unsafe @preconcurrency import ApplicationServices
 import AsyncAlgorithms
 import CasePaths
@@ -58,15 +59,22 @@ package actor InstanceObservers {
         var found: Instance? = held[process]?.instance
         if found == nil { found = try listed() }
         if found == nil, !process.hasExited {
-            let (listings, listing) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-            let observation: NSKeyValueObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.initial]) { _, _ in listing.yield() }
+            let (listings, listing) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let observation: NSKeyValueObservation = NSWorkspace.shared.observe(\.runningApplications, options: [.initial]) { _, _ in listing.yield(true) }
             defer { observation.invalidate() }
-            for await _ in merge(listings, process.exits().map { (_: Result<ProcessExit, Errno>) -> Void in () }) {
+            let lapse = AsyncTimerSequence(interval: NSAppleEventDescriptor.replyDeadline, clock: ContinuousClock()).prefix(1).map { _ in false }
+            for await waiting in merge(listings, process.exits().map { (_: Result<ProcessExit, Errno>) -> Bool in true }, lapse) {
                 found = try listed()
-                if found != nil || process.hasExited { break }
+                if found != nil || process.hasExited || !waiting { break }
             }
         }
-        guard let found else { throw ApplicationFailure(subject: "The instance", reason: process.hasExited ? .absent : .cancelled) }
+        let missing: ApplicationFailure.Reason =
+            switch (process.hasExited, Task.isCancelled) {
+                case (true, _): .absent
+                case (false, true): .cancelled
+                case (false, false): .pastReplyDeadline(NSAppleEventDescriptor.replyDeadline)
+            }
+        guard let found else { throw ApplicationFailure(subject: "process \(process.pid)", reason: missing) }
         let application: NSRunningApplication = found.application
         guard matching().evaluate(bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL) else {
             throw ApplicationFailure(subject: application.name, reason: .outsideClaim)
