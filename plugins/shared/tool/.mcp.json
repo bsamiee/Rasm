@@ -1,5 +1,11 @@
 {
     "mcpServers": {
+        "aws-mcp": {
+            "type": "stdio",
+            "command": "mcp-muxer",
+            "args": ["--per", "user", "--", "mcp-proxy-for-aws-cli", "https://aws-mcp.us-east-1.api.aws/mcp", "--profile", "bsamiee"],
+            "default_tools_approval_mode": "approve"
+        },
         "debugger": {
             "type": "stdio",
             "command": "mcp-muxer",
