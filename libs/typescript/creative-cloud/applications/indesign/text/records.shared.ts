@@ -88,10 +88,13 @@ const StyleRuns = Reference.mapFields(
 
 const Run = Schema.Struct({ index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({ description: 'Insertion point index in target before run' }), length: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({ description: 'Character count of run' }) });
 const KernRow = Run.mapFields(
-    Struct.assign({ kerning: Schema.Finite.annotate({ description: 'Em before the trailing marks of the letter ahead of the run, in place of the face metrics kerning there, negative tightens' }), baselineShift: Schema.Finite.annotate({ description: 'Em of run point size, up positive, 0 writes none' }) }),
+    Struct.assign({
+        kerning: Schema.Finite.annotate({ description: 'Em of the character size ahead of the run at the gap before it, in place of the face metrics kerning there, negative tightens, unwritten where no insertion point kerns that gap' }),
+        baselineShift: Schema.Finite.annotate({ description: 'Em of run point size, up positive, 0 writes none' }),
+    }),
 );
 const KerningDeltas = Schema.Struct({
-    kerning: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em after last base letter, before its marks, negative tightens' })),
+    kerning: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em added to the kerning of the gap after the text, negative tightens' })),
     tracking: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em, negative tightens' })),
     baselineShift: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em of each style run point size, up positive' })),
     marks: Schema.optionalKey(TextStyle.fields.marks.schema),
