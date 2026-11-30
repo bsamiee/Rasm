@@ -49,8 +49,8 @@ class Settings:
 
     Attributes:
         log: Levels and rotation of the log, each field the flag `--log-<field>`, one logger's level `--log-filter.<logger>`, a size, age, or count outside its bounds refused as a usage error.
-        log_target: Destination of the log: `file` for the process's rotated file `<log folder>/<tool>.<pid>.log`, `stderr` for the standard error a container collects.
-        output_dir: Folder of logs, images, video, and audio, each kind in its own subfolder, the per-user log folder and the tool's cache folder by kind when omitted.
+        log_target: Destination of the log: `file` for the rotated file `<log folder>/<tool>.log` every process of the tool appends to, `stderr` for the standard error a container collects.
+        output_dir: Folder of logs, images, video, and audio, each kind in its own subfolder, the tool's per-user log folder and its cache folder by kind when omitted.
         cache_dir: Folder of files the tool can make again, the per-user cache folder when omitted.
         state_dir: Folder of files kept between runs, the per-user state folder when omitted.
         runtime_dir: Folder of sockets and locks of running processes, the per-user runtime folder when omitted.
@@ -64,23 +64,19 @@ class Settings:
     runtime_dir: Path | None = None
 
     def folder(self, kind: Folder, tool: str, /) -> Path:
-        """Returns the folder of a kind, not created: its flag or variable, the output kinds a subfolder of the output folder, else the tool's per-user folders and the log folder: `~/Library/Logs` on macOS, `logs` in local application data on Windows, the state folder elsewhere."""
-        platform, shared = PlatformDirs(tool, appauthor=False), PlatformDirs(appauthor=False)
-        match kind, self.output_dir, sys.platform:
-            case Folder.CACHE, _, _:
+        """Returns the folder of a kind, not created: its flag or variable, the output kinds a subfolder of the output folder, else the tool's own per-user folder of the kind, logs in `~/Library/Logs/<tool>` on macOS."""
+        platform = PlatformDirs(tool, appauthor=False)
+        match kind, self.output_dir:
+            case Folder.CACHE, _:
                 return (self.cache_dir or platform.user_cache_path).expanduser()
-            case Folder.STATE, _, _:
+            case Folder.STATE, _:
                 return (self.state_dir or platform.user_state_path).expanduser()
-            case Folder.RUNTIME, _, _:
+            case Folder.RUNTIME, _:
                 return (self.runtime_dir or platform.user_runtime_path).expanduser()
-            case _, Path() as output, _:
+            case _, Path() as output:
                 return output.expanduser() / kind
-            case Folder.LOG, None, "darwin":
-                return shared.user_log_path
-            case Folder.LOG, None, "win32":
-                return shared.user_data_path / "logs"
-            case Folder.LOG, None, _:
-                return shared.user_state_path
+            case Folder.LOG, None:
+                return platform.user_log_path
             case _:
                 return platform.user_cache_path / kind
 
@@ -132,7 +128,7 @@ class Invocation:
 def invoked(app: App, tokens: tuple[str, ...], settings: Settings, /) -> Generator[Invocation]:
     """Holds the telemetry scope of one command line: the process instrumented under the app's name, and one span named by the tool and its command.
 
-    The log is the file `<log folder>/<tool>.<pid>.log` or the process's standard error, as the log target names, and the service version is the app's `version` string, empty where the app states none.
+    The log is the file `<log folder>/<tool>.log` or the process's standard error, as the log target names, and the service version is the app's `version` string, empty where the app states none.
     The log level applies to the loggers named for the tool and for the package of its meta command, the log filter to the loggers it names, every other logger passing warnings and above.
     A log target or level name outside its accepted values logs one warning naming its variable, its value, and the accepted values, the target leaving its default in effect and the level name reading as `NOTSET`.
     The tool's meta command awaits `Invocation.run` or hands a result to `Invocation.ended`.
