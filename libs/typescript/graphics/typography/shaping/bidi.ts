@@ -47,7 +47,7 @@ const Levels = {
         const levels = unitLevels(BIDI.forText(marked, Option.match(base, { onNone: () => null, onSome: (given) => BASE_LEVELS[given] })), marked);
         return Array.zip(
             levels,
-            parts.flatMap(({ text: part, kept }) => globalThis.Array.from({ length: part.length }, () => kept)),
+            parts.flatMap(({ text: part, kept }) => Array.replicate(kept, part.length)),
         )
             .filter(([, kept]) => kept)
             .map(([level]) => level);
