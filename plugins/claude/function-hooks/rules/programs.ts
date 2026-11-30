@@ -54,7 +54,7 @@ const programs: Table = {
     'pnpm.patch': { program: 'pnpm', path: [['patch', 'patch-commit']], deny: 'patches a dependency in the tree', values: { instead: 'set the package option, a newer release, or the consumer tsconfig' } },
     'brew.install': {
         program: 'brew',
-        path: [['install', 'reinstall', 'tap', 'upgrade']],
+        path: [['install', 'reinstall', 'tap']],
         decide: (brew) =>
             Array.isReadonlyArrayNonEmpty(brew.operands)
                 ? [
