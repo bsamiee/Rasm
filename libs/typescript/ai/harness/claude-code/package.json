@@ -35,6 +35,43 @@
     "nx": {
         "tags": [
             "host:claude-code"
-        ]
+        ],
+        "targets": {
+            "codegen": {
+                "executor": "nx:noop",
+                "dependsOn": [
+                    {
+                        "target": "codegen--*",
+                        "params": "forward"
+                    }
+                ],
+                "inputs": [
+                    {
+                        "runtime": "claude --version"
+                    },
+                    {
+                        "externalDependencies": []
+                    }
+                ]
+            },
+            "codegen--claude-code": {
+                "command": "rm -rf .artifacts/claude-code && mkdir -p .artifacts/claude-code && version=\"$(claude --version | cut -d ' ' -f 1)\" && jq -r '.plugins[][].installPath + \"/.claude-plugin/types/claude-code/index.d.ts\"' \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json\" | xargs rg --no-messages --files-with-matches --max-count 1 --fixed-strings \"// Written by Claude Code ${version}.\" | head -n 1 | xargs -I {} cp {} .artifacts/claude-code/index.d.ts && test -s .artifacts/claude-code/index.d.ts || { printf 'No installed mod holds the declarations Claude Code %s writes; open an interactive session once\\n' \"${version}\" >&2; exit 1; }",
+                "cache": true,
+                "inputs": [
+                    {
+                        "runtime": "claude --version"
+                    },
+                    {
+                        "externalDependencies": []
+                    }
+                ],
+                "outputs": [
+                    "{workspaceRoot}/.artifacts/claude-code"
+                ],
+                "metadata": {
+                    "description": "Copies the claude-code declarations the running Claude Code engine writes beside each installed mod it loads into .artifacts/claude-code, from the installed mod whose copy names the version claude --version prints"
+                }
+            }
+        }
     }
 }
