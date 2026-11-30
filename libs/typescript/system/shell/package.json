@@ -102,6 +102,17 @@
                 "outputs": [
                     "{projectRoot}/usage"
                 ]
+            },
+            "clean--carapace": {
+                "executor": "@rasm/nx:clean",
+                "options": {
+                    "targets": [
+                        "codegen--carapace"
+                    ]
+                },
+                "metadata": {
+                    "description": "Removes the usage specs codegen--carapace writes"
+                }
             }
         }
     }

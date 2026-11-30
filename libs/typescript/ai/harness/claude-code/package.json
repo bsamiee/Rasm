@@ -71,6 +71,17 @@
                 "metadata": {
                     "description": "Copies the claude-code declarations the running Claude Code engine writes beside each installed mod it loads into .artifacts/claude-code, from the installed mod whose copy names the version claude --version prints"
                 }
+            },
+            "clean--claude-code": {
+                "executor": "@rasm/nx:clean",
+                "options": {
+                    "targets": [
+                        "codegen--claude-code"
+                    ]
+                },
+                "metadata": {
+                    "description": "Removes the declarations codegen--claude-code copies"
+                }
             }
         }
     }

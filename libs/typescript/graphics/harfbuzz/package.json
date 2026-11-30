@@ -103,21 +103,8 @@
                         "{projectRoot}/.cache/harfbuzzjs"
                     ]
                 },
-                "configurations": {
-                    "cache": {
-                        "targets": [],
-                        "patterns": []
-                    }
-                },
-                "inputs": [
-                    "default",
-                    "^default",
-                    {
-                        "externalDependencies": []
-                    }
-                ],
                 "metadata": {
-                    "description": "Removes the outputs codegen--emscripten declares and the harfbuzzjs checkout it builds in"
+                    "description": "Removes the harfbuzzjs build codegen--emscripten writes and the checkout it builds in"
                 }
             }
         }
