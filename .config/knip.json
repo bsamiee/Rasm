@@ -2,6 +2,7 @@
     "$schema": "../node_modules/knip/schema.json",
     "exclude": ["catalog"],
     "treatConfigHintsAsErrors": true,
+    "ignoreBinaries": ["jq", "make"],
     "ignoreDependencies": ["@effect/language-service", "adobe", "claude-code", "indesign-uxp-types"],
     "ignoreExportsUsedInFile": true,
     "ignoreIssues": {
@@ -16,14 +17,10 @@
             "entry": [],
             "project": []
         },
-        "libs/typescript/ai/harness/claude-code": {
-            "ignoreBinaries": ["jq"]
-        },
         "libs/typescript/creative-cloud/applications/mediaencoder": {
             "ignoreDependencies": ["@rasm/search"]
         },
         "libs/typescript/graphics/harfbuzz": {
-            "ignoreBinaries": ["make"],
             "ignoreDependencies": ["@types/emscripten"]
         },
         "plugins/claude/sazandeh": {
@@ -35,9 +32,6 @@
         },
         "products/apps/creative-cloud/atelier/server": {
             "ignoreDependencies": ["es5-shim"]
-        },
-        "products/developer/nx/*": {
-            "entry": ["executors/*/executor.ts"]
         },
         "products/web/*": {
             "entry": ["server/main.ts"]
