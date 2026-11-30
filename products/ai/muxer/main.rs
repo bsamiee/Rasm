@@ -59,6 +59,8 @@ enum Operation {
     Relay,
     #[display("write the state report")]
     Report,
+    #[display("watch the temporary folders for the sockets servers bind")]
+    Watch,
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

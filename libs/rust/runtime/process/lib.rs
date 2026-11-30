@@ -1,11 +1,16 @@
 #![feature(error_reporter)]
 #![cfg_attr(unix, feature(exit_status_error))]
+#![cfg_attr(target_vendor = "apple", feature(nonpoison_mutex, sync_nonpoison))]
 
+#[cfg(target_vendor = "apple")]
+use core::convert;
 use core::error::Error;
 #[cfg(target_vendor = "apple")]
 use core::ffi::c_char;
 #[cfg(unix)]
 use core::hash::BuildHasher as _;
+#[cfg(target_vendor = "apple")]
+use core::mem::{self, DropGuard};
 use core::num::NonZero;
 use core::pin::{Pin, pin};
 use core::time::Duration;
@@ -14,11 +19,13 @@ use core::{fmt, iter};
 use core::{ptr, slice};
 use std::collections::VecDeque;
 #[cfg(target_vendor = "apple")]
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Report;
 use std::ffi::{OsStr, OsString};
 #[cfg(unix)]
 use std::fs::File;
+#[cfg(target_vendor = "apple")]
+use std::fs::Metadata;
 #[cfg(unix)]
 use std::hash::RandomState;
 use std::io;
@@ -31,7 +38,7 @@ use std::os::unix::ffi::OsStrExt as _;
 #[cfg(unix)]
 use std::os::unix::fs::FileTypeExt as _;
 #[cfg(target_vendor = "apple")]
-use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::fs::{DirEntryExt as _, MetadataExt as _};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream as Socket;
 #[cfg(windows)]
@@ -40,6 +47,10 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process;
 use std::process::{ExitStatus, Stdio};
+#[cfg(target_vendor = "apple")]
+use std::sync::Arc;
+#[cfg(target_vendor = "apple")]
+use std::sync::nonpoison::Mutex;
 
 #[cfg(target_vendor = "apple")]
 use fs_err::PathExt as _;
@@ -82,6 +93,8 @@ use tokio::net::UnixStream;
 #[cfg(unix)]
 use tokio::net::unix::pipe;
 use tokio::process::ChildStderr;
+#[cfg(target_vendor = "apple")]
+use tokio::sync::oneshot;
 #[cfg(any(windows, target_vendor = "apple"))]
 use tokio::task;
 use tokio::time::{Instant, sleep_until, timeout};
@@ -135,6 +148,47 @@ pub struct Streams {
     #[debug(skip)]
     pub stdout: Option<Output>,
     pub stderr: Option<ChildStderr>,
+}
+
+#[cfg(target_vendor = "apple")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Identity {
+    device: u64,
+    inode: u64,
+}
+
+#[cfg(target_vendor = "apple")]
+impl From<&Metadata> for Identity {
+    fn from(value: &Metadata) -> Self { Self { device: value.dev(), inode: value.ino() } }
+}
+
+#[cfg(target_vendor = "apple")]
+#[derive(Debug)]
+struct Bound {
+    path: PathBuf,
+    identity: Identity,
+    binder: Option<usize>,
+}
+
+#[cfg(target_vendor = "apple")]
+impl Bound {
+    fn left(&self) -> io::Result<bool> {
+        let socket = match self.path.fs_err_symlink_metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+            stated => stated?,
+        };
+        if !socket.file_type().is_socket() || socket.uid() != Uid::effective().as_raw() || Identity::from(&socket) != self.identity {
+            return Ok(true);
+        }
+        match Socket::connect(&self.path) {
+            Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => fs_err::remove_file(&self.path).map(|()| true),
+            Ok(_listening) => Ok(false),
+            Err(error) => {
+                tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), path = %self.path.display(), "socket kept, its listener is unproven");
+                Ok(false)
+            }
+        }
+    }
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -217,119 +271,263 @@ impl Drop for Released {
 
 #[cfg(target_vendor = "apple")]
 #[derive(Debug)]
-struct Sockets {
-    queue: Kqueue,
-    folders: Vec<(PathBuf, usize, fs_err::File)>,
-    seen: HashSet<(u64, u64)>,
+struct Folder {
+    path: PathBuf,
+    identity: Identity,
+    _file: fs_err::File,
 }
 
 #[cfg(target_vendor = "apple")]
-impl AsRawFd for Sockets {
-    fn as_raw_fd(&self) -> RawFd { self.queue.as_fd().as_raw_fd() }
+impl Folder {
+    fn sockets(&self) -> io::Result<BTreeMap<PathBuf, Identity>> {
+        let typed = fs_err::read_dir(&self.path)?.map(|entry| entry.and_then(|entry| Ok((entry.file_type()?, entry))));
+        let sockets = typed.filter_ok(|(kind, _)| kind.is_socket());
+        sockets.map_ok(|(_, entry)| (entry.path(), Identity { inode: entry.ino(), ..self.identity })).collect()
+    }
 }
 
 #[cfg(target_vendor = "apple")]
-impl Sockets {
-    fn watch(named: impl IntoIterator<Item = PathBuf>) -> io::Result<Self> {
-        let opened = named.into_iter().map(|path| match fs_err::File::open(&path).and_then(|file| Ok((file.metadata()?, file))) {
-            Ok((folder, file)) => Ok(Some(((folder.dev(), folder.ino()), (path, file)))),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
+#[derive(Debug)]
+struct Queue(Kqueue);
+
+#[cfg(target_vendor = "apple")]
+impl AsRawFd for Queue {
+    fn as_raw_fd(&self) -> RawFd { self.0.as_fd().as_raw_fd() }
+}
+
+#[cfg(target_vendor = "apple")]
+impl Queue {
+    fn change(&self, event: KEvent) -> nix::Result<usize> { self.0.kevent(&[event], &mut [], Some(*TimeSpec::new(0, 0).as_ref())) }
+
+    fn exits(&self, pid: usize) -> io::Result<bool> {
+        match self.change(KEvent::new(pid, EventFilter::EVFILT_PROC, EvFlags::EV_ADD | EvFlags::EV_ONESHOT, FilterFlag::NOTE_EXIT, 0, 0)) {
+            Ok(_) => Ok(true),
+            Err(nix::errno::Errno::ESRCH) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn pending(&self) -> io::Result<Vec<KEvent>> {
+        const BATCH: usize = 64;
+        let mut events = vec![KEvent::new(0, EventFilter::EVFILT_VNODE, EvFlags::empty(), FilterFlag::empty(), 0, 0); BATCH];
+        match self.0.kevent(&[], &mut events, Some(*TimeSpec::new(0, 0).as_ref()))? {
+            0 => Err(io::ErrorKind::WouldBlock.into()),
+            count => {
+                events.truncate(count);
+                Ok(events)
+            }
+        }
+    }
+}
+
+#[cfg(target_vendor = "apple")]
+#[derive(Debug)]
+struct Draining {
+    members: BTreeSet<usize>,
+    swept: Option<oneshot::Sender<Result<(), NEVec<Failure>>>>,
+}
+
+#[cfg(target_vendor = "apple")]
+#[derive(Debug, Default)]
+struct Group {
+    bound: Vec<Bound>,
+    failures: Vec<Failure>,
+    draining: Option<Draining>,
+}
+
+#[cfg(target_vendor = "apple")]
+impl Group {
+    fn claim(&mut self, queue: &Queue, listeners: impl Iterator<Item = io::Result<Bound>>) {
+        for listener in listeners {
+            match listener {
+                Ok(bound) => self.arm(queue, bound),
+                Err(source) => self.failures.push(Failure::Io { operation: ProcessOperation::Watch, source }),
+            }
+        }
+    }
+
+    fn arm(&mut self, queue: &Queue, bound: Bound) {
+        match bound.binder.map_or(Ok(false), |binder| queue.exits(binder)) {
+            Ok(true) => self.bound.push(bound),
+            Ok(false) => self.settle(Bound { binder: None, ..bound }),
+            Err(source) => {
+                self.failures.push(Failure::Io { operation: ProcessOperation::Watch, source });
+                self.bound.push(bound);
+            }
+        }
+    }
+
+    fn settle(&mut self, bound: Bound) {
+        match bound.left() {
+            Ok(true) => {}
+            Ok(false) => self.bound.push(bound),
+            Err(source) => self.failures.push(Failure::Io { operation: ProcessOperation::Remove, source }),
+        }
+    }
+
+    fn exited(&mut self, pid: usize) {
+        let ended = Vec::from_iter(self.bound.extract_if(.., |bound| bound.binder == Some(pid)));
+        for bound in ended {
+            self.settle(Bound { binder: None, ..bound });
+        }
+        if let Some(draining) = &mut self.draining {
+            draining.members.remove(&pid);
+        }
+    }
+}
+
+#[cfg(target_vendor = "apple")]
+#[derive(Debug, Default)]
+struct Watch {
+    folders: Vec<Folder>,
+    seen: BTreeMap<PathBuf, Identity>,
+    groups: BTreeMap<NonZero<u32>, Group>,
+}
+
+#[cfg(target_vendor = "apple")]
+impl Watch {
+    fn folder(&mut self, queue: &Queue, path: PathBuf) -> io::Result<()> {
+        let file = match fs_err::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let identity = Identity::from(&file.metadata()?);
+        if self.folders.iter().any(|folder| folder.identity == identity) {
+            return Ok(());
+        }
+        let ident = usize::try_from(file.as_raw_fd()).map_err(io::Error::other)?;
+        queue.change(KEvent::new(ident, EventFilter::EVFILT_VNODE, EvFlags::EV_ADD | EvFlags::EV_CLEAR, FilterFlag::NOTE_WRITE, 0, 0))?;
+        let folder = Folder { path, identity, _file: file };
+        self.seen.extend(folder.sockets()?);
+        self.folders.push(folder);
+        Ok(())
+    }
+
+    fn woke(&mut self, queue: &Queue, events: &[KEvent]) {
+        if events.iter().any(|event| matches!(event.filter(), Ok(EventFilter::EVFILT_VNODE))) {
+            self.scanned(queue);
+        }
+        let exited = events.iter().filter(|event| matches!(event.filter(), Ok(EventFilter::EVFILT_PROC))).map(KEvent::ident);
+        exited.for_each(|pid| self.exited(pid));
+    }
+
+    fn scanned(&mut self, queue: &Queue) {
+        let current = match self.folders.iter().map(Folder::sockets).flatten_ok().collect::<io::Result<BTreeMap<_, _>>>() {
+            Ok(current) => current,
+            Err(error) => return tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "temporary folders unread"),
+        };
+        let previous = mem::replace(&mut self.seen, current);
+        let fresh = self.seen.iter().filter(|(path, identity)| previous.get(*path) != Some(*identity)).map(|(path, identity)| (*identity, path.as_path())).collect::<BTreeMap<_, _>>();
+        if fresh.is_empty() {
+            return;
+        }
+        for (group, held) in &mut self.groups {
+            held.claim(queue, listening(*group, &fresh));
+        }
+    }
+
+    fn exited(&mut self, pid: usize) {
+        self.groups.values_mut().for_each(|held| held.exited(pid));
+        let drained = Vec::from_iter(self.groups.iter().filter(|(_, held)| held.draining.as_ref().is_some_and(|draining| draining.members.is_empty())).map(|(group, _)| *group));
+        let unreported = drained.into_iter().map(|group| self.finish(group)).filter_map(Result::err).flatten();
+        unreported.for_each(|failure| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&failure), "socket left by an ended process group"));
+    }
+
+    fn release(&mut self, queue: &Queue, group: NonZero<u32>, swept: Option<oneshot::Sender<Result<(), NEVec<Failure>>>>) {
+        let living = |pid: u32| usize::try_from(pid).map_err(io::Error::other).and_then(|pid| Ok(queue.exits(pid)?.then_some(pid)));
+        let members = pids_by_type(ProcFilter::ByProgramGroup { pgrpid: group.get() }).and_then(|pids| pids.into_iter().map(living).flatten_ok().collect::<io::Result<BTreeSet<_>>>());
+        let held = self.groups.entry(group).or_default();
+        let members = members.unwrap_or_else(|source| {
+            held.failures.push(Failure::Io { operation: ProcessOperation::Watch, source });
+            BTreeSet::new()
         });
-        let distinct = opened.flatten_ok().collect::<io::Result<BTreeMap<_, _>>>()?.into_values();
-        let folders = distinct.map(|(path, file)| Ok::<_, io::Error>((path, usize::try_from(file.as_raw_fd()).map_err(io::Error::other)?, file))).collect::<io::Result<Vec<_>>>()?;
-        let changes = Vec::from_iter(folders.iter().map(|(_, ident, _)| KEvent::new(*ident, EventFilter::EVFILT_VNODE, EvFlags::EV_ADD | EvFlags::EV_CLEAR, FilterFlag::NOTE_WRITE, 0, 0)));
-        let queue = Kqueue::new()?;
-        queue.kevent(&changes, &mut [], None)?;
-        let seen = folders.iter().map(|(path, _, _)| sockets(path)).flatten_ok().map_ok(|(_, file)| file).collect::<io::Result<HashSet<_>>>()?;
-        Ok(Self { queue, folders, seen })
+        let drained = members.is_empty();
+        held.draining = Some(Draining { members, swept });
+        let unreported = drained.then(|| self.finish(group)).and_then(Result::err).into_iter().flatten();
+        unreported.for_each(|failure| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&failure), "socket left by an ended process group"));
     }
 
-    fn woke(&mut self, group: NonZero<u32>) -> io::Result<Vec<(PathBuf, (u64, u64))>> {
-        fn unread<T>(error: io::Error) -> io::Result<Option<T>> {
-            match Errno::from_io_error(&error) {
-                Some(Errno::SRCH | Errno::BADF | Errno::PERM) => Ok(None),
-                Some(_) | None => Err(error),
-            }
+    fn finish(&mut self, group: NonZero<u32>) -> Result<(), NEVec<Failure>> {
+        let Some(Group { bound, mut failures, draining }) = self.groups.remove(&group) else { return Ok(()) };
+        failures.extend(bound.iter().map(Bound::left).filter_map(Result::err).map(|source| Failure::Io { operation: ProcessOperation::Remove, source }));
+        let swept = NEVec::try_from_vec(failures).map_or(Ok(()), Err);
+        match draining.and_then(|draining| draining.swept) {
+            Some(waiting) => waiting.send(swept).or_else(convert::identity),
+            None => swept,
         }
-        let read = |_: String| io::Error::last_os_error();
-        let listed = |pid: u32| {
-            let pid = i32::try_from(pid).map_err(io::Error::other)?;
-            let opened = usize::try_from(pidinfo::<BSDInfo>(pid, 0).map_err(read)?.pbi_nfiles).map_err(io::Error::other)?;
-            listpidinfo::<ListFDs>(pid, opened).map_err(read).map(|descriptors| Some(descriptors.into_iter().map(move |descriptor| (pid, descriptor))))
-        };
-        let address = |(pid, descriptor): (i32, ProcFDInfo)| {
-            let socket = pidfdinfo::<SocketFDInfo>(pid, descriptor.proc_fd).map_err(read)?;
-            if !matches!(SocketInfoKind::from(socket.psi.soi_kind), SocketInfoKind::Un) {
-                return Ok(None);
-            }
-            let bytes = unsafe { socket.psi.soi_proto.pri_un.unsi_addr.ua_sun }.sun_path.map(c_char::cast_unsigned);
-            let path = Path::new(OsStr::from_bytes(bytes.split(|byte| *byte == 0).next().unwrap_or_default()));
-            match (path.is_empty(), path.is_absolute()) {
-                (true, _) => Ok(None),
-                (false, true) => Ok(Some(path.to_owned())),
-                (false, false) => pidcwd(pid).map_err(read).map(|directory| Some(directory.join(path))),
-            }
-        };
-        let held = |file: (u64, u64)| {
-            let members = pids_by_type(ProcFilter::ByProgramGroup { pgrpid: group.get() })?;
-            let descriptors = members.into_iter().map(|pid| listed(pid).or_else(unread)).flatten_ok().flatten_ok();
-            let sockets = descriptors.filter_ok(|(_, descriptor)| matches!(ProcFDType::from(descriptor.proc_fdtype), ProcFDType::Socket));
-            let paths = sockets.map(|socket| socket.and_then(|socket| address(socket).or_else(unread))).flatten_ok();
-            let matched = paths.map(|path| match path.and_then(|path| path.fs_err_symlink_metadata()) {
-                Ok(socket) => Ok((socket.dev(), socket.ino()) == file),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-                Err(error) => Err(error),
-            });
-            matched.process_results(|mut matched| matched.contains(&true))
-        };
-        let mut events = vec![KEvent::new(0, EventFilter::EVFILT_VNODE, EvFlags::empty(), FilterFlag::empty(), 0, 0); self.folders.len()];
-        let count = self.queue.kevent(&[], &mut events, Some(*TimeSpec::new(0, 0).as_ref()))?;
-        if count == 0 {
-            return Err(io::ErrorKind::WouldBlock.into());
-        }
-        let woken = self.folders.iter().filter(|(_, ident, _)| events.iter().take(count).any(|event| event.ident() == *ident));
-        let fresh = woken.map(|(path, _, _)| sockets(path)).flatten_ok().filter_ok(|(_, file)| self.seen.insert(*file));
-        fresh.filter_map(|found| found.and_then(|(path, file)| Ok(held(file)?.then_some((path, file)))).transpose()).collect()
     }
+}
 
-    async fn swept(self, group: NonZero<u32>, exited: CancellationToken) -> Result<(), NEVec<Failure>> {
-        let failed = |operation| move |source| Failure::Io { operation, source };
-        let left = |(path, file): &(PathBuf, (u64, u64))| {
-            let socket = match path.fs_err_symlink_metadata() {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-                stated => stated?,
-            };
-            if !socket.file_type().is_socket() || socket.uid() != Uid::effective().as_raw() || (socket.dev(), socket.ino()) != *file {
-                return Ok(());
-            }
-            match Socket::connect(path) {
-                Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => fs_err::remove_file(path),
-                Ok(_listening) => Ok(()),
-                Err(error) => {
-                    tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), path = %path.display(), "socket kept, its listener is unproven");
-                    Ok(())
-                }
-            }
-        };
-        let registered = unsafe { AsyncFd::register_with_interest(self, Interest::READABLE) };
-        let mut watch = registered.map_err(|refused| NEVec::new(failed(ProcessOperation::Watch)(refused.into_parts().1)))?;
-        let mut found = Vec::new();
-        let stopped = loop {
-            let woke = tokio::select! {
-                biased;
-                () = exited.cancelled() => break None,
-                ready = watch.readable_mut() => ready.map(|mut ready| ready.try_io(|watched| watched.get_mut().woke(group))),
+#[cfg(target_vendor = "apple")]
+#[derive(Debug)]
+struct Watched {
+    queue: AsyncFd<Queue>,
+    watch: Mutex<Watch>,
+}
+
+#[cfg(target_vendor = "apple")]
+impl Watched {
+    async fn read(self: Arc<Self>) {
+        loop {
+            let woke = match self.queue.readable().await {
+                Ok(mut ready) => ready.try_io(|queue| queue.get_ref().pending()),
+                Err(error) => break tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "temporary folders unwatched"),
             };
             match woke {
-                Ok(Ok(Ok(bound))) => found.extend(bound),
-                Ok(Ok(Err(error))) | Err(error) => break Some(error),
-                Ok(Err(_blocked)) => {}
+                Ok(Ok(events)) => self.watch.lock().woke(self.queue.get_ref(), &events),
+                Ok(Err(error)) => break tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "temporary folders unwatched"),
+                Err(_blocked) => {}
             }
-        };
-        exited.cancelled().await;
-        let removed = found.iter().map(left).filter_map(Result::err).map(failed(ProcessOperation::Remove));
-        NEVec::try_from_vec(Vec::from_iter(iter::chain(stopped.map(failed(ProcessOperation::Watch)), removed))).map_or(Ok(()), Err)
+        }
+    }
+}
+
+#[derive(derive_more::Debug)]
+pub struct Sockets {
+    #[cfg(target_vendor = "apple")]
+    watched: Arc<Watched>,
+    #[cfg(target_vendor = "apple")]
+    #[debug(skip)]
+    _reading: AbortOnDropHandle<()>,
+}
+
+impl Sockets {
+    pub fn watch(folders: impl IntoIterator<Item = PathBuf>) -> io::Result<Self> {
+        cfg_select! {
+            target_vendor = "apple" => {{
+                let queue = Queue(Kqueue::new()?);
+                let mut watch = Watch::default();
+                folders.into_iter().try_for_each(|folder| watch.folder(&queue, folder))?;
+                let registered = unsafe { AsyncFd::register_with_interest(queue, Interest::READABLE) };
+                let watched = Arc::new(Watched { queue: registered.map_err(|refused| refused.into_parts().1)?, watch: Mutex::new(watch) });
+                let reading = AbortOnDropHandle::new(task::spawn(Arc::clone(&watched).read()));
+                Ok(Self { watched, _reading: reading })
+            }}
+            _ => {{
+                drop(folders);
+                Ok(Self {})
+            }}
+        }
+    }
+
+    #[cfg(target_vendor = "apple")]
+    fn join(&self, group: NonZero<u32>, folder: Option<PathBuf>) -> DropGuard<NonZero<u32>, impl FnOnce(NonZero<u32>) + '_> {
+        let mut watch = self.watched.watch.lock();
+        let added = folder.map_or(Ok(()), |folder| watch.folder(self.watched.queue.get_ref(), folder));
+        let joined = watch.groups.entry(group).or_default();
+        joined.failures.extend(added.err().map(|source| Failure::Io { operation: ProcessOperation::Watch, source }));
+        DropGuard::new(group, |group| self.watched.watch.lock().release(self.watched.queue.get_ref(), group, None))
+    }
+
+    #[cfg(target_vendor = "apple")]
+    async fn released(&self, group: NonZero<u32>, grace: Duration) -> Result<(), NEVec<Failure>> {
+        let (swept, sweeping) = oneshot::channel();
+        self.watched.watch.lock().release(self.watched.queue.get_ref(), group, Some(swept));
+        match timeout(grace, sweeping).await {
+            Ok(Ok(released)) => released,
+            Ok(Err(oneshot::error::RecvError { .. })) | Err(tokio::time::error::Elapsed { .. }) => self.watched.watch.lock().finish(group),
+        }
     }
 }
 
@@ -406,23 +604,52 @@ where R: AsyncRead + Unpin {
 }
 
 #[cfg(target_vendor = "apple")]
-fn sockets(folder: &Path) -> io::Result<Vec<(PathBuf, (u64, u64))>> {
-    let user = Uid::effective().as_raw();
-    let typed = fs_err::read_dir(folder)?.map(|entry| entry.and_then(|entry| Ok((entry.file_type()?, entry.path()))));
-    let stated = typed.filter_ok(|(kind, _)| kind.is_socket()).map_ok(|(_, path)| (path.fs_err_symlink_metadata(), path));
-    stated
-        .filter_map(|stated| match stated {
-            Ok((Ok(socket), path)) => (socket.uid() == user).then(|| Ok((path, (socket.dev(), socket.ino())))),
-            Ok((Err(error), _)) if error.kind() == io::ErrorKind::NotFound => None,
-            Ok((Err(error), _)) | Err(error) => Some(Err(error)),
-        })
-        .collect()
+fn listening<'fresh>(group: NonZero<u32>, fresh: &'fresh BTreeMap<Identity, &Path>) -> impl Iterator<Item = io::Result<Bound>> + 'fresh {
+    fn unread<T>(error: io::Error) -> io::Result<Option<T>> {
+        match Errno::from_io_error(&error) {
+            Some(Errno::SRCH | Errno::BADF | Errno::PERM) => Ok(None),
+            Some(_) | None => Err(error),
+        }
+    }
+    let read = |_: String| io::Error::last_os_error();
+    let listed = move |pid: u32| {
+        let pid = i32::try_from(pid).map_err(io::Error::other)?;
+        let opened = usize::try_from(pidinfo::<BSDInfo>(pid, 0).map_err(read)?.pbi_nfiles).map_err(io::Error::other)?;
+        listpidinfo::<ListFDs>(pid, opened).map_err(read).map(|descriptors| Some(descriptors.into_iter().map(move |descriptor| (pid, descriptor))))
+    };
+    let address = move |(pid, descriptor): (i32, ProcFDInfo)| {
+        let socket = pidfdinfo::<SocketFDInfo>(pid, descriptor.proc_fd).map_err(read)?;
+        if !matches!(SocketInfoKind::from(socket.psi.soi_kind), SocketInfoKind::Un) {
+            return Ok(None);
+        }
+        let bytes = unsafe { socket.psi.soi_proto.pri_un.unsi_addr.ua_sun }.sun_path.map(c_char::cast_unsigned);
+        let path = Path::new(OsStr::from_bytes(bytes.split(|byte| *byte == 0).next().unwrap_or_default()));
+        match (path.is_empty(), path.is_absolute()) {
+            (true, _) => Ok(None),
+            (false, true) => Ok(Some((pid, path.to_owned()))),
+            (false, false) => pidcwd(pid).map_err(read).map(|directory| Some((pid, directory.join(path)))),
+        }
+    };
+    let claimed = move |(pid, located): (i32, PathBuf)| {
+        let identity = match located.fs_err_symlink_metadata() {
+            Ok(stated) => Identity::from(&stated),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let binder = usize::try_from(pid).map_err(io::Error::other)?;
+        Ok(fresh.get(&identity).map(|entry| Bound { path: entry.to_path_buf(), identity, binder: Some(binder) }))
+    };
+    let members = iter::once(pids_by_type(ProcFilter::ByProgramGroup { pgrpid: group.get() })).flatten_ok();
+    let descriptors = members.map(move |pid| pid.and_then(|pid| listed(pid).or_else(unread))).flatten_ok().flatten_ok();
+    let sockets = descriptors.filter_ok(|(_, descriptor)| matches!(ProcFDType::from(descriptor.proc_fdtype), ProcFDType::Socket));
+    let addresses = sockets.map(move |socket| socket.and_then(|socket| address(socket).or_else(unread))).flatten_ok();
+    addresses.map(move |located| located.and_then(claimed)).flatten_ok()
 }
 
 pub async fn run(
     command: impl Into<CommandWrap>,
     streams: Option<usize>,
-    temporary: &[PathBuf],
+    sockets: &Sockets,
     deadline: Option<Instant>,
     grace: Duration,
     stopping: &CancellationToken,
@@ -456,17 +683,12 @@ pub async fn run(
         command.command_mut().stdin(Stdio::piped()).stdout(Stdio::piped());
     }
     #[cfg(target_vendor = "apple")]
-    let watch = {
-        let given = command.command().as_std().get_envs().find_map(|(name, value)| (name == "TMPDIR").then_some(value).flatten()).map(PathBuf::from);
-        Sockets::watch(iter::chain(temporary.iter().cloned(), given))
-    };
+    let given = command.command().as_std().get_envs().find_map(|(name, value)| (name == "TMPDIR").then_some(value).flatten()).map(PathBuf::from);
     let mut child = Released(command.spawn().map_err(|source| refused(failed(ProcessOperation::Start)(source)))?);
     drop(command);
     let pid = child.0.id().and_then(NonZero::new).ok_or_else(|| refused(failed(ProcessOperation::Start)(io::Error::other("spawned process has no PID"))))?;
     #[cfg(target_vendor = "apple")]
-    let sweep = CancellationToken::new();
-    #[cfg(target_vendor = "apple")]
-    let sweeping = watch.map(|watch| AbortOnDropHandle::new(task::spawn(watch.swept(pid, sweep.clone()))));
+    let joined = sockets.join(pid, given);
     let (stdout, stdin) = (child.0.stdout().take().map(|pipe| Box::pin(pipe) as Output), child.0.stdin().take().map(|pipe| Box::pin(pipe) as Input));
     #[cfg(unix)]
     let (stdout, stdin) = linked.map_or((stdout, stdin), |(reader, writer)| (Some(Box::pin(reader) as Output), Some(Box::pin(writer) as Input)));
@@ -528,15 +750,9 @@ pub async fn run(
         }
     );
     let swept = cfg_select! {
-        target_vendor = "apple" => {{
-            sweep.cancel();
-            match sweeping {
-                Ok(sweeping) => sweeping.await.map_err(|error| NEVec::new(failed(ProcessOperation::Watch)(error.into()))).flatten(),
-                Err(error) => Err(NEVec::new(failed(ProcessOperation::Watch)(error))),
-            }
-        }}
+        target_vendor = "apple" => sockets.released(DropGuard::dismiss(joined), grace).await,
         _ => {{
-            let _: &[PathBuf] = temporary;
+            let _: &Sockets = sockets;
             Ok::<(), NEVec<Failure>>(())
         }}
     };
@@ -549,7 +765,7 @@ pub async fn run(
     }
 }
 
-pub async fn login(directory: &Path, temporary: &[PathBuf], deadline: Option<Instant>, grace: Duration, stopping: &CancellationToken) -> Result<Vec<(OsString, OsString)>, ProcessError> {
+pub async fn login(directory: &Path, sockets: &Sockets, deadline: Option<Instant>, grace: Duration, stopping: &CancellationToken) -> Result<Vec<(OsString, OsString)>, ProcessError> {
     let refused = |program: &OsStr, source| ProcessError { program: program.to_owned(), process: None, failures: NEVec::new(Failure::Io { operation: ProcessOperation::Login, source }) };
     cfg_select! {
         unix => {{
@@ -566,14 +782,14 @@ pub async fn login(directory: &Path, temporary: &[PathBuf], deadline: Option<Ins
                 Some(mut stdout) => stdout.read_to_end(&mut printed).await.map(drop),
                 None => Err(io::ErrorKind::BrokenPipe.into()),
             };
-            let status = run(shell, None, temporary, deadline, grace, stopping, attach).await?;
+            let status = run(shell, None, sockets, deadline, grace, stopping, attach).await?;
             let mut entries = printed.split(|byte| *byte == 0).skip_while(|entry| !entry.ends_with(marker.as_bytes()));
             let found = status.exit_ok().map_err(io::Error::other).and_then(|()| entries.next().map(drop).ok_or_else(|| io::ErrorKind::InvalidData.into()));
             found.map_err(|source| refused(account.shell.as_os_str(), source))?;
             Ok(entries.filter_map(|entry| entry.split_once(|byte| *byte == b'=')).map(|(name, value)| (OsStr::from_bytes(name).to_owned(), OsStr::from_bytes(value).to_owned())).collect())
         }}
         windows => {{
-            let _: (&Path, &[PathBuf], Option<Instant>, Duration, &CancellationToken) = (directory, temporary, deadline, grace, stopping);
+            let _: (&Path, &Sockets, Option<Instant>, Duration, &CancellationToken) = (directory, sockets, deadline, grace, stopping);
             let read = task::spawn_blocking(|| {
                 let (mut token, mut block) = (HANDLE::default(), ptr::null_mut());
                 unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &raw mut token) }?;

@@ -30,7 +30,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::{AbortOnDropHandle, TaskTracker};
 use tracing::Instrument as _;
 
-use crate::{BUFFER, Build, Command, Launch, MuxerError, OPENING, PROTOCOL, Per, Request, ServerKey, ServerState, State, Welcome, digest};
+use crate::{BUFFER, Build, Command, Launch, MuxerError, OPENING, Operation, PROTOCOL, Per, Request, ServerKey, ServerState, State, Welcome, digest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -68,6 +68,7 @@ struct Daemon {
     started: Timestamp,
     idle: Option<Duration>,
     pool: Pool<ServerKey, Records>,
+    sockets: Arc<rasm_process::Sockets>,
     processes: watch::Sender<BTreeMap<ServerKey, u32>>,
     #[debug(skip)]
     memory: Option<Box<dyn Fn() -> BTreeMap<u32, u64> + Send + Sync>>,
@@ -120,7 +121,6 @@ impl Daemon {
         const GRACE: Duration = Duration::from_millis(500);
         const TAIL: usize = 8;
         const LINE: u64 = 4 << 10;
-        const PATH_TMP: &str = "/tmp";
         let declared = ClientCapabilitiesBuilder {
             roots: Some(RootsCapabilities::default()),
             sampling: Some(SamplingCapability::default()),
@@ -138,21 +138,20 @@ impl Daemon {
             line: DEFAULT_MAX_LINE_LENGTH,
             queue: 256,
         };
-        let (key, processes) = (key.clone(), self.processes.clone());
+        let (key, processes, sockets) = (key.clone(), self.processes.clone(), Arc::clone(&self.sockets));
         let span = tracing::info_span!(parent: None, "server", program = %key.0.program.display());
         let connect = move |stop: CancellationToken| {
-            let (key, processes, (attached, attachment)) = (key.clone(), processes.clone(), oneshot::channel());
+            let (key, processes, sockets, (attached, attachment)) = (key.clone(), processes.clone(), Arc::clone(&sockets), oneshot::channel());
             let Command { program, file: _, arguments, directory, environment } = key.0.clone();
             let mut exited = async move {
-                let temporary = [PathBuf::from(PATH_TMP)];
-                let login = match rasm_process::login(&directory, &temporary, time::Instant::now().checked_add(LOGIN), GRACE, &stop).await {
+                let login = match rasm_process::login(&directory, &sockets, time::Instant::now().checked_add(LOGIN), GRACE, &stop).await {
                     Ok(login) => login,
                     Err(error) => return Report::new(&error).to_string(),
                 };
                 let mut process = tokio::process::Command::new(program);
                 process.args(arguments).current_dir(directory).env_clear().envs(login).envs(environment).stderr(Stdio::piped());
                 let attach = async |streams| attached.send(streams).map_err(|rasm_process::Streams { id: _, stdin: _, stdout: _, stderr: _ }| io::Error::from(io::ErrorKind::BrokenPipe));
-                match rasm_process::run(process, Some(BUFFER), &temporary, None, GRACE, &stop, attach).await {
+                match rasm_process::run(process, Some(BUFFER), &sockets, None, GRACE, &stop, attach).await {
                     Ok(status) | Err(rasm_process::ProcessError { program: _, process: Some((_, Some(status))), failures: _ }) => status.to_string(),
                     Err(error) => Report::new(&error).to_string(),
                 }
@@ -210,9 +209,11 @@ impl Daemon {
 pub(crate) async fn serve(endpoint: Endpoint, cache: &Utf8Path, idle: Option<Duration>, built: Build) -> Result<(), MuxerError> {
     const LINGER: Duration = Duration::from_secs(10);
     const SETTLE: Duration = Duration::from_millis(250);
+    const TEMPORARY: &str = "/tmp";
     let mut signals = rasm_cli::signals()?;
     let claim = ExponentialBuilder::new().with_min_delay(Duration::from_millis(1)).with_max_delay(Duration::from_millis(100)).without_max_times().with_total_delay(Some(Duration::from_secs(30)));
     let Some(Instance { listener, held }) = Instance::claim(&endpoint, claim).await? else { return Ok(()) };
+    let sockets = rasm_process::Sockets::watch([PathBuf::from(TEMPORARY)]).map_err(|source| MuxerError::Io { operation: Operation::Watch, source })?;
     let files = rlimit::increase_nofile_limit(u64::MAX).inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "open file limit not raised")).ok();
     tracing::info!(pid = std::process::id(), ?built, files, "listening");
     let stale = async |path: PathBuf| {
@@ -241,6 +242,7 @@ pub(crate) async fn serve(endpoint: Endpoint, cache: &Utf8Path, idle: Option<Dur
         started: Timestamp::now(),
         idle,
         pool: Pool::new(Records(folder)),
+        sockets: Arc::new(sockets),
         processes,
         memory: memory.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "process metrics unavailable")).ok().map(|read| Box::new(read) as Box<_>),
         joined: AtomicU64::new(0),

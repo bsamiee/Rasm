@@ -5,7 +5,7 @@ name              = "rasm-process"
 version           = "0.1.0"
 edition.workspace = true
 publish           = false
-description       = "Child process ownership: process groups and job objects that end with their owner, detached service processes, a run to completion under a deadline, a stop token, and a release grace that removes the sockets its process group left in the temporary folders, and the environment a login of the user yields"
+description       = "Child process ownership: process groups and job objects that end with their owner, detached service processes, a run to completion under a deadline, a stop token, and a release grace, one shared watch of the temporary folders that removes each socket a process group binds once its listener exits, and the environment a login of the user yields"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
