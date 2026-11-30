@@ -478,9 +478,19 @@ const expandWord = (word: Word, scope: Scope, frame: Frame): Evaluated => expand
 
 // --- [FIELDS]
 
+const scatters = (segment: Segment | undefined) => segment?._tag === 'Unknown' && segment.many;
 const append =
-    (segment: Segment, certain: boolean, many: boolean) =>
-    (state: Splitting): Splitting => ({ ...state, current: { segments: [...state.current.segments, segment], certain: state.current.certain || certain }, started: true, spaced: false, after: false, exact: state.exact && !many });
+    (segment: Segment) =>
+    (state: Splitting): Splitting => {
+        const { segments, certain } = state.current;
+        const sure = segment._tag === 'Text' || segment.certain;
+        const { closed, current } = Match.value({ many: scatters(segment), open: Array.isReadonlyArrayNonEmpty(segments), after: scatters(segments.at(-1)) }).pipe(
+            Match.when({ many: true, open: true }, () => ({ closed: [{ segments: [...segments, segment], certain: true }], current: { segments: [segment], certain: sure } })),
+            Match.when({ many: false, after: true }, () => ({ closed: [state.current], current: { segments: [...segments, segment], certain: sure } })),
+            Match.orElse(() => ({ closed: [], current: { segments: [...segments, segment], certain: certain || sure } })),
+        );
+        return { ...state, fields: [...state.fields, ...closed], current, started: true, spaced: false, after: false, exact: state.exact && !scatters(segment) };
+    };
 const end =
     (space: boolean, nulls = true) =>
     (state: Splitting): Splitting => {
@@ -511,7 +521,7 @@ const split = (chunks: readonly Chunk[], ifs: Option.Option<string>, dialect: Di
             Match.value({ space, delimiter }).pipe(
                 Match.when({ space: Match.string }, (found) => (hard ? Array.makeBy(found.space.length, () => delimit) : [end(true, dialect.supports('leadingnulls'))])),
                 Match.when({ delimiter: Match.string }, () => [delimit]),
-                Match.orElse(() => [append({ ...text, text: piece }, true, false)]),
+                Match.orElse(() => [append({ ...text, text: piece })]),
             ),
         );
     const read = (chunk: Chunk, at: { readonly literal: boolean; readonly hard: boolean }): readonly ((state: Splitting) => Splitting)[] =>
@@ -524,20 +534,20 @@ const split = (chunks: readonly Chunk[], ifs: Option.Option<string>, dialect: Di
                 ),
             Items: ({ items, spread }) =>
                 spread && !dialect.supports('listnulls')
-                    ? items.flatMap((item, index) => [...(index === 0 ? [] : [push]), ...(item === '' ? [] : [append(quote(item), true, false)])])
+                    ? items.flatMap((item, index) => [...(index === 0 ? [] : [push]), ...(item === '' ? [] : [append(quote(item))])])
                     : Array.intersperse(
-                          items.map((item) => append(quote(item), true, false)),
+                          items.map((item) => append(quote(item))),
                           end(false),
                       ),
             Refusal: () => [],
-            Unknown: (unknown) => [append(unknown, unknown.certain, unknown.many)],
+            Unknown: (unknown) => [append(unknown)],
             Text: (text) =>
                 Match.value({ split: text.split, empty: text.text === '', breaks: Option.getOrUndefined(breaks) }).pipe(
                     Match.when({ split: false, empty: true }, () => (text.quoted ? [mark(at.literal)] : [])),
-                    Match.when({ split: false }, () => [append(text, true, false)]),
+                    Match.when({ split: false }, () => [append(text)]),
                     Match.when({ empty: true }, () => []),
                     Match.when({ breaks: Match.defined }, (found) => cut(text, found.breaks, at.hard)),
-                    Match.orElse(() => [append(Chunk.Unknown({ origin: Origin.Variable({ name: 'IFS', origins: HashSet.empty() }), certain: false, many: true }), false, true)]),
+                    Match.orElse(() => [append(Chunk.Unknown({ origin: Origin.Variable({ name: 'IFS', origins: HashSet.empty() }), certain: false, many: true }))]),
                 ),
         });
     const [region, steps] = Array.mapAccum(chunks, { open: false, listed: false, hard: false, joined: false }, (held, chunk, at) => {
@@ -553,7 +563,7 @@ const split = (chunks: readonly Chunk[], ifs: Option.Option<string>, dialect: Di
             hard,
             joined: chunk._tag === 'Break',
         };
-        return [next, leaked ? [append(Chunk.Unknown({ origin: Origin.Bytes(), certain: true, many: false }), true, false)] : read(chunk, { literal: trailing && at === chunks.length - 1, hard })] as const;
+        return [next, leaked ? [append(Chunk.Unknown({ origin: Origin.Bytes(), certain: true, many: false }))] : read(chunk, { literal: trailing && at === chunks.length - 1, hard })] as const;
     });
     const last = steps.flat().reduce((state, step) => step(state), unsplit);
     const pending = !last.started && region.listed && !dialect.supports('listnulls');

@@ -141,7 +141,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('expansion', (suite) => 
         { shell: 'zsh', word: '$x', environment: { x: 'a b' }, fields: ['Known'], exact: true },
         { shell: 'bash', word: '$x', environment: { x: 'a:b c' }, startup: 'IFS=:', fields: ['Known', 'Known'], exact: true },
         { shell: 'bash', word: '$x', environment: { x: 'a :b::c' }, startup: "IFS=' :'", fields: ['Known', 'Known', 'Known', 'Known'], exact: true },
-        { shell: 'bash', word: '/tmp/$x', startup: 'x=changed', fields: ['/tmp/…'], exact: false },
+        { shell: 'bash', word: '/tmp/$x', startup: 'x=changed', fields: ['/tmp/…', '…'], exact: false },
         { shell: 'zsh', word: '"/tmp/$x/y"', startup: 'x=changed', fields: ['/tmp/…/y'], exact: true },
         { shell: 'bash', word: '$nope', fields: [], exact: true },
         { shell: 'bash', word: '"$nope"', fields: ['Known'], exact: true },
