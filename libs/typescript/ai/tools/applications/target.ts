@@ -7,7 +7,7 @@ import { Entry, Installed } from '@rasm/macos-automation/installed';
 import { Instance } from '@rasm/macos-automation/instance';
 import { Handle, Handles } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Array, Cause, Context, Data, Effect, Equal, Equivalence, Function, HashSet, Layer, Number, Option, Record, Result, Schema, SchemaGetter, Semaphore, Sink, Stream, String, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Context, Data, Effect, Equal, Equivalence, Function, HashSet, Layer, Number, Option, Predicate, RcMap, Record, Result, Schema, SchemaGetter, Semaphore, Sink, Stream, String, Struct, SubscriptionRef } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -53,11 +53,15 @@ class State extends Data.Class<{
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const Key = Context.Reference<State>('@rasm/application-tools/target/Target', { defaultValue: () => new State({ held: Option.none(), named: Option.none(), holds: [], opened: HashSet.empty() }) });
-class Watches extends Context.Service<Watches, Semaphore.Semaphore>()('@rasm/application-tools/target/Watches') {
+class Watches extends Context.Service<Watches, (instance: Instance['instance']) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>>()('@rasm/application-tools/target/Watches') {
     static readonly layer: Layer.Layer<Watches, never, AutomationServer | Installed | Handles> = Layer.effect(
         Watches,
         Effect.gen(function* () {
-            const [server, installed, served, turn] = yield* Effect.all([AutomationServer, Installed, Handles, Semaphore.make(1)]);
+            const [server, installed, served, turns] = yield* Effect.all([AutomationServer, Installed, Handles, RcMap.make({ lookup: (_: Instance['instance']) => Semaphore.make(1) })]);
+            const turn =
+                (instance: Instance['instance']) =>
+                <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+                    Effect.scoped(Effect.flatMap(RcMap.get(turns, instance), (held) => held.withPermit(effect)));
             const followed = Stream.map(served.states(Key), (states) => states.reduce((all, target) => HashSet.union(all, target.followed), HashSet.empty<Instance['instance']>()));
             const following = Effect.map(Stream.runHead(followed), Option.getOrElse(HashSet.empty<Instance['instance']>));
             const entryAt = ({ href }: URL) => Effect.tapError(installed.find(href), (cause) => Effect.logWarning(`Application bundle ${href} is unread, the restored handle forgets it`, cause));
@@ -100,10 +104,10 @@ class Watches extends Context.Service<Watches, Semaphore.Semaphore>()('@rasm/app
                 const live = Instance.running(yield* SubscriptionRef.get(server.running));
                 yield* Effect.forEach(
                     HashSet.filter(yield* following, (instance) => Record.has(live, instance)),
-                    (instance) => Effect.ignore(server.watch({ instance }), { log: 'Warn', message: `Watch of ${instance} failed to restore` }),
-                    { discard: true },
+                    (instance) => turn(instance)(Effect.ignore(server.watch({ instance }), { log: 'Warn', message: `Watch of ${instance} failed to restore` })),
+                    { concurrency: 'unbounded', discard: true },
                 );
-            }, Semaphore.withPermit(turn));
+            });
             yield* watch();
             yield* Effect.forkScoped(Stream.runForEach(reconnected, watch));
             yield* served.events({
@@ -120,9 +124,11 @@ class Watches extends Context.Service<Watches, Semaphore.Semaphore>()('@rasm/app
                     HashSet.empty<Instance['instance']>,
                     Effect.fnUntraced(function* (kept: HashSet.HashSet<Instance['instance']>, seen: HashSet.HashSet<Instance['instance']>) {
                         const now = yield* following;
-                        yield* Effect.forEach(HashSet.difference(HashSet.union(kept, seen), now), (instance) => server.release({ instance }), { discard: true }).pipe(Effect.ignoreCause({ log: 'Warn', message: 'Watch release failed, the Watch stays until its instance exits' }));
+                        yield* Effect.forEach(HashSet.difference(HashSet.union(kept, seen), now), (instance) => turn(instance)(Effect.when(server.release({ instance }), Effect.map(following, Predicate.not(HashSet.has(instance))))), { concurrency: 'unbounded', discard: true }).pipe(
+                            Effect.ignoreCause({ log: 'Warn', message: 'Watch release failed, the Watch stays until its instance exits' }),
+                        );
                         return now;
-                    }, Semaphore.withPermit(turn)),
+                    }),
                 ),
                 Effect.forkScoped,
             );
@@ -166,7 +172,7 @@ const track = (running: AutomationServer['Service']['running'], instance: Instan
     );
 const set = Effect.fnUntraced(function* ({ row, instance }: { readonly row: Entry; readonly instance: Instance['instance'] }) {
     const [server, turn] = yield* Effect.all([AutomationServer, Watches]);
-    return yield* turn.withPermit(Effect.tap(server.watch({ instance }), ({ language }) => retarget(({ opened }) => ({ held: Option.some({ row, instance, language }), named: Option.some(row), opened: HashSet.add(opened, instance) }))));
+    return yield* turn(instance)(Effect.tap(server.watch({ instance }), ({ language }) => retarget(({ opened }) => ({ held: Option.some({ row, instance, language }), named: Option.some(row), opened: HashSet.add(opened, instance) }))));
 });
 const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
     const [{ running }, { returnEarly }] = yield* Effect.all([AutomationServer, ToolCall]);
