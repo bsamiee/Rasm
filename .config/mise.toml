@@ -102,6 +102,7 @@ DOTNET_NOLOGO               = "1"
 MSBUILDDISABLENODEREUSE     = "1"
 NX_DB_NAME                  = "rasm"
 NX_ISOLATE_PLUGINS          = "false"
+NX_PARALLEL                 = "100%"
 RUSTUP_AUTO_INSTALL         = "0"
 RUSTUP_TOOLCHAIN            = false
 SHELLCHECK_OPTS             = "--rcfile={{config_root}}/.config/shellcheckrc"
@@ -294,12 +295,10 @@ pulumi                                      = "latest"
 
 # --- [MEDIA]
 
-"cargo:resvg"      = { os = ["linux"], version = "latest" }
-"cargo:svg_to_ico" = { os = ["linux", "macos"], version = "latest" }
-"cargo:usvg"       = { os = ["linux"], version = "latest" }
-resvg              = { os = ["macos", "windows"], version = "latest" }
+"cargo:svg_to_ico" = { os = ["macos"], version = "latest" }
+resvg              = "latest"
 svg_to_ico         = { matching = "svg_to_ico.7z", os = ["windows"], version = "latest" }
-usvg               = { matching = "usvg", os = ["macos", "windows"], version = "latest" }
+usvg               = { matching = "usvg", version = "latest" }
 
 # --- [GHIDRA]
 

@@ -26,7 +26,6 @@ env:
     GIT_CONFIG_KEY_1: diff.renames
     GIT_CONFIG_VALUE_1: 'false'
     HK_LIBGIT2: 'false'
-    NX_PARALLEL: 100%
     NX_SKIP_NX_CACHE: ${{ inputs.uncached == true }}
     CARGO_INCREMENTAL: '0'
     GH_TOKEN: ${{ github.token }}

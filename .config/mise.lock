@@ -403,19 +403,9 @@ version = "0.13.14"
 backend = "cargo:cargo-edit"
 specifiers = ["latest"]
 
-[[tools."cargo:resvg"]]
-version = "0.50.0"
-backend = "cargo:resvg"
-specifiers = ["latest"]
-
 [[tools."cargo:svg_to_ico"]]
 version = "1.3.1"
 backend = "cargo:svg_to_ico"
-specifiers = ["latest"]
-
-[[tools."cargo:usvg"]]
-version = "0.50.0"
-backend = "cargo:usvg"
 specifiers = ["latest"]
 
 [[tools.cmake]]
@@ -1748,6 +1738,12 @@ version = "0.50.0"
 backend = "github:linebender/resvg"
 specifiers = ["latest"]
 
+[tools.resvg."platforms.linux-x64"]
+checksum = "sha256:5d1c9ffd43c82fb802d92cef8100055c612cd3e248d5a787c20079293a456e21"
+checksum_source = "mise-versions"
+url = "https://github.com/linebender/resvg/releases/download/v0.50.0/resvg-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/linebender/resvg/releases/assets/736379481"
+
 [tools.resvg."platforms.macos-arm64"]
 checksum = "sha256:8155b569f2b93723ba3645b53536eead3b591c8faf62bdaafd3033ba37838837"
 checksum_source = "mise-versions"
@@ -1960,6 +1956,12 @@ specifiers = ["latest"]
 
 [tools.usvg.options]
 matching = "usvg"
+
+[tools.usvg."platforms.linux-x64"]
+checksum = "sha256:17d76b4fbe2bbe945f675714f448ae73e90cdae8c177d640696f54728bb5264b"
+checksum_source = "mise-versions"
+url = "https://github.com/linebender/resvg/releases/download/v0.50.0/usvg-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/linebender/resvg/releases/assets/736379486"
 
 [tools.usvg."platforms.macos-arm64"]
 checksum = "sha256:88b35b7d0ae41b8fd0581cd2d9cdab180a0742e311aa09ade45ef083fc5e2f2c"
