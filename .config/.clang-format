@@ -14,6 +14,8 @@ AccessModifierOffset: -4
 EmptyLineBeforeAccessModifier: Always
 IndentExportBlock: false
 PointerAlignment: Left
+SpaceBeforeParens: Custom
+SpaceBeforeParensOptions: { AfterPlacementOperator: false }
 WrapNamespaceBodyWithEmptyLines: Always
 
 # --- [WRAPPING]
