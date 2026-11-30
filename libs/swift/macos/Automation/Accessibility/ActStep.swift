@@ -384,14 +384,16 @@ extension ActStep {
             var found: AXUIElement?
             return unsafe AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &found) == .success ? found : nil
         }
+        let within = { (element: AXUIElement) -> AXUIElement? in element.actualProcess.flatMap { (serving: pid_t) -> AXUIElement? in hit(AXUIElementCreateApplication(serving)) } }
         let first: AXUIElement? = hit(AXUIElementCreateApplication(process))
-        var (under, host): (AXUIElement?, AXUIElement?) = (first, first)
+        let entered: AXUIElement? = first.flatMap { (first: AXUIElement) -> AXUIElement? in first.actualProcess == process ? nil : within(first) }
+        var (under, host): (AXUIElement?, AXUIElement?) = (entered ?? first, entered ?? first)
         while let held = host {
             let served: [AXUIElement] = try held.elements(kAXChildrenAttribute).filter { (child: AXUIElement) -> Bool in child.actualProcess != held.actualProcess }
             let holding: [AXUIElement?] = try served.map { (child: AXUIElement) throws(ApplicationFailure) -> AXUIElement? in
                 try child.read([kAXFrameAttribute]).element.frame?.contains(point) == true ? child : nil
             }
-            let deeper: AXUIElement? = holding.compactMap(\.self).first.flatMap(hit)
+            let deeper: AXUIElement? = holding.compactMap(\.self).first.flatMap(within)
             (under, host) = (deeper ?? under, deeper.flatMap { (deeper: AXUIElement) -> AXUIElement? in deeper.actualProcess == held.actualProcess ? nil : deeper })
         }
         let (drawing, presenting): (CGWindowID?, CGWindowID?) = (under?.drawingWindow, first?.window)
