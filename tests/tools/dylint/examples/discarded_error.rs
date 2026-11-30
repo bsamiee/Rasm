@@ -157,6 +157,15 @@ fn worked(texts: &[&str]) -> u32 {
     }
 }
 
+fn named(found: Result<u32, Bracket>) -> Option<String> {
+    match found {
+        Ok(value) => Some(value.to_string()),
+        Err(_) => None,
+    }
+}
+
+fn named_alternative(text: &str) -> Option<u32> { if let Ok(value) = parse(text) { Some(value.reverse_bits()) } else { None } }
+
 fn bracketed(found: Result<u32, Bracket>) -> Result<Option<u32>, Bracket> {
     match found {
         Ok(value) => Ok(Some(value)),
@@ -235,6 +244,20 @@ fn opaque_saturation(read: impl FnOnce() -> Result<u8, TryFromIntError>) -> u8 {
 fn reversed_saturation(value: i64) -> i8 { i8::try_from(value).unwrap_or_else(|_| if value < 0 { i8::MAX } else { i8::MIN }) } //~ discarded_error
 
 fn narrowed(value: i64) -> u8 { u8::try_from(value).map_or_default(|_| u8::MAX) } //~ discarded_error
+
+fn saturated_at_edge(count: u64, length: u128, signed: i64) -> (i32, i64, u64, u64) {
+    (i32::try_from(count).unwrap_or(i32::MAX), i64::try_from(length).unwrap_or_else(|_| i64::MAX), u64::try_from(signed).unwrap_or(0), u64::try_from(signed).unwrap_or_default())
+}
+
+fn saturated_at_bound(count: u64, ceiling: i32, budget: u32) -> (i32, u32, u32) {
+    (i32::try_from(count).unwrap_or(ceiling).clamp(1, ceiling), u32::try_from(count).map_or(budget, |held| held.min(budget)), u32::try_from(count).unwrap_or(budget).min(budget))
+}
+
+fn saturated_upward(signed: i64) -> u64 { u64::try_from(signed).unwrap_or(u64::MAX) } //~ discarded_error
+
+fn saturated_at_floor(count: u64, ceiling: i32) -> i32 { i32::try_from(count).unwrap_or(ceiling).clamp(ceiling, i32::MAX) } //~ discarded_error
+
+fn saturated_below(count: u64, budget: u32) -> u32 { u32::try_from(count).map_or(budget, |held| held.max(budget)) } //~ discarded_error
 
 fn absent(value: Option<u32>) -> u32 { value.unwrap_or(0) }
 
@@ -402,7 +425,8 @@ fn main() {
     black_box(&(single(&[16]), single_batch(&[vec![16]]), locked(&Mutex::new(17)), worked(&["18", "19"]), PARSED, asserted("23")));
     black_box(&(rejected(Record::default()), rejected_absence(Record::default()), Record { closed: true }.step().map_err(|error| error.value)));
     black_box(&(partial(25), partial_mapped(26), conversion_outcomes(27)));
-    black_box(&(bracketed(Err(Bracket::Unbracketed { lower: 1, upper: 2 })), bracketed(Err(Bracket::Empty))));
+    black_box(&(bracketed(Err(Bracket::Unbracketed { lower: 1, upper: 2 })), bracketed(Err(Bracket::Empty)), named(Err(Bracket::Empty)), named_alternative("32")));
+    black_box(&(saturated_at_edge(33, 34, -35), saturated_at_bound(36, 37, 38), saturated_upward(-39), saturated_at_floor(40, 41), saturated_below(42, 43)));
     black_box(&(native_saturation(-28), opaque_saturation(|| u8::try_from(29_i64)), reversed_saturation(-30)));
     black_box(&(local_singleton(Err(Refusal::Reserved)), foreign_singleton(Err(SingleError)), singleton_items([Ok(31), Err(Refusal::Reserved)]), singleton_translation(Err(Refusal::Reserved))));
     black_box(&(open_error(Err(OpenError::default())), dropped_error(Err(DroppedError)), multiple_causes(Err(Reason::Closed)), singleton_outcomes(|| Err(SingleError))));

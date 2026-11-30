@@ -6,7 +6,7 @@ use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 
-use super::{UntypedKind, failing, has_single_failure_cause, singular, unread, untyped_kind};
+use super::{UntypedKind, failing, failure_cause, singular, unread, untyped_kind};
 use crate::{constructed, expanded_externally, impl_owner, is_error, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -28,7 +28,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && failing(cx, error)
             && let text = matches!(untyped_kind(cx, error), Some(UntypedKind::Text))
             && !(text && constructed(cx.typeck_results(), built).is_some_and(|(variant, _)| !variant.fields.is_empty()))
-            && !((has_single_failure_cause(cx, receiver) || error.ty_adt_def().is_some_and(|adt| !adt.did().is_local()) && singular(cx, error))
+            && !((failure_cause(cx, receiver).is_some() || error.ty_adt_def().is_some_and(|adt| !adt.did().is_local()) && singular(cx, error))
                 && result_parts(cx, cx.typeck_results().expr_ty(expr)).is_some_and(|(_, translated)| is_error(cx, translated) && untyped_kind(cx, translated).is_none()))
             && !is_from_proc_macro(cx, expr)
         {

@@ -1,6 +1,7 @@
 use core::ops::ControlFlow;
 use std::borrow::Cow;
 
+use clippy_utils::consts::{ConstEvalCtxt, Constant};
 use clippy_utils::diagnostics::span_lint_hir_and_then;
 use clippy_utils::macros::root_macro_call;
 use clippy_utils::paths::PathNS;
@@ -8,18 +9,20 @@ use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
 use clippy_utils::ty::{get_iterator_item_ty, is_copy};
 use clippy_utils::usage::local_used_after_expr;
 use clippy_utils::visitors::{contains_break_or_continue, find_all_ret_expressions, for_each_expr_without_closures, is_const_evaluatable, is_local_used};
-use clippy_utils::{ExprUseNode, contains_return, fn_def_id, get_enclosing_block, get_expr_use_site, get_parent_expr, is_from_proc_macro, is_inside_always_const_context, peel_blocks, sym};
+use clippy_utils::{
+    ExprUseNode, contains_return, eq_expr_value, fn_def_id, get_enclosing_block, get_expr_use_site, get_parent_expr, is_from_proc_macro, is_inside_always_const_context, peel_blocks, sym,
+};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::{FxHashMap, FxHashSet};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
-use rustc_hir::{Block, Expr, ExprKind, HirId, LetStmt, LocalSource, MatchSource, Pat, PatKind, Stmt, StmtKind};
+use rustc_hir::{Block, Expr, ExprKind, HirId, LetStmt, LocalSource, MatchSource, Param, Pat, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
-use rustc_middle::ty::{Ty, TyCtxt};
+use rustc_middle::ty::{self, Ty, TyCtxt};
 use rustc_span::Span;
 
-use super::{body_output, has_single_failure_cause, singular, unread, untyped_kind};
+use super::{Cause, body_output, failure_cause, singular, unread, untyped_kind};
 use crate::{associated_trait, expanded_externally, fn_item_value, impl_owner, is_error, path, paths, pointee, resolve, result_parts};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -59,7 +62,7 @@ pub(crate) struct Pass {
 lint! {
     Pass;
     DISCARDED_ERROR:
-        "`Result` errors replaced by a fallback, success, or `None`, skipped by a pattern or iteration, tested into a `bool` outside a body returning `bool`, or dropped by a statement or `Err(_)`",
+        "`Result` errors replaced by a non-saturating fallback, success, or `None`, skipped by a pattern or loop, tested into a `bool` outside a `bool` body, or dropped by a statement or `Err(_)`",
 }
 
 impl Pass {
@@ -166,6 +169,44 @@ fn skipped(cx: &LateContext<'_>, pattern: &Pat<'_>, struct_rest: bool) -> bool {
     found
 }
 
+fn saturates<'tcx>(cx: &LateContext<'tcx>, call: &'tcx Expr<'tcx>, receiver: &'tcx Expr<'tcx>, arguments: &'tcx [Expr<'tcx>]) -> bool {
+    let typeck = cx.typeck_results();
+    let (Some(cause), Some(method), Some((held, _))) = (failure_cause(cx, receiver), fn_def_id(cx, call), result_parts(cx, typeck.expr_ty_adjusted(receiver).peel_refs())) else {
+        return false;
+    };
+    let edge = match (cause, held.kind()) {
+        (Cause::Above, ty::Uint(_)) => Some(held.int_size_and_signed(cx.tcx).0.unsigned_int_max()),
+        (Cause::Above, ty::Int(_)) => Some(held.int_size_and_signed(cx.tcx).0.signed_int_max().cast_unsigned()),
+        (Cause::Below, _) => Some(0),
+        (Cause::Above | Cause::Layout, _) => None,
+    };
+    let bounding = |site: &'tcx Expr<'tcx>| {
+        let ExprKind::MethodCall(_, base, limits, _) = site.kind else { return None };
+        let bounded = fn_def_id(cx, site).filter(|bounded| associated_trait(cx.tcx, *bounded).is_diag_item(cx, sym::Ord))?;
+        match (cx.tcx.item_name(bounded), cause, limits) {
+            (sym::min, Cause::Above, [bound]) | (sym::max, Cause::Below, [bound]) | (sym::clamp, Cause::Above, [_, bound]) | (sym::clamp, Cause::Below, [bound, _]) => Some((base, bound)),
+            _ => None,
+        }
+    };
+    let bound_after = || get_parent_expr(cx, call).and_then(bounding).filter(|(base, _)| base.hir_id == call.hir_id).map(|(_, bound)| bound);
+    let bound_inside = |mapper: &'tcx Expr<'tcx>| {
+        let ExprKind::Closure(closure) = mapper.kind else { return None };
+        let body = cx.tcx.hir_body(closure.body);
+        let [Param { pat: Pat { kind: PatKind::Binding(_, binding, _, None), .. }, .. }] = body.params else { return None };
+        bounding(peel_blocks(body.value)).filter(|(base, _)| base.res_local_id() == Some(*binding)).map(|(_, bound)| bound)
+    };
+    let at_edge = |value: &Expr<'_>| matches!((edge, ConstEvalCtxt::new(cx).eval(value)), (Some(edge), Some(Constant::Int(bits))) if bits == edge);
+    let at_bound = |value: &Expr<'_>, bound: Option<&Expr<'_>>| bound.is_some_and(|bound| eq_expr_value(cx, call.span.ctxt(), bound, value));
+    match (cx.tcx.item_name(method), arguments) {
+        (sym::unwrap_or, [value]) => at_edge(value) || at_bound(value, bound_after()),
+        (sym::unwrap_or_else, [handler]) => unread(cx, handler).is_some_and(|value| at_edge(value) || at_bound(value, bound_after())),
+        (sym::unwrap_or_default, []) => edge == Some(0),
+        (sym::map_or, [value, mapper]) => at_bound(value, bound_inside(mapper)),
+        (sym::map_or_else, [handler, mapper]) => unread(cx, handler).is_some_and(|value| at_bound(value, bound_inside(mapper))),
+        _ => false,
+    }
+}
+
 fn report<'tcx>(cx: &LateContext<'tcx>, node: HirId, span: Span, discard: Discard, label: &str, error: Ty<'tcx>) {
     const HANDLED: &str = "match the `Result`, handle each error the caller acts on, and return the rest with `?`";
     let error = with_forced_trimmed_paths!(error.to_string());
@@ -197,7 +238,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             ExprKind::Block(Block { stmts: [Stmt { kind: StmtKind::Semi(left), .. }], expr: None, .. }, _) => matches!(left.kind, ExprKind::Continue(_) | ExprKind::Ret(None)),
             _ => false,
         };
-        let fallback = |body: &'tcx Expr<'tcx>| is_const_evaluatable(cx.tcx, typeck, body) || fn_def_id(cx, peel_blocks(body)).is_diag_item(cx, sym::default_fn);
+        let absent = |body: &Expr<'_>| {
+            let body = peel_blocks(body);
+            matches!(body.kind, ExprKind::Path(qpath) if cx.qpath_res(&qpath, body.hir_id).ctor_parent(cx).is_lang_item(cx, LangItem::OptionNone))
+        };
+        let fallback = |body: &'tcx Expr<'tcx>| !absent(body) && (is_const_evaluatable(cx.tcx, typeck, body) || fn_def_id(cx, peel_blocks(body)).is_diag_item(cx, sym::default_fn));
         let gated = |gate, receiver: &'tcx Expr<'tcx>, arguments: &'tcx [Expr<'tcx>], call: &'tcx Expr<'tcx>| match gate {
             Gate::Always => true,
             Gate::Unread => arguments.first().is_some_and(|handler| unread(cx, handler).is_some()) || typeck.expr_ty_adjusted(receiver).peel_refs().is_diag_item(cx, sym::Option),
@@ -205,7 +250,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 let body = unread(cx, value).unwrap_or_else(|| peel_blocks(value));
                 if typeck.expr_ty_adjusted(receiver).peel_refs().is_diag_item(cx, sym::Option) {
                     !find_all_ret_expressions(cx, body, |leaf| match leaf.kind {
-                        ExprKind::Path(qpath) => cx.qpath_res(&qpath, leaf.hir_id).ctor_parent(cx).is_lang_item(cx, LangItem::OptionNone),
+                        ExprKind::Path(_) => absent(leaf),
                         ExprKind::Call(_, [argument]) =>
                             fn_def_id(cx, leaf).ctor_parent(cx).is_lang_item(cx, LangItem::ResultErr)
                                 && result_parts(cx, typeck.expr_ty(leaf)).is_some_and(|(_, translated)| is_error(cx, translated) && untyped_kind(cx, translated).is_none())
@@ -241,7 +286,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             ExprKind::MethodCall(segment, receiver, arguments, _)
                 if let Some(&Some((discard, gate))) = fn_def_id(cx, expr).and_then(|method| self.methods.get(&method))
                     && let Some(error) = self.failure(cx, receiver, expr)
-                    && gated(gate, receiver, arguments, expr) =>
+                    && gated(gate, receiver, arguments, expr)
+                    && !saturates(cx, expr, receiver, arguments) =>
                 Some((segment.ident.span.to(expr.span.shrink_to_hi()), discard, Cow::Borrowed(segment.ident.as_str()), error)),
             ExprKind::Path(_)
                 if let Some(Some((Discard::Absence, _))) = fn_item_value(cx, expr).and_then(|function| self.methods.get(&function))
@@ -294,8 +340,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let singleton = singular(cx, error);
             if !singleton
                 && !matches!(expr.kind, ExprKind::MethodCall(_, receiver, [], _)
-                        if matches!(receiver.kind, ExprKind::Call(function, ..) if has_single_failure_cause(cx, function))
-                            || has_single_failure_cause(cx, receiver))
+                        if matches!(receiver.kind, ExprKind::Call(function, ..) if failure_cause(cx, function).is_some())
+                            || failure_cause(cx, receiver).is_some())
             {
                 return Some((span, discard, label, error, expr));
             }
