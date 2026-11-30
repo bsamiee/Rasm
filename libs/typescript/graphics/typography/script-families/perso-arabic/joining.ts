@@ -2,8 +2,11 @@ import { Array, Effect, Option, Order, Result, Schema, SchemaGetter, SchemaIssue
 import { JoiningGroup, JoiningType } from 'icu';
 import type { Calibration, KerningBehavior } from '#/composition/kerning';
 import { TypographyError } from '#/font/error';
+import type { Face } from '#/font/face';
+import { ScriptFamily } from '#/script-families/script-family';
 import { Profile } from '#/shaping/profile';
 import { Span } from '#/shaping/segmentation';
+import { ShapedText } from '#/shaping/shaped-text';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -95,6 +98,16 @@ const nested: Calibration['kern'] = ({ text, preceding, following, left, right, 
         Option.map(({ gap, rise: lifted }) => ({ kerning: Math.min(-correction - gap, stated), rise: lifted / left.bandsPerEm })),
     );
 };
+const drawsJoins = (face: Face) =>
+    [...face.font.face.collectUnicodes()]
+        .values()
+        .filter((point) => JoiningType.forChar(point) === JoiningType.DualJoining)
+        .map((point) => String.fromCodePoint(point))
+        .filter((letter) => Option.contains(ScriptFamily.of(letter), 'perso-arabic'))
+        .some((letter) => {
+            const glyphs = (count: number) => new Set(ShapedText.of(face, ShapedText.Run.make({ text: letter.repeat(count) })).glyphs.map(Struct.get('glyph')));
+            return !glyphs(3).isSubsetOf(glyphs(1));
+        });
 const joinKerning: KerningBehavior = {
     units: (text, word) =>
         Array.window([word.start, ...joins(text, word).flatMap((join) => [join.start, join.end]), word.end], 2)
@@ -104,7 +117,7 @@ const joinKerning: KerningBehavior = {
     calibrated: (face) =>
         Effect.succeed({ fit: Option.none(), kern: nested }).pipe(
             Effect.filterOrFail(
-                () => face.layout.languageSystems.some(({ table, script }) => table === 'GSUB' && script === 'arab'),
+                () => drawsJoins(face),
                 () => TypographyError.unsupported(`Arabic joins of ${Option.getOrElse(Option.firstSomeOf([face.postscriptName, face.fullName, face.family]), () => 'unnamed face')}`),
             ),
         ),

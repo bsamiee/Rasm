@@ -26,7 +26,6 @@ interface Mechanism {
 }
 interface JustificationBehavior {
     readonly mechanism: string;
-    readonly flagged: (run: Item['run'], style: TextStyle) => Item['run'];
     readonly prepared: (measured: Measured) => Measured;
     readonly ranks: (style: TextStyle) => readonly number[];
     readonly mechanisms: (measured: Measured, rank: number) => readonly Omit<Mechanism, 'index'>[];
@@ -109,11 +108,9 @@ const lineWidth = (line: Array.NonEmptyReadonlyArray<Measured>) =>
     );
 const prepared = (item: Item): Measured => {
     const { run, settings } = item;
-    const justification = behaviorOf(item.scriptFamily, 'justification');
     const featured = { ...run, features: Option.isSome(alternate(settings)) ? [new Feature(Layout.justificationAlternates, 0), ...run.features] : run.features };
-    const flagged = Option.match(justification, { onNone: () => featured, onSome: (family) => family.flagged(featured, settings) });
-    const measured = Measured.of(item, ShapedText.converted(flagged, settings));
-    return Option.match(justification, { onNone: () => measured, onSome: (family) => family.prepared(measured) });
+    const measured = Measured.of(item, ShapedText.converted(featured, settings));
+    return Option.match(behaviorOf(item.scriptFamily, 'justification'), { onNone: () => measured, onSome: (family) => family.prepared(measured) });
 };
 const ranks = (line: Array.NonEmptyReadonlyArray<Measured>) =>
     Array.dedupe(

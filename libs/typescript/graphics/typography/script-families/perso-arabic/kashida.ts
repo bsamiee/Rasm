@@ -1,4 +1,4 @@
-import { Array, Function, flow, Match, Number, Option, Order, Predicate, Record, Struct } from 'effect';
+import { Array, Equal, Function, flow, Match, Number, Option, Order, Predicate, Record, Struct } from 'effect';
 import { Feature } from 'harfbuzzjs';
 import type { JoiningGroup } from 'icu';
 import type { JustificationBehavior, Measured } from '#/composition/justification';
@@ -9,7 +9,7 @@ import { Kashida } from '#/script-families/perso-arabic/style';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Profile } from '#/shaping/profile';
 import { Span, words } from '#/shaping/segmentation';
-import type { ShapedText } from '#/shaping/shaped-text';
+import { ShapedText } from '#/shaping/shaped-text';
 import type { TextStyle } from '#/style/text';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -18,6 +18,7 @@ const TATWEEL = 0x6_40;
 const BEH = 0x6_28;
 const MECHANISM = 'kashida';
 const BY_RANK = Order.Struct({ rank: Order.Number, cluster: Order.flip(Order.Number) });
+const SAFE_TO_INSERT = new WeakMap<ShapedText, Map<number, boolean>>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -52,21 +53,56 @@ const candidates = (text: string, join: Span, rows: Exclude<TextStyle['kashida']
         }),
     );
 };
-const kashidaPlaces = (text: string, rows: Parameters<typeof candidates>[2], allowed: (cluster: number) => boolean = Function.constTrue) =>
+const kashidaPlaces = (text: string, rows: Parameters<typeof candidates>[2], allowed: (cluster: number, word: Span) => boolean) =>
     words(text)
-        .map((word) => joins(text, word).flatMap((join) => candidates(text, join, rows).filter(({ cluster }) => allowed(cluster))))
-        .filter(Array.isArrayNonEmpty)
-        .map(Array.min(BY_RANK))
+        .flatMap((word) =>
+            Option.toArray(
+                Array.findFirst(
+                    joins(text, word)
+                        .flatMap((join) => candidates(text, join, rows))
+                        .toSorted(BY_RANK),
+                    ({ cluster }) => allowed(cluster, word),
+                ),
+            ),
+        )
         .toSorted(BY_RANK);
 
 // --- [ELONGATION]
 
 const elongationOf = (settings: Pick<TextStyle, 'kashida'>) => Option.liftPredicate(settings.kashida, Kashida.isAnyOf(['Tatweel', 'Stretched']));
+const lengthened = (run: Measured['run'], chosen: readonly number[], tatweels: number) => {
+    const shifted = (offset: number, precedes: (cluster: number, offset: number) => boolean) => offset + tatweels * chosen.filter((cluster) => precedes(cluster, offset)).length;
+    const text = chosen.reduceRight((inserting, cluster) => `${inserting.slice(0, cluster)}${String.fromCodePoint(TATWEEL).repeat(tatweels)}${inserting.slice(cluster)}`, run.text);
+    const features = run.features.map(({ tag, value, start, end }) => new Feature(tag, value, shifted(start, Number.isLessThanOrEqualTo), Math.min(shifted(end, Number.isLessThan), Feature.GLOBAL_END)));
+    return { shifted, run: { ...run, text, item: Option.map(run.item, ({ start, end }) => Span.make({ start: shifted(start, Number.isLessThanOrEqualTo), end: shifted(end, Number.isLessThan) })), features } };
+};
+const inserted = (measured: Measured, chosen: readonly number[], tatweels: number, scale: number): Measured => {
+    const { shifted, run } = lengthened(measured.run, chosen, tatweels);
+    const scales = [...measured.scales.entries().map(([cluster, ratio]) => [shifted(cluster, Number.isLessThanOrEqualTo), ratio] as const), ...chosen.flatMap((cluster) => Array.makeBy(tatweels, (index) => [shifted(cluster, Number.isLessThan) + index, scale] as const))];
+    const elongated = measured.reshaped(run, new Map(scales));
+    return elongated.gained(MECHANISM, elongated.shaped.advance - measured.shaped.advance);
+};
 const eligible = (measured: Measured, rows: Parameters<typeof kashidaPlaces>[1], stretched: boolean, stage: (typeof rows)[number]['stage']) => {
-    const flagged = (glyph: ShapedText['glyphs'][number]) => glyph.flags.includes('SAFE_TO_INSERT_TATWEEL') || (stretched && measured.face.layout.covers(Layout.justificationAlternates, glyph.glyph));
-    const clusters = new Set(measured.shaped.glyphs.filter(flagged).map(Struct.get('cluster')));
-    const staged = rows.filter((row) => row.stage === stage);
-    return kashidaPlaces(measured.shaped.text, staged, (cluster) => clusters.has(cluster));
+    const { face, settings, run, shaped } = measured;
+    const clusters = new Set(shaped.glyphs.map(Struct.get('cluster')));
+    const alternated = new Set(shaped.glyphs.filter((glyph) => stretched && face.layout.covers(Layout.justificationAlternates, glyph.glyph)).map(Struct.get('cluster')));
+    const safe = SAFE_TO_INSERT.getOrInsertComputed(shaped, () => new Map());
+    const forms = (shaping: Measured['run'], word: Span) => ShapedText.of(face, { ...shaping, item: Option.some(word) }, settings).glyphs.map(Struct.omit(['flags']));
+    return kashidaPlaces(
+        shaped.text,
+        rows.filter((row) => row.stage === stage),
+        (cluster, word) =>
+            clusters.has(cluster) &&
+            (alternated.has(cluster) ||
+                safe.getOrInsertComputed(cluster, () =>
+                    Equal.equals(
+                        forms(run, word),
+                        forms(lengthened(run, [cluster], 1).run, Span.make({ start: word.start, end: word.end + 1 }))
+                            .filter((glyph) => glyph.cluster !== cluster)
+                            .map((glyph) => ({ ...glyph, cluster: glyph.cluster > cluster ? glyph.cluster - 1 : glyph.cluster })),
+                    ),
+                )),
+    );
 };
 const reached = (measured: Measured, rows: Parameters<typeof eligible>[1], stretched: boolean, rank: number) =>
     eligible(measured, rows, stretched, 'line')
@@ -82,15 +118,6 @@ const solved = ({ lower, upper, limit }: Exclude<TextStyle['kashida'], { readonl
         },
     });
     return Option.liftPredicate(fitted, (solution) => solution.count > 0);
-};
-const inserted = (measured: Measured, chosen: readonly number[], tatweels: number, scale: number): Measured => {
-    const shifted = (offset: number, precedes: (cluster: number, offset: number) => boolean) => offset + tatweels * chosen.filter((cluster) => precedes(cluster, offset)).length;
-    const { run } = measured;
-    const text = chosen.reduceRight((inserting, cluster) => `${inserting.slice(0, cluster)}${String.fromCodePoint(TATWEEL).repeat(tatweels)}${inserting.slice(cluster)}`, measured.shaped.text);
-    const scales = [...measured.scales.entries().map(([cluster, ratio]) => [shifted(cluster, Number.isLessThanOrEqualTo), ratio] as const), ...chosen.flatMap((cluster) => Array.makeBy(tatweels, (index) => [shifted(cluster, Number.isLessThan) + index, scale] as const))];
-    const features = run.features.map(({ tag, value, start, end }) => new Feature(tag, value, shifted(start, Number.isLessThanOrEqualTo), Math.min(shifted(end, Number.isLessThan), Feature.GLOBAL_END)));
-    const elongated = measured.reshaped({ ...run, text, item: Option.map(run.item, ({ start, end }) => Span.make({ start: shifted(start, Number.isLessThanOrEqualTo), end: shifted(end, Number.isLessThan) })), features }, new Map(scales));
-    return elongated.gained(MECHANISM, elongated.shaped.advance - measured.shaped.advance);
 };
 const tatweeled = (measured: Measured, elongation: Parameters<typeof solved>[0], clusters: readonly number[], room: Option.Option<number>) =>
     Option.gen(function* () {
@@ -109,7 +136,6 @@ const probed = (current: Measured, cluster: number, left: number) => {
 
 // --- [JUSTIFICATION]
 
-const kashidaFlagged = (run: Measured['run'], settings: Pick<TextStyle, 'kashida'>): Measured['run'] => Option.match(elongationOf(settings), { onNone: () => run, onSome: () => ({ ...run, flags: Array.union(run.flags, ['PRODUCE_SAFE_TO_INSERT_TATWEEL' as const]) }) });
 const kashidaPrepared = (measured: Measured) =>
     Option.match(elongationOf(measured.settings), {
         onNone: () => measured,
@@ -130,7 +156,6 @@ const kashidaMechanisms = (measured: Measured, rank: number) =>
     });
 const kashidaJustification: JustificationBehavior = {
     mechanism: MECHANISM,
-    flagged: kashidaFlagged,
     prepared: kashidaPrepared,
     ranks: kashidaRanks,
     mechanisms: kashidaMechanisms,
