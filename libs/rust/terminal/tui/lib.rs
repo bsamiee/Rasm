@@ -179,7 +179,18 @@ where
             let (failures, stepped, filter) = match entering {
                 Err(source) => (vec![P::Error::from(session::failed(Operation::Enter)(source))], level, filter),
                 Ok(terminal) => {
-                    let Session { terminal: _, program: _, pane: _, level: stepped, logs: _, filter, effects: _, held: _, failures } = executor::block_on_stream(inputs.as_mut())
+                    let Session {
+                        terminal: _,
+                        program: _,
+                        pane: _,
+                        level: stepped,
+                        logs: _,
+                        filter,
+                        effects: _,
+                        #[cfg(unix)]
+                        held: _,
+                        failures,
+                    } = executor::block_on_stream(inputs.as_mut())
                         .try_fold(
                             Session {
                                 terminal,
@@ -189,6 +200,7 @@ where
                                 logs: TuiWidgetState::new().set_default_display_level(level),
                                 filter,
                                 effects,
+                                #[cfg(unix)]
                                 held: Arc::clone(&held),
                                 failures: Vec::new(),
                             },

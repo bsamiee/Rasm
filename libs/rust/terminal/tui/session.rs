@@ -4,6 +4,7 @@ use core::ops::ControlFlow;
 use std::collections::VecDeque;
 use std::error::Report;
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
 
@@ -77,6 +78,7 @@ where P: Program
     pub(crate) logs: TuiWidgetState,
     pub(crate) filter: Filter,
     pub(crate) effects: Effects<P>,
+    #[cfg(unix)]
     pub(crate) held: Arc<Held>,
     pub(crate) failures: Vec<P::Error>,
 }
