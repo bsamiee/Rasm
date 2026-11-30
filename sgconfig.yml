@@ -14,10 +14,7 @@ customLanguages:
     csharplang:
         libraryPath:
             aarch64-apple-darwin: node_modules/tree-sitter-c-sharp/prebuilds/darwin-arm64/tree-sitter-c-sharp.node
-            x86_64-apple-darwin: node_modules/tree-sitter-c-sharp/prebuilds/darwin-x64/tree-sitter-c-sharp.node
-            aarch64-unknown-linux-gnu: node_modules/tree-sitter-c-sharp/prebuilds/linux-arm64/tree-sitter-c-sharp.node
             x86_64-unknown-linux-gnu: node_modules/tree-sitter-c-sharp/prebuilds/linux-x64/tree-sitter-c-sharp.node
-            aarch64-pc-windows-msvc: node_modules/tree-sitter-c-sharp/prebuilds/win32-arm64/tree-sitter-c-sharp.node
             x86_64-pc-windows-msvc: node_modules/tree-sitter-c-sharp/prebuilds/win32-x64/tree-sitter-c-sharp.node
         languageSymbol: tree_sitter_c_sharp
         extensions: [cs]
@@ -44,10 +41,7 @@ customLanguages:
     tsxlang:
         libraryPath:
             aarch64-apple-darwin: node_modules/tree-sitter-typescript/prebuilds/darwin-arm64/tree-sitter-typescript.node
-            x86_64-apple-darwin: node_modules/tree-sitter-typescript/prebuilds/darwin-x64/tree-sitter-typescript.node
-            aarch64-unknown-linux-gnu: node_modules/tree-sitter-typescript/prebuilds/linux-arm64/tree-sitter-typescript.node
             x86_64-unknown-linux-gnu: node_modules/tree-sitter-typescript/prebuilds/linux-x64/tree-sitter-typescript.node
-            aarch64-pc-windows-msvc: node_modules/tree-sitter-typescript/prebuilds/win32-arm64/tree-sitter-typescript.node
             x86_64-pc-windows-msvc: node_modules/tree-sitter-typescript/prebuilds/win32-x64/tree-sitter-typescript.node
         languageSymbol: tree_sitter_tsx
         extensions: [ts, tsx, mts, cts, js, jsx, mjs, cjs]
