@@ -145,6 +145,7 @@ mise installs every tool, `[env]` holds process variables, and `[bootstrap]` hol
 - `.config/mise/locks/` holds the dependency lock mise writes for each npm and PyPI tool row, and a locked install fails without it
 - Checkers a uv or pnpm catalog can hold sit there, never in an npm or PyPI tool row
 - `hk check` runs `mise lock --check` under no environment, `ci`, `ci-linux`, and `ci-llvm`, as a row its lock lacks fails every locked install
+- `[env]` rows calling `exec()` take no `tools = true`, which multiplies their cost in every mise process, and run commands of the inherited PATH
 - `Doppler` project `rasm` and 1Password `op` hold every secret
 
 ## [05]-[WORKSPACES]

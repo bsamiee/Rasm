@@ -59,7 +59,7 @@ Task runs and their order:
 ## [05]-[REMOTE_CACHE]
 
 Remote cache clients and the inputs deciding which machines share a result:
-- Owner's Mac reads Doppler `dev` through mise `[env]`, and uses its local cache while `dev` holds no row
+- Owner's Mac reads Doppler `dev` through mise `[env]` with the `doppler` of its inherited PATH, and uses its local cache while `dev` holds no row
 - Owner's Mac and CI jobs share one remote cache, and results serve each machine with matching hash inputs, row `macOS` the Mac's Swift and Xcode tasks
 - .NET targets but format hash `CI`, as MSBuild sets properties under it
 - Vitest targets hash no `CI`, as their executor refuses `.only` and writes no missing snapshot on every machine
