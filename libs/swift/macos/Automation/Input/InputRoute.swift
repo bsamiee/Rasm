@@ -115,7 +115,8 @@ extension InputRoute {
             return chords.contains(chord) ? "key code \(chord.x) with \(held.map(\.rawValue).formatted())" : nil
         }
         guard claimed.isEmpty else { throw ApplicationFailure(subject: "\(claimed.formatted()) on the \(subject)", reason: .systemShortcut) }
-        let focus: (front: pid_t?, keyFocus: pid_t?)? = tapped ? WindowServerConnection.focusedProcesses() : nil
+        let focused = WindowServerConnection.focusedProcesses()
+        let focus: (front: pid_t?, keyFocus: pid_t?)? = try tapped ? (focused.front.get(), focused.keyFocus.get()) : nil
         if let focus, pointing, focus.front != process {
             throw ApplicationFailure(subject: subject, reason: .frontElsewhere(focus.front.flatMap(NSRunningApplication.init(processIdentifier:))?.localizedName))
         }
@@ -156,8 +157,8 @@ extension InputRoute {
         let joined: CGError = authenticated ? unsafe connectionOfSerial(mainConnection(), &serial, &receiving) : .success
         let versioned: CGError = authenticated && joined == .success ? unsafe processAndVersionOfConnection(receiving, &reported, &version) : joined
         guard versioned == .success else { throw ApplicationFailure(subject: "window-server version of the application receiving the \(subject)", reason: .windowServer(versioned)) }
-        let receivingIsActive = { () -> Bool in
-            WindowServerConnection.focusedProcesses().front.map { front in front == receiver } ?? (NSRunningApplication(processIdentifier: receiver)?.isActive == true)
+        let receivingIsActive = { () throws(ApplicationFailure) -> Bool in
+            try WindowServerConnection.focusedProcesses().front.get().map { (front: pid_t) -> Bool in front == receiver } ?? (NSRunningApplication(processIdentifier: receiver)?.isActive == true)
         }
         let flags: [(CGKeyCode, CGEventFlags)] = Modifier.allCases.map { (modifier: Modifier) -> (CGKeyCode, CGEventFlags) in (modifier.key.code, modifier.key.flag) }
         let modifiers: [CGKeyCode: CGEventFlags] = Dictionary(uniqueKeysWithValues: flags)
@@ -175,7 +176,7 @@ extension InputRoute {
         let releasing: Bool = !edges.isEmpty && edges.allSatisfy { (edge: (contact: SIMD2<Int64>, down: Bool)?) -> Bool in edge?.down == false }
         guard !Task.isCancelled || releasing else { throw cancelled }
         let activation: CGEvent? = try focused.flatMap { (window: CGWindowID) throws(ApplicationFailure) -> CGEvent? in
-            guard !receivingIsActive() else { return nil }
+            guard try !receivingIsActive() else { return nil }
             guard let record = CGEvent(source: nil) else { throw ApplicationFailure(subject: "focus record of the \(subject)", reason: .refused) }
             record.type = appKitDefinedEventType
             record.setIntegerValueField(windowNumberField, value: Int64(window))
@@ -222,12 +223,10 @@ extension InputRoute {
         } catch {
             observed = .failure(error)
         }
-        let closed: CGError
-        if let activation, !receivingIsActive() {
+        let closed: Result<CGError, ApplicationFailure> = Result { () throws(ApplicationFailure) -> CGError in
+            guard let activation, try !receivingIsActive() else { return .success }
             activation.setIntegerValueField(compoundSubtypeField, value: Int64(NSEvent.EventSubtype.applicationDeactivated.rawValue))
-            closed = unsafe postEventRecord(&serial, recordPointer(activation))
-        } else {
-            closed = .success
+            return unsafe postEventRecord(&serial, recordPointer(activation))
         }
         let restored: Bool = await withTaskCancellationShield { () async -> Bool in
             guard let pointer, let resting else { return true }
@@ -243,7 +242,12 @@ extension InputRoute {
             move?.post(tap: .cghidEventTap)
             return move != nil
         }
-        let unclosed: ApplicationFailure? = closed == .success ? nil : ApplicationFailure(subject: "defocus record of the \(subject)", reason: .windowServer(closed))
+        let unclosed: ApplicationFailure? =
+            switch closed {
+                case .success(.success): nil
+                case .success(let refused): ApplicationFailure(subject: "defocus record of the \(subject)", reason: .windowServer(refused))
+                case .failure(let failure): failure
+            }
         let unrestored: ApplicationFailure? = restored ? nil : ApplicationFailure(subject: "pointer restore after the \(subject)", reason: .refused)
         return (try observed.get(), unclosed ?? unrestored)
     }

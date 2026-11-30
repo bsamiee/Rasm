@@ -145,7 +145,8 @@ package final class PermittedFrontList: Sendable {
         excluding target: @escaping @Sendable (NSRunningApplication) -> Bool,
         _ body: () async throws(Failure) -> Value,
     ) async throws(ApplicationFailure) -> (value: Result<Value, Failure>, released: Result<Void, ApplicationFailure>) {
-        let (front, keyFocus): (pid_t?, pid_t?) = WindowServerConnection.focusedProcesses()
+        let focused = WindowServerConnection.focusedProcesses()
+        let (front, keyFocus): (pid_t?, pid_t?) = (try focused.front.get(), try focused.keyFocus.get())
         let holders: [NSRunningApplication] = [front, keyFocus].compactMap { (process: pid_t?) -> NSRunningApplication? in process.flatMap(NSRunningApplication.init(processIdentifier:)) }
         guard !holders.contains(where: target) else { return (await Result { () async throws(Failure) -> Value in try await body() }, .success(())) }
         let (id, watched): (UUID, FileHandle) = try (UUID(), Self.open([.eventOnly]))
@@ -352,7 +353,8 @@ final class WindowServerConnection: Sendable {
             source = unsafe CFMachPortCreateWithPort(nil, events, drain, &described, nil).flatMap { port in CFMachPortCreateRunLoopSource(nil, port, 0) }.map(RunLoopSource.init)
             return source != nil
         }
-        guard refused == nil, drained else { throw ApplicationFailure(subject: "Registering for window server notices", reason: .windowServer(refused ?? .failure)) }
+        if let refused { throw ApplicationFailure(subject: "Registering for window server notices", reason: .windowServer(refused)) }
+        guard drained else { throw ApplicationFailure(subject: "Run loop source of window server notices", reason: .refused) }
     }
 
     deinit {
@@ -365,9 +367,10 @@ final class WindowServerConnection: Sendable {
         }
     }
 
-    static func focusedProcesses() -> (front: pid_t?, keyFocus: pid_t?) {
+    static func focusedProcesses() -> (front: Result<pid_t?, ApplicationFailure>, keyFocus: Result<pid_t?, ApplicationFailure>) {
         let focused = focusedSerials()
-        return (focused.front[case: \.success].flatMap(\.self).flatMap(processOfSerial), focused.keyFocus[case: \.success].flatMap(\.self).flatMap(processOfSerial))
+        let process = { (serial: ProcessSerialNumber?) -> pid_t? in serial.flatMap(processOfSerial) }
+        return (focused.front.map(process), focused.keyFocus.map(process))
     }
 
     func notices(of notifications: Set<WindowNotification>, from owner: pid_t? = nil) -> AsyncStream<Result<Notice, ApplicationFailure>> {

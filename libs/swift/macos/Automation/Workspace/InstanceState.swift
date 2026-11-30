@@ -203,10 +203,14 @@ extension InstanceState.Activity {
 
     static func statusItems(hostedIn windows: [pid_t: [InstanceState.Window]]) throws(ApplicationFailure) -> [pid_t: Int] {
         let counts: [[pid_t: Int]] = try statusBars(in: windows).map { bar throws(ApplicationFailure) -> [pid_t: Int] in
-            let shown: [AXUIElement] = try AXUIElementCreateApplication(bar.host).elements(kAXWindowsAttribute).filter { window in window.window == bar.number }
-            let items: [AXUIElement] = Array(try shown.map { window throws(ApplicationFailure) -> [AXUIElement] in try window.elements(kAXChildrenAttribute) }.joined())
-            let owners: [pid_t?] = try items.map { item throws(ApplicationFailure) -> pid_t? in try (item.elements(kAXChildrenAttribute).first ?? item).process }
-            return Dictionary(owners.compactMap(\.self).map { owner in (owner, 1) }, uniquingKeysWith: +)
+            do throws(ApplicationFailure) {
+                let shown: [AXUIElement] = try AXUIElementCreateApplication(bar.host).elements(kAXWindowsAttribute).filter { window in window.window == bar.number }
+                let items: [AXUIElement] = Array(try shown.map { window throws(ApplicationFailure) -> [AXUIElement] in try window.elements(kAXChildrenAttribute) }.joined())
+                let owners: [pid_t?] = try items.map { item throws(ApplicationFailure) -> pid_t? in try (item.elements(kAXChildrenAttribute).first ?? item).process }
+                return Dictionary(owners.compactMap(\.self).map { owner in (owner, 1) }, uniquingKeysWith: +)
+            } catch  where error.reason.is(\.notOpen) {
+                return [:]
+            }
         }
         return counts.reduce(into: [:]) { merged, bar in merged.merge(bar, uniquingKeysWith: max) }
     }

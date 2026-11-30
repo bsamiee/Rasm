@@ -17,7 +17,7 @@ package struct ApplicationFailure: ModuleError, Equatable {
         case outsideClaim
         case quarantined(Installation.Quarantine, NSError)
         case unanswered
-        case unansweredMayHaveRun(ActStep)
+        case unansweredMayHaveRun
         case notOpen(nearest: [String])
         case disabled
         case secureField
@@ -56,6 +56,11 @@ package struct ApplicationFailure: ModuleError, Equatable {
         case unmatched(Unmatched)
     }
 
+    package enum Call: Sendable {
+        case read
+        case action
+    }
+
     package let subject: String
     package let reason: Reason
 
@@ -86,7 +91,7 @@ extension ApplicationFailure {
         self.init(subject: subject, reason: (cause as? Errno).map(Reason.system) ?? .foundation(cause as NSError))
     }
 
-    init(_ error: AXError, subject: String, process: pid_t?, answering action: ActStep? = nil, otherwise: (() -> Self)? = nil) {
+    init(_ error: AXError, subject: String, process: pid_t?, call: Call = .read, otherwise: (() -> Self)? = nil) {
         let classified: Bool = [AXError.cannotComplete, AXError.invalidUIElement].contains(error)
         let probe = { (process: pid_t) -> Result<ProcessInstance, Errno> in Result(catching: { () throws(Errno) -> ProcessInstance in try ProcessInstance(of: process) }) }
         let probed: Result<ProcessInstance, Errno>? = classified ? process.map(probe) : nil
@@ -94,12 +99,13 @@ extension ApplicationFailure {
         let exited: Bool = probed == gone
         let refused: () -> Self = otherwise ?? { Self(subject: subject, reason: .accessibility(error)) }
         self =
-            switch (error, exited) {
-                case (.apiDisabled, _): Grant.accessibility.missing.map { (missing: PrivacyFailure) -> Self in Self(subject: subject, reason: .privacy(missing)) } ?? refused()
-                case (.cannotComplete, true), (.invalidUIElement, true): Self(subject: subject, reason: .system(.noSuchProcess))
-                case (.cannotComplete, false): Self(subject: subject, reason: action.map(Reason.unansweredMayHaveRun) ?? .unanswered)
-                case (.invalidUIElement, false): Self(subject: subject, reason: .notOpen(nearest: []))
-                case (_, _): refused()
+            switch (error, exited, call) {
+                case (.apiDisabled, _, _): Grant.accessibility.missing.map { (missing: PrivacyFailure) -> Self in Self(subject: subject, reason: .privacy(missing)) } ?? refused()
+                case (.cannotComplete, true, _), (.invalidUIElement, true, _): Self(subject: subject, reason: .system(.noSuchProcess))
+                case (.cannotComplete, false, .action): Self(subject: subject, reason: .unansweredMayHaveRun)
+                case (.cannotComplete, false, .read): Self(subject: subject, reason: .unanswered)
+                case (.invalidUIElement, false, _): Self(subject: subject, reason: .notOpen(nearest: []))
+                case (_, _, _): refused()
             }
     }
 }

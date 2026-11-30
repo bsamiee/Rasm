@@ -454,7 +454,7 @@ extension ActStep {
                         )
                     )
                 case (.some(let sample), .none): .failure(ApplicationFailure(subject: "the point at \(sample)", reason: .noWindow))
-                case (.none, _): .failure(ApplicationFailure(subject: "reading the element's position", reason: .accessibility(.noValue)))
+                case (.none, _): .failure(ApplicationFailure(subject: "position of \(element.name)", reason: .absent))
             }
         let unpressable: Bool =
             switch action {
@@ -473,7 +473,7 @@ extension ActStep {
                 let inner: Plan = try plan(on: pressable[0], presented: presented)
                 guard case .opening(let opening) = inner.course else { return inner }
                 let answer = try InstanceObserver.press(pressable[0], action: opening)
-                guard answer == .success else { throw ApplicationFailure(answer, subject: opening, process: pressable[0].process, answering: self) }
+                guard answer == .success else { throw ApplicationFailure(answer, subject: opening, process: pressable[0].process, call: .action) }
                 return (inner.window ?? read.element.window, .answered(.change), [])
             case (.press, _) where pressable.count > 1:
                 let candidates: [String] = pressable.map(\.name)
@@ -492,7 +492,7 @@ extension ActStep {
                 let named: String? = read.element.actions.contains(action) ? action : read.element.descriptions.first { _, text in text == action }?.key
                 let answer: AXError = named.map { (named: String) -> AXError in AXUIElementPerformAction(element, named as CFString) } ?? .actionUnsupported
                 let pressing: String = action == kAXPressAction ? "the press" : action
-                let refusal = ApplicationFailure(answer, subject: pressing, process: answering, answering: self)
+                let refusal = ApplicationFailure(answer, subject: pressing, process: answering, call: .action)
                 switch (answer, action, click) {
                     case (.success, _, _): return (read.element.window, .proven(.answer), [])
                     case (.actionUnsupported, kAXPressAction, .success(let click)):
@@ -520,9 +520,9 @@ extension ActStep {
                     case (.none, true): return (read.element.window, .proven(.value), [])
                     case (.none, false): throw ApplicationFailure(subject: "the window", reason: .readBack(after.map(Fact.Scalar.rect)))
                     case (.some(let answer), _):
-                        throw ApplicationFailure(answer, subject: "moving the window", process: element.process, answering: self)
+                        throw ApplicationFailure(answer, subject: "moving the window", process: element.process, call: .action)
                 }
-            case (.set(_, let value), _): return try assign(value, to: element, read: read, click: click, presented: presented, accessible: accessible)
+            case (.set(let ref, let value), _): return try assign(value, to: element, at: ref, read: read, click: click, presented: presented, accessible: accessible)
             case (.select(_, let range), _): return try select(range, in: element, read: read, replacing: nil)
             case (.replace(_, let range, let text), _): return try select(range, in: element, read: read, replacing: text)
             case (.input(let contact, _, _, let hold, let modifiers, let schedule, let edges, _), _):
@@ -544,14 +544,15 @@ extension ActStep {
         }
         let selected: Bool = try owner.map { owner throws(ApplicationFailure) in try owner.element.elements(owner.attribute).contains { chosen in CFEqual(chosen, row) } } ?? false
         guard !(written == .success && selected) else { return (read.element.window, .proven(.value), []) }
-        let refusal: ApplicationFailure.Reason =
+        let subject = "selection of \(row.name)"
+        let refusal: ApplicationFailure =
             switch (owner, written) {
-                case (.none, _): .unmatched(Unmatched(subject: "list", query: nil, candidates: selections.keys.sorted()))
-                case (.some, .none): .refused
-                case (.some, .some(.success)): .readBack(nil)
-                case (.some, .some(let answer)): .accessibility(answer)
+                case (.none, _): ApplicationFailure(subject: subject, reason: .unmatched(Unmatched(subject: "list", query: nil, candidates: selections.keys.sorted())))
+                case (.some, .none): ApplicationFailure(subject: subject, reason: .refused)
+                case (.some, .some(.success)): ApplicationFailure(subject: subject, reason: .readBack(nil))
+                case (.some(let owner), .some(let answer)): ApplicationFailure(answer, subject: subject, process: owner.element.process, call: .action)
             }
-        return try (read.element.window, click.get(), [Delivery.Attempt(route: .accessibility, failure: ApplicationFailure(subject: "selecting the row", reason: refusal))])
+        return try (read.element.window, click.get(), [Delivery.Attempt(route: .accessibility, failure: refusal)])
     }
 
     private func select(_ range: TextRange, in element: AXUIElement, read: Read, replacing text: String?) throws(ApplicationFailure) -> Plan {
@@ -626,7 +627,9 @@ extension ActStep {
                 case (false, _, _): try element.read([kAXSelectedTextRangeAttribute]).element.facts[kAXSelectedTextRangeAttribute]?.range
             }
         guard selected == .success, shown?.location == span.location, shown?.length == span.length else {
-            throw ApplicationFailure(subject: "the selection", reason: selected == .success ? .readBack(nil) : .accessibility(selected))
+            throw selected == .success
+                ? ApplicationFailure(subject: "selection of \(element.name)", reason: .readBack(nil))
+                : ApplicationFailure(selected, subject: "selection of \(element.name)", process: element.process, call: .action)
         }
         guard let text else { return (read.element.window, .proven(.value), []) }
         let expected: String = (value as NSString).replacingCharacters(in: span, with: text)
@@ -649,7 +652,8 @@ extension ActStep {
                 Delivery.Attempt(
                     route: .accessibility,
                     failure: written == .success
-                        ? ApplicationFailure(subject: "the text", reason: .readBack(.text(after))) : ApplicationFailure(subject: "replacing the text", reason: .accessibility(written)),
+                        ? ApplicationFailure(subject: "text of \(element.name)", reason: .readBack(.text(after)))
+                        : ApplicationFailure(written, subject: "replacing the text of \(element.name)", process: element.process, call: .action),
                 )
             ],
         )
@@ -746,6 +750,7 @@ extension ActStep {
     private func assign(
         _ target: Fact.Scalar,
         to element: AXUIElement,
+        at ref: Int,
         read: Read,
         click: Result<Course, ApplicationFailure>,
         presented: Bool,
@@ -781,7 +786,7 @@ extension ActStep {
             }
         let step: Double? = read.element.facts[kAXValueIncrementAttribute]?.number.flatMap { (step: Double) -> Double? in step > 0 ? step : nil }
         let toggled = { (tried: [Delivery.Attempt]) throws(ApplicationFailure) -> Plan in
-            let pressed: Plan = try ActStep(.press(ref: 0, action: kAXPressAction), from: from).plan(on: element, presented: presented)
+            let pressed: Plan = try ActStep(.press(ref: ref, action: kAXPressAction), from: from).plan(on: element, presented: presented)
             let readBack: ReadBack = .value(attribute: attribute, before: shown, after: value)
             let course: Course =
                 switch pressed.course {
@@ -800,7 +805,8 @@ extension ActStep {
                 let attempt = Delivery.Attempt(
                     route: .accessibility,
                     failure: answer == .success
-                        ? ApplicationFailure(subject: "the value", reason: .readBack(after)) : ApplicationFailure(subject: "writing the value", reason: .accessibility(answer)),
+                        ? ApplicationFailure(subject: "value of \(element.name)", reason: .readBack(after))
+                        : ApplicationFailure(answer, subject: "writing the value of \(element.name)", process: element.process, call: .action),
                 )
                 switch (answer, after?.states(value, within: step) == true, target.text, value) {
                     case (.success, true, _, _): return (read.element.window, .proven(.value), [])
@@ -808,7 +814,7 @@ extension ActStep {
                     case (_, false, .none, .bool): return try toggled([attempt])
                     case (.success, false, .none, _): throw ApplicationFailure(subject: "the value", reason: .readBack(after))
                     case (_, _, _, _):
-                        throw ApplicationFailure(answer, subject: "writing the value", process: element.process, answering: self)
+                        throw ApplicationFailure(answer, subject: "writing the value", process: element.process, call: .action)
                 }
             case (false, .some(let item), true, _): return try choose(item, on: element, listing: menus, opening: opening, read: read, click: click, presented: presented)
             case (false, _, _, .some(let goal)):
@@ -818,7 +824,7 @@ extension ActStep {
                     let next = try answer == .success ? current()?.number ?? reached : reached
                     held = answer != .success || abs(goal - next) < abs(goal - reached) ? next : nil
                 }
-                guard answer == .success else { throw ApplicationFailure(answer, subject: "stepping the value", process: element.process, answering: self) }
+                guard answer == .success else { throw ApplicationFailure(answer, subject: "stepping the value", process: element.process, call: .action) }
                 let after: Fact.Scalar? = try current()
                 guard after?.states(.number(goal), within: step) == true else { throw ApplicationFailure(subject: "the value", reason: .readBack(after)) }
                 return (read.element.window, .proven(.value), [])
@@ -852,10 +858,13 @@ extension ActStep {
         }
         let items = { (menus: [AXUIElement]) throws(ApplicationFailure) in try labeled(menus.map { menu throws(ApplicationFailure) in try menu.elements(kAXChildrenAttribute) }.flatMap(\.self)) }
         let unmatched = { (cancelling: [AXUIElement], candidates: [String]) -> ApplicationFailure in
-            let cancelled: AXError? = cancelling.map { menu in AXUIElementPerformAction(menu, kAXCancelAction as CFString) }.first { answer in answer != .success }
-            return cancelled.map { answer in
-                ApplicationFailure(subject: "closing the list after \(item.debugDescription) matched none of \(candidates.formatted())", reason: .accessibility(answer))
-            } ?? ApplicationFailure(subject: "the item", reason: .unmatched(Unmatched(subject: "item", query: item, candidates: candidates)))
+            let cancelled: (menu: AXUIElement, answer: AXError)? = cancelling.map { (menu: AXUIElement) -> (menu: AXUIElement, answer: AXError) in
+                (menu, AXUIElementPerformAction(menu, kAXCancelAction as CFString))
+            }
+            .first { (held: (menu: AXUIElement, answer: AXError)) -> Bool in held.answer != .success }
+            return cancelled.map { (held: (menu: AXUIElement, answer: AXError)) -> ApplicationFailure in
+                ApplicationFailure(held.answer, subject: "\(kAXCancelAction) on \(held.menu.name)", process: held.menu.process, call: .action)
+            } ?? ApplicationFailure(subject: "items of \(element.name)", reason: .unmatched(Unmatched(subject: "item", query: item, candidates: candidates)))
         }
         let before: Fact.Scalar? = read.element.facts[kAXValueAttribute]?.scalar
         let listed = try items(menus)
@@ -867,7 +876,7 @@ extension ActStep {
         guard shown.isEmpty else {
             guard let match = shown.first(where: { entry in entry.label == item }) else { throw unmatched(opening == nil ? [] : opened, shown.compactMap(\.label)) }
             let answer = AXUIElementPerformAction(match.element, kAXPressAction as CFString)
-            guard answer == .success else { throw ApplicationFailure(subject: "pressing \(item.debugDescription)", reason: .accessibility(answer)) }
+            guard answer == .success else { throw ApplicationFailure(answer, subject: "press of \(match.element.name)", process: match.element.process, call: .action) }
             let chosen: Course = read.element.role == kAXMenuButtonRole ? .proven(.answer) : .answered(.value(attribute: kAXValueAttribute, before: before, after: .text(item)))
             return (read.element.window, chosen, [])
         }
@@ -906,7 +915,9 @@ extension ActStep {
             return (read.element.window, keyed, tried)
         }
         guard case .success(.posting(let route, let clicked, _)) = click else {
-            throw ApplicationFailure(subject: "focusing the element", reason: written == .success ? .readBack(nil) : .accessibility(written))
+            throw written == .success
+                ? ApplicationFailure(subject: "focus of \(element.name)", reason: .readBack(nil))
+                : ApplicationFailure(written, subject: "focus of \(element.name)", process: element.process, call: .action)
         }
         return (read.element.window, .posting(route: route, inputs: clicked + typed, readBack: readBack), tried)
     }
@@ -1039,8 +1050,9 @@ extension ActStep {
                 let position: [Double] = scrolled?.position ?? []
                 let readBack: ReadBack = position.isEmpty ? ReadBack(contact: contact, edges: edges) : .position(before: position)
                 let served: Bool = landing.map { (landing: Reached) -> Bool in landing.owner != process && landing.element != nil } == true
+                let fronted: pid_t? = try WindowServerConnection.focusedProcesses().front.get()
                 let plain: Bool =
-                    (from == .accessibility || served && WindowServerConnection.focusedProcesses().front != process) && contact == .button(.left) && samples.count == 1
+                    (from == .accessibility || served && fronted != process) && contact == .button(.left) && samples.count == 1
                     && edges == everyEdge && schedule.count == 1 && modifiers.isEmpty && hold == .zero
                 var meaning: AXUIElement? = plain ? landing?.element : nil
                 var (meant, effect): (AXUIElement?, Delivery.Resolved.Effect) = (nil, .pressed)
@@ -1051,12 +1063,10 @@ extension ActStep {
                     let parent: AXUIElement? = read.element.facts[kAXParentAttribute]?.element.map { (id: Int) -> AXUIElement in read.handles[id] }
                     (meaning, meant) = (takes || read.element.role.map([kAXWindowRole, kAXApplicationRole].contains) == true ? nil : parent, takes ? current : nil)
                 }
-                let pressed: Plan? = try meant.map { (meant: AXUIElement) throws(ApplicationFailure) -> Plan in
-                    try ActStep(.press(ref: 0, action: kAXPressAction), from: from).plan(on: meant, presented: false)
-                }
+                let named: Int? = if let meant { await watch.reference(of: meant) } else { nil }
+                let pressed: Plan? = if let meant, let named { try ActStep(.press(ref: named, action: kAXPressAction), from: from).plan(on: meant, presented: false) } else { nil }
                 let answered: Bool = pressed.map { (pressed: Plan) -> Bool in pressed.course.is(\.proven) || pressed.course.is(\.answered) } == true
-                let named: Int? = if let meant, answered { await watch.reference(of: meant) } else { nil }
-                resolution = named.map { (ref: Int) -> Delivery.Resolved in Delivery.Resolved(ref: ref, effect: effect) }
+                resolution = answered ? named.map { (ref: Int) -> Delivery.Resolved in Delivery.Resolved(ref: ref, effect: effect) } : nil
                 planned =
                     if let pressed, !pressed.course.is(\.opening) {
                         (pressed.window ?? window, pressed.course, tried + pressed.tried)
@@ -1207,7 +1217,8 @@ extension ActStep {
                 }
                 let clickState: Int64 = timeline.last { _, event in downs.contains(event.type) }?.event.getIntegerValueField(.mouseEventClickState) ?? 1
                 let listed: Set<CGWindowID> = hosted()
-                let ahead: Bool = summoning && WindowServerConnection.focusedProcesses().front == process
+                let fronted: pid_t? = try WindowServerConnection.focusedProcesses().front.get()
+                let ahead: Bool = summoning && fronted == process
                 if summoning { try PermittedFrontList.shared.admit(process).get() }
                 let fronts: AsyncStream<InstanceObserver.Message>? = if ahead { await watch.messages() } else { nil }
                 let pointed: Input.Sample? = pressing ? inputs.first?.path.first : nil
@@ -1227,7 +1238,7 @@ extension ActStep {
                         case .failure(let failure): (nil, Delivery.Attempt(route: route.kind, failure: failure))
                         case .none: (nil, nil)
                     }
-                let fallback: Bool = route.kind == .window && !foreign && pressing && WindowServerConnection.focusedProcesses().front != process
+                let fallback: Bool = route.kind == .window && !foreign && pressing && fronted != process
                 let seen: AsyncStream<InstanceObserver.Message> = await watch.messages()
                 let (confirmed, restored) = try await route.post(timeline, to: process, from: source, frame: host.frame, clock: clock) {
                     () async throws(ApplicationFailure) -> (proof: Delivery.Proof, evidence: Delivery.Evidence?, note: Delivery.Attempt?) in
@@ -1239,8 +1250,9 @@ extension ActStep {
                 if let fronts, shown.isStrictSubset(of: listed) {
                     _ = try await watch.next({ (change: InstanceEvent.Change) -> Void? in change[case: \.frontmost] == false ? () : nil }, in: fronts, clock: clock)
                 }
+                let raised: Bool = try WindowServerConnection.focusedProcesses().front.get() == process
                 presentation =
-                    switch (shown == listed, WindowServerConnection.focusedProcesses().front == process, ahead) {
+                    switch (shown == listed, raised, ahead) {
                         case (false, true, _): .forward
                         case (false, false, true): .restored(back: true)
                         case (_, _, _): presentation
@@ -1310,11 +1322,12 @@ extension ActStep {
         let read = try element.element(reading: frameAttributes)
         let revealed: AXError = revealing && read.element.actions.contains(kAXShowAlternateUIAction) ? AXUIElementPerformAction(element, kAXShowAlternateUIAction as CFString) : .success
         guard let point = read.element.activation ?? read.element.frame.map({ frame in CGPoint(x: frame.midX, y: frame.midY) }) else {
-            throw ApplicationFailure(subject: "reading the position of \(element.name)", reason: .accessibility(.noValue))
+            throw ApplicationFailure(subject: "position of \(element.name)", reason: .absent)
         }
         let tried: [Delivery.Attempt] =
             revealed == .success
-            ? [] : [Delivery.Attempt(route: .accessibility, failure: ApplicationFailure(subject: "revealing \(element.name)", reason: .accessibility(revealed)))]
+            ? []
+            : [Delivery.Attempt(route: .accessibility, failure: ApplicationFailure(revealed, subject: "\(kAXShowAlternateUIAction) on \(element.name)", process: element.process, call: .action))]
         return (Input.Sample(at: SIMD2(point.x, point.y), pressure: nil, tilt: nil), read.element.window, tried, scrolled)
     }
 }
@@ -1420,7 +1433,7 @@ extension InstanceObserver {
                 }
                 outcomes.append(
                     outcome.flatMapError { failure in
-                        switch (failure.reason == .unansweredMayHaveRun(step), failure.reason == .system(.noSuchProcess) || failure.reason == .cancelled && process.hasExited) {
+                        switch (failure.reason == .unansweredMayHaveRun, failure.reason == .system(.noSuchProcess) || failure.reason == .cancelled && process.hasExited) {
                             case (true, _): .success(ActStep.Delivery(proof: .unanswered))
                             case (_, true): .success(ActStep.Delivery(proof: .exit))
                             case (false, false): .failure(failure)

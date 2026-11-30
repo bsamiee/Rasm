@@ -26,7 +26,7 @@ package actor InstanceObservers {
     package init() {
         let timed: AXError = AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Float(messagingTimeout / .seconds(1)))
         windowServer = Result { () throws(ApplicationFailure) in
-            guard timed == .success else { throw ApplicationFailure(subject: "Messaging timeout of the system-wide element", reason: .accessibility(timed)) }
+            guard timed == .success else { throw ApplicationFailure(timed, subject: "Messaging timeout of the system-wide element", process: nil) }
             return try WindowServerConnection()
         }
         do {
@@ -150,7 +150,7 @@ package actor InstanceObservers {
                 { _, _, _, refcon in unsafe (refcon.map { refcon in unsafe Unmanaged<AnyObject>.fromOpaque(refcon).takeUnretainedValue() } as? AsyncStream<Void>.Continuation)?.yield() },
                 &created,
             )
-            guard answer == .success, let observer = created else { return .failure(ApplicationFailure(subject: subject, reason: .accessibility(answer))) }
+            guard answer == .success, let observer = created else { return .failure(ApplicationFailure(answer, subject: subject, process: host)) }
             let application: AXUIElement = AXUIElementCreateApplication(host)
             let refused: AXError? = [kAXLayoutChangedNotification, kAXUIElementDestroyedNotification].map { notification in
                 unsafe AXObserverAddNotification(observer, application, notification as CFString, refcon.toOpaque())
@@ -160,7 +160,7 @@ package actor InstanceObservers {
                 CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
                 return .success(observer)
             }
-            return .failure(ApplicationFailure(subject: subject, reason: .accessibility(refused)))
+            return .failure(ApplicationFailure(refused, subject: subject, process: host))
         }
         recount.onTermination = { _ in
             relisting.cancel()

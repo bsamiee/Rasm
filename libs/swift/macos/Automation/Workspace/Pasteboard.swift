@@ -81,11 +81,17 @@ extension Pasteboard {
         let current: Int = NSPasteboard(name: name).changeCount
         let written: (server: ProcessInstance, changeCount: Int)? = Self.writes.withLock { writes in writes[name] }
         let own: Bool = written.map { (write: (server: ProcessInstance, changeCount: Int)) -> Bool in !write.server.hasExited && write.changeCount == current } ?? false
+        let selected = { () throws(ApplicationFailure) -> String? in
+            do throws(ApplicationFailure) {
+                return try AXUIElementCreateApplication(process).elements(kAXFocusedUIElementAttribute).first?.read([kAXSelectedTextAttribute]).element.text(kAXSelectedTextAttribute)
+            } catch  where error.reason.is(\.notOpen) {
+                return nil
+            }
+        }
         let credited: Bool =
             switch (own, read.content) {
                 case (true, _): true
-                case (false, .text(let value)):
-                    try AXUIElementCreateApplication(process).elements(kAXFocusedUIElementAttribute).first?.read([kAXSelectedTextAttribute]).element.text(kAXSelectedTextAttribute) == value
+                case (false, .text(let value)): try selected() == value
                 case (false, .withheld), (false, .concealed), (false, nil): false
             }
         guard credited else { return nil }

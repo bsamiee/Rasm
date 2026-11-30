@@ -322,7 +322,14 @@ package actor InstanceObserver {
     }
 
     private func repair() {
-        let (process, front): (pid_t, pid_t?) = (instance.process.pid, WindowServerConnection.focusedProcesses().front)
+        let process: pid_t = instance.process.pid
+        let front: pid_t?
+        switch WindowServerConnection.focusedProcesses().front {
+            case .success(let read): front = read
+            case .failure(let failure):
+                send(.failure(failure))
+                return
+        }
         let listed: [[String: Any]] = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         let normal: [(owner: pid_t, window: CGWindowID)] = listed.compactMap { (row: [String: Any]) -> (owner: pid_t, window: CGWindowID)? in
             guard row[kCGWindowLayer as String] as? Int == InstanceState.Window.Band.normal.level, let owner = row[kCGWindowOwnerPID as String] as? pid_t,
@@ -593,7 +600,14 @@ package actor InstanceObserver {
         let served: [(id: Int, host: Int?)] = try read.windows.filter { row in row.remote != nil && !described.contains(row.number) }.map {
             (row: InstanceState.Window) throws(ApplicationFailure) -> (id: Int, host: Int?)? in
             let server: pid_t? = row.remote.flatMap(windowDescription(of:))?.owner
-            let listed: [AXUIElement] = try server.map { (owner: pid_t) throws(ApplicationFailure) -> [AXUIElement] in try AXUIElementCreateApplication(owner).elements(kAXWindowsAttribute) } ?? []
+            let listed: [AXUIElement] =
+                try server.map { (owner: pid_t) throws(ApplicationFailure) -> [AXUIElement] in
+                    do throws(ApplicationFailure) {
+                        return try AXUIElementCreateApplication(owner).elements(kAXWindowsAttribute)
+                    } catch  where error.reason.is(\.notOpen) || error.reason == .system(.noSuchProcess) {
+                        return []
+                    }
+                } ?? []
             let shown: AXUIElement? = listed.first { (element: AXUIElement) -> Bool in element.window == row.number }
             return shown.map { (element: AXUIElement) -> (id: Int, host: Int?) in (id: intern(element), host: hollow[row.number]) }
         }
@@ -648,7 +662,10 @@ package actor InstanceObserver {
         for container in fresh.values where container.asking && secured[container.ref] == nil {
             let field: Control? = container.controls.first { (control: Control) -> Bool in control.subrole == kAXSecureTextFieldSubrole }
             let element: AXUIElement? = field.flatMap { (field: Control) -> AXUIElement? in located[field.ref].flatMap { (id: Int) -> AXUIElement? in handles[id] } }
-            guard let field, let element, try !element.settable(kAXValueAttribute) else { continue }
+            guard let field, let element else { continue }
+            let writable: Bool
+            do throws(ApplicationFailure) { writable = try element.settable(kAXValueAttribute) } catch  where error.reason.is(\.notOpen) { continue }
+            guard !writable else { continue }
             entered[container.ref] = InstanceEvent.Answer(ref: field.ref, label: field.label?.text)
         }
         for (ref, container) in fresh where opened[ref] != nil || entered[ref] != nil {
@@ -956,7 +973,7 @@ package actor InstanceObserver {
         let subject = "Bringing \(applicationName) forward"
         let (ahead, activations): (Bool, AsyncStream<Message>) = (instance.application.isActive, messages())
         try PermittedFrontList.shared.admit(instance.process.pid).get()
-        let front: NSRunningApplication = WindowServerConnection.focusedProcesses().front.flatMap(NSRunningApplication.init(processIdentifier:)) ?? .current
+        let front: NSRunningApplication = try WindowServerConnection.focusedProcesses().front.get().flatMap(NSRunningApplication.init(processIdentifier:)) ?? .current
         guard ahead || instance.application.activate(from: front, options: []) else { throw ApplicationFailure(subject: subject, reason: .refused) }
         let seen: Void? = if ahead { () } else { try await next({ (change: InstanceEvent.Change) -> Void? in change[case: \.frontmost] == true ? () : nil }, in: activations, clock: clock) }
         guard seen != nil else { throw ApplicationFailure(subject: subject, reason: .noChangeSeen) }
@@ -1023,7 +1040,7 @@ package actor InstanceObserver {
     ) async throws(ApplicationFailure) -> (value: Value, presentation: Presentation?, restored: ApplicationFailure?) {
         guard let ref else { return (try await body([]), nil, nil) }
         let process: pid_t = instance.process.pid
-        let front: NSRunningApplication? = WindowServerConnection.focusedProcesses().front.flatMap(NSRunningApplication.init(processIdentifier:))
+        let front: NSRunningApplication? = try WindowServerConnection.focusedProcesses().front.get().flatMap(NSRunningApplication.init(processIdentifier:))
         var levels: [(surface: Container?, presentation: Presentation?, keeping: Bool)] = []
         let value: Result<Value, ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> Value in
             while let level = try await self.popUp(toward: ref, by: opening, keeping: keeping, past: levels.count, clock: clock) { levels.append(level) }
@@ -1036,7 +1053,8 @@ package actor InstanceObserver {
         let standing: Bool = kept || levels.contains { level in level.surface.map { surface in surface.kind != .menu } == true }
         let restoring: Result<Bool?, ApplicationFailure> = await withTaskCancellationShield {
             await Result { () async throws(ApplicationFailure) -> Bool? in
-                guard !standing, let front, front.processIdentifier != process, WindowServerConnection.focusedProcesses().front == process else { return nil }
+                let fronted: pid_t? = try WindowServerConnection.focusedProcesses().front.get()
+                guard !standing, let front, front.processIdentifier != process, fronted == process else { return nil }
                 let activations = await self.messages()
                 guard front.activate(from: self.instance.application, options: []) else { return false }
                 let receded: Void? = try await self.next({ (change: InstanceEvent.Change) -> Void? in change[case: \.frontmost] == false ? () : nil }, in: activations, clock: clock)
@@ -1055,7 +1073,8 @@ package actor InstanceObserver {
             }
         let presented: Value = try value.get()
         let shown: [Presentation] = levels.compactMap(\.presentation)
-        let ahead: Bool = standing && !shown.isEmpty && front?.processIdentifier != process && WindowServerConnection.focusedProcesses().front == process
+        let fronted: pid_t? = try WindowServerConnection.focusedProcesses().front.get()
+        let ahead: Bool = standing && !shown.isEmpty && front?.processIdentifier != process && fronted == process
         let stated: Presentation? = ahead ? Presentation.forward : shown.first { (held: Presentation) -> Bool in held == .forward } ?? shown.first
         let presentation: Presentation? = back.map(Presentation.restored(back:)) ?? stated
         return (presented, presentation, unclosed ?? unrestored)
@@ -1104,7 +1123,7 @@ package actor InstanceObserver {
         guard action != kAXShowMenuAction || shown.actions.contains(kAXShowMenuAction) else { throw ApplicationFailure(subject: subject, reason: .refused) }
         let process: pid_t = instance.process.pid
         if shown.frame?.isEmpty != false, extra {
-            throw ApplicationFailure(subject: "\(frameAttribute) of \(element.name)", reason: .accessibility(.noValue))
+            throw ApplicationFailure(subject: "\(frameAttribute) of \(element.name)", reason: .absent)
         }
         if native, opener.role == kAXMenuBarItemRole {
             let owner: NSRunningApplication? = NSWorkspace.shared.menuBarOwningApplication
@@ -1154,7 +1173,7 @@ package actor InstanceObserver {
             case .surface(let surface): return (surface, presentation, kept)
             case .expanded: return (nil, presentation, kept)
             case .none where replied == .cannotComplete:
-                throw ApplicationFailure(replied, subject: subject, process: process, answering: ActStep(.press(ref: opener.ref, action: action)))
+                throw ApplicationFailure(replied, subject: subject, process: process, call: .action)
             case .none: throw ApplicationFailure(subject: subject, reason: .noChangeSeen)
         }
     }
@@ -1377,11 +1396,12 @@ package actor InstanceObserver {
         if live() == nil, let row, let index = row.control.index, let list {
             var rows: CFArray?
             let read: AXError = unsafe AXUIElementCopyAttributeValues(list, kAXRowsAttribute as CFString, index, 1, &rows)
-            let fetched: Int? = rows.flatMap { (rows: CFArray) -> Fact? in Fact(rows, interning: intern) }?.elements.first
-            let shown: AXError? = fetched.flatMap { (id: Int) -> AXUIElement? in self.handles[id] }.map { (row: AXUIElement) -> AXError in
-                AXUIElementPerformAction(row, NSAccessibility.Action.scrollToVisibleAction.rawValue as CFString)
-            }
-            if read == .success, shown == .success { _ = try await model(.container(ref: row.container)) }
+            guard read == .success else { throw list.failure(read, reading: kAXRowsAttribute) }
+            let fetched: AXUIElement? = rows.flatMap { (rows: CFArray) -> Fact? in Fact(rows, interning: intern) }?.elements.first.flatMap { (id: Int) -> AXUIElement? in self.handles[id] }
+            let scrolling: String = NSAccessibility.Action.scrollToVisibleAction.rawValue
+            let shown: AXError? = fetched.map { (row: AXUIElement) -> AXError in AXUIElementPerformAction(row, scrolling as CFString) }
+            if let fetched, let shown, shown != .success { throw ApplicationFailure(shown, subject: "\(scrolling) on \(fetched.name)", process: fetched.process, call: .action) }
+            if shown == .success { _ = try await model(.container(ref: row.container)) }
         }
         guard let element = live() else { throw stale(ref) }
         return element
@@ -1393,7 +1413,9 @@ package actor InstanceObserver {
             return (shown.window, shown.frame)
         }
         let element = try await resolve(ref)
-        guard let frame = read(element, frameAttributes).element.frame else { throw ApplicationFailure(subject: "\(frameAttribute) of \(element.name)", reason: .accessibility(.noValue)) }
+        let (answer, shown): (AXError, Element) = read(element, frameAttributes)
+        guard answer == .success else { throw element.failure(answer, reading: frameAttribute) }
+        guard let frame = shown.frame else { throw ApplicationFailure(subject: "\(frameAttribute) of \(element.name)", reason: .absent) }
         return (open[controls[ref]?.container ?? ref]?.window, frame)
     }
 

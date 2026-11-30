@@ -299,8 +299,8 @@ extension AXUIElement {
             handles.append(handle)
             return handles.count - 1
         }
-        guard [.success, .invalidUIElement].contains(answer) else { throw failure(answer, reading: attributes.joined(separator: ", ")) }
-        read.window = answer == .success ? read.window ?? window : nil
+        guard answer == .success else { throw failure(answer, reading: attributes.joined(separator: ", ")) }
+        read.window = read.window ?? window
         return (read, handles)
     }
 
@@ -310,14 +310,14 @@ extension AXUIElement {
             handles.append(handle)
             return handles.count - 1
         }
-        guard [.success, .invalidUIElement].contains(answer) else { throw failure(answer, reading: attributes.joined(separator: ", ")) }
+        guard answer == .success else { throw failure(answer, reading: attributes.joined(separator: ", ")) }
         return (Element(id: 0, facts: facts, actions: [], window: nil), handles)
     }
 
     func elements(_ attribute: String) throws(ApplicationFailure) -> [AXUIElement] {
         var value: CFTypeRef?
         return switch unsafe AXUIElementCopyAttributeValue(self, attribute as CFString, &value) {
-            case .success, .noValue, .attributeUnsupported, .invalidUIElement: ((value as? [AnyObject]) ?? value.map { slot in [slot] } ?? []).compactMap(Self.cast)
+            case .success, .noValue, .attributeUnsupported: ((value as? [AnyObject]) ?? value.map { slot in [slot] } ?? []).compactMap(Self.cast)
             case let error: throw failure(error, reading: attribute)
         }
     }
@@ -331,7 +331,9 @@ extension AXUIElement {
     }
 
     func runs(interning intern: (AXUIElement) -> Int) throws(ApplicationFailure) -> [Control.Run] {
-        guard case .range(let start, let length) = copy([kAXVisibleCharacterRangeAttribute], interning: intern).facts[kAXVisibleCharacterRangeAttribute] else { return [] }
+        let (answer, facts) = copy([kAXVisibleCharacterRangeAttribute], interning: intern)
+        guard answer == .success else { throw failure(answer, reading: kAXVisibleCharacterRangeAttribute) }
+        guard case .range(let start, let length) = facts[kAXVisibleCharacterRangeAttribute] else { return [] }
         var visible = CFRange(location: start, length: length)
         let span: AXValue? = unsafe AXValueCreate(.cfRange, &visible)
         guard let span, let styled = try parameterized(kAXAttributedStringForRangeParameterizedAttribute, span) as? NSAttributedString else { return [] }
@@ -354,7 +356,7 @@ extension AXUIElement {
         var settable: DarwinBoolean = false
         return switch unsafe AXUIElementIsAttributeSettable(self, attribute as CFString, &settable) {
             case .success: settable.boolValue
-            case .noValue, .attributeUnsupported, .invalidUIElement: false
+            case .noValue, .attributeUnsupported: false
             case let error: throw failure(error, reading: attribute)
         }
     }
