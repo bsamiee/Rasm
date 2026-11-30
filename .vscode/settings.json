@@ -100,7 +100,7 @@
 
     // --- [CLANGD] ----------------------------------------------------------------------
 
-    "clangd.arguments": ["--compile-commands-dir=${workspaceFolder}/.artifacts/cmake/default", "--clang-tidy=false", "--fallback-style=none"],
+    "clangd.arguments": ["--clang-tidy=false", "--fallback-style=none"],
 
     // --- [CMAKE] -----------------------------------------------------------------------
 

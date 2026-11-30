@@ -1,0 +1,6 @@
+# --- [COMPILE_DATABASE] -----------------------------------------------------------------
+
+If:
+    PathMatch: [libs/cpp/.*, tests/libs/cpp/.*]
+CompileFlags:
+    CompilationDatabase: .artifacts/cmake/default
