@@ -1,11 +1,11 @@
 import { patch } from '@decimalturn/toml-patch';
 import type { ProjectGraph, Tree } from '@nx/devkit';
 import { relocked, texted } from '@rasm/nx/release';
-import { run } from '@rasm/nx/runtime';
+import { run, toml } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Option, Record, Schema, SemVer, Struct } from 'effect';
 import { VersionActions } from 'nx/release';
 import { CRATES_IO, indexed, listed } from '#/registry';
-import { ACTIONS, MANIFEST, parsed, Table } from '#/workspace';
+import { ACTIONS, MANIFEST, Table } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ const table = (value: unknown): Readonly<Record<string, unknown>> => Option.getO
 
 const read = Effect.fnUntraced(function* (tree: Tree, file: string) {
     const text = yield* texted(tree, file);
-    const raw = table(yield* parsed(text, file));
+    const raw = table(yield* toml(text, file));
     return { file, text, raw, manifest: yield* Schema.decodeEffect(Manifest)(raw) };
 });
 

@@ -3,7 +3,7 @@ import { env } from 'node:process';
 import { installed } from '@rasm/nx/release';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Config, Effect, FileSystem, Function, Option, Record, Result, Schema } from 'effect';
-import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
+import { CommandLine } from 'effect/process';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -29,7 +29,7 @@ class Run extends Schema.Opaque<Run>()(
 const configured = Config.map(Config.withDefault(Config.Int('GIT_CONFIG_COUNT'), 0), (count) => ({ GIT_CONFIG_COUNT: `${count + 1}`, [`GIT_CONFIG_KEY_${count}`]: 'status.branch', [`GIT_CONFIG_VALUE_${count}`]: 'false' }));
 
 const commands = Effect.fnUntraced(function* ({ runs, applications = [], results = [], dryRun: dry = false, __unparsed__: words = [] }: Run, root: string) {
-    const [fs, spawner, stated] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, configured]);
+    const [fs, stated] = yield* Effect.all([FileSystem.FileSystem, configured]);
     const cleared = Record.map(
         Record.filter(env, (_, name) => name.startsWith('NX_') || name === 'LERNA_PACKAGE_NAME'),
         Function.constUndefined,
@@ -43,15 +43,15 @@ const commands = Effect.fnUntraced(function* ({ runs, applications = [], results
         (): boolean => true,
         (passed, invocation, index) =>
             passed && !dry
-                ? Effect.map(
-                      spawner.exitCode(
-                          ChildProcess.make(
-                              Array.headNonEmpty(invocation),
-                              [...Array.tailNonEmpty(invocation), ...words, ...Option.match(archives, { onNone: () => [], onSome: (at) => ['-archivePath', join(at, `${index}.xcarchive`)] }), ...Option.match(Array.get(bundles, index), { onNone: () => [], onSome: ({ written }) => ['-resultBundlePath', written] })],
-                              { cwd: root, env: { ...cleared, ...stated }, extendEnv: true, detached: false, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' },
-                          ),
-                      ),
-                      (code) => code === 0,
+                ? spawned([...invocation, ...words, ...Option.match(archives, { onNone: () => [], onSome: (at) => ['-archivePath', join(at, `${index}.xcarchive`)] }), ...Option.match(Array.get(bundles, index), { onNone: () => [], onSome: ({ written }) => ['-resultBundlePath', written] })], {
+                      cwd: root,
+                      env: { ...cleared, ...stated },
+                      stdin: 'inherit',
+                      stdout: 'inherit',
+                      stderr: 'inherit',
+                  }).pipe(
+                      Effect.as(true),
+                      Effect.catchReason('NxError', 'Exited', () => Effect.succeed(false)),
                   )
                 : Effect.as(dry ? Effect.logInfo(`Would run ${CommandLine.display(invocation)}`) : Effect.void, passed),
     );

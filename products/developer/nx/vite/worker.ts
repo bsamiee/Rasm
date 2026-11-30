@@ -1,10 +1,11 @@
 import { existsSync } from 'node:fs';
-import { createRequire, registerHooks } from 'node:module';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
+import { recorded } from '@rasm/nx/worker';
 import { Array, Cause, Effect, Filter, MutableRef, Option, Predicate, Schema, Struct } from 'effect';
 import type { Plugin, resolveConfig, resolveEnvPrefix, UserConfig } from 'vite';
 
@@ -16,15 +17,7 @@ const Task = Schema.Struct({ at: Schema.String, outDir: Schema.optional(Schema.S
 
 const read = Effect.fnUntraced(function* ({ at, outDir }: typeof Task.Type) {
     const vite = yield* Effect.promise((): Promise<{ readonly resolveConfig: typeof resolveConfig; readonly resolveEnvPrefix: typeof resolveEnvPrefix }> => import(pathToFileURL(createRequire(at).resolve('vite')).href));
-    const imported = new Set<string>();
-    const hooks = {
-        resolve: (specifier, context, nextResolve) => {
-            const module = nextResolve(specifier, context);
-            imported.add(module.url);
-            return module;
-        },
-    } satisfies Parameters<typeof registerHooks>[0];
-    yield* Effect.sync(() => registerHooks(hooks));
+    const imported = yield* recorded;
     yield* Effect.sync(() => Object.assign(process, { cwd: () => dirname(at) }));
     const resolved = (command: Parameters<typeof resolveConfig>[1], inline: UserConfig, mode?: string) => {
         const stated = MutableRef.make(false);
@@ -63,9 +56,9 @@ const read = Effect.fnUntraced(function* ({ at, outDir }: typeof Task.Type) {
         served: buildable && (implied || Option.exists(serve, (held) => held.stated)),
         written: built.map(({ build }) => build.outDir),
         env: { directory: config.envDir === false ? null : config.envDir, prefixes: vite.resolveEnvPrefix(Struct.pick(config, ['envPrefix'])) },
-        dependencies: [...config.configFileDependencies, ...Option.toArray(serve).flatMap((held) => held.config.configFileDependencies), ...Array.filterMap(imported, Filter.try(fileURLToPath))],
+        dependencies: [...config.configFileDependencies, ...Option.toArray(serve).flatMap((held) => held.config.configFileDependencies), ...Array.filterMap(Array.dedupe(imported.map(([url]) => url)), Filter.try(fileURLToPath))],
     };
-});
+}, Effect.scoped);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

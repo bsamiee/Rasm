@@ -61,7 +61,8 @@ type Parse = (file: string, text: string) => { readonly module: { readonly stati
 
 const PLATFORM = { runtime: 'node -p process.platform+process.arch' } as const;
 const EXEC: Readonly<Record<PackageManager, string>> = { npm: 'npx', pnpm: 'pnpm exec', yarn: 'yarn', bun: 'bun' };
-const EXECUTORS = Record.map(collection.executors, (_, executor) => `${plugin.name}:${executor}`);
+const executors = <K extends string>(name: string, executed: Readonly<Record<K, unknown>>): Readonly<Record<K, string>> => Record.map(executed, (_, executor) => `${name}:${executor}`);
+const EXECUTORS = executors(plugin.name, collection.executors);
 const SEPARATOR = '--';
 const LISTED = new Intl.ListFormat('en', { type: 'conjunction' });
 const COUNTED = new Intl.PluralRules('en');
@@ -343,4 +344,4 @@ const linking = () => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { above, aggregated, type Anchor, anchored, below, caching, contains, EXECUTORS, extended, inferring, inferringFiles, inside, joined, line, linking, manifested, Named, namedInput, child, parsed, type Pass, PLATFORM, projected, required, Root, Stated, tagged, templated, type Verbs, within };
+export { above, aggregated, type Anchor, anchored, below, caching, contains, EXECUTORS, executors, extended, inferring, inferringFiles, inside, joined, line, linking, manifested, Named, namedInput, child, parsed, type Pass, PLATFORM, projected, required, Root, Stated, tagged, templated, type Verbs, within };

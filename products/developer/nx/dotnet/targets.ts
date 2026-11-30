@@ -2,12 +2,14 @@ import { basename, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { below, EXECUTORS, line, PLATFORM, templated, type Verbs } from '@rasm/nx/inference';
+import { below, EXECUTORS, executors, line, PLATFORM, templated, type Verbs } from '@rasm/nx/inference';
 import { Array, Option, Record, Schema } from 'effect';
+import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const DOTNET = executors(plugin.name, collection.executors);
 const CREDENTIAL = 'NUGET_API_KEY';
 const ANALYZER = fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll'));
 const ENVIRONMENT = { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1', DOTNET_DbgEnableMiniDump: '1', DOTNET_DbgMiniDumpType: '1', DOTNET_EnableCrashReport: '1' } as const;
@@ -85,7 +87,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
         ],
     }));
     const formatted = (commands: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<string>>, description: string): TargetConfiguration => ({
-        executor: `${plugin.name}:format`,
+        executor: DOTNET.format,
         options: { commands, project, temporary: TEMPORARY },
         dependsOn: ['build--dotnet'],
         inputs,
@@ -94,7 +96,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
     return {
         build: {
             dotnet: {
-                executor: `${plugin.name}:build`,
+                executor: DOTNET.build,
                 ...built,
                 outputs: written(built.options, ...Object.values(built.configurations)),
                 dependsOn: ['^build--dotnet'],
@@ -106,7 +108,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
         pack: {
             ...(node.packable && {
                 dotnet: {
-                    executor: `${plugin.name}:build`,
+                    executor: DOTNET.build,
                     ...packed,
                     outputs: written(packed.options, ...Object.values(packed.configurations)),
                     dependsOn: ['build--dotnet'],
@@ -118,7 +120,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
         },
         check: {
             'dotnet-build': {
-                executor: `${plugin.name}:check`,
+                executor: DOTNET.check,
                 ...moded(({ reports }) => ({ reports })),
                 dependsOn: ['build--dotnet'],
                 cache: true,

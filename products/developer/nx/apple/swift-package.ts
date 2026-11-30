@@ -2,7 +2,7 @@ import { join, relative } from 'node:path';
 import { DependencyType, type RawProjectGraphDependency } from '@nx/devkit';
 import { inside, type Verbs } from '@rasm/nx/inference';
 import { Array, Effect, Glob, Graph, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
-import { ATTACH, INPUTS, type Options, type Part, PLUGIN, SWIFTPM, sequenced } from '#/targets';
+import { ATTACH, EXECUTORS, INPUTS, type Options, type Part, PLUGIN, sequenced, SWIFTPM } from '#/targets';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -123,7 +123,7 @@ const packageParts = (options: Options, local: Package, described: ReadonlyMap<s
         ...(Option.isNone(scheme) && work),
         upgrade: {
             'swift-package': {
-                executor: `${PLUGIN}:upgrade`,
+                executor: EXECUTORS.upgrade,
                 inputs,
                 options: { package: root },
                 metadata: {
@@ -155,7 +155,7 @@ const packageParts = (options: Options, local: Package, described: ReadonlyMap<s
                 Option.map(product, (held) => ({
                     install: {
                         'swift-package': {
-                            executor: `${PLUGIN}:install`,
+                            executor: EXECUTORS.install,
                             inputs,
                             options: { package: root, product: held, ...signing },
                             metadata: { technologies: ['swift'], description: `Builds ${held} in release with swift build, signs it, and replaces it in ~/.local/bin`, help: { command: 'swift build --help', example: { args: ['--jobs', '4'] } } },
@@ -167,7 +167,7 @@ const packageParts = (options: Options, local: Package, described: ReadonlyMap<s
                 Option.map(zipped, ({ held, plist, folder }) => ({
                     pack: {
                         ditto: {
-                            executor: `${PLUGIN}:package`,
+                            executor: EXECUTORS.package,
                             dependsOn: Record.keys(own['build'] ?? {}).map((tool) => `build--${tool}`),
                             inputs: pruneExclusions([join('{workspaceRoot}', plist), ...inputs]),
                             options: { products: [{ package: root, product: held, folder, bin: bins.release, ...signing }] },

@@ -2,7 +2,7 @@ import { Dry, newest } from '@rasm/nx/release';
 import { dried, executor, spawned } from '@rasm/nx/runtime';
 import { Array, Effect, Option, Path, Record, Result, Schema, SchemaGetter, SemVer } from 'effect';
 import { CRATES_IO, indexed, listed } from '#/registry';
-import { MANIFEST, toml } from '#/workspace';
+import { decoded, MANIFEST } from '#/workspace';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ const execute = executor(Upgrade, function* ({ cwd: root, dryRun }, context) {
     const cwd = path.resolve(context.root, root);
     const shell = { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
     yield* spawned(['cargo', 'upgrade', '--incompatible', 'allow', ...words], shell);
-    const [{ packages }, { workspace }] = yield* Effect.all([Effect.flatMap(spawned(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd }), Schema.decodeEffect(Dependencies)), toml(Shared, path.join(cwd, MANIFEST))]);
+    const [{ packages }, { workspace }] = yield* Effect.all([Effect.flatMap(spawned(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd }), Schema.decodeEffect(Dependencies)), decoded(Shared, path.join(cwd, MANIFEST))]);
     const shared = Record.filterMap(workspace.dependencies, (row, key) => (row.version === undefined || row.path !== undefined || row.git !== undefined || row.registry !== undefined ? Result.failVoid : Result.succeed({ name: row.package ?? key, req: row.version })));
     const required = Array.groupBy([...packages.flatMap(({ dependencies }) => dependencies.filter(({ source }) => source === CRATES_IO.source)), ...Object.values(shared)], ({ name }) => name);
     const stable = Record.keys(Record.filter(required, (rows) => rows.every(({ req }) => !req.includes('-') && !req.startsWith('='))));

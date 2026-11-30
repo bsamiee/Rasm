@@ -1,9 +1,8 @@
 import { basename, dirname, join, posix, relative, resolve } from 'node:path';
 import { normalizePath } from '@nx/devkit';
 import { above, below, inside, Stated, templated } from '@rasm/nx/inference';
-import { spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Graph, Option, Predicate, pipe, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
-import { Toml } from 'effect/encoding';
+import { spawned, toml } from '@rasm/nx/runtime';
+import { Array, Config, Effect, Equivalence, FileSystem, Function, Graph, Option, Predicate, pipe, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -90,11 +89,9 @@ const Settings = Schema.Struct({
 
 const nearest = (files: ReadonlySet<string>, folder: string, names: readonly string[]) => Array.findFirst(above(folder), (at) => Array.findFirst(names, (name) => Option.liftPredicate(posix.join(at, name), (file) => files.has(file))));
 
-const parsed = (text: string, subject: string) => Effect.mapError(Effect.fromResult(Toml.parse(text)), (cause) => new Cause.UnknownError(cause, `${subject} does not read as TOML`));
-
-const toml = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
+const decoded = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
     FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(
-        Effect.flatMap((text) => parsed(text, file)),
+        Effect.flatMap((text) => toml(text, file)),
         Effect.flatMap(Schema.decodeUnknownEffect(schema)),
     );
 
@@ -114,11 +111,11 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, manifest: strin
     const settings = found(SETTINGS);
     const [{ profile }, host, toolchain, denied, layers, exported, resolving, gated, directed, relocated] = yield* Effect.all(
         [
-            toml(Profiles, join(metadata.workspace_root, MANIFEST)),
+            decoded(Profiles, join(metadata.workspace_root, MANIFEST)),
             Effect.map(spawned(['rustc', '--print', 'host-tuple'], { cwd: metadata.workspace_root }), String.trim),
             pinned(metadata.workspace_root, found(TOOLCHAIN)),
-            Effect.transposeOption(Option.map(nearest(files, root, DENY.config), (file) => Effect.map(toml(Table, join(workspaceRoot, file)), (tables) => ({ files: [file, ...Option.toArray(nearest(files, root, DENY.exceptions))], tables: Record.keys(tables) })))),
-            Effect.forEach(settings, (file) => toml(Settings, join(workspaceRoot, file)), { concurrency: 'unbounded' }),
+            Effect.transposeOption(Option.map(nearest(files, root, DENY.config), (file) => Effect.map(decoded(Table, join(workspaceRoot, file)), (tables) => ({ files: [file, ...Option.toArray(nearest(files, root, DENY.exceptions))], tables: Record.keys(tables) })))),
+            Effect.forEach(settings, (file) => decoded(Settings, join(workspaceRoot, file)), { concurrency: 'unbounded' }),
             Config.option(Config.String('CARGO_BUILD_TARGET')),
             Config.option(Config.Literals(Unification.literals, 'CARGO_RESOLVER_FEATURE_UNIFICATION')),
             Config.option(Config.Boolean('CARGO_UNSTABLE_FEATURE_UNIFICATION')),
@@ -182,11 +179,12 @@ const placed = (workspaceRoot: string) => ({ stored: (reading: Reading) => moved
 
 const variable = (key: string) => key.toUpperCase().replaceAll(/[-.]/gu, '_');
 
-const resolved = (workspaceRoot: string, { metadata, profile, host, toolchain, configs, lock, clippy, unstable, unification, layouts, deny }: Reading, files: ReadonlySet<string>) => {
+const resolved = (workspaceRoot: string, { metadata, profile, host, toolchain, configs, lock, clippy, unstable, unification, layouts, deny }: Reading, files: ReadonlySet<string>, panicking: ReadonlySet<string>) => {
     const within = (at: string) => normalizePath(relative(workspaceRoot, at)) || '.';
     const root = within(metadata.workspace_root);
     const profiles = Record.keys(Record.filter(profile, ({ inherits }) => inherits !== undefined));
     const strategy = (name: string): string => profile[name]?.panic ?? UndefinedOr.map(profile[name]?.inherits, strategy) ?? 'unwind';
+    const strategies = Array.dedupeWith(['release', ...profiles], (left, right) => strategy(left) === strategy(right)).filter((name) => strategy(name) !== strategy('dev'));
     const crates = metadata.packages.map((crate) => ({ crate, root: within(dirname(crate.manifest_path)), manifest: within(crate.manifest_path), versioned: crate.version !== '0.0.0' || crate.publish === null }));
     const positions = new Map(crates.map(({ crate }, index) => [crate.name, index] as const));
     const edges = crates.flatMap(({ crate }, source) => crate.dependencies.filter(({ path: to }) => to !== undefined).flatMap(({ name }) => Array.fromNullishOr(positions.get(name)).map((target) => ({ source, target, data: undefined }))));
@@ -201,6 +199,7 @@ const resolved = (workspaceRoot: string, { metadata, profile, host, toolchain, c
                 packages: reachable.map((other) => ({ root: other.root, name: other.crate.name })),
                 packable: reachable.every(({ crate }) => crate.publish?.length !== 0),
                 linted: Option.toArray(nearest(files, clippy[0] ?? member.root, CLIPPY)).map(templated('.')),
+                strategies: panicking.has(member.root) ? strategies : [],
             };
         }),
         libraries: Array.filterMap(metadata.metadata?.dylint?.libraries ?? [], ({ path: at }) => Result.map(Result.fromNullishOr(at, Function.constVoid), (folder) => posix.join(root, folder))).flatMap((folder) => {
@@ -232,7 +231,6 @@ const resolved = (workspaceRoot: string, { metadata, profile, host, toolchain, c
         ],
         nextest: Option.liftPredicate(posix.join(root, NEXTEST), (file) => files.has(file)),
         profiles,
-        strategies: Array.dedupeWith(['release', ...profiles], (left, right) => strategy(left) === strategy(right)).filter((name) => strategy(name) !== strategy('dev')),
         deny,
         placed: Option.map(Option.liftPredicate(metadata.target_directory, inside(workspaceRoot)), within),
         uplifted: (target: Target) => layouts.flatMap(({ folder, uplifted }) => Array.filterMap(target.crate_types, (type) => Result.map(Result.fromNullishOr(uplifted[type], Function.constVoid), (file) => ({ folder, file: file.replace(CRATE, target.name) })))),
@@ -251,4 +249,4 @@ const workspaces = (workspaceRoot: string, manifests: readonly string[], files: 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ACTIONS, CLIPPY, CONFIG, Crate, DENY, MANIFEST, type Member, NEXTEST, parsed, placed, type Reading, resolved, Table, Target, toml, Unification, type Workspace, workspaces };
+export { ACTIONS, CLIPPY, CONFIG, Crate, decoded, DENY, MANIFEST, type Member, NEXTEST, placed, type Reading, resolved, Table, Target, Unification, type Workspace, workspaces };

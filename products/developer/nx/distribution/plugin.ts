@@ -2,14 +2,16 @@ import { join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns } from '@nx/devkit/internal';
-import { above, aggregated, type Anchor, anchored, inferring, inside, line, manifested, namedInput, tagged, type Verbs } from '@rasm/nx/inference';
+import { above, aggregated, type Anchor, anchored, executors, inferring, inside, line, manifested, namedInput, tagged, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Function, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import collection from '#/executors.json' with { type: 'json' };
 import { FOLDERS, HOSTS, type Host, routed } from '#/host-packages';
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const EXECUTORS = executors(plugin.name, collection.executors);
 const PACKAGE = 'package.json';
 const FILES = combineGlobPatterns(Array.dedupe([...HOSTS.map(({ manifest }) => `**/${manifest}`), `**/${PACKAGE}`]));
 const UPSTREAM = { dependentTasksOutputFiles: '**/*' } as const;
@@ -79,7 +81,7 @@ const read = Effect.fnUntraced(function* (files: readonly string[], anchor: Anch
 const placed = (operation: keyof typeof FOLDERS) => `{options.outputPath}/${FOLDERS[operation]}`;
 
 const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'], settings: Options, context: CreateNodesContext, anchor: Anchor) => {
-    const identified = ['node', normalizePath(relative(anchor.workspaceRoot, fileURLToPath(import.meta.resolve('#/host-packages'))))];
+    const identified = ['node', normalizePath(relative(anchor.workspaceRoot, fileURLToPath(import.meta.resolve('#/engine'))))];
     const hosts = Function.memoize((item: (typeof declared)[number]) =>
         item.fields.folders === undefined ? declared.filter((other) => (other.fields.folders ?? []).some((folder) => inside(posix.join(other.root, folder))(item.root)) && !(other.fields.references ?? []).some((reference) => reference.name === item.fields.name && !reference.enabled)) : [item],
     );
@@ -120,7 +122,7 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
         );
         const operated = (verb: keyof NonNullable<Host['operations']>, extra: TargetConfiguration<Readonly<Record<string, unknown>>>) =>
             Option.zipWith(Option.fromUndefinedOr(build), Option.fromUndefinedOr(operations[verb]), ({ executor }, command): TargetConfiguration => ({
-                executor: `${plugin.name}:${executor}`,
+                executor: EXECUTORS[executor],
                 parallelism: false,
                 ...extra,
                 options: { ...options, operation: verb, ...extra.options },
@@ -135,7 +137,7 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
         ];
         const installed = Option.firstSomeOf([
             Option.map(Option.fromUndefinedOr(install), ({ command, help = ran, unpacked = false }): TargetConfiguration => ({
-                executor: `${plugin.name}:install`,
+                executor: EXECUTORS.install,
                 dependsOn: [unpacked ? `build--!(${technology})` : builder],
                 inputs: RECEIVED,
                 ...forwarded,
@@ -146,7 +148,7 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
         ]);
         const own: Record<string, TargetConfiguration> = Record.getSomes({
             build: Option.map(Option.fromUndefinedOr(build), ({ executor, command, help = ran, pack }): TargetConfiguration => ({
-                executor: `${plugin.name}:${executor}`,
+                executor: EXECUTORS[executor],
                 ...Array.match([...Array.fromNullishOr(pack).map(() => 'build--*'), ...required], { onEmpty: () => ({}), onNonEmpty: (dependsOn) => ({ dependsOn }) }),
                 options,
                 ...(standalone && { parallelism: false }),
@@ -178,7 +180,7 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
         const released = Option.filter(Option.fromUndefinedOr(write), () => item.fields.version !== undefined);
         const stored = Option.map(Option.fromUndefinedOr(publish), ({ store, command, credential }) => ({ store, command, variable: settings.storeCredentials?.[technology] ?? credential }));
         const published = Option.map(stored, ({ store, command, variable }): TargetConfiguration => ({
-            executor: `${plugin.name}:release-publish`,
+            executor: EXECUTORS['release-publish'],
             dependsOn: [packer, '^nx-release-publish'],
             inputs: RECEIVED,
             options: { credential: variable },

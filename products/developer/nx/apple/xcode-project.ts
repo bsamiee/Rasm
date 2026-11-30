@@ -5,7 +5,7 @@ import { inside, type Verbs } from '@rasm/nx/inference';
 import { Array, Glob, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { Run } from '#/executors/run/executor';
 import { pruneExclusions, RESOLVED } from '#/swift-package';
-import { APPCAST, ATTACH, INPUTS, NOTARY, type Options, type Part, PLUGIN, sequenced, templated } from '#/targets';
+import { APPCAST, ATTACH, EXECUTORS, INPUTS, NOTARY, type Options, type Part, PLUGIN, sequenced, templated } from '#/targets';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -127,7 +127,7 @@ done)
         ...(Array.isReadonlyArrayNonEmpty(archived) && {
             pack: {
                 ditto: {
-                    executor: `${PLUGIN}:package`,
+                    executor: EXECUTORS.package,
                     cache: true,
                     parallelism: false,
                     dependsOn: ['^build--*'],
@@ -228,7 +228,7 @@ done)
         tools,
         ...(Array.isReadonlyArrayNonEmpty(fed) && {
             published: {
-                executor: `${PLUGIN}:release-publish`,
+                executor: EXECUTORS['release-publish'],
                 dependsOn: ['pack--ditto', '^nx-release-publish'],
                 inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }],
                 options: { exports: fed.map(({ archive }) => ({ archive })) },

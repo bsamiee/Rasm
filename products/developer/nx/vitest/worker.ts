@@ -1,8 +1,9 @@
-import { createRequire, registerHooks } from 'node:module';
+import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 import { retryOnRequireEsmRace } from '@nx/devkit/internal';
+import { recorded } from '@rasm/nx/worker';
 import { Array, Cause, Effect, Filter, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { configDefaults } from 'vitest/config';
 import type { resolveConfig, Vite } from 'vitest/node';
@@ -59,26 +60,23 @@ const surveyed = Effect.fnUntraced(function* ({ file, entry, name, attachmentsDi
 });
 
 const read = Effect.fnUntraced(function* (task: typeof Task.Type) {
-    const resolved = new Set<string>();
-    yield* Effect.acquireRelease(
-        Effect.sync(() =>
-            registerHooks({
-                resolve: (specifier, context, nextResolve) => {
-                    const module = nextResolve(specifier, context);
-                    resolved.add(module.url);
-                    return module;
-                },
-            }),
-        ),
-        (hooks) => Effect.sync(() => hooks.deregister()),
-    );
+    const resolved = yield* recorded;
     const plain = yield* loaded<typeof Vite>(task.file, task.entry, 'vite').pipe(
         Effect.flatMap((vite) => Effect.tryPromise({ try: () => retryOnRequireEsmRace(() => vite.resolveConfig({ configFile: task.entry, root: dirname(task.entry), logLevel: 'silent' }, 'serve', 'test')), catch: (cause) => new Cause.UnknownError(cause, `${task.file} does not load for vite serve`) })),
         Effect.when(Effect.succeed(!task.suite)),
         Effect.map(Option.filter((config) => !Object.hasOwn(config, 'test'))),
     );
     const report = yield* Option.match(plain, { onSome: ({ configFileDependencies }) => Effect.succeed({ _tag: 'Plain' as const, dependencies: configFileDependencies }), onNone: () => surveyed(task) });
-    return { ...report, dependencies: Array.dedupe([...report.dependencies, ...Array.filterMap(resolved, Filter.try(fileURLToPath))]) };
+    return {
+        ...report,
+        dependencies: Array.dedupe([
+            ...report.dependencies,
+            ...Array.filterMap(
+                resolved.map(([url]) => url),
+                Filter.try(fileURLToPath),
+            ),
+        ]),
+    };
 }, Effect.scoped);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

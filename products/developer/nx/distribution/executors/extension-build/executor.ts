@@ -2,9 +2,8 @@ import { hash } from 'node:crypto';
 import { patch } from '@decimalturn/toml-patch';
 import type { ExecutorContext } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { executor, spawned, Words } from '@rasm/nx/runtime';
+import { executor, spawned, toml, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, Equivalence, FileSystem, Function, Option, Path, Record, Result, Schema, Struct } from 'effect';
-import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { BUILDER, EXTENSION } from '#/host-packages';
 
@@ -37,8 +36,6 @@ const Locked = Schema.Struct({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const toml = (text: string, subject: string) => Effect.mapError(Effect.fromResult(Toml.parse(text)), (cause) => new Cause.UnknownError(cause, `${subject} does not parse as TOML`));
 
 const uv = (args: readonly string[], cwd: string) => spawned(['uv', '--color', 'never', ...args], { cwd, stdout: 'pipe' });
 

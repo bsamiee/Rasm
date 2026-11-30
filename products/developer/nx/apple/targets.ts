@@ -2,8 +2,9 @@ import { isAbsolute, join } from 'node:path';
 import { arch, platform } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
-import { inside, PLATFORM, type Verbs } from '@rasm/nx/inference';
+import { executors, inside, PLATFORM, type Verbs } from '@rasm/nx/inference';
 import { type Array, Cause, Effect, FileSystem, Schema } from 'effect';
+import collection from '#/executors.json' with { type: 'json' };
 import type { Run } from '#/executors/run/executor';
 import plugin from '#/package.json' with { type: 'json' };
 
@@ -22,6 +23,7 @@ interface Part {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PLUGIN = plugin.name;
+const EXECUTORS = executors(PLUGIN, collection.executors);
 const CORE = `${PLUGIN}-${platform}-${arch}`;
 const BUILDER = 'mise deps install nx-apple';
 const NOTARY = { key: 'ASC_API_KEY_P8', keyId: 'ASC_API_KEY_ID', issuer: 'ASC_API_ISSUER_ID' } as const;
@@ -50,7 +52,7 @@ const analyzer = Effect.try({ try: () => fileURLToPath(import.meta.resolve(`${CO
 const templated = (at: string) => (!isAbsolute(at) && inside('.')(at) ? [join('{workspaceRoot}', at)] : []);
 
 const sequenced = (runs: Run['runs'], metadata: NonNullable<TargetConfiguration['metadata']>, { options, ...extra }: Partial<TargetConfiguration<Partial<Run>>> = {}): TargetConfiguration => ({
-    executor: `${PLUGIN}:run`,
+    executor: EXECUTORS.run,
     options: { runs, ...options },
     metadata,
     ...extra,
@@ -58,4 +60,4 @@ const sequenced = (runs: Run['runs'], metadata: NonNullable<TargetConfiguration[
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { APPCAST, ATTACH, analyzer, BUILDER, CORE, INPUTS, NOTARY, Options, type Part, PLUGIN, SIGNED, SWIFTPM, sequenced, templated };
+export { APPCAST, ATTACH, analyzer, BUILDER, CORE, EXECUTORS, INPUTS, NOTARY, Options, type Part, PLUGIN, SIGNED, SWIFTPM, sequenced, templated };

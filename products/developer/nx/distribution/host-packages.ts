@@ -1,24 +1,23 @@
 import { hash } from 'node:crypto';
 import { constants, openAsBlob } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, dirname, posix, resolve } from 'node:path';
-import { arch, argv, platform } from 'node:process';
+import { basename, dirname, posix } from 'node:path';
+import { arch, platform } from 'node:process';
 import { patch } from '@decimalturn/toml-patch';
-import { runMain } from '@effect/platform-node/NodeRuntime';
-import { layer } from '@effect/platform-node/NodeServices';
 import type { ExecutorContext } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { above, below, line, PLATFORM } from '@rasm/nx/inference';
+import { below, line, PLATFORM } from '@rasm/nx/inference';
 import { installed, packaged } from '@rasm/nx/release';
-import { spawned } from '@rasm/nx/runtime';
+import { spawned, toml } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
-import { Array, Cause, Config, Console, Duration, Effect, FileSystem, Glob, Option, Path, pipe, Record, Result, Schedule, Schema, SemVer, Stream, String, Struct, UndefinedOr } from 'effect';
-import { Ini, Toml, Yaml, Zip } from 'effect/encoding';
+import { Array, Cause, Config, Duration, Effect, FileSystem, Glob, Option, Path, pipe, type Record, Result, Schedule, Schema, SemVer, Stream, Struct, UndefinedOr } from 'effect';
+import { Yaml, Zip } from 'effect/encoding';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import type { ChildProcessSpawner } from 'effect/process';
 import { applyEdits, modify } from 'jsonc-parser';
 import { parseDocument, Scalar } from 'yaml';
+import { Association, UNREAL } from '#/engine';
+import collection from '#/executors.json' with { type: 'json' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -62,7 +61,7 @@ interface Host {
     readonly read: (text: string, file: string) => Effect.Effect<Option.Option<Fields>, Cause.UnknownError>;
     readonly write?: (text: string, version: string, file: string) => Effect.Effect<string, Cause.UnknownError>;
     readonly build?: {
-        readonly executor: string;
+        readonly executor: keyof typeof collection.executors;
         readonly command: string;
         readonly help?: string;
         readonly lock?: string;
@@ -81,10 +80,6 @@ const PYTHON = ['run', '--no-project', 'python', '-c'] as const;
 const LOCATED = "shutil.which('blender_ext.py', os.F_OK)";
 const BUILDER = [...PYTHON, `import os, runpy, shutil, sys; sys.argv[0] = ${LOCATED}; runpy.run_path(sys.argv[0], run_name='__main__')`] as const;
 const BLENDER: Partial<Record<NodeJS.Platform, string>> = { darwin: 'macos', linux: 'linux', win32: 'windows' };
-const UNREAL: Partial<Record<NodeJS.Platform, { readonly name: string; readonly settings: readonly string[] }>> = {
-    darwin: { name: 'Mac', settings: ['Library', 'Application Support', 'Epic'] },
-    linux: { name: 'Linux', settings: ['.config', 'Epic'] },
-};
 const ANALYSIS = ['-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] as const;
 const FOLDERS = { build: 'package', test: 'report', pack: 'archive' } as const;
 const CREDENTIALS = { blender: 'BLENDER_EXTENSIONS_TOKEN', yak: 'YAK_TOKEN', chrome: 'CHROME_WEB_STORE_TOKEN' } as const;
@@ -112,11 +107,6 @@ class Plugin extends Schema.Struct({ FileVersion: Schema.Int, Version: Schema.op
     Schema.fromJsonString,
     Schema.Opaque<Plugin>(),
 ) {}
-const Association = Schema.Struct({ EngineAssociation: Schema.OptionFromOptionalKey(Schema.String) });
-const Engined = Schema.fromJsonString(Association);
-const Launcher = Schema.fromJsonString(Schema.Struct({ InstallationList: Schema.Array(Schema.Struct({ AppName: Schema.String, InstallLocation: Schema.String })) }));
-const Registered = Schema.Struct({ Installations: Schema.Record(Schema.String, Schema.String) });
-const Built = Schema.fromJsonString(Schema.Struct({ MajorVersion: Schema.Int, MinorVersion: Schema.Int }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -190,28 +180,6 @@ const entry = (file: string, name: string) =>
         Effect.mapError((cause) => new Cause.UnknownError(cause, `${file} does not read as a zip archive`)),
     );
 
-const engine = Effect.fnUntraced(function* (descriptor: string) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const host = yield* Effect.mapError(Effect.fromNullishOr(UNREAL[platform]), (cause) => new Cause.UnknownError(cause, `${platform} is no supported Unreal Engine host; supported: ${Object.keys(UNREAL).join(', ')}`));
-    const settings = path.join(homedir(), ...host.settings);
-    const { EngineAssociation } = yield* Effect.flatMap(fs.readFileString(descriptor), Schema.decodeEffect(Engined));
-    const named = Option.filter(EngineAssociation, String.isNonEmpty);
-    const [registered, launched] = yield* Effect.all([Effect.option(fs.readFileString(path.join(settings, 'UnrealEngine', 'Install.ini'))), Effect.option(fs.readFileString(path.join(settings, 'UnrealEngineLauncher', 'LauncherInstalled.dat')))]);
-    const native = yield* Effect.filter(above(path.dirname(descriptor)), (at) => fs.exists(path.join(at, 'Engine', 'Build', 'Build.version')));
-    const root = yield* Option.firstSomeOf([
-        Option.match(named, { onNone: () => Array.head(native), onSome: (key) => Option.liftPredicate(path.resolve(path.dirname(descriptor), key), () => /[/\\]/u.test(key)) }),
-        Option.flatMap(Option.all([named, Option.flatMap(registered, (text) => Schema.decodeUnknownOption(Registered)(Ini.parse(text)))]), ([key, { Installations }]) => Option.orElse(Record.get(Installations, key), () => Record.get(Installations, `UE_${key}`))),
-        Option.flatMap(Option.all([named, Option.flatMap(launched, Schema.decodeOption(Launcher))]), ([key, { InstallationList }]) => Array.findFirst(InstallationList, ({ AppName, InstallLocation }) => (AppName === `UE_${key}` ? Option.some(InstallLocation) : Option.none()))),
-    ]).pipe(
-        Effect.fromOption(
-            () => new Cause.UnknownError(named, Option.match(named, { onNone: () => `${descriptor} names no engine, and no engine tree encloses it`, onSome: (key) => `${descriptor} names engine "${key}", which the engine tree around it, Install.ini, and LauncherInstalled.dat under ${settings} do not list` })),
-        ),
-    );
-    const stamp = yield* Effect.mapError(fs.readFileString(path.join(root, 'Engine', 'Build', 'Build.version')), (cause) => new Cause.UnknownError(cause, `${descriptor} associates the engine at ${root}, which holds no Engine/Build/Build.version`));
-    const { MajorVersion, MinorVersion } = yield* Schema.decodeEffect(Built)(stamp);
-    return { root, stamp, platform: host.name, version: `${MajorVersion}.${MinorVersion}`, binaries: path.join(root, 'Engine', 'Binaries', host.name), scripts: path.join(root, 'Engine', 'Build', 'BatchFiles') };
-});
-
 const stated = (host: Host, at: string, text: string, file: string, names: readonly string[]) =>
     Effect.map(
         host.read(text, file),
@@ -248,14 +216,14 @@ const HOSTS: readonly Host[] = [
         archive: '.zip',
         output: '.',
         read: (text, file) =>
-            Effect.fromResult(Toml.parse(text)).pipe(
+            toml(text, file).pipe(
                 Effect.flatMap(Schema.decodeUnknownEffect(Extension)),
                 Effect.mapBoth({
                     onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not decode`),
                     onSuccess: ({ id, version, platforms, build }) => Option.some({ name: id, version, ...UndefinedOr.match(build?.generated?.platforms ?? platforms, { onUndefined: () => ({}), onDefined: (built) => ({ platforms: built, foreign: !built.includes(`${BLENDER[platform]}-${arch}`) }) }) }),
                 }),
             ),
-        write: (text, version, file) => Effect.mapBoth(Effect.fromResult(Toml.parse(text)), { onFailure: (cause) => new Cause.UnknownError(cause, `${file} does not parse as TOML`), onSuccess: (document) => patch(text, { ...document, version }) }),
+        write: (text, version, file) => Effect.map(toml(text, file), (document) => patch(text, { ...document, version })),
         build: {
             executor: 'extension-build',
             command: 'blender_ext.py build',
@@ -439,12 +407,6 @@ const HOSTS: readonly Host[] = [
     },
 ];
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-if (import.meta.main) {
-    runMain(Effect.match(engine(resolve(argv[2] ?? '')), { onFailure: () => 'absent', onSuccess: Struct.get('stamp') }).pipe(Effect.flatMap(Console.log), Effect.provide(layer)));
-}
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ANALYSIS, BUILDER, EXTENSION, engine, type Fields, FOLDERS, HOSTS, type Host, Linked, located, routed, zipped };
+export { ANALYSIS, BUILDER, EXTENSION, type Fields, FOLDERS, HOSTS, type Host, Linked, located, routed, zipped };

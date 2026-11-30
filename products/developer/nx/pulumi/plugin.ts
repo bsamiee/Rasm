@@ -1,14 +1,16 @@
 import { posix } from 'node:path';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, getFilesInDirectoryUsingContext, globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
-import { aggregated, anchored, inferring, line, manifested, namedInput, type Verbs } from '@rasm/nx/inference';
+import { aggregated, anchored, executors, inferring, line, manifested, namedInput, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Option, Predicate, pipe, Record, Schema, String } from 'effect';
 import { exports as resolved } from 'resolve.exports';
+import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const EXECUTORS = executors(plugin.name, collection.executors);
 const REMOVED = ['pulumi', 'plugin', 'rm', '--all', '--yes'];
 const CLEAN: TargetConfiguration = {
     configurations: { cache: { commands: [REMOVED] } },
@@ -124,7 +126,7 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
                   },
                   upgrade: {
                       pulumi: {
-                          executor: `${plugin.name}:upgrade`,
+                          executor: EXECUTORS.upgrade,
                           inputs: [table, { externalDependencies: [] }],
                           metadata: {
                               description: `Moves each package ${TABLE} names to the newest release of its Pulumi plugin, and the Terraform provider it bridges to the newest version its registry lists, prereleases included`,

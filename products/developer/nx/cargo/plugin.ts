@@ -1,10 +1,10 @@
-import { dirname, posix } from 'node:path';
+import { dirname, join, posix, relative } from 'node:path';
 import { arch, platform } from 'node:process';
-import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, hashArray, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
+import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency } from '@nx/devkit';
 import { getNamedInputs, globWithWorkspaceContext, mergeTargetConfigurations } from '@nx/devkit/internal';
-import { type Anchor, anchored, caching, inferring, linking, manifested } from '@rasm/nx/inference';
+import { type Anchor, anchored, caching, inferring, inside, linking, manifested } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Config, Effect, Function, identity, Option, Record, Schema, String, Struct } from 'effect';
+import { Array, Config, Effect, FileSystem, Function, flow, identity, Option, Record, Schema, String, Struct } from 'effect';
 import { crateInputs, projectTargets, released } from '#/targets';
 import { CLIPPY, CONFIG, DENY, MANIFEST, type Member, NEXTEST, placed, type Reading, resolved, type Workspace, workspaces } from '#/workspace';
 
@@ -12,6 +12,7 @@ import { CLIPPY, CONFIG, DENY, MANIFEST, type Member, NEXTEST, placed, type Read
 
 const CONFIGURED = [...CONFIG, ...CLIPPY, NEXTEST, ...Object.values(DENY).flat()].map((file) => `**/${file}`);
 const LAYOUT = ['src/{main,lib}.rs', '{src/bin,examples,tests,benches}/{*.rs,*/main.rs}', 'build.rs', '{README,README.md,README.txt}'] as const;
+const PANICKING = /\bpanic\s*=\s*"/u;
 const VARIABLES = ['CARGO_TARGET_DIR', 'CARGO_BUILD_TARGET_DIR', 'CARGO_BUILD_TARGET', 'CARGO_RESOLVER_FEATURE_UNIFICATION', 'CARGO_RESOLVER_LOCKFILE_PATH', 'CARGO_UNSTABLE_FEATURE_UNIFICATION', 'CLIPPY_CONF_DIR'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -71,7 +72,20 @@ const createNodes: CreateNodes = [
                 return { sources: [...manifests, ...CONFIGURED], readings: succeeded.map(stored), failures: failed };
             }),
         );
-        const resolutions = readings.map((reading) => resolved(workspaceRoot, loaded(reading), files));
+        const roots = Array.dedupe(readings.flatMap(({ metadata }) => metadata.packages.map(({ manifest_path }) => normalizePath(relative(workspaceRoot, dirname(manifest_path))) || '.'))).toSorted((left, right) => right.length - left.length);
+        const sources = roots.map((root) => posix.join(root, '**/*.rs'));
+        const scanning = yield* caching<{ readonly sources: readonly string[]; readonly panicking: readonly string[] }>({ name: 'cargo-cfg.hash', modules: [import.meta.url] });
+        const { panicking } = yield* scanning.recall(
+            hashArray(sources),
+            Effect.gen(function* () {
+                const fs = yield* FileSystem.FileSystem;
+                const read = yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, sources));
+                const texts = yield* Effect.forEach(read, (file) => fs.readFileString(join(workspaceRoot, file)), { concurrency: 'unbounded' });
+                const tested = Array.zip(read, texts).filter(([, text]) => PANICKING.test(text));
+                return { sources, panicking: Array.dedupe(Array.getSomes(tested.map(([file]) => Array.findFirst(roots, flow(inside, Function.apply(file)))))) };
+            }),
+        );
+        const resolutions = readings.map((reading) => resolved(workspaceRoot, loaded(reading), files, new Set(panicking)));
         const members = resolutions.flatMap(Struct.get('members'));
         const located = new Map(members.map((member) => [dirname(member.crate.manifest_path), member] as const));
         const required = members.flatMap((member) => member.crate.dependencies.map(({ path }) => ({ member, path })));

@@ -2,9 +2,10 @@ import { basename, join, posix, relative } from 'node:path';
 import { normalizePath } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { above, below } from '@rasm/nx/inference';
+import { toml } from '@rasm/nx/runtime';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
 import { Array, Cause, Effect, FileSystem, Function, Graph, Option, pipe, Record, Result, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
-import { Ini, Toml } from 'effect/encoding';
+import { Ini } from 'effect/encoding';
 import { CHECKERS, CONFIGS } from '#/targets';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -84,11 +85,9 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
     const candidates = Array.cartesianWith(Array.dedupe([workspace, ...members.map(({ root }) => root), ...Record.values(sited)].flatMap(above)), CONFIGS, posix.join);
     const files = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, candidates)));
     const present = candidates.filter((at) => files.has(at));
-    const read = yield* Effect.forEach(present, (at) => Effect.map(fs.readFileString(join(workspaceRoot, at)), (text) => [at, posix.extname(at) === '.toml' ? Toml.parse(text) : Result.succeed<unknown>(Ini.parse(text))] as const), { concurrency: 'unbounded' });
+    const read = yield* Effect.forEach(present, (at) => Effect.map(fs.readFileString(join(workspaceRoot, at)), (text) => [at, text] as const), { concurrency: 'unbounded' });
     const documented = new Map(
-        yield* Effect.validate(read, ([at, parsed]) => Effect.fromResult(Result.mapBoth(parsed, { onSuccess: (table) => [at, table] as const, onFailure: (cause) => new Cause.UnknownError(cause, `${at} does not read as TOML or INI`) }))).pipe(
-            Effect.mapError((errors) => new Cause.UnknownError(errors, `${lock}: ${errors.map(({ message }) => message).join('; ')}`)),
-        ),
+        yield* Effect.validate(read, ([at, text]) => Effect.map(posix.extname(at) === '.toml' ? toml(text, at) : Effect.succeed<unknown>(Ini.parse(text)), (table) => [at, table] as const)).pipe(Effect.mapError((errors) => new Cause.UnknownError(errors, `${lock}: ${errors.map(({ message }) => message).join('; ')}`))),
     );
     const stated = (root: string) => documented.get(posix.join(root, MANIFEST));
     const drilled = (at: string, keys: readonly string[]) => keys.reduce<Option.Option<unknown>>((table, key) => table.pipe(Option.flatMap(Schema.decodeUnknownOption(Table)), Option.flatMap(Record.get(key))), Option.fromUndefinedOr(documented.get(at)));

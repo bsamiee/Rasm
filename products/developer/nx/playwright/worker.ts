@@ -1,9 +1,10 @@
-import { createRequire, registerHooks } from 'node:module';
+import { createRequire } from 'node:module';
 import { isAbsolute, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { getCallSites } from 'node:util';
 import { parentPort, workerData } from 'node:worker_threads';
+import { recorded } from '@rasm/nx/worker';
 import { Array, Effect, Option, Predicate, Record, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -48,7 +49,7 @@ const read = Effect.fnUntraced(function* (entry: string, routed: boolean) {
     const playwright = createRequire(createRequire(entry).resolve('@playwright/test'));
     const modules = yield* Effect.forEach(['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'], (at) => Effect.promise((): Promise<unknown> => import(pathToFileURL(playwright.resolve(at)).href)));
     const { configLoader, resolveReporterOutputPath, projectUtils } = yield* Schema.decodeUnknownEffect(Loader)(Object.assign({}, ...modules));
-    const [edges, environment]: [(readonly [url: string, specifier: string, parent: string])[], Set<string | symbol>] = [[], new Set()];
+    const environment = new Set<string | symbol>();
     const noted = (key: string | symbol) => {
         const script = getCallSites().find(({ scriptName }) => scriptName !== import.meta.url)?.scriptName ?? '';
         const caller = URL.canParse(script) && script.startsWith('file:') ? fileURLToPath(script) : script;
@@ -66,18 +67,12 @@ const read = Effect.fnUntraced(function* (entry: string, routed: boolean) {
             set: (held, key, value) => Reflect.set(held, key, value),
         });
     });
-    const full = yield* Effect.acquireUseRelease(
-        Effect.sync(() =>
-            registerHooks({
-                resolve: (specifier, context, nextResolve) => {
-                    const resolved = nextResolve(specifier, context);
-                    edges.push(...Array.fromNullishOr(context.parentURL).map((parent) => [resolved.url, specifier, parent] as const));
-                    return resolved;
-                },
-            }),
+    const [edges, full] = yield* Effect.scoped(
+        Effect.zipWith(
+            recorded,
+            Effect.promise(() => configLoader.loadConfigFromFile(entry)),
+            (held, loaded) => [held, loaded] as const,
         ),
-        () => Effect.promise(() => configLoader.loadConfigFromFile(entry)),
-        (hooks) => Effect.sync(() => hooks.deregister()),
     );
     const { configDir, globalSetups, globalTeardowns, webServers, config, projects } = yield* Schema.decodeUnknownEffect(Full)(full);
     const walked = new Map<string, unknown>();

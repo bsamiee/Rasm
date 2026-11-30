@@ -1,11 +1,11 @@
 import { hash } from 'node:crypto';
 import { basename, dirname, extname, format, join, parse, posix, relative } from 'node:path';
 import { env, platform } from 'node:process';
-import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, DependencyType, hashArray, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
+import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, DependencyType, hashArray, normalizePath, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, isCI, workspaceDataDirectory } from '@nx/devkit/internal';
 import { type Anchor, aggregated, anchored, caching, EXECUTORS, inferring, line, linking, manifested, Named, type Stated } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
-import { Array, Cause, Config, Duration, Effect, Equivalence, FileSystem, Function, Graph, Option, type PlatformError, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, Duration, Effect, Equivalence, FileSystem, Function, Graph, Option, type PlatformError, Record, Result, Schema, Stream, String, Struct, Tuple } from 'effect';
 import { CommandLine } from 'effect/process';
 import which from 'which';
 import plugin from '#/package.json' with { type: 'json' };
@@ -44,10 +44,19 @@ const ready = Effect.fnUntraced(function* (workspaceRoot: string, matched: reado
         Option.map((reason) => Effect.sync(() => emitPluginWorkerLog('warn', `No MSBuild project of the workspace enters the graph, as ${reason}`))),
         Effect.transposeOption,
     );
+    const compiled = Effect.map(
+        Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [posix.join(normalizePath(relative(workspaceRoot, dirname(SOURCE))), '**/*.cs')])),
+        Array.map((at) => join(workspaceRoot, at)),
+    );
     yield* Effect.fromOption(sums).pipe(
         Effect.map((text) => Array.map(text.split('\n').filter(String.isNonEmpty), (row) => [join(dirname(SOURCE), row.slice(row.indexOf(' ')).trim()), row.slice(0, row.indexOf(' ')).toLowerCase()] as const)),
-        Effect.flatMap((rows) => Effect.filter(rows, ([file, digest]) => Effect.match(fs.readFile(file), { onFailure: () => true, onSuccess: (bytes) => hash('sha256', bytes) !== digest }), { concurrency: 'unbounded' })),
-        Effect.map(Array.map(([file]) => file)),
+        Effect.flatMap((rows) =>
+            Effect.zipWith(
+                Effect.filter(rows, ([file, digest]) => Effect.match(fs.readFile(file), { onFailure: () => true, onSuccess: (bytes) => hash('sha256', bytes) !== digest }), { concurrency: 'unbounded' }),
+                compiled,
+                (changed, found) => [...changed.map(Tuple.get(0)), ...Array.difference(found, rows.map(Tuple.get(0)))],
+            ),
+        ),
         Effect.orElseSucceed(() => [SUMS]),
         Effect.filterOrFail(Array.isArrayEmpty, (files) => new Cause.UnknownError(files, `${relative(workspaceRoot, ANALYZER)} predates ${files.map((file) => relative(workspaceRoot, file)).join(', ')}, ${published(workspaceRoot)}`)),
         Effect.when(Effect.succeed(Result.isSuccess(resolved) && sourced)),

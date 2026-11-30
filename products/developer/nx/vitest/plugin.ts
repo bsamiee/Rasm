@@ -2,15 +2,20 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, join, posix } from 'node:path';
 import type { CreateNodes, CreateNodesContext, TargetConfiguration } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { above, type Anchor, contains, extended, inferringFiles, manifested, namedInput, child, type Pass, PLATFORM, projected, templated } from '@rasm/nx/inference';
+import { above, type Anchor, child, contains, executors, extended, inferringFiles, manifested, namedInput, type Pass, PLATFORM, projected, templated } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Function, flow, Glob, Option, Record, Schema } from 'effect';
 import { ATTACHMENTS, EXTENSIONS, read, SUITE } from '#/config';
+import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Resolved = Effect.Success<ReturnType<typeof read>>;
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const EXECUTORS = executors(plugin.name, collection.executors);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -38,7 +43,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
         const outside = Record.filter({ ...Record.fromIterableWith(chain, (at) => [at, { json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] }]), ...Record.fromIterableWith([...configs, ...setup], (at) => [at, posix.join('{workspaceRoot}', at)]) }, (_input, at) => !child(root)(at));
         const test = {
             vitest: {
-                executor: `${plugin.name}:${providers.length > 0 ? 'browser' : 'test'}`,
+                executor: EXECUTORS[providers.length > 0 ? 'browser' : 'test'],
                 options: { config: file, projects: selected, ...(outputPath !== undefined && { attachmentsDir: posix.join(outputPath, ATTACHMENTS) }) },
                 dependsOn: ['codegen--*', '^codegen--*'],
                 cache: true,

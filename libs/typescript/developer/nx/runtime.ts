@@ -9,6 +9,7 @@ import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type TaskGraph } from '@nx/devkit';
 import { killChildOnHostExit } from '@nx/devkit/internal';
 import { Array, Cause, Config, ConfigProvider, Duration, Effect, Formatter, Layer, Logger, ManagedRuntime, Match, Option, Predicate, References, Schema, Scope, Stream, String, Struct, Tuple } from 'effect';
+import { Toml } from 'effect/encoding';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -129,6 +130,8 @@ const spawned = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<s
     return code === 0 ? stdout : yield* NxError.of({ _tag: 'Exited', code, stdout: stdout.trim(), stderr: stderr.trim() }, command)();
 }, Effect.scoped);
 
+const toml = (text: string, subject: string) => Effect.mapError(Effect.fromResult(Toml.parse(text)), (cause) => new Cause.UnknownError(cause, `${subject} does not read as TOML`));
+
 const imported = <A>(specifier: string, from: string) => Effect.tryPromise({ try: (): Promise<A> => import(pathToFileURL(createRequire(from).resolve(specifier)).href), catch: (cause) => new Cause.UnknownError(cause, `${from} resolves no ${specifier}`) });
 
 const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker | NodeChildProcess>, reply: S, failed: (cause: unknown) => NxError) =>
@@ -140,4 +143,4 @@ const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batched, dried, executor, Folder, imported, legible, located, NxError, request, type Run, run, runner, spawned, Words };
+export { batched, dried, executor, Folder, imported, legible, located, NxError, request, type Run, run, runner, spawned, toml, Words };

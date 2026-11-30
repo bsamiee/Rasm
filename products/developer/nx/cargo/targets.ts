@@ -1,13 +1,15 @@
 import { dirname, posix, relative } from 'node:path';
 import { normalizePath, type TargetConfiguration } from '@nx/devkit';
-import { aggregated, type Anchor, joined, templated, type Verbs } from '@rasm/nx/inference';
+import { aggregated, type Anchor, executors, joined, templated, type Verbs } from '@rasm/nx/inference';
 import { Array, Option, Record } from 'effect';
+import collection from '#/executors.json' with { type: 'json' };
 import type { Cargo, Command } from '#/executors/cargo/executor';
 import plugin from '#/package.json' with { type: 'json' };
 import { ACTIONS, MANIFEST, type Member, Target, type Workspace } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const EXECUTORS = executors(plugin.name, collection.executors);
 const DENIED = [
     { tool: 'cargo-deny', checks: ['bans', 'licenses', 'sources'] },
     { tool: 'cargo-deny-advisories', checks: ['advisories'] },
@@ -23,7 +25,7 @@ const version = (tool: string) => ({ runtime: `cargo ${tool} --version` });
 const suites = (run: Array.NonEmptyReadonlyArray<string>): Command => ({ args: Array.appendAll(run, [LOCKED, '--cargo-message-format', 'json-diagnostic-rendered-ansi', '--message-format', 'libtest-json-plus', '--message-format-version', '0.1']), env: { NEXTEST_EXPERIMENTAL_LIBTEST_JSON: '1' } });
 
 const cargoTarget = (help: string, description: string, options: Cargo, extra: Partial<TargetConfiguration>): TargetConfiguration => ({
-    executor: `${plugin.name}:cargo`,
+    executor: EXECUTORS.cargo,
     options,
     inputs: SOURCES,
     metadata: { description, help: { command: `cargo ${help} --help`, example: { args: ['--verbose'] } } },
@@ -43,7 +45,7 @@ const crateInputs = (workspace: Workspace, { crate, root }: Member, stated: Targ
     ];
 };
 
-const crateTargets = (workspace: Workspace, { crate, root, linted }: Member): Verbs => {
+const crateTargets = (workspace: Workspace, { crate, root, linted, strategies }: Member): Verbs => {
     const selected = { cwd: workspace.root, package: crate.name, unification: workspace.unification };
     const kinds = [...(crate.targets.some(Target.example) ? [...(crate.targets.some(Target.library) ? ['--lib'] : []), '--bins', '--tests', '--benches'] : ['--all-targets']), '--all-features'];
     const plain = Option.isNone(workspace.nextest);
@@ -55,7 +57,7 @@ const crateTargets = (workspace: Workspace, { crate, root, linted }: Member): Ve
     const profiles = ['release', ...workspace.profiles];
     const built = (profile: readonly string[]): Array.NonEmptyReadonlyArray<Command> => [{ args: ['build', ...profile, ...COMPILED] }];
     const installed = (profile: readonly string[]): Array.NonEmptyReadonlyArray<Command> => [{ args: Array.prependAll(['install', '--path', posix.relative(workspace.root, root) || '.', ...profile, ...COMPILED], workspace.toolchain) }];
-    const checked = (placed: (selection: readonly string[]) => Command) => Array.map(Array.prepend(workspace.strategies.map(Option.some), Option.none()), (profile) => placed([...kinds, ...Option.toArray(profile).flatMap((name) => ['--profile', name]), ...COMPILED]));
+    const checked = (placed: (selection: readonly string[]) => Command) => Array.map(Array.prepend(strategies.map(Option.some), Option.none()), (profile) => placed([...kinds, ...Option.toArray(profile).flatMap((name) => ['--profile', name]), ...COMPILED]));
     const libtest = (run: Array.NonEmptyReadonlyArray<string>): Command => ({ args: Array.appendAll(run, [...(plain ? [] : ['--doc']), LOCKED]) });
     const linting: Verbs =
         workspace.libraries.length > 0
@@ -91,7 +93,7 @@ const crateTargets = (workspace: Workspace, { crate, root, linted }: Member): Ve
                 tested && {
                     nextest: {
                         ...cargoTarget('nextest run', `Tests ${crate.name} with cargo nextest run`, { ...selected, commands: [suites(['nextest', 'run'])] }, { cache: true, inputs: [...SOURCES, ...Option.toArray(workspace.nextest).map(templated('.')), { env: 'NEXTEST_PROFILE' }, version('nextest')] }),
-                        executor: `${plugin.name}:nextest`,
+                        executor: EXECUTORS.nextest,
                     },
                 }),
             ...((plain ? tested || documented : documented) && {
@@ -158,7 +160,7 @@ const workspaceTargets = (workspace: Workspace): Verbs => {
         fix: sheared.fix,
         upgrade: {
             cargo: {
-                executor: `${plugin.name}:upgrade`,
+                executor: EXECUTORS.upgrade,
                 inputs: [...graph, { externalDependencies: [] }],
                 options: { cwd: workspace.root },
                 metadata: { description: 'Moves every dependency requirement to its newest release, prereleases above a stable line included, with cargo upgrade, then the lock with cargo update', help: { command: 'cargo upgrade --help', example: { options: { dryRun: true } } } },
@@ -224,7 +226,7 @@ const released = ({ crate, versioned, packages }: Member, { root: cwd, lock }: W
             ? {}
             : {
                   'nx-release-publish': {
-                      executor: `${plugin.name}:release-publish`,
+                      executor: EXECUTORS['release-publish'],
                       options: { cwd, package: crate.name, packages, ...named },
                       dependsOn: ['^nx-release-publish'],
                       inputs: SOURCES,

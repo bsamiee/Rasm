@@ -4,13 +4,15 @@ import { pathToFileURL } from 'node:url';
 import type { loadConfig } from '@cloudflare/config';
 import { normalizePath, type PackageManager, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
 import { getCatalogManager, getLockFileName } from '@nx/devkit/internal';
-import { type Anchor, caching, line, manifested, type Pass, projected, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
+import { type Anchor, caching, executors, line, manifested, type Pass, projected, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, Record, Schema, UndefinedOr } from 'effect';
+import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const EXECUTORS = executors(plugin.name, collection.executors);
 const MANIFEST = 'package.json';
 const CLOUDFLARE = 'cloudflare.config.ts';
 const MANAGERS = {
@@ -77,7 +79,7 @@ const tarball = (manager: PackageManager, outputPath: string | undefined, { mani
     const verbs: Verbs = {
         pack: {
             [manager]: {
-                executor: `${plugin.name}:pack`,
+                executor: EXECUTORS.pack,
                 options: UndefinedOr.match(outputPath, { onUndefined: () => ({ argv }), onDefined: (at) => ({ argv: [...argv, ...to(posix.relative(root, at))], outputPath: at }) }),
                 ...packing,
                 inputs: [...packing.inputs, { externalDependencies: [] }],
@@ -152,7 +154,7 @@ const workspace = Effect.fnUntraced(function* (anchor: Anchor, manager: PackageM
         {
             upgrade: {
                 [manager]: {
-                    executor: `${plugin.name}:upgrade`,
+                    executor: EXECUTORS.upgrade,
                     options: { catalogs: getCatalogManager(workspaceRoot)?.getCatalogDefinitionFilePaths() ?? [], supported },
                     inputs: [{ externalDependencies: [] }],
                     metadata: { description: `Moves every exact version of the catalogs and package manifests to the newest dist-tag head published since, then installs and deduplicates the lockfile with ${manager}`, help: { command: `${anchor.exec} nx run --help`, example: { options: { dryRun: true } } } },
