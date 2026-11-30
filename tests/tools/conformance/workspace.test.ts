@@ -27,7 +27,7 @@ describe('workspace', () => {
 
     it('reports settings outside the schema against nx.json and every version the migration group splits into', async () => {
         const rows = ['nx.json | nx.json ', 'workspace | Installs nx and its migration group at 24.1.0 (nx, @nx/devkit); 24.0.6 (@nx/devkit); 23.0.0 (create-nx-workspace),'];
-        expect(reported(await checked({ parallel: 'many' }, { nx: '24.1.0', '@nx/devkit': '24.1.0', '@nx/devkit@24.0.6': '24.0.6', 'create-nx-workspace': '23.0.0', '@nx/key': '5.0.0' }), rows)).toStrictEqual(rows);
+        expect(reported(await checked({ parallel: 'many', release: { projects: ['lib'] } }, { nx: '24.1.0', '@nx/devkit': '24.1.0', '@nx/devkit@24.0.6': '24.0.6', 'create-nx-workspace': '23.0.0', '@nx/key': '5.0.0' }, project('lib', { release: {} })), rows)).toStrictEqual(rows);
     });
 
     it('reports a selected project without release configuration and release configuration outside the selection', async () => {
@@ -35,8 +35,8 @@ describe('workspace', () => {
         expect(reported(await checked({ release: { projects: ['tag:release'] } }, {}, project('lib', { tags: ['release'] }), project('app', { release: {} }), project('cli', { tags: ['release'], release: {} })), rows)).toStrictEqual(rows);
     });
 
-    it('selects every project when release names neither projects nor groups, as nx release does', async () => {
-        const rows = ['app | app is a release project without release configuration'];
+    it('reports the error nx release raises where release names neither projects nor groups and no public library holds a package.json', async () => {
+        const rows = ['nx.json | nx.json release RELEASE_GROUP_MATCHES_NO_PROJECTS'];
         expect(reported(await checked({ release: {} }, {}, project('lib', { release: {} }), project('app')), rows)).toStrictEqual(rows);
     });
 });
