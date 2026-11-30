@@ -16,10 +16,12 @@ const CLEAN: TargetConfiguration = {
     metadata: { description: `Under configuration cache, removes every plugin the Pulumi CLI downloaded into its home with ${REMOVED.join(' ')}`, help: { command: 'pulumi plugin rm --help', example: { args: [] } } },
 };
 const VERBS = { install: { args: ['install'], ordered: true }, deploy: { args: ['deploy'], ordered: true }, 'dry-run': { args: ['deploy', '--operation=preview'], ordered: false } } as const;
+const SDK = { folder: 'sdks', language: 'nodejs', dependencies: ['@pulumi/pulumi', '@types/node'] } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Dependencies = Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
+const Package = Schema.Struct({ source: Schema.NonEmptyString, version: Schema.NonEmptyString, parameters: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
 const Manifest = Schema.fromJsonString(
     Schema.Struct({
         name: Schema.OptionFromOptionalKey(Schema.String),
@@ -28,11 +30,11 @@ const Manifest = Schema.fromJsonString(
         main: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
         dependencies: Dependencies,
         devDependencies: Dependencies,
-        nx: Schema.optionalKey(Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ pulumi: Schema.optionalKey(Schema.Struct({ hosts: Schema.optionalKey(Schema.NonEmptyString) })) })) })),
+        nx: Schema.optionalKey(Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ pulumi: Schema.optionalKey(Schema.Struct({ hosts: Schema.optionalKey(Schema.NonEmptyString), packages: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Package)) })) })) })),
     }),
 ).annotate({
     description:
-        'The name, bin, exports, main, dependencies, and nx.metadata.pulumi.hosts of a package.json: a package depending on @pulumi/pulumi with one bin is a Pulumi Automation API program, a workspace package holding at its root the file the program names in nx.metadata.pulumi.hosts runs it for itself, and the files exports or main name are what Node loads of a workspace package the program imports',
+        "The name, bin, exports, main, dependencies, and nx.metadata.pulumi hosts and packages of a package.json: a package depending on @pulumi/pulumi with one bin is a Pulumi Automation API program, a workspace package holding at its root the file the program names in hosts runs it for itself, packages names each SDK the program generates in Pulumi.yaml's packages form, and the files exports or main name are what Node loads of a workspace package the program imports",
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -51,7 +53,7 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
         Record.filter(({ manifest: { dependencies, devDependencies } }) => '@pulumi/pulumi' in { ...dependencies, ...devDependencies }),
         Record.map(({ folder, manifest: { bin, nx } }, program) => {
             const commands = Predicate.isString(bin) ? [bin] : Object.values(bin ?? {});
-            return Option.map(Option.liftPredicate(commands, Predicate.isTupleOf(1)), ([entry]) => ({ program, folder, entry: posix.join(folder, entry), hosts: Option.fromUndefinedOr(nx?.metadata?.pulumi?.hosts) }));
+            return Option.map(Option.liftPredicate(commands, Predicate.isTupleOf(1)), ([entry]) => ({ program, folder, entry: posix.join(folder, entry), hosts: Option.fromUndefinedOr(nx?.metadata?.pulumi?.hosts), sdks: Record.toEntries(nx?.metadata?.pulumi?.packages ?? {}) }));
         }),
         Record.getSomes,
     );
@@ -88,15 +90,36 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
         }),
     );
     const stated = yield* Effect.forEach(selected, ({ root }) => manifested(context.workspaceRoot, root), { concurrency: 'unbounded' });
-    const results = Array.zipWith(selected, stated, ({ root, file, program, entry, folder }, held): readonly [string, CreateNodesResult] => {
+    const results = Array.zipWith(selected, stated, ({ root, file, program, entry, folder, sdks }, held): readonly [string, CreateNodesResult] => {
         const [named, ran, hosted] = [namedInput(root, context), namedInput(folder, context), root !== folder];
+        const codegen: Readonly<Record<string, TargetConfiguration>> = Array.isReadonlyArrayNonEmpty(sdks)
+            ? {
+                  pulumi: {
+                      executor: 'nx:run-commands',
+                      options: {
+                          commands: sdks.flatMap(([name, { source, version, parameters }]) => [
+                              ['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', SDK.language, '--local', '--out', posix.join(SDK.folder, name), '--', ...parameters].map(quoteShellArg).join(' '),
+                              `cd ${quoteShellArg(posix.join(SDK.folder, name, SDK.language))} && node scripts/postinstall.js`,
+                          ]),
+                          cwd: root,
+                          parallel: false,
+                      },
+                      cache: true,
+                      inputs: [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.pulumi.packages'] }, { runtime: 'pulumi version' }, { runtime: 'tsc --version' }, { externalDependencies: [...SDK.dependencies] }],
+                      outputs: [posix.join('{projectRoot}', SDK.folder)],
+                      metadata: { description: `Generates the Node SDK of each package nx.metadata.pulumi.packages names into ${SDK.folder}/<name>/${SDK.language} with pulumi package gen-sdk --local, then compiles it with the scripts/postinstall.js it holds` },
+                  },
+              }
+            : {};
+        const written = Record.keys(codegen).map((tool) => `codegen--${tool}`);
+        const generated = hosted ? written.map((target) => ({ projects: [program], target })) : ['codegen--*'];
         const verbs = Record.map(VERBS, ({ args, ordered }, verb): Readonly<Record<string, TargetConfiguration>> => {
             const command = ['node', posix.relative(root, entry), ...args].map(quoteShellArg).join(' ');
             return {
                 pulumi: {
                     command,
                     options: { cwd: root },
-                    dependsOn: ordered ? [...(hosted || !tracked.has(entry) ? ['build--*'] : []), ...(!hosted && (!tracked.has(entry) || built[program] === true) ? ['^build--*'] : []), `^${verb}--*`, ...(hosted ? [{ projects: [program], target: `${verb}--*` }] : [])] : [],
+                    dependsOn: [...generated, ...(ordered ? [...(hosted || !tracked.has(entry) ? ['build--*'] : []), ...(!hosted && (!tracked.has(entry) || built[program] === true) ? ['^build--*'] : []), `^${verb}--*`, ...(hosted ? [{ projects: [program], target: `${verb}--*` }] : [])] : [])],
                     parallelism: false,
                     inputs: [
                         named,
@@ -113,7 +136,7 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
                 },
             };
         });
-        return [file, { projects: { [root]: { root, metadata: { technologies: ['pulumi'] }, targets: aggregated({ ...(hosted ? {} : { clean: { pulumi: CLEAN } }), ...verbs }, held, 'pulumi', anchor) } } }];
+        return [file, { projects: { [root]: { root, metadata: { technologies: ['pulumi'] }, targets: aggregated({ ...(hosted ? {} : { clean: { pulumi: { ...CLEAN, options: { targets: written } } }, codegen }), ...verbs }, held, 'pulumi', anchor) } } }];
     });
     return yield* failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError(failures, results));
 });
