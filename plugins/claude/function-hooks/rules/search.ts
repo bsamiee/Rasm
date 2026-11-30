@@ -1,5 +1,5 @@
 import type { FlagEdit, Table, Verdict } from '@rasm/agent-policy/policy';
-import type { Invocation } from '@rasm/shell/invocation';
+import type { Invocation, Written } from '@rasm/shell/invocation';
 import { Array, Effect, Option, Record, String } from 'effect';
 import { covers, execute } from '#/rules/rule';
 
@@ -10,7 +10,6 @@ type Clause = ReturnType<typeof parseExec>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PLACEHOLDER = /\{(?:\/{0,2}|\/?\.)\}/u;
 const BATCHABLE: ReadonlySet<string> = new Set(['du', 'stat', 'ls', 'file', 'wc', 'shasum', 'sha1sum', 'sha256sum', 'sha512sum', 'md5', 'md5sum', 'cksum', 'cat', 'rm', 'touch', 'chmod', 'chown', 'xattr']);
 const perResult = 1000;
 const walkers = {
@@ -19,7 +18,7 @@ const walkers = {
         each: ['--exec'],
         execs: ['--exec', '--exec-batch'],
         nul: ['--print0'],
-        appended: true,
+        terminated: false,
         capped: (words: Array.NonEmptyReadonlyArray<string>) => Array.appendAll(words, ['--max-results', `${perResult + 1}`]),
         batch: ({ bound }: Clause): Option.Option<Verdict<'Shell'> | FlagEdit> => Option.some({ rename: { '--exec': bound.spelling.startsWith('--') ? '--exec-batch' : '-X' } }),
         instead: 'pass -X where the command takes many paths, --format for a path template, else narrow the search',
@@ -29,7 +28,7 @@ const walkers = {
         each: ['-exec', '-execdir'],
         execs: ['-exec', '-execdir', '-ok', '-okdir'],
         nul: ['-print0'],
-        appended: false,
+        terminated: true,
         capped: (words: Array.NonEmptyReadonlyArray<string>) => Array.make('/bin/sh', '-c', `"$@" | head -n ${perResult + 1}`, 'sh', ...words),
         batch: ({ terminator }: Clause): Option.Option<Verdict<'Shell'> | FlagEdit> =>
             Option.map(
@@ -42,10 +41,19 @@ const walkers = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const parseExec = ({ words }: Invocation, bound: Bound, appended: boolean) => {
-    const [program = '', ...rest] = bound.values.map(({ text }) => Option.getOrElse(text, () => ''));
-    const holes = rest.filter((word) => PLACEHOLDER.test(word)).length;
-    const trailing = (appended && holes === 0) || (holes === 1 && rest.at(-1) === '{}');
+const parseExec = ({ words, inner }: Invocation, bound: Bound) => {
+    const head = Option.flatMap(Array.head(bound.values), ({ node }) => node);
+    const command = Array.findFirst(inner, (nested) => Option.exists(Option.all([nested.head, head]), ([run, written]) => run === written));
+    const given = Option.getOrElse(
+        Option.map(command, ({ words: run }) => run),
+        Array.empty<Written>,
+    );
+    const fed = given.flatMap(({ field }, at) => (field.pieces.some((piece) => piece._tag === 'Unknown' && piece.origin._tag === 'Input') ? [at] : []));
+    const trailing = Array.isReadonlyArrayNonEmpty(given) && fed.length === 1 && fed[0] === given.length - 1 && Array.lastNonEmpty(given).field.pieces.length === 1;
+    const program = Option.getOrElse(
+        Option.flatMap(command, ({ name }) => name),
+        () => '',
+    );
     const terminator = Option.filter(Array.get(words, words.indexOf(Option.getOrElse(Array.last(bound.values), () => bound.spelled)) + 1), (word) => word.spells(';'));
     return { bound, program, batches: trailing && BATCHABLE.has(program), terminator };
 };
@@ -61,11 +69,11 @@ const search: Table = {
                 decide: Effect.fnUntraced(function* (invocation: Invocation) {
                     const clauses = invocation.flags
                         .filter(({ flag }) => flag.spells(...walker.each))
-                        .map((bound) => parseExec(invocation, bound, walker.appended))
-                        .filter(({ terminator }) => walker.appended || Option.isSome(terminator));
+                        .map((bound) => parseExec(invocation, bound))
+                        .filter(({ terminator }) => !walker.terminated || Option.isSome(terminator));
                     const batched = clauses.map((clause) => (clause.batches ? walker.batch(clause) : Option.none()));
                     const among = (names: readonly string[]) => invocation.flags.filter(({ flag }) => flag.spells(...names));
-                    const dropped = new Set([...among(walker.execs).flatMap((bound) => [bound.spelled, ...bound.values, ...Option.toArray(parseExec(invocation, bound, walker.appended).terminator)]), ...among(walker.nul).map(({ spelled }) => spelled)]);
+                    const dropped = new Set([...among(walker.execs).flatMap((bound) => [bound.spelled, ...bound.values, ...Option.toArray(parseExec(invocation, bound).terminator)]), ...among(walker.nul).map(({ spelled }) => spelled)]);
                     const words = Option.filter(Option.all(invocation.words.filter((word) => !dropped.has(word)).map(({ text }) => text)), Array.isArrayNonEmpty);
                     const folder = Option.filter(invocation.cwd, () => batched.some(Option.isNone) && !invocation.has('-delete', '-ok', '-okdir', '-fprint', '-fprint0', '-fls'));
                     const found = yield* Effect.transposeOption(Option.map(Option.all([words, folder]), ([given, at]) => execute(at)(walker.capped(given))));
