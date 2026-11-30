@@ -30,7 +30,7 @@ const Model = Schema.Struct({
                     ...Bounds,
                 }),
             ),
-            methods: Schema.Record(Schema.String, Schema.Array(Named).annotate({ description: 'Per parameter' })),
+            methods: Schema.Record(Schema.String, Schema.Array(Named).annotate({ description: 'Per parameter, across every overload' })),
         }),
     ),
     enumerations: Schema.Record(Schema.String, Schema.Array(Schema.String).annotate({ description: 'One name per enumerator' })),

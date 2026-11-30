@@ -124,8 +124,8 @@ const readClass = (checker: Checker, symbol: TypeScriptSymbol) => {
 };
 const readModel = (checker: Checker, { kept, enumeration }: ReturnType<typeof listDeclarations>) => {
     const findOwner = (type: Type) => Array.findFirst([type, ...(type.getBaseTypes() ?? [])], (each) => Option.filter(Option.fromUndefinedOr(each.getSymbol()?.name), (name) => Record.has(kept, name)));
-    const listClasses = (type: Type) => {
-        const constituents = type.isUnionType() ? type.getTypes() : [type];
+    const listClasses = (types: readonly Type[]) => {
+        const constituents = types.flatMap((type) => (type.isUnionType() ? type.getTypes() : [type]));
         return constituents.some(({ flags }) => (flags & TypeFlags.StringLike) !== 0) ? [] : Array.dedupe(Array.filterMap(constituents, flow(findOwner, Result.fromOption(Function.constVoid))));
     };
     const readSetterType = (symbol: TypeScriptSymbol) =>
@@ -139,11 +139,17 @@ const readModel = (checker: Checker, { kept, enumeration }: ReturnType<typeof li
                 Option.flatMapNullishOr(({ text }) => text),
             ),
             array: read.isTypeReference() && checker.isArrayType(read) ? Option.flatMap(Array.head(checker.getTypeArguments(read)), findOwner) : Option.none(),
-            classes: Option.match(readSetterType(symbol), { onNone: Array.empty<string>, onSome: listClasses }),
+            classes: Option.match(readSetterType(symbol), { onNone: Array.empty<string>, onSome: (type) => listClasses([type]) }),
             ...readBounds(Option.liftPredicate(checker.getDocumentationCommentOfSymbol(symbol), String.isNonEmpty)),
         };
     };
-    const parameters = (symbol: TypeScriptSymbol) => Option.match(Array.head(checker.getTypeOfSymbol(symbol).getCallSignatures()), { onNone: Array.empty<readonly string[]>, onSome: (signature) => Array.map(signature.getParameters(), (parameter) => listClasses(checker.getTypeOfSymbol(parameter))) });
+    const parameters = (symbol: TypeScriptSymbol) => {
+        const overloads = checker
+            .getTypeOfSymbol(symbol)
+            .getCallSignatures()
+            .map((signature) => signature.getParameters().map((parameter) => checker.getTypeOfSymbol(parameter)));
+        return Array.unfold(0, (index) => Option.map(Option.liftPredicate(Array.getSomes(overloads.map(Array.get(index))), Array.isReadonlyArrayNonEmpty), (types) => [listClasses(types), index + 1] as const));
+    };
     return {
         classes: Record.filterMap(kept, ({ symbol, enumerations }) => {
             const [fields, methods] = Array.partition(checker.getDeclaredTypeOfSymbol(symbol).getProperties(), (each) => (hasFlag(each, SymbolFlags.Method) ? Result.fail(each) : Result.succeed(each)));
