@@ -3,12 +3,25 @@
 
     "$schema": "./node_modules/oxlint/configuration_schema.json",
     "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise", "node", "react", "jsx-a11y"],
+    "jsPlugins": ["@adobe/eslint-plugin-premierepro"],
     "categories": { "correctness": "error", "suspicious": "error", "pedantic": "error", "perf": "error", "style": "error", "restriction": "error", "nursery": "error" },
     "options": { "typeAware": true, "reportUnusedDisableDirectives": "error" },
 
     // --- [RULES] -----------------------------------------------------------------------
 
     "rules": {
+        // --- [ADOBE_PREMIEREPRO]
+
+        "@adobe/premierepro/no-action-scope-escape": "error",
+        "@adobe/premierepro/no-async-in-empty-selection": "error",
+        "@adobe/premierepro/no-async-in-execute-transaction": "error",
+        "@adobe/premierepro/no-async-in-locked-access": "error",
+        "@adobe/premierepro/no-empty-selection-escape": "error",
+        "@adobe/premierepro/prefer-locked-access-wrapper": "error",
+        "@adobe/premierepro/prefer-undo-string": "error",
+        "@adobe/premierepro/require-action-lock-scope": "error",
+        "@adobe/premierepro/require-execute-transaction": "error",
+
         // --- [ESLINT]
 
         "class-methods-use-this": ["error", { "ignoreOverrideMethods": true }],

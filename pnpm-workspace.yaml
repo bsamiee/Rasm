@@ -660,6 +660,7 @@ overrides:
 
 peerDependencyRules:
     allowedVersions:
+        '@adobe/eslint-plugin-premierepro>eslint': ^10.0.0 # Oxlint loads the plugin's syntactic rules through jsPlugins, whose @typescript-eslint/utils reads ESLint 10's classes alike
         '@axe-core/playwright>playwright-core': '>=1.0.0-0' # Semver keeps the catalog's Playwright alpha out of `>= 1.0.0`, a range stating any release
         stylelint-config-recess-order>stylelint-order: ^9.0.0 # The Stylelint config reads its `groups` data alone, and its 7.10.1 peer range predates stylelint-order 9
 

@@ -12,6 +12,9 @@ catalogs:
     '@adobe/cc-ext-uxp-types':
       specifier: 7.3.1
       version: 7.3.1
+    '@adobe/eslint-plugin-premierepro':
+      specifier: 27.1.0-beta.23
+      version: 27.1.0-beta.23
     '@adobe/premierepro':
       specifier: 27.1.0-beta.23
       version: 27.1.0-beta.23
@@ -546,6 +549,9 @@ importers:
 
   .:
     devDependencies:
+      '@adobe/eslint-plugin-premierepro':
+        specifier: 'catalog:'
+        version: 27.1.0-beta.23(@adobe/premierepro@27.1.0-beta.23)(@typescript/typescript6@6.0.2)(eslint@10.15.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@7.1.0-dev.20261124.1)
       '@cloudflare/vitest-plugin':
         specifier: 'catalog:'
         version: 1.9.2(@types/node@26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735))(vitest@5.1.2)
@@ -4098,6 +4104,19 @@ packages:
 
   '@adobe/cc-ext-uxp-types@7.3.1':
     resolution: {integrity: sha512-HLWYoqvDXOmVr9d7l4/hY7h+Ae6IJC1Rm8uIqUK28E8nlT36A23YUsAfnamh24LZC/Xkq5jsYNORW7wX44QEKg==}
+
+  '@adobe/eslint-plugin-premierepro@27.1.0-beta.23':
+    resolution: {integrity: sha512-+PBP81XDc0a1ilkUCkPxzjgzrJwQWIRUSqa8rF/NW0Ef4hCBqi3+rAq6MLBj7gonjfoKxtMqIjCX/nZH72+AEg==}
+    peerDependencies:
+      '@adobe/premierepro': 27.1.0-beta.23
+      '@typescript-eslint/parser': ^8.0.0
+      eslint: ^9.0.0
+      typescript: '>=5.0.0'
+    peerDependenciesMeta:
+      '@typescript-eslint/parser':
+        optional: true
+      typescript:
+        optional: true
 
   '@adobe/premierepro@27.1.0-beta.23':
     resolution: {integrity: sha512-uzNjqBdiNZGBIcixKuoA0m154pBOC3/7ggI6MO4JoRV3vP8JWaPXOQOLy7lhRw6gHMA9x62jLxAS3vZxQSESmg==}
@@ -10588,6 +10607,17 @@ snapshots:
   '@adobe-uxp-types/uxp@0.1.4': {}
 
   '@adobe/cc-ext-uxp-types@7.3.1': {}
+
+  '@adobe/eslint-plugin-premierepro@27.1.0-beta.23(@adobe/premierepro@27.1.0-beta.23)(@typescript/typescript6@6.0.2)(eslint@10.15.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@7.1.0-dev.20261124.1)':
+    dependencies:
+      '@adobe/premierepro': 27.1.0-beta.23
+      '@typescript-eslint/utils': 8.73.0(@typescript/typescript6@6.0.2)(eslint@10.15.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@7.1.0-dev.20261124.1)
+      eslint: 10.15.0(jiti@2.7.0)(supports-color@10.2.2)
+    optionalDependencies:
+      typescript: '@typescript/typescript6@6.0.2'
+    transitivePeerDependencies:
+      - '@typescript/native'
+      - supports-color
 
   '@adobe/premierepro@27.1.0-beta.23': {}
 
