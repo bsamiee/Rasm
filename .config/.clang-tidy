@@ -69,8 +69,8 @@ ExcludeHeaderFilterRegex: '/\.artifacts/'
 # --- [CHECK_OPTIONS]
 
 CheckOptions:
-    # Sizes past `max_size` fail as `bad_alloc` does, and `custom-throwing-member` and `custom-variant-access` report each throwing access
-    bugprone-exception-escape.IgnoredExceptions: 'bad_array_new_length,length_error,bad_optional_access,bad_variant_access'
+    # Sizes past `max_size` fail as `bad_alloc` does, `custom-throwing-member` and `custom-variant-access` report each throwing access, and stdexec throws `__assertion_failure` only inside `if consteval`, where a throw ends constant evaluation
+    bugprone-exception-escape.IgnoredExceptions: 'bad_array_new_length,length_error,bad_optional_access,bad_variant_access,__assertion_failure'
     # Clang names each binding a `template for` over a tuple declares `__u<N>`
     bugprone-reserved-identifier.AllowedIdentifiers: '^__u[0-9]+$'
     bugprone-unhandled-self-assignment.WarnOnlyIfThisHasSuspiciousField: false
