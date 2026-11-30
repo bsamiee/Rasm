@@ -38,7 +38,6 @@ const Metadata = Schema.fromJsonString(Schema.Struct({ workspace_root: Schema.St
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const cwdOf = (invocation: Invocation, cwd: string): string => Option.getOrElse(invocation.place._tag === 'Local' ? invocation.place.cwd.text : Option.none(), () => cwd);
 const launcherOf = (invocation: Invocation): Option.Option<readonly [Word, Word]> =>
     Option.flatMap(Option.all([invocation.node, invocation.head]), ([stmt, word]) => {
         const args = stmt.cmd?.type === 'CallExpr' ? stmt.cmd.args : [];
@@ -103,7 +102,7 @@ const locate = Effect.fnUntraced(function* (words: Invocation['words'], cwd: str
         Effect.fnUntraced(function* (word) {
             const inside = Option.filter(
                 Option.map(word.text, (text) => path.resolve(cwd, text)),
-                (file) => covers(root, file),
+                (file) => covers(path, root, file),
             );
             const exists = yield* Option.match(inside, { onNone: () => Effect.succeed(false), onSome: (file) => Effect.orElseSucceed(fs.exists(file), () => false) });
             return { word, file: Option.filter(inside, () => exists) };
@@ -139,7 +138,7 @@ const route = Effect.fnUntraced(function* (invocation: Invocation, graph: Graph,
     const stated = [...invocation.path, ...operands.flatMap(({ word, file }) => (Option.isSome(file) ? [] : Option.toArray(word.text)))].join(' ');
     const helps = listHelps(graph.tasks).filter((help) => invocation.runs(help.program) && help.stated === stated);
     const direct = Array.dedupe((Array.isReadonlyArrayEmpty(paths) ? [cwd] : paths).flatMap((at) => Option.toArray(graph.owner(at))));
-    const below = Array.isReadonlyArrayEmpty(paths) && !helps.some(({ row }) => row.cached && direct.includes(row.project)) ? Array.dedupe(helps.filter(({ row }) => row.cached && covers(cwd, path.join(graph.root, row.root))).map(({ row }) => row.project)) : [];
+    const below = Array.isReadonlyArrayEmpty(paths) && !helps.some(({ row }) => row.cached && direct.includes(row.project)) ? Array.dedupe(helps.filter(({ row }) => row.cached && covers(path, cwd, path.join(graph.root, row.root))).map(({ row }) => row.project)) : [];
     const widened = Array.isReadonlyArrayNonEmpty(below);
     const owners = widened ? below : direct;
     const peers = helps.filter(({ row }) => owners.includes(row.project));
@@ -214,7 +213,7 @@ const resolveCrates = Effect.fnUntraced(function* (cargo: Invocation, cwd: strin
     const crates = Option.match(metadata, { onNone: () => [], onSome: ({ packages }) => packages.map(({ name, manifest_path }) => ({ name, folder: path.dirname(manifest_path) })) });
     const owning = Array.findFirst(
         crates.toSorted((left, right) => right.folder.length - left.folder.length),
-        ({ folder }) => covers(folder, cwd),
+        ({ folder }) => covers(path, folder, cwd),
     );
     const chosen = Option.all(
         named.map((name) =>
@@ -243,7 +242,7 @@ const tasks: Table = {
             return Option.toArray(Option.all([sync, stmt])).flatMap(([command, skipped]) => [
                 { drop: ['--skip-sync'] },
                 { edit: (editor) => [editor.precede(command, '&&', skipped)] },
-                { subject: '--skip-sync', note: 'became nx sync before the command, as a skipped sync leaves tsconfig references stale', once: 'agent' as const },
+                { subject: '--skip-sync', note: 'became nx sync before the command: a skipped sync leaves tsconfig references stale', once: 'agent' as const },
             ]);
         }),
     },
@@ -275,21 +274,21 @@ const tasks: Table = {
         program: 'nx',
         decide: Effect.fnUntraced(function* (nx, { cwd }) {
             const timed = nx.within.length === 1 && nx.within.every((within) => within._tag === 'Wrapper' && within.name === 'timeout');
-            const graph = timed ? yield* readGraph(cwdOf(nx, cwd)) : Option.none();
+            const graph = timed ? yield* readGraph(Option.getOrElse(nx.cwd, Function.constant(cwd))) : Option.none();
             const rows = Option.toArray(graph).flatMap((found) => resolveRows(nx, found).flatMap((row) => expandRow(found, row)));
             const verb = Option.getOrElse(nx.operand(), () => '');
             const prints = (verb === 'show' && !nx.has('--web')) || (verb === 'graph' && nx.words.some((word) => word.test(/^--(?:file|print)(?:=|$)/u)));
             const finite = prints || finiteVerbs.has(verb) || (Array.isReadonlyArrayNonEmpty(rows) && rows.every(({ continuous }) => !continuous));
             return Option.toArray(Option.filter(launcherOf(nx), () => timed && finite)).flatMap((launcher) => [
                 { edit: (editor) => [editor.remove(launcher)] },
-                { subject: 'timeout before nx', note: 'left the call, as its kill loses unfinished tasks of a run that ends by itself; a foreground call past its timeout moves to the background and notifies, and TaskStop ends a hung run', once: 'agent' as const },
+                { subject: 'timeout before nx', note: 'left the call: its kill loses unfinished tasks of a run that ends by itself; a foreground call past its timeout moves to the background and notifies, TaskStop ends a hung run', once: 'agent' as const },
             ]);
         }),
     },
     'nx.aggregate': {
         program: 'nx',
         decide: Effect.fnUntraced(function* (nx, { cwd }) {
-            const graph = nx.rest.length > 0 ? yield* readGraph(cwdOf(nx, cwd)) : Option.none();
+            const graph = nx.rest.length > 0 ? yield* readGraph(Option.getOrElse(nx.cwd, Function.constant(cwd))) : Option.none();
             const aggregates = Option.toArray(graph).flatMap((found) => resolveRows(nx, found).flatMap(({ project, target, runs }) => (runs._tag === 'Aggregate' ? [{ project, target, tools: runs.members }] : [])));
             const tools = Array.dedupe(aggregates.flatMap(({ tools: members }) => members));
             const many = Option.exists(nx.operand(), (verb) => verb === 'run-many' || verb === 'affected');
@@ -302,7 +301,7 @@ const tasks: Table = {
                     Match.value({ tool: Option.getOrUndefined(sole), target: Option.getOrUndefined(target), address: Option.getOrUndefined(address) }).pipe(
                         Match.when({ tool: Match.string, target: Match.defined }, ({ tool, target: word }): readonly Verdict<'Shell'>[] => [{ edit: (editor) => [editor.replace(word, [tool])] }]),
                         Match.when({ tool: Match.string, address: Match.defined }, ({ tool, address: span }): readonly Verdict<'Shell'>[] => (many ? [] : [{ edit: (editor) => [editor.replace(span, ['run', `${project}:${tool}`])] }])),
-                        Match.orElse((): readonly Verdict<'Shell'>[] => [{ subject: `nx ${name}`, deny: `runs ${tools.length} tools, so arguments after -- reach none of them`, values: { instead: `pass them to one of: ${tools.map((tool) => `nx run ${project}:${tool}`).join(', ')}` } }]),
+                        Match.orElse((): readonly Verdict<'Shell'>[] => [{ subject: `nx ${name}`, deny: `runs ${tools.length} tools, arguments after -- reach none of them`, values: { instead: `pass them to one of: ${tools.map((tool) => `nx run ${project}:${tool}`).join(', ')}` } }]),
                     ),
             });
         }),
@@ -327,7 +326,7 @@ const tasks: Table = {
             );
             const folded = Option.filter(Option.all([plan, loopOf(script, nx)]), ([{ targets, projects }]) => nx === runs[0] && targets.length * projects.length === items.length);
             const command = yield* Effect.transposeOption(Option.map(folded, ([{ targets, projects }]) => shell.script(script.dialect)`nx run-many -t ${targets.join(',')} -p ${projects.join(',')} ${first.slice(3)}`));
-            return Option.toArray(Option.all([command, folded])).flatMap(([many, [, stmt]]) => [{ edit: (editor) => [editor.command(stmt, many)] }, { subject: 'loop over nx', note: 'became one nx run-many, which shares the cache and parallelism of one run', once: 'agent' as const }]);
+            return Option.toArray(Option.all([command, folded])).flatMap(([many, [, stmt]]) => [{ edit: (editor) => [editor.command(stmt, many)] }, { subject: 'loop over nx', note: "became one nx run-many, sharing one run's cache and parallelism", once: 'agent' as const }]);
         }),
     },
     'nx.target': {
@@ -335,7 +334,7 @@ const tasks: Table = {
         decide: Effect.fnUntraced(function* (_, { invocations, action, cwd }) {
             const raw = invocations.filter((invocation) => action.run !== 'monitored' && isRaw(invocation, BOUNDED_PROGRAMS) && invocation.rest.length === 0 && !Option.exists(invocation.stage, ({ index, count }) => index < count - 1));
             const verdicts = yield* Effect.forEach(
-                raw.map((invocation) => [invocation, cwdOf(invocation, cwd)] as const),
+                raw.map((invocation) => [invocation, Option.getOrElse(invocation.cwd, Function.constant(cwd))] as const),
                 ([invocation, folder]) => Effect.flatMap(readGraph(folder), Option.match({ onNone: () => Effect.succeed<readonly Verdict<'Shell'>[]>([]), onSome: (graph) => route(invocation, graph, folder) })),
             );
             return verdicts.flat();
@@ -353,7 +352,7 @@ const tasks: Table = {
                 Option.filter(root, () => Array.isReadonlyArrayNonEmpty(named)),
                 { onNone: () => Effect.succeed<Steps>({}), onSome: readSteps },
             );
-            const verdicts = yield* Effect.forEach(Array.cartesian(Option.toArray(root), named), ([folder, invocation]) => routeStep(invocation, steps, folder, cwdOf(invocation, cwd)));
+            const verdicts = yield* Effect.forEach(Array.cartesian(Option.toArray(root), named), ([folder, invocation]) => routeStep(invocation, steps, folder, Option.getOrElse(invocation.cwd, Function.constant(cwd))));
             return verdicts.flat();
         }),
     },
@@ -361,7 +360,7 @@ const tasks: Table = {
         program: 'cargo',
         aliases: ['cargo-fmt'],
         decide: Effect.fnUntraced(function* (cargo, call) {
-            const cwd = cwdOf(cargo, call.cwd);
+            const cwd = Option.getOrElse(cargo.cwd, Function.constant(call.cwd));
             const formats = cargo.runs('cargo-fmt') || cargo.path[0] === 'fmt' || Option.contains(cargo.operand(), 'fmt');
             const mode = cargo.has('--check') ? 'check' : 'fix';
             const root = formats ? yield* findUp(cwd, '.git') : Option.none();
@@ -381,7 +380,7 @@ const tasks: Table = {
     'pulumi.deploy': {
         program: 'pulumi',
         decide: Effect.fnUntraced(function* (pulumi, call) {
-            const cwd = cwdOf(pulumi, call.cwd);
+            const cwd = Option.getOrElse(pulumi.cwd, Function.constant(call.cwd));
             const verb = Option.getOrElse(
                 Option.orElse(Array.head(pulumi.path), () => pulumi.operand()),
                 () => '',

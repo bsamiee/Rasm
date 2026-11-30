@@ -1,8 +1,8 @@
 import type { Table, Verdict } from '@rasm/agent-policy/policy';
 import type { Invocation } from '@rasm/shell/invocation';
-import { Array, Effect, FileSystem, HashSet, Match, Option, String } from 'effect';
+import { Array, Effect, FileSystem, Function, HashSet, Match, Option, type Path, String } from 'effect';
 import type { Word } from 'sh-syntax';
-import { covers, folderOf, patternOf, roots } from '#/rules/rule';
+import { covers, patternOf, roots } from '#/rules/rule';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,25 +37,25 @@ const isUnderMktemp = ({ pieces: [first, ...rest] }: Field): boolean => {
 };
 const sweeps = (walker: Invocation) => (walker.runs('fd', 'fdfind') ? !Option.exists(walker.operand(), (pattern) => ALPHANUMERIC.test(pattern)) : !walker.has(...nameTests));
 const refuse =
-    (cwd: string, walker: Option.Option<Invocation>) =>
+    (path: Path.Path, cwd: string, walker: Option.Option<Invocation>) =>
     (invocation: Invocation): readonly Denial[] => {
         const subject = invocation.label;
         const [recursive, removes, walks] = [invocation.has(...RECURSION) || invocation.runs('rimraf', 'trash'), invocation.runs(...REMOVERS), invocation.runs(...WALKERS)];
-        const swept = Option.toArray(Option.filter(walker, sweeps)).flatMap((outer) => roots(outer, cwd).flatMap((root) => (covers(root, cwd) ? [{ subject: `${outer.label} ${root}`, deny: `runs ${subject} on everything under it`, values: { instead: 'add a pattern that selects only what to delete' } }] : [])));
+        const swept = Option.toArray(Option.filter(walker, sweeps)).flatMap((outer) => roots(outer, cwd).flatMap((root) => (covers(path, root, cwd) ? [{ subject: `${outer.label} ${root}`, deny: `runs ${subject} on everything under it`, values: { instead: 'add a pattern that selects only what to delete' } }] : [])));
         const args = Option.toArray(invocation.node).flatMap(({ cmd }) => (cmd?.type === 'CallExpr' ? cmd.args.slice(1) : []));
         const emptied = Array.getSomes(args.map(literal)).flatMap((text) => {
             const cut = text.lastIndexOf('/', text.search(WILDCARD)) + 1;
-            const folder = `${folderOf(invocation, cwd)}/${text.slice(0, cut)}`.replaceAll(/\/(?:\.\/)+/gu, '/');
-            return recursive && removes && WILDCARD.test(text) && !ALPHANUMERIC.test(text.slice(cut)) && covers(folder, cwd) ? [{ subject: `${subject} ${text}`, deny: `empties the working folder ${cwd}`, values: eachPath }] : [];
+            const folder = path.resolve(Option.getOrElse(invocation.cwd, Function.constant(cwd)), text.slice(0, cut));
+            return recursive && removes && WILDCARD.test(text) && !ALPHANUMERIC.test(text.slice(cut)) && covers(path, folder, cwd) ? [{ subject: `${subject} ${text}`, deny: `empties the working folder ${cwd}`, values: eachPath }] : [];
         });
         const judge = (field: Field): readonly Denial[] => {
             const unknown = field.pieces.flatMap((piece) => (piece._tag === 'Unknown' ? [piece.origin._tag] : []));
             const folder = Option.getOrElse(field.text, () => field.prefix.slice(0, field.prefix.lastIndexOf('/'))) || '/';
             const unnamed = Option.isSome(field.text) || !ALPHANUMERIC.test(render(field).slice(field.prefix.lastIndexOf('/') + 1));
-            return Match.value({ fed: unknown.includes('Input'), temporary: isUnderMktemp(field), late: unknown.length > 0, working: unnamed && covers(folder, cwd) }).pipe(
+            return Match.value({ fed: unknown.includes('Input'), temporary: isUnderMktemp(field), late: unknown.length > 0, working: unnamed && covers(path, folder, cwd) }).pipe(
                 Match.when({ fed: true }, () => swept),
                 Match.when({ temporary: true }, () => []),
-                Match.when({ late: true }, () => (recursive && covers(folder, cwd) ? [{ subject: `${subject} ${render(field)}`, deny: 'deletes a path that expands only when it runs', values: { instead: 'pass the path literally' } }] : [])),
+                Match.when({ late: true }, () => (recursive && covers(path, folder, cwd) ? [{ subject: `${subject} ${render(field)}`, deny: 'deletes a path that expands only when it runs', values: { instead: 'pass the path literally' } }] : [])),
                 Match.when({ working: true }, () => [
                     walks ? { subject: `${subject} ${folder}`, deny: 'deletes everything under the working folder', values: { instead: 'add a -name pattern that selects only what to delete' } } : { subject: `${subject} ${folder}`, deny: `${folder === cwd ? 'is' : 'holds'} the working folder`, values: eachPath },
                 ]),
@@ -63,13 +63,16 @@ const refuse =
             );
         };
         const own = walks && !sweeps(invocation) ? [] : [...emptied, ...invocation.deletes.flatMap(judge), ...(removes && Array.isReadonlyArrayEmpty(invocation.deletes) ? swept : [])];
-        return [...own, ...invocation.inner.flatMap(refuse(cwd, walks ? Option.some(invocation) : walker))];
+        return [...own, ...invocation.inner.flatMap(refuse(path, cwd, walks ? Option.some(invocation) : walker))];
     };
 
 // --- [RULES] ---------------------------------------------------------------------------
 
 const removal: Table = {
-    'removal.wide': { action: 'Shell', decide: (script, { cwd }) => Effect.map(script.invocations, (invocations) => invocations.flatMap(refuse(cwd, Option.none()))) },
+    'removal.wide': {
+        action: 'Shell',
+        decide: (script, { cwd, path }) => Effect.map(script.invocations, (invocations) => invocations.flatMap(refuse(path, cwd, Option.none()))),
+    },
     'removal.fed': {
         program: 'xargs',
         decide: Effect.fnUntraced(function* (xargs, { invocations, script, shell }) {
@@ -96,9 +99,7 @@ const removal: Table = {
             return Match.value({ direct: Option.getOrUndefined(Option.all([direct, xargs.node])), joined: Option.getOrUndefined(Option.all([joined, xargs.node])), recursive: Option.getOrUndefined(Option.filter(remover, (inner) => inner.has(...RECURSION))) }).pipe(
                 Match.when({ direct: Match.defined }, ({ direct: [command, stmt] }): readonly Verdict<'Shell'>[] => [{ edit: (editor) => [editor.command(stmt, command)] }]),
                 Match.when({ joined: Match.defined }, ({ joined: [[words, exec, span], stmt] }): readonly Verdict<'Shell'>[] => [{ edit: (editor) => [editor.replace(span, Array.appendAll(words, exec)), editor.remove(stmt)] }]),
-                Match.when({ recursive: Match.defined }, ({ recursive: { label } }): readonly Verdict<'Shell'>[] => [
-                    { subject: `xargs ${label} -r`, deny: 'deletes paths it reads from standard input, which the hook cannot judge', values: { instead: 'run find <folder> -name <pattern> -exec rm -r {} +, or name each path to rm' } },
-                ]),
+                Match.when({ recursive: Match.defined }, ({ recursive: { label } }): readonly Verdict<'Shell'>[] => [{ subject: `xargs ${label} -r`, deny: 'deletes paths read from standard input, unjudged', values: { instead: 'run find <folder> -name <pattern> -exec rm -r {} +, or name each path to rm' } }]),
                 Match.orElse(() => []),
             );
         }),

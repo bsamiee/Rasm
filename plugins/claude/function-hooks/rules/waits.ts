@@ -24,15 +24,14 @@ const records = [
     [/\/\.(?:zsh|bash)_history$|\/\.zsh_sessions(?:\/|$)/u, 'is shell history', "atuin search --filter-mode global --search-mode fulltext '<words>' reads it"],
 ] as const;
 const moves = {
-    background: { run: 'background', subject: 'call', note: 'runs in the background and notifies you when it ends, so never poll it' },
-    monitored: { run: 'monitored', subject: 'wait', note: 'ran as a Monitor: each line it prints and its exit reach you as notices and its timeout bounds it, so keep working or end the turn' },
+    background: { run: 'background', subject: 'call', note: 'runs in the background, notifies when it ends; never poll it' },
+    monitored: { run: 'monitored', subject: 'wait', note: 'ran as a Monitor: each printed line and its exit arrive as notices, its timeout bounds it; keep working or end the turn' },
 } as const;
-const notified = { instead: 'background tasks and agents notify when they end, Monitor `until <check>; do sleep 5; done` waits on a condition with timeout_ms as its bound, and a turn with nothing to do ends until a notice arrives' };
+const notified = { instead: 'end the turn until a task or agent notice arrives, or wait on a condition with Monitor `until <check>; do sleep 5; done` bounded by timeout_ms' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sleepsZero = (invocation: Invocation) => invocation.runs('sleep') && Array.isReadonlyArrayNonEmpty(invocation.operands) && invocation.operands.every(({ word }) => word.test(zeroDuration));
-const sleeps = (invocation: Invocation) => invocation.runs('sleep') && !sleepsZero(invocation);
+const sleeps = (invocation: Invocation) => invocation.runs('sleep') && !(Array.isReadonlyArrayNonEmpty(invocation.operands) && invocation.operands.every(({ word }) => word.test(zeroDuration)));
 const idles = (invocation: Invocation) => sleeps(invocation) || (invocation.runs('tail') && invocation.has(...following) && !invocation.has('--pid') && Array.isReadonlyArrayNonEmpty(invocation.reads) && invocation.reads.every(({ text }) => Option.contains(text, '/dev/null')));
 const endsAlone = (invocation: Invocation) => sleeps(invocation) || invocation.runs('wait4path') || (invocation.runs('caffeinate') && invocation.has('-t', '-w')) || (invocation.runs('tail') && invocation.has('--pid'));
 const pauses = (invocation: Invocation) => sleeps(invocation) || invocation.runs('wait') || (invocation.runs('read') && invocation.has('-t'));
@@ -67,18 +66,14 @@ const groupLoops = (invocations: readonly Invocation[]) =>
     });
 const spins = ({ tested, until }: ReturnType<typeof groupLoops>[number]) => Array.isReadonlyArrayNonEmpty(tested) && tested.every((invocation) => invocation.runs(...FIXED) && invocation.runs('false') === until);
 const probes = ({ tested, until }: ReturnType<typeof groupLoops>[number]) => Array.isReadonlyArrayNonEmpty(tested) && !tested.every((invocation) => invocation.runs(...FIXED)) && (until || !tested.some((invocation) => invocation.runs('read')));
-const print = <E, R>(ran: Effect.Effect<{ readonly stdout: string }, E, R>) =>
-    Effect.orElseSucceed(
-        Effect.map(ran, ({ stdout }) => stdout),
-        () => '',
-    );
 const findWriters = Effect.fnUntraced(function* (file: string, cwd: string) {
     const writers = yield* Writer.of([(yield* Path.Path).resolve(cwd, file)]);
     const holders = new Set(writers.map(({ pid }) => pid));
     return Array.dedupe(writers.filter(({ parent }) => !holders.has(parent)).map(({ pid }) => `${pid}`));
 });
 const findRepeat = Effect.fnUntraced(function* (file: string, cwd: string) {
-    const lines = (yield* print(execute(cwd)(['tail', '-n', '10', '--', file])))
+    const { stdout } = yield* Effect.orElseSucceed(execute(cwd)(['tail', '-n', '10', '--', file]), () => ({ stdout: '' }));
+    const lines = stdout
         .split('\n')
         .filter((line) => line.trim() !== '')
         .map((line) => line.replaceAll(/\d+/gu, '#'));
@@ -105,20 +100,11 @@ const waits: Table = {
             return Option.exists(last, (invocation) => Option.isNone(invocation.repeated) && invocation.leaves.some(endsAlone)) ? [moves.background] : [];
         },
     },
-    'sleep.instant': {
-        program: 'sleep',
-        decide: Effect.fnUntraced(function* (sleep, { script, shell }) {
-            const stmt = Option.filter(sleep.node, () => sleepsZero(sleep) && sleep.source === script.source && sleep.within.length === 0 && Option.isNone(sleep.repeated) && Option.isNone(sleep.stage));
-            const sole = Option.filter(stmt, (found) => script.syntax.stmts.length === 1 && script.syntax.stmts[0] === found);
-            const noop = yield* Effect.transposeOption(Option.map(sole, () => shell.script(script.dialect)`:`));
-            return Option.toArray(stmt).map((found) => ({ edit: (editor) => [Option.match(noop, { onNone: () => editor.remove(found), onSome: (command) => editor.command(found, command) })] }));
-        }),
-    },
     'call.idle': {
         action: 'Shell',
         decide: (_, { invocations }) =>
             Array.isReadonlyArrayNonEmpty(invocations) && invocations.every((invocation) => invocation.runs('echo', 'printf', 'true') && invocation.writes.length === 0 && Option.isSome(invocation.argv))
-                ? [{ subject: 'call', deny: 'prints literal text and runs nothing', values: { instead: 'background tasks and agents notify when they end, so end the turn; a foreground subagent, whose background work ends with its final answer, keeps working' } }]
+                ? [{ subject: 'call', deny: 'prints literal text and runs nothing', values: { instead: 'end the turn until a task or agent notice arrives; a foreground subagent keeps working, its background work ends with its final answer' } }]
                 : [],
     },
     'job.detached': {
@@ -145,7 +131,7 @@ const waits: Table = {
         decide: (_, { invocations }) =>
             groupLoops(invocations)
                 .filter((loop) => spins(loop) && loop.body.some((invocation) => !invocation.runs(...FIXED, ...INERT) && !endsAlone(invocation)) && !loop.inside.some((invocation) => invocation.runs(...EXITS) || invocation.pipe(deriveWatch, Option.isSome)))
-                .map(({ tested }) => ({ subject: `loop on ${tested.map(({ label }) => label).join(' ')}`, deny: 'never ends, as nothing changes its condition and no break or exit leaves it', values: { instead: 'wait on a real condition with Monitor `until <check>; do sleep <seconds>; done`' } })),
+                .map(({ tested }) => ({ subject: `loop on ${tested.map(({ label }) => label).join(' ')}`, deny: 'never ends: nothing changes its condition, no break or exit leaves it', values: { instead: 'wait on a real condition with Monitor `until <check>; do sleep <seconds>; done`' } })),
     },
     'loop.busy': {
         action: 'Shell',
@@ -165,14 +151,6 @@ const waits: Table = {
     },
     'watch.repaints': { program: 'watch', decide: (watch, { action }) => (action.run === 'monitored' ? [] : [{ subject: watch.label, deny: 'repaints a screen', values: { instead: 'Monitor `until <check>; do sleep <seconds>; done` waits on the condition and its exit notifies you' } }]) },
     'caffeinate.unbounded': { program: 'caffeinate', decide: (caffeinate) => (caffeinate.has('-t', '-w') || caffeinate.inner.length > 0 ? [] : [{ subject: 'caffeinate', deny: 'holds the call open until it is killed', values: { instead: 'bound it with -t <seconds> or -w <pid>' } }]) },
-    'caffeinate.wrapper': {
-        program: 'caffeinate',
-        decide: (caffeinate) => {
-            const command = Option.flatMap(Array.head(caffeinate.inner), ({ words }) => Array.head(words));
-            const last = Option.flatMap(command, (word) => Option.flatMap(Array.get(caffeinate.words, caffeinate.words.indexOf(word) - 1), ({ node }) => node));
-            return Option.toArray(Option.all([caffeinate.head, last])).map((prefix) => ({ edit: (editor) => [editor.remove(prefix)] }));
-        },
-    },
     'launchctl.submit': { program: 'launchctl', path: ['submit'], deny: 'starts a detached job that outlives the session', values: { instead: 'use run_in_background and TaskStop' } },
     'gh.run.polled': {
         program: 'gh',
@@ -184,7 +162,7 @@ const waits: Table = {
             const command = yield* Effect.transposeOption(Option.map(Option.all([sole, watch]), ([, argv]) => shell.script(script.dialect)`gh run watch ${argv}`));
             return Option.toArray(watch).flatMap((argv): readonly Verdict<'Shell'>[] =>
                 Option.match(Option.all([sole, command]), {
-                    onNone: () => [{ subject: 'gh run view in a loop', deny: "polls a run, where gh run watch waits and exits with the run's result", next: new Call({ tool: 'Bash', given: { command: ['gh', 'run', 'watch', ...argv].join(' ') } }) }],
+                    onNone: () => [{ subject: 'gh run view in a loop', deny: "polls a run; gh run watch waits and exits with the run's result", next: new Call({ tool: 'Bash', given: { command: ['gh', 'run', 'watch', ...argv].join(' ') } }) }],
                     onSome: ([stmt, watched]) => [{ edit: (editor) => [editor.command(stmt, watched)] }, moves.background],
                 }),
             );
@@ -214,7 +192,7 @@ const waits: Table = {
             const live = yield* Effect.filter(watched || polls ? [] : files, (file) => Effect.map(findWriters(file, cwd), Array.isReadonlyArrayNonEmpty));
             const repeats = yield* Effect.forEach(live, (file) => findRepeat(file, cwd));
             return polls
-                ? files.map((file) => ({ subject: `task ${nameTask(file)}`, deny: 'output polled, though the task notifies when it ends', values: { instead: `end the turn until its notice arrives, or run ${adviseStream(file)}` } }))
+                ? files.map((file) => ({ subject: `task ${nameTask(file)}`, deny: 'output polled, the task notifies when it ends', values: { instead: `end the turn until its notice arrives, or run ${adviseStream(file)}` } }))
                 : Array.zipWith(live, repeats, (file, repeat) => ({
                       subject: `task ${nameTask(file)}`,
                       note: Option.match(repeat, {
@@ -233,7 +211,7 @@ const waits: Table = {
             const repeat = live && resting ? yield* findRepeat(output, folder) : Option.none();
             const stuck = Option.toArray(repeat).map((line) => ({
                 subject: `background task ${id}`,
-                note: `repeats "${line}", so it looks stuck and its completion notice may never come: read its last lines, TaskStop ${id} if it hangs or loops, fix the cause, and rerun it bounded by a count or timeout`,
+                note: `repeats "${line}", looks stuck, its notice may never come: read its last lines, TaskStop ${id} if it hangs or loops, fix the cause, rerun it bounded by a count or timeout`,
                 values: { output },
                 once: 'agent' as const,
             }));
@@ -269,7 +247,7 @@ const waits: Table = {
         program: 'read',
         decide: (read) => {
             const files = Array.getSomes(read.reads.map(({ text }) => text));
-            return files.some((file) => endless.has(file)) && !isDelimited(read) && !read.has('-t') ? [{ subject: `read < ${files.join(' ')}`, deny: 'never returns and spins a core', values: { instead: 'run sleep <seconds> to wait' } }] : [];
+            return files.some((file) => endless.has(file)) && !isDelimited(read) && !read.has('-t') ? [{ subject: `read < ${files.join(' ')}`, deny: 'never returns and spins a core', values: { instead: 'sleep <seconds>' } }] : [];
         },
     },
     'pgrep.self': { program: 'pgrep', decide: (pgrep) => (pgrep.has('-f', '--full') ? Array.take(pgrep.operands, 1).flatMap(({ word }) => bracket(word)) : []) },

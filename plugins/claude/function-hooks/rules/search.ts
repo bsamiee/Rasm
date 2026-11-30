@@ -1,6 +1,6 @@
 import type { FlagEdit, Table, Verdict } from '@rasm/agent-policy/policy';
 import type { Invocation } from '@rasm/shell/invocation';
-import { Array, Cause, Effect, FileSystem, Match, Option, Record } from 'effect';
+import { Array, Cause, Effect, FileSystem, Match, Option, Path, Record } from 'effect';
 import type { Word } from 'sh-syntax';
 import { covers, execute, findUp, patternOf, rewrite, roots } from '#/rules/rule';
 
@@ -35,27 +35,27 @@ const parseExec = ({ words }: Invocation, { spelled, values }: Invocation['flags
     const terminator = Option.filter(Array.get(words, words.indexOf(Option.getOrElse(Array.last(values), () => spelled)) + 1), (word) => word.spells(';'));
     return { program, trailing, batches: trailing && BATCHABLE.has(program), alone: trailing && rest.length === holes, terminator };
 };
-const results = Effect.fnUntraced(function* (invocation: Invocation, cwd: string, { execs, nul, capped }: (typeof walkers)[keyof typeof walkers]) {
+const results = Effect.fnUntraced(function* (invocation: Invocation, { execs, nul, capped }: (typeof walkers)[keyof typeof walkers]) {
     const among = (names: readonly string[]) => invocation.flags.filter(({ flag }) => flag.spells(...names));
     const dropped = new Set([...among(execs).flatMap((bound) => [bound.spelled, ...bound.values, ...Option.toArray(parseExec(invocation, bound, false).terminator)]), ...among(nul).map(({ spelled }) => spelled)]);
     const words = Option.filter(Option.all(invocation.words.filter((word) => !dropped.has(word)).map(({ text }) => text)), Array.isArrayNonEmpty);
-    const folder = Option.filter(invocation.place._tag === 'Local' ? Option.some(Option.getOrElse(invocation.place.cwd.text, () => cwd)) : Option.none(), () => !invocation.has('-delete', '-ok', '-okdir', '-fprint', '-fprint0', '-fls'));
+    const folder = Option.filter(invocation.cwd, () => !invocation.has('-delete', '-ok', '-okdir', '-fprint', '-fprint0', '-fls'));
     const found = yield* Effect.transposeOption(Option.map(Option.all([words, folder]), ([given, at]) => execute(at)(capped(given))));
     return Option.flatMap(found, ({ stdout, code }) => Option.liftPredicate(stdout.split('\n').filter((line) => line !== '').length, () => code === 0));
 });
 const ignores = Effect.fnUntraced(function* (invocation: Invocation, cwd: string) {
-    const fs = yield* FileSystem.FileSystem;
+    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const searched = roots(invocation, cwd);
-    const repository = Option.filter(yield* findUp(cwd, '.git'), (root) => !invocation.has(...unrestricted) && searched.every((path) => covers(root, path)));
-    const paths = Option.match(repository, { onNone: () => [], onSome: (root) => searched.filter((path) => path !== root) });
-    const real = yield* Effect.forEach(paths, (path) => fs.realPath(path).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(path))));
+    const repository = Option.filter(yield* findUp(cwd, '.git'), (root) => !invocation.has(...unrestricted) && searched.every((file) => covers(path, root, file)));
+    const paths = Option.match(repository, { onNone: () => [], onSome: (root) => searched.filter((file) => file !== root) });
+    const real = yield* Effect.forEach(paths, (file) => fs.realPath(file).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(file))));
     const judged = Option.filter(
-        Option.map(repository, (root) => ({ root, held: real.filter((path) => covers(root, path)) })),
+        Option.map(repository, (root) => ({ root, held: real.filter((file) => covers(path, root, file)) })),
         ({ held }) => Array.isReadonlyArrayNonEmpty(held),
     );
     const { code } = yield* Option.match(judged, { onNone: () => Effect.succeed({ code: 1 }), onSome: ({ root, held }) => execute(root)(['git', 'check-ignore', '--no-index', '--', ...held]) });
     yield* Effect.when(new Cause.UnknownError(code, `git check-ignore exited ${code} on ${real.join(' ')}`), Effect.succeed(code > 1));
-    return { repository, ignored: code === 0 || paths.some((path) => MODULES.inside.test(path)) };
+    return { repository, ignored: code === 0 || paths.some((file) => MODULES.inside.test(file)) };
 });
 
 // --- [RULES] ---------------------------------------------------------------------------
@@ -65,7 +65,7 @@ const search: Table = {
     'fd.batched': {
         program: 'fd',
         aliases: ['fdfind'],
-        decide: Effect.fnUntraced(function* (fd, { cwd }) {
+        decide: Effect.fnUntraced(function* (fd) {
             const clauses = fd.flags
                 .filter(({ flag }) => flag.spells('--exec'))
                 .map((bound) => {
@@ -77,15 +77,15 @@ const search: Table = {
                     );
                     return { ...parsed, bound, printed: Option.all([format, bound.spelled.node, end]) };
                 });
-            const found = clauses.some(({ printed, batches }) => Option.isNone(printed) && !batches) ? yield* results(fd, cwd, walkers.fd) : Option.none();
+            const found = clauses.some(({ printed, batches }) => Option.isNone(printed) && !batches) ? yield* results(fd, walkers.fd) : Option.none();
             return clauses.flatMap<Verdict<'Shell'> | FlagEdit>(({ program, trailing, batches, bound, printed }) =>
                 Match.value({ printed: Option.getOrUndefined(printed), batches, trailing, flood: Option.exists(found, (count) => count > perResult) }).pipe(
                     Match.when({ printed: Match.defined }, ({ printed: [template, flag, last] }): readonly Verdict<'Shell'>[] => [{ edit: (editor) => [editor.replace([flag, last], ['--format', template])] }]),
                     Match.when({ batches: true }, () => [{ rename: { '--exec': bound.spelling.startsWith('--') ? '--exec-batch' : '-X' } }]),
                     Match.when({ flood: true }, (): readonly Verdict<'Shell'>[] => [
-                        { subject: `fd -x ${program}`, deny: `starts one process per search result, and this search finds more than ${perResult}, a spawn rate that exhausts the kernel's task table`, values: { instead: 'pass -X where the command takes many paths, else narrow the search' } },
+                        { subject: `fd -x ${program}`, deny: `starts one process per result, past ${perResult} results, a spawn rate that exhausts the kernel task table`, values: { instead: 'pass -X where the command takes many paths, else narrow the search' } },
                     ]),
-                    Match.when({ trailing: true }, (): readonly Verdict<'Shell'>[] => [{ subject: `fd -x ${program}`, note: 'starts one process per search result, where -X passes every path to one run of a command taking many', once: 'agent' }]),
+                    Match.when({ trailing: true }, (): readonly Verdict<'Shell'>[] => [{ subject: `fd -x ${program}`, note: 'starts one process per result, -X passes every path to one run of a command taking many', once: 'agent' }]),
                     Match.orElse(() => []),
                 ),
             );
@@ -94,7 +94,7 @@ const search: Table = {
     'find.batched': {
         program: 'find',
         aliases: ['gfind'],
-        decide: Effect.fnUntraced(function* (find, { cwd }) {
+        decide: Effect.fnUntraced(function* (find) {
             const clauses = find.flags
                 .filter(({ flag }) => flag.spells('-exec', '-execdir'))
                 .map((bound) => {
@@ -107,14 +107,14 @@ const search: Table = {
                         ),
                     };
                 });
-            const found = clauses.some(({ plus, terminator }) => Option.isNone(plus) && Option.isSome(terminator)) ? yield* results(find, cwd, walkers.find) : Option.none();
+            const found = clauses.some(({ plus, terminator }) => Option.isNone(plus) && Option.isSome(terminator)) ? yield* results(find, walkers.find) : Option.none();
             return clauses.flatMap(({ program, trailing, terminator, plus }) =>
                 Match.value({ plus: Option.getOrUndefined(plus), each: Option.isSome(terminator), trailing, flood: Option.exists(found, (count) => count > perResult) }).pipe(
                     Match.when({ plus: Match.defined }, ({ plus: word }): readonly Verdict<'Shell'>[] => [{ edit: (editor) => [editor.replace(word, ['+'])] }]),
                     Match.when({ each: true, flood: true }, (): readonly Verdict<'Shell'>[] => [
-                        { subject: `find -exec ${program}`, deny: `starts one process per result, and this search finds more than ${perResult}, a spawn rate that exhausts the kernel's task table`, values: { instead: 'end -exec with {} + where the command takes many paths, else narrow the search' } },
+                        { subject: `find -exec ${program}`, deny: `starts one process per result, past ${perResult} results, a spawn rate that exhausts the kernel task table`, values: { instead: 'end -exec with {} + where the command takes many paths, else narrow the search' } },
                     ]),
-                    Match.when({ each: true, trailing: true }, (): readonly Verdict<'Shell'>[] => [{ subject: `find -exec ${program}`, note: 'starts one process per result, where {} + passes every path to one run of a command taking many', once: 'agent' }]),
+                    Match.when({ each: true, trailing: true }, (): readonly Verdict<'Shell'>[] => [{ subject: `find -exec ${program}`, note: 'starts one process per result, {} + passes every path to one run of a command taking many', once: 'agent' }]),
                     Match.orElse(() => []),
                 ),
             );
@@ -185,27 +185,15 @@ const search: Table = {
             );
         }),
     },
-    'grep.ignored': {
-        program: 'grep',
-        decide: Effect.fnUntraced(function* (grep, { invocations, cwd }) {
-            const excludes = grep.has('--invert-match') && grep.flags.length === 1 && Option.exists(grep.operand(), (pattern) => MODULES.exclusion.test(pattern));
-            const producer = Option.filter(
-                Array.findFirst(invocations, (other) => other.runs('fd', 'fdfind', 'rg') && other.feeds(grep)),
-                () => excludes,
-            );
-            const redundant = yield* Option.match(producer, { onNone: () => Effect.succeed(false), onSome: (found) => Effect.map(ignores(found, cwd), ({ repository, ignored }) => Option.isSome(repository) && !ignored) });
-            return redundant ? Option.toArray(grep.node).map((stmt) => ({ edit: (editor) => [editor.remove(stmt)] })) : [];
-        }),
-    },
     'walk.wide': {
         action: 'Shell',
-        decide: ({ dialect }, { invocations }) => {
+        decide: ({ dialect }, { invocations, path }) => {
             const home = dialect.environment['HOME'] ?? '/';
             const walks = invocations.flatMap((invocation) => {
                 const depths = invocation.values('--max-depth', '-maxdepth').map(({ text }) => Option.match(text, { onNone: () => Number.NaN, onSome: Number }));
                 const shallow = !invocation.runs('du') && Array.isReadonlyArrayNonEmpty(depths) && depths.every((depth) => depth <= 2);
                 const trees = invocation.reads.filter(({ pieces }) => Option.exists(Array.last(pieces), (piece) => piece._tag === 'Wild' && piece.text === '/**')).map(({ prefix }) => prefix.replace(/\/+$/u, '') || '/');
-                return shallow ? [] : trees.filter((folder) => covers(folder, home)).map((folder) => `${invocation.label} ${folder}`);
+                return shallow ? [] : trees.filter((folder) => covers(path, folder, home)).map((folder) => `${invocation.label} ${folder}`);
             });
             return Array.dedupe(walks).map((subject) => ({ subject, deny: 'walks a folder holding the whole home folder', values: { instead: 'pass a project folder, or a depth of 2 at most' } }));
         },

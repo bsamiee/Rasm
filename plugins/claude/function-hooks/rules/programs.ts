@@ -1,16 +1,14 @@
 import type { Call, Table, Verdict } from '@rasm/agent-policy/policy';
 import type { Invocation } from '@rasm/shell/invocation';
-import type { Script } from '@rasm/shell/script';
-import { Array, Effect, Equal, FileSystem, Match, Option, Path, Record, String } from 'effect';
+import { Array, Effect, FileSystem, Match, Option, Record, Schema, String } from 'effect';
 import { RedirOperator } from 'sh-syntax';
 import { covers, execute, rewrite } from '#/rules/rule';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Idiom = readonly [RegExp, (groups: Readonly<Record<string, string | undefined>>, invocation: Invocation) => Option.Option<Array.NonEmptyReadonlyArray<string>>];
 interface Language {
-    readonly aliases: readonly string[];
-    readonly idioms: readonly Idiom[];
+    readonly aliases?: readonly string[];
+    readonly sleep?: RegExp;
     readonly effects?: RegExp;
     readonly inPlace?: boolean;
 }
@@ -25,63 +23,21 @@ const stringLiteral = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/gu;
 const statuses = ['nx', 'uv', 'dotnet', 'xcodebuild', 'swift', 'npm', 'pnpm', 'cargo', 'curl', 'pytest', 'vitest'];
 const altering: ReadonlySet<string> = new Set(['tied', 'readonly', 'association']);
 const rgFlags: Readonly<Record<string, string>> = { i: '--ignore-case', c: '--case-sensitive', w: '--word-regexp', s: '--multiline-dotall' };
-const patched = { instead: 'set the package option, a newer release, or the consumer tsconfig' };
+const languages = {
+    awk: { aliases: ['gawk', 'mawk'], effects: /\bprintf?\b[^;}\n]*\||\|\s*getline\b|\bsystem\s*\(/u },
+    python: { aliases: ['python3'], sleep: /^\s*(?:import time\s*[;\n]\s*time|__import__\(['"]time['"]\))\.sleep\(\s*(?<seconds>\d+(?:\.\d+)?)\s*\)\s*;?\s*$/u, effects: /\bshutil\.rmtree\(|\bos\.(?:system|popen|remove|removedirs)\(|\.(?:unlink|rmdir)\(/u },
+    node: { effects: /\bchild_process\b|\b(?:unlink|rm|rmdir)(?:Sync)?\(/u },
+    perl: { sleep: /^\s*(?:select\(\s*undef\s*,\s*undef\s*,\s*undef\s*,\s*|sleep\(?\s*)(?<seconds>\d+(?:\.\d+)?)\s*\)?\s*;?\s*$/u, inPlace: true },
+    ruby: { inPlace: true },
+    osascript: { sleep: /^\s*delay\s+(?<seconds>\d+(?:\.\d+)?)\s*$/u },
+} satisfies Record<string, Language>;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const InfoPlist = Schema.fromJsonString(Schema.Struct({ CFBundlePackageType: Schema.optionalKey(Schema.String), OSAScriptingDefinition: Schema.optionalKey(Schema.String), OSAScriptingDefinitionIsDynamic: Schema.optionalKey(Schema.Boolean) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const filesOf = (invocation: Invocation) => Option.all(invocation.operands.filter(({ roles }) => roles.includes('read')).map(({ word }) => word.text));
-const sleep: Idiom[1] = ({ seconds = '' }) => Option.some(Array.make('sleep', seconds));
-const languages = {
-    awk: {
-        aliases: ['gawk', 'mawk'],
-        idioms: [
-            [
-                /^\s*NR\s*(?:==\s*(?<line>\d+)|>=\s*(?<first>\d+)\s*&&\s*NR\s*<=\s*(?<last>\d+))\s*(?:\{\s*print(?:\s+\$0)?\s*;?\s*\})?\s*$/u,
-                ({ line, first, last }, invocation) =>
-                    Option.map(
-                        Option.filter(filesOf(invocation), () => invocation.flags.length === 0),
-                        (given) => Array.make('sed', '-n', `${line ?? `${first},${last}`}p`, ...given),
-                    ),
-            ],
-            [
-                /^\s*(?:1|\{\s*print(?:\s+\$0)?\s*;?\s*\})\s*$/u,
-                (_, invocation) =>
-                    Option.map(
-                        Option.filter(filesOf(invocation), () => invocation.flags.length === 0),
-                        (given) => Array.make('cat', ...given),
-                    ),
-            ],
-            [
-                /^\s*\{\s*print\s+\$1\s*;?\s*\}\s*$/u,
-                (_, invocation) => {
-                    const separator = Option.filter(
-                        Option.flatMap(Array.head(invocation.values('-F')), ({ text }) => text),
-                        (given) => /^[^\s\\]$/u.test(given) && invocation.flags.length === 1,
-                    );
-                    return Option.map(Option.all([separator, filesOf(invocation)]), ([given, read]) => Array.make('cut', `-d${given}`, '-f1', ...read));
-                },
-            ],
-        ],
-        effects: /\bprintf?\b[^;}\n]*\||\|\s*getline\b|\bsystem\s*\(/u,
-    },
-    python: {
-        aliases: ['python3'],
-        idioms: [[/^\s*(?:import time\s*[;\n]\s*time|__import__\(['"]time['"]\))\.sleep\(\s*(?<seconds>\d+(?:\.\d+)?)\s*\)\s*;?\s*$/u, sleep]],
-        effects: /\bshutil\.rmtree\(|\bos\.(?:system|popen|remove|removedirs)\(|\.(?:unlink|rmdir)\(/u,
-    },
-    node: {
-        aliases: [],
-        idioms: [
-            [/^(?:console\.log\()?require\(['"](?<name>[^'"./][^'"]*)\/package\.json['"]\)\.(?<field>\w+)\)?;?$/u, ({ name = '', field = '' }) => Option.some(Array.make('jq', '-r', `.${field}`, `node_modules/${name}/package.json`))],
-            [/^(?:console\.log\()?require\.resolve\(['"](?<name>[^'"./][^'"]*)\/package\.json['"]\)\)?;?$/u, ({ name = '' }) => Option.some(Array.make('realpath', `node_modules/${name}/package.json`))],
-            [/^(?:console\.log\()?require\(['"](?:node:)?path['"]\)\.dirname\(require\.resolve\(['"](?<name>[^'"./][^'"]*)\/package\.json['"]\)\)\)?;?$/u, ({ name = '' }) => Option.some(Array.make('realpath', `node_modules/${name}`))],
-        ],
-        effects: /\bchild_process\b|\b(?:unlink|rm|rmdir)(?:Sync)?\(/u,
-    },
-    perl: { aliases: [], idioms: [[/^\s*(?:select\(\s*undef\s*,\s*undef\s*,\s*undef\s*,\s*|sleep\(?\s*)(?<seconds>\d+(?:\.\d+)?)\s*\)?\s*;?\s*$/u, sleep]], inPlace: true },
-    ruby: { aliases: [], idioms: [], inPlace: true },
-    osascript: { aliases: [], idioms: [[/^\s*delay\s+(?<seconds>\d+(?:\.\d+)?)\s*$/u, sleep]] },
-} satisfies Record<string, Language>;
 const codeOf = (invocation: Invocation) => invocation.arguments.collect('code').flatMap(({ words }) => Array.take(words, 1));
 const takesScript = ({ flag, values }: Invocation['flags'][number]) => flag.spells('-i') && values.some((value) => value.test(/^-/u) || value.test(SED_SUBSTITUTION));
 const readsInput = (invocation: Invocation) => {
@@ -97,35 +53,34 @@ const readsInput = (invocation: Invocation) => {
 };
 const closes = (invocation: Invocation) => invocation.runs('head') || (invocation.runs('grep', 'rg') && invocation.has('-q', '--quiet', '-m', '--max-count', '-l', '--files-with-matches'));
 const writesBefore = (invocations: readonly Invocation[], reader: Invocation, path: string) => invocations.some((other) => other.start < reader.start && (other.arguments.opaque || other.writes.some(({ text }) => Option.contains(text, path))));
-const isInstalled = Effect.fnUntraced(function* (invocation: Invocation, { dialect }: Script) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const folders = (dialect.environment['PATH'] ?? '').split(':');
+const isInstalled = Effect.fnUntraced(function* (invocation: Invocation, { script, path }: Call) {
+    const fs = yield* FileSystem.FileSystem;
+    const folders = (script.dialect.environment['PATH'] ?? '').split(':');
     const candidates = Option.toArray(invocation.name).flatMap((name) => folders.map((folder) => path.join(folder, name)));
     return Option.isSome(yield* Effect.findFirst(candidates, (file) => Effect.orElseSucceed(fs.exists(file), () => false)));
 });
 const judgeCode = (name: keyof typeof languages) => {
-    const { idioms, effects, inPlace }: Language = languages[name];
-    return Effect.fnUntraced(function* (invocation: Invocation, { invocations }: Call) {
-        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const executed = Array.findFirst(invocation.operands, ({ roles }) => roles.includes('execute'));
-        const readsCode = Option.exists(invocation.usage, ({ input }) => Option.exists(input, ({ roles, when, unless }) => roles.includes('code') && (when.length === 0 || invocation.has(...when)) && !invocation.has(...unless)));
-        const fromInput = readsCode && Option.isNone(Option.filter(executed, ({ word }) => !word.spells('-')));
-        const heredoc = invocation.stdin._tag === 'Text' && fromInput ? [invocation.stdin.text] : [];
-        const inline = Option.map(Option.all([...codeOf(invocation).map(({ text }) => text), ...heredoc]), (pieces) => pieces.join('\n').trim());
-        const file = Option.flatMap(Option.all([Option.flatMap(executed, ({ word }) => word.text), invocation.place._tag === 'Local' ? invocation.place.cwd.text : Option.none<string>()]), ([given, cwd]) =>
-            Option.liftPredicate(path.resolve(cwd, given), (resolved) => path.dirname(resolved) === cwd && Option.contains(inline, '') && !writesBefore(invocations, invocation, resolved)),
+    const { sleep, effects, inPlace }: Language = languages[name];
+    return Effect.fnUntraced(function* (invocation: Invocation, { invocations, path }: Call) {
+        const fs = yield* FileSystem.FileSystem;
+        const executed = Option.flatMap(
+            Array.findFirst(invocation.operands, ({ roles }) => roles.includes('execute')),
+            ({ word }) => word.text,
         );
+        const fed = invocation.stdin._tag === 'Text' && Option.exists(invocation.arguments.input, ({ roles }) => roles.includes('code')) ? [invocation.stdin.text] : [];
+        const inline = Option.map(Option.all([...codeOf(invocation).map(({ text }) => text), ...fed]), (pieces) => pieces.join('\n').trim());
+        const file = Option.flatMap(Option.all([executed, invocation.cwd]), ([given, cwd]) => Option.liftPredicate(path.resolve(cwd, given), (resolved) => path.dirname(resolved) === cwd && Option.contains(inline, '') && !writesBefore(invocations, invocation, resolved)));
         const source = yield* file.pipe(
             Effect.fromOption,
             Effect.flatMap((resolved) => fs.readFileString(resolved)),
             Effect.option,
         );
         const written = Option.getOrElse(inline, () => '');
-        const command = Array.findFirst(idioms, ([pattern, restate]) => Option.flatMap(Option.fromNullishOr(pattern.exec(Option.match(source, { onNone: () => written, onSome: String.trim }))), ({ groups = {} }) => restate(groups, invocation)));
-        return Match.value({ command: Option.getOrUndefined(command), inPlace: inPlace === true && invocation.has('-i'), effects: effects?.test(written.replaceAll(stringLiteral, '""')) === true }).pipe(
-            Match.when({ command: Match.defined }, ({ command: words }) => rewrite(invocation, words)),
-            Match.when({ inPlace: true }, () => [{ subject: `${name} -i`, deny: 'edits files in place where the hook cannot judge the change', values: { instead: 'edit them with sd where one pattern covers every change, else with your file edit tool' } }]),
-            Match.when({ effects: true }, () => [{ subject: `${name} inline code`, deny: 'runs commands or deletes files where the hook cannot judge them', values: { instead: 'run each as its own shell command' } }]),
+        const seconds = Option.flatMap(Option.fromUndefinedOr(sleep), (pattern) => Option.fromNullishOr(pattern.exec(Option.match(source, { onNone: () => written, onSome: String.trim }))?.groups?.['seconds']));
+        return Match.value({ seconds: Option.getOrUndefined(seconds), inPlace: inPlace === true && invocation.has('-i'), effects: effects?.test(written.replaceAll(stringLiteral, '""')) === true }).pipe(
+            Match.when({ seconds: Match.string }, ({ seconds: given }) => rewrite(invocation, ['sleep', given])),
+            Match.when({ inPlace: true }, () => [{ subject: `${name} -i`, deny: 'edits files in place, unjudged', values: { instead: 'sd where one pattern covers every change, else the Edit tool' } }]),
+            Match.when({ effects: true }, () => [{ subject: `${name} inline code`, deny: 'runs commands or deletes files, unjudged', values: { instead: 'run each as its own shell command' } }]),
             Match.orElse(() => []),
         );
     });
@@ -142,20 +97,17 @@ const programs: Table = {
                 .filter((invocation) => readsInput(invocation) && invocation.stdin._tag === 'Inherited')
                 .flatMap((invocation) =>
                     Match.value({ span: Option.getOrUndefined(invocation.span), stmt: Option.getOrUndefined(invocation.node), local: invocation.source === script.source, nested: Option.isSome(invocation.stage) || invocation.within.length > 0, alone }).pipe(
-                        Match.when({ span: Match.defined, local: true, nested: true }, ({ span }): readonly Verdict<'Shell'>[] => [
-                            { edit: (editor) => [editor.replace(span, [':'])] },
-                            { subject: invocation.label, note: 'read standard input, which this call leaves empty, so it became : and the rest of the call ran', once: 'call' },
-                        ]),
-                        Match.when({ stmt: Match.defined, local: true, nested: false, alone: false }, ({ stmt }): readonly Verdict<'Shell'>[] => [
-                            { edit: (editor) => [editor.remove(stmt)] },
-                            { subject: invocation.label, note: 'read standard input, which this call leaves empty, so the call ran without it', once: 'call' },
-                        ]),
-                        Match.orElse((): readonly Verdict<'Shell'>[] => [{ subject: invocation.label, deny: 'reads standard input, which this call leaves empty', values: { instead: 'name the file it should read, or pipe or redirect its input' } }]),
+                        Match.when({ span: Match.defined, local: true, nested: true }, ({ span }): readonly Verdict<'Shell'>[] => [{ edit: (editor) => [editor.replace(span, [':'])] }, { subject: invocation.label, note: 'read empty standard input, became :', once: 'call' }]),
+                        Match.when({ stmt: Match.defined, local: true, nested: false, alone: false }, ({ stmt }): readonly Verdict<'Shell'>[] => [{ edit: (editor) => [editor.remove(stmt)] }, { subject: invocation.label, note: 'read empty standard input, left the call', once: 'call' }]),
+                        Match.orElse((): readonly Verdict<'Shell'>[] => [{ subject: invocation.label, deny: 'reads empty standard input', values: { instead: 'name its input file, or pipe or redirect its input' } }]),
                     ),
                 );
         },
     },
-    ...Record.fromEntries(Record.collect(languages, (program, { aliases }) => [`code.${program}`, { program, aliases, decide: judgeCode(program) }] as const)),
+    ...Record.fromEntries(Record.collect(languages, (program, { aliases = [] }: Language) => [`code.${program}`, { program, aliases, decide: judgeCode(program) }] as const)),
+    'git.worktree.second': { program: 'git', path: ['worktree', 'add'], when: ['-f', '--force'], deny: 'gives a branch a second worktree', values: { instead: 'work in the worktree `git worktree list` shows for that branch' } },
+    'git.worktree.remove': { program: 'git', path: ['worktree', 'remove'], when: ['-f', '--force'], deny: 'deletes a worktree with its uncommitted edits', values: { instead: 'commit or move its edits, then run `git worktree remove` without --force' } },
+    'git.reflog.delete': { program: 'git', path: ['reflog', ['delete', 'drop', 'expire']], deny: 'erases the record that recovers lost commits', values: { instead: 'leave the reflog intact' } },
     'sed.suffix': {
         program: 'sed',
         decide: (sed) =>
@@ -196,12 +148,12 @@ const programs: Table = {
     'curl.fail': { program: 'curl', ensure: ['--fail-with-body'], unless: ['--fail', '--write-out'] },
     'screencapture.clipboard': { program: 'screencapture', when: ['-c'], deny: "replaces the owner's clipboard", values: { instead: 'pass a file' } },
     'screencapture.interactive': { program: 'screencapture', drop: ['-i', '-W', '-U', '-P', '-M'] },
-    'pnpm.patch': { program: 'pnpm', path: ['patch'], deny: 'copies a package into the tree', values: patched },
-    'pnpm.patch-commit': { program: 'pnpm', path: ['patch-commit'], deny: 'writes a patched package into the tree', values: patched },
+    'pnpm.patch': { program: 'pnpm', path: [['patch', 'patch-commit']], deny: 'patches a dependency in the tree', values: { instead: 'set the package option, a newer release, or the consumer tsconfig' } },
     'brew.install': {
         program: 'brew',
+        path: [['install', 'reinstall', 'tap', 'upgrade']],
         decide: (brew) =>
-            Option.exists(Array.head(brew.subcommands), (verb) => verb.spells('install', 'reinstall', 'tap', 'upgrade')) && Array.isReadonlyArrayNonEmpty(brew.operands)
+            Array.isReadonlyArrayNonEmpty(brew.operands)
                 ? [
                       {
                           subject: brew.label,
@@ -218,22 +170,16 @@ const programs: Table = {
     },
     'sdef.launch': {
         program: 'sdef',
-        decide: Effect.fnUntraced(function* (sdef, { cwd }) {
-            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const read = (plist: string, key: string) => Effect.map(execute(cwd)(['plutil', '-extract', key, 'raw', '-o', '-', plist]), ({ stdout, code }) => Option.liftPredicate(stdout.trim(), () => code === 0));
-            const launching = yield* Effect.filter(
-                Array.getSomes(sdef.operands.map(({ word }) => word.text)).map((given) => path.resolve(cwd, given)),
-                Effect.fnUntraced(function* (bundle) {
-                    const plist = path.join(bundle, 'Contents', 'Info.plist');
-                    const [present, kind, file, dynamic] = yield* Effect.all([Effect.orElseSucceed(fs.exists(plist), () => false), read(plist, 'CFBundlePackageType'), read(plist, 'OSAScriptingDefinition'), read(plist, 'OSAScriptingDefinitionIsDynamic')]);
-                    return present && !Option.exists(kind, (type) => type !== 'APPL') && (Option.isNone(file) || Option.contains(dynamic, 'true'));
-                }),
-            );
-            return launching.map((bundle) => ({
-                subject: `sdef ${bundle}`,
-                deny: 'launches the application, as its Info.plist names no static OSAScriptingDefinition',
-                values: { instead: 'read the .scriptSuite and .scriptTerminology pair or the aete .rsrc file under Contents/Resources, or the command list execute_script returns for a running instance' },
-            }));
+        decide: Effect.fnUntraced(function* (sdef, { cwd, path }) {
+            const bundles = Array.getSomes(sdef.operands.map(({ word }) => word.text)).map((given) => path.resolve(cwd, given));
+            const plists = yield* Effect.forEach(bundles, (bundle) => execute(cwd)(['plutil', '-convert', 'json', '-o', '-', '--', path.join(bundle, 'Contents', 'Info.plist')]));
+            return Array.zip(bundles, plists)
+                .filter(([, { stdout }]) => Option.exists(Schema.decodeOption(InfoPlist)(stdout), ({ CFBundlePackageType = 'APPL', OSAScriptingDefinition, OSAScriptingDefinitionIsDynamic }) => CFBundlePackageType === 'APPL' && (OSAScriptingDefinition === undefined || OSAScriptingDefinitionIsDynamic === true)))
+                .map(([bundle]) => ({
+                    subject: `sdef ${bundle}`,
+                    deny: 'launches the application, its Info.plist names no static OSAScriptingDefinition',
+                    values: { instead: 'the .scriptSuite and .scriptTerminology pair or the aete .rsrc file under Contents/Resources, or the command list execute_script returns for a running instance' },
+                }));
         }),
     },
     'sd.dashed': {
@@ -251,14 +197,6 @@ const programs: Table = {
                 ),
     },
     'sd.empty': { program: 'sd', decide: (sd) => (Option.contains(sd.operand(), '') ? [{ ensure: ['--preview'] }] : []) },
-    'sd.same': {
-        program: 'sd',
-        decide: (sd) => {
-            const [find, replace] = [sd.operand(), sd.operand(1)];
-            const plain = sd.has('--fixed-strings') || Option.exists(find, (text) => !/[\\.+*?()|[\]{}^$]/u.test(text));
-            return Option.isSome(find) && Equal.equals(find, replace) && plain && !sd.has('--flags', '--preview') && sd.operands.length > 2 ? rewrite(sd, [':']) : [];
-        },
-    },
     'sd.across': {
         program: 'sd',
         decide: (sd) => (Option.exists(sd.operand(), (find) => find.includes('\n') || (!sd.has('--fixed-strings') && /(?<!\\)(?:\\\\)*\\n/u.test(find))) ? [{ ensure: ['--across'] }] : []),
@@ -293,15 +231,6 @@ const programs: Table = {
             );
             return matches ? [] : [{ subject: 'sd pattern', deny: `matches nothing in ${paths.join(' ')}`, values: { instead: 'read the current text, then match what it holds' } }];
         }),
-    },
-    'jq.file': {
-        program: 'jq',
-        decide: (jq, { invocations }) => {
-            const cat = Array.findFirst(invocations, (other) => other.feeds(jq) && other.runs('cat') && other.flags.length === 0 && other.operands.length === 1 && Option.exists(other.stage, ({ index, count }) => index === 0 && count === 2) && Option.exists(other.node, ({ redirs }) => redirs.length === 0));
-            const reads = jq.operands.some(({ roles }) => roles.includes('read')) || jq.rest.length > 0 || jq.within.length > 0;
-            const moved = Option.all([Option.flatMap(cat, (found) => found.operand()), jq.span, Option.flatMap(cat, ({ node }) => node)]);
-            return Option.toArray(Option.filter(moved, () => !reads)).map(([file, [, last], stmt]) => ({ edit: (editor) => [editor.remove(stmt), editor.after(last, [file])] }));
-        },
     },
     'duckdb.stdin': {
         program: 'duckdb',
@@ -380,11 +309,12 @@ const programs: Table = {
             return Option.toArray(Option.filter(file, () => named && !base64.has('-i'))).map((word) => ({ edit: (editor) => [editor.before(word, ['-i'])] }));
         },
     },
-    'nproc.absent': { program: 'nproc', decide: (nproc, { script }) => Effect.map(isInstalled(nproc, script), (installed) => (installed ? [] : rewrite(nproc, ['getconf', '_NPROCESSORS_ONLN']))) },
+    'nproc.absent': { program: 'nproc', decide: (nproc, call) => Effect.map(isInstalled(nproc, call), (installed) => (installed ? [] : rewrite(nproc, ['getconf', '_NPROCESSORS_ONLN']))) },
     'shuf.absent': {
         program: 'shuf',
-        decide: Effect.fnUntraced(function* (shuf, { script, shell }) {
-            const installed = yield* isInstalled(shuf, script);
+        decide: Effect.fnUntraced(function* (shuf, call) {
+            const { script, shell } = call;
+            const installed = yield* isInstalled(shuf, call);
             const count = Option.flatMap(Array.head(shuf.values('-n')), ({ text }) => text);
             const head = yield* Effect.transposeOption(Option.map(count, (lines) => shell.script(script.dialect)`head -n ${lines}`));
             return installed || !shuf.only('-n') || shuf.has('-n') !== Option.isSome(count)
@@ -394,18 +324,18 @@ const programs: Table = {
     },
     'temporary.system': {
         action: 'Shell',
-        decide: (script, { invocations }) => {
-            const written = invocations.flatMap(({ writes }) => Array.getSomes(writes.map(({ text }) => text))).filter((path) => SYSTEM_TEMPORARY.test(path));
+        decide: (script, { invocations, path }) => {
+            const written = invocations.flatMap(({ writes }) => Array.getSomes(writes.map(({ text }) => text))).filter((file) => SYSTEM_TEMPORARY.test(file));
             const words = invocations.flatMap((invocation) => invocation.words.flatMap(({ node, text }) => Option.toArray(Option.all([node, text]))));
             const targets = invocations
                 .flatMap(({ node }) => Option.toArray(node))
                 .flatMap(({ redirs }) => redirs.flatMap(({ word }) => Array.fromNullishOr(word)))
                 .flatMap((word) => Option.toArray(Option.map(script.expanded(word), (text) => [word, text] as const)));
-            const moved = Array.dedupeWith([...words, ...targets], ([left], [right]) => left === right).filter(([, text]) => SYSTEM_TEMPORARY.test(text) && written.some((path) => covers(path, text) || covers(text, path)));
+            const moved = Array.dedupeWith([...words, ...targets], ([left], [right]) => left === right).filter(([, text]) => SYSTEM_TEMPORARY.test(text) && written.some((file) => covers(path, file, text) || covers(path, text, file)));
             const folder = Option.map(Record.get(script.dialect.environment, 'TMPDIR'), (given) => given.replace(/\/+$/u, ''));
             return Option.toArray(Option.filter(folder, () => Array.isReadonlyArrayNonEmpty(moved))).flatMap((given) => [
                 { edit: (editor) => moved.map(([word, text]) => editor.replace(word, [text.replace(SYSTEM_TEMPORARY, given)])) },
-                ...Array.dedupe(moved.map(([, text]) => text)).map((text) => ({ subject: text, note: `became ${text.replace(SYSTEM_TEMPORARY, given)}, as /tmp is shared by every user; later calls use that path`, once: 'call' as const })),
+                ...Array.dedupe(moved.map(([, text]) => text)).map((text) => ({ subject: text, note: `became ${text.replace(SYSTEM_TEMPORARY, given)}: /tmp is shared by every user, later calls use that path`, once: 'call' as const })),
             ]);
         },
     },
@@ -426,7 +356,7 @@ const programs: Table = {
             const assigned = tree.links.keys().flatMap((node) => ((node.type === 'Assign' || node.type === 'WordIter') && node.name !== null ? [node.name.value] : []));
             return Array.dedupe(assigned.filter((name) => /^\p{Ll}/u.test(name)).toArray()).flatMap((name) => {
                 const kind = Option.filter(Option.fromUndefinedOr(dialect.parameters.get(name)), (given) => given.has('special') && !given.isDisjointFrom(altering));
-                return Option.toArray(kind).map((given) => ({ subject: `zsh parameter ${name}`, deny: `is ${[...given].join('-')}, so assigning it changes the shell itself`, values: { instead: 'rename the variable' } }));
+                return Option.toArray(kind).map((given) => ({ subject: `zsh parameter ${name}`, deny: `is ${[...given].join('-')}, assigning it changes the shell itself`, values: { instead: 'rename the variable' } }));
             });
         },
     },

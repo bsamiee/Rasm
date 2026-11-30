@@ -133,7 +133,7 @@ const tally = Struct.makeReducer<Tally>({
 - Row contracts tie each action kind to its verdicts through an `interface` keyed by kind and read by a `Verdict<K>` type
 - Tables type rows as `{ [K in Kind]: Row<K> }[Kind]`, each row's `decide` receiving `(typeof Action.cases)[K]['Type']`
 - Compiling a row selects `Action.guards[row.action]` by the same key, a per-call `Schema.is` or `Match.value` over the row restating it
-- Decorators over a whole table map its rows through `Record.map(rows, decorate)` (a `passHelp` letting every `--help` form through)
+- Decorators over a whole table map its rows through `Record.map(rows, decorate)`
 - Derivations every row reads compute once per evaluation into the call context (a script's invocations), a row re-walking its input restating it
 - Tables a caller extends merge by name through `Record.makeReducerUnion(Combiner.last())`, a `null` row removing a name before compile
 

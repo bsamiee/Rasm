@@ -55,19 +55,18 @@ const ghidra: Table = {
             const unset = yield* Effect.transposeOption(Option.map(Option.liftPredicate(names, Array.isArrayNonEmpty), (set) => shell.script(script.dialect)`unset ${set}`));
             const preceded = Option.all([unset, Option.flatMap(first, ({ node }) => node)]);
             return Option.isSome(first) && (Array.isReadonlyArrayNonEmpty(removed) || Array.isReadonlyArrayNonEmpty(passed) || Option.isSome(preceded))
-                ? [{ edit: (editor) => [...[...removed, ...passed].map((setting) => editor.remove(setting)), ...Option.toArray(preceded).map(([command, stmt]) => editor.precede(command, ';', stmt))] }, { subject: 'GHIDRA_MAXMEM', note: `left the call, as ${HEADLESS} sizes its own heap`, once: 'agent' as const }]
+                ? [{ edit: (editor) => [...[...removed, ...passed].map((setting) => editor.remove(setting)), ...Option.toArray(preceded).map(([command, stmt]) => editor.precede(command, ';', stmt))] }, { subject: 'GHIDRA_MAXMEM', note: `left the call: ${HEADLESS} sizes its own heap`, once: 'agent' as const }]
                 : [];
         }),
     },
     'ghidra.project': {
         program: HEADLESS,
-        decide: Effect.fnUntraced(function* (run, { invocations, script, cwd }) {
-            const path = yield* Path.Path;
+        decide: (run, { invocations, script, cwd, path }) => {
             const configured = Option.map(Record.get(script.dialect.environment, 'GHIDRA_PROJECT_DIR'), (folder) => path.resolve(folder));
             const location = Option.all([Option.flatMap(Array.head(run.operands), ({ word }) => word.node), run.operand()]);
             const moved = Option.filter(Option.all([configured, location]), ([folder, [, given]]) => !(run.background && overlaps(invocations)) && path.resolve(cwd, given) !== folder);
             return Option.toArray(moved).flatMap(([folder, [word, given]]) => [{ edit: (editor) => [editor.replace(word, [folder])] }, { subject: `${HEADLESS} ${given}`, note: `became ${folder}, the project folder GHIDRA_PROJECT_DIR names`, once: 'agent' as const }]);
-        }),
+        },
     },
     'ghidra.logs': {
         program: HEADLESS,
@@ -107,10 +106,9 @@ const ghidra: Table = {
             return Option.match(Option.all([commands, wait]), {
                 onSome: ([chained, waited]) => [
                     { edit: (editor) => [...runs.flatMap(({ node }) => Option.toArray(node)).map((stmt) => editor.remove(stmt)), editor.command(waited, chained)] },
-                    { subject: `${HEADLESS} runs in the background on one project`, note: 'became one chain of -import runs, as Ghidra locks a project to one run', once: 'agent' as const },
+                    { subject: `${HEADLESS} runs in the background on one project`, note: 'became one chain of -import runs: Ghidra locks a project to one run', once: 'agent' as const },
                 ],
-                onNone: () =>
-                    overlaps(invocations) ? [{ subject: HEADLESS, deny: 'runs concurrently on one project, and Ghidra locks a project to one run', values: { instead: imports ? 'chain each -import with &&' : `send the runs to the project's Serve.java with nc -U "$GHIDRA_PROJECT_DIR/${socket}.sock"` } }] : [],
+                onNone: () => (overlaps(invocations) ? [{ subject: HEADLESS, deny: 'runs concurrently on one project, Ghidra locks a project to one run', values: { instead: imports ? 'chain each -import with &&' : `send the runs to the project's Serve.java with nc -U "$GHIDRA_PROJECT_DIR/${socket}.sock"` } }] : []),
             });
         }),
     },
@@ -121,8 +119,7 @@ const ghidra: Table = {
     'ghidra.copy': {
         program: 'cp',
         aliases: ['rsync', 'ditto'],
-        decide: Effect.fnUntraced(function* (copy) {
-            const path = yield* Path.Path;
+        decide: Effect.fnUntraced(function* (copy, { path }) {
             const sources = Array.dedupe(Array.getSomes(copy.reads.map(({ text }) => text)));
             const inside = yield* Effect.forEach(sources, listProjects);
             const copied = Array.zipWith(sources, inside, (source, projects) => [...(PROJECT_FILE.test(source) ? [source] : []), ...projects.map((project) => `${project}.gpr`)]);
@@ -131,8 +128,7 @@ const ghidra: Table = {
     },
     'ghidra.lock': {
         action: 'Shell',
-        decide: Effect.fnUntraced(function* (_, { invocations }) {
-            const path = yield* Path.Path;
+        decide: Effect.fnUntraced(function* (_, { invocations, path }) {
             const removals = invocations.flatMap((invocation) => {
                 const names = invocation.runs('find') ? Array.getSomes(invocation.values('-name', '-iname').map(({ text }) => text)).map((name) => Glob.make(name)) : [];
                 return invocation.deletes.map((field) => ({ field, names }));

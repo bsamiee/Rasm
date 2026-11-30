@@ -2,7 +2,7 @@ import { Shell } from '@rasm/shell';
 import type { Editor } from '@rasm/shell/edit';
 import type { Invocation } from '@rasm/shell/invocation';
 import type { Script } from '@rasm/shell/script';
-import { Array, Cause, Combiner, ConfigProvider, Data, Duration, Effect, Equal, Exit, type FileSystem, Filter, HashSet, Match, Number, Option, Order, Ordering, type Path, Predicate, Record, Reducer, Ref, Stream, Struct } from 'effect';
+import { Array, Cause, Combiner, ConfigProvider, Data, Duration, Effect, Equal, Exit, type FileSystem, Filter, HashSet, Match, Number, Option, Order, Ordering, Path, Predicate, Record, Reducer, Ref, Stream, Struct } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import { Action, Decision, Outcome } from '#/action';
 
@@ -50,8 +50,9 @@ interface Call extends Pick<Move, 'run'> {
     readonly invocations: readonly Invocation[];
     readonly cwd: string;
     readonly shell: Shell['Service'];
+    readonly path: Path.Path;
 }
-type ProgramRow = { readonly program: string; readonly aliases?: readonly string[]; readonly path?: readonly string[]; readonly action?: never } & (
+type ProgramRow = { readonly program: string; readonly aliases?: readonly string[]; readonly path?: readonly (string | Array.NonEmptyReadonlyArray<string>)[]; readonly action?: never } & (
     | (Omit<Denial, 'subject'> & { readonly when?: readonly string[]; readonly unless?: readonly string[] })
     | FlagEdit
     | { readonly decide: (invocation: Invocation, call: Call) => Verdicts<Verdict<'Shell'> | FlagEdit> }
@@ -234,24 +235,25 @@ const flagEdits =
     };
 const compileProgram = (rule: string, { program, aliases = [], path = [], ...row }: ProgramRow): Compiled['shell'][number] => {
     const [names, toTally] = [new Set([program, ...aliases]), evaluate(rule)];
+    const stated = (invocation: Invocation) => Array.take([...invocation.subcommands, ...invocation.operands.map(({ word }) => word).filter((word) => !invocation.rest.includes(word))], path.length);
     const select = (invocation: Invocation) => {
-        const stated = [...invocation.subcommands, ...invocation.operands.map(({ word }) => word).filter((word) => !invocation.rest.includes(word))];
+        const named = stated(invocation);
         const running = Match.value(invocation.program).pipe(
             Match.tag('External', 'Builtin', ({ name }) => names.has(name)),
             Match.orElse(() => false),
         );
         const anchor = Option.flatMap(
-            Option.orElse(Array.get(stated, path.length - 1), () => Array.head(invocation.words)),
+            Option.orElse(Array.last(named), () => Array.head(invocation.words)),
             ({ node }) => node,
         );
-        return Option.liftPredicate({ invocation, anchor }, () => running && path.every((part, at) => Option.exists(Array.get(stated, at), (word) => word.spells(part))));
+        return Option.liftPredicate({ invocation, anchor }, () => running && named.length === path.length && Array.zip(path, named).every(([part, word]) => word.spells(...Array.ensure(part))));
     };
     const decide = Match.value(row).pipe(
         Match.when({ decide: Predicate.isFunction }, (given) => given.decide),
         Match.when({ deny: Match.string }, ({ when = [], unless = [], ...denial }) => (invocation: Invocation) => {
             const own = invocation.flags.filter(({ depth }) => depth >= path.length);
             const flags = Array.dedupe(own.filter(({ flag }) => flag.spells(...when)).flatMap(({ spelled }) => Option.toArray(spelled.text)));
-            return (Array.isReadonlyArrayEmpty(when) || own.some(({ flag }) => flag.spells(...when))) && !own.some(({ flag }) => flag.spells(...unless)) ? [{ ...denial, subject: [...Option.toArray(invocation.name), ...(invocation.path.length < path.length ? path : invocation.path), ...flags].join(' ') }] : [];
+            return (Array.isReadonlyArrayEmpty(when) || own.some(({ flag }) => flag.spells(...when))) && !own.some(({ flag }) => flag.spells(...unless)) ? [{ ...denial, subject: [...Option.toArray(invocation.name), ...Array.getSomes(stated(invocation).map(({ text }) => text)), ...flags].join(' ') }] : [];
         }),
         Match.orElse((flagEdit) => () => [flagEdit]),
     );
@@ -279,7 +281,7 @@ const compile = (rule: string, row: NonNullable<Table[string]>): Compiled =>
         Match.orElse((given) => ({ kinds: [given.action], shell: [], others: [compileAction(rule, given)] })),
     );
 const decideShell = Effect.fnUntraced(function* <E, R>(action: Call['action'], rounds: Compiled['shell'], environment: Effect.Effect<Environment, E, R>) {
-    const [shell, { dialect, cwd }] = yield* Effect.all([Shell, environment]);
+    const [shell, path, { dialect, cwd }] = yield* Effect.all([Shell, Path.Path, environment]);
     const written = yield* shell.read(action.command, { dialect, cwd });
     const [asked, words] = [{ run: action.run, notes: [] }, Number.sumAll((yield* written.invocations).flatMap(({ leaves }) => leaves).map((invocation) => invocation.words.length))];
     const attempt = (script: Script, edits: Edits['edits']) => Effect.exit(shell.edit(script, (editor, within) => edits.flatMap(({ edit }) => edit(editor, within))));
@@ -297,7 +299,7 @@ const decideShell = Effect.fnUntraced(function* <E, R>(action: Call['action'], r
     const round = Effect.fnUntraced(function* ({ trail, move: reached, notes: told, faults: failed, written: first }: Progress): Effect.fn.Return<readonly [readonly Settled[], Option.Option<Progress>], Effect.Error<Script['invocations']>, Requirements> {
         const { script } = Array.lastNonEmpty(trail);
         const invocations = (yield* script.invocations).flatMap(({ leaves }) => leaves);
-        const sum = Tally.combineAll(yield* Effect.forEach(rounds, (decide) => decide({ action, script, invocations, cwd, shell, run: reached.run })));
+        const sum = Tally.combineAll(yield* Effect.forEach(rounds, (decide) => decide({ action, script, invocations, cwd, shell, path, run: reached.run })));
         const edited = yield* Effect.reduce(Array.isReadonlyArrayNonEmpty(sum.reasons) ? [] : sum.edits, (): Edits => ({ edits: [], script: Option.none(), faults: [] }), apply(script));
         const [before, by] = [Array.dedupe(trail.flatMap((seen) => seen.by)), edited.edits.map((each) => each.rule)];
         const editors = Array.dedupe([...before, ...by]);

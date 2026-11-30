@@ -68,7 +68,7 @@ const parse = (invocations: readonly Invocation[]): Facts => ({
                     program,
                     path: invocation.path,
                     operands: invocation.operands.flatMap(({ word }) => Option.toArray(word.text)),
-                    cwd: Match.valueTags(invocation.place, { Local: ({ cwd }) => cwd.text, Remote: () => Option.none() }),
+                    cwd: invocation.cwd,
                 }),
         ),
     ),

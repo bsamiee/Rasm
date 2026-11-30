@@ -109,6 +109,10 @@ class Invocation extends Data.Class<{
         return [...Option.toArray(this.name), ...this.path].join(' ');
     }
 
+    get cwd(): Option.Option<string> {
+        return Match.valueTags(this.place, { Local: ({ cwd }) => cwd.text, Remote: () => Option.none() });
+    }
+
     get leaves(): readonly Invocation[] {
         return [this, ...this.inner.flatMap(({ leaves }) => leaves)];
     }
