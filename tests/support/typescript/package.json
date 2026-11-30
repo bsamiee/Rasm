@@ -54,7 +54,6 @@
         "@playwright/test": "catalog:",
         "@rasm/agent-policy": "workspace:*",
         "@rasm/nx": "workspace:*",
-        "@rasm/process": "workspace:*",
         "@rasm/shell": "workspace:*",
         "@storybook/addon-a11y": "catalog:",
         "@types/chrome": "catalog:",
@@ -71,7 +70,6 @@
         "@playwright/test": "catalog:peers",
         "@rasm/agent-policy": "workspace:*",
         "@rasm/nx": "workspace:*",
-        "@rasm/process": "workspace:*",
         "@rasm/shell": "workspace:*",
         "@storybook/addon-a11y": "catalog:peers",
         "@vitejs/plugin-react": "catalog:peers",
@@ -92,9 +90,6 @@
             "optional": true
         },
         "@rasm/nx": {
-            "optional": true
-        },
-        "@rasm/process": {
             "optional": true
         },
         "@rasm/shell": {

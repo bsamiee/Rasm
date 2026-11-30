@@ -3991,9 +3991,6 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../libs/typescript/developer/nx
-      '@rasm/process':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/system/process
       '@rasm/shell':
         specifier: workspace:*
         version: link:../../../libs/typescript/system/shell
