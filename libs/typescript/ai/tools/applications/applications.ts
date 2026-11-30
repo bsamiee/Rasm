@@ -59,7 +59,7 @@ const print = (row: Pick<Entry, 'url'>, held: Target['held'], { instance, url, s
             ...statusItems.pipe(Result.getFailure, Option.toArray).map((failure) => unread(Outline.nouns.statusItem.other, failure)),
             ...windows.filter(Struct.get('asking')).map(({ kind = 'window', container, title }) => `asking ${Outline.caption(kind, container, title).join(' ')}`),
         ],
-        failed: ({ reason, subject, values }) => [unread('state', ApplicationFailure.of(reason, subject, values))],
+        failed: ({ failure }) => [unread('state', failure)],
         exited: Array.empty<string>,
     }),
     ...(url.href === row.url.href ? [] : [`from ${Format.path(url)}`]),
@@ -176,7 +176,7 @@ const open = Effect.fnUntraced(function* (application: string | undefined, { doc
             ...(Array.countBy(Option.getOrElse(targets, Array.empty<Target>), ({ held }) => Option.exists(held, (each) => each.instance === live.instance)) > 1 ? ['also driven by another agent'] : []),
         ],
     });
-    const failures = launched.failed.map(({ subject, reason, values }) => new Row({ head: [ApplicationFailure.of(reason, subject, values).message] }));
+    const failures = launched.failed.map(({ message }) => new Row({ head: [message] }));
     return new Report({ rows: [...lead, ...failures, ...Report.of({ openCommand: Option.getOrUndefined(launched.opened) }).rows, ...outline] });
 }, Effect.scoped);
 const close = Effect.fnUntraced(function* (application: string | undefined, { wait, ...given }: Pick<Tool.Parameters<typeof tool>, 'wait' | 'mode'>) {

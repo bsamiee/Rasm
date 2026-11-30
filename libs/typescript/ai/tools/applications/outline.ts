@@ -4,7 +4,6 @@ import type { Act } from '@rasm/macos-automation/act';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
-import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { Handle } from '@rasm/mcp/server';
 import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Effect, Equal, Function, HashMap, HashSet, Match, Option, Order, Predicate, Record, Result, String, Struct, UndefinedOr } from 'effect';
@@ -418,7 +417,7 @@ const subject = Effect.fnUntraced(function* (name: string, { instance, state }: 
     const [screen, strain, target] = yield* Effect.all([session, pressure, handle.get(Target)]);
     const stalled = Instance.State.match(state, {
         running: ({ status }) => Instance.State.Status.matchOrElse(status, { responding: Array.empty<string> }, ({ _tag, ...held }) => [_tag, ...label(held)]),
-        failed: ({ reason, subject: failed, values }) => [ApplicationFailure.of(reason, failed, values).message],
+        failed: ({ failure }) => [failure.message],
         exited: ({ _tag }) => [_tag],
     });
     const departures = [

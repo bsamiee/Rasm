@@ -110,7 +110,7 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
     }
 
     case running(Activity)
-    case failed(ApplicationFailure)
+    case failed(failure: ApplicationFailure)
     case exited(termination: Termination)
 }
 
@@ -279,7 +279,7 @@ extension Instance {
                 terminating.yield(nil)
             }
             terminating.onTermination = { (_: AsyncStream<InstanceState?>.Continuation.Termination) -> Void in observation.invalidate() }
-            return .failed(ApplicationFailure(subject: subject, reason: .system(error)))
+            return .failed(failure: ApplicationFailure(subject: subject, reason: .system(error)))
         }
         let lived = merge(cut, terminated).prefix { (state: InstanceState?) -> Bool in state != nil }.compactMap(\.self)
         let exits = ended.flatMap { (exit: ProcessExit?) -> AsyncStream<Result<ProcessExit, Errno>> in

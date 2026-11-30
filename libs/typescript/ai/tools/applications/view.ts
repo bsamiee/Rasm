@@ -144,7 +144,7 @@ const capture = Effect.fnUntraced(function* (snapshot: Pick<Instance, 'instance'
     const [named, reopen] = [captions(state), Target.open(name)];
     const [taken, unread] = Array.partition(read, (each, at) => Result.mapError(each, (failure) => ({ failure, number: Option.fromUndefinedOr(numbers[at]) })));
     const subjects = source._tag === 'windows' ? unread.flatMap(({ number }) => Option.toArray(Option.map(number, (held) => (named[`${held}`] ?? [`${held}`]).join(' ')))) : crop;
-    const reasons = Array.dedupe(unread.map(({ failure }) => Option.match(Option.liftPredicate(failure, Schema.is(ApplicationFailure)), { onNone: () => failure.message, onSome: ({ reason, values }) => ApplicationFailure.of(reason, '', values).message })));
+    const reasons = Array.dedupe(unread.map(({ failure }) => failure.message));
     const lines = [
         ...frames({ instance, state, before: snapshot.state }, source, taken, crop),
         ...(Array.isReadonlyArrayEmpty(unread) ? [] : [{ line: new Row({ head: Array.isReadonlyArrayEmpty(subjects) ? [] : [Report.format.list(subjects)], value: 'no image', facts: reasons, call: new Call({ tool: reopen.tool, given: { ...reopen.given, activate: true } }) }) }]),

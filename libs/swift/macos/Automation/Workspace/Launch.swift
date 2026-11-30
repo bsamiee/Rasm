@@ -50,7 +50,7 @@ package enum LaunchEvent: CaseTagged, Sendable {
     case launched(instance: ProcessInstance, identifier: String, created: Bool, replacedOnDisk: Bool)
     case state(state: InstanceState)
     case opened(reply: AppleEventValue)
-    case failed(ApplicationFailure)
+    case failed(failure: ApplicationFailure)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -94,7 +94,7 @@ extension NSWorkspace {
                         ? openApplication(at: installation.url, configuration: configuration) : open(documents, withApplicationAt: installation.url, configuration: configuration)
                 } catch {
                     let quarantine: Result<Installation.Quarantine?, ApplicationFailure> = Result { () throws(ApplicationFailure) in try installation.quarantine }
-                    if case .failure(let unread) = quarantine { output.yield(.failed(unread)) }
+                    if case .failure(let unread) = quarantine { output.yield(.failed(failure: unread)) }
                     throw ApplicationFailure(
                         subject: installation.url.path(percentEncoded: false),
                         reason: quarantine[case: \.success].flatMap(\.self).map { quarantine in ApplicationFailure.Reason.quarantined(quarantine, error as NSError) } ?? .foundation(error as NSError),
@@ -146,7 +146,7 @@ extension NSWorkspace {
                 return (watch, settled)
             },
         )
-        if case .failure(let failure) = hold.released { output.yield(.failed(failure)) }
+        if case .failure(let failure) = hold.released { output.yield(.failed(failure: failure)) }
         return try hold.value.get()
     }
 
@@ -178,7 +178,7 @@ extension NSWorkspace {
                     clock: clock,
                 )
             }
-            if case .failure(let error) = launched { output.yield(.failed(error)) }
+            if case .failure(let error) = launched { output.yield(.failed(failure: error)) }
             guard case .success(let (watch, settled)) = launched else { return }
             await watch.addOpenCommandDocuments(documents)
             let opening: Bool = !parameters.isEmpty && settled?[case: \.running]?.asking.isEmpty == true
@@ -189,7 +189,7 @@ extension NSWorkspace {
                     let dictionary: ScriptingDictionary
                     switch await Result({ () async throws(ApplicationFailure) in try await dictionaries.dictionary(of: installation) }) {
                         case .success(let read): dictionary = read
-                        case .failure(let failure): return [.failed(failure)]
+                        case .failure(let failure): return [.failed(failure: failure)]
                     }
                     let reply = await Result { () async throws(AggregateError<AppleEventFailure>) in
                         try await dictionary.send(
@@ -201,7 +201,7 @@ extension NSWorkspace {
                     }
                     return switch reply {
                         case .success(let value): [.opened(reply: value)]
-                        case .failure(let failures): failures.errors.map { failure -> LaunchEvent in .failed(ApplicationFailure(subject: installation.name, reason: .event(failure))) }
+                        case .failure(let failures): failures.errors.map { failure -> LaunchEvent in .failed(failure: ApplicationFailure(subject: installation.name, reason: .event(failure))) }
                     }
                 } against: {
                     let interrupting = await watch.states().first { state in state.is(\.exited) || state[case: \.running]?.asking.isEmpty == false }

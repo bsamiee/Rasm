@@ -208,7 +208,7 @@ package actor InstanceObserver {
         register()
         switch observer {
             case .success: beat()
-            case .failure(let failure): publish(.failed(failure))
+            case .failure(let failure): publish(.failed(failure: failure))
         }
         tasks = [
             Task { [ticks] in
@@ -834,7 +834,7 @@ package actor InstanceObserver {
         }
         switch read {
             case .success(let activity): publish(.running(activity))
-            case .failure(let failure): publish(.failed(failure))
+            case .failure(let failure): publish(.failed(failure: failure))
         }
         return state
     }

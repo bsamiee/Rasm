@@ -29,7 +29,7 @@ const Diagnostics = Schema.Struct({
     find: Schema.optionalKey(Schema.String),
 });
 const AutomationRpcs = RpcGroup.make(
-    Rpc.make('subscribe', { success: Event, stream: true }),
+    Rpc.make('subscribe', { success: Schema.Json, stream: true }),
     Rpc.make('installations', { payload: { name: Schema.String }, success: Installation.Listing, error: ApplicationFailure.Thrown }),
     Rpc.make('installation', { payload: { url: Schema.URL }, success: Installation, error: ApplicationFailure.Thrown }),
     Rpc.make('pasteboard', { payload: { content: Schema.Boolean }, success: Act.Pasteboard, error: ApplicationFailure.Thrown }),
@@ -105,6 +105,14 @@ class AutomationServer extends Context.Service<AutomationServer>()('@rasm/macos-
             PubSub.unbounded<typeof Event.cases.observed.Type>(),
         ]);
         const connected = SubscriptionRef.changes(connections).pipe(Stream.map(Number.max(1)), Stream.changes);
+        const routed = Event.match({
+            installations: (listing) => Effect.asVoid(Queue.offer(listings, listing)),
+            instances: ({ read: rows }) => Effect.asVoid(Queue.offer(snapshots, rows)),
+            changed: ({ read: change }) => Result.match(change, { onSuccess: (event) => Effect.asVoid(PubSub.publish(changes, event)), onFailure: (failure) => Effect.logWarning('Application event failed', failure) }),
+            observed: (report) => Effect.asVoid(PubSub.publish(observations, report)),
+            session: ({ read: session }) => Effect.asVoid(Queue.offer(sessions, session)),
+            pressure: ({ read: pressure }) => Effect.asVoid(Queue.offer(pressures, pressure)),
+        });
         const pushing = yield* connected.pipe(
             Stream.switchMap(() =>
                 client.subscribe().pipe(
@@ -114,16 +122,7 @@ class AutomationServer extends Context.Service<AutomationServer>()('@rasm/macos-
                     ),
                 ),
             ),
-            Stream.runForEach(
-                Event.match({
-                    installations: (listing) => Effect.asVoid(Queue.offer(listings, listing)),
-                    instances: ({ read: rows }) => Effect.asVoid(Queue.offer(snapshots, rows)),
-                    changed: ({ read: change }) => Result.match(change, { onSuccess: (event) => Effect.asVoid(PubSub.publish(changes, event)), onFailure: (failure) => Effect.logWarning('Application event failed', failure) }),
-                    observed: (report) => Effect.asVoid(PubSub.publish(observations, report)),
-                    session: ({ read: session }) => Effect.asVoid(Queue.offer(sessions, session)),
-                    pressure: ({ read: pressure }) => Effect.asVoid(Queue.offer(pressures, pressure)),
-                }),
-            ),
+            Stream.runForEach((pushed) => Effect.matchEffect(Schema.decodeUnknownEffect(Event)(pushed), { onFailure: (issue) => Effect.logError('Automation server push failed to decode', issue), onSuccess: routed })),
             Effect.forkScoped,
         );
         const ended = Effect.andThen(Fiber.join(pushing), Effect.never);
@@ -141,19 +140,22 @@ class AutomationServer extends Context.Service<AutomationServer>()('@rasm/macos-
                             launched: Option.none<typeof Launched.cases.launched.Type>(),
                             state: Option.none<typeof Instance.State.Type>(),
                             opened: Option.none<Schema.Json>(),
-                            failed: Array.empty<typeof Launched.cases.failed.Type>(),
+                            failed: Array.empty<ApplicationFailure>(),
                         }),
                         (folded, event) =>
                             Launched.match(event, {
                                 launched: (begun) => ({ ...folded, launched: Option.some(begun) }),
                                 state: ({ state }) => ({ ...folded, state: Option.some(state) }),
                                 opened: ({ reply }) => ({ ...folded, opened: Option.some(reply) }),
-                                failed: (failure) => ({ ...folded, failed: Array.append(folded.failed, failure) }),
+                                failed: ({ failure }) => ({ ...folded, failed: Array.append(folded.failed, failure) }),
                             }),
                     ),
                 );
-                const refusal = outcome.failed.map(({ subject, reason, values }) => ApplicationFailure.of(reason, subject, values).message);
-                const begun = yield* Effect.fromOption(launched, () => new Cause.UnknownError(outcome.failed, Array.isReadonlyArrayNonEmpty(refusal) ? refusal.join('; ') : `launch of ${payload.url.href} ended before an instance launched`));
+                const refused = Array.match(outcome.failed, {
+                    onEmpty: () => ApplicationFailure.of('cancelled', `launch of ${payload.url.href}`),
+                    onNonEmpty: ([head, ...rest]) => ApplicationFailure.of(head.reason, head.subject, [...head.values, ...rest.map(({ message }) => message)]),
+                });
+                const begun = yield* Effect.fromOption(launched, () => refused);
                 return { ...begun, ...outcome };
             }),
             installed: listing.state,

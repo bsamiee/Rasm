@@ -4,7 +4,6 @@ import { Installation } from '@rasm/macos-automation/application/installation';
 import { Entry, Installed } from '@rasm/macos-automation/application/installed';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationServer } from '@rasm/macos-automation/client';
-import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { Handle, Handles } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { Array, Cause, Context, Data, Effect, Equal, Equivalence, Function, HashSet, Layer, Number, Option, Predicate, RcMap, Record, Result, Schema, SchemaGetter, Semaphore, Sink, Stream, String, Struct, SubscriptionRef } from 'effect';
@@ -204,7 +203,7 @@ const current = Effect.gen(function* () {
         const meant = Option.flatMap(last, (application) => Array.head(Entry.instancesOf(rows, followed)(application).meant));
         const standing = Option.match(Option.map(meant, Struct.get('state')), {
             onNone: () => 'not running',
-            onSome: Instance.State.matchOrElse({ failed: ({ reason, subject, values }) => ApplicationFailure.of(reason, subject, values).message }, ({ _tag }) => _tag),
+            onSome: Instance.State.matchOrElse({ failed: ({ failure }) => failure.message }, ({ _tag }) => _tag),
         });
         const driven = Record.filter(Entry.byBundle(entries), ({ claim }) => Option.isNone(claim));
         const shown = rows.filter(({ state }) => Instance.State.matchOrElse(state, { running: ({ windows, statusItems }) => windows.some(Struct.get('presented')) || Option.exists(Option.flatMap(Option.fromUndefinedOr(statusItems), Result.getSuccess), Number.isGreaterThan(0)) }, Function.constFalse));

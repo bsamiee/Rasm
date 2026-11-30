@@ -62,7 +62,7 @@ const State = Object.assign(
             ),
             statusItems: Schema.optionalKey(ApplicationFailure.read(Schema.Natural)),
         }),
-        Schema.TaggedStruct('failed', ApplicationFailure.stated),
+        Schema.TaggedStruct('failed', { failure: ApplicationFailure.Stated }),
         Schema.TaggedStruct('exited', { termination: Termination }),
     ]).pipe(Schema.toTaggedUnion('_tag')),
     { Status, Termination },

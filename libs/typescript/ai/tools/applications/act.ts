@@ -127,7 +127,7 @@ const remedies = (application: string): Record.ReadonlyRecord<string, Call> => {
         ...Struct.Record(['notOpen', 'absent', 'undelivered'], new Call({ tool: 'inspect', given: {} })),
         ...Struct.Record(['noChangeSeen', 'unansweredMayHaveRun'], new Call({ tool: View.tool.name, given: { of: 'front' } })),
         ...Struct.Record(['noBackingStore', 'frontElsewhere'], new Call({ tool: open.tool, given: { ...open.given, activate: true } })),
-        alreadyRunning: new Call({ tool: 'retry', given: { new: true } }),
+        alreadyRunning: new Call({ tool: open.tool, given: { ...open.given, new: true } }),
     };
 };
 const unread =

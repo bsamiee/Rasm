@@ -416,7 +416,7 @@ const reach = Effect.fnUntraced(function* (target: Current, at: string) {
         onSome: ({ last, ref }) =>
             Effect.catchIf(
                 Effect.map(scan(target, { _tag: 'container', ref }), (now) => now.held),
-                Schema.is(ApplicationFailure),
+                (failure) => Schema.is(ApplicationFailure)(failure) && failure.reason === 'notOpen',
                 () => Effect.succeed(last),
             ),
     });
