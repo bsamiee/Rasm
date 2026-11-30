@@ -186,10 +186,10 @@ const projectTargets = (workspace: Workspace, member: Option.Option<Member>, sta
             const [collected, linted] = [workspace.unstable.includes('gc'), workspace.libraries.length > 0];
             return {
                 commands: [['cargo', 'clean']] as const,
-                configurations: { cache: { commands: [['cargo', 'clean'], ...(collected ? [['cargo', 'clean', 'gc', '--max-download-age=0s']] : [])], folders: linted ? [{ variable: 'DYLINT_DRIVER_PATH', home: ['.dylint_drivers'] }] : [] } },
+                configurations: { cache: { commands: [['cargo', 'clean'], ...(collected ? [['cargo', 'clean', 'gc', '--max-download-age=0 seconds']] : [])], folders: linted ? [{ variable: 'DYLINT_DRIVER_PATH', home: ['.dylint_drivers'] }] : [] } },
                 description: [
                     'Removes the build folder of the workspace with cargo clean',
-                    ...(collected ? ['under configuration cache deletes every registry and git download under $CARGO_HOME with cargo clean gc --max-download-age=0s'] : []),
+                    ...(collected ? ['under configuration cache deletes every registry and git download under $CARGO_HOME with cargo clean gc --max-download-age="0 seconds"'] : []),
                     ...(linted ? ['under configuration cache empties the Dylint drivers folder DYLINT_DRIVER_PATH names, ~/.dylint_drivers where it is unset'] : []),
                 ].join(', and '),
             };
@@ -207,6 +207,7 @@ const projectTargets = (workspace: Workspace, member: Option.Option<Member>, sta
                 cargo: {
                     options: { commands: cleaned.commands, cwd: workspace.root },
                     configurations: cleaned.configurations,
+                    parallelism: false,
                     metadata: { description: cleaned.description, help: { command: 'cargo clean --help', example: { args: ['--dry-run'] } } },
                 },
             },
