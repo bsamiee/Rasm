@@ -138,11 +138,8 @@ Trial routes by trigger:
 - `schedule` -> a `workflow_dispatch` trigger beside it in the same file
 - `pull_request_target`, `workflow_run` -> none on a branch, as both run the default branch's file
 
-Local runners each leave facts unmodeled:
+Local runs leave facts unmodeled:
 - `jactionlint run` -> no `permissions`, `concurrency`, `environment` protection, OIDC, billing, Windows steps, hosted image tools, or real event payload
-- `act` -> ignores `concurrency`, `run-name`, `permissions`, `timeout-minutes`, `continue-on-error`, OIDC, `environment`, summaries, and annotations
-- `act` gaps -> `case()`, `background` and `parallel` steps, `$/`, and `cache-mode` each fail, so workflows using them take `jactionlint run`
-- `act` guard -> act sets `ACT`, so steps needing GitHub's artifact service or secrets skip locally with `if: ${{ !env.ACT }}`
 
 ## [06]-[REFACTORING]
 
