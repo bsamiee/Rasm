@@ -241,7 +241,7 @@ dotnet                        = "latest"
 java                          = "latest"
 make                          = { os = ["windows"], version = "latest" }
 ninja                         = "latest"
-node                          = { postinstall = { run = '''node -e "const { existsSync, readdirSync, rmSync } = require('node:fs'); const { join } = require('node:path'); const kept = 'v' + process.versions.node + '-' + process.arch + '-'; const walk = (dir, depth) => readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).forEach((entry) => /^v\d/.test(entry.name) ? entry.name.startsWith(kept) || rmSync(join(dir, entry.name), { recursive: true, force: true }) : depth < 2 && walk(join(dir, entry.name), depth + 1)); existsSync(process.env.NODE_COMPILE_CACHE) && walk(process.env.NODE_COMPILE_CACHE, 0)"''', when = "always" }, version = "latest" }
+node                          = { postinstall = { run = '''node -e "const { existsSync, readdirSync, rmSync } = require('node:fs'); const { dirname, join } = require('node:path'); const kept = readdirSync(dirname(process.env.MISE_TOOL_INSTALL_PATH)).map((version) => 'v' + version + '-' + process.arch + '-'); const walk = (dir, depth) => readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).forEach((entry) => /^v\d/.test(entry.name) ? kept.some((prefix) => entry.name.startsWith(prefix)) || rmSync(join(dir, entry.name), { recursive: true, force: true }) : depth < 2 && walk(join(dir, entry.name), depth + 1)); existsSync(process.env.NODE_COMPILE_CACHE) && walk(process.env.NODE_COMPILE_CACHE, 0)"''', when = "always" }, version = "latest" }
 pixi                          = "latest"
 pnpm                          = "latest"
 uv                            = "latest"
