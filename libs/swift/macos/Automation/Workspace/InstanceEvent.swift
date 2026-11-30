@@ -58,7 +58,6 @@ package struct InstanceEvent: Encodable, Sendable {
         case hidden(hidden: Bool)
         case status(status: InstanceState.Activity.Status)
         case announced(text: String, priority: Priority?)
-        case dragging(notification: String, control: Int?, kind: Control.Kind?)
         case reported(report: DiagnosticReport)
         case sampled(report: URL)
         case exited(termination: InstanceState.Termination)
@@ -71,7 +70,7 @@ package struct InstanceEvent: Encodable, Sendable {
 
     package var isPushed: Bool {
         switch change {
-            case .title, .expanded, .moved, .window, .frontmost, .dragging: false
+            case .title, .expanded, .moved, .window, .frontmost: false
             case .started, .opened, .closed, .asking, .consenting, .focused, .value, .selection, .hidden, .status, .announced, .reported, .sampled, .exited: true
         }
     }

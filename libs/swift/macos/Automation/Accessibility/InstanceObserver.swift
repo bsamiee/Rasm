@@ -16,10 +16,6 @@ import System
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let dragging: [NSAccessibility.Notification] = [
-    .NSAccessibilityDraggingSourceDragBegan, .NSAccessibilityDraggingSourceDragEnded, .NSAccessibilityDraggingDestinationDropAllowed,
-    .NSAccessibilityDraggingDestinationDropNotAllowed, .NSAccessibilityDraggingDestinationDragAccepted, .NSAccessibilityDraggingDestinationDragNotAccepted,
-]
 private let remote: [NSAccessibility.Notification] = [.remoteApplicationElementsAdded, .remoteApplicationElementsRemoved]
 private let notifications: [String] =
     [
@@ -30,7 +26,7 @@ private let notifications: [String] =
         kAXSelectedCellsChangedNotification, kAXUnitsChangedNotification, kAXSelectedChildrenMovedNotification, kAXSelectedChildrenChangedNotification, kAXResizedNotification,
         kAXMovedNotification, kAXCreatedNotification, kAXSelectedRowsChangedNotification, kAXSelectedColumnsChangedNotification, kAXSelectedTextChangedNotification,
         kAXTitleChangedNotification, kAXLayoutChangedNotification, kAXAnnouncementRequestedNotification, kAXLayoutCompleteNotification, kAXLoadCompleteNotification,
-    ] + (dragging + remote).map(\.rawValue)
+    ] + remote.map(\.rawValue)
 private let invalidating: Set<String> = Set(
     [
         kAXWindowCreatedNotification, kAXDrawerCreatedNotification, kAXSheetCreatedNotification, kAXCreatedNotification, kAXUIElementDestroyedNotification, kAXLayoutChangedNotification,
@@ -91,7 +87,6 @@ package actor InstanceObserver {
     private let observer: Result<AXObserver, ApplicationFailure>
     private let ticks: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let marked: Mutex<[AXUIElement: Set<String>]> = Mutex([:])
-    private let dragged: Mutex<[(element: AXUIElement, notification: String)]> = Mutex([])
     private let noticed: Mutex<(announced: [(text: String, priority: InstanceEvent.Change.Priority?)], waiting: [String: [UUID: AsyncStream<Void>.Continuation]])> = Mutex(([], [:]))
     private let subscribers: Mutex<[UUID: AsyncStream<Message>.Continuation]?> = Mutex([:])
     private let windowTicks: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -154,7 +149,6 @@ package actor InstanceObserver {
                     marked[changed, default: []].insert(name)
                 }
             }
-            if dragging.contains(NSAccessibility.Notification(rawValue: name)) { watch.dragged.withLock { dragged in dragged.append((element, name)) } }
             watch.noticed.withLock { noticed in
                 noticed.announced += announcement.map { text in [(text, priority)] } ?? []
                 for waiter in noticed.waiting[name, default: [:]].values { waiter.yield() }
@@ -779,12 +773,7 @@ package actor InstanceObserver {
             (read.isDisjoint(with: menuVisibility) ? kept : kept.subtracting(menuVisibility)).union(read)
         }
         let announced: [(text: String, priority: InstanceEvent.Change.Priority?)] = noticed.withLock { noticed in exchange(&noticed.announced, with: []) }
-        let dragged: [(element: AXUIElement, notification: String)] = self.dragged.withLock { held in exchange(&held, with: []) }
         for (text, priority) in announced { emit(.announced(text: text, priority: priority)) }
-        for (element, notification) in dragged {
-            let held: (ref: Int, kind: Control.Kind)? = table[element].flatMap { id in owners[id] }.flatMap { ref in controls[ref].map { held in (ref, held.control.kind) } }
-            emit(.dragging(notification: notification, control: held?.ref, kind: held?.kind))
-        }
         let now: (active: Bool, hidden: Bool) = (instance.application.isActive, instance.application.isHidden)
         if now.active != activation.active { emit(.frontmost(active: now.active)) }
         if now.hidden != activation.hidden { emit(.hidden(hidden: now.hidden)) }
@@ -1223,8 +1212,8 @@ package actor InstanceObserver {
             let element = located[surface.ref].flatMap({ id in handles[id] })
         else { return false }
         if let number = surface.window {
-            let row = (CGWindowListCopyWindowInfo(.optionIncludingWindow, number) as? [[String: Any]])?.first
-            guard row?[kCGWindowIsOnscreen as String] as? Bool == true else { return false }
+            let row: InstanceState.Window? = InstanceState.Window.all(.optionIncludingWindow, relativeTo: number).values.joined().first { (row: InstanceState.Window) -> Bool in row.number == number }
+            guard row?.onScreen == true else { return false }
         }
         let (answer, read) = read(element, [frameAttribute])
         return answer == .success && read.frame?.isEmpty == false
@@ -1317,7 +1306,7 @@ package actor InstanceObserver {
                 surfaced(container, kind) ? ActStep.Delivery.Evidence(ref: container, change: .opened) : nil
             case .closed(let container, let kind, _, _): kind == .menu || windowed(aim.placed[container]) ? ActStep.Delivery.Evidence(ref: container, change: .closed) : nil
             case .window(let notice, let window): window.number == aim.window && [.destroyed, .hidden].contains(notice) ? ActStep.Delivery.Evidence(ref: nil, change: .window) : nil
-            case .started, .consenting, .moved, .frontmost, .hidden, .status, .announced, .dragging, .reported, .sampled, .exited: nil
+            case .started, .consenting, .moved, .frontmost, .hidden, .status, .announced, .reported, .sampled, .exited: nil
         }
     }
 

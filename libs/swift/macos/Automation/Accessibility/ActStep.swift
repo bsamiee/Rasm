@@ -959,13 +959,10 @@ extension ActStep {
         let changes: AsyncStream<InstanceObserver.Message> = await watch.messages()
         let placed: [Int: CGWindowID] = await watch.placements()
         let hosted = { () -> Set<CGWindowID> in
-            let rows: [[String: Any]] = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
-            return Set(
-                rows.compactMap { (row: [String: Any]) -> CGWindowID? in
-                    guard let owner = row[kCGWindowOwnerPID as String] as? pid_t, owner == process || responsiblePID(owner) == process else { return nil }
-                    return row[kCGWindowNumber as String] as? CGWindowID
-                }
-            )
+            let owned: [pid_t: [InstanceState.Window]] = InstanceState.Window.all(.optionOnScreenOnly).filter { (entry: (key: pid_t, value: [InstanceState.Window])) -> Bool in
+                entry.key == process || responsiblePID(entry.key) == process
+            }
+            return Set(owned.values.joined().map(\.number))
         }
         let scrolling = { @Sendable (mode: Scrolling) async throws(ApplicationFailure) -> Scroll? in
             guard case .input(.wheel(let by, let unit), let path, .none, _, _, _, _, _) = action, let aim = path.first else { return nil }
