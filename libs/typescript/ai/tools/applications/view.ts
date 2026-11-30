@@ -42,7 +42,7 @@ const tool = Tool.make('view', {
         marks: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Draw the frame and reference of each control on the image' })),
         seconds: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 60, exclusiveMinimum: true })).annotate({ description: 'Seconds to record, key frames returned in place of one image' })),
         frames: Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Most key frames a recording returns: 1 the last state, 2 the first and last whole, more the states between cropped to their change', default: LIMIT }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(LIMIT))),
-        into: Schema.optionalKey(Installed.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'an absolute file path or file URL' })).annotate({ description: 'Absolute path the recording is also written to as a movie, .mov or .mp4' })),
+        into: Schema.optionalKey(Installed.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'an absolute file path or file URL' })).pipe(Schema.annotateEncoded({ description: 'Absolute path the recording is also written to as a movie, .mov or .mp4' }))),
     }).check(
         Schema.makeFilter(({ of, id, marks = false, seconds, into }: { readonly of?: unknown; readonly id?: string; readonly marks?: boolean; readonly seconds?: number; readonly into?: URL }) => [
             ...(seconds !== undefined && (marks || of === 'object') ? [{ path: ['seconds'], issue: 'not taken with marks or of:"object"' }] : []),
