@@ -48,9 +48,9 @@ class Installed extends Context.Service<Installed>()('@rasm/macos-automation/app
         yield* SubscriptionRef.changes(server.installed).pipe(
             Stream.drop(1),
             Stream.runForEach(() =>
-                Effect.catchCause(
+                Effect.catch(
                     Effect.flatMap(list, (rows) => SubscriptionRef.set(entries, rows)),
-                    (cause) => Effect.logError('Application listing failed, the last listing stands', cause),
+                    (failure) => Effect.logError('Application listing failed, the last listing stands', failure),
                 ),
             ),
             Effect.forkScoped,

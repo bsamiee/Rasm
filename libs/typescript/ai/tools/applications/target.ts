@@ -124,7 +124,7 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
                     Effect.fnUntraced(function* (kept: HashSet.HashSet<Instance['instance']>, seen: HashSet.HashSet<Instance['instance']>) {
                         const now = yield* following;
                         yield* Effect.forEach(HashSet.difference(HashSet.union(kept, seen), now), (instance) => turn(instance)(Effect.when(server.release({ instance }), Effect.map(following, Predicate.not(HashSet.has(instance))))), { concurrency: 'unbounded', discard: true }).pipe(
-                            Effect.ignoreCause({ log: 'Warn', message: 'Watch release failed, the Watch stays until its instance exits' }),
+                            Effect.ignore({ log: 'Warn', message: 'Watch release failed, the Watch stays until its instance exits' }),
                         );
                         return now;
                     }),

@@ -21,7 +21,7 @@ interface Toolbar<E, R, EC, RC> {
     };
     readonly pointer?: Effect.Effect<Omit<typeof Pointer.Type, 'tool' | 'shortcut' | 'help'>, E, R>;
     readonly canvas?: {
-        readonly view: Effect.Effect<{ readonly frame: typeof Element.Frame.Type; readonly transform: readonly [a: number, b: number, c: number, d: number, tx: number, ty: number] }, E, R>;
+        readonly view: Effect.Effect<Option.Option<{ readonly frame: typeof Element.Frame.Type; readonly transform: readonly [a: number, b: number, c: number, d: number, tx: number, ty: number] }>, E, R>;
         readonly apply: (input: typeof Act.Input.Type) => Effect.Effect<Omit<typeof Act.Route.cases.source.Type, '_tag'>, E | Unmatched, R>;
     };
 }
@@ -88,7 +88,7 @@ class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly
     static readonly tools = <E, R, EC = never, RC = never>({ current, listed, select, changes, options, pointer = Effect.succeed({}), canvas }: Toolbar<E, R, EC, RC>) => {
         const state = Effect.map(Effect.all([current, pointer]), ([tool, held]) => ({ tool, pointer: { ...held, ...Struct.pick(tool, ['shortcut', 'help']), tool: tool.label } satisfies typeof Pointer.Type }));
         const description = Effect.gen(function* () {
-            const [now, tools, viewed] = yield* Effect.all([state, Effect.transposeOption(Option.fromUndefinedOr(listed)), Effect.transposeOption(Option.map(Option.fromUndefinedOr(canvas), ({ view }) => Effect.option(Effect.tapCause(view, (cause) => Effect.logDebug('Canvas unread', cause)))))]);
+            const [now, tools, viewed] = yield* Effect.all([state, Effect.transposeOption(Option.fromUndefinedOr(listed)), Effect.transposeOption(Option.map(Option.fromUndefinedOr(canvas), Struct.get('view')))]);
             const { tool } = now;
             const settings = yield* options?.describe(toolAt(tool.id)) ?? Effect.succeed([]);
             const choice = Control.make({
@@ -129,7 +129,7 @@ class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly
             yield* (input.button ?? 'left') === 'left' && input.by === undefined && input.edge === undefined && (input.count ?? 1) === 1
                 ? Effect.void
                 : new Cause.IllegalArgumentError(`a host source draws one whole left-button press or drag on its canvas, and the step is ${Formatter.format(Struct.pick(input, ['button', 'by', 'edge', 'count']))}`);
-            const held = yield* view;
+            const held = yield* Effect.fromOption(yield* view, () => new Cause.NoSuchElementError('canvas of the host source, which shows no document'));
             const [origin] = held.frame;
             const [left, top] = origin;
             const [a, b, c, d, tx, ty] = held.transform;

@@ -72,22 +72,26 @@ const stroke = Effect.fnUntraced(function* (document: Document, tool: ToolType, 
     yield* Effect.tryPromise({ try: () => added.strokePath(tool, pressured), catch: HostError.refused(`strokePath of path ${name} with ${tool}`) });
 }, Effect.scoped);
 const canvas = {
-    view: Effect.map(
-        Photoshop.property(View, 'document'),
-        ({
-            viewInfo: {
-                activeView: {
-                    globalBounds: { left, top, right, bottom },
-                },
-            },
-            viewTransform,
-        }) => ({
-            frame: [
-                [left, top],
-                [right - left, bottom - top],
-            ] as const,
-            transform: viewTransform,
-        }),
+    view: Effect.sync(() => Option.fromNullishOr(app.activeDocument)).pipe(
+        Effect.flatMap((document) => Effect.transposeOption(Option.map(document, () => Photoshop.property(View, 'document')))),
+        Effect.map(
+            Option.map(
+                ({
+                    viewInfo: {
+                        activeView: {
+                            globalBounds: { left, top, right, bottom },
+                        },
+                    },
+                    viewTransform,
+                }) => ({
+                    frame: [
+                        [left, top],
+                        [right - left, bottom - top],
+                    ] as const,
+                    transform: viewTransform,
+                }),
+            ),
+        ),
     ),
     apply: Effect.fnUntraced(function* ({ pointer, path = [], modifiers, hold, every, jitter }: typeof Act.Input.Type) {
         const [{ classId, title }, document] = yield* Effect.all([Photoshop.activeTool, Effect.fromOption(Option.fromNullishOr(app.activeDocument), HostError.of({ _tag: 'Unavailable' }, 'active document'))]);
