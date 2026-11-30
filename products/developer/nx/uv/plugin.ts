@@ -51,12 +51,15 @@ const createNodes: CreateNodes = [
         const listed = yield* Effect.promise(() => multiGlobWithWorkspaceContext(context.workspaceRoot, patterns));
         const held = patterns.filter((_, index) => Array.isReadonlyArrayNonEmpty(listed[index] ?? []));
         const [roots, anchor] = [new Set(members.map(({ root }) => root)), anchored(context.workspaceRoot)];
-        const pruning = Array.head(
-            Array.sort(
-                members.filter(({ root, workspace }) => root === workspace).map(Struct.get('root')),
-                Order.mapInput(Order.Number, (root: string) => (root === '.' ? 0 : root.split('/').length)),
-            ),
-        );
+        const owners = members.filter(({ root, workspace }) => root === workspace).map(Struct.get('root'));
+        const pruning = Array.isReadonlyArrayNonEmpty(owners)
+            ? Option.some(
+                  Array.min(
+                      owners,
+                      Order.mapInput(Order.Number, (root: string) => (root === '.' ? 0 : root.split('/').length)),
+                  ),
+              )
+            : Option.none();
         const stated = yield* Effect.forEach(members, ({ root }) => manifested(context.workspaceRoot, root), { concurrency: 'unbounded' });
         const supplied = yield* Effect.filter(
             members.filter(({ listed: uv }) => !uv),

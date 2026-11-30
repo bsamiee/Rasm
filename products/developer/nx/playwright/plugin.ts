@@ -76,17 +76,18 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
               },
           }
         : {};
-    const clean = Option.contains(Array.head(Array.sort(configs, Order.String)), file)
-        ? {
-              playwright: {
-                  configurations: { cache: { commands: [['playwright', 'clear-cache']], cwd: home } },
-                  metadata: {
-                      description: 'Under configuration cache, empties the Playwright transform cache every config of the workspace shares with playwright clear-cache, on the project of its first config alone',
-                      help: { command: `${anchor.exec} playwright clear-cache --help`, example: { args: ['--config', '<file>'] } },
+    const clean =
+        Array.isReadonlyArrayNonEmpty(configs) && Array.min(configs, Order.String) === file
+            ? {
+                  playwright: {
+                      configurations: { cache: { commands: [['playwright', 'clear-cache']], cwd: home } },
+                      metadata: {
+                          description: 'Under configuration cache, empties the Playwright transform cache every config of the workspace shares with playwright clear-cache, on the project of its first config alone',
+                          help: { command: `${anchor.exec} playwright clear-cache --help`, example: { args: ['--config', '<file>'] } },
+                      },
                   },
-              },
-          }
-        : {};
+              }
+            : {};
     const stated = yield* manifested(context.workspaceRoot, home);
     return { projects: { [home]: projected(home, 'playwright', { test, pack, clean }, stated, anchor, { tags: ['host:browser'] }) } };
 });
