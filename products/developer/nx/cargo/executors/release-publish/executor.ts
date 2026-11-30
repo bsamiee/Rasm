@@ -1,20 +1,21 @@
 import { pathToFileURL } from 'node:url';
-import { credentialed, released } from '@rasm/nx/release';
+import { credentialed, Dry, released } from '@rasm/nx/release';
 import { dried, executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Effect, Equal, Option, Path, Schema, SemVer, String } from 'effect';
+import { Array, Effect, Equal, Option, Path, Schema, SemVer, String, Struct } from 'effect';
 import { indexed } from '#/registry';
 import { Crate } from '#/workspace';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Publish = Schema.Struct({
-    dryRun: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Prints each change and makes none, as NX_DRY_RUN=true does' }),
-    cwd: Schema.String.annotate({ description: 'Cargo workspace root, relative to the Nx workspace root' }),
-    package: Schema.String.annotate({ description: 'Crate to publish' }),
-    packages: Crate.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Workspace crates the crate reaches through path dependencies, published beside it under a dry run' }),
-    registry: Schema.optionalKey(Schema.String).annotate({ description: 'Registry the crate names in its publish list, passed as --registry' }),
-    __unparsed__: Words,
-}).annotate({
+const Publish = Dry.mapFields(
+    Struct.assign({
+        cwd: Schema.String.annotate({ description: 'Cargo workspace root, relative to the Nx workspace root' }),
+        package: Schema.String.annotate({ description: 'Crate to publish' }),
+        packages: Crate.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Workspace crates the crate reaches through path dependencies, published beside it under a dry run' }),
+        registry: Schema.optionalKey(Schema.String).annotate({ description: 'Registry the crate names in its publish list, passed as --registry' }),
+        __unparsed__: Words,
+    }),
+).annotate({
     title: 'Release publish',
     hidden: true,
     description:
