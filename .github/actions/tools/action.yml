@@ -12,23 +12,26 @@ inputs:
 runs:
     using: composite
     steps:
-        - shell: bash
+        - id: setup
+          shell: bash
           env:
               TOOLS: ${{ case(job.container.id != '', format('{0}/mise', runner.tool_cache), '') }}
+              ANALYZERS: |-
+                  products/developer/nx/apple/analyzer/dist/out/Products/Release/nx-apple-analyzer
+                  products/developer/nx/apple/analyzer/dist/out/Products/Release/nx-apple-analyzer.hash
+                  products/developer/nx/dotnet/analyzer/dist
+                  ~/.local/state/mise/deps
           run: |-
               [[ "${RUNNER_OS}" != Windows ]] || TOOLS="${GITHUB_WORKSPACE:0:2}/mise"
               [[ -z "${TOOLS}" ]] || printf "%s\n" "MISE_DATA_DIR=${TOOLS}" >> "${GITHUB_ENV}"
               tools="${TOOLS:-${HOME}/.local/share/mise}"
               printf "%s\n" "TMPDIR=${RUNNER_TEMP}" "RUSTUP_HOME=${tools}/rustup" "CARGO_HOME=${tools}/cargo" "RUSTUP_INIT_SKIP_PATH_CHECK=yes" >> "${GITHUB_ENV}"
+              printf "%s\n" "analyzers<<PATHS" "${ANALYZERS}" PATHS >> "${GITHUB_OUTPUT}"
         - id: analyzers
           if: ${{ runner.environment == 'github-hosted' }}
           uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
-              path: &analyzers |-
-                  products/developer/nx/apple/analyzer/dist/out/Products/Release/nx-apple-analyzer
-                  products/developer/nx/apple/analyzer/dist/out/Products/Release/nx-apple-analyzer.hash
-                  products/developer/nx/dotnet/analyzer/dist
-                  ~/.local/state/mise/deps
+              path: ${{ steps.setup.outputs.analyzers }}
               key: analyzers-${{ runner.os }}-${{ hashFiles('products/developer/nx/apple/analyzer/Package.swift', 'products/developer/nx/apple/analyzer/Package.resolved', 'products/developer/nx/apple/analyzer/Sources/**', 'products/developer/nx/dotnet/analyzer/*.cs', 'products/developer/nx/dotnet/analyzer/*.csproj', 'products/developer/nx/dotnet/analyzer/packages.lock.json', '.config/mise.lock') }}-${{ hashFiles('.config/mise.toml', '.config/mise.macos.toml', '.config/mise.linux.toml', '.config/mise.windows.toml') }}
               restore-keys: analyzers-${{ runner.os }}-
         - id: uv
@@ -51,7 +54,7 @@ runs:
         - if: ${{ steps.analyzers.outcome == 'success' && steps.analyzers.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
-              path: *analyzers
+              path: ${{ steps.setup.outputs.analyzers }}
               key: ${{ steps.analyzers.outputs.cache-primary-key }}
         - id: built
           if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.uv.outcome == 'success' && steps.uv.outputs.cache-hit != 'true' && hashFiles('.venv/pyvenv.cfg') != '' }}
