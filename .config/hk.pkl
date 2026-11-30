@@ -207,6 +207,15 @@ steps {
     }
   }
   ["tombi-format"] = (Builtins.tombi_format) { depends = "tombi" }
+  ["vulture"] {
+    glob = "**/*.py"
+    workspace_indicator = "pyproject.toml"
+    depends = "ruff-format"
+    check = new CommandSpec {
+      command = #"{% if workspace == "." %}vulture {{files}}{% else %}true{% endif %}"#
+      effect = "read"
+    }
+  }
 
   // --- [MACOS]
 
