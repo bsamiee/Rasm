@@ -250,7 +250,7 @@ class InterfaceMap extends Data.Class<{ readonly application: (typeof applicatio
     prove({ at, from, outcome }: { readonly at: typeof Element.Opener.Type; readonly from: typeof Act.Route.Kind.Type; readonly outcome: (typeof Act.Outcome.Type)['outcomes'][number] }): InterfaceMap {
         const build = Array.head(this.application.builds);
         const attempt = Result.match(outcome, {
-            onSuccess: ({ proof, route, tried }) => (proof === 'unanswered' || proof === 'exit' || proof === 'standing' ? Option.none() : Option.some({ passed: Option.some<typeof Act.Route.Kind.Type>(route?._tag ?? 'accessibility'), failed: tried.map(Struct.get('route')) })),
+            onSuccess: ({ proof, route, tried }) => (proof === 'unanswered' || proof === 'exit' || proof === 'standing' || proof === 'posting' ? Option.none() : Option.some({ passed: Option.some<typeof Act.Route.Kind.Type>(route?._tag ?? 'accessibility'), failed: tried.map(Struct.get('route')) })),
             onFailure: () => Option.some({ passed: Option.none<typeof Act.Route.Kind.Type>(), failed: Array.drop(Act.Route.Kind.literals, Act.Route.Kind.literals.indexOf(from)) }),
         });
         const proven = Option.gen(this, function* () {

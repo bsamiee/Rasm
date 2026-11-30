@@ -115,9 +115,7 @@ package actor InstanceObserver {
     private var steps: (running: Int, waiting: [CheckedContinuation<Void, Never>]) = (0, [])
     @TaskLocal private static var stepping: Bool = false
     private var drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:]
-    private let regions: Mutex<[CGWindowID: [CGRect]]> = Mutex([:])
     private var latency: Duration?
-    private var followed: Int = 0
     private var owners: [Int: Int] = [:]
     private var controls: [Int: (control: Control, container: Int)] = [:]
     private var lists: [Int: Int] = [:]
@@ -632,6 +630,8 @@ package actor InstanceObserver {
             guard let held = controls[control.ref]?.control else { continue }
             if let value = control.value, held.value != value { emit(.value(control: control.ref, kind: control.kind, fact: value)) }
             if let evidence = control.selected, held.selected != evidence || held.value != control.value { emit(.selection(control: control.ref, kind: control.kind, evidence: evidence)) }
+            if held.label != control.label { emit(.title(control: control.ref)) }
+            if held.expanded != control.expanded { emit(.expanded(control: control.ref)) }
         }
         locate(read)
         let windows: Set<Int> = Set(hierarchy.roots)
@@ -1228,7 +1228,7 @@ package actor InstanceObserver {
     }
 
     nonisolated func next<Matched: Sendable>(
-        _ change: @escaping @Sendable (InstanceEvent.Change) -> Matched?,
+        _ change: @escaping @Sendable (InstanceEvent.Change) async -> Matched?,
         in events: AsyncStream<Message>,
         clock: some Clock<Duration>,
         within limit: Duration = messagingTimeout,
@@ -1236,11 +1236,10 @@ package actor InstanceObserver {
         let subject = "waiting on \(applicationName)"
         return try await Task.race(
             { () async throws(ApplicationFailure) -> Matched? in
-                var replayed: Int?
+                var replayed: Int = .min
                 for await event in events.compactMap({ (message: Message) -> InstanceEvent? in message[case: \.event] }) {
-                    let first: Int = replayed ?? event.sequence
-                    replayed = first
-                    guard event.sequence > first, let matched = change(event.change) else { continue }
+                    if event.change.is(\.started) { replayed = event.sequence }
+                    guard event.sequence > replayed, let matched = await change(event.change) else { continue }
                     return matched
                 }
                 throw ApplicationFailure(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
@@ -1254,16 +1253,55 @@ package actor InstanceObserver {
 
     // --- [ACTIONS]
 
-    nonisolated static func evidence(window aimed: CGWindowID?, control ref: Int?, listed windows: Set<CGWindowID>) -> @Sendable (InstanceEvent.Change) -> Void? {
-        { (change: InstanceEvent.Change) -> Void? in
-            switch change {
-                case .opened(_, let kind, _): [Container.Kind.menu, .popover, .sheet, .dialog, .prompt, .drawer].contains(kind) ? () : nil
-                case .closed, .asking: ()
-                case .window(let change, let window):
-                    window.number == aimed || (windows.contains(window.number) ? change == .destroyed || !window.onScreen : window.onScreen) ? () : nil
-                case .focused(let control, _), .value(let control, _, _), .selection(let control, _, _): control == ref ? () : nil
-                case .started, .consenting, .moved, .frontmost, .hidden, .status, .announced, .dragging, .proven, .reported, .sampled, .exited: nil
+    struct Aim: Sendable {
+        let window: CGWindowID?
+        let control: Int?
+        let placed: [Int: CGWindowID]
+    }
+
+    func placements() -> [Int: CGWindowID] {
+        Dictionary(
+            uniqueKeysWithValues: open.values.compactMap { (container: Container) -> (Int, CGWindowID)? in
+                container.window.map { (window: CGWindowID) -> (Int, CGWindowID) in (container.ref, window) }
             }
+        )
+    }
+
+    func evidence(of change: InstanceEvent.Change, aimed aim: Aim) -> ActStep.Delivery.Evidence? {
+        let windowed = { (number: CGWindowID?) -> Bool in
+            number != nil && (number == aim.window || self.rows.first { (row: InstanceState.Window) -> Bool in row.number == number }?.parent == aim.window)
+        }
+        let inside = { (container: Int) -> Bool in windowed(self.open[container]?.window ?? aim.placed[container]) }
+        let owned = { (control: Int) -> Bool in self.controls[control].map { (held: (control: Control, container: Int)) -> Bool in inside(held.container) } == true }
+        let surfaced = { (container: Int, kind: Container.Kind) -> Bool in
+            switch kind {
+                case .menu, .dialog, .prompt, .window: self.open[container]?.unreadable == false
+                case .popover, .sheet, .drawer: inside(container) || self.openedBy[container]?.control.ref == aim.control
+                case .panel, .menuBar, .statusItem, .toolbar, .web: false
+            }
+        }
+        return switch change {
+            case .value(let control, _, _): owned(control) ? ActStep.Delivery.Evidence(ref: control, change: .value) : nil
+            case .selection(let control, _, _): owned(control) ? ActStep.Delivery.Evidence(ref: control, change: .selection) : nil
+            case .title(let control): owned(control) ? ActStep.Delivery.Evidence(ref: control, change: .title) : nil
+            case .expanded(let control): owned(control) ? ActStep.Delivery.Evidence(ref: control, change: .expanded) : nil
+            case .focused(let control, _): control == aim.control ? ActStep.Delivery.Evidence(ref: control, change: .focused) : nil
+            case .opened(let container, let kind, _), .asking(let container, let kind, _, _, _, _, _, _, _, _):
+                surfaced(container, kind) ? ActStep.Delivery.Evidence(ref: container, change: .opened) : nil
+            case .closed(let container, let kind, _, _): kind == .menu || windowed(aim.placed[container]) ? ActStep.Delivery.Evidence(ref: container, change: .closed) : nil
+            case .window(let notice, let window): window.number == aim.window && [.destroyed, .hidden].contains(notice) ? ActStep.Delivery.Evidence(ref: nil, change: .window) : nil
+            case .started, .consenting, .moved, .frontmost, .hidden, .status, .announced, .dragging, .reported, .sampled, .exited: nil
+        }
+    }
+
+    func pictured(_ control: Int?, in window: CGWindowID?) -> Int? {
+        let held: (control: Control, container: Int)? = control.flatMap { (ref: Int) -> (control: Control, container: Int)? in controls[ref] }
+        let surface: Container? = held.flatMap { (held: (control: Control, container: Int)) -> Container? in open[held.container] } ?? control.flatMap { (ref: Int) -> Container? in open[ref] }
+        let hollow: Container? = open.values.first { (container: Container) -> Bool in container.unreadable && container.window != nil && container.window == window }
+        return switch (held?.control.kind, surface?.kind, surface?.unreadable) {
+            case (.region, _, _), (_, .web, _), (_, _, true?): control
+            case (_, _, false?): nil
+            case (_, _, nil): hollow?.ref
         }
     }
 
@@ -1357,27 +1395,6 @@ package actor InstanceObserver {
         return (open[controls[ref]?.container ?? ref]?.window, frame)
     }
 
-    nonisolated func restless(of number: CGWindowID) -> [CGRect] { regions.withLock { held in held[number] ?? [] } }
-
-    nonisolated func rest(_ dirty: [CGRect], in number: CGWindowID) {
-        regions.withLock { held in
-            for region in dirty {
-                let kept: [CGRect] = held[number] ?? []
-                let meeting: [CGRect] = kept.filter { (other: CGRect) -> Bool in other.intersects(region) }
-                let apart: [CGRect] = kept.filter { (other: CGRect) -> Bool in !other.intersects(region) }
-                held[number] = apart + [meeting.reduce(region) { (joint: CGRect, other: CGRect) -> CGRect in joint.union(other) }]
-            }
-        }
-    }
-
-    func frames(of number: CGWindowID, during call: AsyncStream<Void>) async -> Result<StreamOutput, ApplicationFailure> {
-        let shown: Set<CGWindowID> = Set(rows.map(\.number))
-        let (opened, opening) = AsyncStream<Result<StreamOutput, ApplicationFailure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
-        regions.withLock { held in held = held.filter { (entry: (key: CGWindowID, value: [CGRect])) -> Bool in shown.contains(entry.key) } }
-        tasks.append(Task.detached { await self.proving(number, during: call, into: opening) })
-        return await opened.first { _ in true } ?? .failure(ApplicationFailure(subject: applicationName, reason: .cancelled))
-    }
-
     func faults(since began: Date) async -> [LogEntry] {
         do throws(ProcessFailure) {
             return try await LogEntry.history(of: .process(instance.process.pid), since: began, limit: .max, levels: [.fault])
@@ -1390,19 +1407,6 @@ package actor InstanceObserver {
     var answerTime: Duration { min(latency ?? messagingTimeout, messagingTimeout) }
 
     func prove(after elapsed: Duration) { latency = max(latency ?? .zero, elapsed) }
-
-    func follow(_ late: @escaping @Sendable () async -> (drawn: Bool, after: Duration)?) -> Int {
-        followed += 1
-        let id: Int = followed
-        tasks.append(
-            Task {
-                guard let seen = await late() else { return }
-                self.prove(after: seen.after)
-                self.emit(.proven(followed: id, drawn: seen.drawn))
-            }
-        )
-        return id
-    }
 
     func documents() -> [CGWindowID: URL] {
         Dictionary(open.values.compactMap { container in container.window.flatMap { window in container.document.map { document in (window, document) } } }) { first, _ in first }

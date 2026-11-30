@@ -50,6 +50,8 @@ package struct InstanceEvent: Encodable, Sendable {
         case focused(control: Int, kind: Control.Kind)
         case value(control: Int, kind: Control.Kind, fact: Fact)
         case selection(control: Int, kind: Control.Kind, evidence: Control.Evidence)
+        case title(control: Int)
+        case expanded(control: Int)
         case moved(container: Int, kind: Container.Kind, frame: CGRect)
         case window(change: WindowNotification, window: InstanceState.Window)
         case frontmost(active: Bool)
@@ -57,7 +59,6 @@ package struct InstanceEvent: Encodable, Sendable {
         case status(status: InstanceState.Activity.Status)
         case announced(text: String, priority: Priority?)
         case dragging(notification: String, control: Int?, kind: Control.Kind?)
-        case proven(followed: Int, drawn: Bool)
         case reported(report: DiagnosticReport)
         case sampled(report: URL)
         case exited(termination: InstanceState.Termination)
@@ -70,8 +71,8 @@ package struct InstanceEvent: Encodable, Sendable {
 
     package var isPushed: Bool {
         switch change {
-            case .moved, .window, .frontmost, .dragging: false
-            case .started, .opened, .closed, .asking, .consenting, .focused, .value, .selection, .hidden, .status, .announced, .proven, .reported, .sampled, .exited: true
+            case .title, .expanded, .moved, .window, .frontmost, .dragging: false
+            case .started, .opened, .closed, .asking, .consenting, .focused, .value, .selection, .hidden, .status, .announced, .reported, .sampled, .exited: true
         }
     }
 }

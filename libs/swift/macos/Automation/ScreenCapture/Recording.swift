@@ -128,48 +128,31 @@ final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCRecordin
         let dirty: [CGRect]
         let image: CGImage?
 
-        var drew: Bool { status == .complete }
-
         var at: Date {
             let elapsed: CMTime? = displayed.map { (displayed: UInt64) -> CMTime in CMClock.hostTimeClock.time - CMClock.convertSystemUnitsToHostTime(displayed) }
             return Date(timeIntervalSinceNow: -(elapsed?.seconds ?? 0))
         }
     }
 
-    private struct Held {
-        var waiting: [UUID: AsyncStream<Frame>.Continuation] = [:]
-        var began: Bool = false
-        var resting: Bool = true
-        var drawn: UInt64 = 0
-    }
-
     let first = AsyncStream<Result<Frame, ApplicationFailure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
     let outcomes = AsyncStream<Result<Void, ApplicationFailure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
     let subject: String
     private let area: CGRect
-    private let resting: (@Sendable ([CGRect]) -> Void)?
-    private let held = Mutex(Held())
+    private let waiting: Mutex<[UUID: AsyncStream<Frame>.Continuation]> = Mutex([:])
 
-    init(showing area: CGRect, subject: String, resting: (@Sendable ([CGRect]) -> Void)?) { (self.area, self.subject, self.resting) = (area, subject, resting) }
+    init(showing area: CGRect, subject: String) { (self.area, self.subject) = (area, subject) }
 
     func frames() -> AsyncStream<Frame> {
         let (stream, continuation) = AsyncStream<Frame>.makeStream()
         let id = UUID()
-        continuation.onTermination = { _ in self.held.withLock { held in held.waiting[id] = nil } }
-        held.withLock { held in
-            held.waiting[id] = continuation
-            held.resting = false
-        }
+        continuation.onTermination = { _ in self.waiting.withLock { waiting in waiting[id] = nil } }
+        waiting.withLock { waiting in waiting[id] = continuation }
         return stream
     }
 
-    func disturb() { held.withLock { held in held.resting = false } }
-
-    func drew(after instant: UInt64) -> Bool { held.withLock { held in held.drawn > instant } }
-
     func finish() {
-        let waiting: [UUID: AsyncStream<Frame>.Continuation] = held.withLock { held in exchange(&held.waiting, with: [:]) }
-        for waiter in waiting.values { waiter.finish() }
+        let held: [UUID: AsyncStream<Frame>.Continuation] = waiting.withLock { waiting in exchange(&waiting, with: [:]) }
+        for waiter in held.values { waiter.finish() }
     }
 
     // --- [DELEGATE]
@@ -191,7 +174,7 @@ final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCRecordin
         }
         let drawn: [CGRect] = rects.filter { (rect: CGRect) -> Bool in !rect.isEmpty }
         let dirty: [CGRect] = placing.map { (placing: CGAffineTransform) -> [CGRect] in drawn.map { (rect: CGRect) -> CGRect in rect.applying(placing) } } ?? []
-        let pixels: CVPixelBuffer? = status == .complete && resting == nil ? sampleBuffer.imageBuffer : nil
+        let pixels: CVPixelBuffer? = status == .complete ? sampleBuffer.imageBuffer : nil
         let image: CGImage? = pixels.flatMap { (pixels: CVPixelBuffer) -> CGImage? in
             let picture = CIImage(cvPixelBuffer: pixels)
             return rendering.createCGImage(picture, from: picture.extent)
@@ -201,17 +184,9 @@ final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCRecordin
             return
         }
         let frame = Frame(status: status, displayed: info?[.displayTime] as? UInt64, dirty: dirty, image: image)
-        let drew: Bool = status == .complete && (resting != nil || image != nil)
-        if drew { first.continuation.yield(.success(frame)) }
-        let (waiting, rested): ([AsyncStream<Frame>.Continuation], Bool) = held.withLock { held in
-            let unwatched: Bool = drew && held.began && held.resting && held.waiting.isEmpty
-            held.began = held.began || drew
-            held.resting = held.resting || (status == .idle && held.waiting.isEmpty)
-            held.drawn = drew && !dirty.isEmpty ? frame.displayed ?? held.drawn : held.drawn
-            return (Array(held.waiting.values), unwatched)
-        }
-        for waiter in waiting { waiter.yield(frame) }
-        if rested, !dirty.isEmpty { resting?(dirty) }
+        if image != nil { first.continuation.yield(.success(frame)) }
+        let held: [AsyncStream<Frame>.Continuation] = waiting.withLock { waiting in Array(waiting.values) }
+        for waiter in held { waiter.yield(frame) }
     }
 
     func stream(_: SCStream, didStopWithError error: any Error) { fail(.foundation(error as NSError)) }
@@ -234,7 +209,6 @@ extension InstanceObserver {
         _ source: CaptureSource,
         longestSide: LongestSide? = nil,
         movie: URL? = nil,
-        resting: (@Sendable ([CGRect]) -> Void)? = nil,
         while body: (_ output: StreamOutput, _ start: StreamOutput.Frame, _ shown: (frame: CGRect, windows: [CGWindowID])) async throws(ApplicationFailure) -> Value,
     ) async throws(ApplicationFailure) -> (value: Value, presentation: Presentation?) {
         do throws(PrivacyFailure) { try Grant.screenCapture.check() } catch { throw ApplicationFailure(subject: "Recording", reason: .privacy(error)) }
@@ -261,14 +235,15 @@ extension InstanceObserver {
             let answer = { @Sendable (error: (any Error)?) -> Result<Void, ApplicationFailure> in
                 error.map { (cause: any Error) -> Result<Void, ApplicationFailure> in .failure(ApplicationFailure(subject: subject, reason: .foundation(cause as NSError))) } ?? .success(())
             }
-            let filter = SCContentFilter(display: display, including: [application], exceptingWindows: [])
+            let others: [SCRunningApplication] = try await shareable().applications.filter { (running: SCRunningApplication) -> Bool in running.processID != application.processID }
+            let filter = SCContentFilter(display: display, excludingApplications: others, exceptingWindows: [])
             let shown: CGRect = joint.frame.intersection(display.frame)
             let size: (width: Int, height: Int) = Framing(content: joint.content, frame: shown, subject: joint.subject).fit(at: CGFloat(filter.pointPixelScale), longestSide: longestSide)
             let configuration = SCStreamConfiguration()
             (configuration.showsCursor, configuration.showMouseClicks, configuration.pixelFormat) = (false, movie != nil, kCVPixelFormatType_32BGRA)
             (configuration.shouldBeOpaque, configuration.ignoreShadowsDisplay, configuration.width, configuration.height) = (true, true, size.width, size.height)
             configuration.sourceRect = shown.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
-            let output = StreamOutput(showing: shown, subject: subject, resting: resting)
+            let output = StreamOutput(showing: shown, subject: subject)
             let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
             let file = SCRecordingOutputConfiguration()
             let type: AVFileType? = movie.flatMap { movie in UTType(filenameExtension: movie.pathExtension) }.map { type in AVFileType(type.identifier) }
@@ -314,20 +289,6 @@ extension InstanceObserver {
             try ended.get()
             return value
         }
-    }
-
-    nonisolated func proving(_ number: CGWindowID, during call: AsyncStream<Void>, into opening: AsyncStream<Result<StreamOutput, ApplicationFailure>>.Continuation) async {
-        let resting: @Sendable ([CGRect]) -> Void = { (dirty: [CGRect]) in self.rest(dirty, in: number) }
-        do throws(ApplicationFailure) {
-            _ = try await stream(.windows(numbers: [number]), resting: resting) {
-                (output: StreamOutput, _: StreamOutput.Frame, _: (frame: CGRect, windows: [CGWindowID])) async throws(ApplicationFailure) in
-                opening.yield(.success(output))
-                for await _ in call {}
-            }
-        } catch {
-            opening.yield(.failure(error))
-        }
-        opening.finish()
     }
 
     package nonisolated func record<Value>(

@@ -5,7 +5,7 @@ import { AutomationServer } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { Event } from '@rasm/macos-automation/event';
 import { Handles } from '@rasm/mcp/server';
-import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Number, Option, Order, Record, Ref, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Option, Record, Ref, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Address } from '#/address';
 import { Outline } from '#/outline';
 import { Target } from '#/target';
@@ -33,13 +33,8 @@ interface Occurrence {
 
 const WINDOWED = Schema.is(Element.cases.container.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'popover', 'drawer', 'prompt']));
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const Proving = Context.Reference<HashMap.HashMap<{ readonly instance: Instance['instance']; readonly followed: number }, { readonly call: number; readonly step: number; readonly head: readonly string[] }>>('@rasm/application-tools/notices/Proving', { defaultValue: HashMap.empty });
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const cite = ({ call, step, head }: HashMap.HashMap.Value<(typeof Proving)['Service']>) => ['call', `${call}`, 'step', `${step}`, ...head];
 const notify = <Rest extends object>(push: boolean, lines: readonly Row[], rest?: Rest) => Option.some({ push, ...rest, ...(Array.isReadonlyArrayNonEmpty(lines) ? { text: Report.text(new Report({ rows: lines })) } : {}) });
 const observe = (standing: Standing, { changed, targets }: Pick<Occurrence, 'changed' | 'targets'>): readonly [Standing, readonly Occurrence[]] => {
     const write = (held: Standing, instance: Instance['instance'], change: (each: HashMap.HashMap.Value<Standing>) => HashMap.HashMap.Value<Standing>) =>
@@ -119,10 +114,6 @@ const route = ({ instance, changed, before, after, targets }: Occurrence, state:
                         return Option.isSome(stalled) === Instance.State.Status.isAnyOf(['unresponsive'])(status) ? Option.none() : notify(true, [new Row({ head: [application, status._tag], facts })], { key: instance });
                     },
                     announced: ({ _tag, text, priority }) => notify(false, [new Row({ head: [application, _tag], value: Format.quoted(text), facts: priority === 'high' ? [`priority ${priority}`] : [] })]),
-                    proven: ({ _tag, followed: posted, drawn }) => {
-                        const [owed, key] = [Context.get(state, Proving), { instance, followed: posted }];
-                        return Option.flatMap(HashMap.get(owed, key), (step) => notify(true, [new Row({ head: [application, _tag, ...cite(step)], facts: drawn ? ['drawn'] : [] })], { state: Context.add(state, Proving, HashMap.remove(owed, key)) }));
-                    },
                     reported: ({ _tag, report }) => Option.flatMap(stalled, () => notify(true, [new Row({ head: [application, _tag, report.kind], value: Format.path(report.url), facts: Array.fromNullishOr(report.event).map((cause) => `event ${cause}`) })])),
                     sampled: ({ _tag, report }) => Option.flatMap(stalled, () => notify(true, [new Row({ head: [application, _tag], value: Format.path(report) })])),
                     exited: ({ _tag, termination }) => {
@@ -138,17 +129,9 @@ const route = ({ instance, changed, before, after, targets }: Occurrence, state:
             ),
     });
 };
-const admit = (call: number, state: Context.Context<never>) => {
-    const owed = Context.get(state, Proving);
-    const lapsed = HashMap.filter(owed, (step) => step.call < call);
-    const lines = Array.sort(HashMap.toValues(lapsed), Order.Struct({ call: Number.Order, step: Number.Order })).map((step) => new Row({ head: cite(step), value: 'no change seen' }));
-    return Array.isReadonlyArrayEmpty(lines) ? Option.none() : notify(false, lines, { state: Context.add(state, Proving, HashMap.removeMany(owed, HashMap.keys(lapsed))) });
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Notices = {
-    Proving,
     layer: Layer.effectDiscard(
         Effect.gen(function* () {
             const [server, served, targets] = yield* Effect.all([AutomationServer, Handles, Ref.make<Occurrence['targets']>([])]);
@@ -161,7 +144,7 @@ const Notices = {
                 Stream.mapEffect((changed) => Effect.map(Ref.get(targets), (held) => ({ changed, targets: held }))),
                 Stream.mapAccum((): Standing => HashMap.empty(), observe),
             );
-            yield* served.events({ stream, route, admit, press: (key) => Effect.flatMap(Schema.decodeEffect(Instance.fields.instance)(key), (instance) => Effect.asVoid(server.activate({ instance }))) });
+            yield* served.events({ stream, route, press: (key) => Effect.flatMap(Schema.decodeEffect(Instance.fields.instance)(key), (instance) => Effect.asVoid(server.activate({ instance }))) });
         }),
     ),
 };

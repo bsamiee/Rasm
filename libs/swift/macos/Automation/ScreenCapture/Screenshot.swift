@@ -270,6 +270,24 @@ extension CGImage {
         guard let marked = context.makeImage() else { throw ApplicationFailure(subject: subject, reason: .noImage) }
         return marked
     }
+
+    func drew(after first: CGImage, _ second: CGImage) -> Bool {
+        let bitmaps: [[UInt8]] = [first, second, self].map { (image: Self) -> [UInt8] in
+            var bytes: [UInt8] = Array(repeating: 0, count: image.width * image.height * 4)
+            unsafe rendering.render(
+                CIImage(cgImage: image),
+                toBitmap: &bytes,
+                rowBytes: image.width * 4,
+                bounds: CGRect(x: 0, y: 0, width: image.width, height: image.height),
+                format: .RGBA8,
+                colorSpace: nil,
+            )
+            return bytes
+        }
+        let (earlier, later, after): ([UInt8], [UInt8], [UInt8]) = (bitmaps[0], bitmaps[1], bitmaps[2])
+        guard earlier.count == after.count, later.count == after.count else { return true }
+        return after.indices.contains { (index: Int) -> Bool in earlier[index] == later[index] && later[index] != after[index] }
+    }
 }
 
 extension Data {
@@ -283,6 +301,27 @@ extension Data {
 }
 
 extension InstanceObserver {
+    nonisolated func shareable() async throws(ApplicationFailure) -> SCShareableContent {
+        let subject = "listing of windows by ScreenCaptureKit"
+        await NSApplication.loadApplication()
+        return try await Task.withTimeout(
+            messagingTimeout * 2,
+            expired: ApplicationFailure(subject: subject, reason: .unanswered),
+            cancelled: ApplicationFailure(subject: subject, reason: .cancelled),
+        ) { (answer: @escaping @Sendable (Result<SCShareableContent, ApplicationFailure>) -> Void) in
+            SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { (content: SCShareableContent?, error: (any Error)?) in
+                let reason: ApplicationFailure.Reason = error.map { error in .foundation(error as NSError) } ?? .unanswered
+                answer(content.map(Result.success) ?? .failure(ApplicationFailure(subject: subject, reason: reason)))
+            }
+        }
+    }
+
+    nonisolated func still(_ ref: Int) async throws(ApplicationFailure) -> CGImage {
+        do throws(PrivacyFailure) { try Grant.screenCapture.check() } catch { throw ApplicationFailure(subject: "Screenshot", reason: .privacy(error)) }
+        guard let framing = try await frame(.element(ref: ref), showing: []).first else { throw ApplicationFailure(subject: "capture of reference \(ref)", reason: .noWindow) }
+        return try await framing.get().capture(longestSide: nil)
+    }
+
     nonisolated func frame(_ source: CaptureSource, showing menus: [Container]) async throws(ApplicationFailure) -> [Result<Framing, ApplicationFailure>] {
         let process: pid_t = instance.process.pid
         let rows: [CGWindowID: InstanceState.Window] = Dictionary(InstanceState.Window.all(.optionAll, of: process)[process, default: []].map { row in (row.number, row) }) { first, _ in first }
@@ -310,18 +349,7 @@ extension InstanceObserver {
         let parents: [CGWindowID: CGWindowID] = rows.compactMapValues(\.parent)
         let listed: Result<(windows: [SCWindow], displays: [SCDisplay]), ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> (windows: [SCWindow], displays: [SCDisplay]) in
             guard targets.contains(where: { target in target.map { held in held.row?.onScreen ?? true } == .success(true) }) else { return ([], []) }
-            let subject = "listing of windows by ScreenCaptureKit"
-            await NSApplication.loadApplication()
-            let content: SCShareableContent = try await Task.withTimeout(
-                messagingTimeout * 2,
-                expired: ApplicationFailure(subject: subject, reason: .unanswered),
-                cancelled: ApplicationFailure(subject: subject, reason: .cancelled),
-            ) { (answer: @escaping @Sendable (Result<SCShareableContent, ApplicationFailure>) -> Void) in
-                SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { (content: SCShareableContent?, error: (any Error)?) in
-                    let reason: ApplicationFailure.Reason = error.map { error in .foundation(error as NSError) } ?? .unanswered
-                    answer(content.map(Result.success) ?? .failure(ApplicationFailure(subject: subject, reason: reason)))
-                }
-            }
+            let content: SCShareableContent = try await shareable()
             return (content.windows.filter { window in window.owningApplication?.processID == process }, content.displays)
         }
         return targets.map { target in

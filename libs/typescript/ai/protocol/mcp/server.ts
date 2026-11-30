@@ -52,12 +52,7 @@ class Handles extends Context.Service<
     Handles,
     {
         readonly uri: (path: string) => string;
-        readonly events: <A>(source: {
-            readonly stream: Stream.Stream<A>;
-            readonly route: (event: A, state: Context.Context<never>) => Routed;
-            readonly admit?: (call: number, state: Context.Context<never>) => Routed;
-            readonly press?: (key: string) => Effect.Effect<void, Error>;
-        }) => Effect.Effect<void, never, Scope.Scope>;
+        readonly events: <A>(source: { readonly stream: Stream.Stream<A>; readonly route: (event: A, state: Context.Context<never>) => Routed; readonly press?: (key: string) => Effect.Effect<void, Error> }) => Effect.Effect<void, never, Scope.Scope>;
         readonly states: <A>(key: Context.Reference<A>) => Stream.Stream<readonly A[]>;
         readonly persist: <A, RD, RE>(key: string, reference: Context.Reference<A>, schema: Schema.Codec<A, unknown, RD, RE>) => Effect.Effect<void, never, RD | RE>;
         readonly drain: Effect.Effect<void>;
@@ -103,7 +98,7 @@ class Handles extends Context.Service<
         readonly state?: string;
         readonly draining?: Deferred.Deferred<void>;
     }) {
-        const [server, scope, live, random, crypto, draining, persisted, pressers, admitters] = yield* Effect.all([
+        const [server, scope, live, random, crypto, draining, persisted, pressers] = yield* Effect.all([
             McpServer.McpServer,
             Effect.scope,
             TxSubscriptionRef.make<Record.ReadonlyRecord<string, TxSubscriptionRef.TxSubscriptionRef<HandleState>>>({}),
@@ -112,7 +107,6 @@ class Handles extends Context.Service<
             UndefinedOr.match(signal, { onUndefined: () => Deferred.make<void>(), onDefined: Effect.succeed }),
             Ref.make(Record.empty<string, (state: Context.Context<never>) => Effect.Effect<Schema.Json>>()),
             Ref.make(Array.empty<(key: string) => Effect.Effect<void, Error>>()),
-            Ref.make(Array.empty<(call: number, state: Context.Context<never>) => Routed>()),
         ]);
         const handles = yield* RcMap.make({
             lookup: (id: string) => Effect.tap(Effect.all({ id: Effect.succeed(id), row: TxSubscriptionRef.make(FRESH), fibers: FiberSet.make() }), ({ row }) => Effect.acquireRelease(TxSubscriptionRef.update(live, Record.set(id, row)), () => TxSubscriptionRef.update(live, Record.remove(id)))),
@@ -159,8 +153,10 @@ class Handles extends Context.Service<
                         });
                         const issued = Option.isNone(wanted) || Option.exists(resumed, Struct.get('issued')) ? Option.some(`handle ${id} holds your state, pass it on later calls`) : Option.none<string>();
                         const left = TxSubscriptionRef.update(row, (slot) => ({ ...settle(slot), answering: slot.answering - 1 }));
-                        const [at, admits] = yield* Effect.all([numbered, Ref.get(admitters)]);
-                        const call = yield* Effect.acquireRelease(TxSubscriptionRef.modify(row, admitCall(limit, at, admits)), () => left);
+                        const call = yield* Effect.acquireRelease(
+                            TxSubscriptionRef.modify(row, (slot): [number, HandleState] => [slot.calls + 1, { ...slot, calls: slot.calls + 1, answering: slot.answering + 1 }]),
+                            () => left,
+                        );
                         const [blocks, asked, pace, early, settled] = yield* Effect.all([
                             Ref.make(Array.empty<McpSchema.ContentBlock>()),
                             Deferred.make<McpSchema.InputRequired>(),
@@ -231,8 +227,8 @@ class Handles extends Context.Service<
         });
         const service = Handles.of({
             uri: (path) => `${scheme}://${path}`,
-            events: ({ stream, route, admit, press }) =>
-                Effect.andThen(Ref.update(admitters, Array.appendAll(Array.fromNullishOr(admit))), Ref.update(pressers, Array.appendAll(Array.fromNullishOr(press)))).pipe(
+            events: ({ stream, route, press }) =>
+                Ref.update(pressers, Array.appendAll(Array.fromNullishOr(press))).pipe(
                     Effect.andThen(
                         Stream.runForEach(stream, (event) =>
                             Effect.tx(
@@ -427,9 +423,6 @@ const place =
                 return state === slot.state && rows === slot.rows && merged === slot.notices ? slot : { ...slot, state, rows, dropped: slot.dropped + gone, notices: Array.drop(merged, gone) };
             },
         });
-const admitCall =
-    (limit: number, sequence: number, admits: readonly ((call: number, state: Context.Context<never>) => Routed)[]) =>
-    (slot: HandleState): [number, HandleState] => [slot.calls + 1, admits.reduce<HandleState>((next, admit) => place(limit, sequence, admit(next.calls, next.state), false)(next), { ...slot, calls: slot.calls + 1, answering: slot.answering + 1 })];
 const claim =
     (after: number) =>
     (slot: HandleState): HandleState =>

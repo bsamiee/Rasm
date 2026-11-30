@@ -10,10 +10,9 @@ import type { Source } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Handle } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
-import { Array, ByteSize, Context, Duration, Effect, Equal, Formatter, Function, HashMap, HashSet, Match, Number, Option, Predicate, Record, Ref, Result, Schema, SchemaTransformation, Stream, String, Struct, Tuple } from 'effect';
+import { Array, ByteSize, Context, Duration, Effect, Equal, Formatter, Function, Match, Number, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { Tool } from 'effect/ai';
 import { Address } from '#/address';
-import { Notices } from '#/notices';
 import { Outline } from '#/outline';
 import { Target } from '#/target';
 import { View } from '#/view';
@@ -26,7 +25,7 @@ type Delivered = (typeof Wire.Outcome.Type)['outcomes'][number];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PROOFS: Partial<Record<Result.Result.Success<Delivered>['proof'], string>> = { answer: 'accepted', change: 'change observed', standing: 'already showing', posting: 'posted, no change seen yet' };
+const PROOFS: Partial<Record<Result.Result.Success<Delivered>['proof'], string>> = { answer: 'accepted', change: 'change observed', standing: 'already showing', posting: 'posted' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -263,12 +262,7 @@ const diagnose = ({ usage, load }: NonNullable<(typeof Wire.Outcome.Type)['diagn
             new Row({ head: ['load'], facts: [...Array.fromNullishOr(processorIdle).map((idle) => `processor idle: ${Report.format.percent(idle)}`), ...Record.collect(Record.filter({ swapins, swapouts }, Number.isGreaterThan(0)), (key, pages) => `${key}: ${Report.format.count(pages)}`)] }),
     }),
 ];
-const line = (
-    { shown, proven, numbered, remedies: offered }: { readonly shown: Address; readonly proven: HashSet.HashSet<number>; readonly numbered: boolean; readonly remedies: ReturnType<typeof remedies> },
-    { number, label }: { readonly number: number; readonly label: readonly string[] },
-    outcome: Delivered,
-    sent: Option.Option<typeof Wire.Step.Type>,
-) => {
+const line = ({ shown, numbered, remedies: offered }: { readonly shown: Address; readonly numbered: boolean; readonly remedies: ReturnType<typeof remedies> }, { number, label }: { readonly number: number; readonly label: readonly string[] }, outcome: Delivered, sent: Option.Option<typeof Wire.Step.Type>) => {
     const head = numbered ? [`${number}.`, ...label] : label;
     const name = (ref: number) => Option.match(Address.get(shown, ref), { onNone: Array.empty<string>, onSome: (node) => [...Option.toArray(node.token), ...Option.toArray(Option.map(node.name, Format.quoted))] });
     return Result.match(outcome, {
@@ -277,14 +271,15 @@ const line = (
             const call = Option.flatMap(known, ({ reason }) => Record.get(offered, reason));
             return new Row({ head, value: Option.isSome(sent) ? 'failed' : 'not run', facts: [failure.message], ...Option.getOrUndefined(Option.map(call, (held) => ({ call: held }))) });
         },
-        onSuccess: ({ proof, followed, resolved, surface, route, presentation, popUps, scrolled }) => {
+        onSuccess: ({ proof, evidence, resolved, surface, route, presentation, popUps, scrolled }) => {
             const pointing = Option.filter(sent, Wire.Step.isAnyOf(['pointer']));
             const wheel = Option.exists(pointing, ({ by }) => by !== undefined);
-            const told = proof === 'posting' && followed !== undefined && HashSet.has(proven, followed) ? 'change' : proof;
-            const said = Match.value({ resolved, told, hover: !wheel && Option.exists(pointing, ({ button }) => button === 'none') }).pipe(
+            const aimed = Option.flatMap(sent, aim);
+            const proved = Array.fromNullishOr(evidence?.ref).filter((ref) => !Option.contains(aimed, ref));
+            const said = Match.value({ resolved, proof, hover: !wheel && Option.exists(pointing, ({ button }) => button === 'none') }).pipe(
                 Match.when({ resolved: Match.defined }, ({ resolved: found }) => [found.effect, ...name(found.ref)]),
-                Match.when({ told: 'posting', hover: true }, Array.empty<string>),
-                Match.orElse(() => [PROOFS[told] ?? told, ...Array.fromNullishOr(surface).flatMap(name)]),
+                Match.when({ proof: 'posting', hover: true }, Array.empty<string>),
+                Match.orElse(() => [PROOFS[proof] ?? proof, ...[...Array.fromNullishOr(surface), ...proved].flatMap(name)]),
             );
             const drawn = Wire.Route.match({
                 source: ({ member, approximated }) => [`drawn by ${member}`, ...(Array.isReadonlyArrayEmpty(approximated) ? [] : [`without ${Report.format.list(approximated)}`])],
@@ -323,13 +318,7 @@ const Act = {
     run: Effect.fnUntraced(function* ({ steps, record = false }: Tool.Parameters<typeof tool>) {
         const target = yield* Target.current;
         const { row, live } = target;
-        const [server, maps, handle, { call, awaitRunning }] = yield* Effect.all([AutomationServer, InterfaceMap.Store, Handle, ToolCall]);
-        const proofs = yield* Ref.make(HashSet.empty<number>());
-        yield* server.changes.pipe(
-            Stream.filterMap(({ instance, change }) => (instance === live.instance && change._tag === 'proven' ? Result.succeed(change.followed) : Result.failVoid)),
-            Stream.runForEach((followed) => Ref.update(proofs, HashSet.add(followed))),
-            Effect.forkScoped({ startImmediately: true }),
-        );
+        const [maps, { awaitRunning }] = yield* Effect.all([InterfaceMap.Store, ToolCall]);
         const before = yield* read(target);
         const numbered = yield* Effect.forEach(steps, (step, at) => Effect.map(Effect.orDie(Schema.encodeEffect(Step)(step)), (written) => ({ number: at + 1, step, label: echo(written) })));
         const rounds = yield* Stream.runCollect(Stream.paginate({ state: live.state, rest: Array.fromIterable(numbered) }, round(target, record)));
@@ -341,20 +330,17 @@ const Act = {
         const delivered = Array.getSuccesses(ran.map((each) => each.outcome));
         const answering = Instance.State.matchOrElse(state, { running: ({ status }) => status._tag === 'responding' }, Function.constFalse);
         const unanswered = delivered.some(({ proof }) => proof === 'unanswered');
-        const touched = new Set([...ran.flatMap(({ step }) => Option.toArray(aim(step))), ...delivered.flatMap(({ resolved }) => Array.fromNullishOr(resolved?.ref))]);
+        const touched = new Set([...ran.flatMap(({ step }) => Option.toArray(aim(step))), ...delivered.flatMap(({ resolved, evidence }) => [...Array.fromNullishOr(resolved?.ref), ...Array.fromNullishOr(evidence?.ref)])]);
         const after = yield* Effect.result(Effect.when(Address.read(target), Effect.succeed(Array.isReadonlyArrayNonEmpty(delivered) && answering)));
         const now = Result.getSuccess(after).pipe(
             Option.flatten,
             Option.getOrElse(() => before),
         );
         const changes = after.pipe(Result.map(Option.map((held) => Outline.changes(before, held, touched))));
-        const proven = yield* Ref.get(proofs);
         yield* maps.prove(
             live,
             ran.flatMap(({ proving, operation, outcome }) => (Option.isSome(operation) ? [] : Option.toArray(proving).map((held) => ({ ...held, outcome })))),
         );
-        const owed = ran.flatMap(({ number, label, outcome }) => Array.fromNullishOr(Result.getOrUndefined(outcome)?.followed).flatMap((followed) => (HashSet.has(proven, followed) ? [] : [Tuple.make({ instance: live.instance, followed }, { call, step: number, head: label })])));
-        yield* handle.update(Notices.Proving, HashMap.union(HashMap.fromIterable(owed)));
         yield* awaitRunning;
         const subject = yield* Outline.subject(row.name, { instance: live.instance, state }, { troubled: unanswered || ran.some(({ outcome }) => Result.isFailure(outcome)), keyed: ran.some(({ step }) => step._tag === 'key' || (step._tag === 'press' && Predicate.isString(step.to))) });
         const clipboard = yield* Effect.forEach(Option.toArray(Array.findLast(acted, ({ pasteboard }) => Option.fromUndefinedOr(pasteboard))), (taken) =>
@@ -365,7 +351,7 @@ const Act = {
         );
         const frames = yield* View.attach(recordings.flatMap(({ source, before: started, frames: taken }) => Result.match(taken, { onFailure: Array.empty, onSuccess: (held) => View.frames({ instance: live.instance, state, before: started }, source, held) })));
         const written = acted.flatMap((held) => Array.fromNullishOr(held.written));
-        const seen = { shown: now, proven, numbered: steps.length > 1, remedies: remedies(row.name) };
+        const seen = { shown: now, numbered: steps.length > 1, remedies: remedies(row.name) };
         const faults = Array.dedupe(acted.flatMap(({ diagnosis }) => Array.fromNullishOr(diagnosis).flatMap(Struct.get('faults'))));
         const reached = Array.last([...ran.flatMap(({ opener, number }) => (opener ? [] : [number])), ...refused.map(({ number }) => number)]);
         const unrun = Array.drop(numbered, Option.getOrUndefined(reached) ?? 0);

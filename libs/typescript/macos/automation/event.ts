@@ -21,7 +21,6 @@ const Change = Schema.TaggedUnion({
     hidden: { hidden: Schema.Boolean },
     status: { status: Instance.State.Status },
     announced: { text: Schema.String, priority: Schema.optionalKey(Schema.Literals(['low', 'medium', 'high'])) },
-    proven: { followed: Schema.Int, drawn: Schema.Boolean },
     reported: { report: Instance.Report },
     sampled: { report: Schema.URLFromString },
     exited: { termination: Instance.State.Termination },
