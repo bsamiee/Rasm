@@ -39,8 +39,8 @@ Routes by code kind:
 5. `detach_from_process` leaves the engine running, and `terminateProcess` true ends it
 
 `debugger` rules:
-- CodeLLDB 1.11.8 bundled with `mcp-debugger` crashes in `ParseTrieEntries` reading engine symbols, and `CODELLDB_PATH` replaces it
-- `mcp-debugger doctor cpp` names the `env:CODELLDB_PATH` adapter and prints version 1.11.8 for any adapter lacking `version.json`
+- `mcp-debugger` 0.27.0 bundles CodeLLDB 1.12.3, and `CODELLDB_PATH` replaces it with mise's CodeLLDB, as the bundled 1.11.8 of 0.26 crashed in `ParseTrieEntries` reading engine symbols
+- `mcp-debugger doctor cpp` names the `env:CODELLDB_PATH` adapter and prints version 1.12.3 (its `DEFAULT_CODELLDB_VERSION`) for any adapter lacking `version.json`
 - Expressions without `/nat ` take CodeLLDB's simple syntax and refuse a cast
 
 Blueprint debugging reads the script stack from native stops:
