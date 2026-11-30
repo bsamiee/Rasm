@@ -10,7 +10,7 @@
 - Settings differing by project, platform, or build mode use the tool's own switch (profile, condition, glob, per-OS file), never a script or flag
 - Tasks and sessions delete scratch files written to reach a result (downloads, extractions, captures, conversions) once the result is recorded
 - Tests are written only at the user's request
-- Each change is one atomic commit made as soon as the change is done
+- Each change is one atomic commit made as soon as the change is done, holding that change's hunks alone, as other agents edit the same tree at once
 
 ## [01]-[TOOLING]
 
@@ -49,7 +49,7 @@
 |  [08]   | `xh`        | Exits 4 or 5 on a 4xx or 5xx, `Name:value` sets a header, `k==v` a query, `k=v` a JSON body sent by POST                  |
 |  [09]   | `gh`        | `gh run watch <id> --exit-status` waits for a workflow run and exits with its result                                      |
 |  [10]   | `mq`        | `mq '.h2' <file.md>` reads Markdown nodes by selector, `.code("<lang>")` code blocks, `-F json` with positions            |
-|  [11]   | `git`       | `git diff --cached --stat` lists only your paths before a commit, `git apply --cached` stages your hunks of a shared file |
+|  [11]   | `git`       | Commits build from `HEAD` in a private index, then `commit-tree -S` and `update-ref HEAD <new> <old>`, never `git commit` |
 
 ## [02]-[IMPLEMENTATION_STANDARDS]
 
