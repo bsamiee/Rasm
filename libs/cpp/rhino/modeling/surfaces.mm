@@ -21,8 +21,8 @@ auto positive(double tolerance) noexcept -> bool { return std::isfinite(toleranc
 
 template <typename Component>
 auto mark(ON_ObjectArray<Component>& components, ON_U Component::* user, std::span<const std::int32_t> marks) -> void {
-    for (const auto [index, value] : std::views::zip(std::views::iota(0), marks)) {
-        components[index].*user = ON_U{.i = value};
+    for (const auto [component, value] : std::views::zip(components, marks)) {
+        component.*user = ON_U{.i = value};
     }
 }
 
