@@ -11,6 +11,7 @@
 *.h diff=cpp
 *.hpp diff=cpp
 *.ixx diff=cpp
+*.metal diff=cpp
 *.cs diff=csharp
 *.css diff=css
 *.html diff=html
