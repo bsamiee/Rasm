@@ -9,7 +9,7 @@ import { joiningGroups, joins } from '#/script-families/perso-arabic/joining';
 import { Kashida } from '#/script-families/perso-arabic/style';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Profile } from '#/shaping/profile';
-import { Span, words } from '#/shaping/segmentation';
+import { Span } from '#/shaping/segmentation';
 import { ShapedText } from '#/shaping/shaped-text';
 import type { TextStyle } from '#/style/text';
 
@@ -36,7 +36,7 @@ const nuqtaWidth = (face: Face) => {
     return Option.map(Option.flatMap(widths, Option.liftPredicate(Array.isArrayNonEmpty)), flow(Array.min(Order.Number), face.em));
 };
 const drawsKashida = (face: Face, text: string) => {
-    const families = words(text).map((word) => ScriptFamily.of(word.slice(text)));
+    const families = Span.words(text).map((word) => ScriptFamily.of(word.slice(text)));
     return Option.isSome(tatweelAdvance(face)) || face.layout.substitutions.has(Layout.justificationAlternates) || (Array.isReadonlyArrayNonEmpty(families) && families.every((family) => Option.contains(family, 'latin')));
 };
 
@@ -55,7 +55,7 @@ const candidates = (text: string, join: Span, rows: Exclude<TextStyle['kashida']
     );
 };
 const kashidaPlaces = (text: string, rows: Parameters<typeof candidates>[2], allowed: (cluster: number, word: Span) => boolean) =>
-    words(text)
+    Span.words(text)
         .flatMap((word) =>
             Option.toArray(
                 Array.findFirst(

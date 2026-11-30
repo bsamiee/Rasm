@@ -19,6 +19,20 @@ class Span extends Schema.Class<Span, { readonly brand: unique symbol }>('Span')
             .filter((span) => (span.start < last && span.end > first) || (span.start === first && span.end === last))
             .map((span) => ({ ...span, start: Math.max(span.start, first), end: Math.min(span.end, last), text: span.text.slice(Math.max(span.start, first) - span.start, Math.min(span.end, last) - span.start) }));
     };
+    static readonly #matches =
+        (pattern: RegExp) =>
+        (text: string, within: Span = Span.make({ start: 0, end: text.length })): readonly Span[] =>
+            within
+                .slice(text)
+                .matchAll(pattern)
+                .map(({ 0: found, index }) => Span.make({ start: within.start + index, end: within.start + index + found.length }))
+                .toArray();
+    static readonly words = Span.#matches(WORDS);
+    static readonly numerals = Span.#matches(NUMERALS);
+    static readonly graphemes = (text: string, within: Span): readonly Span[] => {
+        const breaks = Array.unfold(GRAPHEMES.segment(within.slice(text)), (segments) => Option.map(Option.liftPredicate(segments.next(), Number.isGreaterThanOrEqualTo(0)), (at) => [within.start + at, segments] as const));
+        return Array.window(breaks, 2).map(([start, end]) => Span.make({ start, end }));
+    };
 
     get length() {
         return this.end - this.start;
@@ -33,25 +47,11 @@ class Span extends Schema.Class<Span, { readonly brand: unique symbol }>('Span')
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const matched =
-    (pattern: RegExp) =>
-    (text: string, within: Span = Span.make({ start: 0, end: text.length })) =>
-        within
-            .slice(text)
-            .matchAll(pattern)
-            .map(({ 0: found, index }) => Span.make({ start: within.start + index, end: within.start + index + found.length }))
-            .toArray();
-const words = matched(WORDS);
-const numerals = matched(NUMERALS);
-const graphemes = (text: string, within: Span): readonly Span[] => {
-    const breaks = Array.unfold(GRAPHEMES.segment(within.slice(text)), (segments) => Option.map(Option.liftPredicate(segments.next(), Number.isGreaterThanOrEqualTo(0)), (at) => [within.start + at, segments] as const));
-    return Array.window(breaks, 2).map(([start, end]) => Span.make({ start, end }));
-};
 const expandToWords = (text: string, first: number, last: number): readonly [number, number] =>
-    words(text)
+    Span.words(text)
         .filter(({ start, end }) => start < last && first < end)
         .reduce<readonly [number, number]>(([from, to], { start, end }) => [Math.min(from, start), Math.max(to, end)], [first, last]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { expandToWords, graphemes, numerals, Span, words };
+export { expandToWords, Span };

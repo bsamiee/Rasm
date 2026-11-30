@@ -3,7 +3,7 @@ import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
 import type { Calibration, KerningBehavior } from '#/script-families/behavior';
 import { Profile } from '#/shaping/profile';
-import { graphemes, Span } from '#/shaping/segmentation';
+import { Span } from '#/shaping/segmentation';
 import { ShapedText } from '#/shaping/shaped-text';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -167,7 +167,7 @@ const calibrated = (face: Face): Calibration => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const latinKerning: KerningBehavior = { units: graphemes, separators: /^$/u, calibrated: (face) => Effect.sync(() => calibrated(face)) };
+const latinKerning: KerningBehavior = { units: Span.graphemes, separators: /^$/u, calibrated: (face) => Effect.sync(() => calibrated(face)) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

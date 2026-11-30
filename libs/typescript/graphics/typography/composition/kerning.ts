@@ -6,7 +6,7 @@ import { behaviors, type Calibration, kerningSettings, type Pair, type Unit } fr
 import { ScriptFamily } from '#/script-families/script-family';
 import { Levels } from '#/shaping/bidi';
 import { Profile } from '#/shaping/profile';
-import { numerals, Span, words } from '#/shaping/segmentation';
+import { Span } from '#/shaping/segmentation';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Direction } from '#/style/direction';
 import type { TextStyle } from '#/style/text';
@@ -76,10 +76,10 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
         return Levels.runs(levels, run.span).flatMap(({ span: item, level }) => {
             const scriptFamily = ScriptFamily.of(item.slice(this.text));
             const clusters = new Set(this.shaped(index, item, level).glyphs.map(({ cluster }) => run.span.start + cluster));
-            const covered = new Set(numerals(this.text, item).flatMap(({ start, end }) => Array.range(start, end - 1)));
-            const spans = words(this.text, item).flatMap((word) => {
+            const covered = new Set(Span.numerals(this.text, item).flatMap(({ start, end }) => Array.range(start, end - 1)));
+            const spans = Span.words(this.text, item).flatMap((word) => {
                 const family = Option.match(scriptFamily, { onNone: Array.empty, onSome: (each) => behaviors[each].kerning.units(this.text, word) });
-                return Array.sortWith([...numerals(this.text, word), ...family.filter(({ start }) => !covered.has(start))], Struct.get('start'), Order.Number).map((span) => ({ span, word }));
+                return Array.sortWith([...Span.numerals(this.text, word), ...family.filter(({ start }) => !covered.has(start))], Struct.get('start'), Order.Number).map((span) => ({ span, word }));
             });
             const [, grouped] = Array.mapAccum(spans, { group: 0, end: -1 }, (open, { span, word }) => {
                 const group = open.end === span.start && !clusters.has(span.start) ? open.group : open.group + 1;

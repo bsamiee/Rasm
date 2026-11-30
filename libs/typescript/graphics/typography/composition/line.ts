@@ -2,7 +2,7 @@ import { Array, Function, Option, Record, Result, Schema, Struct } from 'effect'
 import { distribute, finish, lineWidth, MECHANISMS, type Measured, prepared, ranks, SPACINGS, type Styled } from '#/composition/justification';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Levels } from '#/shaping/bidi';
-import { Span, words } from '#/shaping/segmentation';
+import { Span } from '#/shaping/segmentation';
 import { ShapedText } from '#/shaping/shaped-text';
 import { Direction } from '#/style/direction';
 
@@ -24,7 +24,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     static readonly natural = (runs: Array.NonEmptyReadonlyArray<Styled>) => lineWidth(Array.map(itemized(runs).items, ({ item }) => prepared(item)));
     static readonly of = (runs: Array.NonEmptyReadonlyArray<Styled>, width: number, last = false): Line => {
         const { text, direction, items } = itemized(runs);
-        const alignment = Array.headNonEmpty(runs).settings.lineAlignment({ last, single: words(text).length <= 1 });
+        const alignment = Array.headNonEmpty(runs).settings.lineAlignment({ last, single: Span.words(text).length <= 1 });
         const aligned = { start: 0, center: 0.5, end: 1, justified: 0 }[alignment];
         const unjustified = Array.map(items, ({ item }) => prepared(item));
         const justifying = alignment === 'justified' || width < lineWidth(unjustified);

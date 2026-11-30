@@ -4,7 +4,7 @@ import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
 import { type Behavior, behaviors, type Mechanism } from '#/script-families/behavior';
 import type { ScriptFamily } from '#/script-families/script-family';
-import { numerals, words } from '#/shaping/segmentation';
+import { Span } from '#/shaping/segmentation';
 import { ShapedText } from '#/shaping/shaped-text';
 import { TextStyle } from '#/style/text';
 
@@ -72,7 +72,7 @@ const bases = ({ face, scriptFamily }: Pick<Item, 'face' | 'scriptFamily'>, shap
     const wordSpace = 0x20;
     const { text } = shaped;
     const joins = behaviorOf(scriptFamily, 'joins');
-    const joined = [...numerals(text), ...Option.match(joins, { onNone: Array.empty, onSome: (join) => words(text).flatMap((word) => join(text, word)) })];
+    const joined = [...Span.numerals(text), ...Option.match(joins, { onNone: Array.empty, onSome: (join) => Span.words(text).flatMap((word) => join(text, word)) })];
     const joinAt = (cluster: number) => Array.findFirstIndex(joined, (join) => join.contains(cluster));
     const placed = Array.filterMap(shaped.glyphs, (each, at) => (isLetter(text, each) ? Result.succeed({ at, cluster: each.cluster, xAdvance: each.xAdvance }) : Result.failVoid));
     return {
