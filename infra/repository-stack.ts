@@ -18,7 +18,6 @@ const configs = ['dev', 'ci', 'release', 'deploy'] as const;
 const settings = {
     visibility: 'public',
     hasIssues: true,
-    allowAutoMerge: true,
     allowMergeCommit: false,
     allowUpdateBranch: true,
     deleteBranchOnMerge: true,
@@ -143,7 +142,7 @@ const repositoryStack = Effect.fnUntraced(function* (
             name: `${name} enrolment`,
             content: interpolate`#!/bin/sh\nset -eu\ncurl -fsSL https://tailscale.com/install.sh | sh\nrm -f /etc/apt/sources.list.d/tailscale.list\nsync\ntailscale up --auth-key='${secret(enrolling)}?ephemeral=false&preauthorized=true' --advertise-tags=${tags.join(',')} --ssh\n`,
         }).vpsPostInstallScriptId,
-        assets: new Repository(`${name}-Assets`, { name: `${name}-Assets`, description: `Binary assets ${name} holds as a private submodule`, visibility: 'private', allowMergeCommit: false, deleteBranchOnMerge: true }, { protect: true }).fullName,
+        assets: new Repository(`${name}-Assets`, { name: `${name}-Assets`, description: `Binary assets ${name} holds as a private submodule`, visibility: 'private', ...Struct.pick(settings, ['allowMergeCommit', 'deleteBranchOnMerge']) }, { protect: true }).fullName,
         access: new ZeroTrustOrganization('access', { accountId, name: organization.name, authDomain: organization.authDomain, strictServiceTokenAuth: true }, { protect: true, aliases: [{ name: organization.name }] }).authDomain,
         google: {
             ...federated,

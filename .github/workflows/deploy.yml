@@ -46,7 +46,6 @@ jobs:
               uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5.1.0
               with:
                   fallback-sha: ${{ steps.root.outputs.sha }}
-                  workflow-id: deploy.yml
                   lookup-strategy: per-commit
                   max-commits: 150
             - id: graph

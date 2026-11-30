@@ -161,7 +161,7 @@ const tailnet = Function.memoize((machine: Machine) => getDeviceOutput({ hostnam
 const proxied = Function.memoize((machine: Machine) => {
     const secure = Machine.entrypoint.toUpperCase();
     return machine.contained('traefik', ['CMD', 'traefik', 'healthcheck'], {
-        image: machine.pulled('traefik:v3.8.0-rc.3'),
+        image: machine.pulled('traefik:v3.8.0'),
         envs: [
             ...Record.collect(entrypoints, (name, port) => `TRAEFIK_ENTRYPOINTS_${name.toUpperCase()}_ADDRESS=:${port}`),
             `TRAEFIK_ENTRYPOINTS_WEB_HTTP_REDIRECTIONS_ENTRYPOINT_TO=${Machine.entrypoint}`,
@@ -258,7 +258,7 @@ ENTRYPOINT ["/nx-cache-aws"]
 
 const exposed = ({ name, kept, abort }: Data.TaggedEnum.Value<Role, 'Bucket'>, storage: ReturnType<typeof stored>, project: string, repository: string) => {
     const { AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY } = bucketed(name, storage, { [name]: { kept: false, abort, expire: { '': kept }, cors: [] } });
-    const variables = Record.map({ RUNS_ON_S3_BUCKET_CACHE: name, RUNS_ON_S3_BUCKET_ENDPOINT: storage.origin }, (value, row) => new ActionsVariable(`${name}-${row}`, { repository, variableName: row, value }).variableName);
+    const variables = Record.map({ RUNS_ON_S3_BUCKET_CACHE: name, RUNS_ON_S3_BUCKET_ENDPOINT: storage.origin, RUNS_ON_S3_FORCE_PATH_STYLE: 'true', AWS_REGION: storage.region }, (value, row) => new ActionsVariable(`${name}-${row}`, { repository, variableName: row, value }).variableName);
     const secrets = Record.map({ AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY }, (value, row) => new Secret(`${name}-${row}`, { project, config: 'ci' satisfies (typeof configs)[number], name: row, value }).name);
     return { [name]: { ...variables, ...secrets } };
 };

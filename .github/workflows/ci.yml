@@ -60,7 +60,6 @@ jobs:
               uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5.1.0
               with:
                   fallback-sha: ${{ steps.root.outputs.sha }}
-                  workflow-id: ci.yml
                   lookup-strategy: per-commit
                   max-commits: 150
             - id: images
@@ -187,8 +186,8 @@ jobs:
               env: &bucket
                   RUNS_ON_S3_BUCKET_CACHE: ${{ vars.RUNS_ON_S3_BUCKET_CACHE }}
                   RUNS_ON_S3_BUCKET_ENDPOINT: ${{ vars.RUNS_ON_S3_BUCKET_ENDPOINT }}
-                  RUNS_ON_S3_FORCE_PATH_STYLE: 'true'
-                  AWS_REGION: us-east-1
+                  RUNS_ON_S3_FORCE_PATH_STYLE: ${{ vars.RUNS_ON_S3_FORCE_PATH_STYLE }}
+                  AWS_REGION: ${{ vars.AWS_REGION }}
                   AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
                   AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
               with:

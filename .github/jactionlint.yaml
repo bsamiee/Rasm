@@ -2,13 +2,11 @@
 # --- [JACTIONLINT] ----------------------------------------------------------------------
 
 profile: correctness
-generated-files: report
 assume-default-permissions: restricted
 
 self-hosted-runner:
     labels: [self-hosted, unreal, ubuntu-slim, ubuntu-26.04, xcode-27, windows-2025]
     strict-labels: true
-    providers: []
 
 shellcheck:
     rcfile: .config/shellcheckrc
@@ -24,7 +22,7 @@ rules:
     duplicate-triggers: error
     gate-job-skipped-on-failure: error
     insufficient-permissions: { level: error, pedantic: true }
-    missing-timeout: { level: error, accept-step-timeouts: false }
+    missing-timeout: error
     timeout-too-long: { level: error, max: 120 }
     pipeline-without-pipefail: error
     shell-syntax: error
