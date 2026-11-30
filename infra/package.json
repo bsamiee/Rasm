@@ -54,6 +54,20 @@
                             "3.48.0"
                         ]
                     }
+                },
+                "assets": {
+                    "actions-runner": {
+                        "url": "https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-linux-x64-2.338.2.tar.gz",
+                        "digest": "sha256:baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
+                    },
+                    "nx-cache-aws-amd64": {
+                        "url": "https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0-rc.1/nx-cache-aws-v1.5.0-rc.1-linux-x86_64",
+                        "digest": "sha256:0cb2f024ddfea4e1e409525051f9cc26d1d15ced66e834298dd3623753370564"
+                    },
+                    "nx-cache-aws-arm64": {
+                        "url": "https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0-rc.1/nx-cache-aws-v1.5.0-rc.1-linux-arm64",
+                        "digest": "sha256:cdd6d6b152b35df607d0fd5d01968311be700286f9808b7093f90258164aed97"
+                    }
                 }
             },
             "docker": {

@@ -51,6 +51,7 @@ const hosts = {
 } as const satisfies Record.ReadonlyRecord<string, Row>;
 const entrypoints = { web: 80, websecure: 443 } as const;
 const { images } = manifest.nx.metadata.docker;
+const { assets } = manifest.nx.metadata.pulumi;
 const local = { host: 'local.rasm.localhost', owner: 'owner@rasm.localhost' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -244,9 +245,9 @@ const cached = (machine: Machine, { name, kept, abort }: Data.TaggedEnum.Value<R
         name,
         `# syntax=docker/dockerfile:1
 FROM scratch AS amd64
-ADD --checksum=sha256:0cb2f024ddfea4e1e409525051f9cc26d1d15ced66e834298dd3623753370564 --chmod=755 https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0-rc.1/nx-cache-aws-v1.5.0-rc.1-linux-x86_64 /nx-cache-aws
+ADD --checksum=${assets['nx-cache-aws-amd64'].digest} --chmod=755 ${assets['nx-cache-aws-amd64'].url} /nx-cache-aws
 FROM scratch AS arm64
-ADD --checksum=sha256:cdd6d6b152b35df607d0fd5d01968311be700286f9808b7093f90258164aed97 --chmod=755 https://github.com/nxcite/nx-cache-server/releases/download/v1.5.0-rc.1/nx-cache-aws-v1.5.0-rc.1-linux-arm64 /nx-cache-aws
+ADD --checksum=${assets['nx-cache-aws-arm64'].digest} --chmod=755 ${assets['nx-cache-aws-arm64'].url} /nx-cache-aws
 FROM \${TARGETARCH}
 FROM gcr.io/distroless/cc-debian13:debug-nonroot
 COPY --from=2 /nx-cache-aws /
@@ -343,7 +344,7 @@ const provisioned = (
                 Apps: (settings) => hosted(machine, settings, storage(machine), rows),
                 History: (settings) => synced(machine, settings, owner, secret(rows.ATUIN_PASSWORD)),
                 Runner: ({ label }) => {
-                    const runner = { version: '2.338.2', sha256: 'baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40', user, drained: Duration.hours(2) } as const;
+                    const runner = { ...assets['actions-runner'], user, drained: Duration.hours(2) } as const;
                     const [folder, tools, unit, archive] = [`/home/${runner.user}/actions-runner-${label}`, `/home/${runner.user}/actions-tools-${label}`, `actions.runner.${label}.service`, `/tmp/actions-runner-${label}.tar.gz`];
                     const removed = `systemctl disable --now ${unit}; rm -rf "/etc/systemd/system/${unit}" "${folder}"; systemctl daemon-reload`;
                     const register = `#!/bin/bash
@@ -355,8 +356,8 @@ curl -fsS -H "Authorization: Bearer $(cat "${folder}/.token")" -d '{"name":"${ma
                         removed,
                         'set -eu',
                         `install -d -o ${runner.user} -g ${runner.user} "${folder}" "${tools}" && cd "${folder}"`,
-                        `curl -fsSL -o "${archive}" https://github.com/actions/runner/releases/download/v${runner.version}/actions-runner-linux-x64-${runner.version}.tar.gz`,
-                        `echo "${runner.sha256}  ${archive}" | sha256sum --check --quiet`,
+                        `curl -fsSL -o "${archive}" ${runner.url}`,
+                        `test "sha256:$(sha256sum "${archive}" | cut -d " " -f 1)" = "${runner.digest}"`,
                         `sudo -u ${runner.user} tar xzf "${archive}" && rm "${archive}"`,
                         './bin/installdependencies.sh',
                         `(umask 077 && printf '%s' "$token" > .token)`,
