@@ -33,8 +33,8 @@ const Model = Schema.Struct({
             methods: Schema.Record(Schema.String, Schema.Array(Named).annotate({ description: 'Per parameter' })),
         }),
     ),
-    enumerations: Schema.Array(Schema.String),
-}).annotate({ identifier: 'Model', description: 'Fields and methods per class and the enumerations a host object read or write takes from its declarations' });
+    enumerations: Schema.Record(Schema.String, Schema.Array(Schema.String).annotate({ description: 'One name per enumerator' })),
+}).annotate({ identifier: 'Model', description: 'Fields and methods per class and the enumerators per enumeration a host object read or write takes from its declarations' });
 const Declared = Schema.TaggedUnion({
     Index: { classes: Schema.Array(Schema.String), enumerations: Schema.Array(Schema.String) },
     Class: {

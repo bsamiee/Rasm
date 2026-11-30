@@ -26,7 +26,7 @@ const renderText = (markup: string) => {
 };
 const toolbar = {
     current: InDesign.use(({ app: { toolBoxTools } }) => Effect.try({ try: () => ({ id: toolBoxTools.currentTool.toString(), label: toolBoxTools.currentToolName, ...Option.getOrUndefined(Option.map(renderText(toolBoxTools.currentToolHint), (help) => ({ help }))) }), catch: HostError.refused('current tool') })),
-    listed: InDesign.useSync(({ UITools, members }) => Array.filterMap(members(UITools), (tool) => (UITools.NONE.equals(tool) ? Result.failVoid : Result.succeed({ id: tool.toString(), label: tool.toString() })))),
+    listed: InDesign.useSync(({ UITools, members }) => Array.filterMap(members('UITools'), (tool) => (UITools.NONE.equals(tool) ? Result.failVoid : Result.succeed({ id: tool.toString(), label: tool.toString() })))),
     select: (id: string) => InDesign.use(({ app }) => Effect.flatten(write(app.toolBoxTools, { currentTool: id }))),
     changes: Stream.merge<Event, HostError, InDesign | UxpPlugin, Event, HostError, InDesign | UxpPlugin>(
         events(({ app, ToolBox }) => [app.toolBoxTools, [ToolBox.AFTER_ATTRIBUTE_CHANGED]]),

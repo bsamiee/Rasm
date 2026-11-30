@@ -64,7 +64,7 @@ const applicationRecord = Effect.fnUntraced(function* (app: Application) {
     );
     const panels = Array.getSomes(Array.makeBy(app.panels.length, (index) => Option.map(Option.filter(Option.fromUndefinedOr(app.panels.item(index)), Struct.get('visible')), Struct.get('name'))));
     return yield* pick(ApplicationRecord, app, () => ({
-        toolBoxTools: { ...picked(ApplicationRecord.fields.toolBoxTools, app.toolBoxTools), tools: Array.map(host.members(host.UITools), (tool) => tool.toString()) },
+        toolBoxTools: { ...picked(ApplicationRecord.fields.toolBoxTools, app.toolBoxTools), tools: Array.map(host.members('UITools'), (tool) => tool.toString()) },
         panels,
         documents: Array.map(documents, ({ document, fullName }) => ({ ...picked(ApplicationRecord.fields.documents.value, document, ['fullName']), fullName })),
         current: Option.map(opened, (document) => ({ document: document.toSpecifier(), window, selection, overset: overset(document), undo: { mode: app.activeScriptUndoMode, name: document.undoName, history: document.undoHistory } })),

@@ -44,6 +44,7 @@ import type { FindChangeMode } from '#/search/records.shared';
 
 type Member<E extends Enumeration> = [Extract<E[keyof E], Enumerator>] extends [never] ? Enumerator : Extract<E[keyof E], Enumerator>;
 type MemberName<E> = Extract<keyof E, Uppercase<string>>;
+type EnumerationName = { readonly [K in keyof typeof indesign]: (typeof indesign)[K] extends typeof indesign.Enumeration ? K : never }[keyof typeof indesign];
 type Owned = {
     readonly toSpecifier: InDesignDOMObject<unknown>;
     readonly createTOC: Document;
@@ -136,10 +137,10 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
             owner: (object: unknown): Option.Option<Document> => Array.findFirst(ancestors(object), owning('createTOC')),
             declared,
             declaration: (kind: string) => Option.getOrElse(Record.get(declared.classes, kind), () => Declaration.Model.fields.classes.value.make({ fields: {}, methods: {} })),
-            enumeration,
+            isEnumeration: (kind: string): kind is EnumerationName => Record.has(declared.enumerations, kind),
             enumerator,
             nothing,
-            members,
+            members: <K extends EnumerationName>(name: K) => members(indesign[name], Option.getOrElse(Record.get(declared.enumerations, name), Array.empty<string>)),
         });
     }),
 }) {
@@ -162,10 +163,9 @@ const owning =
         Predicate.hasProperty(value, 'toSpecifier') && Predicate.hasProperty(value, member);
 const collection = (value: unknown): value is Owned['everyItem'] => Predicate.hasProperty(value, 'everyItem');
 const enumerator = (value: unknown): value is Enumerator => value instanceof indesign.Enumerator;
-const enumeration = (name: string): Option.Option<Enumeration> => Option.liftPredicate(Reflect.get(indesign, name), (value): value is Enumeration => value instanceof indesign.Enumeration);
-const members = <E extends Enumeration>(found: E) => Array.filterMap(Object.getOwnPropertyNames(Object.getPrototypeOf(found)), (key) => Result.liftPredicate<unknown, void, Member<E>>(Reflect.get(found, key), (member): member is Member<E> => enumerator(member) && member.toString() === key, Function.constVoid));
+const members = <E extends Enumeration>(found: E, named: readonly string[]) => Array.filterMap(named, (key) => Result.liftPredicate<unknown, void, Member<E>>(Reflect.get(found, key), (member): member is Member<E> => enumerator(member), Function.constVoid));
 const nothing = (value: unknown): boolean => enumerator(value) && indesign.NothingEnum.NOTHING.equals(value);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { collection, enumeration, enumerator, InDesign, type MemberName, nothing, type Owned, owning };
+export { collection, enumerator, InDesign, type MemberName, nothing, type Owned, owning };

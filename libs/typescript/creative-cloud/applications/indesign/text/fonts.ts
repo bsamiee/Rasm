@@ -50,7 +50,7 @@ const fontRecord = Effect.fnUntraced(function* (face: Font) {
                 ...picked(FontRecord.fields.installed, face, ['styles', 'axes', 'features']),
                 styles: Array.dedupe(Array.filterMap(Array.zip(every.fontFamily, every.fontStyleName), ([family, named]) => (family === face.fontFamily ? Result.succeed(named) : Result.failVoid))),
                 axes: Option.liftThrowable(() => Array.zip(face.designAxesName, face.designAxesValues).map(([name, value]) => ({ name, value })))(),
-                features: Array.filterMap(host.members(host.OpenTypeFeature), (feature) => (face.checkOpenTypeFeature(feature) ? Result.succeed(feature.toString()) : Result.failVoid)),
+                features: Array.filterMap(host.members('OpenTypeFeature'), (feature) => (face.checkOpenTypeFeature(feature) ? Result.succeed(feature.toString()) : Result.failVoid)),
             };
         },
         catch: HostError.refused(`styles and features of ${face.name}`),

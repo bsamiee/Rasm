@@ -100,14 +100,15 @@ const classify = (checker: Checker, base: Option.Option<Type>) => (symbol: TypeS
     const isDeclaration = enumerations || (hasFlag(symbol, SymbolFlags.Class | SymbolFlags.Interface | SymbolFlags.TypeAlias) && Array.isReadonlyArrayNonEmpty(checker.getDeclaredTypeOfSymbol(symbol).getProperties()));
     return isDeclaration ? Result.succeed({ symbol, enumerations }) : Result.failVoid;
 };
-const readEnumeration = (checker: Checker, symbol: TypeScriptSymbol, base: Option.Option<Type>) => {
+const listEnumerators = (checker: Checker, symbol: TypeScriptSymbol, base: Option.Option<Type>) => {
     const baseNames = new Set(Option.match(base, { onNone: Array.empty<string>, onSome: (type) => Array.map(type.getProperties(), Struct.get('name')) }));
-    const entries = hasFlag(symbol, SymbolFlags.Enum) ? checker.getExportsOfModule(symbol) : Array.filter(checker.getTypeOfSymbol(symbol).getProperties(), ({ name }) => !baseNames.has(name));
-    return Declaration.cases.Enumeration.make({
-        ...readTags(checker, symbol),
-        members: Array.map(entries, (each) => ({ name: each.name, description: readTags(checker, each).description, value: Option.fromUndefinedOr(each.valueDeclaration?.resolve()).pipe(Option.flatMapNullishOr((node) => checker.getConstantValue(node))) })),
-    });
+    return hasFlag(symbol, SymbolFlags.Namespace) ? checker.getExportsOfModule(symbol) : Array.filter(checker.getTypeOfSymbol(symbol).getProperties(), ({ name }) => !baseNames.has(name));
 };
+const readEnumeration = (checker: Checker, symbol: TypeScriptSymbol, base: Option.Option<Type>) =>
+    Declaration.cases.Enumeration.make({
+        ...readTags(checker, symbol),
+        members: Array.map(listEnumerators(checker, symbol, base), (each) => ({ name: each.name, description: readTags(checker, each).description, value: Option.fromUndefinedOr(each.valueDeclaration?.resolve()).pipe(Option.flatMapNullishOr((node) => checker.getConstantValue(node))) })),
+    });
 const readClass = (checker: Checker, symbol: TypeScriptSymbol) => {
     const declaredType = checker.getDeclaredTypeOfSymbol(symbol);
     const constructor = hasFlag(symbol, SymbolFlags.Class) ? Option.some(checker.getTypeOfSymbol(symbol)) : Option.none();
@@ -121,7 +122,7 @@ const readClass = (checker: Checker, symbol: TypeScriptSymbol) => {
         methods: [...own.methods, ...statics.methods],
     });
 };
-const readModel = (checker: Checker, kept: Record.ReadonlyRecord<string, { readonly symbol: TypeScriptSymbol; readonly enumerations: boolean }>) => {
+const readModel = (checker: Checker, { kept, enumeration }: ReturnType<typeof listDeclarations>) => {
     const findOwner = (type: Type) => Array.findFirst([type, ...(type.getBaseTypes() ?? [])], (each) => Option.filter(Option.fromUndefinedOr(each.getSymbol()?.name), (name) => Record.has(kept, name)));
     const listClasses = (type: Type) => {
         const constituents = type.isUnionType() ? type.getTypes() : [type];
@@ -148,7 +149,7 @@ const readModel = (checker: Checker, kept: Record.ReadonlyRecord<string, { reado
             const [fields, methods] = Array.partition(checker.getDeclaredTypeOfSymbol(symbol).getProperties(), (each) => (hasFlag(each, SymbolFlags.Method) ? Result.fail(each) : Result.succeed(each)));
             return enumerations ? Result.failVoid : Result.succeed({ fields: Record.fromIterableWith(fields, (each) => [each.name, field(each)] as const), methods: Record.fromIterableWith(methods, (each) => [each.name, parameters(each)] as const) });
         }),
-        enumerations: Record.keys(Record.filter(kept, Struct.get('enumerations'))),
+        enumerations: Record.filterMap(kept, ({ symbol, enumerations }) => (enumerations ? Result.succeed(Array.map(listEnumerators(checker, symbol, enumeration), Struct.get('name'))) : Result.failVoid)),
     };
 };
 const readName = (symbol: TypeScriptSymbol) => (hasFlag(symbol, SymbolFlags.TypeLiteral) ? Option.filter(Option.fromUndefinedOr(symbol.declarations[0]?.resolve()?.parent), isTypeAliasDeclaration).pipe(Option.map((node) => node.name.text)) : Option.some(symbol.name));
@@ -204,7 +205,7 @@ const readTypeScript = Effect.fnUntraced(function* (compiler: Option.Option<{ re
         return {
             check,
             catalog: yield* Effect.cached(Effect.map(declarations, ({ enumeration, kept }) => Declaration.catalog(kept, readDeclaration(checker, enumeration), Struct.get('enumerations')))),
-            model: Effect.map(declarations, ({ kept }) => readModel(checker, kept)),
+            model: Effect.map(declarations, (listed) => readModel(checker, listed)),
         };
     });
 });

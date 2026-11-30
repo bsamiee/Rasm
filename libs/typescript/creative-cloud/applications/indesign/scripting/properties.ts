@@ -6,7 +6,7 @@ import { TextStyle } from '@rasm/typography/style/text';
 import { UxpHost } from '@rasm/uxp/plugin';
 import type { EventListener, FindChangeDropShadowSetting, FindChangeInnerShadowSetting, InDesignDOMObject, MenuAction } from 'adobe:indesign';
 import { Array, Cause, Effect, Function, flow, identity, Match, Number, Option, Predicate, Record, Result, Schema, SchemaAST, Struct } from 'effect';
-import { collection, enumeration, enumerator, InDesign, nothing, owning } from '#/scripting/application';
+import { collection, enumerator, InDesign, nothing, owning } from '#/scripting/application';
 import { collect, referenceUnsafe } from '#/scripting/specifiers';
 import { STYLISTIC_SETS } from '#/text/features';
 
@@ -133,9 +133,9 @@ const file = (owner: InDesignDOMObject<unknown>, field: string) =>
 // --- [WRITES]
 
 const member = Effect.fnUntraced(function* (kind: string, name: string) {
-    const { members, declared } = yield* InDesign;
-    const found = yield* Effect.fromOption(enumeration(kind), () => Unmatched.of({ subject: 'enumeration', query: Option.some(kind), candidates: declared.enumerations }));
-    return yield* Unmatched.single(members(found), `${kind} member`, Option.some(name), (each) => [each.toString()]);
+    const { members, isEnumeration, declared } = yield* InDesign;
+    const known = yield* Effect.fromOption(Option.liftPredicate(kind, isEnumeration), () => Unmatched.of({ subject: 'enumeration', query: Option.some(kind), candidates: Record.keys(declared.enumerations) }));
+    return yield* Unmatched.single(members(known), `${kind} member`, Option.some(name), (each) => [each.toString()]);
 });
 const object = Effect.fnUntraced(function* (kind: string, name: string, target: unknown) {
     const host = yield* InDesign;
@@ -154,7 +154,13 @@ const decode =
                 Array.match(named, {
                     onEmpty: () => Effect.succeed<unknown>(text),
                     onNonEmpty: (kinds) =>
-                        Effect.forEach(kinds, (kind) => Effect.flip(Effect.map(Option.isSome(enumeration(kind)) ? member(kind, text) : object(kind, text, target), Array.of))).pipe(
+                        Effect.forEach(
+                            kinds,
+                            Effect.fnUntraced(function* (kind: string) {
+                                const { isEnumeration } = yield* InDesign;
+                                return yield* Effect.flip(Effect.map(isEnumeration(kind) ? member(kind, text) : object(kind, text, target), Array.of));
+                            }),
+                        ).pipe(
                             Effect.map((missed) => Unmatched.of({ subject: missed.map(({ subject }) => subject).join(' or '), query: Option.some(text), candidates: missed.flatMap(({ candidates }) => candidates) })),
                             Effect.flip,
                             Effect.map(Array.headNonEmpty),
