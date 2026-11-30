@@ -1,133 +1,50 @@
 # [HOSTS]
 
-Covers the toolchain behind each build family, Objective-C++ owners under ARC, and the Rhino SDK and Unreal Engine dialects, each fact read from the toolchain file or host source stating it.
+Covers each build family's toolchain, Objective-C++ under ARC, and Rhino SDK and Unreal Engine dialects, each fact read from the CMake file, SDK header, or engine source stating it.
 
 ## [01]-[BUILD_FAMILIES]
 
-Families are CMake presets over `.config/cmake/toolchains/<family>.cmake`, and the packages a member requires select its default family:
+Families are configure presets of `CMakePresets.json` whose vcpkg triplet `.config/cmake/triplets/<family>.cmake` chainloads `.config/cmake/toolchains/<family>.cmake`, and each preset fixes one configuration:
 
-| [INDEX] | [FAMILY] | [PRESETS]                                            | [DEFAULT_FOR]                          |
-| :-----: | :------- | :--------------------------------------------------- | :------------------------------------- |
-|  [01]   | `llvm`   | `default`, `release`, `asan`, `tsan`, `fuzz`, `lint` | Members requiring no host SDK          |
-|  [02]   | `xcode`  | `xcode`, `xcode-lint`                                | Members requiring a Rhino or macOS SDK |
-|  [03]   | `unreal` | `unreal`                                             | Packages a `.uplugin` names            |
+| [INDEX] | [PRESET]     | [FAMILY] | [CONFIGURATION]  | [ADDS]                                        |
+| :-----: | :----------- | :------- | :--------------- | :-------------------------------------------- |
+|  [01]   | `default`    | `llvm`   | `Debug`          | `ctest` suites                                |
+|  [02]   | `release`    | `llvm`   | `Release`        | Suites, `bench` benchmarks, `TXZ` package     |
+|  [03]   | `asan`       | `llvm`   | `RelWithDebInfo` | Sanitizers `address;undefined`                |
+|  [04]   | `tsan`       | `llvm`   | `RelWithDebInfo` | Sanitizer `thread`                            |
+|  [05]   | `fuzz`       | `llvm`   | `RelWithDebInfo` | Sanitizers `fuzzer-no-link;address;undefined` |
+|  [06]   | `lint`       | `llvm`   | `Debug`          | `clang-tidy` launchers                        |
+|  [07]   | `unreal`     | `unreal` | `Release`        | C++20, a build folder per engine root         |
+|  [08]   | `xcode`      | `xcode`  | `RelWithDebInfo` | Packages `macos_sdk`, `rhino_sdk_cpp`         |
+|  [09]   | `xcode-lint` | `xcode`  | `Debug`          | Both packages, `clang-tidy` launchers         |
 
-- Default workflows are the first whose `CMAKE_DISABLE_FIND_PACKAGE_<P>` disables no package a member names in `find_package(<P> REQUIRED)`, `rhino_sdk_cpp` and `macos_sdk` enabled in `xcode` alone
-- `llvm` links `libc++.a` behind `-Wl,-load_hidden,` with `-lc++abi` on macOS, so each binary holds a private standard library no other binary shares
-- `xcode` compiles with `/usr/bin/clang++` against `/usr/lib/libc++.1.dylib`, the copy Rhino and Apple frameworks load, for each architecture the `target_info` of the SDK's `OpenNURBS.tbd` lists (arm64) at the `MACOSX_DEPLOYMENT_TARGET` of `.config/xcode.xcconfig`
-- `rhino_sdk_cpp::RhCore` carries the SDK's defines, `-fobjc-arc`, `-fno-operator-names`, and its force-included headers to Objective-C++ units alone, so every Rhino unit is a `.mm` file
-- `unreal` compiles `-fno-rtti` with `-fvisibility-ms-compat` and `-fvisibility-inlines-hidden`
-- `unreal` builds universal `arm64;x86_64` at the deployment target of the engine's `Mac_SDK.json` on macOS, and with the engine's clang and libc++ on Linux
-- Toolchain files set the standard library, hardening, and sanitizers through `*_FLAGS_INIT`, reaching every unit and `try_compile`, so a member's CMake names no `-stdlib`, `_LIBCPP_*`, or `-fsanitize` flag
+- Members build first in the earliest workflow preset whose configure preset disables no package their `find_package(<P> REQUIRED)` names (`products/developer/nx/cmake/plugin.ts`)
+- `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_macos_sdk` and `_rhino_sdk_cpp`, and `xcode` clears both, so a member requiring either builds in `xcode` alone under tag `os:darwin`, and a portable member builds in every family, `default` first
 - `xcode` and `unreal` configure `BUILD_TESTING` off, so `ctest` suites build in `llvm` alone
+- `tree` sets `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, in code `llvm` alone builds
+- `tree` sets `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS`, so each header of a member's file sets compiles alone and includes every header it names
+- Members take `.config/cmake/package.cmake`'s warning set as target options, raised to errors by root `CMAKE_COMPILE_WARNING_AS_ERROR`, so a member's CMake names no warning flag
+
+### [01.1]-[TOOLCHAINS]
+
+Toolchain files set standard library, hardening, and sanitizer flags through `CMAKE_<LANG>_*_INIT` variables, which reach every unit, every `try_compile`, and each vcpkg port a family's triplet builds static and release with that toolchain:
+- `llvm` runs the first `clang++` on `PATH`, mise's LLVM row, with `-nostdlib++`
+- `llvm` links `libc++.a` through `-Wl,-load_hidden,` beside `-lc++abi` on macOS, so each binary holds a private standard library
+- `llvm` links `libc++.a` and `libc++abi.a` through LLD, compiler-rt, and libunwind on Linux
+- `xcode` runs `/usr/bin/clang++` against `/usr/lib/libc++.1.dylib`, the copy Rhino and Apple frameworks load, for each architecture `OpenNURBS.tbd` lists in `target_info`, at `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET`
+- `unreal` runs `/usr/bin/clang++` and system libc++ on macOS, universal `arm64;x86_64` at the engine's `Mac_SDK.json` `DeploymentTarget`
+- On Linux, `unreal` runs clang and libc++ of the engine SDK `Linux_SDK.json` names, under `-nostdinc++`
+- `unreal` compiles `-fno-rtti`, `-fvisibility-ms-compat`, and `-fvisibility-inlines-hidden`, as Unreal Build Tool compiles modules
+- `.config/cmake/hardening.cmake` gives `llvm` and `xcode` `-fstack-protector-strong`, `-fstrict-flex-arrays=3`, and `-Wl,-dead_strip` on macOS, and fills locals by `-ftrivial-auto-var-init=pattern` under `Debug` and `=zero` elsewhere
+- `_LIBCPP_HARDENING_MODE` takes `_LIBCPP_HARDENING_MODE_DEBUG` under `Debug` and every sanitizer preset, `_LIBCPP_HARDENING_MODE_EXTENSIVE` elsewhere
+- Extensive mode keeps libc++'s bounds, input-range, and null checks and drops its internal and semantic-requirement checks (`__assert`)
+- Members name no `-stdlib`, `_LIBCPP_*`, or `-fsanitize` flag, as a flag one target adds misses `try_compile` and the ports it links
 
 ## [02]-[OBJECTIVE_CPP]
 
-Framework calls sit in `.mm` units of `xcode` packages, and an owner of framework objects is a C++ class whose Objective-C members ARC retains on copy and releases on destruction:
-
-```objective-c++
-#import <Metal/Metal.h>
-#import <MetalPerformanceShaders/MetalPerformanceShaders.h>
-#import <MetalPerformanceShadersGraph/MetalPerformanceShadersGraph.h>
-
-#include <cstdint>
-
-namespace rasm::tensors {
-
-namespace {
-
-[[nodiscard]] auto compile_scan(id<MTLDevice> device, MPSShape* shape) -> MPSGraphExecutable* {
-    MPSGraph* const graph = [MPSGraph new];
-    MPSGraphTensor* const input = [graph placeholderWithShape:shape dataType:MPSDataTypeFloat32 name:nil];
-    return [graph compileWithDevice:[MPSGraphDevice deviceWithMTLDevice:device]
-                              feeds:@{input : [[MPSGraphShapedType alloc] initWithShape:shape dataType:MPSDataTypeFloat32]}
-                      targetTensors:@[ [graph cumulativeSumWithTensor:input axis:0 name:nil] ]
-                   targetOperations:nil
-              compilationDescriptor:nil];
-}
-
-}
-
-class Scan {
-public:
-    Scan(id<MTLDevice> device, std::uint32_t count)
-        : shape_{@[ @(count) ]}, executable_{compile_scan(device, shape_)} {}
-
-    [[nodiscard]] auto encode(id<MTLCommandBuffer> commands, id<MTLBuffer> input, id<MTLBuffer> output) const -> id<MTLCommandBuffer> {
-        @autoreleasepool {
-            MPSCommandBuffer* const encoding = [MPSCommandBuffer commandBufferWithCommandBuffer:commands];
-            [executable_ encodeToCommandBuffer:encoding
-                                   inputsArray:@[ [[MPSGraphTensorData alloc] initWithMTLBuffer:input shape:shape_ dataType:MPSDataTypeFloat32] ]
-                                  resultsArray:@[ [[MPSGraphTensorData alloc] initWithMTLBuffer:output shape:shape_ dataType:MPSDataTypeFloat32] ]
-                           executionDescriptor:nil];
-            return encoding.rootCommandBuffer;
-        }
-    }
-
-private:
-    MPSShape* shape_;
-    MPSGraphExecutable* executable_;
-};
-
-}
-```
-
-`Scan` compiles one `MPSGraph` cumulative sum per element count and encodes it on each command buffer its caller passes, and the graph and its placeholder end with `compile_scan`, as the executable runs without them. `MPSCommandBuffer.h` states that an encode through an `MPSCommandBuffer` can call `commitAndContinue`, which commits the caller's `MTLCommandBuffer` and continues on a new one, and Microsoft.macOS 26.0 binds `MPSCommandBuffer` with neither its initializer from a command buffer nor `rootCommandBuffer`, so `encode` wraps the caller's buffer and returns the live root buffer the caller encodes on and commits. Array literals and the result array `encodeToCommandBuffer:` returns are autoreleased, and the pool releases them as `encode` returns, ARC retaining the returned buffer first.
-- Framework headers enter through `#import <Framework/Framework.h>`, and the unit links the matching `macos_sdk::<Framework>` imported target
-- Face parameters holding framework objects are `void*`, and `__bridge` casts them to and from `id<Protocol>` with no retain count change
-- Strong locals and members assigned from a `__bridge` cast retain, so an object a call borrows stays alive while a local or member holds it
-- Objects leaving through `(__bridge void*)` keep their +0 count, and their C# reader wraps them unowned (`Runtime.GetINativeObject<T>(handle, owns: false)`)
-
-## [03]-[RHINO_BUILD]
-
-Rhino units compile with the settings McNeel's `XCConfig` files give plug-ins, read from the SDK at the tag `RhinoVersion` pins:
-- `Base.xcconfig` sets `GCC_INPUT_FILETYPE = sourcecode.cpp.objcpp` and `CLANG_ENABLE_OBJC_ARC = YES`, and `RhinoSdkDisplayPipeline.h` declares `GetMetalDevice()` returning `id<MTLDevice>` under `__OBJC__` and `void*` elsewhere, so a `.cpp` unit reads another declaration than a `.mm` unit
-- `rhinoSdkStdafxPreamble.h` enters first and stops the build with `#error` when MFC headers precede it, then `rhinoSdk.h`, `RhRdkHeaders.h`, and `rhinoSdkChecks.h` follow, the order the SDK `README.md` force-includes
-- Defines `ON_COMPILER_CLANG`, `ON_RUNTIME_APPLE`, `RHINO_APPLE=1`, `_GNU_SOURCE`, `MY_ZCALLOC`, `Z_PREFIX`, `_UNICODE`, `RHINO_V6_READY`, and `RHINO_THIRD_PARTY_OSX_PLUGIN_COMPILE` come from `Debug.xcconfig` and `Release.xcconfig` through the imported target, and code tests none of them
-- `lib/` holds `.tbd` stubs of `RhCore`, `OpenNURBS`, and `RhMaterialEditor` listing exports and install names, and Rhino loads the frameworks at run time, so a member no stub exports fails the link
-- `RHINO_SDK_CLASS` and `RHINO_SDK_FUNCTION` expand to `visibility("default")` on macOS and mark what the stubs export, and a class the headers only forward-declare (`CRhUserInterfaceObjectPrivate`) stays out of reach
-
-## [04]-[RHINO_TYPES]
-
-openNURBS `ON_` types hold geometry and values, `CRhino` classes hold the running application, and each SDK container enters standard ranges at its call:
+Rhino units are Objective-C++ under ARC, and SDK headers declare framework types for them under `__OBJC__`, which a face entry bridges to `void*`:
 
 ```cpp rhino
-#include <algorithm>
-#include <optional>
-#include <span>
-
-namespace rasm::rhino {
-
-#pragma clang unsafe_buffer_usage begin
-template <typename Element>
-[[nodiscard]] auto elements_of(const ON_SimpleArray<Element>& array [[clang::lifetimebound]]) noexcept -> std::span<const Element> {
-    return {array.Array(), array.UnsignedCount()};
-}
-#pragma clang unsafe_buffer_usage end
-
-[[nodiscard]] inline auto highest_of(const ON_Polyline& polyline) -> std::optional<ON_3dPoint> {
-    const auto points = elements_of(polyline);
-    return points.empty() ? std::nullopt : std::optional{std::ranges::max(points, {}, &ON_3dPoint::z)};
-}
-
-}
-```
-
-`ON_Polyline` derives from `ON_3dPointArray`, an `ON_SimpleArray<ON_3dPoint>`, so `elements_of` deduces its element type through the base. `ON_SimpleArray` and `ON_ClassArray` expose `Array()` and `UnsignedCount()` and no iterator, and one region per array template spans a pointer and count that come from one container, where a C face's pair comes from its caller.
-- `ON_3dPoint`, `ON_Xform`, and `ON_UUID` copy through defaulted members, so they pass by value or `const&` and convert to face aggregates through `std::bit_cast`
-- `ON_SimpleArray` moves elements with `onrealloc` and holds trivially copyable elements alone, and `ON_ClassArray` constructs, copies, and destroys its elements
-- `ON_Object` descendants are polymorphic, and `Duplicate()` returns a heap deep copy the caller owns
-- `ON_wString` holds `wchar_t` text, UTF-32 on macOS and UTF-16 on Windows, and some macOS SDK functions return UTF-16 in 4-byte units
-- UTF-8 enters an `ON_wString` through its `const char*` constructor and leaves through `ON_String(const ON_wString&)`, and SDK calls take `L"..."` literals
-
-## [05]-[RHINO_OWNERSHIP]
-
-SDK signatures state each transfer, and Rasm code moves ownership only where a declaration's remark states it:
-
-```cpp rhino
-#include <stddef.h>
-#include <stdint.h>
-
 extern "C" {
 
 typedef enum RasmRhinoStatus {
@@ -143,47 +60,135 @@ typedef enum RasmRhinoStatus {
 typedef struct RasmRhinoMetal {
     void* _Nonnull device;
     void* _Nonnull queue;
-    void* _Nonnull encoder;
 } RasmRhinoMetal;
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_metal(void* _Nonnull pipeline, RasmRhinoMetal* _Nonnull metal);
-
 }
 
 RasmRhinoStatus rasm_rhino_display_metal(void* _Nonnull pipeline, RasmRhinoMetal* _Nonnull metal) noexcept {
     CRhinoDisplayPipeline& display = *static_cast<CRhinoDisplayPipeline*>(pipeline);
-    id<MTLDevice> const device = display.GetMetalDevice();
-    id<MTLRenderCommandEncoder> const encoder = display.GetMetalRenderCommandEncoder();
-    if (device == nil) {
+    const id<MTLDevice> device = display.GetMetalDevice();
+    const id<MTLCommandQueue> queue = display.GetMetalCommandQueue();
+    if (device == nil || queue == nil) {
         return RasmRhinoStatusUnsupported;
     }
-    if (encoder == nil) {
-        return RasmRhinoStatusDeclined;
-    }
-    *metal = {.device = (__bridge void*)device, .queue = (__bridge void*)display.GetMetalCommandQueue(), .encoder = (__bridge void*)encoder};
+    *metal = {.device = (__bridge void*)device, .queue = (__bridge void*)queue};
     return RasmRhinoStatusDone;
 }
 ```
 
-`pipeline` is the `CRhinoDisplayPipeline*` that RhinoCommon's `Interop.NativeNonConstPointer(DisplayPipeline)` returns. `RhinoSdkDisplayPipeline.h` returns device, queue, and encoder at +0, the encoder valid inside a conduit callback alone and ended by Rhino, so the entry refuses `Unsupported` off Metal and `Declined` outside a frame, and its caller draws within the callback it called from, never calling `endEncoding`.
+`RhinoSdkDisplayPipeline.h` forward-declares the Metal protocols and declares `GetMetalDevice()` and `GetMetalCommandQueue()` returning `id<MTLDevice>` and `id<MTLCommandQueue>` under `__OBJC__` and `void*` elsewhere, so a `.cpp` unit sees `void*` where a `.mm` unit sees the protocol type. Both return +0 objects Rhino keeps, nil where its pipeline draws on another technology, and `(__bridge void*)` passes each on with no retain, so C# wraps each unowned (`Runtime.GetINativeObject<T>(handle, owns: false)`) for one call.
+- `__bridge` casts transfer no ownership, and a strong local or member assigned from one retains its object while it holds it
+- `__bridge_retained` (`CFBridgingRetain`) hands its reader a +1 to balance and `__bridge_transfer` (`CFBridgingRelease`) hands ARC a +1 it releases
+- ARC gives a C++ class holding a `__strong` member non-trivial copy, move, and destruction
+- Such a class is no `std::bit_cast` source, `ON_SimpleArray` element, or face aggregate
+- ARC retains a returned value as its `return` evaluates, before leaving each scope, so a function returns from inside `@autoreleasepool` with its result alive
+- Framework headers the SDK leaves out enter through `#import <Framework/Framework.h>`, and a unit calling a framework class or function links its `macos_sdk::<Framework>` imported target
+- `IRhRdkRenderWindow.h` imports `<Metal/Metal.h>` into every Rhino unit through the force-included `RhRdkHeaders.h`
+- `.config/cmake/package.cmake` gives each Objective-C++ member unit `-fobjc-arc` with its ARC and selector warnings
+
+## [03]-[RHINO_BUILD]
+
+Rhino units compile with settings McNeel's `XCConfig` files give plug-ins, which `.config/cmake/Findrhino_sdk_cpp.cmake` reads from `$RHINO_SDK_CPP_ROOT`, where mise installs the newest `rhino_sdk_cpp` tag:
+- RhinoCommon keeps its NuGet `RhinoVersion` apart from that tag, so a native feature requires the tag's Rhino release
+- `Base.xcconfig` compiles every source as Objective-C++ (`GCC_INPUT_FILETYPE = sourcecode.cpp.objcpp`) under ARC, and `rhino_sdk_cpp::RhCore` carries `-fobjc-arc`, `-fno-operator-names`, and its force-includes to `OBJCXX` units alone, so every Rhino unit is a `.mm` file
+- `-fno-operator-names` keeps `or` from being a reserved word, as `Base.xcconfig` states, so `and`, `or`, and `not` are identifiers in Rhino units and code spells `&&`, `||`, and `!`
+- Force-includes name `rhinoSdkStdafxPreamble.h`, `rhinoSdk.h`, `RhRdkHeaders.h`, and `rhinoSdkChecks.h` in `README.md`'s order, and `rhinoSdkStdafxPreamble.h` stops a build with `#error` where an MFC header precedes it
+- Defines come from the `GCC_PREPROCESSOR_DEFINITIONS` row of `Debug.xcconfig` under `Debug` and of `Release.xcconfig` elsewhere, read at configure time, `Debug` adding `_DEBUG=1` and `ON__DEBUG` and `Release` adding `NDEBUG=1`, and code tests none of them
+- `RHINO_SDK_VERSION` and `RHINO_SDK_SERVICE_RELEASE` exist after `#define RHINO__SDK__VERSION__DEFINITION__`, `#include "rhinoSdkVersion.h"`, and `#undef RHINO__SDK__VERSION__DEFINITION__`, the form `rhinoSdkPlugInDeclare.h` writes, as `rhinoSdkVersion.h` stops with `#error` otherwise
+- Running values of both come from `RhinoSdkVersion()` and `RhinoSdkServiceRelease()` of `rhinoSdkUtilities.h`
+- `lib/` holds `.tbd` stubs of `RhCore`, `OpenNURBS`, and `RhMaterialEditor` stating `arm64-macos`, exports, and `@rpath` install names
+- Rhino loads the frameworks at run time, so a member no stub exports fails the link
+- `RHINO_SDK_CLASS`, `RHINO_SDK_DATA`, and `RHINO_SDK_FUNCTION` expand to `visibility("default")` on macOS, and a class the headers only forward-declare (`CRhUserInterfaceObjectPrivate`) stays out of reach
+- Exports a stub lists and no header declares (`RhUseDimensionLayer`, `ToMetalFloatFormat`) stay out, as no declaration states their contract
+- Dimension layers come from the declared `CRhinoDocProperties::UseDimensionLayer` and `DimensionLayerId`
+
+## [04]-[RHINO_TYPES]
+
+openNURBS `ON_` types hold geometry and values, `CRhino` classes hold the running application, and openNURBS arrays are contiguous ranges standard code reads in place:
+
+```cpp rhino
+#include <algorithm>
+#include <optional>
+#include <span>
+
+namespace rasm::rhino {
+
+inline auto highest_of(std::span<const ON_3dPoint> points) -> std::optional<ON_3dPoint> { return points.empty() ? std::nullopt : std::optional{std::ranges::max(points, {}, &ON_3dPoint::z)}; }
+
+inline auto rise_of(const ON_Polyline& profile, const ON_Plane& plane) -> std::optional<double> {
+    return highest_of(profile).transform([&plane](const ON_3dPoint& apex) { return plane.DistanceTo(apex); });
+}
+
+}
+```
+
+`opennurbs_array.h` declares `begin` and `end` returning element pointers on `ON_SimpleArray` and `ON_ClassArray`, so each is a contiguous sized range: `ON_Polyline`, an `ON_3dPointArray` over `ON_SimpleArray<ON_3dPoint>`, converts to `std::span<const ON_3dPoint>` at the call, and algorithms and views take SDK arrays with no pointer and count or `unsafe_buffer_usage` region. `ON_Plane::DistanceTo` is signed along the plane's z axis, so `rise_of` reads an arch profile's rise above its span plane.
+- `ON_SimpleArray` relocates elements through `onrealloc`, copies them through `memcpy`, and zeroes each `AppendNew` element, so it holds trivially copyable elements alone
+- `ON_ClassArray` constructs, assigns, and destroys its elements yet relocates them as bytes through `onrealloc`
+- Elements pointing into themselves sit in an `ON_ObjectArray`, which calls `MemoryRelocate` on each `ON_Object` after a move
+- `ON_wString` holds `wchar_t` text in `ON_WCHAR_T_ENCODING`, UTF-32 on macOS, and `opennurbs_string.h` states some macOS SDK functions return UTF-16 in 4-byte units
+- UTF-8 enters an `ON_wString` through its `const char*` constructor and leaves through `ON_String(const ON_wString&)`, and SDK calls take `L"..."` literals
+
+## [05]-[RHINO_OWNERSHIP]
+
+SDK signatures and remarks state each transfer, and Rasm code moves ownership where a declaration's remark states it:
+
+```cpp rhino
+#include <array>
+#include <cstdint>
+#include <expected>
+#include <mdspan>
+#include <utility>
+
+namespace rasm::rhino {
+
+enum class Refusal : std::uint8_t {
+    Declined,
+    Outside,
+};
+
+using Texels = std::mdspan<const std::array<std::uint16_t, 4>, std::dims<2>>;
+
+inline auto composite(CRhinoDisplayPipeline& pipeline, CRhinoCacheHandle& cache, Texels texels) -> std::expected<void, Refusal> {
+    if (!std::in_range<int>(texels.extent(0)) || !std::in_range<int>(texels.extent(1))) {
+        return std::unexpected{Refusal::Outside};
+    }
+    const auto width = static_cast<int>(texels.extent(1));
+    const auto height = static_cast<int>(texels.extent(0));
+    auto* const engine = pipeline.Engine();
+    return engine != nullptr && engine->DrawBitmap(texels.data_handle(), width, height, CRhinoDisplayEngine::PixelFormat::RGBA16F, 0, 0, width, height, 0, false, &cache)
+               ? std::expected<void, Refusal>{}
+               : std::unexpected{Refusal::Declined};
+}
+
+}
+```
+
+`composite` draws a frame-sized pass C# rendered on Rhino's Metal device into a shared-storage buffer, its rows top first and its texels half-float RGBA, tightly packed as `layout_right` and a row stride of 0 state. `Engine()` returns its pipeline's engine, null until one exists, and `DrawBitmap` takes `pixels` as an `[in]` parameter and keeps each uploaded bitmap in `cache` between calls (`RhinoSdkDisplayEngine.h`), so a caller keeps one `CRhinoCacheHandle` per drawn image across frames. `CRhinoCacheHandle` holds `std::shared_ptr` members and defaults its copy, so a copied handle shares its cache.
 - Pointer overloads adopt and reference overloads copy: `~CRhinoCurveObject()` deletes the curve `SetCurve(ON_Curve*)` takes, and `SetCurve(const ON_Curve&)` copies its argument
-- `CRhinoDoc::AddObject` takes an object created by `new`, and `AddCurveObject` and its siblings create one from a copy of the geometry they take by reference
-- Heap geometry leaving for C# is adopted by `Interop.CreateFromNativePointer`, which RhinoCommon documents as taking control of its lifetime
-- Lookups lend: `CRhinoObject::FromRuntimeSerialNumber` and `FromId` return `const CRhinoObject*` the document owns, held for the call that looked it up
-- `FromRuntimeSerialNumber` finds deleted objects and `FromId` does not, so a lookup by serial tests `IsDeleted()`
-- Shared SDK state arrives as `std::shared_ptr` (`CRhinoObject::GetMeshes` returns `std::vector<std::shared_ptr<const ON_Mesh>>`), copied where kept and read by `const&` elsewhere
+- `CRhinoDoc::AddObject` takes an object created by `new`, and `AddCurveObject` and its siblings add a copy of geometry their caller keeps and deletes
+- `Duplicate()` of an `ON_Object` descendant returns a heap deep copy its caller owns
+- Lookups lend: `CRhinoObject::FromRuntimeSerialNumber` and `FromId` return a `const CRhinoObject*` its document owns, held for the call that looked it up
+- Documents and objects kept past a call are runtime serials, as `rhinoSdkDoc.h` states documents can be deleted unexpectedly
+- `FromRuntimeSerialNumber` finds deleted objects and `FromId` misses them, so a lookup by serial tests `IsDeleted()`
+- Shared SDK state arrives as `std::shared_ptr` (`GetMeshes` returns `std::vector<std::shared_ptr<const ON_Mesh>>`), copied where kept and read by `const&` elsewhere
+- Display attributes save through `CDisplayPipelineAttributes`'s copy constructor and restore through its `operator=`, as `PopDisplayAttrs` is protected
 
 ## [06]-[RHINO_THREADS]
 
-Rhino calls plug-in code on its main thread, and a document changes only where the SDK states the change is safe:
-- Event watcher overrides record what happened and change no document, as `rhinoSdkEventWatcher.h` names `CRhinoIsIdle::Notify` the one safe place for the change
+Rhino states where plug-in code changes a document:
+- Event watcher overrides record what happened and change no document, as `rhinoSdkEventWatcher.h` names `CRhinoIsIdle::Notify` the only place a document change is safe
 - User interface object handlers change a document through `RunCommand`, which runs `OnRunCommand` inside a command
-- Worker threads read values copied out of SDK objects (`ON_3dPoint` arrays, serial numbers), never a `CRhino` pointer
+- Worker threads read values copied out of SDK objects (point arrays, serials), never a `CRhino` pointer
 
 ## [07]-[UNREAL]
 
-Headers a plug-in module includes compile under Unreal Build Tool's settings, and `cpp:unreal` holds every route into a running engine:
-- `CppStandardVersion.Default` is `Cpp20`, and `CppCompileEnvironment` defaults `bUseRTTI`, `bEnableExceptions`, and `bEnableObjCAutomaticReferenceCounting` to `false`
-- Headers a module includes declare no `dynamic_cast`, `typeid`, `throw`, `import`, or member past C++20
-- Objective-C++ inside a module runs manual reference counting unless its `ModuleRules` set `bEnableObjCAutomaticReferenceCounting`, which bars shared precompiled headers for it
-- Packages a plug-in builds compile in `unreal` against the engine's standard library, so a type crossing between package and module has one layout
+Unreal Build Tool compiles a plug-in's modules, and family `unreal` compiles packages a plug-in builds to match, each fact read from an installed engine's `UnrealBuildTool` source:
+- `CppStandardVersion` sets `Default`, `EngineDefault`, and `Minimum` to `Cpp20`, with `Cpp23` experimental, so headers a module includes hold C++20 members alone
+- `CppCompileEnvironment` defaults `bUseRTTI` to false, compiled `-fno-rtti`, and `bHideSymbolsByDefault` to true, compiled `-fvisibility-ms-compat -fvisibility-inlines-hidden`, the flags `unreal.cmake` repeats
+- `bEnableExceptions` defaults to false, compiled `-fno-exceptions` on Linux, yet `MacToolChain.cs` compiles every Mac module `-fexceptions`, so exception support differs by platform and package code throws on neither
+- `AppleToolChain.cs` compiles each Mac module source `-x objective-c++`, and `bEnableObjCAutomaticReferenceCounting` defaults to false, so a header a module includes compiles as Objective-C++ under manual reference counting
+- `ModuleRules.cs` states a module setting `bEnableObjCAutomaticReferenceCounting` takes no shared precompiled header, as those compile without ARC
+- Modules and packages compile against one libc++, Xcode's on macOS (`AppleToolChain.cs`) and the engine SDK's on Linux (`LinuxToolChain.cs`)
+- Types crossing between a package and a module keep one layout, as both read that libc++
