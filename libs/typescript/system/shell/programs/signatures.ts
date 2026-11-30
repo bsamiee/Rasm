@@ -257,9 +257,9 @@ const signatures: readonly Row[] = [
     {
         name: 'sh',
         aliases: ['bash', 'zsh', 'dash', 'ksh', 'mksh'],
-        flags: [...flag('none', '-c', '-s', '-i', '-e', '-u', '-x', '-n'), ['none', '-l', '--login'], ['one', '-o'], ['none', '-v', '--verbose']],
-        operands: [{ roles: ['shell'], count: 'one', when: ['-c'] }, { ...word, count: 'optional', when: ['-c'] }, { ...program, count: 'optional', unless: ['-c', '-s'] }, words],
-        input: { roles: ['shell'], unless: ['-c'] },
+        flags: [...flag('none', '-c', '-s', '-i', '-e', '-u', '-x', '-n', '--version', '--help'), ['none', '-l', '--login'], ['one', '-o'], ['none', '-v', '--verbose']],
+        operands: [{ roles: ['shell'], count: 'one', when: ['-c'] }, { ...word, count: 'optional', when: ['-c'] }, { ...program, count: 'optional', unless: ['-c', '-s', '--version', '--help'] }, words],
+        input: { roles: ['shell'], unless: ['-c', '--version', '--help'] },
         interspersed: false,
     },
     { name: 'python', aliases: ['python3'], flags: flag('rest', '-c', '-m'), values: { '-c': code }, ...interpret(['-c', '-m'], words) },
@@ -330,7 +330,7 @@ const signatures: readonly Row[] = [
         operands: [{ roles: ['assignment'], count: 'rest' }, command],
         interspersed: false,
     },
-    { name: 'xargs', values: { '-I': { roles: ['placeholder'] }, '-J': { roles: ['placeholder'] }, '-a': file }, operands: toggle({ ...command, appends: true }, command, '-I'), interspersed: false, input: { roles: ['command'], unless: ['-a'] } },
+    { name: 'xargs', flags: [['one', '-a', '--arg-file']], values: { '-I': { roles: ['placeholder'] }, '-J': { roles: ['placeholder'] }, '-a': file }, operands: toggle({ ...command, appends: true }, command, '-I'), interspersed: false, input: { roles: ['command'], unless: ['-a'] } },
     {
         name: 'parallel',
         flags: [
