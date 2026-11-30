@@ -56,7 +56,7 @@ const programs: Table = {
         program: 'brew',
         path: [['install', 'reinstall', 'tap']],
         decide: (brew) =>
-            Array.isReadonlyArrayNonEmpty(brew.operands)
+            Array.isReadonlyArrayNonEmpty(brew.operands) && !brew.has('-n', '--dry-run')
                 ? [
                       {
                           subject: brew.label,
