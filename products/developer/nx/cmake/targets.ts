@@ -8,17 +8,18 @@ import { configured, PACKAGING, REGISTRY, type Tree, WORKING, type Workflow } fr
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SHELL = /\$env\{(?<name>\w+)\}|[\\"`$]/gu;
+const ENVIRONMENT = '$env{';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const shelled = (word: string) => (word.includes('$env{') ? `"${word.replaceAll(SHELL, (held: string, name: string | undefined) => (name === undefined ? `\\${held}` : `\${${name}}`))}"` : quoteShellArg(word));
+const shelled = (word: string) => (word.includes(ENVIRONMENT) ? `"${word.replaceAll(SHELL, (held: string, name: string | undefined) => (name === undefined ? `\\${held}` : `\${${name}}`))}"` : quoteShellArg(word));
 
 const line = (argv: readonly string[]) => argv.map(shelled).join(' ');
 
 const memberInputs = (tree: Tree, member: Tree['members'][number], head: Workflow, stated: TargetConfiguration['inputs']) => [
     ...(stated ?? ['{projectRoot}/**/*']),
     ...tree.inputs.filter((file) => !tree.members.some(({ root }) => root !== tree.root && root !== member.root && inside(root)(file))).map(templated('.')),
-    ...head.inputs.map(templated('.')),
+    ...head.inputs.map((file) => (file.includes(ENVIRONMENT) ? { runtime: line(['cmake', '-E', 'cat', file]) } : templated('.')(file))),
     { runtime: 'cmake --version' },
     ...Array.fromNullishOr(head.toolchain).map((file) => ({ runtime: line(['cmake', `-DTOOLCHAIN=${file}`, '-P', tree.identifier]) })),
     ...(tree.inputs.some((file) => posix.basename(file) === REGISTRY.manifest) ? [{ runtime: 'vcpkg version' }] : []),
