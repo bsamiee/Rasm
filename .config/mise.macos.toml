@@ -12,10 +12,6 @@ COLIMA_PROFILE                        = "rasm"
 DOCKER_HOST                           = "unix://{{ env.COLIMA_HOME }}/{{ env.COLIMA_PROFILE }}/docker.sock"
 TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE = "/var/run/docker.sock"
 
-# --- [SERVICES]
-
-CLOUDSDK_PYTHON = "python3"
-
 # --- [GHIDRA]
 
 GHIDRA_PROJECT_DIR = "{{ env.HOME }}/Library/Caches/rasm/ghidra/projects"

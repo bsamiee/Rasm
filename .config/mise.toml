@@ -270,7 +270,6 @@ lima                                      = { os = ["macos"], version = "latest"
 
 "conda:openssh"                             = { os = ["linux"], version = "latest" }
 doppler                                     = "latest"
-gcloud                                      = "latest"
 gh                                          = "latest"
 git-lfs                                     = "latest"
 "github:Link-/gh-token"                     = { bin = "gh-token", version = "latest" }
