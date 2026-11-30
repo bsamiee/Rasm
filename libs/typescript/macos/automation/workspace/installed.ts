@@ -3,8 +3,8 @@ import { pathToFileURL } from 'node:url';
 import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Layer, Option, Predicate, Record, Result, type Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { AutomationServer } from '#/client';
-import type { Installation } from '#/installation';
-import { Instance } from '#/instance';
+import type { Installation } from '#/workspace/installation';
+import { Instance } from '#/workspace/instance';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ type Lister<E, R> = (offered: readonly Installation[]) => Effect.Effect<readonly
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Installed extends Context.Service<Installed>()('@rasm/macos-automation/installed', {
+class Installed extends Context.Service<Installed>()('@rasm/macos-automation/workspace/installed', {
     make: Effect.fnUntraced(function* <E, R>(lister: Lister<E, R>) {
         const server = yield* AutomationServer;
         const installations = Effect.map(SubscriptionRef.get(server.installed), Struct.get('installations'));

@@ -2,7 +2,7 @@ import { Effect, Schema } from 'effect';
 import { Element } from '#/element';
 import { Event } from '#/event';
 import { ApplicationFailure } from '#/failure';
-import { Instance } from '#/instance';
+import { Instance } from '#/workspace/instance';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

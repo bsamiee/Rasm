@@ -1,4 +1,4 @@
-import { InterfaceMap } from '@rasm/macos-automation/interface-map';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Folders } from '@rasm/mcp/cli';
 import { type Handle, Handles } from '@rasm/mcp/server';
 import { Array, Context, Effect, Layer, Record } from 'effect';

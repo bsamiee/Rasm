@@ -1,7 +1,7 @@
 import { PreferencesFolder } from '@rasm/creative-cloud-installation/preferences.node';
 import type { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
 import { ShortcutNotation } from '@rasm/creative-cloud-installation/shortcut-notation';
-import type { ToolDeclaration } from '@rasm/macos-automation/interface-description';
+import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
 import { readVersionAndDescriptor } from 'ag-psd/dist/descriptor.js';
 import { createReader, readSignature, readUint16 } from 'ag-psd/dist/psdReader.js';
 import { Array, Effect, FileSystem, Formatter, type HashMap, Record, Schema, SchemaGetter, SchemaIssue, Stream } from 'effect';

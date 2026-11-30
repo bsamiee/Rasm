@@ -3,7 +3,7 @@ import { Relation } from '@rasm/database/relation';
 import { Array, Effect, HashMap, Option, Record, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { Act } from '#/act';
 import { Element } from '#/element';
-import { InterfaceDescription } from '#/interface-description';
+import { InterfaceDescription } from '#/interface/description';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

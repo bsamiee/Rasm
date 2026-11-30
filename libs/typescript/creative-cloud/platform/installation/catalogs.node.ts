@@ -1,4 +1,4 @@
-import type { ToolDeclaration } from '@rasm/macos-automation/interface-description';
+import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
 import { Array, Effect, FileSystem, type HashMap, Option, Path, Record, Result, Schema } from 'effect';
 import type { InstalledProduct } from '#/registry.node';
 

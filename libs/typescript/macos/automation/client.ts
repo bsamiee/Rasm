@@ -9,8 +9,8 @@ import { Capture } from '#/capture';
 import { Element } from '#/element';
 import { Event } from '#/event';
 import { ApplicationFailure } from '#/failure';
-import { Installation } from '#/installation';
-import { Instance } from '#/instance';
+import { Installation } from '#/workspace/installation';
+import { Instance } from '#/workspace/instance';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

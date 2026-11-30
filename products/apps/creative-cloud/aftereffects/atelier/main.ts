@@ -1,7 +1,7 @@
 import { render } from '@rasm/aftereffects/export/frame';
 import { AfterEffects, execute, suppressDialogs } from '@rasm/aftereffects/scripting/application';
 import { toolbar } from '@rasm/aftereffects/workspace/toolbar';
-import { InterfaceDescription } from '@rasm/macos-automation/interface-description';
+import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';
 import { Evaluation, Render } from '@rasm/uxp/requests';
 import { Effect, Layer } from 'effect';

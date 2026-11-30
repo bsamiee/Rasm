@@ -1,6 +1,6 @@
 import type { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
 import { Element } from '@rasm/macos-automation/element';
-import type { ToolDeclaration } from '@rasm/macos-automation/interface-description';
+import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
 import { Array, Effect, FileSystem, type HashMap, Match, Option, Path, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { Dictionary, readPreferences } from '#/preferences/preferences.node';
 

@@ -1,4 +1,4 @@
-import { InterfaceDescription } from '@rasm/macos-automation/interface-description';
+import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Notifications } from '@rasm/photoshop/events/notifications';
 import { render } from '@rasm/photoshop/export/png';
 import { Photoshop } from '@rasm/photoshop/scripting/application';

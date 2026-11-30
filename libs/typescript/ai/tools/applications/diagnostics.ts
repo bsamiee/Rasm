@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
 import { AutomationServer } from '@rasm/macos-automation/client';
-import { Entry } from '@rasm/macos-automation/installed';
+import { Entry } from '@rasm/macos-automation/workspace/installed';
 import { Folders } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
 import { Array, Context, DateTime, Effect, Formatter, Option, Order, Predicate, Record, Result, Schema, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';

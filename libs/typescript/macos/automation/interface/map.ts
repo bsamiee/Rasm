@@ -8,9 +8,9 @@ import { SqlClient } from 'effect/sql';
 import { Act } from '#/act';
 import { AutomationServer } from '#/client';
 import { Element } from '#/element';
-import { Instance } from '#/instance';
-import { InterfaceDescription } from '#/interface-description';
-import { applications, catalog, containers } from '#/interface-map-relations';
+import { Instance } from '#/workspace/instance';
+import { InterfaceDescription } from '#/interface/description';
+import { applications, catalog, containers } from '#/interface/map-relations';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -294,7 +294,7 @@ class InterfaceMap extends Data.Class<{ readonly application: (typeof applicatio
             readonly prove: (instance: Watched, proofs: readonly Parameters<InterfaceMap['prove']>[0][]) => Effect.Effect<void, Effect.Error<ReturnType<typeof InterfaceMap.open>>>;
             readonly sight: (instance: Watched, pointer: (typeof Element.Model.Type)['pointer']) => Effect.Effect<void, Effect.Error<ReturnType<typeof InterfaceMap.open>>>;
         }
-    >('@rasm/macos-automation/interface-map/Store');
+    >('@rasm/macos-automation/interface/map/Store');
     static readonly read = Effect.fn('InterfaceMap.read')(function* (bundle: string, language: string) {
         const where = { bundle: [bundle], language: [language] } as const;
         const [held, entries] = yield* Effect.annotateLogs(Effect.all([Relation.select(applications, where), Relation.select(containers, where)]), { bundle, language });

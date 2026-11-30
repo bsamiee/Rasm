@@ -9,7 +9,7 @@ import { bundle } from '@rasm/extendscript/vite' with { type: 'macro' };
 import { AlertSuppression } from '@rasm/illustrator/scripting/alerts.es5';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
 import { AutomationServer } from '@rasm/macos-automation/client';
-import { Instance } from '@rasm/macos-automation/instance';
+import { Instance } from '@rasm/macos-automation/workspace/instance';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { HostError } from '@rasm/object-model/host-object';
 import { Link } from '@rasm/rpc/link';

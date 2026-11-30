@@ -23,12 +23,12 @@
         "./act": "./act.ts",
         "./capture": "./capture.ts",
         "./event": "./event.ts",
-        "./instance": "./instance.ts",
-        "./installation": "./installation.ts",
         "./failure": "./failure.ts",
-        "./installed": "./installed.ts",
-        "./interface-description": "./interface-description.ts",
-        "./interface-map": "./interface-map.ts",
+        "./interface/description": "./interface/description.ts",
+        "./interface/map": "./interface/map.ts",
+        "./workspace/installation": "./workspace/installation.ts",
+        "./workspace/installed": "./workspace/installed.ts",
+        "./workspace/instance": "./workspace/instance.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {

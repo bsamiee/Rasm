@@ -4,7 +4,7 @@ import { Target } from '@rasm/application-tools/target';
 import type { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
 import { readPreferences } from '@rasm/illustrator/preferences/preferences.node';
 import { AutomationServer } from '@rasm/macos-automation/client';
-import { Instance } from '@rasm/macos-automation/instance';
+import { Instance } from '@rasm/macos-automation/workspace/instance';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { Endpoint, Upstream } from '@rasm/mcp/upstream';
 import { run } from '@rasm/process';

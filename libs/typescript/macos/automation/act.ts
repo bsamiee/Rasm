@@ -2,7 +2,7 @@ import { Predicate, Schema, Struct } from 'effect';
 import { Capture } from '#/capture';
 import { Element } from '#/element';
 import { ApplicationFailure } from '#/failure';
-import { Instance } from '#/instance';
+import { Instance } from '#/workspace/instance';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

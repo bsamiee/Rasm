@@ -28,7 +28,7 @@ it.effect.prop(
 );
 ```
 
-`interface-map.test.ts` declares `Condition`, `Read`, and `app` beside the test, and each input key reaches the body as one field:
+`interface/map.test.ts` declares `Condition`, `Read`, and `app` beside the test, and each input key reaches the body as one field:
 - Inputs are a tuple or record of schemas and arbitraries, joined by `Arbitrary.all` at registration, so an underivable schema fails its file
 - `it.prop` bodies run synchronously and return `boolean` or `void`, a `false` or a throw falsifying, and any other value throws a `TypeError` naming `it.effect.prop`
 - `it.effect.prop` bodies falsify on `false`, a typed failure, a throw, or a defect such as a failed `assert`, each kept as its `Cause`, and an interruption interrupts the test
@@ -134,7 +134,7 @@ Replay: [<0 or 1>,"<seed>",<attempt>,<size>,[<shrink path>],"<ReturnedFalse | Pr
 - Tests holding a token fail before their fix as falsified and after it as `PropertyPassed`, so a token stays out of every commit
 - Tokens address attempts and shrink steps of one arbitrary, so a changed generator or Effect release reads another input
 - Checks with no `seed` draw a master seed from `Random`, which `Math.random` backs, so each run draws new cases and its token records the seed
-- Checks with `seed` draw the same cases on every run (`interface-map.test.ts` holds `seed: 2026`)
+- Checks with `seed` draw the same cases on every run (`interface/map.test.ts` holds `seed: 2026`)
 - Exhausted checks print `Seed: <seed>` and each unsupported pattern, and that `seed` reproduces the exhausted run
 
 Counterexamples become named example rows:

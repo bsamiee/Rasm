@@ -1,7 +1,7 @@
 import { render } from '@rasm/illustrator/export/capture';
 import { Illustrator } from '@rasm/illustrator/scripting/application';
 import { toolbar } from '@rasm/illustrator/workspace/toolbar';
-import { InterfaceDescription } from '@rasm/macos-automation/interface-description';
+import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';
 import { Evaluation, Render } from '@rasm/uxp/requests';
 import { Effect, Layer } from 'effect';

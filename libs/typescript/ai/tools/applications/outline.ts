@@ -4,7 +4,7 @@ import type { Act } from '@rasm/macos-automation/act';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
-import { Instance } from '@rasm/macos-automation/instance';
+import { Instance } from '@rasm/macos-automation/workspace/instance';
 import { Handle } from '@rasm/mcp/server';
 import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Effect, Equal, Function, HashMap, HashSet, Match, Option, Order, Predicate, Record, Result, String, Struct, UndefinedOr } from 'effect';

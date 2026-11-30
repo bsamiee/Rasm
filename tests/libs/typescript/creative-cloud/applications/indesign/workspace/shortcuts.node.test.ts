@@ -2,7 +2,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { readShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
-import { InterfaceDescription } from '@rasm/macos-automation/interface-description';
+import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Array, Effect, HashMap, Option, Stream } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

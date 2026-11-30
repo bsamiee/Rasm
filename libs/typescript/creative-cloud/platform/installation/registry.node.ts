@@ -1,5 +1,5 @@
 import { sqliteNodeEngine } from '@rasm/database/sqlite-node';
-import type { Installation } from '@rasm/macos-automation/installation';
+import type { Installation } from '@rasm/macos-automation/workspace/installation';
 import { Array, Context, Effect, FileSystem, Option, Order, Path, Record, Result, Schema, Struct } from 'effect';
 import { SqlClient, SqlSchema } from 'effect/sql';
 

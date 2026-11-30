@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { layer as served } from '@effect/platform-node/NodeHttpServer';
 import { layerWebSocketConstructor } from '@effect/platform-node/NodeSocket';
 import { assert, it } from '@effect/vitest';
-import { InterfaceDescription } from '@rasm/macos-automation/interface-description';
+import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { HostError } from '@rasm/object-model/host-object';
 import { Link } from '@rasm/rpc/link';
 import { UxpHost, UxpPlugin } from '@rasm/uxp/plugin';

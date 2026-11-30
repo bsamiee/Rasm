@@ -1,4 +1,4 @@
-import { InterfaceDescription, type Source } from '@rasm/macos-automation/interface-description';
+import { InterfaceDescription, type Source } from '@rasm/macos-automation/interface/description';
 import { HostError } from '@rasm/object-model/host-object';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Unmatched } from '@rasm/search/unmatched';

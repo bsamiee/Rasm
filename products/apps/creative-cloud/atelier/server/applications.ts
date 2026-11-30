@@ -8,7 +8,7 @@ import { PreferencesFolder } from '@rasm/creative-cloud-installation/preferences
 import { InstalledProduct, ProductRegistry } from '@rasm/creative-cloud-installation/registry.node';
 import { readShortcuts as illustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { readShortcuts as indesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
-import type { ToolDeclaration } from '@rasm/macos-automation/interface-description';
+import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
 import { setting } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
 import type { Upstream } from '@rasm/mcp/upstream';

@@ -1,6 +1,6 @@
 import type { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
 import { ShortcutNotation } from '@rasm/creative-cloud-installation/shortcut-notation';
-import type { ToolDeclaration } from '@rasm/macos-automation/interface-description';
+import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
 import { Array, Effect, FileSystem, type HashMap, Path, Predicate, Record, Result, Schema, SchemaGetter, Stream } from 'effect';
 import { Xml } from 'effect/encoding';
 

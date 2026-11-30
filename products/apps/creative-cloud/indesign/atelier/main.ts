@@ -11,7 +11,7 @@ import { textOf } from '@rasm/indesign/text/runs';
 import { KASHIDA_WIDTHS, TextSettings, thousandths } from '@rasm/indesign/text/settings';
 import { workspace } from '@rasm/indesign/workspace/menus';
 import { toolbar } from '@rasm/indesign/workspace/toolbar';
-import { InterfaceDescription } from '@rasm/macos-automation/interface-description';
+import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { LinkedTools } from '@rasm/mcp/linked-tools';
 import { HostError } from '@rasm/object-model/host-object';
 import { TextStyle } from '@rasm/typography/style/text';

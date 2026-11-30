@@ -4,7 +4,7 @@ import { ApplicationTools } from '@rasm/application-tools/toolkit';
 import { Darwin } from '@rasm/darwin';
 import { Program } from '@rasm/launchd';
 import { AutomationServer } from '@rasm/macos-automation/client';
-import { Installed } from '@rasm/macos-automation/installed';
+import { Installed } from '@rasm/macos-automation/workspace/installed';
 import { serve } from '@rasm/mcp/cli';
 import { teardown } from '@rasm/telemetry/node';
 import { Effect, Layer } from 'effect';
