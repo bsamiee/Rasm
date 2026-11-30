@@ -64,7 +64,7 @@ def instrumented(
 
     Process-wide state the scope sets and restores: structlog's configuration, the stdlib logger class, the root logger's handlers, and the level of the root logger and of each logger `scopes` and the settings name.
     It routes Python warnings to the `py.warnings` logger, chains the Python exception hooks, and enables the fault handler where none was enabled.
-    The root logger writes each structlog entry and `logging` record its logger passes to `sink` as one JSON line, a folder holding the process's own file `<service>.<pid>.log` rotated under the settings.
+    The root logger writes each structlog entry and `logging` record its logger passes to `sink` as one JSON line, a folder holding the file `<service>.log` every process of the service appends to and rotates under the settings.
     Beside a folder, an interactive standard error shows entries at `WARNING` and above as text, the service's own left to the output its entry point prints.
     Loggers under `scopes` pass the settings' level, loggers the settings' filter names pass theirs, and every other logger passes `WARNING`.
     The SDK configures itself from the process environment as `opentelemetry.distro.OpenTelemetryConfigurator` reads it, and installs the three API providers over the processors passed.
@@ -76,7 +76,6 @@ def instrumented(
     Scope exit shuts the three providers down together, each flushing on its own daemon thread, and waits `release` for them, a collector that is down, slow, or refusing costing the exit no more: a flush still running then ends with the process.
     The trace context a parent wrote into the process environment is current, and unhandled exceptions log under the service's logger.
     Fatal errors dump every thread's stack to the folder's `<service>.<pid>.crash.log`, a file the process alone writes, locks, and removes while empty, or to a stream sink.
-    Entry keeps the service's newest `settings.files` log files across its processes, its own counted, and removes older files and the lock files left without one, a process holding its crash log locked keeping every file.
     Entry removes the crash logs no running process locks, keeping the newest `settings.files` holding a dump, and a child forked inside the scope dumps to a crash log of its own pid.
     A log folder refusing creation raises `OSError`, an exporter, protocol, or setting the SDK refuses and `OTEL_CONFIG_FILE` without `opentelemetry-configuration` raise `RuntimeError`, and a refused configuration file raises `opentelemetry.configuration.ConfigurationError`.
 
@@ -110,12 +109,6 @@ def instrumented(
         except (portalocker.AlreadyLocked, FileNotFoundError):
             return None
 
-    def modified(path: Path, /) -> int | None:
-        try:
-            return path.stat().st_mtime_ns
-        except FileNotFoundError:
-            return None
-
     def released() -> None:
         owned = tuple(held for held in (trace.get_tracer_provider(), metrics.get_meter_provider(), get_logger_provider()) if isinstance(held, TracerProvider | MeterProvider | LoggerProvider))
         flushes = tuple(threading.Thread(target=held.shutdown, daemon=True) for held in owned)
@@ -139,7 +132,7 @@ def instrumented(
                 exporter(event_dict["_record"], method, dict(add_log_level(None, method, {key: value for key, value in event_dict.items() if key != "_from_structlog"})))
             return event_dict
 
-        handlers = [stack.enter_context(closing(settings.handler(sink / f"{service}.{os.getpid()}.log" if isinstance(sink, Path) else sink, exported, service=service, version=version)))]
+        handlers = [stack.enter_context(closing(settings.handler(sink / f"{service}.log" if isinstance(sink, Path) else sink, exported, service=service, version=version)))]
         handlers[0].addFilter(diagnosed)
         if isinstance(sink, Path) and sys.stderr.isatty():
             console = logging.StreamHandler()
@@ -176,15 +169,10 @@ def instrumented(
             stack.callback(measured.uninstrument)
         stack.callback(context.detach, context.attach(propagate.extract(os.environ, context.get_current(), getter=EnvironmentGetter())))
         if isinstance(sink, Path):
-            named = re.compile(rf"(?:\.__)?{re.escape(service)}\.(\d+)\.(crash\.log|lock|log(?:\..+)?)")
-            found = {path: (int(hit[1]), hit[2]) for path in sink.iterdir() if (hit := named.fullmatch(path.name)) and int(hit[1]) != os.getpid()}
-            ended = {path: held for path, (_, kind) in found.items() if kind == "crash.log" and (held := abandoned(path))}
-            live = {pid for path, (pid, kind) in found.items() if kind == "crash.log" and path not in ended}
-            logs = sorted(((stamp, path) for path, (pid, kind) in found.items() if kind.startswith("log") and pid not in live and (stamp := modified(path)) is not None), reverse=True)
+            named = re.compile(rf"{re.escape(service)}\.(\d+)\.crash\.log")
+            ended = {path: held for path in sink.iterdir() if (hit := named.fullmatch(path.name)) and int(hit[1]) != os.getpid() and (held := abandoned(path))}
             dumps = sorted((path for path, held in ended.items() if held.st_size), key=lambda path: ended[path].st_mtime_ns, reverse=True)
-            kept = live | {found[path][0] for _, path in logs[: settings.files - 1]}
-            stale = {path for _, path in logs[settings.files - 1 :]} | {path for path, (pid, kind) in found.items() if kind == "lock" and pid not in kept}
-            for path in stale | (ended.keys() - set(dumps[: settings.files])):
+            for path in ended.keys() - set(dumps[: settings.files]):
                 path.unlink(missing_ok=True)
         armed, dumped = not faulthandler.is_enabled(), sink
         if armed and isinstance(dumped, Path):

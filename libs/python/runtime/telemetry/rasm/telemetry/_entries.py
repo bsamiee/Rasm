@@ -57,7 +57,7 @@ class LogSettings(BaseSettings, frozen=True, env_prefix="LOG_"):
     filter: dict[str, _Level] = Field(default={}, description="Level of each named logger, over the program's level and the `warning` every other logger passes.")
     size: PositiveInt = Field(default=8 << 20, description="Bytes the log file reaches before it rotates.")
     age: timedelta = Field(default=timedelta(days=1), ge=timedelta(seconds=1), description="Age the log file reaches before it rotates, in whole seconds.")
-    files: PositiveInt = Field(default=7, description="Rotated files kept of one log file, log files kept across a program's processes, and crash logs of exited processes holding a dump.")
+    files: PositiveInt = Field(default=7, description="Rotated files kept of the log file, and crash logs of exited processes holding a dump.")
     gzip: bool = Field(default=False, description="Whether each rotated log file is compressed.")
 
     @property
@@ -82,7 +82,7 @@ class LogSettings(BaseSettings, frozen=True, env_prefix="LOG_"):
         Lines hold, in order, `timestamp` in UTC, `severity_text`, `severity_number`, `body`, `event_name` of an entry holding `otel.event.name`, `scope` naming the logger, the current span's `trace_id`, `span_id`, and `trace_flags`, `attributes`, and `resource`.
         Attributes hold each field of the entry or `extra` of the record, a field named like a credential redacted, and `code.file.path`, `code.line.number`, and `code.function.name` of the frame that logged it.
         Failures add `exception.type`, `exception.message`, and `exception.stacktrace` with the whole cause chain.
-        Every process appending to a path rotates it under one lock file, rotated files named by their UTC time, and the path's folder is created, a refusal raising `OSError`.
+        Every process appending to a path rotates it under the lock file `.__<name>.lock` beside it, `<name>` the path's name without a `.log` suffix, each rotated file named by its UTC time and the newest `files` kept, and the path's folder is created, a refusal raising `OSError`.
 
         Args:
             sink: Log file, or the stream of a process whose standard error is its log.
