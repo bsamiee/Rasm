@@ -232,7 +232,7 @@ cargo-nextest                 = "latest"
 "cargo:cargo-edit"            = "latest"
 cmake                         = "latest"
 "conda:clang-format"          = { os = ["macos"], version = "latest" }
-"conda:clang-tools"           = { os = ["macos"], version = "latest" }
+"conda:clang-tools"           = { depends = ["conda:clangxx"], os = ["macos"], postinstall = { run = 'resources="$(clang++ -print-resource-dir)" && mkdir -p "$MISE_TOOL_INSTALL_PATH/lib/clang" && ln -sfn "$resources" "$MISE_TOOL_INSTALL_PATH/lib/clang/${resources##*/}"', when = "always" }, version = "latest" }
 "conda:clangxx"               = { os = ["macos"], version = "latest" }
 "conda:pkgconf"               = "latest"
 dotnet                        = "latest"
