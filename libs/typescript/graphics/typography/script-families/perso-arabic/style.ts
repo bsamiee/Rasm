@@ -29,7 +29,8 @@ const Elongated = {
 };
 const Kashida = Schema.TaggedUnion({ None: {}, Tatweel: Elongated, Stretched: Elongated })
     .check(Schema.makeFilter((kashida) => kashida._tag === 'None' || kashida.lower <= kashida.upper, { description: 'lower <= upper' }))
-    .annotate({ description: 'Perso-Arabic elongation by tatweel characters, or by jalt alternates then tatweels' });
+    .annotate({ description: 'Perso-Arabic elongation by tatweel characters, or by jalt alternates then tatweels' })
+    .pipe((schema) => Object.assign(schema, { elongated: schema.isAnyOf(['Tatweel', 'Stretched']) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -42,7 +42,7 @@ const drawsKashida = (face: Face, text: string) => {
 
 // --- [PLACES]
 
-const candidates = (text: string, join: Span, rows: Exclude<TextStyle['kashida'], { readonly _tag: 'None' }>['places']) => {
+const candidates = (text: string, join: Span, rows: Option.Option.Value<ReturnType<typeof elongationOf>>['places']) => {
     const within = (groups: (typeof rows)[number]['before']) => (group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: ({ groups: listed, except }) => listed.includes(group.value) !== except });
     const follows = (next: (typeof rows)[number]['next'], letter: Option.Option<JoiningGroup>) => Option.match(next, { onNone: Function.constTrue, onSome: Match.valueTags({ End: () => Option.isNone(letter), Letter: ({ groups }) => Option.exists(letter, within(groups)) }) });
     const letters = joiningGroups(join.slice(text));
@@ -70,7 +70,7 @@ const kashidaPlaces = (text: string, rows: Parameters<typeof candidates>[2], all
 
 // --- [ELONGATION]
 
-const elongationOf = (settings: Pick<TextStyle, 'kashida'>) => Option.liftPredicate(settings.kashida, Kashida.isAnyOf(['Tatweel', 'Stretched']));
+const elongationOf = (settings: Pick<TextStyle, 'kashida'>) => Option.liftPredicate(settings.kashida, Kashida.elongated);
 const lengthened = (run: Measured['run'], chosen: readonly number[], tatweels: number) => {
     const shifted = (offset: number, precedes: (cluster: number, offset: number) => boolean) => offset + tatweels * chosen.filter((cluster) => precedes(cluster, offset)).length;
     const text = chosen.reduceRight((inserting, cluster) => `${inserting.slice(0, cluster)}${String.fromCodePoint(TATWEEL).repeat(tatweels)}${inserting.slice(cluster)}`, run.text);
@@ -110,7 +110,7 @@ const reached = (measured: Measured, rows: Parameters<typeof eligible>[1], stret
     eligible(measured, rows, stretched, 'line')
         .filter((place) => place.rank === rank)
         .map(Struct.get('cluster'));
-const solved = ({ lower, upper, limit }: Exclude<TextStyle['kashida'], { readonly _tag: 'None' }>, count: number, room: Option.Option<number>) => {
+const solved = ({ lower, upper, limit }: Option.Option.Value<ReturnType<typeof elongationOf>>, count: number, room: Option.Option<number>) => {
     const most = Math.min(count, Option.getOrElse(limit, Function.constant(count)));
     const fitted = Option.match(room, {
         onNone: () => ({ count: most, length: lower }),

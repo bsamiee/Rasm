@@ -33,7 +33,7 @@ const SHORTCUT_MULTIPLE = 5;
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Steps extends Schema.Opaque<Steps>()(Schema.Struct({ kerning: thousandths, baselineShift: Schema.Finite })) {}
-const isElongated = TextStyle.fields.kashida.schema.isAnyOf(['Tatweel', 'Stretched']);
+const isElongated = TextStyle.fields.kashida.schema.elongated;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
