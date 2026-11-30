@@ -146,8 +146,8 @@
             "name": "sazandeh",
             "source": {
                 "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/sazandeh%400.1.2/sazandeh.zip",
-                "sha256": "ea2f9702a31a003be18c657176c91b5b74545a71fe7999cf7790c03a4f32185e"
+                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/sazandeh%400.2.0/sazandeh.zip",
+                "sha256": "858cfd9e90ada87b9530281eb1f164be7cc2aed235f772f08c6a1b6cdbdbd7b9"
             },
             "description": "Skills for building Claude Code mods on @rasm/claude-code: interface placement, composition, templates, and a preview of every surface",
             "author": {
