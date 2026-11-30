@@ -1,7 +1,6 @@
 import { dirname, posix } from 'node:path';
 import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { getRootTsConfigFileName } from '@nx/js';
 import web from '@nx/web/package.json' with { type: 'json' };
 import { type Anchor, extended, inferringFiles, manifested, namedInput, owned, type Pass, projected, tokened, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
@@ -70,7 +69,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
     const root = dirname(dirname(file));
     const resolved = yield* pass.recall(file, read(context.workspaceRoot, file));
     const stated = yield* manifested(context.workspaceRoot, root);
-    const chain = extended(anchor, root).filter((config) => !owned(root)(config) && config !== getRootTsConfigFileName());
+    const chain = extended(anchor, root).filter(Predicate.not(owned(root)));
     return { projects: { [root]: projected(root, 'storybook', targets(root, resolved, chain, namedInput(root, context) === 'production', outputPath, anchor.exec), stated, anchor) } };
 });
 

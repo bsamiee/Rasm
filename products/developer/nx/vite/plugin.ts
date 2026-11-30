@@ -30,6 +30,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
             ...loaded.filter(Predicate.not(owned(root))).map((at) => posix.join('{workspaceRoot}', at)),
             ...Array.fromNullishOr(env.directory).map((at) => ({ fileset: posix.join('{workspaceRoot}', at, '.env*'), includeIgnored: true })),
             { runtime: ['node', '-p', 'Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()', '--', ...env.prefixes].map(quoteShellArg).join(' ') },
+            { env: 'NODE_ENV' },
             { dependentTasksOutputFiles: '**/*', transitive: true },
             { externalDependencies: Array.dedupe(['vite', ...packages]) },
         ],

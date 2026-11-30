@@ -2427,9 +2427,6 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.1.0(nx@24.1.0(@typescript/typescript6@6.0.2))
-      '@nx/js':
-        specifier: 'catalog:'
-        version: 24.1.0(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.1.0(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx

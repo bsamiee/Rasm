@@ -2,9 +2,9 @@ import { posix } from 'node:path';
 import { env } from 'node:process';
 import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, globWithWorkspaceContext, hashObject, quoteShellArg } from '@nx/devkit/internal';
-import { type Anchor, extended, inferringFiles, manifested, namedInput, owned, type Pass, PLATFORM, projected, tokened } from '@rasm/nx/inference';
+import { type Anchor, contains, extended, inferringFiles, manifested, namedInput, owned, type Pass, PLATFORM, projected, tokened } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Effect, Filter, Option, Order, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Filter, Function, Option, Order, Record, Schema, Struct } from 'effect';
 import { read } from '#/config';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,8 +22,6 @@ const Options = Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) })
 
 const invocation = (flags: readonly string[]) => ['playwright test --forbid-only', ...Array.match(flags, { onEmpty: () => [], onNonEmpty: (given) => ['{args}', ...given.map(quoteShellArg)] })].join(' ');
 
-const templated = (folder: string) => new RegExp(`^${folder.split('{projectName}').map(RegExp.escape).join('.+')}(?:/|$)`, 'u');
-
 const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>, { outputPath }: typeof Options.Type, context: CreateNodesContext, anchor: Anchor, configs: readonly string[]) {
     const home = posix.dirname(file);
     const { loaded, scanned, packages, servers, reported, routes, suites } = yield* pass.recall(file, read(context.workspaceRoot, file, outputPath !== undefined));
@@ -34,12 +32,12 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
             onSome: (to) => ({ flags: [`--output=${posix.join(to, 'test-results')}`], env: Record.fromIterableWith(routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]), held: ['test-results', ...routes].map((leaf) => posix.join(home, to, leaf)) }),
         }),
     );
-    const under = Option.map(Option.fromUndefinedOr(outputPath), templated);
-    const holding = routed.held.map(templated);
-    const unheld = (at: string) => !holding.some((folder) => folder.test(at));
+    const under = Option.map(Option.fromUndefinedOr(outputPath), contains);
+    const holding = routed.held.map(contains);
+    const unheld = (at: string) => !holding.some(Function.apply(at));
     const [packed, tested] = Array.partition(
         suites,
-        Filter.fromPredicate(({ outputDir, found }) => found && unheld(outputDir) && Option.exists(under, (folder) => folder.test(outputDir))),
+        Filter.fromPredicate(({ outputDir, found }) => found && unheld(outputDir) && Option.exists(under, Function.apply(outputDir))),
     );
     const selected = (chosen: typeof suites) => chosen.map(({ name }) => `--project=${name}`);
     const outside = Record.filter(

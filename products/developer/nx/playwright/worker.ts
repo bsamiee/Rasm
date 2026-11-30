@@ -1,7 +1,8 @@
 import { createRequire, registerHooks } from 'node:module';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve, sep } from 'node:path';
 import process from 'node:process';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { getCallSites } from 'node:util';
 import { parentPort, workerData } from 'node:worker_threads';
 import { Array, Effect, Option, Predicate, Record, Schema } from 'effect';
 
@@ -49,7 +50,11 @@ const read = Effect.fnUntraced(function* (entry: string, routed: boolean) {
     const { configLoader, resolveReporterOutputPath, projectUtils } = yield* Schema.decodeUnknownEffect(Loader)(Object.assign({}, ...modules));
     const [edges, environment]: [(readonly [url: string, specifier: string, parent: string])[], Set<string | symbol>] = [[], new Set()];
     const noted = (key: string | symbol) => {
-        environment.add(key);
+        const script = getCallSites().find(({ scriptName }) => scriptName !== import.meta.url)?.scriptName ?? '';
+        const caller = URL.canParse(script) && script.startsWith('file:') ? fileURLToPath(script) : script;
+        if (isAbsolute(caller) && !caller.split(sep).includes('node_modules')) {
+            environment.add(key);
+        }
         return key;
     };
     yield* Effect.sync(() => {

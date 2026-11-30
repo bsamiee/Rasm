@@ -6,6 +6,7 @@ import { findProjectForPath, getCatalogManager, globWithWorkspaceContext, hashFi
 import { type Anchor, caching, inside, projected, required, type Stated, tokened, type Verbs, within } from '@rasm/nx/inference';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, Function, flow, Glob, Option, type PlatformError, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import { MANIFEST } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -46,6 +47,8 @@ const included = (from: string, raw: unknown): readonly string[] =>
                 return base === pattern ? [posix.join(from, pattern), posix.join(from, pattern, `**/*.${READ}`)] : [posix.join(from, base, `**/*.${READ}`)];
             }),
     });
+
+const hashed = (at: string) => within(at) && at !== getRootTsConfigFileName();
 
 const referenced = ({ projectReferences = [] }: ParsedCommandLine) => projectReferences.map(({ path: at }) => (extname(at) === '.json' ? at : join(at, CONFIG)));
 
@@ -103,7 +106,7 @@ const resolved = (workspaceRoot: string, solution: Effect.Success<ReturnType<typ
             commands: Array.zipWith(checked, configs, ({ parsed: { projectReferences = [] } }, at) => ['tsc', ...(projectReferences.length > 0 ? ['--build'] : []), ...[at].filter((named) => named !== CONFIG).flatMap((named) => (projectReferences.length > 0 ? [named] : ['-p', named]))].map(quoteShellArg).join(' ')),
             outputs: Array.dedupe(placed.flatMap(({ emitted }) => emitted)),
             informed: Array.dedupe(placed.flatMap(({ informed }) => informed)),
-            chain: entry.chain.map(local).filter(within),
+            chain: entry.chain.map(local).filter(hashed),
             sources: Array.dedupe([...[entry, ...holding].flatMap(({ chain, parsed, loaded }) => [...chain, ...parsed.fileNames, ...loaded.filter((at) => !declared.has(at))]), ...external.flatMap(({ chain }) => chain)].map(local)).filter(within),
         };
     });
@@ -167,7 +170,7 @@ const compiled =
         const typed = {
             dependsOn: ['codegen--*', '^codegen--*', 'typegen--*', '^typegen--*', '^build--tsc'],
             inputs: [
-                ...Array.dedupe(Array.cartesianWith(['{workspaceRoot}'], [posix.join(root, MANIFEST), ...sources], posix.join)).map((fileset) => (unlisted.has(fileset) ? { fileset, includeIgnored: true } : fileset)),
+                ...Array.dedupe(Array.cartesianWith(['{workspaceRoot}'], [posix.join(root, MANIFEST), ...sources.filter(hashed)], posix.join)).map((fileset) => (unlisted.has(fileset) ? { fileset, includeIgnored: true } : fileset)),
                 `^{projectRoot}/${MANIFEST}`,
                 { dependentTasksOutputFiles: '**/*.{d.ts,d.cts,d.mts}', transitive: true },
             ],

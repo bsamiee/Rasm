@@ -2,9 +2,9 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, join, posix } from 'node:path';
 import type { CreateNodes, CreateNodesContext, TargetConfiguration } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { above, type Anchor, below, extended, inferringFiles, manifested, namedInput, owned, type Pass, PLATFORM, projected, tokened } from '@rasm/nx/inference';
+import { above, type Anchor, contains, extended, inferringFiles, manifested, namedInput, owned, type Pass, PLATFORM, projected, tokened } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Effect, Function, Glob, Option, Record, Schema } from 'effect';
+import { Array, Effect, Function, flow, Glob, Option, Record, Schema } from 'effect';
 import { ATTACHMENTS, EXTENSIONS, read, SUITE } from '#/config';
 import plugin from '#/package.json' with { type: 'json' };
 
@@ -42,9 +42,9 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
                 options: { config: file, projects: selected, ...(outputPath !== undefined && { attachmentsDir: posix.join(outputPath, ATTACHMENTS) }) },
                 dependsOn: ['codegen--*', '^codegen--*'],
                 cache: true,
-                inputs: ['default', `^${namedInput(root, context)}`, ...Object.values(outside), ...triggers, PLATFORM, { externalDependencies: Array.dedupe(['vitest', ...packages]) }, { dependentTasksOutputFiles: '**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx}', transitive: true }],
+                inputs: ['default', `^${namedInput(root, context)}`, ...Object.values(outside), ...triggers, PLATFORM, { env: 'NODE_ENV' }, { externalDependencies: Array.dedupe(['vitest', ...packages]) }, { dependentTasksOutputFiles: '**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx}', transitive: true }],
                 outputs: Array.dedupe([...Array.fromNullishOr(outputPath), ...written, ...(suites.length === 1 ? shared : [])])
-                    .filter((at, _index, all) => !all.some(Function.flip(below)(at)))
+                    .filter((at, index, all) => !Array.remove(all, index).some(flow(contains, Function.apply(at))))
                     .map(tokened(root)),
                 metadata: {
                     description: 'Runs every Vitest project of the suite with vitest run, a suite without a browser provider in one run with every other such suite of the configuration the same nx run tests, as a batch holds every other Nx task until it ends',

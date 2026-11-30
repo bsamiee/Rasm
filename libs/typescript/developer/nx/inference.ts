@@ -39,6 +39,7 @@ import {
 } from '@nx/devkit/internal';
 import { type RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
 import { Array, Clock, Context, Effect, Equal, FileSystem, Filter, Function, flow, identity, MutableRef, Option, Path, Predicate, pipe, Record, Result, Schema, type Scope, String, Struct, UndefinedOr } from 'effect';
+import { getRootTsConfigFileName } from 'nx/src/plugins/js/utils/typescript';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 import { legible } from '#/runtime';
@@ -87,6 +88,11 @@ const evaluated = Effect.runSync(Clock.currentTimeMillis);
 const inside = (folder: string) => (file: string) => Option.isSome(hostPath.resolveWithin(folder, hostPath.relative(folder, file)));
 
 const below = (folder: string) => Predicate.and(inside(folder), (file: string) => relative(folder, file) !== '');
+
+const contains = (folder: string) => {
+    const pattern = new RegExp(`^${folder.split('{projectName}').map(RegExp.escape).join('.+')}(?:/|$)`, 'u');
+    return (at: string) => pattern.test(at);
+};
 
 const within = (at: string) => inside('.')(at) && !at.split('/').includes('node_modules');
 
@@ -137,7 +143,7 @@ const extended = ({ workspaceRoot, configs }: Anchor, root: string): readonly st
             { jsonCache: configs },
         ),
     );
-    return files.map((at) => normalizePath(relative(workspaceRoot, at))).filter(within);
+    return files.map((at) => normalizePath(relative(workspaceRoot, at))).filter((at) => within(at) && at !== getRootTsConfigFileName());
 };
 
 const stamped = (workspaceRoot: string) => (sources: readonly string[]) => Array.match(sources, { onEmpty: () => Effect.succeed(hashArray([])), onNonEmpty: (globs) => Effect.promise(() => hashWithWorkspaceContext(workspaceRoot, [...globs])) });
@@ -332,4 +338,4 @@ const linking = () => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { above, aggregated, type Anchor, anchored, below, caching, EXECUTORS, extended, inferring, inferringFiles, inside, linking, manifested, Named, namedInput, owned, parsed, type Pass, PLATFORM, projected, required, Root, Stated, tagged, tokened, type Verbs, within };
+export { above, aggregated, type Anchor, anchored, below, caching, contains, EXECUTORS, extended, inferring, inferringFiles, inside, linking, manifested, Named, namedInput, owned, parsed, type Pass, PLATFORM, projected, required, Root, Stated, tagged, tokened, type Verbs, within };
