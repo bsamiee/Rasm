@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import { cwd } from 'node:process';
@@ -38,7 +38,7 @@ import {
     workspaceDataDirectory,
 } from '@nx/devkit/internal';
 import { type RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
-import { Array, Context, Effect, Equal, FileSystem, Filter, Function, flow, identity, MutableRef, Option, Path, Predicate, pipe, Record, Result, Schema, type Scope, String, Struct, UndefinedOr } from 'effect';
+import { Array, Clock, Context, Effect, Equal, FileSystem, Filter, Function, flow, identity, MutableRef, Option, Path, Predicate, pipe, Record, Result, Schema, type Scope, String, Struct, UndefinedOr } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 import { legible } from '#/runtime';
@@ -80,6 +80,7 @@ const Named = Schema.fromJsonString(Schema.Struct({ name: Schema.String })).anno
 
 const Root = Context.Reference<string>('@rasm/nx/Root', { defaultValue: cwd });
 const hostPath = Path.Path.pipe(Effect.service, Effect.provide(pathLayer), Effect.runSync);
+const evaluated = Effect.runSync(Clock.currentTimeMillis);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -159,8 +160,9 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
     readonly depth?: number;
 }) {
     const root = yield* Root;
-    const files = yield* Effect.forEach(modules, (module) => hostPath.fromFileUrl(new URL(module)));
-    const digest = hashArray([...[import.meta.filename, ...files].flatMap((file) => Array.fromNullishOr(hashFile(file))), hashObject({ options })]);
+    const files = [import.meta.filename, ...(yield* Effect.forEach(modules, (module) => hostPath.fromFileUrl(new URL(module))))];
+    const digest = hashArray([...files.flatMap((file) => Array.fromNullishOr(hashFile(file))), hashObject({ options })]);
+    const loaded = yield* Effect.sync(() => files.every((file) => statSync(file).mtimeMs <= evaluated));
     const [stored, reading] = [MutableRef.make(false), steady()];
     const cache = yield* Effect.acquireRelease(
         Effect.sync(() => new PluginCache<readonly (C & { readonly stamp: string })[]>(join(workspaceDataDirectory, name))),
@@ -168,7 +170,7 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
     );
     const slot = (key: string) => hashArray([digest, key]);
     const stamp = (entry: C) => Effect.zipWith(stamped(root)(entry.sources), extra(entry, root), (held, more) => hashArray([held, ...(entry.installed ?? []).flatMap((at) => [at, ...Array.fromNullishOr(hashFile(at))]), ...more]));
-    const held = (key: string) => Effect.findFirst(cache.get(slot(key)) ?? [], (entry) => Effect.map(stamp(entry), Equal.equals(entry.stamp)));
+    const held = (key: string) => Effect.findFirst(loaded ? (cache.get(slot(key)) ?? []) : [], (entry) => Effect.map(stamp(entry), Equal.equals(entry.stamp)));
     const store = (key: string) =>
         Effect.fnUntraced(function* (read: C) {
             const entry = { ...read, stamp: yield* stamp(read) };
@@ -177,7 +179,7 @@ const caching = Effect.fnUntraced(function* <C extends Read, X = never>({
                     cache.set(slot(key), [entry, ...Array.take(cache.get(slot(key)) ?? [], depth - 1)]);
                     MutableRef.set(stored, true);
                 }),
-                Effect.succeed(keep(read)),
+                Effect.succeed(loaded && keep(read)),
             );
             return entry;
         });

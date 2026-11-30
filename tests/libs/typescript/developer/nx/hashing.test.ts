@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, utimesSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { CreateNodes, ProjectGraph } from '@nx/devkit';
@@ -113,7 +113,9 @@ describe('cache passes', () => {
         { sources: [], modules: ['plugin/index.ts'], edited: { 'plugin/nested/index.ts': 'export const nested = 1;\n' }, rereads: false },
         { sources: [], modules: ['plugin/index.ts'], edited: { 'plugin/index.ts': 'export const plugin = 2;\n' }, rereads: true },
     ])('reads an entry holding $sources and keyed by $modules anew ($rereads) after writing $edited', async ({ sources, modules, edited, rereads }, { workspace }) => {
-        await workspace.write({ ...provider, 'pnpm-lock.yaml': 'lockfileVersion: 9.0\n', 'tool.lock': 'first\n', 'read.txt': 'first', 'lib/index.ts': '', 'plugin/index.ts': 'export const plugin = 1;\n' }).graph(reading(sources, modules));
+        workspace.write({ ...provider, 'pnpm-lock.yaml': 'lockfileVersion: 9.0\n', 'tool.lock': 'first\n', 'read.txt': 'first', 'lib/index.ts': '', 'plugin/index.ts': 'export const plugin = 1;\n' });
+        utimesSync(join(workspace.root, 'plugin/index.ts'), 0, 0);
+        await workspace.graph(reading(sources, modules));
         const kept = await workspace.write({ 'read.txt': 'second' }).graph(reading(sources, modules));
 
         const graph = await workspace.write(edited).graph(reading(sources, modules));
