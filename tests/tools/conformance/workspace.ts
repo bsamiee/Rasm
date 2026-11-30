@@ -1,7 +1,7 @@
 import type { ConformanceRule, ConformanceViolation, WritableConformanceTree } from '@nx/conformance';
 import { createReadOnlyTree, createStubbedProjectGraphAndFileMapCache, type ProjectNodesWithFiles } from '@nx/conformance/testing';
 import type { ProjectConfiguration, ProjectGraphExternalNode } from '@nx/devkit';
-import { Array, Effect, Order } from 'effect';
+import { Array, Effect, Order, Record } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,7 +29,7 @@ const violations = <Options>(rule: ConformanceRule<Options>, ruleOptions: Option
             ({ cleanup }) => Effect.sync(cleanup),
         );
         const { projectGraph, fileMapCache } = yield* Effect.promise(() => createStubbedProjectGraphAndFileMapCache(tree, [...projects]));
-        const { details } = yield* Effect.promise(() => rule.implementation({ tree, projectGraph: { ...projectGraph, externalNodes: { ...projectGraph.externalNodes, ...externalNodes } }, fileMapCache, ruleOptions }));
+        const { details } = yield* Effect.promise(() => rule.implementation({ tree, projectGraph: { ...projectGraph, dependencies: { ...Record.map(projectGraph.nodes, () => []), ...projectGraph.dependencies }, externalNodes: { ...projectGraph.externalNodes, ...externalNodes } }, fileMapCache, ruleOptions }));
         return details.violations;
     }).pipe(Effect.scoped, Effect.runPromise);
 

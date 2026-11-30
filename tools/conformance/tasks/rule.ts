@@ -2,17 +2,20 @@ import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, posix, resolve } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, readNxJson } from '@nx/devkit';
-import { createTaskId, getExecutorNameForTask, getTargetInputs, resolveNxTokensInOptions } from '@nx/devkit/internal';
+import { createTaskId, getExecutorNameForTask, getTargetInputs, isCacheableTask, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { Clean } from '@rasm/nx/executors/clean';
 import { above, below, EXECUTORS, inside } from '@rasm/nx/inference';
 import { Array, Config, ConfigProvider, Effect, Function, Graph, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { getInputs } from 'nx/src/hasher/task-hasher';
+import { HashPlanner } from 'nx/src/native';
+import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { createGitIgnoreChecker } from 'nx/src/utils/ignore';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const GLOBBED = /\/[^/]*[*?[{].*$/u;
+const CONFIGURATION = /^(?<project>.+):ProjectConfiguration$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -34,7 +37,7 @@ export default createConformanceRule({
     name: 'tasks',
     category: 'reliability',
     description:
-        'Keeps each output of a cached target, under each configuration, in a folder git ignores and apart from the outputs of every other cached target, as a replay deletes and restores it; names every cached target declaring outputs in the targets of a @rasm/nx:clean target of its project, as a clean run removes those alone, and keeps every cached task from depending on a @rasm/nx:clean task; and keeps a path under the checkout, home, or temporary folder out of every project caching a target and out of every variable a cached task hashes, and a path outside the workspace out of the input filesets, outputs, working folder, and hashed variables of every cached target, as one remote cache serves every runner',
+        'Keeps each output of a cached target, under each configuration, in a folder git ignores and apart from the outputs of every other cached target, as a replay deletes and restores it; names every cached target declaring outputs in the targets of a @rasm/nx:clean target of its project, as a clean run removes those alone, and keeps every cached task from depending on a @rasm/nx:clean task; and keeps a path under the checkout, home, or temporary folder out of the inputs of every cached target, the configuration of every project a cached task hashes, and every variable a cached task hashes, and a path outside the workspace out of the input filesets, outputs, working folder, and hashed variables of every cached target, as one remote cache serves every runner',
     implementation: ({ tree, projectGraph }) => {
         const { root } = tree;
         const machine = new RegExp(`(?<![\\w.~{}$/-])(?:${[root, homedir(), tmpdir()].map(RegExp.escape).join('|')})(?![\\w.-])`, 'u');
@@ -54,19 +57,29 @@ export default createConformanceRule({
         const removed = new Set(
             declared.filter(({ configuration }) => configuration.executor === EXECUTORS.clean).flatMap(({ node, configuration }) => Option.toArray(Schema.decodeUnknownOption(Cleaned)(configuration.options)).flatMap(({ targets }) => targets.map((target) => createTaskId(node.name, target, undefined)))),
         );
-        const caching = new Set(cached.map(({ node }) => node.name));
-        const texts = declared.filter(({ node }) => caching.has(node.name)).flatMap(({ node, target, configuration }) => strings(Struct.pick(configuration, ['inputs', 'outputs', 'options', 'configurations']), `${node.name}:${target}`).map(([at, text]) => ({ node, at, text })));
         const graph = createTaskGraph(projectGraph, {}, Array.dedupe(declared.map(({ node }) => node.name)), Array.dedupe(declared.map(({ target }) => target)), undefined, {});
         const tasks = Object.values(graph.tasks);
+        const cacheable = tasks.filter(isCacheableTask);
+        const plans = new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph)).getPlans(cacheable.map(Struct.get('id')), graph);
+        const configurations = Record.map(plans, (instructions) => new Set(Array.filterMap(instructions, (instruction) => Result.fromNullishOr(CONFIGURATION.exec(instruction)?.groups?.['project'], Function.constVoid))));
+        const hashed = Object.values(configurations).reduce((all, held) => all.union(held), new Set<string>());
+        const texts = nodes
+            .filter(({ name }) => hashed.has(name))
+            .flatMap(({ name, data }) =>
+                [
+                    ...strings(Struct.pick(data, ['tags', 'namedInputs']), name),
+                    ...Record.collect(data.targets ?? {}, (target, configuration) => strings({ ...Struct.pick(configuration, ['executor', 'outputs', 'options', 'configurations']), ...(configuration.cache === true && Struct.pick(configuration, ['inputs'])) }, `${name}:${target}`)).flat(),
+                ].map(([at, text]) => ({ project: name, at, text })),
+            );
         const indexes = new Map(tasks.map(({ id }, index) => [id, index]));
         const cleaning = new Set(tasks.flatMap((task, index) => (getExecutorNameForTask(task, projectGraph) === EXECUTORS.clean ? [index] : [])));
-        const plan = Graph.fromSnapshot({
+        const dependencies = Graph.fromSnapshot({
             type: 'directed',
             nodes: tasks.map((data, index) => ({ index, data })),
             edges: tasks.flatMap(({ id }, source) => [...(graph.dependencies[id] ?? []), ...(graph.continuousDependencies[id] ?? [])].flatMap((edge) => Array.fromNullishOr(indexes.get(edge.id)).map((target) => ({ source, target, data: undefined })))).map((edge, index) => ({ ...edge, index })),
         });
         const found = [
-            ...Array.filterMap(Graph.entries(Graph.dfs(plan, { start: [...cleaning], direction: 'incoming' })), ([index, { id, cache, target }]) =>
+            ...Array.filterMap(Graph.entries(Graph.dfs(dependencies, { start: [...cleaning], direction: 'incoming' })), ([index, { id, cache, target }]) =>
                 cache && !cleaning.has(index) ? Result.succeed({ sourceProject: target.project, message: `${id} is cached and depends on a ${EXECUTORS.clean} task, which deletes outputs before every replay, drop that dependsOn entry` }) : Result.failVoid,
             ),
             ...bases
@@ -82,7 +95,7 @@ export default createConformanceRule({
             ...cached
                 .filter(({ node, target, configuration: { outputs = [] } }) => Array.isReadonlyArrayNonEmpty(outputs) && !removed.has(createTaskId(node.name, target, undefined)))
                 .map(({ node, target }) => ({ sourceProject: node.name, message: `${node.name}:${target} is cached and declares outputs no ${EXECUTORS.clean} target of ${node.name} names in its targets, so no clean run removes them, name it in one` })),
-            ...texts.filter(({ text }) => machine.test(text)).map(({ node, at, text }) => ({ sourceProject: node.name, message: `${at} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
+            ...texts.filter(({ text }) => machine.test(text)).map(({ project, at, text }) => ({ sourceProject: project, message: `${at} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
             ...bases.filter(({ base }) => outside(base)).map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base} outside the workspace, which no other runner holds, write it under an ignored folder inside` })),
             ...cached.flatMap(({ node, target }) =>
                 resolveNxTokensInOptions(
@@ -100,7 +113,7 @@ export default createConformanceRule({
                     .map((cwd) => ({ sourceProject: node.name, message: `${label} runs in ${cwd} outside the workspace, which no other runner holds, run it inside` })),
             ),
         ];
-        const variables = tasks.filter(({ cache }) => cache).flatMap((task) => Array.filterMap(getInputs(task, projectGraph, nxJson).selfInputs, (input) => ('env' in input ? Result.succeed({ id: task.id, project: task.target.project, variable: input.env }) : Result.failVoid)));
+        const variables = cacheable.flatMap((task) => Array.filterMap(getInputs(task, projectGraph, nxJson).selfInputs, (input) => ('env' in input ? Result.succeed({ id: task.id, project: task.target.project, variable: input.env }) : Result.failVoid)));
         return Effect.filterMapEffect(variables, ({ id, project, variable }) =>
             Config.option(Config.String(variable)).pipe(
                 Config.map(Option.filter((held) => machine.test(held) || outside(held))),

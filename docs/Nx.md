@@ -29,6 +29,7 @@ Task hash contents:
 - Each file belongs to the deepest project holding it, and a `{projectRoot}` fileset matches a project's own files alone
 - Plugins name files a tool loads from below a project folder by `{workspaceRoot}`, as no plugin sees projects another plugin infers there
 - Each task hashes its project's root, tags, named inputs, and each target's name, executor, outputs, options, configurations, and parallelism
+- Dependency and executor projects whose inputs a task hashes add their root, tags, named inputs, and targets to its hash
 - Target `dependsOn` and inputs stay out of other tasks' hashes
 - Inputs belong to a target and never to a configuration, and a task hash holds its configuration name and overrides
 - `{ fileset, includeIgnored: true }` hashes a gitignored or linked path from disk, and a linked file where it points
