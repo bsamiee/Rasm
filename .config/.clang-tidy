@@ -86,6 +86,8 @@ CheckOptions:
     bugprone-unused-return-value.CheckedReturnTypes: '^::std::(expected|optional|error_code|unique_ptr)$'
     misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
     portability-restrict-system-includes.Includes: '*,-iosfwd,-ios,-streambuf,-istream,-ostream,-iostream,-fstream,-sstream,-spanstream,-syncstream,-strstream,-iomanip,-cassert,-assert.h,-regex,-execution,-csetjmp,-setjmp.h'
+    # Macro bodies hold their author's conditionals, which the expanding function never wrote
+    readability-function-cognitive-complexity.IgnoreMacros: true
     readability-function-size.NestingThreshold: 4
     readability-identifier-length.MinimumVariableNameLength: 2
     readability-identifier-length.MinimumParameterNameLength: 2
