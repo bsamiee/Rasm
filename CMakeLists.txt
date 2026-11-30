@@ -10,53 +10,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_LINK_LIBRARIES_ONLY_TARGETS ON)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
-# --- [COMPILE_OPTIONS] ------------------------------------------------------------------
-
-add_compile_options(
-    -Wall
-    -Wextra
-    -Wpedantic
-    -Wshadow-all
-    -Wconversion
-    -Wdouble-promotion
-    -Wold-style-cast
-    -Wcast-align
-    -Wcast-qual
-    -Wnon-virtual-dtor
-    -Wnull-dereference
-    -Wformat=2
-    -Wimplicit-fallthrough
-    -Wthread-safety
-    -Wextra-semi
-    -Wcomma
-    -Wundef
-    -Wcovered-switch-default
-    -Wswitch-enum
-    -Wmissing-noreturn
-    -Wmissing-prototypes
-    -Wmissing-variable-declarations
-    -Wunused-member-function
-    -Wunused-template
-    -Wunreachable-code-aggressive
-    -Wloop-analysis
-    -Wsuggest-override
-    -Winconsistent-missing-destructor-override
-    -Wdeprecated
-    -Wexit-time-destructors
-    -Wglobal-constructors
-    -Wcast-function-type-strict
-    -Wassign-enum
-    -Wnullable-to-nonnull-conversion
-    -Wunsafe-buffer-usage
-    -Wfunction-effects
-    -Wperf-constraint-implies-noexcept
-    "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;-Warc-repeated-use-of-weak;-Wobjc-missing-super-calls;-Wimplicit-retain-self;-Wexplicit-ownership-type;-Wstrict-selector-match;-Wundeclared-selector;-Wcompletion-handler>"
-)
-
-# --- [LINK_OPTIONS] ---------------------------------------------------------------------
-
-add_link_options("$<$<AND:$<PLATFORM_ID:Darwin>,$<STREQUAL:$<TARGET_PROPERTY:TYPE>,SHARED_LIBRARY>>:LINKER:-exported_symbol,_rasm_*>")
-
 # --- [PACKAGING] ------------------------------------------------------------------------
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake")
