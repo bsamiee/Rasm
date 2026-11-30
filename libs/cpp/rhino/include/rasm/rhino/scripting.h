@@ -12,10 +12,12 @@ extern "C" {
 typedef enum RasmRhinoConstraintKind {
     RasmRhinoConstraintKindNone,
     RasmRhinoConstraintKindLine,
-    RasmRhinoConstraintKindPlane,
+    RasmRhinoConstraintKindArc,
     RasmRhinoConstraintKindCircle,
+    RasmRhinoConstraintKindPlane,
     RasmRhinoConstraintKindSphere,
     RasmRhinoConstraintKindCylinder,
+    RasmRhinoConstraintKindCurve,
 } RasmRhinoConstraintKind;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -99,10 +101,12 @@ typedef struct RasmRhinoColor {
 
 typedef union RasmRhinoConstraintGeometry {
     RasmRhinoLine line;
-    RasmRhinoPlane plane;
+    RasmRhinoArc arc;
     RasmRhinoCircle circle;
+    RasmRhinoPlane plane;
     RasmRhinoSphere sphere;
     RasmRhinoCylinder cylinder;
+    const void* _Nonnull curve;
 } RasmRhinoConstraintGeometry;
 
 typedef struct RasmRhinoConstraint {

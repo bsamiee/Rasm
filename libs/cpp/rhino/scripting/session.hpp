@@ -1,0 +1,16 @@
+#pragma once
+
+#include <rasm/rhino/scripting.h>
+
+#include <memory>
+
+#include "../events/state.hpp"
+#include "../widgets/engines.hpp"
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+struct RasmRhinoSession {
+    ON_UUID product;
+    std::shared_ptr<rasm::rhino::WidgetState> widgets = std::make_shared<rasm::rhino::WidgetState>(product);
+    std::shared_ptr<rasm::rhino::events::State> events = std::make_shared<rasm::rhino::events::State>(product);
+};

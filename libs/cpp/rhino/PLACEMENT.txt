@@ -1,0 +1,8 @@
+Root holds CMakeLists.txt, include/, and this file alone
+Code joins the folder naming its Rhino concept: scripting, events, document, text, export, workspace, preferences, requests, and the Rhino folders display, widgets, modeling
+A Rhino concept no folder holds takes a new folder here, named by the SDK's term for it
+Units are Objective-C++ .mm files and their shared headers .hpp files beside them, and C face headers sit in include/rasm/rhino, each including scripting.h
+Scripting holds the session, its pools and status lowering, SDK interop, and the document lookups every concept reads
+Concepts holding engines declare their state type in their own folder, and the session holds one std::shared_ptr member per such concept
+Engines hold a std::weak_ptr to their concept state, whose destructor calls released for each live registration, so an engine Rhino deletes after rasm_rhino_close calls nothing
+A second Rhino package, or another vendor's package, sits beside this one under libs/cpp

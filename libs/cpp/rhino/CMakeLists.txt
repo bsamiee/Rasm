@@ -1,0 +1,34 @@
+cmake_minimum_required(VERSION 4.5)
+
+project(
+    rasm-rhino
+    VERSION 0.1.0
+    COMPAT_VERSION 0.1.0
+    SPDX_LICENSE MIT
+    DESCRIPTION "Rhino SDK capabilities RhinoCommon lacks, behind a C face"
+    HOMEPAGE_URL "https://github.com/bsamiee/Rasm"
+    LANGUAGES OBJCXX
+)
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+find_package(rhino_sdk_cpp REQUIRED)
+find_package(macos_sdk REQUIRED COMPONENTS Foundation Metal)
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+add_library(rasm-rhino SHARED)
+set_target_properties(rasm-rhino PROPERTIES EXPORT_NAME rhino)
+file(GLOB units CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "*/*.mm")
+file(GLOB concepts CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "*/*.hpp")
+file(GLOB faces CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "include/rasm/rhino/*.h")
+target_sources(rasm-rhino PRIVATE ${units})
+target_sources(rasm-rhino PRIVATE FILE_SET concepts TYPE HEADERS FILES ${concepts})
+target_sources(rasm-rhino PUBLIC FILE_SET HEADERS BASE_DIRS include FILES ${faces})
+target_link_libraries(rasm-rhino PRIVATE rhino_sdk_cpp::RhCore macos_sdk::Foundation macos_sdk::Metal)
+
+# --- [INSTALL] --------------------------------------------------------------------------
+
+install(TARGETS rasm-rhino EXPORT rasm-rhino FILE_SET HEADERS)
+install(PACKAGE_INFO rasm-rhino EXPORT rasm-rhino)
+install(SBOM rasm-rhino EXPORTS rasm-rhino)
