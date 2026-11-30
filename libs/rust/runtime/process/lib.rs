@@ -4,11 +4,11 @@
 
 use core::error::Error;
 #[cfg(target_vendor = "apple")]
-use core::ffi::c_char;
+use core::ffi::{c_char, c_int, c_void};
 #[cfg(unix)]
 use core::hash::BuildHasher as _;
 #[cfg(target_vendor = "apple")]
-use core::mem::{self, DropGuard};
+use core::mem::{self, DropGuard, MaybeUninit};
 use core::num::NonZero;
 use core::pin::{Pin, pin};
 use core::time::Duration;
@@ -54,13 +54,9 @@ use std::sync::nonpoison::Mutex;
 use fs_err::PathExt as _;
 use itertools::Itertools as _;
 #[cfg(target_vendor = "apple")]
-use libproc::bsd_info::BSDInfo;
-#[cfg(target_vendor = "apple")]
-use libproc::file_info::{ListFDs, ProcFDInfo, ProcFDType, pidfdinfo};
+use libproc::file_info::{PIDFDInfo as _, ProcFDType};
 #[cfg(target_vendor = "apple")]
 use libproc::net_info::{SocketFDInfo, SocketInfoKind};
-#[cfg(target_vendor = "apple")]
-use libproc::proc_pid::{listpidinfo, pidcwd, pidinfo};
 #[cfg(target_vendor = "apple")]
 use libproc::processes::{ProcFilter, pids_by_type};
 #[cfg(target_vendor = "apple")]
@@ -333,7 +329,7 @@ impl Group {
         for listener in listeners {
             match listener {
                 Ok(bound) => self.arm(queue, bound),
-                Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process group socket unread"),
+                Err(error) => tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process group socket unread"),
             }
         }
     }
@@ -343,7 +339,7 @@ impl Group {
             Ok(true) => self.bound.push(bound),
             Ok(false) => self.settle(Bound { binder: None, ..bound }),
             Err(error) => {
-                tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), path = %bound.path.display(), "socket binder exit unwatched, socket waits for group release");
+                tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), path = %bound.path.display(), "socket binder exit unwatched, socket waits for group release");
                 self.bound.push(Bound { binder: None, ..bound });
             }
         }
@@ -353,7 +349,7 @@ impl Group {
         match bound.left() {
             Ok(true) => {}
             Ok(false) => self.bound.push(bound),
-            Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), path = %bound.path.display(), "socket left in place"),
+            Err(error) => tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), path = %bound.path.display(), "socket left in place"),
         }
     }
 
@@ -405,7 +401,7 @@ impl Watch {
     fn scanned(&mut self, queue: &Queue) {
         let current = match self.folders.iter().map(Folder::sockets).flatten_ok().collect::<io::Result<BTreeMap<_, _>>>() {
             Ok(current) => current,
-            Err(error) => return tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "temporary folders unread"),
+            Err(error) => return tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "temporary folders unread"),
         };
         let previous = mem::replace(&mut self.seen, current);
         let fresh = self.seen.iter().filter(|(path, identity)| previous.get(*path) != Some(*identity)).map(|(path, identity)| (*identity, path.as_path())).collect::<BTreeMap<_, _>>();
@@ -428,10 +424,10 @@ impl Watch {
     fn release(&mut self, queue: &Queue, group: NonZero<u32>, finished: CancellationToken) {
         let living = |pid: u32| {
             let watched = usize::try_from(pid).map_err(io::Error::other).and_then(|pid| Ok(queue.exits(pid)?.then_some(pid)));
-            watched.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), pid, "group member exit unwatched")).ok().flatten()
+            watched.inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), pid, "group member exit unwatched")).ok().flatten()
         };
         let members = pids_by_type(ProcFilter::ByProgramGroup { pgrpid: group.get() })
-            .inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "group members unread"))
+            .inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "group members unread"))
             .ok()
             .map_or_default(|pids| pids.into_iter().filter_map(living).collect::<BTreeSet<_>>());
         let drained = members.is_empty();
@@ -445,7 +441,7 @@ impl Watch {
         let Some(Group { bound, draining }) = self.groups.remove(&group) else { return };
         for left in bound {
             if let Err(error) = left.left() {
-                tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), path = %left.path.display(), "socket left in place");
+                tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), path = %left.path.display(), "socket left in place");
             }
         }
         if let Some(Draining { members: _, finished }) = draining {
@@ -512,7 +508,7 @@ impl Sockets {
         if let Some(folder) = folder
             && let Err(error) = watch.folder(self.watched.queue.get_ref(), folder)
         {
-            tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process temporary folder unwatched");
+            tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process temporary folder unwatched");
         }
         watch.groups.entry(group).or_default();
         DropGuard::new(group, |group| self.watched.watch.lock().release(self.watched.queue.get_ref(), group, CancellationToken::new()))
@@ -609,26 +605,63 @@ where R: AsyncRead + Unpin {
 }
 
 #[cfg(target_vendor = "apple")]
+fn described(read: impl FnOnce() -> c_int) -> io::Result<Option<usize>> {
+    unsafe { *libc::__error() = 0 };
+    let written = read();
+    let error = io::Error::last_os_error();
+    match (usize::try_from(written).ok().filter(|written| *written > 0), Errno::from_io_error(&error)) {
+        (Some(written), _) => Ok(Some(written)),
+        (None, None) => Ok(Some(0)),
+        (None, Some(Errno::SRCH | Errno::BADF)) => Ok(None),
+        (None, Some(_)) => Err(error),
+    }
+}
+
+#[cfg(target_vendor = "apple")]
 fn listening<'fresh>(group: NonZero<u32>, fresh: &'fresh BTreeMap<Identity, &Path>) -> impl Iterator<Item = io::Result<Bound>> + 'fresh {
-    let listed = move |pid: u32| {
-        let pid = i32::try_from(pid).map_err(io::Error::other)?;
-        let opened = usize::try_from(pidinfo::<BSDInfo>(pid, 0).map_err(io::Error::other)?.pbi_nfiles).map_err(io::Error::other)?;
-        listpidinfo::<ListFDs>(pid, opened).map_err(io::Error::other).map(|descriptors| descriptors.into_iter().map(move |descriptor| (pid, descriptor)))
+    fn record<T>(read: impl FnOnce(*mut c_void, c_int) -> c_int) -> io::Result<Option<T>> {
+        let mut value = MaybeUninit::<T>::zeroed();
+        let size = c_int::try_from(size_of::<T>()).map_err(io::Error::other)?;
+        let written = described(|| read(value.as_mut_ptr().cast(), size))?;
+        Ok(written.filter(|written| *written == size_of::<T>()).map(|_| unsafe { value.assume_init() }))
+    }
+
+    fn terminated<const LENGTH: usize>(characters: [c_char; LENGTH]) -> PathBuf {
+        let bytes = characters.map(c_char::cast_unsigned);
+        PathBuf::from(OsStr::from_bytes(bytes.split(|byte| *byte == 0).next().unwrap_or_default()))
+    }
+
+    let listed = move |pid: u32| -> io::Result<Vec<(c_int, libc::proc_fdinfo)>> {
+        let pid = c_int::try_from(pid).map_err(io::Error::other)?;
+        let Some(process) = record::<libc::proc_bsdinfo>(|buffer, size| unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, buffer, size) })? else {
+            return Ok(Vec::new());
+        };
+        let opened = usize::try_from(process.pbi_nfiles).map_err(io::Error::other)?;
+        let size = c_int::try_from(opened.saturating_mul(size_of::<libc::proc_fdinfo>())).map_err(io::Error::other)?;
+        let mut descriptors = Vec::<libc::proc_fdinfo>::with_capacity(opened);
+        let written = described(|| unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, descriptors.as_mut_ptr().cast(), size) })?;
+        unsafe { descriptors.set_len(written.unwrap_or_default() / size_of::<libc::proc_fdinfo>()) };
+        Ok(descriptors.into_iter().map(|descriptor| (pid, descriptor)).collect())
     };
-    let address = move |(pid, descriptor): (i32, ProcFDInfo)| {
-        let socket = pidfdinfo::<SocketFDInfo>(pid, descriptor.proc_fd).map_err(io::Error::other)?;
+    let address = move |(pid, descriptor): (c_int, libc::proc_fdinfo)| -> io::Result<Option<(c_int, PathBuf)>> {
+        let flavor = SocketFDInfo::flavor() as c_int;
+        let Some(socket) = record::<SocketFDInfo>(|buffer, size| unsafe { libc::proc_pidfdinfo(pid, descriptor.proc_fd, flavor, buffer, size) })? else {
+            return Ok(None);
+        };
         if !matches!(SocketInfoKind::from(socket.psi.soi_kind), SocketInfoKind::Un) {
             return Ok(None);
         }
-        let bytes = unsafe { socket.psi.soi_proto.pri_un.unsi_addr.ua_sun }.sun_path.map(c_char::cast_unsigned);
-        let path = Path::new(OsStr::from_bytes(bytes.split(|byte| *byte == 0).next().unwrap_or_default()));
+        let path = terminated(unsafe { socket.psi.soi_proto.pri_un.unsi_addr.ua_sun }.sun_path);
         match (path.is_empty(), path.is_absolute()) {
             (true, _) => Ok(None),
-            (false, true) => Ok(Some((pid, path.to_owned()))),
-            (false, false) => pidcwd(pid).map_err(io::Error::other).map(|directory| Some((pid, directory.join(path)))),
+            (false, true) => Ok(Some((pid, path))),
+            (false, false) => {
+                let directory = record::<libc::proc_vnodepathinfo>(|buffer, size| unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, buffer, size) })?;
+                Ok(directory.map(|directory| (pid, terminated(directory.pvi_cdir.vip_path).join(path))))
+            }
         }
     };
-    let claimed = move |(pid, located): (i32, PathBuf)| {
+    let claimed = move |(pid, located): (c_int, PathBuf)| {
         let identity = match located.fs_err_symlink_metadata() {
             Ok(stated) => Identity::from(&stated),
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),

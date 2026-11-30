@@ -35,6 +35,7 @@ rustix  = { workspace = true }
 socket2 = { workspace = true }
 
 [target."cfg(target_vendor = \"apple\")".dependencies]
+libc    = { workspace = true }
 libproc = { workspace = true }
 
 [target."cfg(windows)".dependencies]
