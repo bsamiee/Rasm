@@ -12,11 +12,9 @@ Kind is decided before a word is chosen: identity names belong to what people in
 Identity names pass each test:
 - True: meaning is the subject, its defining act, or an object related to it in a way one sentence states
 - Specific: meaning fits no neighboring product, and holds after scope grows, code is rewritten, or an upstream is renamed
-- Distinct: name beside its field word returns no other product in search, and no trademark in that field holds it
 - Sayable: 1 to 3 syllables and at most 9 letters, spelled after one hearing
 - Typed: one lowercase ASCII word serves each id the product has (package, import, command, URL), capitalized in prose alone
 - Clean: dictionary lookup confirms meaning, with no vulgar, religious, or political sense in another major language
-- Free: exact id is open on each registry of publication and collides with no common binary, a domain can add a field suffix
 
 Daily commands can take a short form of 2 to 4 letters (`rg`).
 
@@ -24,7 +22,7 @@ Sources, strongest first:
 - Word for the subject in another language (`youki`, `Kysely`, `Knip`), from a language of the owner, of the field, or in rare use
 - Object from the subject's field, or from a craft with matching structure (`Zellij`, `Hanko`)
 - Plain concrete noun, or a joined pair (`Garage`, `Iceberg`, `Ladybird`)
-- Real word changed by one visible step (`Traefik`, `Vitess`), where its unchanged form passes True and fails Sayable, Distinct, or Free
+- Real word changed by one visible step (`Traefik`, `Vitess`), where its unchanged form passes True and fails Specific or Sayable
 - Acronym with an expansion that states the subject (`witr`)
 - Related products share a source where words relate as products do (`Sunshine` host, `Moonlight` client), otherwise form alone
 
@@ -44,7 +42,7 @@ Each row names one subject with a failing and a passing name:
 |  [02]   | Tracer of a process's cause     | `ProcessInsight`             | `witr`                  | Acronym of "why is this running"       |
 |  [03]   | Stream host and its client      | `StreamCore`, `StreamClient` | `Sunshine`, `Moonlight` | Client reflects what host emits        |
 |  [04]   | Request router                  | `Rahdar`                     | `Hashti`                | Road keeper also means highwayman      |
-|  [05]   | Infrastructure engine           | `Zirsa`                      | `Zirbana`               | Clipped while whole word was free      |
+|  [05]   | Infrastructure engine           | `Zirsa`                      | `Zirbana`               | Clipped form holds no meaning          |
 |  [06]   | Layout built from few shapes    | `LayoutKit`                  | `Girih`                 | Five tile shapes compose every pattern |
 |  [07]   | Message bus under every service | `DataFlow`                   | `Qanat`                 | Buried channel feeds all above it      |
 |  [08]   | Platform base                   | `Substrate`                  | `Oinarri`, `Darsena`    | Basque foundation, and a harbor basin  |
@@ -72,8 +70,8 @@ Each row names one place with a failing and a passing name:
 
 1. State subject and defining act in one sentence
 2. Collect candidates from every source past its obvious first answers, then run tests from lookups, never memory
-3. Present survivors with meaning, source, flags, and availability, state one pick, and record its origin and pronunciation in README
-4. Rename only where a test fails on fact (holder, trademark, collision), with every reference updated and its old id kept as a redirect
+3. Present survivors with meaning, source, and flags, and state one pick
+4. Rename only where a test fails on fact, with every reference updated and its old id kept as a redirect
 
 ## [04]-[RENAMES]
 

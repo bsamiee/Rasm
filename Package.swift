@@ -153,7 +153,7 @@ let applications: [Target] = [
         name: "Rasad",
         dependencies: ["AutomationServer"],
         path: "products/macos/rasad",
-        exclude: ["AppIcon.icon", "Info.plist", "Rasad.entitlements", "Rasad.xcodeproj", "README.md", "server"],
+        exclude: ["AppIcon.icon", "Info.plist", "Rasad.entitlements", "Rasad.xcodeproj", "server"],
     ),
 ]
 let tests: [Target] = [

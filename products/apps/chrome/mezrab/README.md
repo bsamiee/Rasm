@@ -2,11 +2,7 @@
 
 Mezrab is a Chrome extension: one shortcut copies a tab's link, and a toast matching Chrome's own Link copied toast confirms it.
 
-## [01]-[NAME]
-
-Mezrab (Persian مضراب, "mez-RAHB") names a plectrum that sounds one note per stroke, as one keystroke copies one link.
-
-## [02]-[USE]
+## [01]-[USE]
 
 Mezrab's toolbar button and keyboard shortcut run one action:
 - Mezrab binds `Command+Shift+U` on macOS, `Alt+Shift+U` on Linux where IBus holds `Ctrl+Shift+U` for Unicode input, and `Ctrl+Shift+U` elsewhere
@@ -54,20 +50,20 @@ Mezrab's toolbar button and keyboard shortcut run one action:
 - Each failure restarts the badge's 4s countdown
 - `browser.alarms` clears each badge even when Chrome stopped Mezrab's service worker in the meantime
 
-## [03]-[STORE]
+## [02]-[STORE]
 
 Answers to the Chrome Web Store dashboard's listing and privacy tabs:
 - Single purpose: copy a tab's link with one shortcut or click and confirm the copy on its page
 - Category: Tools
 - Data usage: web history, as Mezrab reads the acting tab's URL and title, with each Limited Use statement certified
-- Privacy policy: `https://github.com/bsamiee/Rasm/blob/main/products/apps/chrome/mezrab/README.md#04-privacy`
+- Privacy policy: `https://github.com/bsamiee/Rasm/blob/main/products/apps/chrome/mezrab/README.md#03-privacy`
 - `activeTab`: reads the acting tab's link and lets a toast script run in it for one action
 - `alarms`: clears the toolbar badge 4s after an action fails
 - `clipboardWrite`: writes each copied link to the clipboard
 - `scripting`: draws a confirmation toast in the tab
 - Permissions new to `manifest.json` take a dashboard answer after their package uploads and before review, as no store API sets one
 
-## [04]-[PRIVACY]
+## [03]-[PRIVACY]
 
 Mezrab handles one kind of user data, the URL and title of a tab its user acts on:
 - Mezrab reads a tab's URL and title only when its user presses the shortcut or toolbar button on that tab
