@@ -15,7 +15,7 @@ const CLOUDFLARE = { plugin: '@cloudflare/vite-plugin', output: '@cloudflare/bui
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Resolution = Schema.Struct({
+const Loaded = Schema.Struct({
     root: Schema.String,
     cache: Schema.String,
     library: Schema.Boolean,
@@ -40,7 +40,7 @@ const read = Effect.fnUntraced(function* (workspaceRoot: string, file: string, o
     const local = (to: string) => normalizePath(relative(workspaceRoot, to));
     const resolved = request(
         Effect.sync(() => new Worker(WORKER, { workerData: { at, outDir } })),
-        Resolution,
+        Loaded,
         NxError.of({ _tag: 'Unloaded', tool: 'vite' }, file),
     );
     const [resolution, vite] = yield* Effect.all([resolved, imported<{ readonly parseSync: typeof parseSync }>('vite', at)], { concurrency: 'unbounded' });

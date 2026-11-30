@@ -1,13 +1,13 @@
 import { basename, dirname, join, posix, relative } from 'node:path';
 import { type CreateDependencies, type CreateNodes, createNodesFromFiles, DependencyType, detectPackageManager, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, readJsonFile } from '@nx/devkit';
 import { createProjectRootMappingsFromProjectConfigurations, findProjectForPath, getCatalogManager, getLockFileName, globWithWorkspaceContext, hashObject, isRelativePath, mergeTargetConfigurations } from '@nx/devkit/internal';
-import { anchored, below, caching, inferring, inside, owned, projected, Root, tagged } from '@rasm/nx/inference';
+import { anchored, below, caching, inferring, inside, child, projected, Root, tagged } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Cause, Combiner, Effect, FileSystem, Function, Match, Option, Order, Predicate, Record, Result, Schema, Struct } from 'effect';
 import npa from 'npm-package-arg';
 import { linted } from '#/eslint';
 import { compiled, CONFIG, Declared, type Lint, programmed } from '#/programs';
-import { installed, loaded, MANIFEST, Supported, tarball, worker, WORKER, workspace } from '#/workspace';
+import { CLOUDFLARE, loaded, MANIFEST, resolvable, Supported, tarball, worker, workspace } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -22,12 +22,13 @@ const Oxlintrc = Schema.Struct({ jsPlugins: Schema.Union([Schema.String, Schema.
 
 const Options = Schema.Struct({
     outputPath: Schema.optionalKey(Schema.String),
-    compilerPackages: Schema.NonEmptyArray(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(['typescript'] as const))),
+    compiler: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('typescript'))),
+    patches: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     knipConfig: Schema.optionalKey(Schema.String),
     supported: Supported.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 }).annotate({
     description:
-        'outputPath: workspace folder the package manager packs each tarball to, {projectName} naming the project, absent packs into the package folder. compilerPackages: npm packages every tsc target hashes as external dependencies, the first the native TypeScript package whose tsc runs and whose ./sync API reads each tsconfig.json. knipConfig: workspace file knip reads its configuration from through --config, absent leaving knip to find its own. supported: pinned names whose upgrade--<manager> moves stay among the versions an installed package lists',
+        'outputPath: workspace folder the package manager packs each tarball to, {projectName} naming the project, absent packs into the package folder. compiler: npm package of the native TypeScript compiler whose tsc runs and whose ./sync API reads each tsconfig.json. patches: npm packages that patch that compiler, which every tsc target hashes beside it as external dependencies. knipConfig: workspace file knip reads its configuration from through --config, absent leaving knip to find its own. supported: pinned names whose upgrade--<manager> moves stay among the versions an installed package lists',
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -64,7 +65,7 @@ const oxlinted = Effect.fnUntraced(function* (workspaceRoot: string, roots: read
             return { config, files: [config, ...local], named };
         }),
     );
-    const backends = OXLINT.backends.filter((name) => installed(name, join(workspaceRoot, MANIFEST)));
+    const backends = OXLINT.backends.filter((name) => resolvable(name, join(workspaceRoot, MANIFEST)));
     return (root: string): Lint => {
         const held = governing.filter(({ config }) => root === '.' || inside(posix.dirname(config))(root) || inside(root)(config));
         return {
@@ -83,15 +84,15 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
     const nested = files.filter((file) => file === MANIFEST || (file === CONFIG && listed.has(MANIFEST)) || held.has(dirname(file)));
     const anchors = new Set(Object.values(Array.groupBy(nested, dirname)).map(Array.min(Order.String)));
     const manager = detectPackageManager(workspaceRoot);
-    const synced = installed('@nx/js', join(workspaceRoot, MANIFEST));
+    const synced = resolvable('@nx/js', join(workspaceRoot, MANIFEST));
     const configured = yield* caching<{ readonly sources: readonly string[]; readonly installed: readonly string[] }>({ name: 'typescript-cloudflare.hash', modules: [import.meta.resolve('#/workspace')], options: settings });
     const manifests = new Map(yield* Effect.forEach(Array.dedupe(nested.map(dirname)), (root) => loaded(workspaceRoot, root), { concurrency: 'unbounded' }));
-    const programs = yield* programmed(workspaceRoot, Array.headNonEmpty(settings.compilerPackages), settings, held, nested);
+    const programs = yield* programmed(workspaceRoot, settings.compiler, settings, held, nested);
     const linters = Array.filterMap([...programs], ([config, program]) => (Result.isSuccess(program) && Array.isReadonlyArrayNonEmpty(program.success.commands) ? Result.succeed(dirname(config)) : Result.failVoid));
-    const oxlint = yield* Effect.when(oxlinted(workspaceRoot, linters), Effect.succeed(installed('oxlint', join(workspaceRoot, MANIFEST))));
+    const oxlint = yield* Effect.when(oxlinted(workspaceRoot, linters), Effect.succeed(resolvable('oxlint', join(workspaceRoot, MANIFEST))));
     const standalone = yield* Effect.findFirst(listed.has(MANIFEST) ? ['src', 'lib'] : [], (at) => FileSystem.FileSystem.use((fs) => fs.exists(join(workspaceRoot, at))));
-    const lints = yield* linted(workspaceRoot, Array.headNonEmpty(settings.compilerPackages), anchor.exec, installed('eslint', join(workspaceRoot, MANIFEST)) ? [...[...held].map((root) => ({ root, scope: root })), ...Option.toArray(Option.map(standalone, (scope) => ({ root: '.', scope })))] : [], settings);
-    const chained = (root: string) => Array.fromOption(Option.flatMap(Option.fromUndefinedOr(programs.get(posix.join(root, CONFIG))), Option.getSuccess)).flatMap(({ chain }) => Array.cartesianWith(['{workspaceRoot}'], chain.filter(Predicate.not(owned(root))), posix.join));
+    const lints = yield* linted(workspaceRoot, settings.compiler, anchor.exec, resolvable('eslint', join(workspaceRoot, MANIFEST)) ? [...[...held].map((root) => ({ root, scope: root })), ...Option.toArray(Option.map(standalone, (scope) => ({ root: '.', scope })))] : [], settings);
+    const chained = (root: string) => Array.fromOption(Option.flatMap(Option.fromUndefinedOr(programs.get(posix.join(root, CONFIG))), Option.getSuccess)).flatMap(({ chain }) => Array.cartesianWith(['{workspaceRoot}'], chain.filter(Predicate.not(child(root))), posix.join));
     const read = Effect.fnUntraced(function* (file: string) {
         const root = dirname(file);
         const lint = Option.map(oxlint, Function.apply(root));
@@ -103,8 +104,8 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
         const branch = yield* Match.value({ file, name: basename(file) }).pipe(
             Match.when({ file: MANIFEST }, () => Effect.asSome(workspace(anchor, manager, settings, settings, described))),
             Match.when({ name: PROJECT }, () => Effect.succeedNone),
-            Match.when({ name: CONFIG }, () => Effect.map(looked(programs, file), compiled(root, described.stated, settings.compilerPackages, synced, anchor, lint))),
-            Match.when({ name: WORKER }, () => Effect.when(worker(anchor, described.stated, file, configured.recall), Effect.succeed(installed('cf', join(workspaceRoot, file))))),
+            Match.when({ name: CONFIG }, () => Effect.map(looked(programs, file), compiled(root, described.stated, [settings.compiler, ...settings.patches], synced, anchor, lint))),
+            Match.when({ name: CLOUDFLARE }, () => Effect.when(worker(anchor, described.stated, file, configured.recall), Effect.succeed(resolvable('cf', join(workspaceRoot, file))))),
             Match.orElse(() => Effect.succeed(tarball(manager, settings.outputPath, described, root, tagged(context.nxJsonConfiguration), anchor))),
         );
         return { projects: Record.getSomes({ [root]: merged.combine(linting, branch) }) };
@@ -146,7 +147,7 @@ const aliased = Effect.fnUntraced(function* (workspaceRoot: string, projects: Re
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createNodes: CreateNodes = [`**/{${CONFIG},${MANIFEST},${WORKER},${PROJECT}}`, nodes];
+const createNodes: CreateNodes = [`**/{${CONFIG},${MANIFEST},${CLOUDFLARE},${PROJECT}}`, nodes];
 
 const createDependencies: CreateDependencies = (_, { projects, workspaceRoot }) => run(aliased(workspaceRoot, projects).pipe(Effect.provideService(Root, workspaceRoot)));
 

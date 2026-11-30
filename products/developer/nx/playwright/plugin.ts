@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { env } from 'node:process';
 import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, globWithWorkspaceContext, hashObject, quoteShellArg } from '@nx/devkit/internal';
-import { type Anchor, contains, extended, inferringFiles, manifested, namedInput, owned, type Pass, PLATFORM, projected, tokened } from '@rasm/nx/inference';
+import { type Anchor, contains, extended, inferringFiles, manifested, namedInput, child, type Pass, PLATFORM, projected, templated } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Filter, Function, Option, Order, Record, Schema, Struct } from 'effect';
 import { read } from '#/config';
@@ -42,7 +42,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
     const selected = (chosen: typeof suites) => chosen.map(({ name }) => `--project=${name}`);
     const outside = Record.filter(
         { ...Record.fromIterableWith(extended(anchor, home), (at) => [at, { json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions', 'extends'] }]), ...Record.fromIterableWith([...loaded, ...scanned], (at) => [at, posix.join('{workspaceRoot}', at)]) },
-        (_input, at) => !owned(home)(at),
+        (_input, at) => !child(home)(at),
     );
     const needs = {
         dependsOn: ['codegen--*', '^codegen--*', '^build--vite', ...Record.collect(Array.groupBy(servers, Struct.get('target')), (target, rows) => ({ projects: rows.map(({ project }) => project), target, waitFor: 'ready' as const }))],
@@ -56,7 +56,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
                   command: invocation([...(Array.isReadonlyArrayNonEmpty(packed) ? selected(tested) : []), ...routed.flags]),
                   options: { cwd: home, ...(Record.isEmptyRecord(routed.env) ? {} : { env: routed.env }) },
                   ...needs,
-                  outputs: Array.dedupe([...routed.held, ...(outputPath === undefined ? tested.map(({ outputDir }) => outputDir) : []), ...reported.filter(unheld)]).map(tokened(home)),
+                  outputs: Array.dedupe([...routed.held, ...(outputPath === undefined ? tested.map(({ outputDir }) => outputDir) : []), ...reported.filter(unheld)]).map(templated(home)),
                   metadata: { description: 'Runs every Playwright project of the config whose own outputDir sits outside outputPath with playwright test after the Vite build of each project the suite depends on and once the Nx task each reused webServer row runs is ready', help },
               },
           }
@@ -69,7 +69,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
                   ...needs,
                   inputs: [...needs.inputs, PLATFORM],
                   dependsOn: Array.isReadonlyArrayNonEmpty(tested) ? [...needs.dependsOn, 'test--playwright'] : needs.dependsOn,
-                  outputs: packed.map(({ outputDir }) => tokened(home)(outputDir)),
+                  outputs: packed.map(({ outputDir }) => templated(home)(outputDir)),
                   metadata: { description: `Writes the files of the Playwright projects ${packed.map(({ name }) => name).join(', ')} into each one's own outputDir under outputPath, which playwright test empties first, once test--playwright passes where the config holds other projects`, help },
               },
           }

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { normalizePath, readJsonFile } from '@nx/devkit';
 import { buildPackageJsonPatterns, findProjectForPath, type PackageJson } from '@nx/devkit/internal';
-import { above, type Anchor, owned, parsed, required, within } from '@rasm/nx/inference';
+import { above, type Anchor, child, parsed, required, within } from '@rasm/nx/inference';
 import { imported, NxError, request } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Glob, Option, Predicate, Record, Schema } from 'effect';
 import type { Vite } from 'vitest/node';
@@ -14,13 +14,13 @@ import plugin from '#/package.json' with { type: 'json' };
 
 const EXTENSIONS = '{js,mjs,ts,cjs,mts,cts}';
 const SUITE = Glob.make(`vitest.config.${EXTENSIONS}`);
-const MODE = { TEST: 'true', VITEST: 'true', NODE_ENV: 'test' } as const;
+const ENVIRONMENT = { TEST: 'true', VITEST: 'true', NODE_ENV: 'test' } as const;
 const ATTACHMENTS = 'attachments';
 const WORKER = fileURLToPath(import.meta.resolve('#/worker'));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Surveyed = Schema.TaggedUnion({
+const Loaded = Schema.TaggedUnion({
     Plain: { dependencies: Schema.Array(Schema.String) },
     Suite: {
         root: Schema.String,
@@ -38,7 +38,7 @@ const Surveyed = Schema.TaggedUnion({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const surveyed = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, file: string, { root, attachmentsDir, reports, triggers, listed, dependencies, projects }: typeof Surveyed.cases.Suite.Type) {
+const surveyed = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, file: string, { root, attachmentsDir, reports, triggers, listed, dependencies, projects }: typeof Loaded.cases.Suite.Type) {
     const entry = join(workspaceRoot, file);
     const local = (at: string) => normalizePath(relative(workspaceRoot, at));
     const workspaces = buildPackageJsonPatterns(workspaceRoot, (at) => readJsonFile<PackageJson>(join(workspaceRoot, at)));
@@ -68,7 +68,7 @@ const surveyed = Effect.fnUntraced(function* ({ workspaceRoot, holds }: Anchor, 
             return {
                 root: owner,
                 projects: selected.length === selectable.length ? [] : selected,
-                setup: Array.dedupe(group.flatMap(({ setup }) => setup)).filter(Predicate.not(owned(owner))),
+                setup: Array.dedupe(group.flatMap(({ setup }) => setup)).filter(Predicate.not(child(owner))),
                 providers: Array.dedupe(group.flatMap(({ providers }) => providers)),
                 written: Array.dedupe(group.flatMap(({ written }) => written).map((at) => local(resolve(root, at)))),
                 loaded: [...held, ...Array.dedupe(group.map(({ home }) => home)).flatMap((at) => (at === owner ? [] : [posix.join(at, '**/*')]))],
@@ -89,12 +89,12 @@ const read = (anchor: Anchor, file: string, outputPath: string | undefined) => {
     const entry = join(anchor.workspaceRoot, file);
     const workerData = { file, entry, name: plugin.name, suite: Glob.match(SUITE, basename(file)), ...(outputPath !== undefined && { attachmentsDir: join(anchor.workspaceRoot, outputPath, ATTACHMENTS) }) };
     return request(
-        Effect.sync(() => new Worker(WORKER, { workerData, env: { ...env, ...MODE, NODE_ENV: env['NODE_ENV'] ?? MODE.NODE_ENV } })),
-        Surveyed,
+        Effect.sync(() => new Worker(WORKER, { workerData, env: { ...env, ...ENVIRONMENT, NODE_ENV: env['NODE_ENV'] ?? ENVIRONMENT.NODE_ENV } })),
+        Loaded,
         NxError.of({ _tag: 'Unloaded', tool: 'vitest' }, file),
     ).pipe(
         Effect.flatMap(
-            Surveyed.match({
+            Loaded.match({
                 Plain: ({ dependencies }): ReturnType<typeof surveyed> => Effect.map(required([['vite', entry]]), ({ installed }) => ({ suites: [], installed, triggers: [], shared: [], sources: dependencies.map((at) => normalizePath(relative(anchor.workspaceRoot, at))).filter(within) })),
                 Suite: (suite) => surveyed(anchor, file, suite),
             }),
@@ -104,4 +104,4 @@ const read = (anchor: Anchor, file: string, outputPath: string | undefined) => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ATTACHMENTS, EXTENSIONS, MODE, read, SUITE };
+export { ATTACHMENTS, EXTENSIONS, ENVIRONMENT, read, SUITE };

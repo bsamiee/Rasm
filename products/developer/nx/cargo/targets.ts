@@ -4,7 +4,7 @@ import { type Anchor, aggregated, type Verbs } from '@rasm/nx/inference';
 import { Array, Option, Record } from 'effect';
 import type { Cargo, Command } from '#/executors/cargo/executor';
 import plugin from '#/package.json' with { type: 'json' };
-import { ACTIONS, MANIFEST, type Member, Target, tokened, type Workspace } from '#/workspace';
+import { ACTIONS, MANIFEST, type Member, Target, templated, type Workspace } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -35,9 +35,9 @@ const joined = (left: Verbs, right: Verbs): Verbs => Record.union(left, right, (
 const crateInputs = (workspace: Workspace, { crate, root }: Member, stated: TargetConfiguration['inputs']): NonNullable<TargetConfiguration['inputs']> => {
     const folders = Array.dedupe(crate.targets.map(({ src_path }) => normalizePath(relative(dirname(crate.manifest_path), dirname(src_path)))));
     return [
-        ...(stated ?? (folders.includes('') ? ['{projectRoot}/**/*'] : [posix.join('{projectRoot}', MANIFEST), ...[...folders.map((at) => posix.join(at, '**/*')), ...Array.fromNullishOr(crate.readme)].map((at) => tokened(posix.join(root, at)))])),
-        tokened(workspace.lock),
-        tokened(posix.join(workspace.root, MANIFEST)),
+        ...(stated ?? (folders.includes('') ? ['{projectRoot}/**/*'] : [posix.join('{projectRoot}', MANIFEST), ...[...folders.map((at) => posix.join(at, '**/*')), ...Array.fromNullishOr(crate.readme)].map((at) => templated(posix.join(root, at)))])),
+        templated(workspace.lock),
+        templated(posix.join(workspace.root, MANIFEST)),
         ...workspace.unified,
         ...workspace.configs,
         { runtime: 'rustc -vV' },
@@ -52,7 +52,7 @@ const crateTargets = (workspace: Workspace, { crate, root, linted }: Member): Ve
     const tested = crate.targets.some(({ test }) => test);
     const documented = crate.targets.some(({ doctest }) => doctest);
     const products = crate.targets.filter(Target.own).flatMap(workspace.uplifted);
-    const outputs = (profile: string) => Option.toArray(workspace.placed).flatMap((artifacts) => products.map(({ folder, file }) => tokened(posix.join(artifacts, ...folder, profile, file))));
+    const outputs = (profile: string) => Option.toArray(workspace.placed).flatMap((artifacts) => products.map(({ folder, file }) => templated(posix.join(artifacts, ...folder, profile, file))));
     const debug = outputs('debug');
     const profiles = ['release', ...workspace.profiles];
     const built = (profile: readonly string[]): Array.NonEmptyReadonlyArray<Command> => [{ args: ['build', ...profile, ...COMPILED] }];
@@ -92,7 +92,7 @@ const crateTargets = (workspace: Workspace, { crate, root, linted }: Member): Ve
             ...(!plain &&
                 tested && {
                     nextest: {
-                        ...cargoTarget('nextest run', `Tests ${crate.name} with cargo nextest run`, { ...selected, commands: [suites(['nextest', 'run'])] }, { cache: true, inputs: [...SOURCES, ...Option.toArray(workspace.nextest).map(tokened), { env: 'NEXTEST_PROFILE' }, version('nextest')] }),
+                        ...cargoTarget('nextest run', `Tests ${crate.name} with cargo nextest run`, { ...selected, commands: [suites(['nextest', 'run'])] }, { cache: true, inputs: [...SOURCES, ...Option.toArray(workspace.nextest).map(templated), { env: 'NEXTEST_PROFILE' }, version('nextest')] }),
                         executor: `${plugin.name}:nextest`,
                     },
                 }),
@@ -121,7 +121,7 @@ const crateTargets = (workspace: Workspace, { crate, root, linted }: Member): Ve
 };
 
 const workspaceTargets = (workspace: Workspace): Verbs => {
-    const graph = [...[...Array.dedupe([...workspace.members.map((member) => member.manifest), posix.join(workspace.root, MANIFEST)]), workspace.lock].map(tokened), ...workspace.configs];
+    const graph = [...[...Array.dedupe([...workspace.members.map((member) => member.manifest), posix.join(workspace.root, MANIFEST)]), workspace.lock].map(templated), ...workspace.configs];
     const check = Record.fromIterableWith(
         workspace.deny.flatMap(({ files, tables }) => DENIED.map((row) => ({ ...row, files, selected: Array.intersection(row.checks, tables) }))).filter(({ selected }) => selected.length > 0),
         ({ tool, files, selected }): readonly [string, TargetConfiguration] => [
@@ -130,7 +130,7 @@ const workspaceTargets = (workspace: Workspace): Verbs => {
                 cache: true,
                 executor: 'nx:run-commands',
                 options: { cwd: workspace.root, command: ['cargo', 'deny', LOCKED, '--workspace', 'check', '--deny', 'warnings', ...selected].join(' ') },
-                inputs: [...graph, ...files.map(tokened), version('deny'), { externalDependencies: [] }],
+                inputs: [...graph, ...files.map(templated), version('deny'), { externalDependencies: [] }],
                 metadata: { description: `Reports the cargo-deny ${selected.join(', ')} findings of the workspace graph with cargo deny check, failing on any warning, outside the Cargo batch as it reads the whole graph once`, help: { command: 'cargo deny check --help', example: { args: ['--show-stats'] } } },
             },
         ],
@@ -140,7 +140,7 @@ const workspaceTargets = (workspace: Workspace): Verbs => {
         onNonEmpty: (members) => {
             const shear = ['cargo', 'shear', LOCKED, '--deny-warnings', ...members.flatMap(({ crate }) => ['--package', crate.name])];
             const help = { command: 'cargo shear --help', example: { args: ['--expand'] } };
-            const read = [...graph, ...members.map(({ root }) => tokened(posix.join(root, '**/*.rs'))), version('shear'), { externalDependencies: [] }];
+            const read = [...graph, ...members.map(({ root }) => templated(posix.join(root, '**/*.rs'))), version('shear'), { externalDependencies: [] }];
             return {
                 check: {
                     'cargo-shear': {
@@ -177,7 +177,7 @@ const projectTargets = (workspace: Workspace, member: Option.Option<Member>, sta
             'package',
             `Packs ${crate.name} into a .crate archive with cargo package beside the workspace crates it depends on, without the verification build`,
             { cwd: workspace.root, package: crate.name, unification: workspace.unification, commands: [{ args: ['package', '--no-verify', LOCKED], packages }] },
-            { cache: true, outputs: [tokened(posix.join(artifacts, 'package', `${crate.name}-${crate.version}.crate`))] },
+            { cache: true, outputs: [templated(posix.join(artifacts, 'package', `${crate.name}-${crate.version}.crate`))] },
         ),
     );
     const tools = [...Option.toArray(Option.map(member, (held) => crateTargets(workspace, held))), ...(Option.isNone(nested) ? [workspaceTargets(workspace)] : []), { pack: Record.getSomes({ cargo: packed }) }].reduce(joined);

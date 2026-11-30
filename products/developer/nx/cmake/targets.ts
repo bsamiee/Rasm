@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import type { TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { above, type Anchor, aggregated, EXECUTORS, inside, PLATFORM, type Stated, tokened, type Verbs } from '@rasm/nx/inference';
+import { above, type Anchor, aggregated, EXECUTORS, inside, PLATFORM, type Stated, templated, type Verbs } from '@rasm/nx/inference';
 import { Array, Option, Record, UndefinedOr } from 'effect';
 import { configured, PACKAGING, REGISTRY, type Tree, WORKING, type Workflow } from '#/workspace';
 
@@ -17,7 +17,7 @@ const line = (argv: readonly string[]) => argv.map(shelled).join(' ');
 
 const memberInputs = (tree: Tree, member: Tree['members'][number], head: Workflow, stated: TargetConfiguration['inputs']) => [
     ...(stated ?? ['{projectRoot}/**/*']),
-    ...tree.inputs.filter((file) => !tree.members.some(({ root }) => root !== tree.root && root !== member.root && inside(root)(file))).map(tokened('.')),
+    ...tree.inputs.filter((file) => !tree.members.some(({ root }) => root !== tree.root && root !== member.root && inside(root)(file))).map(templated('.')),
     { runtime: 'cmake --version' },
     ...Array.fromNullishOr(head.toolchain).map((file) => ({ runtime: line(['cmake', `-DTOOLCHAIN=${file}`, '-P', tree.identifier]) })),
     ...(tree.inputs.some((file) => posix.basename(file) === REGISTRY.manifest) ? [{ runtime: 'vcpkg version' }] : []),
@@ -39,7 +39,7 @@ const memberTargets = (tree: Tree, member: Tree['members'][number], { outputPath
         ...Array.dedupe(
             flagged(workflow, '--config-file=')
                 .flatMap(Option.match({ onNone: () => looked, onSome: (at) => [posix.normalize(at.replaceAll(WORKING, tree.root))] }))
-                .map(tokened('.')),
+                .map(templated('.')),
         ),
         ...Array.dedupe(workflow.tidy.flatMap(({ launcher }) => launcher.split(';', 1))).map((program) => ({ runtime: `${line([program])} --version` })),
     ];
@@ -65,7 +65,7 @@ const memberTargets = (tree: Tree, member: Tree['members'][number], { outputPath
     });
     const builds = (workflow: Workflow) => {
         const { folder, ran } = planned(workflow);
-        return ran([compiled(workflow)], [tokened('.')(folder)]);
+        return ran([compiled(workflow)], [templated('.')(folder)]);
     };
     const tests = (workflow: Workflow) => {
         const { folder, ran } = planned(workflow);
@@ -91,7 +91,7 @@ const memberTargets = (tree: Tree, member: Tree['members'][number], { outputPath
         const packed = ['cpack', '--preset', stated, '--config', run(posix.join(folder, PACKAGING)), '-B', run(folder), '-D', `CPACK_OUTPUT_FILE_PREFIX=${run(archives)}`];
         return target('cpack', `Builds ${member.name} in workflow ${workflow.name}, empties its package folder, and packs its install tree with cpack, which names the archive`, ran([compiled(workflow), ['cmake', '-E', 'rm', '-rf', within(archives)], packed]), {
             cache: true,
-            outputs: [tokened(member.root)(archives)],
+            outputs: [templated(member.root)(archives)],
         });
     });
     const tools: Verbs = {
@@ -114,7 +114,7 @@ const memberTargets = (tree: Tree, member: Tree['members'][number], { outputPath
                             .map(({ folder }) => ['vcpkg', 'x-update-baseline', `--x-manifest-root=${posix.relative(member.root, folder) || '.'}`, `--x-install-root=${posix.join(posix.relative(member.root, head.tree), 'vcpkg_installed')}`] as const)
                             .map((apply) => ({ apply, preview: [...apply, '--dry-run'] })),
                     },
-                    inputs: [...held.flatMap(({ inputs }) => inputs).map(tokened('.')), { externalDependencies: [] }],
+                    inputs: [...held.flatMap(({ inputs }) => inputs).map(templated('.')), { externalDependencies: [] }],
                     metadata: { description: `Moves the baselines ${held.map(({ folder }) => posix.join(folder, 'vcpkg.json')).join(', ')} state to the newest commit of each registry with vcpkg x-update-baseline`, help: { command: 'vcpkg help x-update-baseline', example: { options: { dryRun: true } } } },
                 },
             }),

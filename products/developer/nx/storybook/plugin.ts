@@ -2,7 +2,7 @@ import { dirname, posix } from 'node:path';
 import type { CreateNodes, CreateNodesContext } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import web from '@nx/web/package.json' with { type: 'json' };
-import { type Anchor, extended, inferringFiles, manifested, namedInput, owned, type Pass, projected, tokened, type Verbs } from '@rasm/nx/inference';
+import { type Anchor, extended, inferringFiles, manifested, namedInput, child, type Pass, projected, templated, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Option, Predicate, Schema } from 'effect';
 import { read } from '#/config';
@@ -20,7 +20,7 @@ const Options = Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) })
 const targets = (root: string, { packages, linked, globs, sources }: Resolved, chain: readonly string[], production: boolean, output: Option.Option<string>, exec: string): Verbs => {
     const inputs = [
         ...(production ? ['production', '{workspaceRoot}/{projectRoot}/.storybook/**/*', '^production'] : ['default', '^default']),
-        ...[...globs, ...sources.filter(Predicate.not(owned(root)))].map((at) => posix.join('{workspaceRoot}', at)),
+        ...[...globs, ...sources.filter(Predicate.not(child(root)))].map((at) => posix.join('{workspaceRoot}', at)),
         ...chain.map((at) => ({ json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] })),
         ...(Array.isReadonlyArrayNonEmpty(linked)
             ? [
@@ -38,7 +38,7 @@ const targets = (root: string, { packages, linked, globs, sources }: Resolved, c
                 command: ['storybook', 'build', ...Option.match(output, { onNone: () => [], onSome: (at) => ['--output-dir', posix.relative(root, at)] })].map(quoteShellArg).join(' '),
                 ...needs,
                 cache: true,
-                outputs: [tokened(root)(written), ...['output-dir', 'outputDir', 'o'].map((option) => `{projectRoot}/{options.${option}}`)],
+                outputs: [templated(root)(written), ...['output-dir', 'outputDir', 'o'].map((option) => `{projectRoot}/{options.${option}}`)],
                 metadata: { description: 'Builds the static Storybook of the project stories with storybook build', help: { command: `${exec} storybook build --help`, example: { args: ['--test'] } } },
             },
         },
@@ -69,7 +69,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
     const root = dirname(dirname(file));
     const resolved = yield* pass.recall(file, read(context.workspaceRoot, file));
     const stated = yield* manifested(context.workspaceRoot, root);
-    const chain = extended(anchor, root).filter(Predicate.not(owned(root)));
+    const chain = extended(anchor, root).filter(Predicate.not(child(root)));
     return { projects: { [root]: projected(root, 'storybook', targets(root, resolved, chain, namedInput(root, context) === 'production', Option.fromUndefinedOr(outputPath), anchor.exec), stated, anchor) } };
 });
 

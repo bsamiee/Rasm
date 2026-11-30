@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import type { CreateNodes, CreateNodesContext, TargetConfiguration } from '@nx/devkit';
 import { getReadyCheckReadyWhen, quoteShellArg } from '@nx/devkit/internal';
-import { type Anchor, extended, inferringFiles, manifested, namedInput, owned, type Pass, projected, tokened } from '@rasm/nx/inference';
+import { type Anchor, extended, inferringFiles, manifested, namedInput, child, type Pass, projected, templated } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Glob, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
 import { read } from '#/config';
@@ -25,9 +25,9 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
             named,
             `^${named}`,
             ...extended(anchor, root)
-                .filter(Predicate.not(owned(root)))
+                .filter(Predicate.not(child(root)))
                 .map((at) => ({ json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] })),
-            ...loaded.filter(Predicate.not(owned(root))).map((at) => posix.join('{workspaceRoot}', at)),
+            ...loaded.filter(Predicate.not(child(root))).map((at) => posix.join('{workspaceRoot}', at)),
             ...Array.fromNullishOr(env.directory).map((at) => ({ fileset: posix.join('{workspaceRoot}', at, '.env*'), includeIgnored: true })),
             { runtime: ['node', '-p', 'Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()', '--', ...env.prefixes].map(quoteShellArg).join(' ') },
             { env: 'NODE_ENV' },
@@ -43,7 +43,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Effect.Su
             ...needs,
             dependsOn: [...needs.dependsOn, '^build--vite'],
             cache: true,
-            outputs: written.map(tokened(root)),
+            outputs: written.map(templated(root)),
             metadata: { description: 'Builds every environment of the Vite config with vite build', help: { command: `${anchor.exec} vite build --help`, example: { args: ['--mode', 'production'] } } },
         })),
     });

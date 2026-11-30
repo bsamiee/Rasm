@@ -8,7 +8,7 @@ import { type BatchExecutorTaskResult, findProjectForPath, hashObject } from '@n
 import { batched, executor, imported, NxError, request, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Clock, Effect, Exit, Formatter, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import type { CliOptions, parseCLI, TestModule, TestsNotFoundError, Vitest } from 'vitest/node';
-import { MODE } from '#/config';
+import { ENVIRONMENT } from '#/config';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -107,7 +107,7 @@ const settled = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<
 const forked = (root: string, group: Array.NonEmptyReadonlyArray<Planned>) => {
     const { config } = Array.headNonEmpty(group).options;
     const started = Effect.tap(
-        Effect.sync(() => fork(import.meta.filename, { cwd: dirname(resolve(root, config)), env: { ...env, ...MODE, NODE_ENV: env['NODE_ENV'] ?? MODE.NODE_ENV }, serialization: 'advanced' })),
+        Effect.sync(() => fork(import.meta.filename, { cwd: dirname(resolve(root, config)), env: { ...env, ...ENVIRONMENT, NODE_ENV: env['NODE_ENV'] ?? ENVIRONMENT.NODE_ENV }, serialization: 'advanced' })),
         (child) => Effect.sync(() => child.send({ root, group })),
     );
     return settled(group, request(started, Settled, NxError.of({ _tag: 'Failed', step: 'vitest run' }, config)));

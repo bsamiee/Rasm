@@ -47,7 +47,7 @@ const analyzer = Effect.try({ try: () => fileURLToPath(import.meta.resolve(`${CO
     Effect.catchReason('PlatformError', 'NotFound', (cause) => new Cause.UnknownError(cause, `the ${CORE} core is absent, ${BUILDER} builds it`)),
 );
 
-const tokened = (at: string) => (!isAbsolute(at) && inside('.')(at) ? [join('{workspaceRoot}', at)] : []);
+const templated = (at: string) => (!isAbsolute(at) && inside('.')(at) ? [join('{workspaceRoot}', at)] : []);
 
 const sequenced = (runs: Run['runs'], metadata: NonNullable<TargetConfiguration['metadata']>, { options, ...extra }: Partial<TargetConfiguration<Partial<Run>>> = {}): TargetConfiguration => ({
     executor: `${PLUGIN}:run`,
@@ -58,4 +58,4 @@ const sequenced = (runs: Run['runs'], metadata: NonNullable<TargetConfiguration[
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { APPCAST, ATTACH, analyzer, BUILDER, CORE, INPUTS, NOTARY, Options, type Part, PLUGIN, SIGNED, SWIFTPM, sequenced, tokened };
+export { APPCAST, ATTACH, analyzer, BUILDER, CORE, INPUTS, NOTARY, Options, type Part, PLUGIN, SIGNED, SWIFTPM, sequenced, templated };

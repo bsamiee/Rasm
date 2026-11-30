@@ -1,4 +1,4 @@
-import { below, inside, owned, tokened, within } from '@rasm/nx/inference';
+import { below, inside, child, templated, within } from '@rasm/nx/inference';
 import { describe, expect, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -68,11 +68,11 @@ describe('containment', () => {
         { root: '.', at: 'libs/core/index.ts', held: false, partition: 'a file below a project at the workspace root, which Nx gives to the deepest project holding it' },
         { root: '.', at: 'tools/setup.ts', held: false, partition: 'a file no folder project holds, which the root project names from the workspace root all the same' },
         { root: '.', at: 'vitest.config.ts', held: true, partition: 'a file directly in the workspace root, which no deeper project holds' },
-    ])('reads $at as owned by the project at $root as $held, $partition', ({ root, at, held }) => {
-        expect(owned(root)(at)).toBe(held);
+    ])('reads $at as child by the project at $root as $held, $partition', ({ root, at, held }) => {
+        expect(child(root)(at)).toBe(held);
     });
 
     it.for(TOKENED)('states $at of project $root as $token, $partition', ({ root, at, token }) => {
-        expect(tokened(root)(at)).toBe(token);
+        expect(templated(root)(at)).toBe(token);
     });
 });

@@ -96,9 +96,9 @@ const contains = (folder: string) => {
 
 const within = (at: string) => inside('.')(at) && !at.split('/').includes('node_modules');
 
-const owned = (root: string) => (at: string) => posix.relative(root, posix.dirname(at)) === '';
+const child = (root: string) => (at: string) => posix.relative(root, posix.dirname(at)) === '';
 
-const tokened = (root: string) => (at: string) => (root !== '.' && inside(root)(at) ? posix.join('{projectRoot}', posix.relative(root, at)) : posix.join('{workspaceRoot}', at));
+const templated = (root: string) => (at: string) => (root !== '.' && inside(root)(at) ? posix.join('{projectRoot}', posix.relative(root, at)) : posix.join('{workspaceRoot}', at));
 
 const namedInput = (root: string, context: CreateNodesContext) => ('production' in getNamedInputs(root, context) ? 'production' : 'default');
 
@@ -338,4 +338,4 @@ const linking = () => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { above, aggregated, type Anchor, anchored, below, caching, contains, EXECUTORS, extended, inferring, inferringFiles, inside, linking, manifested, Named, namedInput, owned, parsed, type Pass, PLATFORM, projected, required, Root, Stated, tagged, tokened, type Verbs, within };
+export { above, aggregated, type Anchor, anchored, below, caching, contains, EXECUTORS, extended, inferring, inferringFiles, inside, linking, manifested, Named, namedInput, child, parsed, type Pass, PLATFORM, projected, required, Root, Stated, tagged, templated, type Verbs, within };

@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import type { loadConfig } from '@cloudflare/config';
 import { normalizePath, type PackageManager, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
 import { getCatalogManager, getLockFileName, quoteShellArg } from '@nx/devkit/internal';
-import { type Anchor, caching, manifested, type Pass, projected, type Stated, tokened, type Verbs, within } from '@rasm/nx/inference';
+import { type Anchor, caching, manifested, type Pass, projected, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
 import { spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, FileSystem, Option, Record, Schema, UndefinedOr } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
@@ -12,7 +12,7 @@ import plugin from '#/package.json' with { type: 'json' };
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'package.json';
-const WORKER = 'cloudflare.config.ts';
+const CLOUDFLARE = 'cloudflare.config.ts';
 const MANAGERS = {
     npm: { argv: ['npm', 'pack'], to: (at: string) => ['--pack-destination', at], lock: ['install', 'dedupe'], prune: ['cache', 'verify'], stored: [] },
     pnpm: { argv: ['pnpm', 'pack'], to: (at: string) => ['--out', posix.join(at, '%s.tgz')], lock: ['dedupe'], prune: ['store', 'prune'], stored: ['store', 'path'] },
@@ -55,7 +55,7 @@ const loaded = Effect.fnUntraced(function* (workspaceRoot: string, root: string)
     return [root, yield* Effect.result(Effect.all({ manifest, stated: manifested(workspaceRoot, root) }, { concurrency: 'unbounded' }))] as const;
 });
 
-const installed = (name: string, from: string) => UndefinedOr.liftThrowable(findPackageJSON)(name, pathToFileURL(from)) !== undefined;
+const resolvable = (name: string, from: string) => UndefinedOr.liftThrowable(findPackageJSON)(name, pathToFileURL(from)) !== undefined;
 
 const tarball = (manager: PackageManager, outputPath: string | undefined, { manifest: { version, private: unpublished, os }, stated }: { readonly manifest: typeof Manifest.Type; readonly stated: Stated }, root: string, released: readonly string[], anchor: Anchor) => {
     const { argv, to } = MANAGERS[manager];
@@ -81,12 +81,12 @@ const tarball = (manager: PackageManager, outputPath: string | undefined, { mani
                 options: UndefinedOr.match(outputPath, { onUndefined: () => ({ argv }), onDefined: (at) => ({ argv: [...argv, ...to(posix.relative(root, at))], outputPath: at }) }),
                 ...packing,
                 inputs: [...packing.inputs, { externalDependencies: [] }],
-                outputs: [tokened(root)(posix.join(outputPath ?? root, '*.tgz'))],
+                outputs: [templated(root)(posix.join(outputPath ?? root, '*.tgz'))],
                 metadata: { description: `Packs the package into one tarball named for it with ${argv.join(' ')}`, help: { command: `${argv.join(' ')} --help`, example: { args: ['--json'] } } },
             },
         },
         ...(!unpublished &&
-            installed('publint', join(anchor.workspaceRoot, root, MANIFEST)) && {
+            resolvable('publint', join(anchor.workspaceRoot, root, MANIFEST)) && {
                 check: {
                     publint: {
                         command: 'publint --strict',
@@ -186,7 +186,7 @@ const worker = Effect.fnUntraced(function* (anchor: Anchor, stated: Stated, file
         return { sources: Array.dedupe([file, ...[...dependencies].map((dependency) => normalizePath(relative(anchor.workspaceRoot, dependency)))]).filter(within), installed: [...Array.fromNullishOr(UndefinedOr.liftThrowable(findPackageJSON)('cf', pathToFileURL(at))), configured] };
     });
     const { sources } = yield* recall(file, read);
-    const typed = installed('@cloudflare/workers-types', at);
+    const typed = resolvable('@cloudflare/workers-types', at);
     return projected(
         root,
         'cloudflare',
@@ -199,7 +199,7 @@ const worker = Effect.fnUntraced(function* (anchor: Anchor, stated: Stated, file
                     inputs: [...Array.cartesianWith(['{workspaceRoot}'], sources, posix.join), { externalDependencies: ['cf'] }],
                     outputs: ['{projectRoot}/.cloudflare/types'],
                     metadata: {
-                        description: typed ? `Generates the Worker binding types from ${WORKER} with cf workers types, runtime types coming from @cloudflare/workers-types` : `Generates the Worker binding and runtime types from ${WORKER} with cf workers types`,
+                        description: typed ? `Generates the Worker binding types from ${CLOUDFLARE} with cf workers types, runtime types coming from @cloudflare/workers-types` : `Generates the Worker binding and runtime types from ${CLOUDFLARE} with cf workers types`,
                         help: { command: `${anchor.exec} cf workers types --help`, example: { args: ['--mode', 'production'] } },
                     },
                 },
@@ -212,4 +212,4 @@ const worker = Effect.fnUntraced(function* (anchor: Anchor, stated: Stated, file
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { installed, loaded, MANAGERS, MANIFEST, Supported, tarball, worker, WORKER, workspace };
+export { CLOUDFLARE, loaded, MANAGERS, MANIFEST, resolvable, Supported, tarball, worker, workspace };

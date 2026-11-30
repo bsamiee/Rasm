@@ -1,7 +1,7 @@
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getCatalogManager, globWithWorkspaceContext, hashFile, isRelativePath, type ProjectRootMappings, quoteShellArg } from '@nx/devkit/internal';
-import { type Anchor, caching, inside, projected, required, type Stated, tokened, type Verbs, within } from '@rasm/nx/inference';
+import { type Anchor, caching, inside, projected, required, type Stated, templated, type Verbs, within } from '@rasm/nx/inference';
 import { imported } from '@rasm/nx/runtime';
 import type { API, ParsedCommandLine } from '@typescript/native/sync';
 import { Array, Cause, Effect, FileSystem, Function, flow, Glob, Option, type PlatformError, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
@@ -165,7 +165,7 @@ const programmed = Effect.fnUntraced(function* (workspaceRoot: string, compiler:
 const compiled =
     (root: string, stated: Stated, packages: readonly string[], synced: boolean, anchor: Anchor, lint: Option.Option<Lint>) =>
     ({ commands, outputs, informed, sources, ignored }: Program): Option.Option<ProjectConfiguration> => {
-        const [token, unlisted] = [tokened(root), new Set(Array.cartesianWith(['{workspaceRoot}'], ignored, posix.join))];
+        const [token, unlisted] = [templated(root), new Set(Array.cartesianWith(['{workspaceRoot}'], ignored, posix.join))];
         const typed = {
             dependsOn: ['codegen--*', '^codegen--*', 'typegen--*', '^typegen--*', '^build--tsc'],
             inputs: [

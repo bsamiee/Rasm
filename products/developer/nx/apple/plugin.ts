@@ -7,7 +7,7 @@ import { run, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import which from 'which';
 import { Described, ENTITLEMENTS, Exclusions, INFO, MANIFEST, PACKAGED, type Package, packageEdges, packageParts, RESOLVED, Shipped, sources } from '#/swift-package';
-import { analyzer, BUILDER, CORE, Options, type Part, tokened } from '#/targets';
+import { analyzer, BUILDER, CORE, Options, type Part, templated } from '#/targets';
 import { Analyzed, xcodeParts } from '#/xcode-project';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -128,7 +128,7 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, options: Opt
         .flatMap((owner) => owner.manifest.targets.map((module) => ({ owner: owner.file, folder: join(owner.root, module.path) })))
         .flatMap(({ owner, folder }) => manifests.filter((other) => other !== owner && inside(folder)(dirname(other))).map((inner) => `${inner} sits inside a target folder of ${owner}, so SwiftPM compiles it into that target`));
     yield* Effect.forEach([...unread, ...nested], (warning) => Effect.sync(() => emitPluginWorkerLog('warn', warning)), { discard: true });
-    const configured = Option.toArray(xcconfig).flatMap((at) => tokened(relative(workspaceRoot, at)));
+    const configured = Option.toArray(xcconfig).flatMap((at) => templated(relative(workspaceRoot, at)));
     const linkedSources = (container: Analyzed['containers'][number]) => container.projects.flatMap((at) => Option.match(local(at), { onNone: () => [], onSome: (swiftPackage) => sources(swiftPackage, described, Record.get(container.products, at)) })).filter((input) => !input.endsWith(RESOLVED));
     const titled = (container: Analyzed['containers'][number]) => {
         const packaging = extname(container.path) === '.xcworkspace' ? Array.dedupe(container.schemes.filter((scheme) => scheme.containers.some((at) => Option.isSome(local(at)))).map(Struct.get('name'))) : [];
@@ -138,7 +138,7 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, options: Opt
     const packaged = (at: string) => Option.map(local(at), (swiftPackage) => UndefinedOr.map(owning.get(swiftPackage), titled) ?? swiftPackage.manifest.name);
     const xcode = new Map(
         analyzed.containers.map(
-            (container) => [container, xcodeParts(options, marker(container.path), container, titled(container), Array.dedupe([...container.inputs.flatMap(tokened), ...configured, ...linkedSources(container)]), built(container.path), packaged, relative(workspaceRoot, workspaceDataDirectory))] as const,
+            (container) => [container, xcodeParts(options, marker(container.path), container, titled(container), Array.dedupe([...container.inputs.flatMap(templated), ...configured, ...linkedSources(container)]), built(container.path), packaged, relative(workspaceRoot, workspaceDataDirectory))] as const,
         ),
     );
     const covered = new Map([...owning].flatMap(([swiftPackage, container]) => Array.fromNullishOr(xcode.get(container)).map((part) => [swiftPackage, part] as const)));

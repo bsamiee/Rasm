@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, join, posix } from 'node:path';
 import type { CreateNodes, CreateNodesContext, TargetConfiguration } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { above, type Anchor, contains, extended, inferringFiles, manifested, namedInput, owned, type Pass, PLATFORM, projected, tokened } from '@rasm/nx/inference';
+import { above, type Anchor, contains, extended, inferringFiles, manifested, namedInput, child, type Pass, PLATFORM, projected, templated } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, Function, flow, Glob, Option, Record, Schema } from 'effect';
 import { ATTACHMENTS, EXTENSIONS, read, SUITE } from '#/config';
@@ -35,7 +35,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
     const projects = Array.zipWith(suites, manifests, ({ root, projects: selected, setup: declared, providers, written, loaded: configs, packages }, stated) => {
         const setup = declared.filter((at) => existsSync(join(context.workspaceRoot, at)));
         const chain = [root, ...setup.map(dirname)].flatMap((at) => extended(anchor, at));
-        const outside = Record.filter({ ...Record.fromIterableWith(chain, (at) => [at, { json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] }]), ...Record.fromIterableWith([...configs, ...setup], (at) => [at, posix.join('{workspaceRoot}', at)]) }, (_input, at) => !owned(root)(at));
+        const outside = Record.filter({ ...Record.fromIterableWith(chain, (at) => [at, { json: posix.join('{workspaceRoot}', at), fields: ['compilerOptions'] }]), ...Record.fromIterableWith([...configs, ...setup], (at) => [at, posix.join('{workspaceRoot}', at)]) }, (_input, at) => !child(root)(at));
         const test = {
             vitest: {
                 executor: `${plugin.name}:${providers.length > 0 ? 'browser' : 'test'}`,
@@ -45,7 +45,7 @@ const inferred = Effect.fnUntraced(function* (file: string, pass: Pass<Resolved>
                 inputs: ['default', `^${namedInput(root, context)}`, ...Object.values(outside), ...triggers, PLATFORM, { env: 'NODE_ENV' }, { externalDependencies: Array.dedupe(['vitest', ...packages]) }, { dependentTasksOutputFiles: '**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx}', transitive: true }],
                 outputs: Array.dedupe([...Array.fromNullishOr(outputPath), ...written, ...(suites.length === 1 ? shared : [])])
                     .filter((at, index, all) => !Array.remove(all, index).some(flow(contains, Function.apply(at))))
-                    .map(tokened(root)),
+                    .map(templated(root)),
                 metadata: {
                     description: 'Runs every Vitest project of the suite with vitest run, a suite without a browser provider in one run with every other such suite of the configuration the same nx run tests, as a batch holds every other Nx task until it ends',
                     help: { command: `${anchor.exec} vitest run --help`, example: { args: ['--reporter', 'verbose'] } },

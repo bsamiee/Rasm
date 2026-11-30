@@ -22,7 +22,7 @@ const TABLE = 'nx.metadata.pulumi.packages';
 
 const Dependencies = Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const Package = Schema.Struct({ source: Schema.NonEmptyString, version: Schema.NonEmptyString, parameters: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
-const Compiling = Schema.Struct({ options: Schema.Struct({ compilerPackages: Schema.NonEmptyArray(Schema.String) }) });
+const Compiling = Schema.Struct({ options: Schema.Struct({ compiler: Schema.String, patches: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }) });
 const Manifest = Schema.fromJsonString(
     Schema.Struct({
         name: Schema.OptionFromOptionalKey(Schema.String),
@@ -45,7 +45,7 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
     const anchor = anchored(context.workspaceRoot);
     const compilers = Option.match(
         Array.findFirst(context.nxJsonConfiguration.plugins ?? [], (row) => Schema.decodeUnknownOption(Compiling)(row)),
-        { onNone: () => SDK.compilers, onSome: ({ options }) => options.compilerPackages },
+        { onNone: () => SDK.compilers, onSome: ({ options }) => [options.compiler, ...options.patches] },
     );
     const [rows, failures] = yield* Effect.partition(
         files.filter((file) => posix.basename(file) === 'package.json' && anchor.holds(posix.dirname(file))),

@@ -2,7 +2,7 @@ import { basename, dirname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
-import { below, EXECUTORS, PLATFORM, tokened, type Verbs } from '@rasm/nx/inference';
+import { below, EXECUTORS, PLATFORM, templated, type Verbs } from '@rasm/nx/inference';
 import { Array, Option, Record, Schema } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 
@@ -138,7 +138,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
                     dependsOn: ['build--dotnet'],
                     cache: true,
                     inputs: executed,
-                    outputs: [...node.results.map(tokened(root)), posix.join('{projectRoot}', '{options.results-directory}')],
+                    outputs: [...node.results.map(templated(root)), posix.join('{projectRoot}', '{options.results-directory}')],
                     metadata: metadata(
                         'test',
                         `Tests the build build--dotnet wrote for ${node.name} with dotnet test --no-build, after a locked restore of the project alone that fetches only packages the machine lacks and writes no lock file and after removing the results folder of the last run, whose TRX report the test platform warns on overwriting, cached under the binaries the builds wrote and the files loading the project reads, as sources and compiler settings reach the tests through those binaries alone`,
