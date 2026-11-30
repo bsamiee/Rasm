@@ -2,8 +2,8 @@
     "mcpServers": {
         "atuin": {
             "type": "stdio",
-            "command": "atuin",
-            "args": ["mcp"],
+            "command": "mcp-muxer",
+            "args": ["--env", "ATUIN_SESSION", "--", "atuin", "mcp"],
             "default_tools_approval_mode": "approve"
         }
     }
