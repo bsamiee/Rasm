@@ -12,7 +12,10 @@ Rules read one subject and return `std::expected<void, Refusal>`, and an operati
 #include <cstdint>
 #include <expected>
 #include <ranges>
+#include <utility>
 #include <vector>
+
+namespace rasm::imaging {
 
 enum class Refusal : std::uint8_t {
     Range,
@@ -32,97 +35,113 @@ struct CubeHeader {
     Rgb domain_max;
 };
 
-[[nodiscard]] constexpr auto check_size(const CubeHeader& header) noexcept -> std::expected<void, Refusal> {
+constexpr auto check_size(const CubeHeader& header) noexcept -> std::expected<void, Refusal> {
     return header.size >= 2 && header.size <= 256 ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Range};
 }
 
-[[nodiscard]] constexpr auto check_domain(const CubeHeader& header) noexcept -> std::expected<void, Refusal> {
+constexpr auto check_domain(const CubeHeader& header) noexcept -> std::expected<void, Refusal> {
     const Rgb& low = header.domain_min;
     const Rgb& high = header.domain_max;
     return low.red < high.red && low.green < high.green && low.blue < high.blue ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Degenerate};
 }
 
-[[nodiscard]] constexpr auto check_count(const CubeHeader& header, std::size_t samples) noexcept -> std::expected<void, Refusal> {
+constexpr auto check_count(const CubeHeader& header, std::size_t samples) noexcept -> std::expected<void, Refusal> {
     return std::size_t{header.size} * header.size * header.size == samples ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Miscounted};
 }
 
-[[nodiscard]] constexpr auto refusals(const CubeHeader& header, std::size_t samples) -> std::vector<Refusal> {
+constexpr auto validate(const CubeHeader& header, std::size_t samples) -> std::expected<void, std::vector<Refusal>> {
     const std::array checks{check_size(header).and_then([&] { return check_count(header, samples); }), check_domain(header)};
-    return checks | std::views::filter([](const auto& check) { return !check.has_value(); }) | std::views::transform([](const auto& check) { return check.error(); }) | std::ranges::to<std::vector>();
+    auto refusals = checks | std::views::filter([](const auto& check) { return !check; }) | std::views::transform([](const auto& check) { return check.error(); }) | std::ranges::to<std::vector>();
+    return refusals.empty() ? std::expected<void, std::vector<Refusal>>{} : std::unexpected{std::move(refusals)};
+}
+
 }
 ```
 
-Adobe's Cube LUT specification bounds `LUT_3D_SIZE` to 2 through 256, so `check_count` binds after `check_size` and cubes a bounded size, and `check_domain` runs whatever `check_size` returns. Initializing `checks` evaluates each rule once in order, and the views read stored outcomes, where a `filter` over a `transform` calling each rule calls it again for every stage dereferencing it.
+Adobe's Cube LUT specification bounds `LUT_3D_SIZE` to 2 through 256 and requires each `DOMAIN_MIN` component below its `DOMAIN_MAX`, so `check_count` binds after `check_size` and cubes a bounded size, and `check_domain` runs whatever `check_size` returns. Initializing `checks` evaluates each rule once in order, and the views read stored outcomes, where a `filter` over a `transform` calling each rule calls it again for every stage dereferencing it.
 
-- Rules take each limit or tolerance they read as a parameter and check one fact
+- Rules check one fact and take each tolerance and limit their caller chooses as a parameter, a format bound staying in its rule
 - Structural rules bind before rules reading external state (a handle lookup, a file), so a malformed request costs no lookup
-- Values built from a subject every rule accepted carry that acceptance in their type, and later steps check nothing again
+- Values every rule accepted become a constrained type whose factory runs the rules, and later steps check nothing again
+- Use `references/types.md` for constrained values and their factories
+- Use `references/functions.md` for rule tables a first match decides
 
 ## [02]-[WORKFLOWS]
 
-Dependent steps chain through `std::expected` members, a failed step skips each later one, and each step returns the aggregate its successor reads:
+Dependent steps chain through `std::expected` members, a failed step skips each later one, and each step returns what its successor reads:
 
-```objective-c++
-#import <MetalPerformanceShaders/MetalPerformanceShaders.h>
-#include <stdckdint.h>
-
-#include <cstddef>
-#include <cstdint>
+```cpp rhino
 #include <expected>
 #include <functional>
+#include <type_traits>
 
-enum class Refusal : std::uint8_t {
-    Mismatched,
-    Outside,
-    Unsupported,
-};
+extern "C" {
 
-struct Layout {
-    std::size_t rows;
-    std::size_t columns;
-    std::size_t element_size;
-};
-
-struct Selection {
-    Layout layout;
-    std::size_t kept;
-};
-
-[[nodiscard]] auto size_of(MPSDataType type) noexcept -> std::expected<std::size_t, Refusal> {
-    const std::size_t size = MPSSizeofMPSDataType(type);
-    return size != 0 ? std::expected<std::size_t, Refusal>{size} : std::unexpected{Refusal::Unsupported};
+typedef enum RasmRhinoStatus {
+    RasmRhinoStatusDone,
+    RasmRhinoStatusDeclined,
+    RasmRhinoStatusMissing,
+    RasmRhinoStatusInvalid,
+    RasmRhinoStatusOutside,
+    RasmRhinoStatusMismatched,
+    RasmRhinoStatusUnsupported,
+} RasmRhinoStatus;
 }
 
-[[nodiscard]] auto layout_of(std::size_t buffer_bytes, std::size_t columns, std::size_t element_size) noexcept -> std::expected<Layout, Refusal> {
-    std::size_t row_bytes{};
-    return columns != 0 && !ckd_mul(&row_bytes, columns, element_size) && buffer_bytes % row_bytes == 0
-               ? std::expected<Layout, Refusal>{Layout{.rows = buffer_bytes / row_bytes, .columns = columns, .element_size = element_size}}
-               : std::unexpected{Refusal::Mismatched};
+namespace rasm::rhino {
+
+enum class Refusal : std::underlying_type_t<RasmRhinoStatus> {
+    Declined = RasmRhinoStatusDeclined,
+    Missing = RasmRhinoStatusMissing,
+    Invalid = RasmRhinoStatusInvalid,
+    Outside = RasmRhinoStatusOutside,
+    Mismatched = RasmRhinoStatusMismatched,
+    Unsupported = RasmRhinoStatusUnsupported,
+};
+
+auto solid_volume(unsigned int document, const ON_UUID& id) -> std::expected<double, Refusal>;
+
+namespace {
+
+auto object_of(unsigned int document, const ON_UUID& id) -> std::expected<std::reference_wrapper<const CRhinoObject>, Refusal> {
+    const CRhinoObject* const object = CRhinoObject::FromId(document, id);
+    return object != nullptr ? std::expected<std::reference_wrapper<const CRhinoObject>, Refusal>{*object} : std::unexpected{Refusal::Missing};
 }
 
-[[nodiscard]] constexpr auto select_k(const Layout& layout, std::size_t kept) noexcept -> std::expected<Selection, Refusal> {
-    return kept != 0 && kept <= layout.columns ? std::expected<Selection, Refusal>{Selection{.layout = layout, .kept = kept}} : std::unexpected{Refusal::Outside};
+auto mesh_of(const CRhinoObject& object) -> std::expected<std::reference_wrapper<const ON_Mesh>, Refusal> {
+    const ON_Mesh* const mesh = ON_Mesh::Cast(object.Geometry());
+    return mesh != nullptr ? std::expected<std::reference_wrapper<const ON_Mesh>, Refusal>{*mesh} : std::unexpected{Refusal::Mismatched};
 }
 
-[[nodiscard]] auto top_k(std::size_t buffer_bytes, MPSDataType type, std::size_t columns, std::size_t kept) noexcept -> std::expected<Selection, Refusal> {
-    return size_of(type).and_then(std::bind_front(layout_of, buffer_bytes, columns)).and_then(std::bind_back(select_k, kept));
+auto solid_of(const ON_Mesh& mesh) -> std::expected<std::reference_wrapper<const ON_Mesh>, Refusal> {
+    return mesh.IsSolid() ? std::expected<std::reference_wrapper<const ON_Mesh>, Refusal>{mesh} : std::unexpected{Refusal::Invalid};
+}
+
+}
+
+auto solid_volume(unsigned int document, const ON_UUID& id) -> std::expected<double, Refusal> {
+    return object_of(document, id).and_then(mesh_of).and_then(solid_of).transform([](const ON_Mesh& mesh) { return mesh.Volume(mesh.BoundingBox().Center()); });
+}
+
 }
 ```
 
-`MPSSizeofMPSDataType` derives an element size from the bit count `MPSDataType` encodes and answers 0 for sub-byte types, which `size_of` refuses. Columns arrive from a caller, so `ckd_mul` refuses a row size overflowing `std::size_t`, and MPSGraph's top-k requires `k` elements along the minor dimension, which `select_k` checks before a graph sees the request. `std::bind_front` and `std::bind_back` fix each step's other arguments, so the chain names its steps.
+`CRhinoObject::FromId` answers null for an id its document lacks or deleted, `ON_Mesh::Cast` answers null for geometry of another class, and `ON_Mesh::IsSolid` answers false for a mesh other than a closed oriented manifold, so each step names the refusal its call implies and hands its successor a narrower borrow. `transform` measures volume about its mesh's bounding box center, which `opennurbs_mesh.h` recommends as base point for a solid one mesh encloses.
 
-- `and_then` requires every step to return one error type, so a workflow fixes its error before composing, and a step from another package enters through `transform_error`
-- Each step returns what later steps read (`Layout` holds `element_size`), and a step reading more than one earlier value nests in the first binder
+- `and_then` refuses a step returning another error type at compile time, so a workflow fixes its error before composing
+- Steps from another package enter through `transform_error`, which maps their error onto the workflow's
+- Borrows inside an outcome are `std::reference_wrapper<T>`, as `std::expected` refuses a reference, and steps keep their `const T&` parameter
+- Steps reading more than one earlier value nest inside the binder of the first
 - `value_or` evaluates its argument before the call, so a default costing work comes from `or_else`
 - `and_then` on `std::expected<void, E>` takes a nullary callable, and `transform` with a callable returning `void` yields `std::expected<void, E>`
 - Conditionals name `std::expected` on the value side, as a bare value and `std::unexpected` share no common type
-- Values leave an outcome through `*` after a test, as `value()` reports a failure by throwing
 
 ## [03]-[ACCUMULATION]
 
 Elements of a collection each produce an outcome, and the collection returns every value or every failure with its position:
 
 ```cpp
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -133,9 +152,10 @@ Elements of a collection each produce an outcome, and the collection returns eve
 #include <span>
 #include <string_view>
 #include <system_error>
-#include <tuple>
 #include <utility>
 #include <vector>
+
+namespace rasm::imaging {
 
 enum class Refusal : std::uint8_t {
     Malformed,
@@ -147,7 +167,16 @@ struct Fault {
     Refusal refusal;
 };
 
-[[nodiscard]] auto parse_sample(std::string_view line) noexcept -> std::expected<float, Refusal> {
+auto parse_samples(std::span<const std::string_view> lines) -> std::expected<std::vector<float>, std::vector<Fault>>;
+
+namespace {
+
+struct Partition {
+    std::vector<float> values;
+    std::vector<Fault> faults;
+};
+
+auto parse_sample(std::string_view line) noexcept -> std::expected<float, Refusal> {
     float value{};
     const auto [end, code] = std::from_chars(line.data(), std::to_address(line.end()), value);
     return code == std::errc::result_out_of_range || (code == std::errc{} && !std::isfinite(value)) ? std::unexpected{Refusal::Range}
@@ -155,18 +184,31 @@ struct Fault {
                                                                                                     : std::expected<float, Refusal>{value};
 }
 
-[[nodiscard]] auto parse_samples(std::span<const std::string_view> lines) -> std::expected<std::vector<float>, std::vector<Fault>> {
-    const auto parsed = lines | std::views::transform(parse_sample) | std::ranges::to<std::vector>();
-    auto faults = std::views::zip(std::views::iota(std::size_t{0}), parsed) | std::views::filter([](const auto& entry) { return !std::get<1>(entry).has_value(); })
-                  | std::views::transform([](const auto& entry) { return Fault{.index = std::get<0>(entry), .refusal = std::get<1>(entry).error()}; }) | std::ranges::to<std::vector>();
-    return faults.empty() ? std::expected<std::vector<float>, std::vector<Fault>>{parsed | std::views::transform([](const auto& sample) { return *sample; }) | std::ranges::to<std::vector>()}
-                          : std::unexpected{std::move(faults)};
+}
+
+auto parse_samples(std::span<const std::string_view> lines) -> std::expected<std::vector<float>, std::vector<Fault>> {
+    auto [values, faults] = std::ranges::fold_left(std::views::zip(std::views::iota(0uz), lines), Partition{}, [](Partition partition, const auto& entry) {
+        const auto& [index, line] = entry;
+        const auto sample = parse_sample(line);
+        if (sample) {
+            partition.values.push_back(*sample);
+        } else {
+            partition.faults.push_back(Fault{.index = index, .refusal = sample.error()});
+        }
+        return partition;
+    });
+    return faults.empty() ? std::expected<std::vector<float>, std::vector<Fault>>{std::move(values)} : std::unexpected{std::move(faults)};
+}
+
 }
 ```
 
-One-component `.spi1d` LUTs hold one sample per line. `std::from_chars` allocates nothing and reads no locale, and it accepts `inf` and `nan`, which `parse_sample` refuses as `Range` beside magnitudes outside `float`. `parsed` holds each outcome once, so fault and value passes read stored results, and `std::views::zip` over `std::views::iota` numbers them, as Xcode's libc++ lacks `std::views::enumerate`.
+One-component `.spi1d` LUTs hold one sample per line. `std::from_chars` allocates nothing and reads no locale, and it accepts `inf` and `nan`, which `parse_sample` refuses as `Range` beside magnitudes outside `float`. Each `fold_left` step parses one line and sorts its outcome into the `Partition`, so no container of outcomes exists.
 
-- Callers keeping the elements that parsed take the vector of outcomes, and callers needing every element take `std::expected<std::vector<T>, std::vector<Fault>>`
+Xcode's libc++ refuses a container or view of a non-void `std::expected` under C++26: its `operator==(const expected&, const T2&)` takes the outcome without deducing it, so `==` or `!=` between iterators whose type names `std::expected<T, E>` (`ranges::to` building a `std::vector`, `zip` or `transform` over one) checks a constraint that depends on itself. LLVM 23's libc++ deduces that parameter (LLVM issue 160431), and `std::expected<void, E>` declares no such operator, so the array of rule outcomes `validate` holds builds under both.
+
+- Shared packages hold no non-void `std::expected` in a container or view until Xcode's libc++ deduces that parameter, and a fold sorts each outcome as it arrives
+- Callers continuing past faulty elements read both vectors of the partition, and callers needing every element take `std::expected<std::vector<T>, std::vector<Fault>>`
 - Positions name an element in its collection, and a caller holding a file's header offset turns an index into a line number
 
 ## [04]-[FOREIGN_FAILURES]
@@ -178,8 +220,8 @@ Dependencies report failure in their own form, and each form becomes an outcome 
 |  [01]   | `std::error_code&` overload (`std::filesystem`) | Code kept as the fault's cause                                  |
 |  [02]   | `errno` after a C call                          | `std::error_code{errno, std::generic_category()}` read next     |
 |  [03]   | `nullptr`, `false`, or 0 (Rhino SDK)            | Refusal chosen at the call                                      |
-|  [04]   | `nil` beside an `NSError**` (Apple frameworks)  | Refusal chosen at the call                                      |
-|  [05]   | Thrown exception (`OCIO::Exception`)            | One function catching each type a caller responds to            |
+|  [04]   | `nil` or `NO` beside an `NSError**` (Cocoa)     | Refusal chosen from the return, `NSError` read after it alone   |
+|  [05]   | Exception from a call no other overload serves  | One function catching each type a caller responds to            |
 |  [06]   | `NSException`                                   | Each precondition the header documents, checked before the call |
 
 ```cpp
@@ -187,6 +229,8 @@ Dependencies report failure in their own form, and each form becomes an outcome 
 #include <expected>
 #include <filesystem>
 #include <system_error>
+
+namespace rasm::imaging {
 
 enum class Refusal : std::uint8_t {
     Unreadable,
@@ -198,13 +242,19 @@ struct Fault {
     std::error_code cause;
 };
 
-[[nodiscard]] auto write_time(const std::filesystem::path& file) noexcept -> std::expected<std::filesystem::file_time_type, std::error_code> {
+auto is_stale(const std::filesystem::path& source, const std::filesystem::path& baked) -> std::expected<bool, Fault>;
+
+namespace {
+
+auto write_time(const std::filesystem::path& file) noexcept -> std::expected<std::filesystem::file_time_type, std::error_code> {
     std::error_code cause;
     const std::filesystem::file_time_type time = std::filesystem::last_write_time(file, cause);
     return cause ? std::unexpected{cause} : std::expected<std::filesystem::file_time_type, std::error_code>{time};
 }
 
-[[nodiscard]] auto is_stale(const std::filesystem::path& source, const std::filesystem::path& baked) -> std::expected<bool, Fault> {
+}
+
+auto is_stale(const std::filesystem::path& source, const std::filesystem::path& baked) -> std::expected<bool, Fault> {
     return write_time(source)
         .transform_error([&source](std::error_code cause) { return Fault{.refusal = Refusal::Unreadable, .subject = source, .cause = cause}; })
         .and_then([&baked](std::filesystem::file_time_type source_time) {
@@ -213,14 +263,17 @@ struct Fault {
             });
         });
 }
+
+}
 ```
 
 `std::filesystem::last_write_time` reports through its `std::error_code&` overload and throws nothing. `transform_error` adds the subject a code lacks, `or_else` turns one foreign condition (no baked file yet) into a value, and every other code stays a `Fault` naming its file. `is_stale` nests one level, as its last step reads both times.
 
 - Callers branching on a foreign condition compare the kept code against `std::errc` (`fault.cause == std::errc::permission_denied`), and no refusal restates it
-- Throwing calls sit in one function whose `catch` maps each type a caller responds to (`OCIO::ExceptionMissingFile` to `Missing`), then the library's base type
+- Cocoa states success through the return alone, and its `NSError` holds a domain and code a caller tests, never its message text
+- Throwing calls sit in one function whose `catch` clauses map each exception type a caller responds to onto a refusal, the dependency's base type last
 - Cocoa signals programmer error with `NSException` and recovers from none, as Clang's ARC specification states, so `.mm` units catch none
-- Rhino SDK calls returning `nullptr` (`CRhinoDoc::FromRuntimeSerialNumber`) become `Missing` at that call, as a later step reading a null pointer has lost which lookup failed
+- Rhino SDK lookups returning `nullptr` (`CRhinoObject::FromId`) become `Missing` at their call, as a later step reading a null pointer has lost which lookup failed
 
 ## [05]-[MESSAGES]
 
@@ -240,7 +293,7 @@ enum class Refusal : std::uint8_t {
     Range,
 };
 
-[[nodiscard]] constexpr auto label(Refusal refusal) noexcept -> std::string_view {
+constexpr auto label(Refusal refusal) noexcept -> std::string_view {
     switch (refusal) {
     case Refusal::Malformed:
         return "malformed number";
@@ -277,7 +330,7 @@ struct std::formatter<rasm::imaging::Fault> {
 - `label` spells each refusal's text once beside its enumeration, and `-Wswitch` names an enumerator without an arm
 - Refusal formatters inherit `std::formatter<std::string_view>`, so width and fill apply to the label
 - Fault formatters define `parse` to accept an empty spec alone, so `std::format`'s compile-time check refuses a spec its formatter ignores
-- Fields print through their type's formatter, and a `std::error_code` cause prints through `message()`, as libc++ declares no formatter for it
+- Fields print through their type's formatter, `std::error_code` through `message()` and `std::filesystem::path` through `string()`, as libc++ formats neither
 - Packages whose failures cross a C face declare no formatter, as a status carries no text and the managed side writes each message
 
 ## [06]-[ENTRY_POINTS]
@@ -309,7 +362,7 @@ struct Fault {
     Refusal refusal;
 };
 
-[[nodiscard]] auto parse_samples(std::span<const std::string_view> lines) -> std::expected<std::vector<float>, std::vector<Fault>>;
+auto parse_samples(std::span<const std::string_view> lines) -> std::expected<std::vector<float>, std::vector<Fault>>;
 
 }
 
@@ -339,15 +392,17 @@ auto main(int count, char** values) -> int {
 
 `argv` arrives as a pointer and a count, so one `unsafe_buffer_usage` region holds the `std::span` built from them. Failures print to `stderr` through `std::println`, and the status comes from `EXIT_SUCCESS` and `EXIT_FAILURE`.
 
-C faces return a closed status enumeration, and each refusal enumerator takes the value of its status enumerator:
+- Entry points test an outcome once and read its value through `*` or `->` after that test, where a step inside a workflow binds
 
-```cpp
+C faces return their package's status enumeration, and each refusal enumerator takes the value of its status enumerator:
+
+```cpp rhino
 #include <expected>
 #include <type_traits>
 
 extern "C" {
 
-typedef enum __attribute__((enum_extensibility(closed))) RasmRhinoStatus {
+typedef enum RasmRhinoStatus {
     RasmRhinoStatusDone,
     RasmRhinoStatusDeclined,
     RasmRhinoStatusMissing,
@@ -369,10 +424,10 @@ enum class Refusal : std::underlying_type_t<RasmRhinoStatus> {
     Unsupported = RasmRhinoStatusUnsupported,
 };
 
-[[nodiscard]] constexpr auto status_of(const std::expected<void, Refusal>& result) noexcept -> RasmRhinoStatus { return result ? RasmRhinoStatusDone : static_cast<RasmRhinoStatus>(result.error()); }
+constexpr auto status_of(const std::expected<void, Refusal>& result) noexcept -> RasmRhinoStatus { return result ? RasmRhinoStatusDone : static_cast<RasmRhinoStatus>(result.error()); }
 
 template <typename Value>
-[[nodiscard]] auto status_of(const std::expected<Value, Refusal>& result, Value* _Nonnull out) noexcept -> RasmRhinoStatus {
+auto status_of(const std::expected<Value, Refusal>& result, Value* _Nonnull out) noexcept -> RasmRhinoStatus {
     if (!result) {
         return static_cast<RasmRhinoStatus>(result.error());
     }
@@ -386,3 +441,4 @@ template <typename Value>
 - Conversion is one `static_cast`, and `Done` exists in the status alone, as no refusal means success
 - Out parameters are written on success alone, so a refused call leaves the caller's storage as it was
 - Values convert to their C aggregate through `transform` before `status_of`, and no text crosses, as the managed side adds a subject to the reason it maps each status to
+- Use `references/c-abi.md` for the face these entries export
