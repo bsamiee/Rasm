@@ -65,6 +65,12 @@ public:
         return find(handle).transform([this, handle](Value&) { vacate(handle.index); });
     }
 
+    auto release(RasmRhinoHandle handle) noexcept -> void {
+        if (find(handle)) {
+            vacate(handle.index);
+        }
+    }
+
     auto entries() const noexcept [[clang::lifetimebound]] {
         return std::views::indices(values_.size()) | std::views::filter([this](std::size_t index) { return values_[index].has_value(); }) | std::views::transform([this](std::size_t index) {
                    return Entry{.handle = {.index = static_cast<std::uint32_t>(index), .generation = generations_[index]}, .value = *values_[index]};
