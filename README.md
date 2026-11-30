@@ -58,6 +58,7 @@ Rasm/
 ├── CMakePresets.json         # C++
 ├── vcpkg.json                # C++ central package catalog
 ├── sgconfig.yml              # ast-grep
+├── .mwgrc                    # Modern Web Guidance
 ├── .editorconfig
 ├── Cargo.toml                # Rust workspace and central package catalog
 ├── rust-toolchain.toml       # Rust
