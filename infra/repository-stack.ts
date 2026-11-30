@@ -7,8 +7,8 @@ import { type Input, interpolate, type Output, jsonStringify, secret } from '@pu
 import { Acl, DnsPreferences, FederatedIdentity, TailnetSettings } from '@pulumi/tailscale';
 import { BranchConfig, Environment, Project, secretssync, Webhook } from '@pulumiverse/doppler';
 import { run } from '@rasm/process';
-import { Array, Effect, FileSystem, Path, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
-import { Yaml } from 'effect/encoding';
+import { Array, Effect, FileSystem, Option, Path, Predicate, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
+import { Toml, Yaml } from 'effect/encoding';
 import { hosts } from '#/platform-stack';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -44,6 +44,13 @@ const Form = Schema.String.pipe(
     }),
     Schema.decodeTo(Schema.Struct({ description: Schema.NonEmptyString, labels: Schema.NonEmptyArray(Schema.Literals(Struct.keys(palette))) })),
 );
+const Runner = Schema.String.pipe(
+    Schema.decodeTo(Schema.Unknown, {
+        decode: SchemaGetter.transformEffect((text: string, options) => Effect.mapError(Effect.fromResult(Toml.parse(text)), (cause) => new SchemaIssue.InvalidValue({ expected: 'TOML', cause }, text, options))),
+        encode: SchemaGetter.forbiddenEncoding,
+    }),
+    Schema.decodeTo(Schema.Struct({ bootstrap: Schema.Struct({ users: Schema.Record(Schema.String, Schema.Unknown) }) })),
+);
 const Policy = Schema.fromJsonString(Schema.Struct({ bindings: Schema.Struct({ role: Schema.String, members: Schema.Array(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -52,11 +59,13 @@ const identified = Effect.gen(function* () {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const manifest = yield* Effect.flatMap(fs.readFileString(path.join(workspaceRoot, 'package.json')), Schema.decodeEffect(Manifest));
     const xcconfig = yield* fs.readFileString(path.join(workspaceRoot, '.config/sparkle.xcconfig'));
+    const { bootstrap } = yield* Effect.flatMap(fs.readFileString(path.join(workspaceRoot, '.config/mise.runner.toml')), Schema.decodeEffect(Runner));
+    const [runner] = yield* Effect.fromOption(Option.liftPredicate(Record.keys(bootstrap.users), (users) => Predicate.isTupleOf(users, 1)));
     const { stdout } = yield* run(['git', 'ls-files', '-z', '--', '*.uproject'], { cwd: workspaceRoot });
     const engines = yield* Effect.forEach(stdout.split('\0').filter(String.isNonEmpty), (project) => Effect.flatMap(fs.readFileString(path.join(workspaceRoot, project)), Schema.decodeEffect(Uproject)));
     const [, { hostname }] = yield* Effect.fromOption(Array.findFirst(xcconfig.split('\n'), (line) => Schema.decodeUnknownOption(Feed)(line.replace('/$()/', '//'))));
     const [, owner, , repository] = manifest.repository.url;
-    return { project: manifest.name, description: manifest.description, owner, repository, feed: { domain: hostname, zone: hostname.split('.').slice(1).join('.') }, engines: Array.dedupe(engines.map(Struct.get('EngineAssociation')).filter(Schema.is(Release))).toSorted() };
+    return { project: manifest.name, description: manifest.description, owner, repository, feed: { domain: hostname, zone: hostname.split('.').slice(1).join('.') }, engines: Array.dedupe(engines.map(Struct.get('EngineAssociation')).filter(Schema.is(Release))).toSorted(), runner };
 });
 
 const managed = <E extends string>(name: string, { description, project, secrets = description, environments, branches = {} }: { readonly description: string; readonly project: string; readonly secrets?: string; readonly environments: readonly E[]; readonly branches?: Readonly<Record<string, E>> }) => {

@@ -325,7 +325,7 @@ const installed = (rows: Parameters<typeof stored>[1] & Parameters<typeof hosted
 
 const provisioned = (
     host: keyof typeof hosts,
-    { project, owner, repository, engines }: Effect.Success<typeof identified>,
+    { project, owner, repository, engines, runner: user }: Effect.Success<typeof identified>,
     rows: Parameters<typeof installed>[0] & Readonly<Record<'EPIC_GHCR_TOKEN' | 'GITHUB_TOKEN' | 'NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN' | 'NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN' | 'ATUIN_PASSWORD', string>>,
 ) =>
     Effect.sync(() => {
@@ -339,7 +339,7 @@ const provisioned = (
                 Apps: (settings) => hosted(machine, settings, storage(machine), rows),
                 History: (settings) => synced(machine, settings, owner, secret(rows.ATUIN_PASSWORD)),
                 Runner: ({ label }) => {
-                    const runner = { version: '2.338.2', sha256: 'baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40', user: 'runner', drained: Duration.hours(2) } as const;
+                    const runner = { version: '2.338.2', sha256: 'baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40', user, drained: Duration.hours(2) } as const;
                     const [folder, tools, unit, archive] = [`/home/${runner.user}/actions-runner-${label}`, `/home/${runner.user}/actions-tools-${label}`, `actions.runner.${label}.service`, `/tmp/actions-runner-${label}.tar.gz`];
                     const removed = `systemctl disable --now ${unit}; rm -rf "/etc/systemd/system/${unit}" "${folder}"; systemctl daemon-reload`;
                     const register = `#!/bin/bash
