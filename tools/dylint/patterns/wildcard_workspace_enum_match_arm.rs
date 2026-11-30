@@ -5,7 +5,7 @@ use core::ops::ControlFlow;
 use clippy_utils::diagnostics::span_lint_hir_and_then;
 use clippy_utils::macros::{MacroCall, root_macro_call};
 use clippy_utils::paths::PathNS;
-use clippy_utils::res::MaybeDef as _;
+use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
 use clippy_utils::visitors::{Descend, for_each_expr_without_closures};
 use clippy_utils::{expr_or_init, fn_def_id, is_refutable, is_wild, peel_blocks, peel_hir_expr_refs, peel_hir_pat_refs, recurse_or_patterns, sym};
 use itertools::{Either, Itertools as _};
@@ -19,7 +19,7 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{self, AdtDef, Ty, TyCtxt, TypeckResults, VariantDef};
 use rustc_span::{Span, Spanned, Symbol};
 
-use crate::{constructed, expanded_externally, paths, workspace_def};
+use crate::{constructed, expanded_externally, is_error, paths, result_parts, workspace_def};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,7 +35,7 @@ pub(crate) struct Pass {
     contains: FxHashSet<DefId>,
 }
 
-lint!(Pass; WILDCARD_WORKSPACE_ENUM_MATCH_ARM: "`match` catch-all arms, `if .. else` variant tests, and `matches!` and `let .. else` patterns that send each workspace enum variant they leave unnamed to one branch");
+lint!(Pass; WILDCARD_WORKSPACE_ENUM_MATCH_ARM: "`match` catch-all arms short of relaying an error unchanged, `if .. else` variant tests, and `matches!` and `let .. else` patterns that send each workspace enum variant they leave unnamed to one branch");
 
 impl Pass {
     pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
@@ -142,6 +142,13 @@ fn named<'tcx>(cx: &LateContext<'tcx>, typeck: &TypeckResults<'tcx>, pat: &'tcx 
     Some((cx.tcx.item_name(adt.did()), count))
 }
 
+fn relays(arm: &Arm<'_>) -> bool {
+    let PatKind::Binding(_, binding, _, None) = arm.pat.kind else { return false };
+    let body = peel_blocks(arm.body);
+    let relayed = if let ExprKind::Match(Expr { kind: ExprKind::Call(_, [held]), .. }, _, MatchSource::TryDesugar(_)) = body.kind { held } else { body };
+    relayed.res_local_id() == Some(binding)
+}
+
 fn report(cx: &LateContext<'_>, node: HirId, span: Span, message: String) {
     span_lint_hir_and_then(cx, WILDCARD_WORKSPACE_ENUM_MATCH_ARM, node, span, message, |diag| {
         diag.help("name each variant in a `match`, join variants that share a branch with an or-pattern, and keep a binding with `name @ (A | B)`");
@@ -210,7 +217,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 let (named, caught): (Vec<_>, Vec<_>) = shape(cx, typeck, arms.iter().filter(|arm| arm.guard.is_none()).map(|arm| arm.pat)).partition_map(identity);
                 let named = iter::chain(named, shape(cx, typeck, arms.iter().filter(|arm| arm.guard.is_some()).map(|arm| arm.pat)).filter_map(Either::left)).collect::<Vec<_>>();
                 let reported = reported_by_clippy(cx, typeck, scrutinee, arms);
-                let caught = caught.into_iter().filter(|(position, span)| !(position.is_empty() && reported.iter().any(|arm| arm.contains(*span))));
+                let relays = arms.iter().filter(|arm| relays(arm)).map(|arm| arm.pat.span).collect::<Vec<_>>();
+                let held = typeck.expr_ty(scrutinee);
+                let raised = is_error(cx, held) || result_parts(cx, held).is_some_and(|(_, error)| is_error(cx, error));
+                let caught = caught.into_iter().filter(|(position, span)| !((position.is_empty() && reported.iter().any(|arm| arm.contains(*span))) || (raised && relays.contains(span))));
                 for (span, adt) in caught.filter_map(|(position, span)| {
                     let mut candidates = named.iter().filter(|(covered, _)| covered.starts_with(&position)).peekable();
                     let first = candidates.peek()?.1;

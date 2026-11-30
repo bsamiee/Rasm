@@ -20,7 +20,43 @@ enum Command {
     Wait,
 }
 
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, thiserror::Error)]
+enum Fault {
+    #[error("lost")]
+    Lost,
+    #[error("busy")]
+    Busy,
+    #[error("gone")]
+    Gone,
+    #[error("held at {signal:?}")]
+    Held { signal: Signal },
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const fn refined(fault: Fault) -> Fault {
+    match fault {
+        Fault::Busy => Fault::Lost,
+        other => other,
+    }
+}
+
+fn windowed(read: Result<u8, Fault>) -> Result<u8, Fault> {
+    let held = match read {
+        Err(Fault::Held { signal: Signal::Stop }) => return Ok(0),
+        other => other?,
+    };
+    Ok(held)
+}
+
+const fn weighed(fault: Fault) -> u8 {
+    match fault {
+        Fault::Busy => 1,
+        _ => 0, //~ wildcard_workspace_enum_match_arm
+    }
+}
 
 const fn wildcard(signal: Signal) -> u8 {
     match signal {
@@ -283,5 +319,9 @@ fn main() {
         tested_nested,
         tested_constants,
         Command::Wait,
+        refined,
+        windowed,
+        weighed,
+        [Fault::Lost, Fault::Busy, Fault::Gone, Fault::Held { signal: Signal::Pause }],
     ));
 }

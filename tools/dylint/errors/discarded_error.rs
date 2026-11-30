@@ -8,7 +8,7 @@ use clippy_utils::paths::PathNS;
 use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
 use clippy_utils::ty::{get_iterator_item_ty, is_copy};
 use clippy_utils::usage::local_used_after_expr;
-use clippy_utils::visitors::{contains_break_or_continue, find_all_ret_expressions, for_each_expr_without_closures, is_const_evaluatable, is_local_used};
+use clippy_utils::visitors::{Descend, contains_break_or_continue, find_all_ret_expressions, for_each_expr_without_closures, is_const_evaluatable, is_local_used};
 use clippy_utils::{
     ExprUseNode, contains_return, eq_expr_value, fn_def_id, get_enclosing_block, get_expr_use_site, get_parent_expr, is_from_proc_macro, is_inside_always_const_context, peel_blocks, sym,
 };
@@ -57,6 +57,7 @@ pub(crate) struct Pass {
     query_results: FxHashSet<DefId>,
     err: Option<DefId>,
     inspect_err: Option<DefId>,
+    reply: Option<DefId>,
 }
 
 lint! {
@@ -116,7 +117,7 @@ impl Pass {
                 &["core::result::Result::iter", "core::option::Option::iter", "core::result::Result::iter_mut", "core::option::Option::iter_mut", "core::iter::IntoIterator::into_iter"],
                 Some((Discard::Iterated, Gate::Always)),
             ),
-            (&["tokio::sync::broadcast::Sender::send"], None),
+            (&["tokio::sync::broadcast::Sender::send", "tokio::sync::oneshot::Sender::send"], None),
         ];
         Self {
             exit_code: path(tcx, PathNS::Type, "std::process::ExitCode"),
@@ -125,6 +126,7 @@ impl Pass {
             query_results: paths(tcx, PathNS::Type, &["itertools::structs::ExactlyOneError", "itertools::structs::AllEqualValueError"]),
             err: path(tcx, PathNS::Value, "core::result::Result::err"),
             inspect_err: path(tcx, PathNS::Value, "core::result::Result::inspect_err"),
+            reply: path(tcx, PathNS::Type, "tokio::sync::oneshot::Sender"),
         }
     }
 
@@ -132,7 +134,24 @@ impl Pass {
 
     fn failing<'tcx>(&self, cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool { !self.query_result(cx, error) && super::failing(cx, error) }
 
-    fn publication(&self, cx: &LateContext<'_>, expr: &Expr<'_>) -> bool { matches!(fn_def_id(cx, expr).and_then(|method| self.methods.get(&method)), Some(None)) }
+    fn settled<'tcx>(&self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> bool {
+        let typeck = cx.typeck_results();
+        let published = matches!(fn_def_id(cx, expr).and_then(|method| self.methods.get(&method)), Some(None));
+        let arguments = match expr.kind {
+            ExprKind::MethodCall(_, _, arguments, _) | ExprKind::Call(_, arguments) => arguments,
+            _ => &[],
+        };
+        let replied = arguments.iter().any(|argument| {
+            for_each_expr_without_closures(argument, |part| match part.kind {
+                ExprKind::AddrOf(..) => ControlFlow::Continue(Descend::No),
+                _ if typeck.expr_ty(part).opt_def_id().is_some_and(|held| Some(held) == self.reply) => ControlFlow::Break(()),
+                _ => ControlFlow::Continue(Descend::Yes),
+            })
+            .is_some()
+        });
+        let dropping = associated_trait(cx.tcx, cx.tcx.hir_enclosing_body_owner(expr.hir_id).to_def_id()).is_lang_item(cx, LangItem::Drop);
+        published || replied || dropping
+    }
 
     fn failure<'tcx>(&self, cx: &LateContext<'tcx>, held: &'tcx Expr<'tcx>, site: &Expr<'_>) -> Option<Ty<'tcx>> {
         let typeck = cx.typeck_results();
@@ -308,7 +327,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 Some((segment.ident.span.to(expr.span.shrink_to_hi()), Discard::Flattened, Cow::Borrowed(segment.ident.as_str()), error)),
             ExprKind::Call(_, [dropped])
                 if fn_def_id(cx, expr).is_diag_item(cx, sym::mem_drop)
-                    && !self.publication(cx, dropped)
+                    && !self.settled(cx, dropped)
                     && !is_copy(cx, typeck.expr_ty(dropped))
                     && let Some(error) = self.failure(cx, dropped, expr) =>
                 Some((expr.span, Discard::Statement, Cow::Borrowed("drop"), error)),
@@ -399,7 +418,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 _ => None,
             };
             if let Some((discard, label, error)) = found
-                && !(matches!(discard, Discard::Statement) && self.publication(cx, init))
+                && !(matches!(discard, Discard::Statement) && self.settled(cx, init))
             {
                 report(cx, local.hir_id, local.span.source_callsite(), discard, &label, error);
             }

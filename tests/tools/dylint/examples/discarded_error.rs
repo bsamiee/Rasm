@@ -408,7 +408,19 @@ fn other_channels() {
     drop(sender.send(String::new())); //~ discarded_error
     let (sender, receiver) = oneshot::channel();
     drop(receiver);
-    drop(sender.send(String::new())); //~ discarded_error
+    drop(sender.send(String::new()));
+}
+
+fn asked(asks: &mpsc::Sender<(u32, oneshot::Sender<u32>)>) -> oneshot::Receiver<u32> {
+    let (reply, answer) = oneshot::channel();
+    drop(asks.send((1, reply)));
+    answer
+}
+
+struct Closing(mpsc::Sender<String>);
+
+impl Drop for Closing {
+    fn drop(&mut self) { drop(self.0.send(String::new())); }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -439,6 +451,7 @@ fn main() {
     black_box(&(optional_try_insert_return(Err(SingleError), true), optional_try_insert_break(Err(SingleError), true)));
     publication_without_observers();
     other_channels();
+    black_box(&(asked(&mpsc::channel().0), Closing(mpsc::channel().0)));
     let sender = broadcast::Sender::new(1);
     opaque_publication(sender.send(String::new()));
     publication_break(&sender, sender.send(String::new()), true);
