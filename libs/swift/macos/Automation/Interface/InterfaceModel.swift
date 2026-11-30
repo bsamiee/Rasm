@@ -15,6 +15,11 @@ private let keyEquivalentAttribute: String = "keyEquivalent"
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Hierarchy: Sendable {
+    struct Page: Sendable {
+        let multi: Int
+        let rows: [Int]
+    }
+
     var elements: [Element]
     var roots: [Int]
     let windows: [InstanceState.Window]
@@ -26,6 +31,7 @@ struct Hierarchy: Sendable {
     var full: Set<Int> = []
     var recognized: [CGWindowID: [RecognizedLine]] = [:]
     var runs: [Int: [Control.Run]] = [:]
+    var page: Page?
 
     var described: Set<CGWindowID> {
         let read: Set<Int> = Set(elements.map(\.id))
@@ -497,6 +503,12 @@ extension Element {
 
     var columns: [Int] { (facts[kAXHeaderAttribute]?.elements ?? []) + (facts[kAXVisibleColumnsAttribute]?.elements ?? []) }
 
+    func children(paging page: Hierarchy.Page?) -> [Int] { page.flatMap { (page: Hierarchy.Page) -> [Int]? in page.multi == id ? page.rows + columns : nil } ?? children }
+
+    func rowLabel(over cells: [Self], in held: [Int: Self]) -> Control.Label? {
+        ([self] + cells).lazy.compactMap { (shown: Self) -> Control.Label? in shown.label ?? shown.caption(in: held) ?? shown.labelled(kAXValueAttribute) }.first
+    }
+
     fileprivate func labelled(_ attribute: String) -> Control.Label? {
         let stated: [Fact] = facts[attribute].map { fact in fact.list ?? [fact] } ?? []
         return stated.lazy.compactMap(\.text).first { text in !text.isEmpty }.map { text in Control.Label(text: text, attribute: attribute) }
@@ -592,7 +604,7 @@ extension InterfaceModel {
         var (order, walked, pending): (OrderedSet<Int>, [Int: Int], [Int]) = ([], [:], Array(roots.reversed()))
         while let id = pending.popLast() {
             guard let element = held[id], order.append(id).inserted else { continue }
-            let children: [Int] = element.children.filter { child in held[child] != nil && walked[child] == nil && !roots.contains(child) }
+            let children: [Int] = element.children(paging: hierarchy.page).filter { child in held[child] != nil && walked[child] == nil && !roots.contains(child) }
             walked.merge(children.map { child in (child, id) }) { first, _ in first }
             pending += children.reversed()
         }
@@ -647,7 +659,8 @@ extension InterfaceModel {
         let own: [Int: Control.Kind] = Dictionary(
             uniqueKeysWithValues: operable.compactMap { member in Control.Kind(member, measured: measured.contains(member.id)).map { kind in (member.id, kind) } }
         )
-        let items: [(Int, Control.Kind)] = operable.filter { member in member.role == kAXListRole && own[member.id] == .multi }.flatMap(\.children).map { item in (item, Control.Kind.row) }
+        let items: [(Int, Control.Kind)] = operable.filter { member in member.role == kAXListRole && own[member.id] == .multi }
+            .flatMap { (member: Element) -> [Int] in member.children(paging: hierarchy.page) }.map { item in (item, Control.Kind.row) }
         let classes: [Int: Control.Kind] = own.merging(items) { kind, _ in kind }
         let marked: Set<Int> = Set(operable.filter { member in member.text(kAXValueAttribute) != nil && !measured.contains(member.id) }.map(\.id))
         let tabs: [Int: Int] = Dictionary(
@@ -713,9 +726,7 @@ extension InterfaceModel {
                     case (.action, kAXStaticTextRole): [kAXValueAttribute, kAXHelpAttribute]
                     case (.action, _), (.toggle, _), (.choice, _), (.number, _), (.measure, _), (.text, _), (.color, _), (.date, _), (.item, _): [kAXHelpAttribute, kAXRoleDescriptionAttribute]
                 }
-            let cell: Control.Label? = ([element] + (beneath[element.id] ?? [])).lazy.compactMap { (shown: Element) -> Control.Label? in
-                shown.label ?? shown.caption(in: held) ?? shown.labelled(kAXValueAttribute)
-            }.first
+            let cell: Control.Label? = element.rowLabel(over: beneath[element.id] ?? [], in: held)
             let named: Control.Label? = kind == .label ? nil : element.label ?? caption ?? fallback.lazy.compactMap(element.labelled).first
             let label: Control.Label? = kind == .row ? cell : named
             return leaders[element.id].map { set in (element: element, kind: .choice, set: set, label: caption) } ?? (element: element, kind: kind, set: nil, label: label)

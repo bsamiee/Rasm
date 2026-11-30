@@ -391,12 +391,12 @@ const fill = Effect.fnUntraced(function* (target: Current) {
     const held = Option.filter(yield* Handle.use((handle) => handle.get(Held)), (last) => last.instance === target.live.instance);
     const lists = Option.toArray(held)
         .flatMap((last) => walk(last).nodes.filter(({ element }) => !HashMap.has(last.left, element.ref)))
-        .flatMap(({ element }) => (element._tag === 'control' && element.kind === 'multi' ? [{ multi: element, from: rows(element), count: (element.total ?? 0) - rows(element) }] : []))
-        .filter(({ count }) => count > 0);
+        .flatMap(({ element }) => (element._tag === 'control' && element.kind === 'multi' ? [{ multi: element, count: element.total ?? 0 }] : []))
+        .filter(({ multi, count }) => count > rows(multi));
     return yield* Effect.forEach(
         lists,
-        Effect.fnUntraced(function* ({ multi, from, count }) {
-            const page = yield* Effect.result(read(target, { _tag: 'rows', ref: multi.ref, from, count }));
+        Effect.fnUntraced(function* ({ multi, count }) {
+            const page = yield* Effect.result(read(target, { _tag: 'rows', ref: multi.ref, from: 0, count }));
             const fetched = Result.map(page, (now) => Option.match(get(now, multi.ref), { onNone: () => 0, onSome: ({ element }) => (element._tag === 'control' ? rows(element) : 0) }));
             return { token: refer(multi.kind, multi.ref), count, read: fetched };
         }),

@@ -43,7 +43,6 @@ const tool = Tool.make('inspect', {
 
 const descend = (read: Address, ref: typeof Element.Ref.Type): ReturnType<typeof Address.list> => Option.toArray(Address.get(read, ref)).flatMap((node) => [node, ...node.element.children.flatMap((child) => descend(read, child.ref))]);
 const list = (multi: typeof Element.cases.control.Type) => multi.children.filter(Element.isAnyOf(['control'])).filter((child) => child.kind === 'row');
-const scroll = (multi: string, facts: readonly string[]) => new Row({ head: [multi], facts, call: new Call({ tool: Act.tool.name, given: { steps: [{ pointer: multi, by: [0, -400], button: 'none' }] } }), pinned: true });
 const Inspect = {
     tool,
     run: Effect.fnUntraced(function* ({ in: within, find: query, kind, after, wait, unopened = false }: Tool.Parameters<typeof tool>) {
@@ -122,7 +121,7 @@ const Inspect = {
         const unread = Option.getOrElse(pages, () => []).flatMap(({ token, count, read: fetched }) => {
             const left = count - Result.getOrElse(fetched, () => 0);
             const refused = Result.match(fetched, { onSuccess: Array.empty<string>, onFailure: ({ message }) => [message] });
-            return left > 0 ? [scroll(token, [`${Report.format.count(left, Outline.nouns.row)} unread`, ...refused])] : [];
+            return left > 0 ? [new Row({ head: [token], facts: [`${Report.format.count(left, Outline.nouns.row)} unread`, ...refused], call: new Call({ tool: tool.name, given: { in: token } }), pinned: true })] : [];
         });
         const merged = Option.getOrElse(yield* handle.get(Address.Held), () => read);
         const lines = yield* Effect.fromResult(
@@ -160,18 +159,11 @@ const Inspect = {
                 Element.isAnyOf(['control']),
             );
             const [rows, token] = [list(multi), Address.refer(multi.kind, multi.ref)];
+            const last = yield* Array.last(rows);
             const left = UndefinedOr.map(multi.total, (total) => total - asked.from - rows.length);
-            return yield* Option.match(Array.last(rows), {
-                onNone: () =>
-                    Option.map(
-                        Option.flatMap(start, (node) => node.token),
-                        (last) => scroll(token, [`rows after ${last} not loaded`]),
-                    ),
-                onSome: (last) =>
-                    Option.liftPredicate(new Row({ head: ['more'], ...UndefinedOr.map(left, (count) => ({ value: Report.format.count(count) })), call: new Call({ tool: tool.name, given: { ...Option.getOrUndefined(searched), in: token, after: Address.refer(last.kind, last.ref) } }), pinned: true }), () =>
-                        UndefinedOr.match(left, { onUndefined: () => rows.length >= asked.count, onDefined: (count) => count > 0 }),
-                    ),
-            });
+            return yield* Option.liftPredicate(new Row({ head: ['more'], ...UndefinedOr.map(left, (count) => ({ value: Report.format.count(count) })), call: new Call({ tool: tool.name, given: { ...Option.getOrUndefined(searched), in: token, after: Address.refer(last.kind, last.ref) } }), pinned: true }), () =>
+                UndefinedOr.match(left, { onUndefined: () => rows.length >= asked.count, onDefined: (count) => count > 0 }),
+            );
         });
         const answer = Array.findFirst(Address.list(shown), ({ element }) => (element._tag === 'container' && element.asking ? Option.some(element) : Option.none())).pipe(
             Option.flatMap((held) =>

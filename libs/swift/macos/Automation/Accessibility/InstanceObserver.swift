@@ -548,7 +548,7 @@ package actor InstanceObserver {
         return app
     }
 
-    private func walk(_ starts: [(id: Int, reach: Reach, depth: Int)], rows: (multi: Int, ids: [Int])?) throws(ApplicationFailure) -> (elements: [Int: Element], truncated: [Int]) {
+    private func walk(_ starts: [(id: Int, reach: Reach, depth: Int)], page: Hierarchy.Page?) throws(ApplicationFailure) -> (elements: [Int: Element], truncated: [Int]) {
         let (deadline, top) = (SuspendingClock.now + budget.time, intern(applicationElement))
         var elements: [Int: Element] = [:]
         var pending: [(id: Int, parent: Int?, reach: Reach, depth: Int)] = starts.reversed().map { start in (start.id, nil, start.reach, start.depth) }
@@ -564,12 +564,7 @@ package actor InstanceObserver {
                 default: continue
             }
             let depth: Int = reach == next.reach ? next.depth : Int.max
-            let children: [Int] =
-                switch (rows, depth > 0) {
-                    case (_, false): []
-                    case (.some(let rows), true) where rows.multi == next.id: rows.ids + node.columns
-                    case (_, true): node.children
-                }
+            let children: [Int] = depth > 0 ? node.children(paging: page) : []
             let inner: Reach = reach == .menu ? .menu : reach == .web || node.role == NSAccessibility.Role.webAreaRole.rawValue ? .web : .element
             pending += children.reversed().map { child -> (id: Int, parent: Int?, reach: Reach, depth: Int) in (child, next.id, inner, depth - 1) }
             if let parent = node.facts[kAXParentAttribute]?.element, reach != .menu, parent != top, elements[parent] == nil { pending.append((parent, nil, .element, 0)) }
@@ -577,12 +572,12 @@ package actor InstanceObserver {
         return (elements, [])
     }
 
-    private func hierarchy(of app: Element, full: Set<Int>, menus: Bool = false, rows ranged: (multi: Int, ids: [Int])? = nil) throws(ApplicationFailure) -> Hierarchy {
+    private func hierarchy(of app: Element, full: Set<Int>, menus: Bool = false, page: Hierarchy.Page? = nil) throws(ApplicationFailure) -> Hierarchy {
         let windows: [Int] = app.facts[kAXWindowsAttribute]?.elements ?? []
         let bars: [Int] = [kAXMenuBarAttribute, kAXExtrasMenuBarAttribute].compactMap { attribute in app.facts[attribute]?.element }.filter { bar in menus || full.contains(bar) }
         let starts: [(id: Int, reach: Reach, depth: Int)] =
             bars.map { bar in (id: bar, reach: Reach.menu, depth: 2) } + windows.map { window in (id: window, reach: Reach.window, depth: full.contains(window) ? Int.max : 0) }
-        let (elements, truncated) = try walk(starts, rows: ranged)
+        let (elements, truncated) = try walk(starts, page: page)
         var read = Hierarchy(
             elements: Array(elements.values),
             roots: windows + bars,
@@ -592,6 +587,7 @@ package actor InstanceObserver {
             focused: app.facts[kAXFocusedUIElementAttribute]?.element,
             truncated: truncated + windows.filter { window in !full.contains(window) },
             extras: app.facts[kAXExtrasMenuBarAttribute]?.element,
+            page: page,
         )
         let (described, hollow): (Set<CGWindowID>, [CGWindowID: Int]) = (read.described, read.unreadable)
         let served: [(id: Int, host: Int?)] = try read.windows.filter { row in row.remote != nil && !described.contains(row.number) }.map {
@@ -602,7 +598,7 @@ package actor InstanceObserver {
             return shown.map { (element: AXUIElement) -> (id: Int, host: Int?) in (id: intern(element), host: hollow[row.number]) }
         }
         .compactMap(\.self)
-        let (reached, cut) = try walk(served.map { entry in (id: entry.id, reach: Reach.window, depth: Int.max) }, rows: nil)
+        let (reached, cut) = try walk(served.map { entry in (id: entry.id, reach: Reach.window, depth: Int.max) }, page: page)
         let links: [Int: [String: Fact]] = Dictionary(
             served.flatMap { (entry: (id: Int, host: Int?)) -> [(Int, [String: Fact])] in
                 entry.host.map { (host: Int) -> [(Int, [String: Fact])] in
@@ -897,7 +893,8 @@ package actor InstanceObserver {
                 let answer = unsafe AXUIElementCopyAttributeValues(element, kAXRowsAttribute as CFString, from, count, &listed)
                 guard answer == .success else { throw element.failure(answer, reading: kAXRowsAttribute) }
                 let rows: [Int] = listed.flatMap { list in Fact(list, interning: intern) }?.elements ?? []
-                let model = InterfaceModel(try hierarchy(of: try application(), full: [root], rows: (multi, rows)), sequence: sequence, ref: intern)
+                let model = InterfaceModel(try hierarchy(of: try application(), full: [root], page: Hierarchy.Page(multi: multi, rows: rows)), sequence: sequence, ref: intern)
+                locate(model)
                 for (bar, value) in positions {
                     var now: CFTypeRef?
                     _ = unsafe AXUIElementCopyAttributeValue(bar, kAXValueAttribute as CFString, &now)
@@ -926,7 +923,7 @@ package actor InstanceObserver {
             let menus: [Int] = [
                 children.first { (child: Int) -> Bool in handles[child].map { (handle: AXUIElement) -> Bool in read(handle, [kAXRoleAttribute]).element.role == kAXMenuRole } == true }
             ].compactMap(\.self)
-            let (elements, truncated) = try walk(menus.map { menu in (id: menu, reach: .menu, depth: 2) }, rows: nil)
+            let (elements, truncated) = try walk(menus.map { menu in (id: menu, reach: .menu, depth: 2) }, page: nil)
             let hierarchy = Hierarchy(
                 elements: Array(elements.values),
                 roots: menus,
@@ -987,7 +984,7 @@ package actor InstanceObserver {
         let opener: (control: Control, container: Int)? = [control?.ref, listing, parent].compactMap { (ref: Int?) -> (control: Control, container: Int)? in
             ref.flatMap { (ref: Int) -> (control: Control, container: Int)? in controls[ref] }
         }.first
-        let (elements, truncated) = try walk([(id: head.id, reach: .menu, depth: 2)], rows: nil)
+        let (elements, truncated) = try walk([(id: head.id, reach: .menu, depth: 2)], page: nil)
         let shown: [Element] = elements.values.map { (element: Element) -> Element in
             guard element.id == head.id else { return element }
             var placed: Element = element

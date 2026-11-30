@@ -699,15 +699,17 @@ extension ActStep {
             var total: CFIndex = 0
             let counted: AXError =
                 list.map { (list: (list: AXUIElement, rows: [AXUIElement])) -> AXError in unsafe AXUIElementGetAttributeValueCount(list.list, kAXRowsAttribute as CFString, &total) } ?? .noValue
+            let labels: [String] = [kAXTitleAttribute, kAXDescriptionAttribute, NSAccessibility.Attribute.userInputLabels.rawValue, kAXFilenameAttribute, kAXValueAttribute]
             let rows: [Delivery.Scrolled.Row] = try (list?.rows ?? []).map { (row: AXUIElement) throws(ApplicationFailure) -> Delivery.Scrolled.Row? in
-                let cells: [AXUIElement] = try row.elements(kAXChildrenAttribute)
-                let inner: [AXUIElement] = try cells.map { (cell: AXUIElement) throws(ApplicationFailure) -> [AXUIElement] in try cell.elements(kAXChildrenAttribute) }.flatMap(\.self)
-                let texts: [String?] = try ([row] + cells + inner).map { (element: AXUIElement) throws(ApplicationFailure) -> String? in
-                    let fields: Element = try element.read([kAXRoleAttribute, kAXTitleAttribute, kAXValueAttribute]).element
-                    return fields.role == kAXStaticTextRole ? fields.text(kAXValueAttribute) : fields.text(kAXTitleAttribute)
+                let placed: Element = try row.read([kAXIndexAttribute, frameAttribute] + labels).element
+                let index: Int? = placed.facts[kAXIndexAttribute]?.number.map(Int.init)
+                guard let index, placed.frame.map({ (frame: CGRect) -> Bool in area.read.element.frame?.intersects(frame) ?? true }) ?? true else { return nil }
+                let cells: [AXUIElement] = try row.elements(kAXChildrenAttribute).map { (cell: AXUIElement) throws(ApplicationFailure) -> [AXUIElement] in
+                    [cell] + (try cell.elements(kAXChildrenAttribute))
                 }
-                let index: Int? = try row.read([kAXIndexAttribute]).element.facts[kAXIndexAttribute]?.number.map(Int.init)
-                return index.map { (index: Int) -> Delivery.Scrolled.Row in Delivery.Scrolled.Row(index: index, label: texts.compactMap(\.self).first) }
+                .flatMap(\.self)
+                let shown: [Element] = try cells.map { (cell: AXUIElement) throws(ApplicationFailure) -> Element in try cell.read(labels).element }
+                return Delivery.Scrolled.Row(index: index, label: placed.rowLabel(over: shown, in: [:])?.text)
             }
             .compactMap(\.self)
             return Delivery.Scrolled(horizontal: values[0], vertical: values[1], rows: counted == .success ? total : nil, showing: rows)
