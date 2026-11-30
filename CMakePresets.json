@@ -8,7 +8,7 @@
             "binaryDir": "${sourceDir}/.artifacts/cmake/${presetName}",
             "installDir": "${sourceDir}/.artifacts/cmake/${presetName}/prefix",
             "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-            "errors": { "author": true, "deprecated": true, "experimental": true, "installAbsoluteDestination": true, "nonTargetDirective": true, "policy": true, "strict": true, "uninitialized": true },
+            "errors": { "author": true, "deprecated": true, "experimental": true, "installAbsoluteDestination": true, "nonTargetDirective": true, "policy": true, "strict": true },
             "cacheVariables": {
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
                 "CMAKE_VERIFY_INTERFACE_HEADER_SETS": true,

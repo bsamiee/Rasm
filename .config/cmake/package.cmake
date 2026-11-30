@@ -6,6 +6,10 @@ endif()
 
 # --- [CPACK] ----------------------------------------------------------------------------
 
+if(NOT DEFINED PROJECT_VERSION)
+    return()
+endif()
+
 # --- [PACKAGE_METADATA]
 
 set(CPACK_PACKAGE_NAME "${PROJECT_NAME}")
