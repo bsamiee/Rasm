@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Order, Predicate, Record, Result, UndefinedOr } from 'effect';
+import { Array, Effect, Option, Order, Record, Result, UndefinedOr } from 'effect';
 import type { Calibration, KerningBehavior } from '#/composition/kerning';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
@@ -32,27 +32,38 @@ const UPPER = /[\p{Lu}\p{Lt}]/u;
 
 // --- [MEASURES]
 
-const clipped = (profile: Profile, side: 'left' | 'right', zone: Zone, depth: number) => {
+const edge = (profile: Profile, side: 'left' | 'right', zone: Zone) => {
     const sign = side === 'right' ? 1 : -1;
     const step = 1 / profile.bandsPerEm;
-    const raw = Array.range(Math.floor(zone[0] * profile.bandsPerEm), Math.ceil(zone[1] * profile.bandsPerEm)).map((band) => UndefinedOr.map(profile[side].get(band), (x) => sign * x));
-    return Option.map(Option.liftPredicate(raw.filter(Predicate.isNotUndefined), Array.isArrayNonEmpty), (inked) => {
-        const floor = Array.max(inked, Order.Number) - depth;
-        const [, forward] = Array.mapAccum(raw, globalThis.Number.NEGATIVE_INFINITY, (previous, x) => {
-            const closed = Math.max(x ?? floor, floor, previous - step);
-            return [closed, closed];
-        });
-        const [, backward] = Array.mapAccum(forward.toReversed(), globalThis.Number.NEGATIVE_INFINITY, (previous, x) => {
-            const closed = Math.max(x, previous - step);
-            return [closed, closed];
-        });
-        return backward.toReversed().map((x) => sign * x);
+    const raw = Array.range(Math.floor(zone[0] * profile.bandsPerEm), Math.ceil(zone[1] * profile.bandsPerEm)).map((band) => UndefinedOr.match(profile[side].get(band), { onUndefined: () => globalThis.Number.NEGATIVE_INFINITY, onDefined: (x) => sign * x }));
+    const [, forward] = Array.mapAccum(raw, globalThis.Number.NEGATIVE_INFINITY, (previous, x) => {
+        const reached = Math.max(x, previous - step);
+        return [reached, reached];
     });
+    const [, backward] = Array.mapAccum(forward.toReversed(), globalThis.Number.NEGATIVE_INFINITY, (previous, x) => {
+        const reached = Math.max(x, previous - step);
+        return [reached, reached];
+    });
+    const closed = backward.toReversed();
+    const extreme = Math.max(...raw);
+    const ascending = Array.sort(closed, Order.Number);
+    const above = Array.scanRight(ascending, 0, (sum, x) => sum + x);
+    const means = new Map<number, number>();
+    const mean = (depth: number) =>
+        means.getOrInsertComputed(depth, () => {
+            const floor = extreme - depth;
+            const below = Option.getOrElse(
+                Array.findFirstIndex(ascending, (x) => x >= floor),
+                () => ascending.length,
+            );
+            return (floor * below + Array.getUnsafe(above, below)) / ascending.length;
+        });
+    return Option.liftPredicate({ closed, extreme, mean }, () => globalThis.Number.isFinite(extreme));
 };
-const spacing = (left: Profile, right: Profile, zone: Zone, depth: number, kerning: number, clip: typeof clipped = clipped) =>
-    Option.map(Option.all([clip(left, 'right', zone, depth), clip(right, 'left', zone, depth)]), ([trailing, leading]) => {
-        const gaps = Array.zipWith(leading, trailing, (facing, edge) => left.advance + kerning + facing - edge);
-        return { mean: Math.sumPrecise(gaps) / gaps.length, min: Math.min(...gaps) };
+const spacing = (left: Profile, right: Profile, zone: Zone, edgeOf: typeof edge = edge) =>
+    Option.map(Option.all([edgeOf(left, 'right', zone), edgeOf(right, 'left', zone)]), ([trailing, leading]) => {
+        const nearest = Math.max(...Array.zipWith(leading.closed, trailing.closed, (facing, inked) => facing + inked));
+        return (depth: number, kerning: number) => ({ mean: left.advance + kerning - leading.mean(depth) - trailing.mean(depth), min: left.advance + kerning - Math.max(nearest, leading.extreme + trailing.extreme - depth) });
     });
 const measured = ({ mean, min }: { readonly mean: number; readonly min: number }, blend: number) => (1 - blend) * mean + blend * min;
 const reference = (unit: string) => Option.match(Option.fromNullishOr(LETTER.exec(unit)?.[0]), { onNone: () => unit, onSome: (letter) => (UPPER.test(letter) ? CASES.upper.reference : CASES.lower.reference) });
@@ -77,24 +88,25 @@ const calibrated = (face: Face): Calibration => {
     const stated = (first: string, second: string) => kernings.getOrInsertComputed(`${first}\t${second}`, () => Layout.kerning(face, ShapedText.Run.make({ text: `${first}${second}` }))(Span.make({ start: 0, end: first.length }), Span.make({ start: first.length, end: first.length + second.length })));
     const drawn = CANDIDATES.filter((character) => face.draws(character));
     const kerned = Array.cartesian(drawn, drawn).filter(([first, second]) => LETTER.test(`${first}${second}`) && stated(first, second) !== 0);
+    const edges = new Map<Profile, Map<string, ReturnType<typeof edge>>>();
+    const edgeOf: typeof edge = (unit, side, zone) => edges.getOrInsertComputed(unit, () => new Map()).getOrInsertComputed(`${side} ${zone.join(' ')}`, () => edge(unit, side, zone));
     const rows = Array.filterMap(
         Array.dedupeWith([...STANDARDS.filter(([first, second]) => face.draws(`${first}${second}`)), ...kerned], ([a, b], [c, d]) => a === c && b === d),
         ([first, second]) => {
             const [model, modelled] = [reference(first), reference(second)];
-            return Option.match(zones[caseOf(`${first}${second}`)], { onNone: () => Result.failVoid, onSome: (zone) => Result.succeed({ first, second, zone, kerning: stated(first, second), model, modelled, modelKerning: stated(model, modelled) }) });
+            return Option.match(
+                Option.flatMap(zones[caseOf(`${first}${second}`)], (zone) => Option.all([spacing(profile(first), profile(second), zone, edgeOf), spacing(profile(model), profile(modelled), zone, edgeOf)])),
+                { onNone: () => Result.failVoid, onSome: ([actual, wanted]) => Result.succeed({ actual, wanted, kerning: stated(first, second), modelKerning: stated(model, modelled) }) },
+            );
         },
     );
     const errors = new Map<number, { readonly error: number; readonly blend: number }>();
     const fitted = (depth: number, prior?: number) =>
         errors.getOrInsertComputed(depth, () => {
-            const edges = new Map<Profile, Map<string, ReturnType<typeof clipped>>>();
-            const clip: typeof clipped = (unit, side, zone, at) => edges.getOrInsertComputed(unit, () => new Map()).getOrInsertComputed(`${side} ${zone.join(' ')}`, () => clipped(unit, side, zone, at));
-            const residuals = Array.filterMap(rows, ({ first, second, zone, kerning, model, modelled, modelKerning }) =>
-                Option.match(Option.all([spacing(profile(first), profile(second), zone, depth, kerning, clip), spacing(profile(model), profile(modelled), zone, depth, modelKerning, clip)]), {
-                    onNone: () => Result.failVoid,
-                    onSome: ([actual, wanted]) => Result.succeed({ mean: actual.mean - wanted.mean, min: actual.min - wanted.min }),
-                }),
-            );
+            const residuals = rows.map(({ actual, wanted, kerning, modelKerning }) => {
+                const [own, model] = [actual(depth, kerning), wanted(depth, modelKerning)];
+                return { mean: own.mean - model.mean, min: own.min - model.min };
+            });
             const spread = Math.sumPrecise(residuals.map(({ mean, min }) => (min - mean) ** 2));
             const blend = prior ?? (spread === 0 ? 0 : Math.min(1, Math.max(0, -Math.sumPrecise(residuals.map(({ mean, min }) => mean * (min - mean))) / spread)));
             return { error: residuals.length === 0 ? 0 : Math.sumPrecise(residuals.map(({ mean, min }) => (mean + blend * (min - mean)) ** 2)) / residuals.length, blend };
@@ -115,16 +127,16 @@ const calibrated = (face: Face): Calibration => {
     const residual = Math.sqrt(error);
     const floor = Math.min(0, ...kerned.map(([first, second]) => Math.min(...Profile.gaps(profile(first), profile(second), { following: 'right', rise: 0 }).values()) + stated(first, second)));
     const targets = new Map<string, Option.Option<number>>();
-    const target = (model: string, modelled: string, zone: Zone) => targets.getOrInsertComputed(`${model}\t${modelled}`, () => Option.map(spacing(profile(model), profile(modelled), zone, depth, stated(model, modelled)), (wanted) => measured(wanted, blend)));
+    const target = (model: string, modelled: string, zone: Zone) => targets.getOrInsertComputed(`${model}\t${modelled}`, () => Option.map(spacing(profile(model), profile(modelled), zone, edgeOf), (wanted) => measured(wanted(depth, stated(model, modelled)), blend)));
     return {
         fit: Option.some({ pairs: kerned.length, residual }),
         kern: ({ text, preceding, following, left, right, side, stated: own }) => {
             const [leading, trailing] = side === 'right' ? [preceding.span.slice(text), following.span.slice(text)] : [following.span.slice(text), preceding.span.slice(text)];
             return Option.filter(zones[caseOf(`${leading}${trailing}`)], () => LETTER.test(`${leading}${trailing}`) && own === 0 && !face.monospace).pipe(
-                Option.flatMap((zone) => Option.all([target(reference(leading), reference(trailing), zone), spacing(left, right, zone, depth, 0)])),
+                Option.flatMap((zone) => Option.all([target(reference(leading), reference(trailing), zone), spacing(left, right, zone)])),
                 Option.map(([wanted, actual]) => {
                     const touching = Math.min(...Profile.gaps(left, right, { following: side, rise: 0 }).values());
-                    const kerning = Math.min(0, Math.max(wanted - measured(actual, blend), floor - touching));
+                    const kerning = Math.min(0, Math.max(wanted - measured(actual(depth, 0), blend), floor - touching));
                     return { kerning: Math.abs(kerning) < residual ? 0 : kerning, rise: 0 };
                 }),
             );

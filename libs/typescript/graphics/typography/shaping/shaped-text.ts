@@ -5,6 +5,10 @@ import { Tag } from '#/font/tables';
 import { Span } from '#/shaping/segmentation';
 import { TextStyle } from '#/style/text';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const UNSTYLED = TextStyle.make({});
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const GlyphFlags = Schema.Literals(Struct.keys(Struct.omit(GlyphFlag, ['DEFINED'])));
@@ -58,7 +62,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             features: run.features.map(({ tag, value, start, end }) => new Feature(tag, value, offset(start), offset(end))),
         };
     };
-    static readonly of = ({ font, em }: Pick<Face, 'font' | 'em'>, run: typeof ShapedText.Run.Type, settings = TextStyle.make({})) => {
+    static readonly of = ({ font, em }: Pick<Face, 'font' | 'em'>, run: typeof ShapedText.Run.Type, settings = UNSTYLED) => {
         const { text, item, features, language, script, direction, vertical, clusterLevel, flags } = ShapedText.converted(run, settings);
         const buffer = new Buffer();
         const { start, length } = Option.getOrElse(item, () => Span.make({ start: 0, end: text.length }));
