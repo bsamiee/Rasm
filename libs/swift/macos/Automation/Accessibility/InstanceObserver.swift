@@ -204,7 +204,7 @@ package actor InstanceObserver {
     func start(windows notices: AsyncStream<Result<WindowServerConnection.Notice, ApplicationFailure>>, ending: @escaping @Sendable () async -> Void) {
         let process: pid_t = instance.process.pid
         var stated: CFTypeRef?
-        let spoken: String? = unsafe AXUIElementCopyAttributeValue(applicationElement, preferredLanguageAttribute as CFString, &stated) == .success ? stated as? String : nil
+        let spoken: String? = unsafe AXUIElementCopyAttributeValue(applicationElement, NSAccessibility.Attribute.preferredLanguage.rawValue as CFString, &stated) == .success ? stated as? String : nil
         language = spoken.map { (spoken: String) -> Locale.Language in Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: spoken)) } ?? language
         observing = observer[case: \.success].map { observer in RunLoopSource(AXObserverGetRunLoopSource(observer)) }
         observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { [ticks] property in

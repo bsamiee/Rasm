@@ -460,11 +460,11 @@ package struct InterfaceModel: Encodable, Sendable {
 
 extension Element {
     fileprivate var label: Control.Label? {
-        let attributes: [String] = [kAXTitleAttribute, kAXDescriptionAttribute, recognizedAttribute, NSAccessibility.Attribute.userInputLabels.rawValue, kAXFilenameAttribute]
+        let attributes: [String] = [kAXTitleAttribute, kAXDescriptionAttribute, recognizedAttribute, userInputLabelsAttribute, kAXFilenameAttribute]
         return attributes.lazy.compactMap { attribute in labelled(attribute) }.first
     }
 
-    fileprivate var inputLabels: [String] { facts[NSAccessibility.Attribute.userInputLabels.rawValue]?.list?.compactMap(\.text).filter { text in !text.isEmpty } ?? [] }
+    fileprivate var inputLabels: [String] { facts[userInputLabelsAttribute]?.list?.compactMap(\.text).filter { text in !text.isEmpty } ?? [] }
 
     var supplementary: (read: [String], counted: [String], settable: [String]) {
         switch (Control.Kind(self, measured: false), role, text(kAXSubroleAttribute)) {
@@ -477,7 +477,7 @@ extension Element {
             case (.item, kAXMenuItemRole, _): ([kAXMenuItemPrimaryUIElementAttribute], [], [])
             case (_, kAXColumnRole, _): ([kAXHeaderAttribute, kAXIndexAttribute], [], [])
             case (_, kAXCellRole, _): ([kAXColumnIndexRangeAttribute], [], [])
-            case (_, kAXScrollAreaRole, _): ([kAXVerticalScrollBarAttribute, kAXHorizontalScrollBarAttribute, NSAccessibility.Attribute.contentSize.rawValue], [], [])
+            case (_, kAXScrollAreaRole, _): ([kAXVerticalScrollBarAttribute, kAXHorizontalScrollBarAttribute, contentSizeAttribute], [], [])
             case (_, NSAccessibility.Role.webAreaRole.rawValue, _): ([kAXLoadedAttribute, kAXLoadingProgressAttribute], [], [])
             case (_, _, kAXSortButtonSubrole): ([kAXSortDirectionAttribute], [], [])
             case (_, _, kAXCloseButtonSubrole): ([kAXEditedAttribute], [], [])
@@ -568,7 +568,7 @@ extension InterfaceModel {
                 member.section.map { section in Fact.record(fields: [sectionObjectKey: .element(id: id - 1 - offset), sectionDescriptionKey: .text(value: section)]) }
             }
             let listed: [Fact] = members.indices.map { (index: Int) -> Fact in .element(id: id - 1 - index) }
-            let content: [String: Fact] = [kAXChildrenAttribute: .list(values: listed), NSAccessibility.Attribute.sections.rawValue: .list(values: sections)]
+            let content: [String: Fact] = [kAXChildrenAttribute: .list(values: listed), sectionsAttribute: .list(values: sections)]
             let window: [String: Fact?] = [
                 kAXRoleAttribute: .text(value: menu ? kAXMenuRole : kAXWindowRole), kAXTitleAttribute: row.title.map(Fact.text(value:)), frameAttribute: .rect(value: row.frame),
             ]
@@ -649,7 +649,7 @@ extension InterfaceModel {
         let titles: Set<Int> = Set(hierarchy.elements.compactMap { element in element.facts[kAXTitleUIElementAttribute]?.element.flatMap { title in title == parents[element.id] ? nil : title } })
         let truncated: Set<Int> = Set(hierarchy.truncated)
         let sections: [Int: String] = Dictionary(
-            held.values.flatMap { (element: Element) -> [Fact] in element.facts[NSAccessibility.Attribute.sections.rawValue]?.list ?? [] }.compactMap { (section: Fact) -> (Int, String)? in
+            held.values.flatMap { (element: Element) -> [Fact] in element.facts[sectionsAttribute]?.list ?? [] }.compactMap { (section: Fact) -> (Int, String)? in
                 let fields: [String: Fact] = section.record ?? [:]
                 return fields[sectionObjectKey]?.element.flatMap { object in fields[sectionDescriptionKey]?.text.map { name in (object, name) } }
             }
@@ -798,7 +798,7 @@ extension InterfaceModel {
             ).map { step in intern(locator.appending(step)) }
             let area: Element? = parents[element.id].flatMap { parent in held[parent] }.flatMap { parent in parent.role == kAXScrollAreaRole ? parent : nil }
             let room: (content: CGSize, shown: CGSize)? = area.flatMap { (area: Element) -> (content: CGSize, shown: CGSize)? in
-                guard let content = area.facts[NSAccessibility.Attribute.contentSize.rawValue]?.size, let shown = area.frame?.size else { return nil }
+                guard let content = area.facts[contentSizeAttribute]?.size, let shown = area.frame?.size else { return nil }
                 return (content, shown)
             }
             let bars: [Double?] = [(kAXHorizontalScrollBarAttribute, \CGSize.width), (kAXVerticalScrollBarAttribute, \CGSize.height)].map {
@@ -904,7 +904,7 @@ extension InterfaceModel {
                 total: kind == .multi ? rowCount ?? element.counts[kAXRowsAttribute] : nil,
                 sort: Control.Sort(element.text(kAXSortDirectionAttribute)),
                 column: columned[element.id],
-                scroll: area.map { area in Control.Scroll(contentSize: area.facts[NSAccessibility.Attribute.contentSize.rawValue]?.size, horizontalScrollBar: bars[0], verticalScrollBar: bars[1]) },
+                scroll: area.map { area in Control.Scroll(contentSize: area.facts[contentSizeAttribute]?.size, horizontalScrollBar: bars[0], verticalScrollBar: bars[1]) },
                 selectedTextRanges: textRanges.isEmpty ? nil : textRanges,
                 numberOfCharacters: element.facts[kAXNumberOfCharactersAttribute]?.integer,
                 insertionPointLineNumber: element.facts[kAXInsertionPointLineNumberAttribute]?.integer.flatMap { line in line == NSNotFound ? nil : line },
@@ -952,7 +952,7 @@ extension InterfaceModel {
                 help: element.text(kAXHelpAttribute),
                 document: element.text(kAXDocumentAttribute).flatMap(URL.init(string:)),
                 edited: edited,
-                fullScreen: element.flag(NSAccessibility.Attribute.fullScreen.rawValue),
+                fullScreen: element.flag(fullScreenAttribute),
                 loaded: element.flag(kAXLoadedAttribute),
                 loadingProgress: element.facts[kAXLoadingProgressAttribute]?.number,
                 window: window,

@@ -24,7 +24,7 @@ package struct ApplicationFailure: ModuleError, Equatable {
         case readBack(Fact.Scalar?)
         case noChangeSeen
         case refused
-        case undelivered(routes: [InputRoute.Kind: Self], focus: String?)
+        case undelivered(routes: [InputRoute.Kind: Self])
         case systemShortcut
         case frontElsewhere(String?)
         case keyFocusElsewhere(String?)
@@ -139,5 +139,20 @@ extension AXError: StatusCode {
 }
 
 extension CGError: StatusCode {
-    package var name: String { AppleEventFailure.Status(rawValue).name }
+    package var name: String {
+        switch self {
+            case .success: "kCGErrorSuccess"
+            case .failure: "kCGErrorFailure"
+            case .illegalArgument: "kCGErrorIllegalArgument"
+            case .invalidConnection: "kCGErrorInvalidConnection"
+            case .invalidContext: "kCGErrorInvalidContext"
+            case .cannotComplete: "kCGErrorCannotComplete"
+            case .notImplemented: "kCGErrorNotImplemented"
+            case .rangeCheck: "kCGErrorRangeCheck"
+            case .typeCheck: "kCGErrorTypeCheck"
+            case .invalidOperation: "kCGErrorInvalidOperation"
+            case .noneAvailable: "kCGErrorNoneAvailable"
+            @unknown default: String(rawValue)
+        }
+    }
 }

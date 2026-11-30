@@ -16,17 +16,16 @@ let userInputLabelsAttribute: String = NSAccessibility.Attribute.userInputLabels
 let fullScreenAttribute: String = NSAccessibility.Attribute.fullScreen.rawValue
 let sectionsAttribute: String = NSAccessibility.Attribute.sections.rawValue
 let contentSizeAttribute: String = NSAccessibility.Attribute.contentSize.rawValue
-let preferredLanguageAttribute: String = NSAccessibility.Attribute.preferredLanguage.rawValue
 let frameAttributes: [String] = [frameAttribute, NSAccessibility.Attribute.activationPoint.rawValue]
 let elementAttributes: [String] = [
     kAXRoleAttribute, kAXSubroleAttribute, kAXRoleDescriptionAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXIdentifierAttribute, kAXDOMIdentifierAttribute,
-    NSAccessibility.Attribute.userInputLabels.rawValue, kAXValueAttribute, kAXEnabledAttribute, kAXFocusedAttribute, kAXSelectedAttribute, kAXParentAttribute, kAXChildrenAttribute,
+    userInputLabelsAttribute, kAXValueAttribute, kAXEnabledAttribute, kAXFocusedAttribute, kAXSelectedAttribute, kAXParentAttribute, kAXChildrenAttribute,
     kAXTitleUIElementAttribute, kAXPlaceholderValueAttribute, kAXExpandedAttribute, kAXVisibleCharacterRangeAttribute, frameAttribute,
 ]
 let windowAttributes: [String] =
     elementAttributes + [
         kAXModalAttribute, kAXMainAttribute, kAXDocumentAttribute, kAXDefaultButtonAttribute, kAXCancelButtonAttribute, kAXCloseButtonAttribute,
-        NSAccessibility.Attribute.fullScreen.rawValue, NSAccessibility.Attribute.sections.rawValue,
+        fullScreenAttribute, sectionsAttribute,
     ]
 let webAttributes: [String] = [
     kAXInvalidAttribute, NSAccessibility.Attribute.required.rawValue, kAXARIACurrentAttribute, kAXARIARowCountAttribute, kAXLoadedAttribute, kAXLoadingProgressAttribute,
@@ -241,8 +240,6 @@ extension AXUIElement {
         return InstanceState.Window.all(.optionAll, of: served)[served]?.first { row in row.remote == number }?.number ?? number
     }
 
-    static func cast(_ slot: CFTypeRef) -> AXUIElement? { CFGetTypeID(slot) == AXUIElementGetTypeID() ? unsafe unsafeDowncast(slot, to: AXUIElement.self) : nil }
-
     // --- [READS]
 
     private func copy(_ attributes: [String], interning intern: (AXUIElement) -> Int) -> (answer: AXError, facts: [String: Fact]) {
@@ -317,7 +314,10 @@ extension AXUIElement {
     func elements(_ attribute: String) throws(ApplicationFailure) -> [AXUIElement] {
         var value: CFTypeRef?
         return switch unsafe AXUIElementCopyAttributeValue(self, attribute as CFString, &value) {
-            case .success, .noValue, .attributeUnsupported: ((value as? [AnyObject]) ?? value.map { slot in [slot] } ?? []).compactMap(Self.cast)
+            case .success, .noValue, .attributeUnsupported:
+                ((value as? [AnyObject]) ?? value.map { slot in [slot] } ?? []).compactMap { (slot: CFTypeRef) -> AXUIElement? in
+                    CFGetTypeID(slot) == AXUIElementGetTypeID() ? unsafe unsafeDowncast(slot, to: AXUIElement.self) : nil
+                }
             case let error: throw failure(error, reading: attribute)
         }
     }

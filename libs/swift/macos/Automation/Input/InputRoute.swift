@@ -87,22 +87,7 @@ extension InputRoute {
         let authenticated: Bool = keyed && !tapped
         let hotKeys: Result<Set<SIMD2<Int>>, ApplicationFailure> =
             if tapped, types.contains(.keyDown) {
-                await MainActor.run { () -> Result<Set<SIMD2<Int>>, ApplicationFailure> in
-                    var listed: Unmanaged<CFArray>?
-                    let read: OSStatus = unsafe CopySymbolicHotKeys(&listed)
-                    let rows: [[String: Any]] = unsafe listed?.takeRetainedValue() as? [[String: Any]] ?? []
-                    let carbon: Int = Modifier.allCases.reduce(kEventKeyModifierFnMask) { (mask: Int, modifier: Modifier) -> Int in mask | Int(modifier.key.state) << 8 }
-                    let enabled: [SIMD2<Int>] = rows.compactMap { (row: [String: Any]) -> SIMD2<Int>? in
-                        switch (row[kHISymbolicHotKeyEnabled as String] as? Bool, row[kHISymbolicHotKeyCode as String] as? Int, row[kHISymbolicHotKeyModifiers as String] as? Int) {
-                            case (true?, let code?, let state?): SIMD2(code, state & carbon)
-                            case (_, _, _): nil
-                        }
-                    }
-                    guard read == noErr else {
-                        return .failure(ApplicationFailure(subject: "symbolic hot keys for the \(subject)", reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(read)))))
-                    }
-                    return .success(Set(enabled))
-                }
+                await MainActor.run { () -> Result<Set<SIMD2<Int>>, ApplicationFailure> in Result { () throws(ApplicationFailure) -> Set<SIMD2<Int>> in try KeyboardLayout.symbolicHotKeys } }
             } else {
                 .success([])
             }

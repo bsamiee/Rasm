@@ -215,18 +215,21 @@ struct KeyboardLayout: Sendable {
     // --- [HOT_KEYS]
 
     @MainActor
-    static var symbolicHotKeys: [CGKeyCode: Set<Set<Modifier>>] {
+    static var symbolicHotKeys: Set<SIMD2<Int>> {
         get throws(ApplicationFailure) {
             var listed: Unmanaged<CFArray>?
             let status: OSStatus = unsafe CopySymbolicHotKeys(&listed)
             guard status == noErr else { throw ApplicationFailure(subject: "Symbolic hot keys", reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(status)))) }
             let rows: [[String: Any]] = unsafe listed?.takeRetainedValue() as? [[String: Any]] ?? []
-            return rows.reduce(into: [:]) { (hotKeys: inout [CGKeyCode: Set<Set<Modifier>>], row: [String: Any]) in
-                guard row[kHISymbolicHotKeyEnabled as String] as? Bool == true, let code = (row[kHISymbolicHotKeyCode as String] as? Int).flatMap({ code in CGKeyCode(exactly: code) }),
-                    let state = row[kHISymbolicHotKeyModifiers as String] as? Int
-                else { return }
-                hotKeys[code, default: []].insert(Set(Modifier.allCases.filter { (modifier: Modifier) -> Bool in state & Int(modifier.key.state) << 8 != 0 }))
-            }
+            let carbon: Int = Modifier.allCases.reduce(kEventKeyModifierFnMask) { (mask: Int, modifier: Modifier) -> Int in mask | Int(modifier.key.state) << 8 }
+            return Set(
+                rows.compactMap { (row: [String: Any]) -> SIMD2<Int>? in
+                    switch (row[kHISymbolicHotKeyEnabled as String] as? Bool, row[kHISymbolicHotKeyCode as String] as? Int, row[kHISymbolicHotKeyModifiers as String] as? Int) {
+                        case (true?, let code?, let state?): SIMD2(code, state & carbon)
+                        case (_, _, _): nil
+                    }
+                }
+            )
         }
     }
 }

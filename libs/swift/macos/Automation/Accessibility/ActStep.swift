@@ -660,7 +660,6 @@ extension ActStep {
     }
 
     private static func scroll(_ aimed: AXUIElement?, at sample: Input.Sample?, of process: pid_t, by distance: SIMD2<Double>, scrolling: Scrolling) throws(ApplicationFailure) -> Scroll {
-        let contentSize: String = NSAccessibility.Attribute.contentSize.rawValue
         let bars: [String] = [kAXHorizontalScrollBarAttribute, kAXVerticalScrollBarAttribute]
         let reached: Reached? = try sample.flatMap { (sample: Input.Sample) throws(ApplicationFailure) -> Reached? in try Self.window(holding: sample, of: process) }
         let deep: AXUIElement? = reached.flatMap { (reached: Reached) -> AXUIElement? in reached.owner != process ? reached.element : nil }
@@ -669,8 +668,8 @@ extension ActStep {
         let asked: [Int] = bars.indices.filter { (axis: Int) -> Bool in distance[axis] != 0 }
         var (next, area): (AXUIElement?, (read: Read, span: SIMD2<Double>?)?) = (under, nil)
         while let current = next, area == nil {
-            let up: Read = try current.read([kAXRoleAttribute, kAXParentAttribute, frameAttribute, contentSize] + bars)
-            let span: SIMD2<Double>? = up.element.facts[contentSize]?.size.flatMap { (content: CGSize) -> SIMD2<Double>? in
+            let up: Read = try current.read([kAXRoleAttribute, kAXParentAttribute, frameAttribute, contentSizeAttribute] + bars)
+            let span: SIMD2<Double>? = up.element.facts[contentSizeAttribute]?.size.flatMap { (content: CGSize) -> SIMD2<Double>? in
                 up.element.frame.map { (frame: CGRect) -> SIMD2<Double> in SIMD2(content.width - frame.width, content.height - frame.height) }
             }
             let exceeds: Bool = span.map { (span: SIMD2<Double>) -> Bool in asked.contains { (axis: Int) -> Bool in span[axis] > 0 } } ?? true
@@ -704,7 +703,7 @@ extension ActStep {
             var total: CFIndex = 0
             let counted: AXError =
                 list.map { (list: (list: AXUIElement, rows: [AXUIElement])) -> AXError in unsafe AXUIElementGetAttributeValueCount(list.list, kAXRowsAttribute as CFString, &total) } ?? .noValue
-            let labels: [String] = [kAXTitleAttribute, kAXDescriptionAttribute, NSAccessibility.Attribute.userInputLabels.rawValue, kAXFilenameAttribute, kAXValueAttribute]
+            let labels: [String] = [kAXTitleAttribute, kAXDescriptionAttribute, userInputLabelsAttribute, kAXFilenameAttribute, kAXValueAttribute]
             let rows: [Delivery.Scrolled.Row] = try (list?.rows ?? []).map { (row: AXUIElement) throws(ApplicationFailure) -> Delivery.Scrolled.Row? in
                 let placed: Element = try row.read([kAXIndexAttribute, frameAttribute] + labels).element
                 let index: Int? = placed.facts[kAXIndexAttribute]?.number.map(Int.init)
@@ -1287,7 +1286,7 @@ extension ActStep {
             if let window = reported?.host ?? reported?.window { await watch.invalidate(window: window) }
             return delivered
         }
-        throw thrown ?? ApplicationFailure(subject: describe(placing: false), reason: .undelivered(routes: undelivered, focus: nil))
+        throw thrown ?? ApplicationFailure(subject: describe(placing: false), reason: .undelivered(routes: undelivered))
     }
 
     private static func reach(
@@ -1295,14 +1294,13 @@ extension ActStep {
         revealing: Bool,
     ) throws(ApplicationFailure) -> (sample: Input.Sample, window: CGWindowID?, tried: [Delivery.Attempt], scrolled: Delivery.Scrolled?) {
         guard let element else { throw ApplicationFailure(subject: "the reference", reason: .notOpen(nearest: [])) }
-        let contentSize: String = NSAccessibility.Attribute.contentSize.rawValue
         let bars: [String] = [kAXHorizontalScrollBarAttribute, kAXVerticalScrollBarAttribute]
         let aimed: CGRect? = try element.read(frameAttributes).element.frame
         var (next, scrolled): (AXUIElement?, Delivery.Scrolled?) = (try element.elements(kAXParentAttribute).first, nil)
         while let current = next, let aimed, scrolled == nil {
-            let area: Read = try current.read([kAXRoleAttribute, kAXParentAttribute, frameAttribute, contentSize] + bars)
+            let area: Read = try current.read([kAXRoleAttribute, kAXParentAttribute, frameAttribute, contentSizeAttribute] + bars)
             let frame: CGRect? = area.element.role == kAXScrollAreaRole ? area.element.frame : nil
-            let content: CGSize? = area.element.facts[contentSize]?.size
+            let content: CGSize? = area.element.facts[contentSizeAttribute]?.size
             let shown: Bool = frame.map { (frame: CGRect) -> Bool in frame.contains(CGPoint(x: aimed.midX, y: aimed.midY)) } ?? true
             let moved: [Double?] = try bars.indices.map { (axis: Int) throws(ApplicationFailure) -> Double? in
                 guard !shown, let frame, let content, let bar = area.element.facts[bars[axis]]?.element.map({ (id: Int) -> AXUIElement in area.handles[id] }) else { return nil }
