@@ -36,18 +36,19 @@ auto elements_of(const Face& face, const Element* Face::* first, std::size_t Fac
 }
 #pragma clang unsafe_buffer_usage end
 
-template <typename Value>
-auto collect(std::vector<std::expected<Value, Refusal>> results) -> std::expected<std::vector<Value>, Refusal> {
-    const auto failed = std::ranges::find_if(results, [](const std::expected<Value, Refusal>& result) { return !result.has_value(); });
-    return failed != results.end()
-               ? std::expected<std::vector<Value>, Refusal>{std::unexpected{failed->error()}}
-               : std::expected<std::vector<Value>, Refusal>{results | std::views::as_rvalue | std::views::transform([](std::expected<Value, Refusal>&& result) { return *std::move(result); })
-                                                            | std::ranges::to<std::vector>()};
-}
-
 template <typename Element, std::invocable<const Element&> Decode>
 auto decode_each(std::span<const Element> elements, Decode decode) {
-    return collect(elements | std::views::transform(decode) | std::ranges::to<std::vector>());
+    using Value = std::invoke_result_t<Decode&, const Element&>::value_type;
+    std::vector<Value> values;
+    values.reserve(elements.size());
+    return std::ranges::fold_left(elements, std::expected<std::vector<Value>, Refusal>{std::move(values)}, [&decode](std::expected<std::vector<Value>, Refusal> decoded, const Element& element) {
+        return std::move(decoded).and_then([&decode, &element](std::vector<Value> held) {
+            return std::invoke(decode, element).transform([&held](Value value) {
+                held.push_back(std::move(value));
+                return std::move(held);
+            });
+        });
+    });
 }
 
 // --- [VALUES]
