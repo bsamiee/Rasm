@@ -9,7 +9,7 @@ import { project, reported, violations } from '#/workspace';
 
 const run = ({ options = {}, ...target }: Omit<TargetConfiguration<Readonly<Record<string, string>>>, 'executor'> = {}): TargetConfiguration => ({ executor: 'nx:run-commands', ...target, options: { command: 'true', ...options } });
 
-const cleaned = (name: string, targets: Readonly<Record<string, TargetConfiguration>>, files: readonly string[] = []) => project(name, { targets: { clean: { executor: 'nx:noop' }, ...targets } }, files);
+const cleaned = (name: string, targets: Readonly<Record<string, TargetConfiguration>>, files: readonly string[] = []) => project(name, { targets: { clean: { executor: 'nx:noop' }, 'clean--tool': { executor: '@rasm/nx:clean', options: { targets: Object.keys(targets) } }, ...targets } }, files);
 
 const checked = (...projects: readonly ProjectNodesWithFiles[]) => violations(rule, { clean: 'clean' }, { projects, files: { '.gitignore': '.artifacts/\ndist/\n' } });
 
@@ -55,7 +55,7 @@ describe('tasks', () => {
             'lib | lib:check--tsc writes ../escaped outside the workspace',
         ];
         const lib = cleaned('lib', { 'build--tsc': run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib'] }), 'check--tsc': run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib', '{workspaceRoot}/../../escaped'] }) });
-        expect(reported(await checked(lib, project('root', { root: '.', targets: { clean: { executor: 'nx:noop' }, 'build--tsc': run({ cache: true, outputs: ['{projectRoot}'] }) } })), rows)).toStrictEqual(rows);
+        expect(reported(await checked(lib, project('root', { root: '.', targets: { clean: { executor: 'nx:noop' }, 'clean--tsc': { executor: '@rasm/nx:clean', options: { targets: ['build--tsc'] } }, 'build--tsc': run({ cache: true, outputs: ['{projectRoot}'] }) } })), rows)).toStrictEqual(rows);
     });
 
     it('reports a cached task depending on clean', async () => {
@@ -63,13 +63,13 @@ describe('tasks', () => {
         expect(reported(await checked(cleaned('lib', { 'build--tsc': run({ cache: true, dependsOn: ['clean'] }) })), rows)).toStrictEqual(rows);
     });
 
-    it('reports cached outputs git tracks under a configuration or holding another cached output, an output outside the workspace, and outputs in a project without clean', async () => {
+    it('reports cached outputs git tracks under a configuration or holding another cached output, an output outside the workspace, and a cached target no clean target names', async () => {
         const rows = [
             'lib | lib:build--tsc:inplace writes libs/lib/src, which git does not ignore',
             'lib | lib:build--tsc writes ../escaped outside the workspace',
             'lib | lib:build--tsc:inplace writes ../escaped outside the workspace',
             'lib | lib:check--tsc writes .artifacts/tsc/lib, which holds .artifacts/tsc/lib/packed of lib:pack--tsc',
-            'bare | bare declares outputs and no clean target',
+            'bare | bare:build--tsc is cached and declares outputs no @rasm/nx:clean target of bare names',
         ];
         const lib = cleaned(
             'lib',
@@ -80,7 +80,7 @@ describe('tasks', () => {
             },
             ['src/index.ts'],
         );
-        expect(reported(await checked(lib, project('bare', { targets: { 'build--tsc': run({ outputs: ['{projectRoot}/dist'] }) } })), rows)).toStrictEqual(rows);
+        expect(reported(await checked(lib, project('bare', { targets: { 'build--tsc': run({ cache: true, outputs: ['{projectRoot}/dist'] }) } })), rows)).toStrictEqual(rows);
     });
 
     it('reports a machine path, user name, or timestamp anywhere in a project caching a target, a path outside the workspace in a cached target, and a hashed variable naming this machine', async () => {
