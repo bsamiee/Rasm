@@ -12,6 +12,15 @@ const languages = {
     python: { aliases: ['python3'], effects: /\bshutil\.rmtree\(|\bos\.(?:system|popen|remove|removedirs)\(|\.(?:unlink|rmdir)\(/u },
     node: { aliases: [], effects: /\bchild_process\b|\b(?:unlink|rm|rmdir)(?:Sync)?\(/u },
 } as const;
+const homebrewInstall = {
+    deny: 'installs outside Parametric_Forge, whose next switch uninstalls unlisted packages',
+    values: {
+        'one-off': 'nix run nixpkgs#<name> -- <args>',
+        'machine tool': 'Parametric_Forge Nix package or modules/darwin/homebrew/casks.nix cask',
+        'workspace tool': 'Rasm .config/mise.toml [tools] row',
+        'xcode build log': 'xcrun xcresulttool get log --type build --path <xcresult>',
+    },
+} as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -54,22 +63,13 @@ const programs: Table = {
     'pnpm.patch': { program: 'pnpm', path: [['patch', 'patch-commit']], deny: 'patches a dependency in the tree', values: { instead: 'set the package option, a newer release, or the consumer tsconfig' } },
     'brew.install': {
         program: 'brew',
-        path: [['install', 'reinstall', 'tap']],
-        decide: (brew) =>
-            Array.isReadonlyArrayNonEmpty(brew.operands) && !brew.has('-n', '--dry-run')
-                ? [
-                      {
-                          subject: brew.label,
-                          deny: 'outside Parametric_Forge, next switch uninstalls unlisted packages',
-                          values: {
-                              'one-off': 'nix run nixpkgs#<name> -- <args>',
-                              'machine tool': 'Parametric_Forge Nix package or modules/darwin/homebrew/casks.nix cask',
-                              'workspace tool': 'Rasm .config/mise.toml [tools] row',
-                              'xcode build log': 'xcrun xcresulttool get log --type build --path <xcresult>',
-                          },
-                      },
-                  ]
-                : [],
+        path: [['install', 'instal', 'reinstall', 'tap', 'exec', 'x']],
+        decide: (brew) => (Array.isReadonlyArrayNonEmpty(brew.operands) && !brew.has('-n', '--dry-run') ? [{ subject: brew.label, ...homebrewInstall }] : []),
+    },
+    'brew.bundle': {
+        program: 'brew',
+        path: ['bundle'],
+        decide: (brew) => (Option.match(Array.get(brew.subcommands, 1), { onNone: () => true, onSome: (verb) => verb.spells('install') }) || brew.has('--install') ? [{ subject: brew.label, ...homebrewInstall }] : []),
     },
     'sdef.launch': {
         program: 'sdef',
