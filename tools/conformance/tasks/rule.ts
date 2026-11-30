@@ -2,7 +2,7 @@ import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, posix, resolve } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, readNxJson } from '@nx/devkit';
-import { createTaskId, getExecutorNameForTask, getTargetInputs, isCacheableTask, resolveNxTokensInOptions } from '@nx/devkit/internal';
+import { createTaskId, getExecutorNameForTask, getTargetInputs, getWorkspacePackagesFromGraph, isCacheableTask, parseExecutor, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { Clean } from '@rasm/nx/executors/clean';
 import { above, below, EXECUTORS, inside } from '@rasm/nx/inference';
 import { Array, Config, ConfigProvider, Effect, Function, Graph, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
@@ -37,7 +37,7 @@ export default createConformanceRule({
     name: 'tasks',
     category: 'reliability',
     description:
-        'Keeps each output of a cached target, under each configuration, in a folder git ignores and apart from the outputs of every other cached target, as a replay deletes and restores it; names every cached target declaring outputs in the targets of a @rasm/nx:clean target of its project, as a clean run removes those alone, and keeps every cached task from depending on a @rasm/nx:clean task; and keeps a path under the checkout, home, or temporary folder out of the inputs of every cached target, the configuration of every project a cached task hashes, and every variable a cached task hashes, and a path outside the workspace out of the input filesets, outputs, working folder, and hashed variables of every cached target, as one remote cache serves every runner',
+        'Keeps each output of a cached target, under each configuration, in a folder git ignores and apart from the outputs of every other cached target, as a replay deletes and restores it; names every cached target declaring outputs in the targets of a @rasm/nx:clean target of its project, as a clean run removes those alone, and keeps every cached task from depending on a @rasm/nx:clean task; has every cached task running an executor of a workspace project hash an input of that project, as Nx hashes executor files for @nx and @nrwl executors alone; and keeps a path under the checkout, home, or temporary folder out of the inputs of every cached target, the configuration of every project a cached task hashes, and every variable a cached task hashes, and a path outside the workspace out of the input filesets, outputs, working folder, and hashed variables of every cached target, as one remote cache serves every runner',
     implementation: ({ tree, projectGraph }) => {
         const { root } = tree;
         const machine = new RegExp(`(?<![\\w.~{}$/-])(?:${[root, homedir(), tmpdir()].map(RegExp.escape).join('|')})(?![\\w.-])`, 'u');
@@ -63,6 +63,7 @@ export default createConformanceRule({
         const plans = new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph)).getPlans(cacheable.map(Struct.get('id')), graph);
         const configurations = Record.map(plans, (instructions) => new Set(Array.filterMap(instructions, (instruction) => Result.fromNullishOr(CONFIGURATION.exec(instruction)?.groups?.['project'], Function.constVoid))));
         const hashed = Object.values(configurations).reduce((all, held) => all.union(held), new Set<string>());
+        const packages = getWorkspacePackagesFromGraph(projectGraph);
         const texts = nodes
             .filter(({ name }) => hashed.has(name))
             .flatMap(({ name, data }) =>
@@ -95,6 +96,15 @@ export default createConformanceRule({
             ...cached
                 .filter(({ node, target, configuration: { outputs = [] } }) => Array.isReadonlyArrayNonEmpty(outputs) && !removed.has(createTaskId(node.name, target, undefined)))
                 .map(({ node, target }) => ({ sourceProject: node.name, message: `${node.name}:${target} is cached and declares outputs no ${EXECUTORS.clean} target of ${node.name} names in its targets, so no clean run removes them, name it in one` })),
+            ...cacheable.flatMap((task) =>
+                pipe(
+                    getExecutorNameForTask(task, projectGraph),
+                    parseExecutor,
+                    ([provider]) => Option.fromUndefinedOr(packages.get(provider)),
+                    Option.filter(({ name }) => configurations[task.id]?.has(name) !== true),
+                    Option.toArray,
+                ).map(({ name }) => ({ sourceProject: task.target.project, message: `${task.id} runs an executor of ${name} and hashes no input of ${name}, so its cached result outlives every change to that executor, name ${name} in the projects of one of its inputs` })),
+            ),
             ...texts.filter(({ text }) => machine.test(text)).map(({ project, at, text }) => ({ sourceProject: project, message: `${at} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
             ...bases.filter(({ base }) => outside(base)).map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base} outside the workspace, which no other runner holds, write it under an ignored folder inside` })),
             ...cached.flatMap(({ node, target }) =>

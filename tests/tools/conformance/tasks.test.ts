@@ -1,6 +1,6 @@
 import { homedir, tmpdir } from 'node:os';
 import type { ProjectNodesWithFiles } from '@nx/conformance/testing';
-import type { TargetConfiguration } from '@nx/devkit';
+import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
 import rule from '@rasm/conformance/tasks';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { project, reported, violations } from '#/workspace';
@@ -11,6 +11,10 @@ const run = ({ options = {}, ...target }: Omit<TargetConfiguration<Readonly<Reco
 
 const cleaned = (name: string, targets: Readonly<Record<string, TargetConfiguration>>, files: readonly string[] = []) =>
     project(name, { targets: { clean: { executor: 'nx:noop', dependsOn: [{ target: 'clean--*', params: 'forward' }] }, 'clean--tool': { executor: '@rasm/nx:clean', options: { targets: Object.keys(targets) } }, ...targets } }, files);
+
+const tool = (data: Omit<ProjectConfiguration, 'root'> = {}) => project('tool', { metadata: { js: { packageName: '@rasm/tool' } }, ...data });
+
+const owned = (inputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({ ...run({ cache: true, inputs, outputs: ['{workspaceRoot}/.artifacts/tool/{projectName}'] }), executor: '@rasm/tool:run' });
 
 const checked = (...projects: readonly ProjectNodesWithFiles[]) => violations(rule, undefined, { projects, files: { '.gitignore': '.artifacts/\ndist/\n' } });
 
@@ -24,19 +28,20 @@ const stubbed = (variable: string, value: string) => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('tasks', () => {
-    it('accepts ignored cached outputs apart under every configuration, a clean target, timestamps and machine folder names inside relative paths, and machine paths in projects no cached task hashes or in inputs of uncached targets', async () => {
+    it('accepts ignored cached outputs apart under every configuration, a clean target, a cached task hashing its workspace executor, timestamps and machine folder names inside relative paths, and machine paths in projects no cached task hashes or in inputs of uncached targets', async () => {
         stubbed('RASM_CONFORMANCE_MODE', 'ci');
         const lib = cleaned(
             'lib',
             {
                 'build--tsc': run({ cache: true, inputs: ['{projectRoot}/**/*', { env: 'RASM_CONFORMANCE_MODE' }], outputs: ['{workspaceRoot}/.artifacts/tsc/{projectName}'], options: { cwd: '{projectRoot}', scratch: `.cache${tmpdir()}` }, configurations: { release: { command: 'echo 2001-01-01T00:00:00Z' } } }),
                 'pack--pnpm': run({ cache: true, outputs: ['{projectRoot}/{options.out}'], options: { out: 'dist' }, configurations: { preview: { out: 'dist/preview' } }, dependsOn: ['build--tsc'] }),
+                'codegen--tool': owned(['default', { input: 'default', projects: ['tool'] }]),
                 serve: run({ inputs: [`${homedir()}/serve.js`] }),
             },
             ['src/index.ts'],
         );
         const host = project('host', { targets: { install: run({ outputs: ['{projectRoot}/dist'], options: { command: `cp -R dist ${homedir()}/Applications` } }), clean: run() } });
-        await expect(checked(lib, host)).resolves.toStrictEqual([]);
+        await expect(checked(lib, host, tool())).resolves.toStrictEqual([]);
     });
 
     it('accepts cached outputs in sibling folders sharing a name prefix and a path leaving its project for another workspace folder', async () => {
@@ -85,9 +90,10 @@ describe('tasks', () => {
         expect(reported(await checked(lib, project('bare', { targets: { 'build--tsc': run({ cache: true, outputs: ['{projectRoot}/dist'] }) } })), rows)).toStrictEqual(rows);
     });
 
-    it('reports a machine path in the configuration of a project a cached task hashes or in cached inputs, a path outside the workspace in a cached target, and a hashed variable naming this machine', async () => {
+    it('reports a machine path in the configuration of a project a cached task hashes or in cached inputs, a path outside the workspace in a cached target, a hashed variable naming this machine, and a cached task hashing no input of its workspace executor', async () => {
         stubbed('RASM_CONFORMANCE_HOME', homedir());
         const rows = [
+            'lib | lib:codegen--tool runs an executor of tool and hashes no input of tool',
             'lib | lib:build--tsc hashes ../shared/** outside the workspace',
             `lib | lib:build--tsc.inputs.2.runtime holds ${homedir()}/bin/tsc --version, which names a folder of this machine`,
             `lib | lib:build--tsc.options.cwd holds ${tmpdir()}, which names a folder of this machine`,
@@ -106,9 +112,10 @@ describe('tasks', () => {
                 options: { cwd: tmpdir() },
                 configurations: { release: {} },
             }),
+            'codegen--tool': owned(['default']),
             serve: run({ options: { command: `node ${homedir()}/serve.js` } }),
         });
-        const used = project('tool', { namedInputs: { scratch: [`${tmpdir()}/**`] }, targets: { serve: run({ options: { command: `node ${homedir()}/serve.js` } }) } });
+        const used = tool({ namedInputs: { scratch: [`${tmpdir()}/**`] }, targets: { serve: run({ options: { command: `node ${homedir()}/serve.js` } }) } });
         expect(reported(await checked(lib, used), rows)).toStrictEqual(rows);
     });
 });
