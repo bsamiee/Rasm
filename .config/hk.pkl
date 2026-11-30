@@ -294,5 +294,4 @@ hooks {
       }
     }
   }
-  ["pre-commit"] { enabled = false }
 }
