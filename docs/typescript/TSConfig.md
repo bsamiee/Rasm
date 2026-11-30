@@ -91,8 +91,8 @@ Options for one case alone:
 - `stripInternal` drops `@internal` members from declarations
 - `composite: false` sits beside `noEmit` only for inferred types no declaration names (TS2883, TS4094) or imports outside `include` (TS6307)
 - `module: preserve` serves `export =` modules read by named import (`@adobe-uxp-types`) and extensionless `.d.ts` re-exports (`icu`, Workers types)
-- Claude Code hook programs list in `files` the `claude-code` declarations the running engine writes into the `@rasm/function-hooks` build folder
-- Only an interactive session loading that folder writes those declarations, and no release tag or package holds the released engine's text
+- Claude Code hook programs list in `files` the `claude-code` declarations target `codegen--claude-code` of `@rasm/claude-code` copies into `.artifacts/claude-code`
+- Engines write those declarations beside each installed mod they load, and no release tag, package, `claude plugin validate`, or `claude plugin test` holds or writes them
 - `files` names those declarations where `include` would skip a missing file, as TS6053 names its path and Nx hashes that path before the engine writes it
 - Projects typed against those declarations take tag `host:claude-code`, which every CI job excludes
 - Engine `claude-code` declarations hold no tool table, and `@rasm/claude-code` decodes the tool inputs its hooks read with a schema
