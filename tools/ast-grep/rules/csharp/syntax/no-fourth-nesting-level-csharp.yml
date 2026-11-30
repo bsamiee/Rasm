@@ -43,34 +43,34 @@ utils:
             - inside: { matches: level, field: alternative }
             - { kind: switch_expression_arm, inside: { matches: level } }
             - { kind: block, inside: { kind: anonymous_method_expression, matches: level } }
-    within-first:
+    within-one:
         any:
-            - { matches: body, inside: { matches: level } }
-            - inside: { matches: body, stopBy: *declaration, inside: { matches: level } }
-    second: { matches: level, all: [{ matches: within-first }] }
-    within-second:
+            - matches: body
+            - inside: { stopBy: &nearest-body { any: [{ matches: body }, *declaration] }, matches: body }
+    within-two:
         any:
-            - { matches: body, inside: { matches: second } }
-            - inside: { matches: body, stopBy: *declaration, inside: { matches: second } }
-    third: { matches: level, all: [{ matches: within-second }] }
-    within-third:
+            - { matches: body, inside: { matches: within-one } }
+            - inside: { stopBy: *nearest-body, matches: body, inside: { matches: within-one } }
+    within-three:
         any:
-            - { matches: body, inside: { matches: third } }
-            - inside: { matches: body, stopBy: *declaration, inside: { matches: third } }
-    fourth: { matches: level, all: [{ matches: within-third }] }
-    within-fourth:
+            - { matches: body, inside: { matches: within-two } }
+            - inside: { stopBy: *nearest-body, matches: body, inside: { matches: within-two } }
+    within-four:
         any:
-            - { matches: body, inside: { matches: fourth } }
-            - inside: { matches: body, stopBy: *declaration, inside: { matches: fourth } }
+            - { matches: body, inside: { matches: within-three } }
+            - inside: { stopBy: *nearest-body, matches: body, inside: { matches: within-three } }
 rule:
-    pattern: $SCOPE
+    kind: &levels 'for_statement, foreach_statement, while_statement, do_statement, switch_statement, switch_expression, if_statement, conditional_expression, lambda_expression, anonymous_method_expression, local_function_statement'
     all:
-        - matches: fourth
-        - not: { matches: within-fourth }
+        - inside: { stopBy: end, kind: *levels, inside: { stopBy: end, kind: *levels, inside: { stopBy: end, kind: *levels } } }
+        - matches: level
+        - matches: within-three
+        - not: { matches: within-four }
+        - pattern: $SCOPE
         - inside:
               matches: body
               stopBy: *declaration
-              inside: { matches: level, pattern: $OUTER, not: { matches: within-first } }
+              inside: { matches: level, pattern: $OUTER, not: { matches: within-one } }
 transform:
     HEAD: { replace: { source: $SCOPE, replace: '(?s)[\t-\r ]*\{?[\t-\r ]*\n.*$', by: '' } }
 labels:
