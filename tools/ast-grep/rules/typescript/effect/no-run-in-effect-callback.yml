@@ -2,9 +2,10 @@
 language: tsxlang
 severity: error
 utils:
-    run-invocation:
-        kind: call_expression
-        has: { field: function, matches: { effect-runner: { name: { regex: '^run(Callback|Fork|Promise|PromiseExit|Sync|SyncExit)$' } } } }
+    runner-name:
+        regex: '^run(Callback|Fork|Promise|PromiseExit|Sync|SyncExit)$'
+    type-keyword:
+        has: { regex: '^type$', not: { pattern: $_ } }
     effect-combinator:
         kind: call_expression
         any:
@@ -23,13 +24,6 @@ utils:
                                             |RequestResolver|Logger|Metric)$
                       - not: { matches: { effect-runner: { name: { regex: '^run' } } } }
             - has: { field: function, kind: call_expression, matches: effect-combinator }
-    callback:
-        matches: typescript-function-boundary
-        any:
-            - inside: { kind: arguments }
-            - inside: { kind: pair, field: value, inside: { kind: object, inside: { kind: arguments } } }
-            - kind: method_definition
-              inside: { kind: object, inside: { kind: arguments } }
     effect-generator:
         kind: generator_function
         inside:
@@ -42,23 +36,45 @@ utils:
                         - matches: { effect-module-member: { module: { regex: '(?-u:\b)Effect$' }, member: { regex: '^(gen|fn|fnUntraced(Eager)?)$' } } }
                         - kind: call_expression
                           has: { field: function, matches: { effect-module-member: { module: { regex: '(?-u:\b)Effect$' }, member: { regex: '^(fn|fnUntraced(Eager)?)$' } } } }
+    in-callback:
+        inside:
+            stopBy: { matches: typescript-function-boundary }
+            matches: typescript-function-boundary
+            all:
+                - any:
+                      - inside: { kind: arguments, inside: { matches: effect-combinator } }
+                      - inside: { kind: pair, field: value, inside: { kind: object, inside: { kind: arguments, inside: { matches: effect-combinator } } } }
+                      - kind: method_definition
+                        inside: { kind: object, inside: { kind: arguments, inside: { matches: effect-combinator } } }
+                - not: { matches: effect-generator }
 rule:
-    kind: call_expression
-    all:
-        - has:
-              field: arguments
-              has:
-                  stopBy: { not: { kind: 'object, pair' } }
-                  matches: callback
-                  has:
-                      stopBy: { matches: typescript-function-boundary }
-                      all:
-                          - matches: run-invocation
-                          - pattern: $RUN
-                          - not: { inside: { matches: effect-generator, stopBy: { matches: typescript-function-boundary } } }
-        - matches: effect-combinator
+    any:
+        - kind: call_expression
+          all:
+              - has:
+                    field: function
+                    any: [{ kind: member_expression, has: { field: property, matches: runner-name } }, { kind: identifier, matches: runner-name }]
+                    matches: { effect-runner: { name: { matches: runner-name } } }
+              - matches: in-callback
+              - pattern: $RUN
+        - kind: import_specifier
+          all:
+              - has: { field: name, matches: runner-name }
+              - has: { field: alias, not: { matches: runner-name }, pattern: $ALIAS }
+              - not: { matches: type-keyword }
+              - inside: { kind: import_statement, stopBy: end, has: { field: source, regex: '^.effect/Effect.$' }, not: { matches: type-keyword } }
+              - inside:
+                    kind: program
+                    stopBy: end
+                    has:
+                        stopBy: end
+                        kind: call_expression
+                        all:
+                            - has: { field: function, kind: identifier, pattern: $ALIAS, not: { matches: { typescript-local-binding: { owner: { pattern: $_ } } } } }
+                            - matches: in-callback
+                            - pattern: $RUN
 transform:
     RUN_HEAD: { replace: { source: $RUN, replace: '(?s)^([^(]+)\(.*$', by: '$1' } }
-message: '`$RUN_HEAD` starts a separate runtime inside an effect callback, return the effect from its callback through `flatMap` in place of `map` and `suspend` in place of `sync` or `promise`, or run it with the surrounding services through `Effect.context` and a `run*With` runner'
 labels:
     RUN: { style: primary }
+message: '`$RUN_HEAD` starts a separate runtime inside an effect callback, return the effect from its callback through `flatMap` in place of `map` and `suspend` in place of `sync` or `promise`, or run it with the surrounding services through `Effect.context` and a `run*With` runner'
