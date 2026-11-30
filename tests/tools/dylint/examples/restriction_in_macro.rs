@@ -3,10 +3,14 @@
 use core::fmt::Write as _;
 use core::future;
 use core::hint::black_box;
-use core::num::ParseIntError;
+use core::num::{NonZero, ParseIntError};
 use core::pin::pin;
 
 use tokio::pin as pinned;
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const WORD: &str = "word";
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -61,6 +65,29 @@ macro_rules! said {
     };
 }
 
+macro_rules! literal {
+    ($text:expr) => {{
+        const { assert!(!$text.is_empty(), "a literal its rule holds") };
+        NonZero::new($text.len()).expect("a literal its rule holds")
+    }};
+}
+
+macro_rules! unasserted {
+    ($text:expr) => {{
+        black_box($text);
+        //~v expect_used_in_macro
+        NonZero::new($text.len()).expect("a literal its rule holds")
+    }};
+}
+
+macro_rules! asserted_elsewhere {
+    ($text:expr) => {{
+        const { assert!(!WORD.is_empty(), "a literal its rule holds") };
+        //~v expect_used_in_macro
+        NonZero::new($text.len()).expect("a literal its rule holds")
+    }};
+}
+
 macro_rules! traced {
     ($value:expr) => {
         dbg!($value)
@@ -82,6 +109,12 @@ fn unfinished() -> u32 { pending!() }
 fn printed(value: u32) { said!("{value}") }
 
 fn debugged(value: u32) -> u32 { traced!(value) }
+
+fn counted() -> NonZero<usize> { literal!("web") }
+
+fn counted_unasserted() -> NonZero<usize> { unasserted!("web") }
+
+fn counted_elsewhere(text: &str) -> NonZero<usize> { asserted_elsewhere!(text) }
 
 fn total(values: &[u32]) -> Option<u32> { values.iter().copied().max() }
 
@@ -150,6 +183,7 @@ fn main() {
     printed(3);
     black_box(&(unwrapped(Some(1)), expected("2".parse()), debugged(4), total(&[5]), direct(Some(6)), unfinished as fn() -> u32, (showing(7), writing(&mut String::new(), 8))));
     black_box((unwrapped_qualified(Some(1)), expected_qualified("2".parse())));
+    black_box((counted(), counted_unasserted(), counted_elsewhere(WORD)));
     pinned_values();
     aliased_pinning();
     nested_pinning();

@@ -1,12 +1,15 @@
+use core::iter;
+
 use clippy_utils::diagnostics::span_lint_hir_and_then;
 use clippy_utils::macros::{first_node_macro_backtrace, is_panic, macro_backtrace};
 use clippy_utils::paths::PathNS;
 use clippy_utils::res::MaybeDef as _;
+use clippy_utils::visitors::is_const_evaluatable;
 use clippy_utils::{fn_def_id, sym};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::{FxHashMap, FxHashSet};
 use rustc_hir::def_id::{DefId, LocalDefId};
-use rustc_hir::{Body, Expr, ExprKind, LetStmt};
+use rustc_hir::{Body, Expr, ExprKind, LetStmt, Node, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass, Lint};
 use rustc_middle::ty::TyCtxt;
 use rustc_span::{ExpnId, Span};
@@ -23,8 +26,8 @@ pub(crate) struct Pass {
 
 lint! {
     Pass;
-    UNWRAP_USED_IN_MACRO: "`unwrap` and `unwrap_err` on `Option` and `Result` inside a local `macro_rules!` expansion",
-    EXPECT_USED_IN_MACRO: "`expect` and `expect_err` on `Option` and `Result` inside a local `macro_rules!` expansion",
+    UNWRAP_USED_IN_MACRO: "`unwrap` and `unwrap_err` on `Option` and `Result` inside a local `macro_rules!` expansion, short of a call over constants a `const` block of the expansion asserts",
+    EXPECT_USED_IN_MACRO: "`expect` and `expect_err` on `Option` and `Result` inside a local `macro_rules!` expansion, short of a call over constants a `const` block of the expansion asserts",
     PANIC_IN_MACRO: "`panic!`, `todo!`, `unimplemented!`, and `unreachable!` inside a local `macro_rules!` expansion",
     PRINT_IN_MACRO: "`print!`, `println!`, `eprint!`, and `eprintln!` inside a local `macro_rules!` expansion",
     USE_DEBUG_IN_MACRO: "`{:?}` in `print!`, `println!`, `eprint!`, `eprintln!`, `write!`, and `writeln!` inside a local `macro_rules!` expansion",
@@ -80,11 +83,24 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             ExprKind::Call(..) | ExprKind::MethodCall(..) => fn_def_id(cx, expr),
             _ => None,
         };
+        let asserted = || {
+            let typeck = cx.typeck_results();
+            let (ExprKind::MethodCall(_, built, ..) | ExprKind::Call(_, [built, ..])) = expr.kind else { return false };
+            let constant = match built.kind {
+                ExprKind::Call(_, arguments) => arguments.iter().all(|argument| is_const_evaluatable(cx.tcx, typeck, argument)),
+                ExprKind::MethodCall(_, receiver, arguments, _) => iter::chain([receiver], arguments).all(|argument| is_const_evaluatable(cx.tcx, typeck, argument)),
+                _ => false,
+            };
+            let block = cx.tcx.hir_parent_iter(expr.hir_id).find_map(|(_, node)| if let Node::Block(block) = node { Some(block) } else { None });
+            let stated = |stmt: &Stmt<'_>| matches!(stmt.kind, StmtKind::Semi(held) | StmtKind::Expr(held) if matches!(held.kind, ExprKind::ConstBlock(_)) && held.span.ctxt() == expr.span.ctxt());
+            constant && block.is_some_and(|block| block.span.ctxt() == expr.span.ctxt() && block.stmts.iter().any(stated))
+        };
         let found = match expr.kind {
             ExprKind::Call(..) | ExprKind::MethodCall(..)
                 if local(expr.span)
                     && let Some(method) = called
-                    && let Some(&(lint, (failure, help))) = self.methods.get(&method) =>
+                    && let Some(&(lint, (failure, help))) = self.methods.get(&method)
+                    && !asserted() =>
             {
                 let span = match expr.kind {
                     ExprKind::MethodCall(segment, ..) => segment.ident.span.to(expr.span.shrink_to_hi()),
