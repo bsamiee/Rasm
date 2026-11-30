@@ -45,6 +45,7 @@ runs:
           with:
               mise_env: ${{ inputs.mise-env }}
               auto_update: true
+              minimum_release_age: 0s
               bootstrap: true
               bootstrap_args: --only tools
               cache: ${{ runner.environment == 'github-hosted' }}
