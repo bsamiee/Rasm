@@ -50,12 +50,20 @@ impl RotatingFile {
         let file = opened(&path)?;
         let identity = identity(&file.metadata()?);
         let held = Self { path, rotation, identity, file };
-        held.file.lock()?;
+        let lock = held.locked()?;
         if located(&held.path)? == Some(held.identity) {
             held.retained(1..rotation.files.get().saturating_add(1), Timestamp::now())?;
         }
-        held.file.unlock()?;
+        drop(lock);
         Ok(held)
+    }
+
+    fn locked(&self) -> io::Result<File> {
+        let lock = opened(&cfg_select! {
+            unix => self.path.clone(),
+            windows => Utf8PathBuf::from(format!("{}.lock", self.path)),
+        })?;
+        lock.lock().map(|()| lock)
     }
 
     fn backup(&self, index: usize) -> Utf8PathBuf {
@@ -100,14 +108,14 @@ impl RotatingFile {
     }
 
     fn rotated(&mut self, bytes: u64, now: Timestamp) -> io::Result<()> {
-        let locked = opened(&self.path)?;
-        locked.lock()?;
-        let held = locked.metadata()?;
-        if located(&self.path)? == Some(identity(&held)) && self.due(&held, bytes, now)? {
+        let lock = self.locked()?;
+        if located(&self.path)? == Some(self.identity) && self.due(&self.file.metadata()?, bytes, now)? {
             let shifted = self.retained(0..self.rotation.files.get(), now)?;
             (0..shifted).rev().try_for_each(|index| fs_err::rename(self.backup(index), self.backup(index + 1)))?;
         }
-        self.reopened()
+        let reopened = self.reopened();
+        drop(lock);
+        reopened
     }
 }
 
