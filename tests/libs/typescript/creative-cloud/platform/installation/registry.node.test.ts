@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { InstalledProduct, ProductRegistry } from '@rasm/creative-cloud-installation/registry.node';
-import { Installation } from '@rasm/macos-automation/workspace/installation';
+import { Installation } from '@rasm/macos-automation/application/installation';
 import { Effect, FileSystem, Option, Path } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

@@ -1,8 +1,8 @@
 import { Schema, Struct } from 'effect';
+import { Installation } from '#/application/installation';
+import { Instance } from '#/application/instance';
 import { Element } from '#/element';
 import { ApplicationFailure } from '#/failure';
-import { Installation } from '#/workspace/installation';
-import { Instance } from '#/workspace/instance';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

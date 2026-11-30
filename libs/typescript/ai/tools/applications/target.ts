@@ -1,10 +1,10 @@
 import { Call, Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
+import { Installation } from '@rasm/macos-automation/application/installation';
+import { Entry, Installed } from '@rasm/macos-automation/application/installed';
+import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
-import { Installation } from '@rasm/macos-automation/workspace/installation';
-import { Entry, Installed } from '@rasm/macos-automation/workspace/installed';
-import { Instance } from '@rasm/macos-automation/workspace/instance';
 import { Handle, Handles } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { Array, Cause, Context, Data, Effect, Equal, Equivalence, Function, HashSet, Layer, Number, Option, Predicate, RcMap, Record, Result, Schema, SchemaGetter, Semaphore, Sink, Stream, String, Struct, SubscriptionRef } from 'effect';

@@ -1,9 +1,9 @@
 import { Call, Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
+import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { Event } from '@rasm/macos-automation/event';
-import { Instance } from '@rasm/macos-automation/workspace/instance';
 import { Handles } from '@rasm/mcp/server';
 import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Number, Option, Order, Record, Ref, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Address } from '#/address';

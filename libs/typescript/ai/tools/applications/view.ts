@@ -1,12 +1,12 @@
 import { pathToFileURL } from 'node:url';
 import { Call, Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
+import type { Entry } from '@rasm/macos-automation/application/installed';
+import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
-import type { Entry } from '@rasm/macos-automation/workspace/installed';
-import { Instance } from '@rasm/macos-automation/workspace/instance';
 import { setting } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';

@@ -6,11 +6,11 @@ import { sqliteNodeEngine } from '@rasm/database/sqlite-node';
 import { Array, Context, Data, DateTime, Duration, Effect, Equal, Function, HashMap, HashSet, Layer, Option, Order, Predicate, pipe, RcMap, Record, Result, Stream, String, Struct, SubscriptionRef, SynchronizedRef } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { Act } from '#/act';
+import { Instance } from '#/application/instance';
 import { AutomationServer } from '#/client';
 import { Element } from '#/element';
 import { InterfaceDescription } from '#/interface/description';
 import { applications, catalog, containers } from '#/interface/map-relations';
-import { Instance } from '#/workspace/instance';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

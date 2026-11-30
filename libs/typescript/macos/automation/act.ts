@@ -1,8 +1,8 @@
 import { Predicate, Schema, Struct } from 'effect';
+import { Instance } from '#/application/instance';
 import { Capture } from '#/capture';
 import { Element } from '#/element';
 import { ApplicationFailure } from '#/failure';
-import { Instance } from '#/workspace/instance';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

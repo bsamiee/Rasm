@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { Entry } from '@rasm/macos-automation/workspace/installed';
+import { Entry } from '@rasm/macos-automation/application/installed';
 import { Effect, Option, Record, Struct } from 'effect';
 
 const form = (name: string, product: string, identifier: string, folder: string): Entry => ({

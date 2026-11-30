@@ -1,13 +1,13 @@
 import { pathToFileURL } from 'node:url';
 import { Call, Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
+import type { Installation } from '@rasm/macos-automation/application/installation';
+import { Entry, Installed } from '@rasm/macos-automation/application/installed';
+import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationServer } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
-import type { Installation } from '@rasm/macos-automation/workspace/installation';
-import { Entry, Installed } from '@rasm/macos-automation/workspace/installed';
-import { Instance } from '@rasm/macos-automation/workspace/instance';
 import { Handle, Handles } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { Unmatched } from '@rasm/search/unmatched';

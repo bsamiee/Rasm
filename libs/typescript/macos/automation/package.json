@@ -26,9 +26,9 @@
         "./failure": "./failure.ts",
         "./interface/description": "./interface/description.ts",
         "./interface/map": "./interface/map.ts",
-        "./workspace/installation": "./workspace/installation.ts",
-        "./workspace/installed": "./workspace/installed.ts",
-        "./workspace/instance": "./workspace/instance.ts",
+        "./application/installation": "./application/installation.ts",
+        "./application/installed": "./application/installed.ts",
+        "./application/instance": "./application/instance.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -44,9 +44,9 @@
             "./failure": "./dist/failure.js",
             "./interface/description": "./dist/interface/description.js",
             "./interface/map": "./dist/interface/map.js",
-            "./workspace/installation": "./dist/workspace/installation.js",
-            "./workspace/installed": "./dist/workspace/installed.js",
-            "./workspace/instance": "./dist/workspace/instance.js",
+            "./application/installation": "./dist/application/installation.js",
+            "./application/installed": "./dist/application/installed.js",
+            "./application/instance": "./dist/application/instance.js",
             "./package.json": "./package.json"
         },
         "access": "public"

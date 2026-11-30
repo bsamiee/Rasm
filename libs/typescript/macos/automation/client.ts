@@ -5,12 +5,12 @@ import { Array, Cause, Context, Deferred, Effect, Fiber, Function, Layer, Mutabl
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcMessage } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { Act } from '#/act';
+import { Installation } from '#/application/installation';
+import { Instance } from '#/application/instance';
 import { Capture } from '#/capture';
 import { Element } from '#/element';
 import { Event } from '#/event';
 import { ApplicationFailure } from '#/failure';
-import { Installation } from '#/workspace/installation';
-import { Instance } from '#/workspace/instance';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
