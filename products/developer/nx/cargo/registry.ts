@@ -14,22 +14,19 @@ class Release extends Schema.Struct({ version: Schema.SemVerFromString, yanked: 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const indexed = Effect.fnUntraced(
-    function* (name: string, { registry = CRATES_IO.name, cwd }: { readonly registry?: string | undefined; readonly cwd: string }) {
-        const configured = spawned(['cargo', '-Zunstable-options', 'config', 'get', '--format', 'json-value', `registries.${registry}.index`], { cwd }).pipe(
-            Effect.map((stdout) => String.trim(stdout).replaceAll('"', '')),
-            Effect.filterOrFail(String.startsWith(SPARSE), (index) => new Cause.UnknownError(index, `registry ${registry} serves the git index ${index}, and only a sparse index answers over HTTP`)),
-            Effect.map((index) => index.slice(SPARSE.length).replace(/\/$/u, '')),
-        );
-        const index = registry === CRATES_IO.name ? CRATES_IO.index : yield* configured;
-        const lower = name.toLowerCase();
-        const shard = SHARDS[lower.length]?.(lower) ?? [lower.slice(0, 2), lower.slice(2, 4)];
-        const response = yield* HttpClient.get([index, ...shard, lower].join('/'));
-        const text = response.status === 404 ? '' : yield* Effect.flatMap(HttpClientResponse.filterStatusOk(response), (ok) => ok.text);
-        return Array.filterMap(String.split(text, '\n'), (row) => Schema.decodeResult(Release)(row));
-    },
-    Effect.provide(FetchHttpClient.layer),
-);
+const indexed = Effect.fnUntraced(function* (name: string, { registry = CRATES_IO.name, cwd }: { readonly registry?: string | undefined; readonly cwd: string }) {
+    const configured = spawned(['cargo', '-Zunstable-options', 'config', 'get', '--format', 'json-value', `registries.${registry}.index`], { cwd }).pipe(
+        Effect.map((stdout) => String.trim(stdout).replaceAll('"', '')),
+        Effect.filterOrFail(String.startsWith(SPARSE), (index) => new Cause.UnknownError(index, `registry ${registry} serves the git index ${index}, and only a sparse index answers over HTTP`)),
+        Effect.map((index) => index.slice(SPARSE.length).replace(/\/$/u, '')),
+    );
+    const index = registry === CRATES_IO.name ? CRATES_IO.index : yield* configured;
+    const lower = name.toLowerCase();
+    const shard = SHARDS[lower.length]?.(lower) ?? [lower.slice(0, 2), lower.slice(2, 4)];
+    const response = yield* HttpClient.get([index, ...shard, lower].join('/'));
+    const text = response.status === 404 ? '' : yield* Effect.flatMap(HttpClientResponse.filterStatusOk(response), (ok) => ok.text);
+    return Array.filterMap(String.split(text, '\n'), (row) => Schema.decodeResult(Release)(row));
+}, Effect.provide(FetchHttpClient.layer));
 
 const listed = (releases: readonly Release[], admitted: (version: SemVer.SemVer) => boolean = Function.constTrue) =>
     Option.map(
@@ -37,7 +34,11 @@ const listed = (releases: readonly Release[], admitted: (version: SemVer.SemVer)
             releases.filter(({ yanked, version }) => !yanked && admitted(version)),
             Array.isReadonlyArrayNonEmpty<Release>,
         ),
-        (held) => Array.max(held, Order.mapInput(SemVer.Order, ({ version }: Release) => version)).version,
+        (held) =>
+            Array.max(
+                held,
+                Order.mapInput(SemVer.Order, ({ version }: Release) => version),
+            ).version,
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
