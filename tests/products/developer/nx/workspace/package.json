@@ -4,7 +4,6 @@
     "description": "@rasm/nx-workspace suites over workspace roots in temporary workspaces, its run hooks against a local cache server, and its upgrade targets with their tools replaced",
     "type": "module",
     "devDependencies": {
-        "@effect/vitest": "catalog:",
         "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-workspace": "workspace:*",

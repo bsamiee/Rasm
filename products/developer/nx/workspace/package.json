@@ -13,10 +13,6 @@
         "dist/**/*.d.ts"
     ],
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts",
-        "#/*.json": "./*.json"
-    },
     "exports": {
         ".": "./plugin.ts",
         "./package.json": "./package.json"

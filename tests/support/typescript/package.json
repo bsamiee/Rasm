@@ -16,7 +16,6 @@
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*": "./*.ts",
         "#/*.json": "./*.json"
     },
     "exports": {
