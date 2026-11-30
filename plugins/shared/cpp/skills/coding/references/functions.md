@@ -99,11 +99,11 @@ struct Rule {
     Refusal refusal;
 };
 
-inline constexpr std::array<Rule, 3> printable{{
+inline constexpr auto printable = std::to_array<Rule>({
     {.violated = [](const MeshFacts& mesh) noexcept { return mesh.faces == 0; }, .refusal = Refusal::Empty},
     {.violated = [](const MeshFacts& mesh) noexcept { return !mesh.closed; }, .refusal = Refusal::Open},
     {.violated = [](const MeshFacts& mesh) noexcept { return !mesh.manifold; }, .refusal = Refusal::NonManifold},
-}};
+});
 
 constexpr auto check(const MeshFacts& mesh, std::span<const Rule> rules) noexcept -> std::expected<void, Refusal> {
     const auto found = std::ranges::find_if(rules, [&mesh](auto violated) { return violated(mesh); }, &Rule::violated);
