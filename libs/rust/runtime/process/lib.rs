@@ -620,11 +620,11 @@ fn described(read: impl FnOnce() -> c_int) -> io::Result<Option<usize>> {
 #[cfg(target_vendor = "apple")]
 fn members(group: NonZero<u32>) -> io::Result<Vec<u32>> {
     let group = libc::pid_t::try_from(group.get()).map_err(io::Error::other)?;
-    let needed = described(|| unsafe { libc::proc_listpgrppids(group, ptr::null_mut(), 0) })?.unwrap_or_default();
-    let mut pids = Vec::<libc::pid_t>::with_capacity(needed / size_of::<libc::pid_t>());
-    let size = c_int::try_from(needed).map_err(io::Error::other)?;
-    let written = described(|| unsafe { libc::proc_listpgrppids(group, pids.as_mut_ptr().cast(), size) })?.unwrap_or_default();
-    unsafe { pids.set_len(written / size_of::<libc::pid_t>()) };
+    let capacity = described(|| unsafe { libc::proc_listpgrppids(group, ptr::null_mut(), 0) })?.unwrap_or_default();
+    let mut pids = Vec::<libc::pid_t>::with_capacity(capacity);
+    let size = c_int::try_from(capacity.saturating_mul(size_of::<libc::pid_t>())).map_err(io::Error::other)?;
+    let listed = described(|| unsafe { libc::proc_listpgrppids(group, pids.as_mut_ptr().cast(), size) })?.unwrap_or_default();
+    unsafe { pids.set_len(listed.min(capacity)) };
     pids.into_iter().map(|pid| u32::try_from(pid).map_err(io::Error::other)).collect()
 }
 
