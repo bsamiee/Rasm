@@ -47,6 +47,8 @@ Checks:
     - -readability-avoid-nested-conditional-operator
     # `custom-unscoped-enum` exempts C enumerations inside `extern "C"`
     - -cppcoreguidelines-use-enum-class
+    # `custom-union-access` exempts C unions inside `extern "C"` and unions system headers declare
+    - -cppcoreguidelines-pro-type-union-access
     # Overload sets for a variant's `visit` member inherit each lambda of a pack
     - -misc-multiple-inheritance
     # `custom-leading-return` exempts C declarations inside `extern "C"`
@@ -67,10 +69,23 @@ CheckOptions:
     bugprone-reserved-identifier.AllowedIdentifiers: '^__u[0-9]+$'
     bugprone-unhandled-self-assignment.WarnOnlyIfThisHasSuspiciousField: false
     bugprone-unsafe-functions.CustomFunctions: '^::memcpy$,,>copies object bytes, copy through std::ranges::copy or std::bit_cast;^::memset$,,>writes object bytes, value-initialize or fill through std::ranges::fill;^::strlen$,,>scans for a terminator, measure through std::string_view'
-    bugprone-unused-return-value.CheckedFunctions: '^::rasm::.*$'
+    # A set value replaces the built-in list, so the value repeats it beside `rasm` functions
+    bugprone-unused-return-value.CheckedFunctions: >-
+        ^::std::async$;^::std::launder$;^::std::remove$;^::std::remove_if$;^::std::unique$;^::std::unique_ptr::release$;^::std::basic_string::empty$;
+        ^::std::vector::empty$;^::std::back_inserter$;^::std::distance$;^::std::find$;^::std::find_if$;^::std::inserter$;^::std::lower_bound$;
+        ^::std::make_pair$;^::std::map::count$;^::std::map::find$;^::std::map::lower_bound$;^::std::multimap::equal_range$;^::std::multimap::upper_bound$;
+        ^::std::set::count$;^::std::set::find$;^::std::setfill$;^::std::setprecision$;^::std::setw$;^::std::upper_bound$;^::std::vector::at$;
+        ^::bsearch$;^::ferror$;^::feof$;^::isalnum$;^::isalpha$;^::isblank$;^::iscntrl$;^::isdigit$;^::isgraph$;^::islower$;^::isprint$;^::ispunct$;
+        ^::isspace$;^::isupper$;^::iswalnum$;^::iswprint$;^::iswspace$;^::isxdigit$;^::memchr$;^::memcmp$;^::strcmp$;^::strcoll$;^::strncmp$;
+        ^::strpbrk$;^::strrchr$;^::strspn$;^::strstr$;^::wcscmp$;
+        ^::access$;^::bind$;^::connect$;^::difftime$;^::dlsym$;^::fnmatch$;^::getaddrinfo$;^::getopt$;^::htonl$;^::htons$;^::iconv_open$;
+        ^::inet_addr$;^::isascii$;^::isatty$;^::mmap$;^::newlocale$;^::openat$;^::pathconf$;^::pthread_equal$;^::pthread_getspecific$;
+        ^::pthread_mutex_trylock$;^::readdir$;^::readlink$;^::recvmsg$;^::regexec$;^::scandir$;^::semget$;^::setjmp$;^::shm_open$;^::shmget$;
+        ^::sigismember$;^::strcasecmp$;^::strsignal$;^::ttyname$;
+        ^::rasm::.*$
     bugprone-unused-return-value.CheckedReturnTypes: '^::std::(expected|optional|error_code|unique_ptr)$'
     misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
-    portability-restrict-system-includes.Includes: '*,-iostream,-sstream,-iomanip,-cassert,-assert.h,-regex,-execution,-csetjmp,-setjmp.h'
+    portability-restrict-system-includes.Includes: '*,-iosfwd,-ios,-streambuf,-istream,-ostream,-iostream,-fstream,-sstream,-spanstream,-syncstream,-strstream,-iomanip,-cassert,-assert.h,-regex,-execution,-csetjmp,-setjmp.h'
     readability-function-size.NestingThreshold: 4
     readability-identifier-length.MinimumVariableNameLength: 2
     readability-identifier-length.MinimumParameterNameLength: 2
@@ -132,6 +147,13 @@ CustomChecks:
       Diagnostic:
           - BindName: enum
             Message: 'Unscoped enumeration outside a C declaration, declare an `enum class` over a stated underlying type'
+    - Name: union-access
+      Query: |
+          let union qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(recordDecl(isUnion(), unless(hasAncestor(linkageSpecDecl())), unless(isExpansionInSystemHeader()))))))
+          match memberExpr(hasObjectExpression(hasType(qualType(anyOf(union, pointsTo(union)))))).bind("access")
+      Diagnostic:
+          - BindName: access
+            Message: 'Union member access outside a C declaration, hold the cases in a `std::variant` and fold it through its `visit` member'
     - Name: index-sequence
       Query: |
           match typeLoc(loc(qualType(hasDeclaration(namedDecl(hasAnyName("::std::integer_sequence", "::std::index_sequence", "::std::make_index_sequence", "::std::make_integer_sequence", "::std::index_sequence_for")))))).bind("sequence")
@@ -148,7 +170,7 @@ CustomChecks:
       Query: |
           let pointer qualType(hasCanonicalType(pointerType()), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
           let signature functionDecl(unless(isExternC()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())))
-          match parmVarDecl(hasType(pointer), hasDeclContext(signature)).bind("parameter")
+          match parmVarDecl(hasType(pointer), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda())))))).bind("parameter")
           match functionDecl(signature, returns(pointer)).bind("return")
       Diagnostic:
           - BindName: parameter
@@ -181,7 +203,7 @@ CustomChecks:
             Message: '`throw` expression, return the failure through `std::expected`'
     - Name: throwing-member
       Query: |
-          match callExpr(callee(cxxMethodDecl(hasName("at"), ofClass(isInStdNamespace())))).bind("element")
+          match callExpr(callee(cxxMethodDecl(hasName("at"), ofClass(anyOf(isInStdNamespace(), matchesName("^::immer::")))))).bind("element")
           match callExpr(callee(cxxMethodDecl(hasName("value"), ofClass(hasAnyName("::std::optional", "::std::expected"))))).bind("outcome")
           match callExpr(callee(functionDecl(hasAnyName("::std::stoi", "::std::stol", "::std::stoll", "::std::stoul", "::std::stoull", "::std::stof", "::std::stod", "::std::stold")))).bind("conversion")
       Diagnostic:
@@ -215,10 +237,11 @@ CustomChecks:
             Message: 'Loop accumulating into an outer variable, fold through a named reduction or collect with `std::ranges::to`'
     - Name: ambient-input
       Query: |
-          let entry functionDecl(anyOf(isMain(), isExternC()))
-          match callExpr(callee(functionDecl(anyOf(matchesName("^::std::chrono::[a-z_]+_clock::now$"), hasAnyName("::std::chrono::current_zone", "::std::filesystem::current_path", "::std::filesystem::temp_directory_path", "::getenv", "::secure_getenv", "::setlocale", "::localeconv", "::getcwd", "::time", "::clock", "::clock_gettime", "::clock_gettime_nsec_np", "::gettimeofday", "::mach_absolute_time", "::mach_approximate_time", "::mach_continuous_time", "::CFAbsoluteTimeGetCurrent", "::rand", "::random", "::arc4random", "::arc4random_buf", "::arc4random_uniform")))), unless(forCallable(entry))).bind("read")
-          match cxxConstructExpr(hasDeclaration(cxxConstructorDecl(ofClass(hasName("::std::random_device")))), unless(forCallable(entry))).bind("read")
-          match objcMessageExpr(isClassMessage(), anyOf(allOf(hasReceiverType(asString("NSDate")), hasAnySelector("date", "now")), allOf(hasReceiverType(asString("NSProcessInfo")), hasSelector("processInfo")), allOf(hasReceiverType(asString("NSLocale")), hasAnySelector("currentLocale", "autoupdatingCurrentLocale", "preferredLanguages")), allOf(hasReceiverType(asString("NSTimeZone")), hasAnySelector("localTimeZone", "systemTimeZone", "defaultTimeZone")), allOf(hasReceiverType(asString("NSUserDefaults")), hasSelector("standardUserDefaults"))), unless(forCallable(entry))).bind("read")
+          let entry functionDecl(anyOf(isMain(), isExternC(), cxxMethodDecl(anyOf(forEachOverridden(isExpansionInSystemHeader()), allOf(isOverride(), unless(forEachOverridden(anything())))))))
+          let site stmt(unless(forCallable(entry)), unless(isInTemplateInstantiation()))
+          match callExpr(callee(functionDecl(anyOf(matchesName("^::std::chrono::[a-z_]+_clock::now$"), hasAnyName("::std::chrono::current_zone", "::std::filesystem::current_path", "::std::filesystem::temp_directory_path", "::getenv", "::secure_getenv", "::setlocale", "::localeconv", "::getcwd", "::time", "::clock", "::clock_gettime", "::clock_gettime_nsec_np", "::gettimeofday", "::mach_absolute_time", "::mach_approximate_time", "::mach_continuous_time", "::CFAbsoluteTimeGetCurrent", "::rand", "::random", "::arc4random", "::arc4random_buf", "::arc4random_uniform")))), site).bind("read")
+          match cxxConstructExpr(hasDeclaration(cxxConstructorDecl(ofClass(hasName("::std::random_device")))), site).bind("read")
+          match objcMessageExpr(isClassMessage(), anyOf(allOf(hasReceiverType(asString("NSDate")), hasAnySelector("date", "now")), allOf(hasReceiverType(asString("NSProcessInfo")), hasSelector("processInfo")), allOf(hasReceiverType(asString("NSLocale")), hasAnySelector("currentLocale", "autoupdatingCurrentLocale", "preferredLanguages")), allOf(hasReceiverType(asString("NSTimeZone")), hasAnySelector("localTimeZone", "systemTimeZone", "defaultTimeZone")), allOf(hasReceiverType(asString("NSUserDefaults")), hasSelector("standardUserDefaults"))), site).bind("read")
       Diagnostic:
           - BindName: read
             Message: 'Ambient input read (clock, environment, locale, randomness), take the value as an argument the entry point reads'
@@ -261,7 +284,7 @@ CustomChecks:
       Query: |
           let known stmt(anyOf(expr(), compoundStmt(), declStmt(), nullStmt(), returnStmt(), ifStmt(), forStmt(), cxxForRangeStmt(), whileStmt(), doStmt(), switchStmt(), switchCase(), breakStmt(), continueStmt(), gotoStmt(), labelStmt(), cxxTryStmt(), cxxCatchStmt(), asmStmt(), coroutineBodyStmt(), coreturnStmt(), objcTryStmt(), objcCatchStmt(), objcFinallyStmt(), objcThrowStmt(), autoreleasePoolStmt(), ompExecutableDirective()))
           let attributed stmt(unless(known), unless(has(declStmt())), unless(allOf(has(expr()), has(stmt(unless(expr()))))))
-          match stmt(attributed, unless(has(stmt(anyOf(forStmt(), cxxForRangeStmt(), whileStmt(), doStmt())))), unless(has(returnStmt(hasReturnValue(ignoringImplicit(callExpr())))))).bind("statement")
+          match stmt(attributed, unless(has(returnStmt(hasReturnValue(ignoringImplicit(callExpr())))))).bind("statement")
           match callExpr(callee(functionDecl(hasAnyName("__builtin_expect", "__builtin_expect_with_probability")))).bind("expectation")
           match callExpr(callee(functionDecl(hasName("__builtin_assume")))).bind("assumption")
           match decl(unless(isImplicit()), hasAttr("attr::WarnUnusedResult")).bind("result")
@@ -282,7 +305,7 @@ CustomChecks:
           match decl(unless(isImplicit()), anyOf(hasAttr("attr::Constructor"), hasAttr("attr::Destructor"))).bind("load")
       Diagnostic:
           - BindName: statement
-            Message: 'Statement attribute (`likely`, `unlikely`, `fallthrough`, `assume`, `suppress`, an inlining directive), delete it'
+            Message: 'Statement attribute (`likely`, `unlikely`, `fallthrough`, `assume`, `suppress`, `code_align`, an inlining directive, a loop pragma), delete it'
           - BindName: expectation
             Message: '`__builtin_expect`, move the cold path into a `[[gnu::cold]]` function'
           - BindName: assumption

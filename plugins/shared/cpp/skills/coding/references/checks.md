@@ -23,7 +23,7 @@ Each concern has one owner, and `.config/.clang-tidy` turns off each published c
 |  [01]   | Narrowing conversion                                             | `-Wconversion`                                      |
 |  [02]   | Pointer arithmetic, raw array subscript, libc buffer call        | `-Wunsafe-buffer-usage`                             |
 |  [03]   | Container subscript past its bound                               | Hardened libc++                                     |
-|  [04]   | Discarded result of a `rasm` function or outcome type            | `bugprone-unused-return-value`                      |
+|  [04]   | Discarded result of a listed function or outcome type            | `bugprone-unused-return-value`                      |
 |  [05]   | `memcpy`, `memset`, `strlen`                                     | `bugprone-unsafe-functions`                         |
 |  [06]   | Stream, `assert`, `<regex>`, `<execution>`, `setjmp` header      | `portability-restrict-system-includes`              |
 |  [07]   | Destructor, copy, or move member declared without the other four | `cppcoreguidelines-special-member-functions`        |
@@ -40,11 +40,11 @@ Each concern has one owner, and `.config/.clang-tidy` turns off each published c
 |  [18]   | Memory error, undefined behavior, data race                      | Sanitizer workflow                                  |
 |  [19]   | Rule of this skill no published check reads                      | `custom-*` query check                              |
 
-- `bugprone-unused-return-value` reads each `rasm::` function and each `std::expected`, `std::optional`, `std::error_code`, or `std::unique_ptr` result
+- `bugprone-unused-return-value` reads its built-in functions (`std::unique_ptr::release`, `mmap`, `readlink`), each `rasm::` function, and each `std::expected`, `std::optional`, `std::error_code`, or `std::unique_ptr` result
 - Discarding through `(void)` is a finding too, as `AllowCastToVoid` keeps its default
 - Members libc++ marks `[[nodiscard]]` (`empty`, `std::remove`) report through `-Wunused-result`, and C standard functions through `cert-err33-c`
 - `bugprone-unsafe-functions` reports byte functions where `-Wunsafe-buffer-usage` stays silent: inside an `unsafe_buffer_usage` region, `memset(&x, 0, sizeof(x))`, `strlen` over a literal
-- `portability-restrict-system-includes` refuses `<iostream>`, `<sstream>`, and `<iomanip>` among stream headers, and `assert` and `setjmp` headers in both spellings
+- `portability-restrict-system-includes` refuses every stream header (`<iosfwd>`, `<ostream>`, `<fstream>`, `<sstream>`, `<iomanip>`), and `assert` and `setjmp` headers in both spellings
 - Classes declaring a destructor or any copy or move member declare all five, an `= delete` counting as declared
 - Types other objects point into declare their destructor beside their deleted copy and move members
 - Reference and `const` fields pass only in a class neither copied nor moved, and a copyable or movable class borrows through `std::optional<T&>` or a view
@@ -71,35 +71,41 @@ Rules no published check reads are query checks under `CustomChecks` of `.config
 |  [03]   | `type-test`          | `holds_alternative`, `index()`, `is_same_v` in `if constexpr`           | `visit` member, overload per type      |
 |  [04]   | `rtti`               | `dynamic_cast`, `typeid`                                                | `visit` member, virtual member         |
 |  [05]   | `unscoped-enum`      | Unscoped `enum` outside `extern "C"`                                    | `enum class` over a stated type        |
-|  [06]   | `index-sequence`     | `std::index_sequence`, `std::integer_sequence` family                   | Pack index, binding pack, `std::apply` |
-|  [07]   | `leading-return`     | Return type other than `void` before a function's name                  | `auto <name>(<parameters>) -> <type>`  |
-|  [08]   | `nullable-pointer`   | Pointer parameter or return                                             | Reference, `std::optional<T&>`, view   |
-|  [09]   | `pair-signature`     | `std::pair` or `std::tuple` parameter or return                         | Aggregate naming each field            |
-|  [10]   | `sentinel-return`    | `return -1`, `npos`, `NSNotFound`                                       | `std::optional`, `std::expected`       |
-|  [11]   | `throw-expression`   | `throw`                                                                 | `std::expected` return                 |
-|  [12]   | `throwing-member`    | `at`, `value` of an outcome, `std::sto*`                                | `operator[]`, `and_then`, `from_chars` |
-|  [13]   | `static-local-state` | `static` or `thread_local` local other than `constexpr`                 | `constexpr`, state passed in           |
-|  [14]   | `lambda-state`       | `mutable` lambda                                                        | State passed in, `this auto&& self`    |
-|  [15]   | `loop-accumulator`   | Loop folding into an outer local or parameter                           | Named reduction, `std::ranges::to`     |
-|  [16]   | `ambient-input`      | Clock, environment, locale, or random read off an entry point           | Argument its entry point reads         |
-|  [17]   | `stop-aware-thread`  | `std::thread`, `detach`, `std::async`, `pthread_create`, sleep          | `std::jthread` and its `stop_token`    |
-|  [18]   | `runtime-binding`    | `dlopen`, `dlsym`, `NSClassFromString`, key-value coding                | Symbol named in code                   |
-|  [19]   | `c-export`           | Entry without `nothrow`, `bool`, character, `long`, unqualified pointer | `nothrow`, fixed width, nullability    |
-|  [20]   | `attribute-ban`      | Attribute `attributes.md` bans                                          | Form `attributes.md` names             |
+|  [06]   | `union-access`       | Member access of a union outside `extern "C"`                           | `std::variant`, its `visit` member     |
+|  [07]   | `index-sequence`     | `std::index_sequence`, `std::integer_sequence` family                   | Pack index, binding pack, `std::apply` |
+|  [08]   | `leading-return`     | Return type other than `void` before a function's name                  | `auto <name>(<parameters>) -> <type>`  |
+|  [09]   | `nullable-pointer`   | Pointer parameter or return                                             | Reference, `std::optional<T&>`, view   |
+|  [10]   | `pair-signature`     | `std::pair` or `std::tuple` parameter or return                         | Aggregate naming each field            |
+|  [11]   | `sentinel-return`    | `return -1`, `npos`, `NSNotFound`                                       | `std::optional`, `std::expected`       |
+|  [12]   | `throw-expression`   | `throw`                                                                 | `std::expected` return                 |
+|  [13]   | `throwing-member`    | `at`, `value` of an outcome, `std::sto*`                                | `operator[]`, `and_then`, `from_chars` |
+|  [14]   | `static-local-state` | `static` or `thread_local` local other than `constexpr`                 | `constexpr`, state passed in           |
+|  [15]   | `lambda-state`       | `mutable` lambda                                                        | State passed in, `this auto&& self`    |
+|  [16]   | `loop-accumulator`   | Loop folding into an outer local or parameter                           | Named reduction, `std::ranges::to`     |
+|  [17]   | `ambient-input`      | Clock, environment, locale, or random read off an entry point           | Argument its entry point reads         |
+|  [18]   | `stop-aware-thread`  | `std::thread`, `detach`, `std::async`, `pthread_create`, sleep          | `std::jthread` and its `stop_token`    |
+|  [19]   | `runtime-binding`    | `dlopen`, `dlsym`, `NSClassFromString`, key-value coding                | Symbol named in code                   |
+|  [20]   | `c-export`           | Entry without `nothrow`, `bool`, character, `long`, unqualified pointer | `nothrow`, fixed width, nullability    |
+|  [21]   | `attribute-ban`      | Attribute `attributes.md` bans                                          | Form `attributes.md` names             |
 
 - `member-visit` skips `std::visit` over more than one variant, which no member form takes
-- `throwing-member` reads `value` of `std::optional` and `std::expected` alone, so `std::error_code::value` passes
-- `unscoped-enum`, `nullable-pointer`, and `leading-return` skip C declarations, and `c-export` reads those in headers alone, as a face's definitions sit in `.mm` units
+- `throwing-member` reads `at` of standard and `immer` classes, and `value` of `std::optional` and `std::expected` alone, so `std::error_code::value` passes
+- `unscoped-enum`, `union-access`, `nullable-pointer`, and `leading-return` skip C declarations, and `c-export` reads those in headers alone, as a face's definitions sit in `.mm` units
+- `union-access` takes the place of `cppcoreguidelines-pro-type-union-access`, which reports a C face's tagged union, and skips unions a system header declares (`ON_U`)
 - `leading-return` reads overrides, so an SDK override writes `auto OnKeyDown(unsigned int key, unsigned int flags) -> bool override`
 - `nullable-pointer` and `pair-signature` skip overrides, whose base states the signature, and read a template's pattern alone
-- `nullable-pointer` reads lambda parameters, and passes Objective-C object pointers (`id<MTLDevice>`) and pointer typedefs Clang or a system header declares (`SEL`, `CFStringRef`)
+- `nullable-pointer` skips lambda parameters, which the lambda's caller states (a `dispatch_apply_f` context), and reads lambda returns
+- `nullable-pointer` passes Objective-C object pointers (`id<MTLDevice>`) and pointer typedefs Clang or a system header declares (`SEL`, `CFStringRef`)
 - `pair-signature` skips a pair or tuple depending on a template parameter, as a tuple over a pack holds unlike values with no field names
 - `pair-signature` skips lambdas, whose `std::pair` return orders a projection lexicographically
 - `lambda-state` skips `static` lambdas and lambdas taking `this auto&& self`, which reach captures through the closure's value category
 - `loop-accumulator` skips a variable its loop condition reads, as that variable controls the loop
-- `ambient-input` reads no body of `main` or of an `extern "C"` function (a face entry, `LLVMFuzzerTestOneInput`), and a lambda inside one is a callable of its own
+- `ambient-input` reads no body of `main`, an `extern "C"` function (a face entry, `LLVMFuzzerTestOneInput`), or a host callback, and a lambda inside one is a callable of its own
+- Host callbacks are overrides of a system header's method (`ExecConduit`), and overrides in a template over a parameter base, unknown until instantiation
+- `ambient-input` skips template instantiations, so an injected clock type's `now()` is its caller's choice, and reports a clock a template's own body names
 - `c-export` requires a nullability qualifier on each top-level pointer, and `-Wnullability-completeness` reports every inner level once one is qualified
 - `attribute-ban` matches a declaration attribute by kind, so `[[gnu::noinline]]`, `__attribute__((noinline))`, and `[[clang::noinline]]` report alike
+- `attribute-ban` reports every attributed loop, loop pragmas included, as Clang attaches `#pragma clang loop` and `#pragma unroll` to their loop as statement attributes
 - `-Wunknown-attributes` reports `[[indeterminate]]`, which neither compiler declares
 
 Closures consuming a capture take an explicit object parameter in place of `mutable`:
@@ -130,12 +136,13 @@ For a `job` that `preview_job` returned, `std::move(job)()` moves the tile into 
 ## [04]-[REVIEW]
 
 Forms below pass every check, so review refuses each:
-- `_Null_unspecified`, `_Nullable_result`, `clang::blocking`, and `clang::allocating`, type attributes no registered matcher reads
+- `_Null_unspecified`, `_Nullable_result`, `clang::blocking`, `clang::allocating`, and `clang::nonallocating`, type attributes no registered matcher reads
 - `#pragma clang assume_nonnull`, which leaves no node and makes each unqualified pointer in its region `_Nonnull`
 - `lifetime_capture_by` naming `this`, `global`, or `unknown` in either spelling, one attribute kind with a required `lifetime_capture_by(p)`
-- `__attribute__((nothrow))` on a C++ declaration, a non-throwing exception specification no matcher tells from `noexcept`
+- `nothrow` outside a C face header, a non-throwing exception specification no matcher tells from `noexcept`
 - `if constexpr (std::same_as<T, U>)`, as no registered matcher names a concept specialization
-- `[[likely]]` or `[[unlikely]]` on a loop or on `return f(x)`, positions `attribute-ban` leaves to loop pragmas and `[[clang::musttail]]`
+- `[[likely]]` or `[[unlikely]]` on `return f(x)`, the position `attribute-ban` leaves to `[[clang::musttail]]`
+- Clock, environment, or random read in an override of a template whose base parameter a Rasm class fills, which `ambient-input` reads as a host callback
 - `std::ignore = f()`, which `bugprone-unused-return-value` reads as a use of its result
 - Accumulation through a reference capture in an algorithm's lambda, or into a member, which `loop-accumulator` reads past
 
