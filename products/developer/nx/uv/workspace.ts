@@ -3,7 +3,7 @@ import { normalizePath } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { above, below } from '@rasm/nx/inference';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
-import { Array, Cause, Effect, Equivalence, FileSystem, Function, Graph, Option, pipe, Record, Result, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, FileSystem, Function, Graph, Option, pipe, Record, Result, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
 import { Ini, Toml } from 'effect/encoding';
 import { CHECKERS, CONFIGS } from '#/targets';
 
@@ -119,14 +119,15 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
     const holding = (root: string) => members.some((other) => below(root)(other.root));
     const leaves = listed.filter(({ root }) => !holding(root));
     const placed = members.map((member) => {
-        const [owning, leaf] = [member.root === workspace, member.listed && !holding(member.root)];
+        const [owning, leaf, own] = [member.root === workspace, member.listed && !holding(member.root), resolution[member.id]?.dependency_groups ?? []];
         return {
             ...member,
             owning,
             leaf,
             alone: leaf ? [member] : [],
             base: packages.has(member.root) ? posix.dirname(member.root) : member.root,
-            groups: Array.unionWith(resolution[member.id]?.dependency_groups ?? [], shared, Equivalence.Struct({ name: Equivalence.String })),
+            own: new Map(own.map(({ name, id }) => [name, id] as const)),
+            groups: [...own, ...shared],
             installs: [member.id, ...(owning ? listed.map(({ id }) => id) : [])].flatMap((id) => [id, ...(resolution[id]?.optional_dependencies ?? []).map(Struct.get('id'))]),
             every: owning ? leaves : [],
         };
@@ -134,6 +135,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
     const checks = Array.groupBy(
         Array.filterMap(Array.cartesian(placed, Record.toEntries(CHECKERS)), ([member, [key, row]]) => {
             const group = Array.findFirst(member.groups, offering(key));
+            const shadowed = Option.exists(group, ({ id, name }) => member.own.has(name) && member.own.get(name) !== id);
             const from = Option.match(group, { onNone: () => [], onSome: ({ id }) => resolution[id]?.dependencies ?? [] });
             const installed = reach([...member.installs, ...from]);
             const [cwd, checked] = [row.folder(workspace, member.base), row.once ? member.every : member.alone];
@@ -150,6 +152,7 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
                       cwd,
                       config: Option.getOrUndefined(Option.map(config, ([, folder]) => posix.join(folder, MANIFEST))),
                       paths: checked.map(({ root }) => root),
+                      selection: member.owning || shadowed ? ['--all-packages'] : ['--package', member.name],
                       patterns: Array.cartesianWith(checked, matches, ({ root }, file) => posix.join(root, '**', file)),
                       group: Option.getOrUndefined(group)?.name,
                       projects: Array.dedupe([...checked.map(({ name }) => name), ...named(from.filter(loaded(row.plugins)))]),
@@ -169,7 +172,6 @@ const located = Effect.fnUntraced(function* (workspaceRoot: string, lock: string
             root: member.root,
             workspace,
             lock,
-            selection: member.owning ? ['--all-packages'] : ['--package', member.name],
             packaged,
             manifests,
             index,

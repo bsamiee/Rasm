@@ -12,7 +12,6 @@ from typing import override
 from hatchling.builders.config import BuilderConfig
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 from pybind11_stubgen import run
-from pybind11_stubgen.parser.interface import IParser
 from pybind11_stubgen.parser.mixins.error_handlers import LogErrors, logger, LoggerData, SuggestCxxSignatureFix
 from pybind11_stubgen.parser.mixins.filter import (
     FilterClassMembers,
@@ -57,23 +56,8 @@ _MODULE = "PyOpenColorIO"
 _SUFFIX = "-stubs"
 _CXX_NAME = re.compile(r"\w+(?:::\w+)+")
 _OBJECT_DEFAULT = re.compile(r"=\s*<")
-_RECORD_FORMAT = "%(name)s - [%(levelname)7s] %(message)s"
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _ordered(line: str, /) -> str:
-    """Drops the default of each parameter a required one follows, the order pybind11 binds and Python refuses."""
-    head, opened, rest = line.partition("(")
-    depths = tuple(accumulate(1 if char in "([{" else -1 if char in ")]}" else 0 for char in rest))
-    if not (head.lstrip().startswith("def ") and opened and -1 in depths):
-        return line
-    close = depths.index(-1)
-    cuts = (-1, *(index for index, (char, depth) in enumerate(zip(rest[:close], depths, strict=False)) if char == "," and depth == 0), close)
-    parameters = tuple(rest[start + 1 : end].strip() for start, end in pairwise(cuts))
-    last = max((index for index, parameter in enumerate(parameters) if "=" not in parameter and not parameter.startswith(("*", "/"))), default=-1)
-    required = tuple(parameter.partition("=")[0].rstrip() if index < last else parameter for index, parameter in enumerate(parameters))
-    return line if required == parameters else f"{head}({', '.join(required)}{rest[close:]}"
 
 
 def _opaque(enum: re.Pattern[str], args: str, /) -> str:
@@ -92,7 +76,7 @@ def _opaque(enum: re.Pattern[str], args: str, /) -> str:
 # --- [PARSERS] --------------------------------------------------------------------------
 
 
-class _FixObjectReprDefaults(RewritePybind11EnumValueRepr):
+class _FixObjectReprDefaults(RewritePybind11EnumValueRepr, ExtractSignaturesFromPybind11Docstrings):
     """Prints `...` for each default pybind11 rendered as an object repr, the form no Python expression states, before the arguments split on its commas."""
 
     @override
@@ -100,7 +84,7 @@ class _FixObjectReprDefaults(RewritePybind11EnumValueRepr):
         return super().parse_args_str(_opaque(self._pybind11_enum_pattern, args_str))
 
 
-class _FixModuleNames(IParser):
+class _FixModuleNames(ExtractSignaturesFromPybind11Docstrings, ParserDispatchMixin, BaseParser):
     """Resolves the C++ names pybind11 printed before their type registered, and qualifies each builtin a name of the module shadows."""
 
     _scopes: tuple[types.ModuleType, ...] = ()
@@ -197,11 +181,24 @@ class StubsHook(BuildHookInterface[BuilderConfig]):
 
     @override
     def initialize(self, version: str, build_data: dict[str, object]) -> None:
+        def ordered(line: str, /) -> str:
+            """Drops the default of each parameter a required one follows, the order pybind11 binds and Python refuses."""
+            head, opened, rest = line.partition("(")
+            depths = tuple(accumulate(1 if char in "([{" else -1 if char in ")]}" else 0 for char in rest))
+            if not (head.lstrip().startswith("def ") and opened and -1 in depths):
+                return line
+            close = depths.index(-1)
+            cuts = (-1, *(index for index, (char, depth) in enumerate(zip(rest[:close], depths, strict=False)) if char == "," and depth == 0), close)
+            parameters = tuple(rest[start + 1 : end].strip() for start, end in pairwise(cuts))
+            last = max((index for index, parameter in enumerate(parameters) if "=" not in parameter and not parameter.startswith(("*", "/"))), default=-1)
+            required = tuple(parameter.partition("=")[0].rstrip() if index < last else parameter for index, parameter in enumerate(parameters))
+            return line if required == parameters else f"{head}({', '.join(required)}{rest[close:]}"
+
         self.generated = TemporaryDirectory()
-        parser = _Parser()
+        parser = _Parser()  # type: ignore[no-untyped-call]
         parser.set_pybind11_enum_locations({re.compile(r".*"): f"{_MODULE}.{_MODULE}"})
         records = logging.StreamHandler()
-        records.setFormatter(logging.Formatter(_RECORD_FORMAT))
+        records.setFormatter(logging.Formatter("%(name)s - [%(levelname)7s] %(message)s"))
         logger.addHandler(records)
         try:
             run(parser, Printer(invalid_expr_as_ellipses=True, print_value_comments=False), [_MODULE], self.generated.name, root_suffix=_SUFFIX, dry_run=False, writer=Writer())
@@ -209,7 +206,7 @@ class StubsHook(BuildHookInterface[BuilderConfig]):
             logger.removeHandler(records)
         root = Path(self.generated.name, f"{_MODULE}{_SUFFIX}")
         for stub in root.rglob("*.pyi"):
-            stub.write_text("".join(_ordered(line) for line in stub.read_text(encoding="utf-8").splitlines(keepends=True) if line.strip() != "from __future__ import annotations"), encoding="utf-8")
+            stub.write_text("".join(ordered(line) for line in stub.read_text(encoding="utf-8").splitlines(keepends=True) if line.strip() != "from __future__ import annotations"), encoding="utf-8")
         placed = {str(root): root.name}
         build_data.update(force_include=placed, force_include_editable=placed)
 

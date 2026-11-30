@@ -141,7 +141,7 @@ const targets = (member: Member, { outputPath, environmentPath }: Options, manif
             '--no-active',
             Option.isSome(environment) ? '--exact' : '--isolated',
             ...(outside ? ['--project', posix.relative(cwd, member.workspace)] : []),
-            ...member.selection,
+            ...stated.selection,
             '--all-extras',
             '--no-default-groups',
             ...flagged('--group', stated.group),
