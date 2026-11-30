@@ -416,7 +416,7 @@ const subject = Effect.fnUntraced(function* (name: string, { instance, state }: 
     const [{ session, pressure }, handle] = yield* Effect.all([AutomationServer, Handle]);
     const [screen, strain, target] = yield* Effect.all([session, pressure, handle.get(Target)]);
     const stalled = Instance.State.match(state, {
-        running: ({ status }) => Instance.State.Status.matchOrElse(status, { responding: Array.empty<string> }, ({ _tag, ...held }) => [_tag, ...label(held)]),
+        running: ({ status }) => Instance.State.Status.matchOrElse(status, { responding: Array.empty<string> }, (standing) => [standing._tag, ...Instance.State.Status.facts(standing)]),
         failed: ({ failure }) => [failure.message],
         exited: ({ _tag }) => [_tag],
     });

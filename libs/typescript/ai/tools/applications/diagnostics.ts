@@ -57,7 +57,7 @@ const Diagnostics = {
     run: Effect.fnUntraced(function* ({ application, ...query }: Tool.Parameters<typeof tool>) {
         const [server, { logs: logFolder }] = yield* Effect.all([AutomationServer, Folders]);
         const read = yield* UndefinedOr.match(application, {
-            onUndefined: () => Effect.succeed({ folders: [{ url: pathToFileURL(`${logFolder}/`), glob: '*.log' }] }),
+            onUndefined: () => Effect.succeed({ folders: [{ url: pathToFileURL(logFolder), glob: '*.log' }] }),
             onDefined: Effect.fnUntraced(function* (given: string) {
                 const [row, handle, logs] = yield* Effect.all([Target.resolve(given), Handle, Logs]);
                 const [rows, { followed }, folders] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target), logs(row)]);

@@ -155,7 +155,7 @@ const diagnose = (name: string) => (found: Option.Option<Instance>) => {
             failed: Array.empty<Row>,
             running: ({ status, windows }) => [
                 ...windows.filter(Struct.get('asking')).map(({ kind = 'window', title }) => new Row({ head: [name, 'asking', String.noCase()(kind), ...Array.fromNullishOr(title).map(Format.quoted)] })),
-                ...Instance.State.Status.matchOrElse(status, { unresponsive: ({ _tag, thread }) => [new Row({ head: [name, _tag], facts: [`main thread ${thread}`] })] }, Array.empty<Row>),
+                ...Instance.State.Status.matchOrElse(status, { unresponsive: (standing) => [new Row({ head: [name, standing._tag], facts: Instance.State.Status.facts(standing) })] }, Array.empty<Row>),
             ],
         }),
     });
@@ -167,7 +167,6 @@ const track = (running: AutomationServer['Service']['running'], instance: Instan
         Stream.dropWhile(Option.isNone),
         Stream.takeWhile((found) => !quitting || Option.exists(found, ({ state }) => !Instance.State.isAnyOf(['exited'])(state))),
         Stream.filterMap(diagnose(name)),
-        Stream.map(Effect.succeed),
     );
 const set = Effect.fnUntraced(function* ({ row, instance }: { readonly row: Entry; readonly instance: Instance['instance'] }) {
     const [server, turn] = yield* Effect.all([AutomationServer, Watches]);
@@ -197,7 +196,7 @@ const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
 const current = Effect.gen(function* () {
     const [installed, { running }, handle] = yield* Effect.all([Installed, AutomationServer, Handle]);
     const [{ held, named, followed }, rows, entries] = yield* Effect.all([handle.get(Key), SubscriptionRef.get(running), SubscriptionRef.get(installed.entries)]);
-    const found = Option.flatMap(held, ({ row, instance, language }) => Option.map(Record.get(Instance.running(rows), instance), (seen) => ({ row, live: Instance.Watched.make({ ...seen, language }) })));
+    const found = Option.flatMap(held, ({ row, instance, language }) => Option.map(Record.get(Instance.running(rows), instance), (seen): { readonly row: Entry; readonly live: typeof Instance.Watched.Type } => ({ row, live: { ...seen, language } })));
     const aimed = yield* Effect.fromOption(found, () => {
         const last = Option.orElse(Option.map(held, Struct.get('row')), () => named);
         const meant = Option.flatMap(last, (application) => Array.head(Entry.instancesOf(rows, followed)(application).meant));

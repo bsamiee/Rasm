@@ -94,7 +94,8 @@ class AutomationServer extends Context.Service<AutomationServer>()('@rasm/macos-
         const first = Effect.fnUntraced(function* <A, X>(subject: string, stream: Stream.Stream<A, X>) {
             const [head, rest] = yield* Stream.peel(stream, Sink.head());
             const state = yield* SubscriptionRef.make(yield* Effect.fromOption(head, () => new Cause.NoSuchElementError(`${subject} ended before its first value`)));
-            return { state, following: yield* Effect.forkScoped(Stream.runForEach(rest, (value) => SubscriptionRef.set(state, value))) };
+            yield* Effect.forkScoped(Stream.runForEach(rest, (value) => SubscriptionRef.set(state, value)));
+            return state;
         });
         const [listings, snapshots, sessions, pressures, changes, observations] = yield* Effect.all([
             Queue.unbounded<typeof Installation.Listing.Type>(),
@@ -158,8 +159,8 @@ class AutomationServer extends Context.Service<AutomationServer>()('@rasm/macos-
                 const begun = yield* Effect.fromOption(launched, () => refused);
                 return { ...begun, ...outcome };
             }),
-            installed: listing.state,
-            running: instances.state,
+            installed: listing,
+            running: instances,
             changes: Stream.fromPubSub(changes),
             observations: Stream.fromPubSub(observations),
             session,

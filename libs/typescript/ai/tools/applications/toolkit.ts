@@ -1,7 +1,7 @@
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Folders } from '@rasm/mcp/cli';
 import { type Handle, Handles } from '@rasm/mcp/server';
-import { Array, Context, Effect, Layer, Record } from 'effect';
+import { Context, Effect, Layer, Option } from 'effect';
 import { Toolkit } from 'effect/ai';
 import { Act } from '#/act';
 import { Address } from '#/address';
@@ -40,7 +40,17 @@ const ApplicationTools = Object.assign(tools, {
         Layer.merge(Handles.toolkit(tools, { descriptions: { ...descriptions, execute_script: (seams.script ?? ExecuteScript.Script.defaultValue()).description } }), Notices.layer).pipe(
             Layer.provide(runs),
             Layer.provide(Target.layer),
-            Layer.provide(Layer.succeedContext(Context.makeUnsafe(new Map(Record.toEntries(SEAMS).flatMap(([name, { key }]) => Array.fromNullishOr(seams[name]).map((seam) => [key, seam] as const)))))),
+            Layer.provide(
+                Layer.succeedContext(
+                    Context.empty().pipe(
+                        Context.addOrOmit(SEAMS.script, Option.fromUndefinedOr(seams.script)),
+                        Context.addOrOmit(SEAMS.render, Option.fromUndefinedOr(seams.render)),
+                        Context.addOrOmit(SEAMS.logs, Option.fromUndefinedOr(seams.logs)),
+                        Context.addOrOmit(SEAMS.source, Option.fromUndefinedOr(seams.source)),
+                        Context.addOrOmit(SEAMS.toolbar, Option.fromUndefinedOr(seams.toolbar)),
+                    ),
+                ),
+            ),
             Layer.provide(Layer.unwrap(Effect.map(Folders, ({ state }) => InterfaceMap.layer(state)))),
         ),
 });

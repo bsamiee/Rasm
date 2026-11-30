@@ -51,7 +51,7 @@ const unread = (reading: string, { message }: Pick<Error, 'message'>) => `${read
 const print = (row: Pick<Entry, 'url'>, held: Target['held'], { instance, url, state }: Pick<Instance, 'instance' | 'url' | 'state'>) => [
     ...Instance.State.match(state, {
         running: ({ status, active, windows, statusItems = Result.succeed(0) }) => [
-            ...Instance.State.Status.matchOrElse(status, { responding: Array.empty<string>, unresponsive: ({ _tag, thread }) => [_tag, `main thread ${thread}`] }, ({ _tag }) => [_tag]),
+            ...Instance.State.Status.matchOrElse(status, { responding: Array.empty<string> }, (standing) => [standing._tag, ...Instance.State.Status.facts(standing)]),
             ...(active ? [Outline.say.front] : []),
             ...[[Array.countBy(windows, (window) => window.presented && window.kind !== 'menu'), Outline.nouns.window] as const, [Result.getOrElse(statusItems, () => 0), Outline.nouns.statusItem] as const].flatMap(([amount, noun]) => (amount > 0 ? [Report.format.count(amount, noun)] : [])),
             ...statusItems.pipe(Result.getFailure, Option.toArray).map((failure) => unread(Outline.nouns.statusItem.other, failure)),

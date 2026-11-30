@@ -39,6 +39,7 @@ const ended = {
 };
 const Termination = Schema.TaggedUnion({ status: { status: Schema.Int, ...ended }, signal: { signal: Schema.Int, ...ended }, unread: { failure: ApplicationFailure.Stated, ...ended } });
 const Status = Schema.TaggedUnion({ launching: {}, responding: {}, unresponsive: { thread: Schema.Literals(['running', 'runnable', 'throttled', 'uninterruptible', 'sleeping', 'stopped', 'traced']) } });
+const facts = (status: typeof Status.Type): readonly string[] => Status.matchOrElse(status, { unresponsive: ({ thread }) => [`main thread ${thread}`] }, () => []);
 const State = Object.assign(
     Schema.Union([
         Schema.TaggedStruct('running', {
@@ -65,7 +66,7 @@ const State = Object.assign(
         Schema.TaggedStruct('failed', { failure: ApplicationFailure.Stated }),
         Schema.TaggedStruct('exited', { termination: Termination }),
     ]).pipe(Schema.toTaggedUnion('_tag')),
-    { Status, Termination },
+    { Status: Object.assign(Status, { facts }), Termination },
 );
 class Instance extends Schema.Class<Instance, { readonly brand: unique symbol }>('Instance')({
     instance: Schema.String.check(Schema.isPattern(/^\d+@\d+$/u)).pipe(Schema.brand('ProcessInstance')),

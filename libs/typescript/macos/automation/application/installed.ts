@@ -97,7 +97,7 @@ const instancesOf = (rows: readonly Instance[], followed: HashSet.HashSet<Instan
     const [driven, foreign] = Array.partition(apart, (each) => (HashSet.has(followed, each.instance) ? Result.succeed(each) : Result.fail(each)));
     return { meant: Array.isReadonlyArrayNonEmpty(own) ? own : driven, apart: foreign };
 };
-const lookup = Effect.fnUntraced(function* <E = never>(rows: readonly Entry[], query: string, further: Effect.Effect<readonly Entry[], E> = Effect.succeed([])) {
+const lookup = Effect.fnUntraced(function* <E>(rows: readonly Entry[], query: string, further: Effect.Effect<readonly Entry[], E>) {
     const named = (held: readonly Entry[]) => held.filter((row) => Array.containsWith(Unmatched.named)([row.name, row.product, row.identifier, ...row.aliases, row.url.href], query));
     const listed = named(rows);
     const more = Array.isReadonlyArrayEmpty(listed) ? yield* further : [];
@@ -137,7 +137,7 @@ const claim = (installed: readonly Installation[], rows: readonly Omit<Entry, 'c
 };
 const entriesOf = (offered: readonly Installation[]) => offered.map(({ url, identifier, name, bundleName, version }) => ({ url, identifier, name, product: identifier, aliases: Option.toArray(bundleName), facts: Record.getSomes({ version }) }));
 const backgroundOnly = ({ activationPolicy }: Installation) => activationPolicy === 'prohibited';
-const Entry = { byBundle, instancesOf, lookup, unlisted } as const;
+const Entry = { byBundle, instancesOf, lookup } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
