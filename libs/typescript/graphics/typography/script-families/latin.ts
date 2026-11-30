@@ -1,7 +1,7 @@
 import { Array, Effect, Option, Order, Record, Result, Struct, UndefinedOr } from 'effect';
-import type { Calibration, KerningBehavior } from '#/composition/kerning';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
+import type { Calibration, KerningBehavior } from '#/script-families/behavior';
 import { Profile } from '#/shaping/profile';
 import { graphemes, Span } from '#/shaping/segmentation';
 import { ShapedText } from '#/shaping/shaped-text';

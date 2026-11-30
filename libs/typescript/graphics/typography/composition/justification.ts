@@ -2,7 +2,7 @@ import { Array, Data, Number, Option, Order, Record, Result, Struct, UndefinedOr
 import { Feature, type Font } from 'harfbuzzjs';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
-import { type Behavior, behaviors } from '#/script-families/behavior';
+import { type Behavior, behaviors, type Mechanism } from '#/script-families/behavior';
 import type { ScriptFamily } from '#/script-families/script-family';
 import { numerals, words } from '#/shaping/segmentation';
 import { ShapedText } from '#/shaping/shaped-text';
@@ -17,18 +17,6 @@ interface Styled {
 }
 interface Item extends Styled {
     readonly scriptFamily: Option.Option<typeof ScriptFamily.Type>;
-}
-interface Mechanism {
-    readonly index: number;
-    readonly capacity: number;
-    readonly continuous: boolean;
-    readonly take: (measured: Measured, amount: number) => Measured;
-}
-interface JustificationBehavior {
-    readonly mechanism: string;
-    readonly prepared: (measured: Measured) => Measured;
-    readonly ranks: (style: TextStyle) => readonly number[];
-    readonly mechanisms: (measured: Measured, rank: number) => readonly Omit<Mechanism, 'index'>[];
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -121,7 +109,7 @@ const ranks = (line: Array.NonEmptyReadonlyArray<Measured>) =>
 
 // --- [DISTRIBUTION]
 
-const alternates = (measured: Measured, rank: number): readonly Omit<Mechanism, 'index'>[] =>
+const alternates = (measured: Measured, rank: number): readonly Mechanism[] =>
     alternate(measured.settings).pipe(
         Option.filter(() => measured.settings.justification.alternates === rank),
         Option.map((value) => new Feature(Layout.justificationAlternates, value)),
@@ -132,7 +120,7 @@ const alternates = (measured: Measured, rank: number): readonly Omit<Mechanism, 
         })),
         Option.toArray,
     );
-const spacings = ({ base, settings, scriptFamily }: Measured, rank: number, stretching: boolean): readonly Omit<Mechanism, 'index'>[] => {
+const spacings = ({ base, settings, scriptFamily }: Measured, rank: number, stretching: boolean): readonly Mechanism[] => {
     const { spacing, justification: ranked } = settings;
     const sign = stretching ? 1 : -1;
     const wordRank = Option.getOrElse(
@@ -143,11 +131,11 @@ const spacings = ({ base, settings, scriptFamily }: Measured, rank: number, stre
         .filter(({ at }) => at === rank)
         .map(({ key, range, width }) => ({ capacity: width * (stretching ? range.max - range.desired : range.desired - range.min), continuous: true, take: (current: Measured, amount: number) => new Measured({ ...current, amounts: { ...current.amounts, [key]: current.amounts[key] + sign * amount } }) }));
 };
-const mechanisms = (line: Array.NonEmptyReadonlyArray<Measured>, rank: number, stretching: boolean): readonly Mechanism[] =>
+const mechanisms = (line: Array.NonEmptyReadonlyArray<Measured>, rank: number, stretching: boolean) =>
     line.flatMap((measured, index) =>
         [...spacings(measured, rank, stretching), ...(stretching ? [...alternates(measured, rank), ...Option.match(behaviorOf(measured.scriptFamily, 'justification'), { onNone: Array.empty, onSome: (family) => family.mechanisms(measured, rank) })] : [])].map((mechanism) => ({ ...mechanism, index })),
     );
-const applied = (line: Array.NonEmptyReadonlyArray<Measured>, { index, take }: Mechanism, amount: number) => Array.map(line, (measured, at) => (at === index ? take(measured, amount) : measured));
+const applied = (line: Array.NonEmptyReadonlyArray<Measured>, { index, take }: ReturnType<typeof mechanisms>[number], amount: number) => Array.map(line, (measured, at) => (at === index ? take(measured, amount) : measured));
 const distribute = (line: Array.NonEmptyReadonlyArray<Measured>, rank: number, width: number) => {
     const slack = width - lineWidth(line);
     const group = mechanisms(line, rank, slack >= 0).filter((mechanism) => mechanism.capacity > 0);
@@ -198,4 +186,4 @@ const finish = (measured: Measured) => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { distribute, finish, type Item, type JustificationBehavior, lineWidth, MECHANISMS, Measured, prepared, ranks, SPACINGS, type Styled };
+export { distribute, finish, type Item, lineWidth, MECHANISMS, Measured, prepared, ranks, SPACINGS, type Styled };

@@ -1,9 +1,8 @@
 import { Array, Data, Effect, Option, Order, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Feature } from 'harfbuzzjs';
-import type { TypographyError } from '#/font/error';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
-import { behaviors, kerningSettings } from '#/script-families/behavior';
+import { behaviors, type Calibration, kerningSettings, type Pair, type Unit } from '#/script-families/behavior';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Levels } from '#/shaping/bidi';
 import { Profile } from '#/shaping/profile';
@@ -20,35 +19,12 @@ interface Run {
     readonly settings: TextStyle;
     readonly size: number;
 }
-interface Unit {
-    readonly span: Span;
-    readonly word: Span;
-    readonly face: Face;
-}
 interface Placed extends Unit {
     readonly run: number;
     readonly item: Span;
     readonly level: number;
     readonly levels: readonly number[];
     readonly scriptFamily: Option.Option<typeof ScriptFamily.Type>;
-}
-interface Pair {
-    readonly text: string;
-    readonly preceding: Unit;
-    readonly following: Unit;
-    readonly left: Profile;
-    readonly right: Profile;
-    readonly side: 'left' | 'right';
-    readonly stated: number;
-}
-interface Calibration {
-    readonly fit: Option.Option<{ readonly pairs: number; readonly residual: number }>;
-    readonly kern: (pair: Pair, settings: Kerning) => Option.Option<{ readonly kerning: number; readonly rise: number }>;
-}
-interface KerningBehavior {
-    readonly units: (text: string, word: Span) => readonly Span[];
-    readonly separators: RegExp;
-    readonly calibrated: (face: Face) => Effect.Effect<Calibration, TypographyError>;
 }
 interface Facing {
     readonly preceding: Placed;
@@ -66,8 +42,7 @@ interface Candidate {
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Kerning extends Schema.Class<Kerning, { readonly brand: unique symbol }>('Kerning')(kerningSettings, {
-    description:
-        "Outline kerning of adjacent units, a pair across bidi levels fitted between the visual neighbours facing the gap its point opens, each row an advance on the character before its index in that character's em, unkerned Latin pairs tightened where their outlines leave more room than the face's own spacing of each side, calibrated from its standards, stated pairs, and unkerned pairs, Perso-Arabic joins nested by joining-group rows",
+    description: "Outline kerning of adjacent units, each script family fitting its own pairs, a pair across bidi levels fitted between the visual neighbours facing the gap its point opens, each row an advance on the character before its index in that character's em",
 }) {
     kerns(text: string, runs: Array.NonEmptyReadonlyArray<Run>) {
         return Stream.suspend(() => {
@@ -247,4 +222,4 @@ class Session extends Data.Class<{ readonly text: string; readonly runs: Array.N
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { type Calibration, Kerning, type KerningBehavior, type Pair };
+export { Kerning };

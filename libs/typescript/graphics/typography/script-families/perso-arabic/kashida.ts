@@ -1,9 +1,10 @@
 import { Array, Equal, Function, flow, Match, Number, Option, Order, Predicate, Record, Struct } from 'effect';
 import { Feature } from 'harfbuzzjs';
 import type { JoiningGroup } from 'icu';
-import type { JustificationBehavior, Measured } from '#/composition/justification';
+import type { Measured } from '#/composition/justification';
 import type { Face } from '#/font/face';
 import { Layout } from '#/font/layout';
+import type { JustificationBehavior } from '#/script-families/behavior';
 import { joiningGroups, joins } from '#/script-families/perso-arabic/joining';
 import { Kashida } from '#/script-families/perso-arabic/style';
 import { ScriptFamily } from '#/script-families/script-family';

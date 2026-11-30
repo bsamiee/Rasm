@@ -1,8 +1,8 @@
 import { Array, Effect, Option, Order, Result, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import { JoiningGroup, JoiningType } from 'icu';
-import type { Calibration, KerningBehavior } from '#/composition/kerning';
 import { TypographyError } from '#/font/error';
 import type { Face } from '#/font/face';
+import type { Calibration, KerningBehavior } from '#/script-families/behavior';
 import { ScriptFamily } from '#/script-families/script-family';
 import { Profile } from '#/shaping/profile';
 import { Span } from '#/shaping/segmentation';
