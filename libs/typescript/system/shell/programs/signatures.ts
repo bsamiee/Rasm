@@ -27,7 +27,15 @@ const code = { roles: ['code'] } as const;
 const program = { roles: ['read', 'execute'] } as const;
 const script = { roles: ['script'] } as const;
 const command = { roles: ['command'], count: 'rest' } as const;
-const placeholders = { find: /\{\}/u, fd: /\{(?:\/{1,2}|\/?\.)?\}/u, parallel: /\{\d*(?:\/{1,2}|\/?\.|#|%)?\}|\{=[\s\S]*?=\}/u } as const;
+const paths = /\{(?:\/{1,2}|\/?\.)?\}/u;
+const replacements = /\{\d*(?:\/{1,2}|\/?\.)\}|\{\d+\}|\{[#%]\}|\{\d*=[\s\S]*?=\}/u;
+const placeholders = {
+    find: /\{\}/u,
+    fd: new RegExp(String.raw`(?<literal>${paths.source}(?=\})|\{(?=\{)|\}(?=\}))[{}]|${paths.source}`, 'u'),
+    parallel: new RegExp(String.raw`\{\}|${replacements.source}`, 'u'),
+    renamed: replacements,
+    plus: /\{\d*(?:\+\/|\+\.{1,3}|\.{2,3}|\/\.{2,3}|##|0[#%]|slot-1|seq-1|choose_k|uniq|slot|sshlogin|host|agrp|hgrp)\}|\{(?::-|:\d|##?|%%?|\/\/?|\^\^?|,,?)[^}]+\}/u,
+} as const;
 const wrapper = { operands: [command], interspersed: false } as const;
 const action = (holes: RegExp, ...ends: readonly string[]) => ({ roles: ['command'], ends, holes }) as const;
 const toggle = (otherwise: Slot, flagged: Slot, ...flags: readonly string[]) => [
@@ -330,15 +338,16 @@ const signatures: readonly Row[] = [
         operands: [{ roles: ['assignment'], count: 'rest' }, command],
         interspersed: false,
     },
-    { name: 'xargs', flags: [['one', '-a', '--arg-file']], values: { '-I': { roles: ['placeholder'] }, '-J': { roles: ['placeholder'] }, '-a': file }, operands: toggle({ ...command, appends: true }, command, '-I'), interspersed: false, input: { roles: ['command'], unless: ['-a'] } },
+    { name: 'xargs', values: { '-I': { roles: ['placeholder'] }, '-J': { roles: ['placeholder'] }, '-a': file }, operands: toggle({ ...command, appends: true }, command, '-I'), interspersed: false, input: { roles: ['command'], unless: ['-a'] } },
     {
         name: 'parallel',
         flags: [
             ['one', '-j', '--jobs', '-P', '--max-procs'],
             ['one', '-I'],
+            ['none', '--plus'],
         ],
-        values: { '-I': { roles: ['placeholder'] } },
-        operands: [{ ...command, holes: placeholders.parallel, appends: true }],
+        values: { '-I': { roles: ['placeholder'] }, '--plus': { roles: ['placeholder'], holes: placeholders.plus } },
+        operands: toggle({ ...command, holes: placeholders.parallel, appends: true }, { ...command, holes: placeholders.renamed, appends: true }, '-I'),
         interspersed: false,
         input: { roles: ['command'] },
     },

@@ -88,28 +88,21 @@ class Arguments extends Data.Class<{
     }
 
     get commands(): readonly (readonly Written[])[] {
-        const tokens = this.collect('placeholder').flatMap(({ words }) => Array.getSomes(words.map(({ text }) => text)).map(RegExp.escape));
+        const placeholders = this.all.filter(({ slot }) => slot.roles.includes('placeholder'));
+        const named = [...placeholders.flatMap(({ slot }) => Option.toArray(slot.holes)).map(({ source }) => source), ...placeholders.flatMap(({ words }) => Array.getSomes(words.map(({ text }) => text))).map(RegExp.escape)];
         const origin = Origin.Input();
         return this.collect('command').map(({ slot, words }) => {
-            const sources = [...Option.toArray(Option.map(slot.holes, ({ source }) => source)), ...tokens];
-            const holes = Option.map(Option.liftPredicate(sources, Array.isReadonlyArrayNonEmpty), (held) => new RegExp(held.map((source) => `(?:${source})`).join('|'), 'u'));
-            const cut = words.map((word) =>
+            const sources = [...Option.toArray(slot.holes).map(({ source }) => source), ...named];
+            const holes = Option.map(Option.liftPredicate(sources, Array.isReadonlyArrayNonEmpty), (held) => new RegExp(held.map((source) => `(?:${source})`).join('|'), 'gu'));
+            const cuts = words.map((word) =>
                 Option.filter(
-                    Option.map(Option.all([holes, word.text]), ([pattern, text]) => text.split(pattern)),
-                    (parts) => parts.length > 1,
+                    Option.map(Option.all([holes, word.text]), ([pattern, text]) => ({ text, found: text.matchAll(pattern).toArray() })),
+                    ({ found }) => Array.isReadonlyArrayNonEmpty(found),
                 ),
             );
-            const pieces = cut.map(
-                Option.map(
-                    Function.flow(
-                        Array.map((text: string): Piece => Piece.Text({ text })),
-                        Array.intersperse(Piece.Unknown({ origin })),
-                        Array.filter((piece) => piece._tag !== 'Text' || piece.text !== ''),
-                    ),
-                ),
-            );
-            const filled = Array.zipWith(words, pieces, (word, held) => Option.match(held, { onNone: () => word, onSome: (found) => new Written({ field: new Field({ pieces: found, matching: Option.none() }), exact: word.exact, node: Option.none() }) }));
-            return pieces.some(Option.isSome) || !slot.appends ? filled : [...words, new Written({ field: Field.unknown(origin), exact: false, node: Option.none() })];
+            const filled = Array.zipWith(words, cuts, (word, cut) => Option.match(cut, { onNone: () => word, onSome: (held) => new Written({ field: new Field({ pieces: substitute(held, origin), matching: Option.none() }), exact: word.exact, node: Option.none() }) }));
+            const fed = cuts.some(Option.exists(({ found }) => found.some(({ groups }) => groups?.['literal'] === undefined)));
+            return fed || !slot.appends ? filled : [...filled, new Written({ field: Field.unknown(origin), exact: false, node: Option.none() })];
         });
     }
 
@@ -155,6 +148,14 @@ const gather = Function.memoize((held: Arguments): readonly Argument[] => [
     ),
 ]);
 const touch = Function.memoize((held: Arguments) => Record.map(effects, (roles) => held.collect(...roles).flatMap(reach(held.cwd))));
+const substitute = ({ text, found }: { readonly text: string; readonly found: readonly RegExpExecArray[] }, origin: Origin): readonly Piece[] => {
+    const [end, cut] = Array.mapAccum(
+        found,
+        0,
+        (at, { index, 0: whole, groups }) => [index + whole.length, [Piece.Text({ text: text.slice(at, index) }), Option.match(Option.fromUndefinedOr(groups?.['literal']), { onNone: () => Piece.Unknown({ origin }), onSome: (literal) => Piece.Text({ text: literal }) })]] as const,
+    );
+    return [...cut.flat(), Piece.Text({ text: text.slice(end) })].filter((piece) => piece._tag !== 'Text' || piece.text !== '');
+};
 const open = (state: Reading, flag: Flag, spelling: string, spelled: Written, attached: Option.Option<Written>): Reading => {
     const values = Array.take(Option.toArray(attached), arities[flag.arity].attached);
     const ends = Option.match(state.usage.value(flag), { onNone: () => [], onSome: (slot) => slot.ends });
