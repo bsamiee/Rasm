@@ -42,6 +42,7 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Rows start on every run and end after tool setup where `nx affected` selects no task, as a listing job would add a machine and a graph to each row's wait
 - Row `Linux` runs every Linux project but Rust crates and `host:rhino`, `host:browser`, `host:unreal`, and `host:claude-code` projects
 - Rows `Rust check` and `Rust test` run Linux projects tagged `technology:rust`, target `check` apart from `test,build`, as both builds share no compile unit
+- Row `Rust Windows check` runs `check--clippy` of Rust projects no other OS tag limits on a Windows runner, so every `cfg(windows)` branch compiles
 - Plugin `@rasm/nx-cargo` tags each crate `technology:rust` and root project `rasm` none, as crate names share no prefix
 - Row `Browser` runs `host:browser` projects over `check,test,build,pack`
 - Row `macOS` runs `os:darwin` projects on `xcode-27` under Xcode `latest-stable`, Rhino, Unreal, and Claude Code projects aside

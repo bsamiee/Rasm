@@ -91,6 +91,11 @@ jobs:
                       targets: test,build
                       cargo: test
                       exclude: *rust
+                    - name: Rust Windows check
+                      runner: windows-2025
+                      mise: ci
+                      targets: check--clippy
+                      exclude: '*,!tag:technology:rust,tag:os:*,!tag:os:win32'
                     - name: Browser
                       runner: ubuntu-26.04
                       mise: ci-linux,ci-no-uv
