@@ -14,11 +14,6 @@
             "category": "Coding"
         },
         {
-            "name": "chrome",
-            "source": "./plugins/shared/chrome",
-            "category": "Coding"
-        },
-        {
             "name": "code",
             "source": "./plugins/shared/code",
             "category": "Coding"
@@ -180,11 +175,6 @@
         {
             "name": "typescript",
             "source": "./plugins/shared/typescript",
-            "category": "Coding"
-        },
-        {
-            "name": "web",
-            "source": "./plugins/shared/web",
             "category": "Coding"
         },
         {

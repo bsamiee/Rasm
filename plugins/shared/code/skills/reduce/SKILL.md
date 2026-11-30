@@ -37,7 +37,7 @@ Target `$target` (first argument, else path named in request) sets what sessions
 Skills load before first read of code, every matching line:
 - Language: coding skill and core package skills of its language reference, always, whatever the target imports today
 - Packages: skill of each package replacing hand-written target code, imported or not, as passes add it
-- Host: coding skill of host running code (`blender:coding` with Blender skills for each part it writes, `creative-cloud:coding`, `chrome:extensions`)
+- Host: coding skill of host running code (`blender:coding` with Blender skills for each part it writes, `creative-cloud:coding`, `modern-web-guidance:chrome-extensions`)
 - Tests: `code:test` and language testing skill, for suite targets and passes changing suites
 - Text: `writing:names` and `writing:prose`, for each name, message, and description passes write
 - Sources: `search:code` for dependency members at their installed release, `tool:inspect` for host facts documentation lacks

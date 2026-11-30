@@ -128,7 +128,6 @@ it('serves the published site with its landmarks and no WCAG A or AA violation',
 - `extension` waits for an `activated` service worker, as Chrome drops an action pressed before the worker registers listeners, and fails a test whose worker turns `redundant`
 - `launched` passes `viewport`, `deviceScaleFactor`, `colorScheme`, `locale`, `timezoneId`, and `contextOptions` of project `use` to the launch, as `loaded` replaces built-in `context`
 - Suites extend `loaded` in `fixtures.ts` with routed pages, stubs, and settings writes, each released in its fixture
-- Use `chrome:extensions` for extension suites: CDP methods, switches, routed pages, stubs, and oracles
 
 ## [07]-[MEDIA]
 
