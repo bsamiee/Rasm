@@ -7,7 +7,7 @@ import { Array, Cause, Combiner, Effect, FileSystem, Function, Match, Option, Or
 import npa from 'npm-package-arg';
 import { linted } from '#/eslint';
 import { compiled, CONFIG, Declared, type Lint, programmed } from '#/programs';
-import { installed, loaded, MANIFEST, tarball, worker, WORKER, workspace } from '#/workspace';
+import { installed, loaded, MANIFEST, Supported, tarball, worker, WORKER, workspace } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -24,9 +24,10 @@ const Options = Schema.Struct({
     outputPath: Schema.optionalKey(Schema.String),
     compilerPackages: Schema.NonEmptyArray(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(['typescript'] as const))),
     knipConfig: Schema.optionalKey(Schema.String),
+    supported: Supported.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 }).annotate({
     description:
-        'outputPath: workspace folder the package manager packs each tarball to, {projectName} naming the project, absent packs into the package folder. compilerPackages: npm packages every tsc target hashes as external dependencies, the first the native TypeScript package whose tsc runs and whose ./sync API reads each tsconfig.json. knipConfig: workspace file knip reads its configuration from through --config, absent leaving knip to find its own',
+        'outputPath: workspace folder the package manager packs each tarball to, {projectName} naming the project, absent packs into the package folder. compilerPackages: npm packages every tsc target hashes as external dependencies, the first the native TypeScript package whose tsc runs and whose ./sync API reads each tsconfig.json. knipConfig: workspace file knip reads its configuration from through --config, absent leaving knip to find its own. supported: pinned names whose upgrade--<manager> moves stay among the versions an installed package lists',
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -98,7 +99,7 @@ const nodes = inferring(Options, run, function* (files, settings, context) {
             ({ target, typed }) => projected(root, 'eslint', { check: { eslint: { ...target, inputs: [...(target.inputs ?? []), ...(typed ? chained(root) : [])] } } }, described.stated, anchor),
         );
         const branch = yield* Match.value({ file, name: basename(file) }).pipe(
-            Match.when({ file: MANIFEST }, () => Effect.asSome(workspace(anchor, manager, settings.knipConfig, settings, described))),
+            Match.when({ file: MANIFEST }, () => Effect.asSome(workspace(anchor, manager, settings, settings, described))),
             Match.when({ name: PROJECT }, () => Effect.succeedNone),
             Match.when({ name: CONFIG }, () => Effect.map(looked(programs, file), compiled(root, described.stated, settings.compilerPackages, synced, anchor, lint))),
             Match.when({ name: WORKER }, () => Effect.when(worker(anchor, described.stated, file, configured.recall), Effect.succeed(installed('cf', join(workspaceRoot, file))))),

@@ -8,7 +8,7 @@ import { CommandLine } from 'effect/process';
 import npa from 'npm-package-arg';
 import { packageRegistryView, parseRegistryViewJson } from 'nx/src/utils/package-manager';
 import { Composer, CST, Parser, Scalar, YAMLMap } from 'yaml';
-import { MANAGERS, MANIFEST } from '#/workspace';
+import { MANAGERS, MANIFEST, Supported } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -18,14 +18,7 @@ const SECTIONS = [['catalog'], ['catalogs', '*'], ['workspaces', 'catalog'], ['w
 
 const Upgrade = Schema.Struct({
     catalogs: Schema.Array(Schema.String).annotate({ description: 'Workspace files holding catalogs beside the package manifests, relative to the workspace root', default: [] }),
-    supported: Schema.Record(
-        Schema.String,
-        Schema.Struct({
-            package: Schema.String.annotate({ description: 'Installed package listing the versions it supports, resolved from the workspace root' }),
-            file: Schema.String.annotate({ description: 'JSON file inside that package, or inside its optional dependency installed for this platform' }),
-            path: Schema.Array(Schema.String).annotate({ description: 'Keys from the file root to the object holding one key per supported version' }),
-        }),
-    ).annotate({ description: 'Pinned names, as a catalog or manifest spells them, whose moves stay among the versions an installed package lists in place of the dist-tag heads', default: {} }),
+    supported: Supported,
     dryRun: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Prints each move and makes none, as NX_DRY_RUN=true does' }),
 }).annotate({
     title: 'Upgrade',

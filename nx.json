@@ -45,7 +45,10 @@
             "options": {
                 "outputPath": ".artifacts/pnpm/{projectName}",
                 "compilerPackages": ["@typescript/native", "@effect/tsgo"],
-                "knipConfig": ".config/knip.json"
+                "knipConfig": ".config/knip.json",
+                "supported": {
+                    "@typescript/native": { "package": "@effect/tsgo", "file": "lib/upstream.json", "path": ["components", "typescript"] }
+                }
             }
         },
         {
@@ -95,13 +98,6 @@
                 "publish": ["pnpm", "publish", "--no-git-checks"],
                 "preview": ["--dry-run"],
                 "credential": "ACTIONS_ID_TOKEN_REQUEST_URL"
-            }
-        },
-        "@rasm/nx-typescript:upgrade": {
-            "options": {
-                "supported": {
-                    "@typescript/native": { "package": "@effect/tsgo", "file": "lib/upstream.json", "path": ["components", "typescript"] }
-                }
             }
         },
         "{test,install}--*": [
