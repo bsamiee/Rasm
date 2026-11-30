@@ -6,13 +6,25 @@ At the start of a session, before acting on a prompt or message, list the follow
 
 @README.md
 
+- Tasks and sessions delete scratch files and session work (downloads, extractions, captures, conversions, probes, tabs opened, apps run, etc) before session completion
 - Every language uses functional programming: domain logic stays pure and expression-oriented, imperative code stays at system boundaries
+- Refactoring and removals delete every mention and adjust each consumer to the absence, nothing stands in for removed content
 - Defects and findings are fixed at their cause, never suppressed, lowered, or guarded
-- Removals delete every mention and adjust each consumer to the absence, nothing stands in for removed content
+- Checkers report defects, a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
 - Apps and windows an agent opens take no focus and stay behind the user's work, inside or outside the project unless requested
-- Settings differing by project, platform, or build mode use the tool's own switch (profile, condition, glob, per-OS file), never a script or flag
-- Tasks and sessions delete scratch files written to reach a result (downloads, extractions, captures, conversions) once the result is recorded
 - Tests are written only at the user's request
+
+[DEPENDENCY_SOURCES]: External dependencies, SDKs, and APIs are primary sources, newest release, every capability integrated, deep usage over surface usage:
+- ALWAYS close a dependency gap with a package, its configuration, a newer release, or a typed decode at the boundary, never a copy of its types
+- ALWAYS target the newest package, host, and language release, prereleases included, an older release from memory is a defect
+- ALWAYS reference a package directly in every project that names its types, a transitive reference supplies no global using, alias, or analyzer
+
+Values come from the code, host, or package that already states them:
+- NEVER let a string decide behavior: rebuild the logic over the value it stands for, never an enum renaming the strings
+- Code calls the API that provides a capability directly
+- Reference members by compiler-checked symbol or generated accessor, never a name string, hand-written lookup per member, or custom generator
+- Derive values and logic from the host, packages, and declarations, a hand-rolled, hardcoded, or wrapped form of them is a defect
+- Derive values from the operation and its target, a caller passing what the operation knows (value, flag, description) is a defect
 
 ## [01]-[TOOLING]
 
@@ -43,31 +55,10 @@ At the start of a session, before acting on a prompt or message, list the follow
 |  [10]   | `mq`        | `mq '.h2' <file.md>` reads Markdown nodes by selector, `.code("<lang>")` code blocks, `-F json` with positions            |
 |  [11]   | `git`       | Commits build from `HEAD` in a private index, then `commit-tree -S` and `update-ref HEAD <new> <old>`, never `git commit` |
 
-## [02]-[IMPLEMENTATION_STANDARDS]
-
-Values come from the code, host, or package that already states them:
-- Code calls the API that provides a capability directly, and a layer adding what it lacks attaches where that API's own adapters do
-- ALWAYS derive values and logic from the host, packages, and declarations, a hand-rolled, hardcoded, or wrapped form of them is a defect
-- ALWAYS make invalid states unrepresentable at construction, every consumer receives a validated value without re-validating it
-- ALWAYS reference members by compiler-checked symbol or generated accessor, never a name string, hand-written lookup per member, or custom generator
-- ALWAYS derive values from the operation and its target, a caller passing what the operation knows (value, flag, description) is a defect
-- NEVER let a string decide behavior: rebuild the logic over the value it stands for, never an enum renaming the strings
-- NEVER nest code more than 3 levels, flatten it by rebuilding the logic chain, never by extracting helpers or forwarding
-- Checkers report defects: a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
-- Libraries solve their field's problem once in general form, callers pick paths, policy, runtime, and transport, and products adapt to them
-- Products keep only logic no other product needs, extend a field's library in its general form, and never import, call, or stand in for another
-- Category folders name a field outliving their members, never a mechanism, a project is one capability, and its folders group files of one concept
-
-[DEPENDENCY_SOURCES]: External dependencies, SDKs, and APIs are primary sources
-- ALWAYS treat external packages as first class: newest release, every capability integrated, deep usage over surface usage
-- ALWAYS group project file items and dependency rows by responsibility and order each group consistently
-- ALWAYS close a dependency gap with a package, its configuration, a newer release, or a typed decode at the boundary, never a copy of its types
-- ALWAYS target the newest package, host, and language release, prereleases included, an older release from memory is a defect
-- ALWAYS reference a package directly in every project that names its types, a transitive reference supplies no global using, alias, or analyzer
-
-## [03]-[FILE_ORGANIZATION]
+## [02]-[FILE_ORGANIZATION]
 
 Source files group declarations into sections and a type's members into groups named by what they do, `<marker>` is the language's line comment:
+- Group project file items and dependency rows by responsibility and order each group consistently
 
 ```text
 <marker> --- [<SECTION>] -----------------------------------------------------------------
