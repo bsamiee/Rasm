@@ -12,7 +12,7 @@ const Built = Schema.Struct({ output: Schema.NonEmptyArray(Schema.Struct({ code:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const extendscript = (): Rolldown.Plugin => ({ name: 'extendscript', renderChunk: (code) => Effect.runPromise(lower(code, lower.extendscript)) });
-const bundle = function (this: Pick<MacroContext, 'id'>, entry: string, name: string): Promise<string> {
+const bundle: (entry: string, name: string) => Promise<string> = function (this: Pick<MacroContext, 'id'>, entry: string, name: string): Promise<string> {
     const input = createRequire(this.id).resolve(entry);
     return Effect.tryPromise({
         try: () =>

@@ -33,6 +33,9 @@
         "products/apps/creative-cloud/*/atelier": {
             "entry": ["main.ts"]
         },
+        "products/apps/creative-cloud/atelier/server": {
+            "ignoreDependencies": ["es5-shim"]
+        },
         "products/developer/nx/*": {
             "entry": ["executors/*/executor.ts"]
         },
