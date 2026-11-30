@@ -16,7 +16,7 @@ indent_style = tab
 [*.pkl]
 indent_size = 2
 
-[{vcpkg.json,.mwgrc}]
+[vcpkg.json]
 indent_size = 2
 
 # --- [SHFMT] ----------------------------------------------------------------------------
