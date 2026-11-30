@@ -60,7 +60,7 @@ const call = Effect.fn('call')(function* (request: Call) {
         onSome: (field) =>
             Effect.try({ try: (): unknown => Reflect.get(found, field), catch: HostError.refused(`${before.specifier} ${field}`) }).pipe(
                 Effect.filterOrFail(host.collection, () => Unmatched.of({ subject: `collection of ${before.specifier}`, query: Option.some(field), candidates: Record.keys(Record.filter(host.declaration(before.type).fields, ({ collection }) => Option.isSome(collection))) })),
-                Effect.map((held) => ({ receiver: held, kind: held.constructor.name })),
+                Effect.map((held) => ({ receiver: held, kind: held.constructorName })),
             ),
     });
     const { methods } = host.declaration(kind);
