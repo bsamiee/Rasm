@@ -34,7 +34,7 @@ const TESTED = {
             test: true,
             inputs: ['.globalconfig', 'Directory.Build.props'],
             loaded: ['Directory.Build.props'],
-            references: [{ root: 'libs/Lib', declared: 'tests/Tests/Tests.csproj' }],
+            references: [{ root: 'libs/Lib', declared: 'tests/Tests/Tests.csproj', linked: true }],
             evaluated: mode('Debug', { outputs: ['out/Tests'], reports: ['obj/Tests/Tests.sarif'] }),
         }),
     ]),

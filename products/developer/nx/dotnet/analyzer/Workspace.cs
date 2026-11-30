@@ -14,7 +14,7 @@ namespace MsbuildAnalyzer;
 
 // --- [MODELS] ---------------------------------------------------------------------------
 
-internal sealed record Reference(string Root, string Declared);
+internal sealed record Reference(string Root, string Declared, bool Linked);
 
 internal sealed record Package(string Id, string Version, string Hash, bool Direct, ImmutableArray<string> Dependencies);
 
@@ -203,7 +203,7 @@ internal static partial class Workspace {
                 [.. declared.Map(mode => Described(mode.Configuration, mode.Instances))],
                 [.. instances
                     .Bind(static instance => toSeq(instance.GetItems("ProjectReference")))
-                    .Choose(reference => Optional(Path.GetDirectoryName(reference.GetMetadataValue("FullPath"))).Map(referenced => new Reference(Relative(root, referenced), Relative(root, reference.GetMetadataValue("DefiningProjectFullPath")))))
+                    .Choose(reference => Optional(Path.GetDirectoryName(reference.GetMetadataValue("FullPath"))).Map(referenced => new Reference(Relative(root, referenced), Relative(root, reference.GetMetadataValue("DefiningProjectFullPath")), !reference.GetMetadataValue("ReferenceOutputAssembly").Equals("false", StringComparison.OrdinalIgnoreCase))))
                     .Distinct()],
                 [.. Held(imports
                         .Append(from instance in instances from type in Seq("Compile", "AdditionalFiles", "EmbeddedResource", "Content", "GlobalAnalyzerConfigFiles") from item in toSeq(instance.GetItems(type)) select item.GetMetadataValue("FullPath"))

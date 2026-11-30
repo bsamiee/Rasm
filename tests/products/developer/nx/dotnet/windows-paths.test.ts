@@ -24,10 +24,10 @@ it('states posix roots, inputs, outputs, and edges for nested and parent-relativ
                     packable: true,
                     inputs: ['build/Shared.props'],
                     bases: ['src/apps/App/bin', 'src/apps/App/obj'],
-                    references: [{ root: 'libs/Core', declared: 'src/apps/App/App.csproj' }],
+                    references: [{ root: 'libs/Core', declared: 'src/apps/App/App.csproj', linked: true }],
                     evaluated: mode('Debug', { outputs: ['src/apps/App/bin/Debug'], packed: 'artifacts/package/debug' }),
                 }),
-                node('src/apps/App.Tests/App.Tests.csproj', { test: true, results: ['src/apps/App.Tests/TestResults', 'artifacts/test/App.Tests'], references: [{ root: 'src/apps/App', declared: 'src/apps/App.Tests/App.Tests.csproj' }] }),
+                node('src/apps/App.Tests/App.Tests.csproj', { test: true, results: ['src/apps/App.Tests/TestResults', 'artifacts/test/App.Tests'], references: [{ root: 'src/apps/App', declared: 'src/apps/App.Tests/App.Tests.csproj', linked: true }] }),
                 node('libs/Core/Core.csproj', { releases: { shipped: 'libs/Core/AnalyzerReleases.Shipped.md', unshipped: 'libs/Core/AnalyzerReleases.Unshipped.md' } }),
             ]),
         })
