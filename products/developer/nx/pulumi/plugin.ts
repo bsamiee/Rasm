@@ -134,7 +134,7 @@ const nodes = Effect.fnUntraced(function* (files: readonly string[], context: Cr
                 },
             };
         });
-        return [file, { projects: { [root]: { root, metadata: { technologies: ['pulumi'] }, targets: aggregated({ ...(hosted ? {} : { clean: { pulumi: { ...CLEAN, options: { targets: written } } }, codegen }), ...verbs }, held, 'pulumi', anchor) } } }];
+        return [file, { projects: { [root]: { root, metadata: { technologies: ['pulumi'] }, targets: aggregated({ ...(hosted ? {} : { clean: { pulumi: CLEAN }, codegen }), ...verbs }, held, 'pulumi', anchor) } } }];
     });
     return yield* failures.length === 0 ? Effect.succeed(results) : Effect.fail(new AggregateCreateNodesError(failures, results));
 });
