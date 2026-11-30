@@ -1,21 +1,15 @@
-import { homedir } from 'node:os';
-import { join, posix } from 'node:path';
+import { posix } from 'node:path';
 import { type ExecutorContext, getOutputsForTargetAndConfiguration, type PostTasksExecutionContext, readProjectsConfigurationFromProjectGraph, readTargetOptions } from '@nx/devkit';
 import { createTaskId, globWithWorkspaceContext, workspaceDataDirectory } from '@nx/devkit/internal';
-import { Array, Config, Effect, FileSystem, Filter, Glob, Option, Order, Path, Record, Schema } from 'effect';
+import { Array, Effect, FileSystem, Filter, Glob, Option, Order, Path, Record, Schema } from 'effect';
 import { resetHandler } from 'nx/src/command-line/reset/reset';
 import { getFilesForOutputsBatch } from 'nx/src/native';
 import { readProjectGraphCache } from 'nx/src/project-graph/nx-deps-cache';
 import { above, below, EXECUTORS, inside } from '#/inference';
-import { executor, NxError, spawned, Words } from '#/runtime';
+import { executor, Folder, located, NxError, spawned, Words } from '#/runtime';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Folder = Schema.Struct({
-    variable: Schema.String.annotate({ description: 'Environment variable naming the folder' }),
-    home: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Path segments under the user's home folder the tool reads where the variable is unset, an unset variable without them naming no folder" }),
-    segments: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Path segments under the folder' }),
-});
 const Clean = Schema.Struct({
     targets: Schema.Array(Schema.String).annotate({ description: 'Targets of the project, each declared output of every configuration is removed', default: [] }),
     commands: Schema.String.pipe(Schema.NonEmptyArray, Schema.Array).annotate({ description: "The tool's own clean commands, each an argument list", default: [] }),
@@ -30,14 +24,6 @@ const Clean = Schema.Struct({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const located = ({ variable, home, segments = [] }: typeof Folder.Type) =>
-    Config.map(Config.option(Config.String(variable)), (held) =>
-        held.pipe(
-            Option.orElse(() => Option.map(Option.fromUndefinedOr(home), (under) => join(homedir(), ...under))),
-            Option.map((folder) => join(folder, ...segments)),
-        ),
-    );
 
 const reset = Effect.fnUntraced(function* ({ workspaceRoot, nxJsonConfiguration, taskResults }: PostTasksExecutionContext) {
     const succeeded = Object.values(taskResults)

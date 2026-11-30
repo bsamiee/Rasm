@@ -1,10 +1,12 @@
 import { ChildProcess as NodeChildProcess } from 'node:child_process';
 import { once } from 'node:events';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import type { Worker } from 'node:worker_threads';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type TaskGraph } from '@nx/devkit';
 import { killChildOnHostExit } from '@nx/devkit/internal';
-import { Array, Cause, Config, ConfigProvider, Duration, Effect, Formatter, Layer, Logger, ManagedRuntime, Match, Predicate, References, Schema, Scope, Stream, String, Struct, Tuple } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Duration, Effect, Formatter, Layer, Logger, ManagedRuntime, Match, Option, Predicate, References, Schema, Scope, Stream, String, Struct, Tuple } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,6 +16,11 @@ type Run<R> = <A, E>(effect: Effect.Effect<A, E, R | NodeServices | Scope.Scope>
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Words = Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Words after -- of the run, appended after the configured arguments', $default: { $source: 'unparsed' }, hidden: true, 'x-priority': 'internal' });
+const Folder = Schema.Struct({
+    variable: Schema.String.annotate({ description: 'Environment variable naming the folder' }),
+    home: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Path segments under the user's home folder the tool reads where the variable is unset, an unset variable without them naming no folder" }),
+    segments: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Path segments under the folder' }),
+});
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -102,6 +109,14 @@ const batched = <S extends Schema.Decoder<unknown>, A, E>(options: S, body: (gra
             .values();
 };
 
+const located = ({ variable, home, segments = [] }: typeof Folder.Type) =>
+    Config.map(Config.option(Config.String(variable)), (held) =>
+        held.pipe(
+            Option.orElse(() => Option.map(Option.fromUndefinedOr(home), (under) => join(homedir(), ...under))),
+            Option.map((folder) => join(folder, ...segments)),
+        ),
+    );
+
 const spawned = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<string>, { within = Duration.infinity, ...options }: ChildProcess.CommandOptions & { readonly within?: Duration.Input | undefined } = {}) {
     const [command, deadline] = [CommandLine.display(argv), Duration.fromInputUnsafe(within)];
     const bounded = Duration.isFinite(deadline);
@@ -121,4 +136,4 @@ const request = <S extends Schema.Decoder<unknown>>(start: Effect.Effect<Worker 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { batched, dried, executor, legible, NxError, request, type Run, run, runner, spawned, Words };
+export { batched, dried, executor, Folder, legible, located, NxError, request, type Run, run, runner, spawned, Words };

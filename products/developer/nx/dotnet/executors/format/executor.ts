@@ -1,6 +1,6 @@
 import type { TaskResult } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/inference';
-import { batched, executor, Words } from '@rasm/nx/runtime';
+import { batched, executor, Folder, located, Words } from '@rasm/nx/runtime';
 import { run } from '@rasm/process';
 import { Array, Clock, Console, Effect, FileSystem, flow, Option, Order, Path, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
@@ -16,6 +16,7 @@ class Format extends Schema.Opaque<Format>()(
     Schema.Struct({
         commands: Schema.String.pipe(Schema.NonEmptyArray, Schema.NonEmptyArray).annotate({ description: 'dotnet format subcommands and their switches, run in order, which the plugin infers' }),
         project: Schema.String.annotate({ description: 'Project file the commands run on' }),
+        temporary: Schema.optionalKey(Folder).annotate({ description: "Folder the commands take as TMPDIR, which .NET's Path.GetTempPath reads on Unix and where Roslyn's MSBuild build host leaves the socket of its named pipe" }),
         __unparsed__: Words,
     }).annotate({ title: 'Format', description: 'Runs dotnet format commands in order on one project, or once each over a solution of every batched project' }),
 ) {}
@@ -25,7 +26,9 @@ const Report = Schema.Struct({ FilePath: Schema.String }).pipe(Schema.Array, Sch
 
 const formatted = Effect.fnUntraced(function* (root: string, group: Array.NonEmptyReadonlyArray<Planned>) {
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-    const [, { commands, __unparsed__: words = [] }] = Array.headNonEmpty(group);
+    const [, { commands, temporary, __unparsed__: words = [] }] = Array.headNonEmpty(group);
+    const tmpdir = Option.flatten(yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(temporary), located)));
+    yield* Effect.forEach(Option.toArray(tmpdir), (folder) => fs.makeDirectory(folder, { recursive: true }), { discard: true });
     const members = Array.map(group, ([task, { project }]) => ({ task, project: path.resolve(root, project), folder: path.dirname(path.resolve(root, project)) }));
     const nested = Array.sortWith(members, (member) => member.folder.length, Order.flip(Order.Number));
     const owner = ({ FilePath }: { readonly FilePath: string }) => Array.findFirst(nested, (member) => inside(member.folder)(FilePath));
@@ -36,7 +39,7 @@ const formatted = Effect.fnUntraced(function* (root: string, group: Array.NonEmp
         commands,
         Effect.fnUntraced(function* (command, index) {
             const report = path.join(folder, `${index}.json`);
-            const { command: invoked, stdout, stderr, code } = yield* run(['dotnet', ...command, target, '--report', report, ...words], { cwd: root }).pipe(Effect.catchTag('ExitError', (exited) => Effect.succeed(exited)));
+            const { command: invoked, stdout, stderr, code } = yield* run(['dotnet', ...command, target, '--report', report, ...words], { cwd: root, env: Option.match(tmpdir, { onNone: () => ({}), onSome: (TMPDIR) => ({ TMPDIR }) }) }).pipe(Effect.catchTag('ExitError', (exited) => Effect.succeed(exited)));
             const changed = yield* Effect.option(Effect.flatMap(fs.readFileString(report), Schema.decodeEffect(Report)));
             const owners = changed.pipe(
                 Option.filter(() => code === 2),

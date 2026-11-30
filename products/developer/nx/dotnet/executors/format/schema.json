@@ -38,6 +38,32 @@
             "type": "string",
             "description": "Project file the commands run on"
         },
+        "temporary": {
+            "type": "object",
+            "properties": {
+                "variable": {
+                    "type": "string",
+                    "description": "Environment variable naming the folder"
+                },
+                "home": {
+                    "type": "array",
+                    "description": "Path segments under the user's home folder the tool reads where the variable is unset, an unset variable without them naming no folder",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "segments": {
+                    "type": "array",
+                    "description": "Path segments under the folder",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            },
+            "required": ["variable"],
+            "additionalProperties": true,
+            "description": "Folder the commands take as TMPDIR, which .NET's Path.GetTempPath reads on Unix and where Roslyn's MSBuild build host leaves the socket of its named pipe"
+        },
         "__unparsed__": {
             "type": "array",
             "description": "Words after -- of the run, appended after the configured arguments",
