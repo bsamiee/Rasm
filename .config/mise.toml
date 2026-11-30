@@ -226,28 +226,30 @@ tombi                          = "latest"
 
 # --- [TOOLCHAINS]
 
-cargo-deny                    = "latest"
-cargo-insta                   = "latest"
-cargo-nextest                 = "latest"
-"cargo:cargo-edit"            = "latest"
-cmake                         = "latest"
-"conda:clang-format"          = { os = ["macos"], version = "latest" }
-"conda:clang-tools"           = { depends = ["conda:clangxx"], os = ["macos"], postinstall = { run = 'resources="$(clang++ -print-resource-dir)" && mkdir -p "$MISE_TOOL_INSTALL_PATH/lib/clang" && ln -sfn "$resources" "$MISE_TOOL_INSTALL_PATH/lib/clang/${resources##*/}"', when = "always" }, version = "latest" }
-"conda:clangxx"               = { os = ["macos"], version = "latest" }
-"conda:pkgconf"               = "latest"
-dotnet                        = "latest"
-"github:llvm/llvm-project"    = { bin_path = "bin", matching_regex = '^(clang\+)?(?i:llvm)-\d', os = ["linux", "windows"], strip_components = 1, version = "latest", version_prefix = "llvmorg-", version_regex = '^llvmorg-\d+\.\d+\.\d+$' }
-"github:microsoft/vcpkg-tool" = { additional_asset_patterns = ["vcpkg-standalone-bundle.tar.gz"], bin = "vcpkg", version = "latest" }
-"http:emsdk"                  = { bin_path = "upstream/emscripten", depends = ["uv"], postinstall = '''{% if os() == "windows" %}{% set at = "%MISE_TOOL_INSTALL_PATH%" %}{% set version = "%MISE_TOOL_VERSION%" %}{% else %}{% set at = "$MISE_TOOL_INSTALL_PATH" %}{% set version = "$MISE_TOOL_VERSION" %}{% endif %}uv run --directory "{{ at }}" emsdk.py install {{ version }} && uv run --directory "{{ at }}" emsdk.py activate {{ version }}''', strip_components = 1, url = "https://github.com/emscripten-core/emsdk/archive/refs/tags/{{ version }}.tar.gz", version = "4.0.13" }
-"http:rhino-sdk-cpp"          = { os = ["macos"], strip_components = 1, url = "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v{{ version }}.tar.gz", version = '''{{ read_file(path=config_root ~ "/Directory.Build.props") | regex_replace(pattern="(?s).*<RhinoVersion>([^<]+)</RhinoVersion>.*", rep="$1") | regex_replace(pattern="[.]([0-9]+)$", rep=".0000$1") | regex_replace(pattern="[.]0*([0-9]{5})$", rep=".$1") }}''' }
-"http:rustc-source"           = { os = ["unix"], postinstall = { run = 'rm -rf "$MISE_TOOL_INSTALL_PATH/src/llvm-project" && ln -sfn "$MISE_TOOL_INSTALL_PATH" "$MISE_CONFIG_ROOT/.cargo/rustc-source"', when = "always" }, strip_components = 1, url = "https://static.rust-lang.org/dist/{{ version }}/rustc-nightly-src.tar.xz", version = "{{ read_toml(path=config_root ~ '/rust-toolchain.toml')['toolchain']['channel'] | trim_start(pat='nightly-') }}" }
-java                          = "latest"
-make                          = { os = ["windows"], version = "latest" }
-ninja                         = "latest"
-node                          = { postinstall = { run = '''node -e "const { existsSync, readdirSync, rmSync } = require('node:fs'); const { dirname, join } = require('node:path'); const kept = readdirSync(dirname(process.env.MISE_TOOL_INSTALL_PATH)).map((version) => 'v' + version + '-' + process.arch + '-'); const walk = (dir, depth) => readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).forEach((entry) => /^v\d/.test(entry.name) ? kept.some((prefix) => entry.name.startsWith(prefix)) || rmSync(join(dir, entry.name), { recursive: true, force: true }) : depth < 2 && walk(join(dir, entry.name), depth + 1)); existsSync(process.env.NODE_COMPILE_CACHE) && walk(process.env.NODE_COMPILE_CACHE, 0)"''', when = "always" }, version = "latest" }
-pixi                          = "latest"
-pnpm                          = "latest"
-uv                            = "latest"
+cargo-deny                          = "latest"
+cargo-insta                         = "latest"
+cargo-nextest                       = "latest"
+"cargo:cargo-edit"                  = "latest"
+cmake                               = "latest"
+"conda:clang-format"                = { os = ["macos"], version = "latest" }
+"conda:clang-tools"                 = { depends = ["conda:clangxx"], os = ["macos"], postinstall = { run = 'resources="$(clang++ -print-resource-dir)" && mkdir -p "$MISE_TOOL_INSTALL_PATH/lib/clang" && ln -sfn "$resources" "$MISE_TOOL_INSTALL_PATH/lib/clang/${resources##*/}"', when = "always" }, version = "latest" }
+"conda:clangxx"                     = { os = ["macos"], version = "latest" }
+"conda:pkgconf"                     = "latest"
+dotnet                              = "latest"
+# Newer releases fail on macOS without Homebrew zstd, as their libClangSharp links /opt/homebrew/opt/zstd/lib/libzstd.1.dylib
+"dotnet:ClangSharpPInvokeGenerator" = "21.1.8.4"
+"github:llvm/llvm-project"          = { bin_path = "bin", matching_regex = '^(clang\+)?(?i:llvm)-\d', os = ["linux", "windows"], strip_components = 1, version = "latest", version_prefix = "llvmorg-", version_regex = '^llvmorg-\d+\.\d+\.\d+$' }
+"github:microsoft/vcpkg-tool"       = { additional_asset_patterns = ["vcpkg-standalone-bundle.tar.gz"], bin = "vcpkg", version = "latest" }
+"http:emsdk"                        = { bin_path = "upstream/emscripten", depends = ["uv"], postinstall = '''{% if os() == "windows" %}{% set at = "%MISE_TOOL_INSTALL_PATH%" %}{% set version = "%MISE_TOOL_VERSION%" %}{% else %}{% set at = "$MISE_TOOL_INSTALL_PATH" %}{% set version = "$MISE_TOOL_VERSION" %}{% endif %}uv run --directory "{{ at }}" emsdk.py install {{ version }} && uv run --directory "{{ at }}" emsdk.py activate {{ version }}''', strip_components = 1, url = "https://github.com/emscripten-core/emsdk/archive/refs/tags/{{ version }}.tar.gz", version = "4.0.13" }
+"http:rhino-sdk-cpp"                = { os = ["macos"], strip_components = 1, url = "https://github.com/mcneel/rhino_sdk_cpp/archive/refs/tags/v{{ version }}.tar.gz", version = '''{{ read_file(path=config_root ~ "/Directory.Build.props") | regex_replace(pattern="(?s).*<RhinoVersion>([^<]+)</RhinoVersion>.*", rep="$1") | regex_replace(pattern="[.]([0-9]+)$", rep=".0000$1") | regex_replace(pattern="[.]0*([0-9]{5})$", rep=".$1") }}''' }
+"http:rustc-source"                 = { os = ["unix"], postinstall = { run = 'rm -rf "$MISE_TOOL_INSTALL_PATH/src/llvm-project" && ln -sfn "$MISE_TOOL_INSTALL_PATH" "$MISE_CONFIG_ROOT/.cargo/rustc-source"', when = "always" }, strip_components = 1, url = "https://static.rust-lang.org/dist/{{ version }}/rustc-nightly-src.tar.xz", version = "{{ read_toml(path=config_root ~ '/rust-toolchain.toml')['toolchain']['channel'] | trim_start(pat='nightly-') }}" }
+java                                = "latest"
+make                                = { os = ["windows"], version = "latest" }
+ninja                               = "latest"
+node                                = { postinstall = { run = '''node -e "const { existsSync, readdirSync, rmSync } = require('node:fs'); const { dirname, join } = require('node:path'); const kept = readdirSync(dirname(process.env.MISE_TOOL_INSTALL_PATH)).map((version) => 'v' + version + '-' + process.arch + '-'); const walk = (dir, depth) => readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).forEach((entry) => /^v\d/.test(entry.name) ? kept.some((prefix) => entry.name.startsWith(prefix)) || rmSync(join(dir, entry.name), { recursive: true, force: true }) : depth < 2 && walk(join(dir, entry.name), depth + 1)); existsSync(process.env.NODE_COMPILE_CACHE) && walk(process.env.NODE_COMPILE_CACHE, 0)"''', when = "always" }, version = "latest" }
+pixi                                = "latest"
+pnpm                                = "latest"
+uv                                  = "latest"
 
 # --- [DIAGNOSTICS]
 
