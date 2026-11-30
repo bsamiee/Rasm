@@ -12,7 +12,7 @@ Covers C++ and Objective-C++ design from signature shape to host and C boundarie
 - [02]-[EXPRESSIONS](references/expressions.md): Initialization, exhaustive switches, member `visit`, bindings, and recursion
 - [03]-[TYPES](references/types.md): Constrained and tagged values, sum types, enumerations, and resource owners
 - [04]-[IMMUTABLE_DATA](references/immutable-data.md): Snapshots, values and entities, `immer` structures, and their cost
-- [05]-[OWNERSHIP](references/ownership.md): Borrowing members as views, optional borrows, captures, and caller arenas
+- [05]-[OWNERSHIP](references/ownership.md): Borrowing members as views, optional borrows, stored borrows, captures, and caller arenas
 - [06]-[RESULTS](references/results.md): Validation, workflows, accumulation, foreign failures, messages, and the entry point
 - [07]-[EFFECTS](references/effects.md): Isolation, injection, `stdexec` deferral, environment, scopes, and policies
 - [08]-[STATE](references/state.md): Transitions, caches, engines held by value, and loops
@@ -20,13 +20,18 @@ Covers C++ and Objective-C++ design from signature shape to host and C boundarie
 - [10]-[LANGUAGE_FEATURES](references/language-features.md): Type parameters, static requirements, free functions, construction, literals, call sites
 - [11]-[ATTRIBUTES](references/attributes.md): Required, allowed, and banned attributes, each with its reason
 - [12]-[COMPILE_TIME](references/compile-time.md): Checked literals, computed tables, constraints, and packs
-- [13]-[SEQUENCES](references/sequences.md): Projections, view pipelines, positions, and moved elements
+- [13]-[SEQUENCES](references/sequences.md): Projections, reductions, view pipelines, positions, and moved elements
 - [14]-[MEMORY](references/memory.md): Field layout, column storage, generation handles, caller buffers, and checked arithmetic
 - [15]-[CONCURRENCY](references/concurrency.md): Parallel loops, guarded state, workers, and atomics
 - [16]-[MODULES](references/modules.md): Module units, partitions, the global module fragment, and a header face
 - [17]-[HOSTS](references/hosts.md): Build families, Objective-C++, the Rhino dialect, and the Unreal dialect
 - [18]-[C_ABI](references/c-abi.md): Exports, layout asserts, status, callbacks, generation handles, text and spans, and threads
 - [19]-[CHECKS](references/checks.md): Custom clang-tidy query checks, limits, warnings, and sanitizers
+
+[EXAMPLES]:
+- Blocks holding a `main` definition or an `extern "C"` face definition are source units, and every other block is a header
+- `main` is written `auto main() -> int`, as `custom-leading-return` refuses a leading return type on it
+- Findings on a block change its form, or its role through the `main` or face entry it stands for, never an exemption
 
 ## [01]-[CURRENT_FORMS]
 
@@ -58,7 +63,9 @@ Forms recalled from an older standard take the member that replaced them, and `B
 - Shared packages, which `xcode` and `llvm` both build, use `Both` rows, and an `LLVM 23` member stays in a unit `llvm` alone builds
 - Units the `unreal` family builds hold C++20 members alone, the engine's standard
 - Shared code tests no feature-test macro, as Xcode's libc++ leaves `__cpp_lib_ranges_fold` undefined beside its `fold_left`
-- Xcode's libc++ defines `__cpp_lib_bind_front` as `202306L` and declares no `bind_front<f>` overload
+- Xcode's libc++ defines `__cpp_lib_bind_front` as `202306L` and declares no `bind_front<f>` overload, and neither library declares `bind_back<f>`
+- Shared code holds no non-void `std::expected` in a container or view, where Xcode's libc++ recurses in its `operator==` constraint and LLVM 23's does not (PR160431)
+- Iterating a `std::optional` needs `-fexperimental-library` in both libraries, which no family passes
 - Both libraries lack `function_ref`, `move_only_function`, `copyable_function`, `inplace_vector`, `generator`, `std::indirect`, and `<stacktrace>`
 - Both libraries lack `submdspan`, `start_lifetime_as`, `std::atomic<std::shared_ptr>`, `<stdfloat>`, `std::simd`, and `std::execution` senders
 - Both libraries lack `views::chunk`, `slide`, `cartesian_product`, and `as_const`, and neither compiler has contracts or `<meta>` reflection
@@ -73,15 +80,15 @@ Forms recalled from an older standard take the member that replaced them, and `B
 
 Function signatures are contracts: parameter types describe every value a function accepts, and its return type every outcome its caller handles. Callables take the form their use states:
 
-| [INDEX] | [USE]                   | [FORM]                                                               |
-| :-----: | :---------------------- | :------------------------------------------------------------------- |
-|  [01]   | Called before return    | Template parameter constrained by `std::invocable`, `std::predicate` |
-|  [02]   | Stored, copyable        | `std::function<R(Args...)>`                                          |
-|  [03]   | Stored, move-only       | Type parameter of its owner                                          |
-|  [04]   | Chosen at compile time  | Template constrained by a concept                                    |
-|  [05]   | Arriving at run time    | Interface of pure virtual members behind `std::unique_ptr`           |
-|  [06]   | Leading arguments fixed | `std::bind_front`, lambda capturing by value                         |
-|  [07]   | Crossing a C face       | Function pointer beside a `void*` context                            |
+| [INDEX] | [USE]                                       | [FORM]                                                               |
+| :-----: | :------------------------------------------ | :------------------------------------------------------------------- |
+|  [01]   | Called before return                        | Template parameter constrained by `std::invocable`, `std::predicate` |
+|  [02]   | Stored beside callables of other types      | `std::function<R(Args...)>` in one member or container               |
+|  [03]   | Stored by a consumer that can be a template | Type parameter of its owner                                          |
+|  [04]   | Chosen at compile time                      | Template constrained by a concept                                    |
+|  [05]   | Arriving at run time                        | Interface of pure virtual members behind `std::unique_ptr`           |
+|  [06]   | Leading arguments fixed                     | `std::bind_front`, lambda capturing by value                         |
+|  [07]   | Crossing a C face                           | Function pointer beside a `void*` context                            |
 
 - Members differing only in a number, flag, or applied function are one member taking it as a parameter
 - Parameters order dependencies and configuration, then policy, then the value, and `std::bind_front` specializes them at a composition root
@@ -152,7 +159,7 @@ Each state a consumer inspects is one alternative, and a constructor or factory 
 
 | [INDEX] | [CONCERN]                                 | [TYPE]                                                                 |
 | :-----: | :---------------------------------------- | :--------------------------------------------------------------------- |
-|  [01]   | Closed set of labels                      | `enum class` over a stated underlying type                             |
+|  [01]   | Closed set of labels                      | `enum class` over the narrowest underlying type its values fit         |
 |  [02]   | Closed set of cases with data             | `std::variant` of aggregates                                           |
 |  [03]   | Value with an invariant                   | Class with a private constructor and an `expected` factory             |
 |  [04]   | Literal with an invariant                 | `consteval` constructor                                                |
@@ -199,17 +206,19 @@ Signatures state what a function does with each argument:
 
 Stored relations take the type naming them:
 
-| [INDEX] | [RELATION]                          | [TYPE]                                                            |
-| :-----: | :---------------------------------- | :---------------------------------------------------------------- |
-|  [01]   | Sole owner                          | Value member, `std::unique_ptr` for an incomplete or virtual type |
-|  [02]   | Owners with unrelated lifetimes     | `std::shared_ptr<const T>`                                        |
-|  [03]   | C handle                            | `std::unique_ptr<T, Deleter>`, filled through `std::out_ptr`      |
-|  [04]   | Element of a pool reusing its slots | Index with a generation                                           |
-|  [05]   | Borrow held by a member             | Reference or view to an owner declared before it                  |
+| [INDEX] | [RELATION]                               | [TYPE]                                                            |
+| :-----: | :--------------------------------------- | :---------------------------------------------------------------- |
+|  [01]   | Sole owner                               | Value member, `std::unique_ptr` for an incomplete or virtual type |
+|  [02]   | Owners with unrelated lifetimes          | `std::shared_ptr<const T>`                                        |
+|  [03]   | C handle                                 | `std::unique_ptr<T, Deleter>`, filled through `std::out_ptr`      |
+|  [04]   | Element of a pool reusing its slots      | Index with a generation                                           |
+|  [05]   | Borrow in a class deleting copy and move | `T&` member                                                       |
+|  [06]   | Borrow in a copyable holder              | `std::reference_wrapper<T>`, `std::span`, `std::string_view`      |
+|  [07]   | Borrow a holder's move detaches          | `std::optional<T&>`, emptied by the move                          |
 
 - Members lending part of their object return a view (`std::span`, `std::string_view`, `std::mdspan`, `std::optional<T&>`)
 - Lending members mark their object parameter `[[clang::lifetimebound]]`, one explicit object parameter serving `const` and mutable objects
-- Parameters a call stores into another object take `[[clang::lifetime_capture_by(<object>)]]`
+- Parameters a call stores into another parameter take `[[clang::lifetime_capture_by(<parameter>)]]`
 - Element references, iterators, and views end at their container's next insertion, erase, or move, and an index or key survives it
 - Lambdas stored, posted, or returned capture by value or by move in an init-capture, `[&]` staying for a lambda called before its scope ends
 - Callbacks an object registers with a longer-lived source are removed by a handle it holds as a member
@@ -217,7 +226,7 @@ Stored relations take the type naming them:
 - No lock, reference into a container, or iterator is held across a suspension point
 - Callees reading a shared object take `const T&`, as a `std::shared_ptr` copy is an atomic increment per call
 - Objects a host adopts leave through `std::unique_ptr::release` at the call handing them over, and `new` appears nowhere else
-- Use `references/ownership.md` for borrowing members, optional borrows, captures, and arenas
+- Use `references/ownership.md` for borrowing members, optional borrows, stored borrows, captures, and arenas
 
 ## [06]-[RESULTS]
 
@@ -260,7 +269,7 @@ enum class Refusal : std::uint8_t {
 
 constexpr auto parse_size(std::string_view text) noexcept -> std::expected<std::uint32_t, Refusal> {
     std::uint32_t size{};
-    const auto [end, code] = std::from_chars(text.data(), std::to_address(text.end()), size);
+    const auto [end, code] = std::from_chars(std::to_address(text.begin()), std::to_address(text.end()), size);
     return code == std::errc::result_out_of_range                      ? std::unexpected{Refusal::Outside}
            : code != std::errc{} || end != std::to_address(text.end()) ? std::unexpected{Refusal::Malformed}
                                                                        : std::expected<std::uint32_t, Refusal>{size};
@@ -291,25 +300,27 @@ Packages name their failures once and print them from typed values:
 - Calls into a throwing dependency take its non-throwing overload, else one function catches at the call and returns `std::expected`
 - `throw` and members reporting by throwing (`at`, `value`, `std::stoi`) stay out of every unit
 - No exception crosses a module interface, a C face, a thread entry, a coroutine frame, or a destructor
-- `noexcept` states a fact about every callee, and an exception leaving a `noexcept` function ends the process
+- `noexcept` states a fact about every callee (`bugprone-exception-escape`), and an exception leaving a `noexcept` function ends the process
 - Refusals inside constant evaluation call a declared, undefined function, as `throw` fails to compile where exceptions are off
 - Operations that can refuse run each check before their first write, a refusal leaving its subject as it was
 - Use `references/results.md` for validation, workflows, accumulation, messages, and the entry point
 
 ### [06.3]-[ANTI_PATTERNS]
 
-| [INDEX] | [WRONG_FORM]                                                | [CORRECT_FORM]                                |
-| :-----: | :---------------------------------------------------------- | :-------------------------------------------- |
-|  [01]   | `has_value()` test, then `*result`, between pipeline steps  | `transform`, `and_then`, one test at an entry |
-|  [02]   | `if (!step) return std::unexpected{step.error()};` per step | `and_then` chain                              |
-|  [03]   | `bool` return beside an output parameter                    | `std::expected<T, E>`                         |
-|  [04]   | `value_or` with an arbitrary default hiding absence         | `std::expected` naming the refusal            |
-|  [05]   | Message text built at the failing call                      | Refusal value, text from its `std::formatter` |
-|  [06]   | Separate result and error fields, or a default on failure   | One `std::expected`                           |
-|  [07]   | Fields meaningful together under one flag                   | `std::optional` of an aggregate, or a variant |
-|  [08]   | Error code compared against an integer or message text      | `std::errc` or the refusal enumerator         |
+| [INDEX] | [WRONG_FORM]                                                      | [CORRECT_FORM]                                |
+| :-----: | :---------------------------------------------------------------- | :-------------------------------------------- |
+|  [01]   | `has_value()` test, then `*result`, between `std::expected` steps | `transform`, `and_then`, one test at an entry |
+|  [02]   | `if (!step) return std::unexpected{step.error()};` per step       | `and_then` chain                              |
+|  [03]   | `bool` return beside an output parameter                          | `std::expected<T, E>`                         |
+|  [04]   | `value_or` with an arbitrary default hiding absence               | `std::expected` naming the refusal            |
+|  [05]   | Message text built at the failing call                            | Refusal value, text from its `std::formatter` |
+|  [06]   | Separate result and error fields, or a default on failure         | One `std::expected`                           |
+|  [07]   | Fields meaningful together under one flag                         | `std::optional` of an aggregate, or a variant |
+|  [08]   | Error code compared against an integer or message text            | `std::errc` or the refusal enumerator         |
 
 Entry points (`main`, a C face entry, a host callback) test an outcome once and read `*result` or `error()` to translate it to their caller's vocabulary, as imperative code at the boundary.
+
+Optional lookups inside a `noexcept` function test the optional and read it through `->` or `*`, as `std::optional`'s `and_then` and `transform` pass the throwing `value()` to their callable in both libraries (`bugprone-exception-escape`).
 
 ## [07]-[EFFECTS]
 
@@ -348,14 +359,14 @@ Containers follow their most frequent operation:
 |  [02]   | Count fixed at compile time                | `std::array`                                                |
 |  [03]   | Keyed lookups, read more than written      | `std::flat_map`, `std::flat_set`                            |
 |  [04]   | Keyed lookups under steady insert or erase | `std::unordered_map`, `std::map` where key order is read    |
-|  [05]   | Constant lookups                           | Sorted `constexpr` `std::array`, `std::ranges::lower_bound` |
+|  [05]   | Constant lookups                           | Sorted `constexpr` `std::array`, `std::ranges::equal_range` |
 |  [06]   | Insertion and removal at both ends         | `std::deque`                                                |
 |  [07]   | Grid, or fixed-width chunks of a buffer    | One `std::vector` under a `std::mdspan`                     |
 
 - Views transform and one `std::ranges::to` collects, as a collection between stages is a second pass
 - Algorithms take a member pointer as projection in place of a comparator lambda reading one member
 - Reductions take their named member (`fold_left`, `max`, `count_if`, `any_of`, `contains`), and a loop or fold restating one goes
-- Positions in shared packages come from `std::views::zip(std::views::iota(0UZ), range)`, as `enumerate` builds under LLVM 23 alone
+- Positions in shared packages come from `std::views::zip(std::views::indices(std::ranges::size(range)), range)`, sized and common
 - Parallel sequences come from `zip`, neighbors from `pairwise` or `adjacent`, and runs of one key from `chunk_by`
 - Views borrow their range, and a pipeline over a temporary or a local returns collected values
 - Views compute on each pass, and a result more than one consumer reads is collected once
@@ -363,7 +374,7 @@ Containers follow their most frequent operation:
 - String-keyed hash maps take a transparent hash with `std::equal_to<>`, and a `std::string_view` finds without allocating
 - Elements leave an owned sequence through `std::views::as_rvalue`
 - `for` over a range stays where its body performs an effect per element
-- Use `references/sequences.md` for projections, pipelines, positions, and moves
+- Use `references/sequences.md` for projections, reductions, pipelines, positions, and moves
 
 ## [10]-[MEMORY]
 
@@ -423,7 +434,10 @@ Preset `tree` turns `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named 
 - Modules export no macro: `errno`, `stderr`, and `ckd_mul` come from a header in the global module fragment
 - Interfaces re-export what importers call from a fragment header through `export using`, as Clang's reduced BMI drops it otherwise
 - Exported names are declarations a consumer writes, and everything else stays attached to its module and unexported
-- Packages declare namespace `rasm::<package>`, and definitions no header declares sit in an anonymous namespace (`-Wmissing-prototypes`)
+- Packages declare namespace `rasm::<package>`, and source unit functions, variables, and types no header declares sit in an anonymous namespace
+- `misc-use-internal-linkage` reports each such function, variable, or type outside one, and `-Wmissing-prototypes` each such function
+- Header definitions are `inline`, `constexpr`, `consteval`, templates, or members, and headers hold no anonymous namespace
+- `misc-definitions-in-headers` and `misc-anonymous-namespace-in-header` report a header breaking either
 - Shared helper packages appear once a second package needs their code, never before
 - Use `references/modules.md` for each unit and the header face
 
@@ -435,8 +449,9 @@ Build families decide the compiler, library, and standard each unit sees. Portab
 | :-----: | :------- | :----------------- | :------------------- | :--------- | :--------------------------------------------- |
 |  [01]   | `llvm`   | LLVM 23.1.6        | Hidden static libc++ | C++26      | Portable, suites, fuzz targets                 |
 |  [02]   | `xcode`  | Apple clang 21.0.0 | System libc++        | C++26      | Portable, `libs/cpp/macos/*`, `libs/cpp/rhino` |
-|  [03]   | `unreal` | Engine's clang     | Engine's or system   | C++20      | Portable packages an Unreal plug-in names      |
+|  [03]   | `unreal` | Apple clang 21.0.0 | System libc++        | C++20      | Portable packages an Unreal plug-in names      |
 
+- On Linux, `unreal` builds with its engine SDK's clang and libc++
 - Rhino SDK headers pass `std::shared_ptr` and `std::vector`, and Rhino code links Rhino's system libc++ through `xcode`, never `llvm`'s copy
 - Standard library types cross no boundary between families, each family building its own copy of a package
 - Code inside a host's tree follows that host's dialect: its containers, naming, and macros, with exceptions and RTTI off where it sets them off
@@ -459,7 +474,7 @@ Objective-C++ units build in `xcode` under ARC, follow every rule above, and hol
 
 Rhino code builds in `xcode` against `rhino_sdk_cpp`'s newest tag, which mise installs at `RHINO_SDK_CPP_ROOT` apart from RhinoCommon's NuGet pin, so native features run in the tag's Rhino version, at its service release or later:
 - SDK headers enter as system headers through the imported target's force-included preamble, never a wrapper header
-- Units are Objective-C++ with `-fno-operator-names`, as openNURBS names an enumerator `or`
+- Units are Objective-C++ with `-fno-operator-names`, which the SDK's `Base.xcconfig` sets to keep `or` from being a reserved word
 - Native code covers what RhinoCommon cannot reach, and a capability C# reaches stays in C#
 - SDK types (`ON_3dPoint`, `ON_wString`, `ON_SimpleArray`) appear at SDK calls and convert to C face aggregates in one unit per concept
 - SDK objects downcast through openNURBS `Cast` (`ON_NurbsCurve::Cast`), its null result entering as `std::optional<T&>` at the call
@@ -470,7 +485,8 @@ Rhino code builds in `xcode` against `rhino_sdk_cpp`'s newest tag, which mise in
 ### [13.3]-[UNREAL]
 
 Unreal code follows its engine:
-- Plug-in code takes engine containers, `F`, `U`, `A`, `T`, `E`, and `I` prefixes, reflection macros, and C++20 without exceptions or RTTI
+- Plug-in code takes engine containers, `F`, `U`, `A`, `T`, `E`, and `I` prefixes, reflection macros, and C++20 without RTTI
+- Unreal Build Tool compiles Mac modules as Objective-C++ with `-fexceptions` and Linux modules with `-fno-exceptions`
 - Portable packages a plug-in builds are named in its `.uplugin` `nx.packages`, and engine types convert at the plug-in's calls into them
 - Use `cpp:unreal` for debugging, Hot Reload, and logs of a running engine
 
@@ -489,11 +505,13 @@ C faces are plain C headers, one per concept (`include/rasm/<package>/<concept>.
 - Names are `rasm_<package>_<operation>` for entries, `Rasm<Package><Kind>` for types, and `RASM_<PACKAGE>_<NAME>` for macros
 - Enumerators take their enumeration's name as prefix (`RasmRhinoStatusDone`), as C enumerators share one scope
 - Status is one plain enumeration, as Clang treats every enumeration as closed, and each refusal enumerator takes its status enumerator's value
-- Pointer and count pairs become a `std::span` once, inside one `#pragma clang unsafe_buffer_usage` region per decoded element type
+- Pointer and count pairs become `std::span` values inside their entry, in one `#pragma clang unsafe_buffer_usage` region per entry
+- Helpers take spans, as `custom-nullable-pointer` refuses a helper's pointer parameter
 - Aggregates mirroring an SDK type (`ON_3dPoint`, `ON_UUID`, `ON_Xform`) assert size, alignment, and field offsets in the converting unit
 - Engine objects cross as `{uint32_t index; uint32_t generation;}` handles into a pool whose generations start at 1
 - Zeroed handles name nothing, and a stale handle returns `Missing`
-- Callbacks are an `on(context, event)` entry and a `released(context)` entry, the context freed in `released` alone
+- Callbacks are an `on(context, event)` entry and a `released(context)` entry, and `released` runs exactly once per registration answering `Done`
+- Contexts pass to native code only when their registering entry answers `Done`, and a refusal leaves C# owning and freeing its context
 - Pools are read again after each callback, as a callback can remove what its caller held
 - `RASM_<PACKAGE>_ABI` states the face version, and the opening entry refuses `Unsupported` on a mismatch
 - No C++ or Objective-C exception crosses an entry, and Metal objects cross unretained, valid for the call
