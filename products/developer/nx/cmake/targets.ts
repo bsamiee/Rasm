@@ -18,6 +18,7 @@ const line = (argv: readonly string[]) => argv.map(shelled).join(' ');
 const memberInputs = (tree: Tree, member: Tree['members'][number], head: Workflow, stated: TargetConfiguration['inputs']) => [
     ...(stated ?? ['{projectRoot}/**/*']),
     ...tree.inputs.filter((file) => !tree.members.some(({ root }) => root !== tree.root && root !== member.root && inside(root)(file))).map(templated('.')),
+    ...head.inputs.map(templated('.')),
     { runtime: 'cmake --version' },
     ...Array.fromNullishOr(head.toolchain).map((file) => ({ runtime: line(['cmake', `-DTOOLCHAIN=${file}`, '-P', tree.identifier]) })),
     ...(tree.inputs.some((file) => posix.basename(file) === REGISTRY.manifest) ? [{ runtime: 'vcpkg version' }] : []),
@@ -28,11 +29,12 @@ const preset = (name: string | undefined) => Array.fromNullishOr(name).flatMap((
 
 const flagged = (workflow: Workflow, flag: string) => workflow.tidy.map(({ launcher }) => Array.findFirst(launcher.split(';'), (word) => (word.startsWith(flag) ? Option.some(word.slice(flag.length)) : Option.none())));
 
-const memberTargets = (tree: Tree, member: Tree['members'][number], { outputPath }: { readonly outputPath?: string }, head: Workflow, declared: Stated, anchor: Anchor) => {
-    const others = tree.workflows.filter((workflow) => workflow !== head);
+const memberTargets = (tree: Tree, member: Tree['members'][number], { outputPath }: { readonly outputPath?: string }, workflows: Array.NonEmptyReadonlyArray<Workflow>, declared: Stated, anchor: Anchor) => {
+    const head = Array.headNonEmpty(workflows);
+    const others = Array.tailNonEmpty(workflows);
     const within = (at: string) => posix.relative(tree.root, at) || '.';
-    const checked = Array.findFirst(tree.workflows, ({ tidy }) => member.compiled && tidy.length > 0);
-    const packing = Array.findFirst(tree.packages, ({ name: stated, configurePreset }) => Array.findFirst(tree.workflows, ({ configure }) => member.compiled && member.packaged && configure === configurePreset).pipe(Option.map((workflow) => ({ workflow, stated }))));
+    const checked = Array.findFirst(workflows, ({ tidy }) => member.compiled && tidy.length > 0);
+    const packing = Array.findFirst(tree.packages, ({ name: stated, configurePreset }) => Array.findFirst(workflows, ({ configure }) => member.compiled && member.packaged && configure === configurePreset).pipe(Option.map((workflow) => ({ workflow, stated }))));
     const sources = ['default', '^default', { externalDependencies: [] }];
     const looked = [...above(posix.dirname(member.root)), posix.join(member.root, '**')].map((at) => posix.join(at, '.clang-tidy'));
     const tidied = (workflow: Workflow) => [
@@ -101,7 +103,7 @@ const memberTargets = (tree: Tree, member: Tree['members'][number], { outputPath
             'clang-tidy': Option.map(checked, (workflow) => target('clang-tidy', `Reports the findings and failed header-set verification of ${member.name} in workflow ${workflow.name} as errors with clang-tidy`, planned(workflow).ran([compiled(workflow)]), { cache: true, inputs: [...sources, ...tidied(workflow)] })),
         }),
         fix: Record.getSomes({ 'clang-tidy': Option.map(checked, (workflow) => target('clang-apply-replacements', `Applies the replacements clang-tidy exports for ${member.name} in workflow ${workflow.name}, then formats the changed lines with clang-apply-replacements`, fixes(workflow), {})) }),
-        test: { ...(member.compiled && { ctest: target('ctest', `Runs the tests of ${member.name} with ctest, the test preset deciding whether none is an error`, tests(head), { cache: true, dependsOn: ['build--cmake'], ...varied(tests) }) }) },
+        test: { ...(member.compiled && head.test !== undefined && { ctest: target('ctest', `Runs the tests of ${member.name} with ctest, the test preset deciding whether none is an error`, tests(head), { cache: true, dependsOn: ['build--cmake'], ...varied(tests) }) }) },
         install: { ...(member.compiled && { cmake: target('cmake --install', `Builds ${member.name}, then installs it under the install prefix its configure preset states with cmake --install`, installs(head), varied(installs)) }) },
         upgrade: Array.match(member.registries, {
             onEmpty: () => ({}),

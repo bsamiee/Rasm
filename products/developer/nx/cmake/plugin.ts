@@ -3,10 +3,14 @@ import { type CreateNodes, type CreateNodesContext, createNodesFromFiles, Depend
 import { combineGlobPatterns, getNamedInputs, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { type Anchor, anchored, inferring, linking, manifested } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Effect, Function, Record, Schema } from 'effect';
+import { Array, Cause, Effect, Function, Record, Schema } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 import { memberInputs, memberTargets } from '#/targets';
 import { MANIFEST, PRESETS, REGISTRY, resolved, type Tree } from '#/workspace';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const LISTED = new Intl.ListFormat('en', { type: 'conjunction' });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,22 +26,30 @@ const inferred = Effect.fnUntraced(function* (context: CreateNodesContext, ancho
     const tree = yield* resolved(context.workspaceRoot, file, matched);
     linked.push(...tree.members);
     const projects = yield* Effect.forEach(
-        Array.cartesian(
-            Array.take(tree.workflows, 1),
-            tree.members.filter((member) => member.compiled || member.registries.length > 0),
-        ),
-        ([head, member]) =>
-            Effect.map(manifested(context.workspaceRoot, member.root), (declared) => {
-                const targets = memberTargets(tree, member, settings, head, declared, anchor);
-                return {
-                    root: member.root,
-                    name: member.name,
-                    metadata: { technologies: ['cmake'] },
-                    ...(member.compiled && { namedInputs: { default: memberInputs(tree, member, head, getNamedInputs(member.root, context)['default']) } }),
-                    ...('pack--cpack' in targets && { tags: ['release'], release: { version: { versionActions: `${plugin.name}/release/version-actions` } } }),
-                    targets,
-                };
-            }),
+        tree.members.filter((member) => Array.isReadonlyArrayNonEmpty(tree.workflows) && (member.compiled || member.registries.length > 0)),
+        Effect.fnUntraced(function* (member: Tree['members'][number]) {
+            const workflows = yield* Array.match(
+                tree.workflows.filter(({ disabled }) => disabled.isDisjointFrom(member.requires)),
+                {
+                    onEmpty: () => new Cause.UnknownError(member.requires, `${file} lists no workflow preset whose configure preset leaves ${LISTED.format(member.requires)} enabled, which ${member.name} requires`),
+                    onNonEmpty: Effect.succeed,
+                },
+            );
+            const head = Array.headNonEmpty(workflows);
+            const declared = yield* manifested(context.workspaceRoot, member.root);
+            const targets = memberTargets(tree, member, settings, workflows, declared, anchor);
+            const released = 'pack--cpack' in targets;
+            const tags = [...(released ? ['release'] : []), ...head.confined.map((platform) => `os:${platform}`)];
+            return {
+                root: member.root,
+                name: member.name,
+                metadata: { technologies: ['cmake'] },
+                ...(member.compiled && { namedInputs: { default: memberInputs(tree, member, head, getNamedInputs(member.root, context)['default']) } }),
+                ...(Array.isReadonlyArrayNonEmpty(tags) && { tags }),
+                ...(released && { release: { version: { versionActions: `${plugin.name}/release/version-actions` } } }),
+                targets,
+            };
+        }),
     );
     return { projects: Record.fromIterableBy(projects, ({ root }) => root) };
 });
