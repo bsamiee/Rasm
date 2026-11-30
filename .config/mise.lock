@@ -633,16 +633,6 @@ version = "11.0.100"
 backend = "core:dotnet"
 specifiers = ["latest"]
 
-[[tools."dotnet:Microsoft.AITools.BinlogMcp"]]
-version = "3.0.5"
-backend = "dotnet:Microsoft.AITools.BinlogMcp"
-specifiers = ["latest"]
-
-[[tools."dotnet:RoslynCodeLens.Mcp"]]
-version = "2.21.2"
-backend = "dotnet:RoslynCodeLens.Mcp"
-specifiers = ["latest"]
-
 [[tools."dotnet:dotnet-counters"]]
 version = "10.0.750501"
 backend = "dotnet:dotnet-counters"
@@ -1617,12 +1607,6 @@ specifiers = ["latest"]
 [tools."npm:@bubblydoo/uxp-cli".options]
 allow_builds = '["@adobe-fixed-uxp/uxp-devtools-helper"]'
 allow_low_downloads = "true"
-
-[[tools."npm:@debugmcp/mcp-debugger"]]
-version = "0.27.0"
-aube = { path = "mise/locks/npm-debugmcp-mcp-debugger/0.27.0", digest = "sha256:aca21a55e7024f527545a2cab431af415ec90b3bc674839cc9911819ff2c6b3e" }
-backend = "npm:@debugmcp/mcp-debugger"
-specifiers = ["latest"]
 
 [[tools."npm:@modelcontextprotocol/conformance"]]
 version = "0.2.0-alpha.12"

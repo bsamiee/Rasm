@@ -250,14 +250,13 @@ uv                            = "latest"
 
 # --- [DIAGNOSTICS]
 
-"dotnet:dotnet-counters"     = "latest"
-"dotnet:dotnet-dump"         = "latest"
-"dotnet:dotnet-stack"        = "latest"
-"dotnet:dotnet-trace"        = "latest"
-"dotnet:ilspycmd"            = { postinstall = '''{% if os() == "windows" %}{% set at = "%MISE_TOOL_INSTALL_PATH%" %}{% set version = "%MISE_TOOL_VERSION%" %}{% else %}{% set at = "$MISE_TOOL_INSTALL_PATH" %}{% set version = "$MISE_TOOL_VERSION" %}{% endif %}dotnet tool uninstall ilspycmd --tool-path "{{ at }}/bin" && dotnet tool install ilspycmd --tool-path "{{ at }}/bin" --version {{ version }} --allow-roll-forward''', version = "latest" }
-"github:Samsung/netcoredbg"  = "latest"
-"github:vadimcn/codelldb"    = { bin_path = "extension/adapter", format = "zip", os = ["macos"], version = "latest" }
-"npm:@debugmcp/mcp-debugger" = { os = ["macos"], version = "latest" }
+"dotnet:dotnet-counters"    = "latest"
+"dotnet:dotnet-dump"        = "latest"
+"dotnet:dotnet-stack"       = "latest"
+"dotnet:dotnet-trace"       = "latest"
+"dotnet:ilspycmd"           = { postinstall = '''{% if os() == "windows" %}{% set at = "%MISE_TOOL_INSTALL_PATH%" %}{% set version = "%MISE_TOOL_VERSION%" %}{% else %}{% set at = "$MISE_TOOL_INSTALL_PATH" %}{% set version = "$MISE_TOOL_VERSION" %}{% endif %}dotnet tool uninstall ilspycmd --tool-path "{{ at }}/bin" && dotnet tool install ilspycmd --tool-path "{{ at }}/bin" --version {{ version }} --allow-roll-forward''', version = "latest" }
+"github:Samsung/netcoredbg" = "latest"
+"github:vadimcn/codelldb"   = { bin_path = "extension/adapter", format = "zip", os = ["macos"], version = "latest" }
 
 # --- [CONTAINERS]
 
@@ -281,8 +280,6 @@ pulumi                                      = "latest"
 
 # --- [AGENT_TOOLS]
 
-"dotnet:Microsoft.AITools.BinlogMcp"                                         = "latest"
-"dotnet:RoslynCodeLens.Mcp"                                                  = "latest"
 "npm:@modelcontextprotocol/conformance"                                      = "latest"
 "pypi:git+https://projects.blender.org/lab/blender_mcp.git#subdirectory=mcp" = { os = ["macos"], version = "v1" }
 "pypi:mcp-for-blender"                                                       = { os = ["macos"], version = "latest" }
