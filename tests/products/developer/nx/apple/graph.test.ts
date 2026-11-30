@@ -15,8 +15,8 @@ vi.mock(import('@nx/devkit/internal'), async (actual) => {
 });
 vi.mock(import('node:url'), async (actual) => {
     const real = await actual();
-    const { dirname: parent, join: joined, relative } = await import('node:path');
-    const { below } = await import('@rasm/nx/inference');
+    const { dirname: parent, isAbsolute, join: joined, relative } = await import('node:path');
+    const below = (folder: string) => (at: string) => [relative(folder, at)].some((path) => path !== '' && !path.startsWith('..') && !isAbsolute(path));
     const plugin = real.fileURLToPath(import.meta.resolve('@rasm/nx-apple/package.json'));
     const installed = parent(createRequire(plugin).resolve('@rasm/nx-apple-darwin-arm64/package.json'));
     const linked = joined(parent(plugin), 'node_modules/@rasm/nx-apple-darwin-arm64');
