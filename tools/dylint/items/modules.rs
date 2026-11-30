@@ -29,7 +29,7 @@ use rustc_parse::{new_parser_from_source_str, unwrap_or_emit_fatal};
 use rustc_session::parse::ParseSess;
 use rustc_span::{BytePos, FileName, Ident, Pos as _, RelativeBytePos, SourceFile, Span, Symbol, kw, sym};
 
-use crate::{accessed_field, awaited_output, constructed, entry, expanded_externally, exported, fn_item_value, generated, in_test, item_path, parameter, pattern_fields, signature};
+use crate::{accessed_field, awaited_output, constructed, entry, expanded_externally, exported, fn_item_value, generated, in_test, item_path, parameter, pattern_fields, signature, workspace_def};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -42,7 +42,7 @@ pub(crate) struct Pass {
 
 lint!(default Pass;
     ORPHAN_MODULE: "source files and `mod.rs` folders in a module's folder that no module of the package declares and no Cargo target names",
-    SINGLE_READER: "crate-private free items with one reader, outside macro output, reading no item hidden from that reader, and with no signature type their module declares",
+    SINGLE_READER: "crate-private free items with one reader outside macro output, reading no item hidden from it, with no signature type of their module, read in no other module's enum branch",
     FORWARDING_FUNCTION: "functions and inherent methods whose body calls another function with each parameter once, in any order, and returns its result unchanged"
 );
 
@@ -91,8 +91,24 @@ impl Pass {
             };
             let listed =
                 matches!(tcx.def_kind(owner), DefKind::Const | DefKind::AssocConst | DefKind::Static { .. }) && matches!(tcx.hir_node(node), Node::Expr(read) if fn_item_value(cx, read).is_some());
+            let enumerated = |held: Ty<'_>| held.walk().filter_map(GenericArg::as_type).any(|part| part.ty_adt_def().is_some_and(|adt| adt.is_enum() && workspace_def(cx, adt.did())));
+            let branches =
+                iter::once(node).chain(tcx.hir_parent_id_iter(node)).tuple_windows().take_while(|&(_, parent)| !matches!(tcx.hir_node(parent), Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_)));
+            let dispatched = tcx.parent_module_from_def_id(target) != tcx.parent_module(node) && {
+                let typeck = tcx.typeck(owner);
+                branches.into_iter().any(|(child, parent)| match tcx.hir_node(parent) {
+                    Node::Arm(_) => matches!(tcx.parent_hir_node(parent), Node::Expr(Expr { kind: ExprKind::Match(scrutinee, ..), .. }) if enumerated(typeck.expr_ty(scrutinee))),
+                    Node::LetStmt(bound) => bound.els.is_some_and(|otherwise| otherwise.hir_id == child) && bound.init.is_some_and(|init| enumerated(typeck.expr_ty(init))),
+                    Node::Block(block) => block
+                        .stmts
+                        .iter()
+                        .take_while(|stmt| stmt.hir_id != child)
+                        .any(|stmt| matches!(stmt.kind, StmtKind::Let(bound) if bound.els.is_some() && bound.init.is_some_and(|init| enumerated(typeck.expr_ty(init))))),
+                    _ => false,
+                })
+            };
             match reader {
-                Some(reader) if !expanded_externally(cx, span) && !generated(cx, node) && !listed && !self.forwards.contains(&node) =>
+                Some(reader) if !expanded_externally(cx, span) && !generated(cx, node) && !listed && !dispatched && !self.forwards.contains(&node) =>
                     self.sites.entry(target).or_default().push((tcx.typeck_root_def_id_local(reader), span)),
                 _ => {
                     self.pinned.insert(target);

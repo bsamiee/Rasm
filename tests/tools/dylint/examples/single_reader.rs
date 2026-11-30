@@ -50,6 +50,26 @@ mod shapes {
     pub(crate) fn area(side: usize) -> usize { side.strict_mul(side).strict_add(1) } //~ single_reader
 }
 
+#[derive(Clone, Copy)]
+enum Supervisor {
+    Launchd,
+    Systemd,
+}
+
+mod launchd {
+    pub(crate) fn listed(width: usize) -> usize { width.strict_add(11) }
+
+    pub(crate) fn halted(width: usize) -> usize { width.strict_sub(13) }
+}
+
+mod systemd {
+    pub(crate) fn listed(width: usize) -> usize { width.strict_mul(17) }
+
+    pub(crate) fn halted(width: usize) -> usize { width.strict_div(19) }
+
+    pub(crate) fn summed(width: usize) -> usize { width.strict_add(23) } //~ single_reader
+}
+
 struct Window {
     width: usize,
 }
@@ -197,6 +217,20 @@ fn gridded(grid: &Grid) -> usize { framed(grid).strict_add(WIDTH) }
 
 const fn seed() -> u8 { 3 } //~ single_reader
 
+fn listing(supervisor: Supervisor, width: usize) -> usize {
+    match supervisor {
+        Supervisor::Launchd => launchd::listed(width),
+        Supervisor::Systemd => systemd::listed(width),
+    }
+}
+
+fn halting(supervisor: Supervisor, width: usize) -> usize {
+    let Supervisor::Launchd = supervisor else { return systemd::halted(width) };
+    launchd::halted(width)
+}
+
+fn summing(width: usize) -> usize { systemd::summed(width).strict_add(1) }
+
 fn opened() -> u8 { 1 }
 
 fn closed() -> u8 { 0 }
@@ -281,4 +315,5 @@ async fn main() {
     black_box(&(padded(), gridded(&grid), SEED, STEPS, window.tripled(), window.scale(), grid.scale()));
     black_box(&(Buffer { items: vec![1_u16] }.bytes(), sized(), port(1), kept(), counted("a"), grade(6), wrapped(3), layered(5), paired(4_u8), doubled(5_u8), tripled(7_u8)));
     black_box((raw_visible("12"), escaped_visible("AB"), outlined(3)));
+    black_box((listing(Supervisor::Launchd, 2), listing(Supervisor::Systemd, 2), halting(Supervisor::Systemd, 40), halting(Supervisor::Launchd, 40), summing(1)));
 }
