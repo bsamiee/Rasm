@@ -300,7 +300,7 @@ hooks {
       ["conventional-commit"] {
         check = new CommandSpec {
           command =
-            #"hk util check-conventional-commit --allowed-scopes="$(nx show projects --json | jq -r 'join(",")')" "{{commit_msg_file}}""#
+            #"hk util check-conventional-commit --allowed-scopes="$(node -p "Object.keys(require('@nx/devkit').readCachedProjectGraph().nodes).join()" 2>/dev/null || nx show projects --json | jq -r 'join(",")')" "{{commit_msg_file}}""#
           effect = "read"
         }
       }
