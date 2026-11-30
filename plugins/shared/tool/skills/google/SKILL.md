@@ -1,11 +1,14 @@
 ---
 name: google
-description: "Use when work reads or writes any Google account or service (Gmail, Calendar, Drive, Docs, Sheets, Slides, Contacts, Tasks, Forms, Chat, Keep, YouTube, Apps Script, Cloud APIs, Workspace admin), covering account routing across gog, GAM, and Drive mounts, output shapes, edits, and misleading errors"
+description: "Use when work reads or writes any Google account or service (Gmail, Calendar, Drive, Docs, Sheets, Slides, Contacts, Tasks, Forms, Chat, Keep, YouTube, Apps Script, Cloud APIs, Workspace admin) or drives the owner's signed-in Chrome, web and chrome:// pages alike, covering account routing across gog, GAM, and Drive mounts, output shapes, edits, misleading errors, and Chrome settings, flags, and extensions through chrome-devtools"
 ---
 
 # [TOOL_GOOGLE]
 
 Google work runs through `gog` for every account and service, GAM for Workspace administration `gog` lacks, and Drive for desktop mounts for file reads. Every account holds every scope, so commands need no consent, guard, or read-only flag.
+
+[REFERENCES]:
+- [01]-[CHROME](references/chrome.md): Connection, pages, settings, flags, and extensions of the owner's signed-in Chrome
 
 ## [01]-[ACCOUNTS]
 
@@ -35,6 +38,7 @@ Errors naming a missing token or `gog auth add` have causes other than an expire
 |  [08]   | Visual check of a slide                                       | Slides connector thumbnail | Personal account files alone            |
 |  [09]   | YouTube download, transcript                                  | `yt-dlp`, NotebookLM       | `gog youtube` holds no media            |
 |  [10]   | Read status, Split Inbox, snippets, reminders, shared threads | `superhuman-mail` MCP      | Superhuman state Gmail lacks            |
+|  [11]   | Chrome pages, settings, flags, extensions                     | `chrome-devtools`          | Owner's profile and `chrome://` pages   |
 
 ## [03]-[DISCOVERY]
 

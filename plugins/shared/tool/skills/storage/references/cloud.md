@@ -39,7 +39,7 @@ Duplicate groups and version rows decide each clean:
 ## [03]-[CLEAN]
 
 OneDrive cleans need `Files.ReadWrite.All` in the `access_scopes` that `rclone config show <remote>` prints, else `rclone config update <remote> access_scopes "Files.ReadWrite.All Sites.ReadWrite.All offline_access"` and `rclone config reconnect <remote>:` run first:
-- Cloud trash -> `gog api call drive v3 files.emptyTrash --allow-write --force`, `mega-rm -r -f '//bin/*'`, OneDrive's on its page by `tool:browser`
+- Cloud trash -> `gog api call drive v3 files.emptyTrash --allow-write --force`, `mega-rm -r -f '//bin/*'`, OneDrive's on its page in Chrome by `tool:google`
 - Cloud versions -> `rclone cleanup --dry-run <remote>:<folder>` on the folder the version read names, as a run on the remote root drops every earlier revision, and `mega-deleteversions -f <path>` on MEGA
 - Cloud duplicates -> `rclone purge <remote>:<folder>` for a copy folder, `rclone deletefile <remote>:<path>` per other redundant copy, OneDrive holding each in its recycle bin
 - Drive canceled uploads -> deletion only where `gog drive search` matches each by name and size, as one can be the only copy

@@ -1,11 +1,6 @@
----
-name: browser
-description: "Use when work reads or drives the owner's signed-in Chrome, web pages and chrome:// pages alike, covering the chrome-devtools CLI daemon, page commands, and settings, flags, theme, and extension changes through Chrome's own pages"
----
+# [CHROME]
 
-# [CHROME_BROWSER]
-
-Covers the owner's signed-in Chrome, driven through CLI `chrome-devtools`.
+Covers the owner's signed-in Chrome through CLI `chrome-devtools`, web and `chrome://` pages alike.
 
 ## [01]-[CONNECTION]
 
