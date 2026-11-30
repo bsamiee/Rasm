@@ -1,11 +1,8 @@
-import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { env, execPath } from 'node:process';
-import { fileURLToPath } from 'node:url';
+import { env } from 'node:process';
 import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-distribution';
 import { it, shimmed, type Workspace, taskGraph } from '@rasm/testing/nx';
-import { Option, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { assert, describe, expect, vi } from 'vitest';
@@ -18,14 +15,10 @@ vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()),
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-
 const files = {
     'package.json': '{ "name": "repo", "private": true }',
     'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"], "production": ["default", "!{projectRoot}/**/*.spec.js"] } }',
     'docs/notes.md': 'Notes\n',
-    '.github/workflows/ci.yml': 'on: push\n',
-    '.github/actions/setup/action.yml': 'runs:\n    using: composite\n    steps: []\n',
     'panel/manifest.json': '{ "manifestVersion": 5, "id": "com.example.panel", "name": "Panel", "version": "1.2.3", "host": { "app": "PS", "minVersion": "24.0.0" } }',
     'panel/main.js': 'export const main = 1;\n',
     'panel/main.spec.js': 'main;\n',
@@ -36,20 +29,6 @@ const files = {
     'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Description": "Game", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n',
     'Game/Plugins/Marker/Marker.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "1.2.3" }\n',
 };
-const plugged = {
-    'nx.json': '{ "plugins": ["@rasm/nx-distribution"] }',
-    'package.json': '{ "name": "repo", "private": true }',
-    '.github/workflows/ci.yml': 'on: push\n',
-    '.config/mise.toml': '[tools]\n',
-    'panel/manifest.json': '{ "manifestVersion": 5, "id": "com.example.panel", "name": "Panel", "version": "1.2.3", "host": { "app": "PS", "minVersion": "24.0.0" } }',
-    'panel/main.js': 'export const main = 1;\n',
-};
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Explained = Schema.fromJsonString(Schema.Struct({ affected: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ kind: Schema.String }))) })).annotate({
-    description: 'The reasons nx affected --explain=stdout prints for each task a change reaches',
-});
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -79,11 +58,6 @@ describe('task hashes', () => {
             edited: { 'docs/notes.md': 'Other notes\n' },
             changes: true,
         },
-        { task: 'repo:upgrade--jactionlint', edited: { '.github/workflows/ci.yml': 'on: [push, pull_request]\n' }, changes: true },
-        { task: 'repo:upgrade--jactionlint', edited: { '.github/actions/setup/action.yml': 'runs:\n    using: composite\n    steps: [{ run: echo }]\n' }, changes: true },
-        { task: 'repo:upgrade--jactionlint', edited: { '.github/workflows/release.yaml': 'on: release\n' }, changes: true },
-        { task: 'repo:upgrade--jactionlint', edited: { 'docs/notes.md': 'More notes\n' }, changes: false },
-        { task: 'repo:upgrade--jactionlint', edited: { 'tools/setup/action.yml': 'runs:\n    using: composite\n    steps: []\n' }, changes: false },
         { task: 'Game:build--unreal', edited: { 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 1 }\n' }, changes: true },
         { task: 'Marker:build--unreal', edited: { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine2", "Description": "Game", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n' }, changes: true },
         { task: 'Marker:build--unreal', edited: { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Description": "Shooter", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n' }, changes: false },
@@ -95,18 +69,5 @@ describe('task hashes', () => {
         const after = await hashed(workspace, await workspace.write(edited).graph({ createNodes }), task);
 
         expect(before.value === after.value).toBe(!changes);
-    });
-});
-
-describe('affected selection', () => {
-    it.for([
-        { case: 'a deleted workflow', file: '.github/workflows/old.yml', affected: { 'repo:upgrade': [{ kind: 'input-file' }] } },
-        { case: 'an edited mise file', file: '.config/mise.toml', affected: {} },
-    ])('selects only the tasks reading $case, with no project configuration change', ({ file, affected }, { workspace }) => {
-        workspace.install(import.meta.resolve('nx/package.json'), import.meta.resolve('@rasm/nx-distribution/package.json')).write(plugged);
-
-        const printed = execFileSync(...workspace.spawned(execPath, [NX, 'affected', '-t', 'build,clean,upgrade', `--files=${file}`, '--explain=stdout'], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] }));
-
-        expect(Schema.decodeOption(Explained)(printed)).toStrictEqual(Option.some({ affected }));
     });
 });

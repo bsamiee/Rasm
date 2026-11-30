@@ -1,0 +1,18 @@
+{
+    "extends": "../../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "types": ["node"]
+    },
+    "references": [
+        {
+            "path": "../../../../support/typescript"
+        },
+        {
+            "path": "../../../../../products/developer/nx/workspace"
+        },
+        {
+            "path": "../../../../../libs/typescript/developer/nx"
+        }
+    ]
+}

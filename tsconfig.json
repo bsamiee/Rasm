@@ -340,6 +340,12 @@
         },
         {
             "path": "./tests/libs/typescript/data/format"
+        },
+        {
+            "path": "./tests/products/developer/nx/workspace"
+        },
+        {
+            "path": "./products/developer/nx/workspace"
         }
     ]
 }

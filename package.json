@@ -40,6 +40,7 @@
         "@rasm/nx-uv": "workspace:*",
         "@rasm/nx-vite": "workspace:*",
         "@rasm/nx-vitest": "workspace:*",
+        "@rasm/nx-workspace": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@storybook/addon-vitest": "catalog:",
         "@types/css-tree": "catalog:",

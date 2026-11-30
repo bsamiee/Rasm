@@ -1,6 +1,6 @@
 import { env } from 'node:process';
 import type { PostTasksExecutionContext, PreTasksExecutionContext, TaskResult } from '@nx/devkit';
-import { postTasksExecution, preTasksExecution } from '@rasm/nx-distribution';
+import { postTasksExecution, preTasksExecution } from '@rasm/nx-workspace';
 import { answered, remote } from '@rasm/testing/nx';
 import { Effect, Exit, Function, Option, Scope } from 'effect';
 import { describe, expect, test, vi } from 'vitest';

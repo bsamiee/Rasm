@@ -164,7 +164,7 @@ Workflow `Maintenance` and its job:
 
 Sources of run, job, and task times and cache hits:
 - Nx ends each run with its duration, cache hit share, and critical path, in every job log
-- Nx appends a run report to the job summary of each top-level run on GitHub, and `@rasm/nx-distribution` annotates each failed or stopped task
+- Nx appends a run report to the job summary of each top-level run on GitHub, and `@rasm/nx-workspace` annotates each failed or stopped task
 - Nx task database `*.db` of workspace data holds start, end, and status of every task in `task_history`, keyed to `task_details` by hash
 - Rows upload the task database of their run with their reports as artifact `<row>-reports-<attempt>`
 - Rows upload `project-graph.json` beside it, and a task machines hash apart differs in an input or in its project's configuration there

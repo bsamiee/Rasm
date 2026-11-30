@@ -72,6 +72,6 @@ Remote cache clients and the inputs deciding which machines share a result:
 - Python checks and tests hash platform, and no Mac result of theirs serves a Linux job
 - Root project `rasm` holds no Docker Engine target, and its tasks share keys between the Mac and Linux
 - Nx sets no remote cache timeout and stops a run on a read answered other than 200 or 404 or left unconnected, and no setting overrides the stop
-- `@rasm/nx-distribution` reads the cache server with its token once before the tasks of each `nx` run that uses the remote cache, outside any task
+- `@rasm/nx-workspace` reads the cache server with its token once before the tasks of each `nx` run that uses the remote cache, outside any task
 - Reads answered other than 200 or 404, refused, or past option `remoteCacheTimeout` print one warning and empty `NX_SELF_HOSTED_REMOTE_CACHE_SERVER`
 - Nx stores nothing and reports no error for a write answered 403 or 409, and fails a task after 6 attempts of any other failed write

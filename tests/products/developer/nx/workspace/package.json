@@ -1,0 +1,28 @@
+{
+    "name": "@rasm/test-nx-workspace",
+    "private": true,
+    "description": "@rasm/nx-workspace suites over workspace roots in temporary workspaces, its run hooks against a local cache server, and its upgrade targets with their tools replaced",
+    "type": "module",
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@nx/devkit": "catalog:",
+        "@rasm/nx": "workspace:*",
+        "@rasm/nx-workspace": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "nx": "catalog:",
+        "vitest": "catalog:"
+    },
+    "nx": {
+        "targets": {
+            "test--vitest": {
+                "inputs": [
+                    "...",
+                    "{workspaceRoot}/products/developer/nx/**/*",
+                    "{workspaceRoot}/nx.json"
+                ]
+            }
+        }
+    }
+}

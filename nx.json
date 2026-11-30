@@ -7,10 +7,15 @@
     "analytics": false,
     "plugins": [
         {
+            "plugin": "@rasm/nx-workspace",
+            "options": {
+                "remoteCacheTimeout": "5 seconds"
+            }
+        },
+        {
             "plugin": "@rasm/nx-distribution",
             "options": {
-                "outputPath": ".artifacts/distribution/{projectName}",
-                "remoteCacheTimeout": "5 seconds"
+                "outputPath": ".artifacts/distribution/{projectName}"
             }
         },
         {
