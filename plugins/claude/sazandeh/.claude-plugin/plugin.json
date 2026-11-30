@@ -1,6 +1,6 @@
 {
     "name": "sazandeh",
-    "version": "0.1.2",
+    "version": "0.2.0",
     "description": "Skills for building Claude Code mods on @rasm/claude-code: interface placement, composition, templates, and a preview of every surface",
     "author": {
         "name": "Bardia Samiee"
