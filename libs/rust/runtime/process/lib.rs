@@ -13,8 +13,10 @@ use core::num::NonZero;
 use core::pin::{Pin, pin};
 use core::time::Duration;
 use core::{fmt, iter};
+#[cfg(any(windows, target_vendor = "apple"))]
+use core::ptr;
 #[cfg(windows)]
-use core::{ptr, slice};
+use core::slice;
 use std::collections::VecDeque;
 #[cfg(target_vendor = "apple")]
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,8 +59,6 @@ use itertools::Itertools as _;
 use libproc::file_info::{PIDFDInfo as _, ProcFDType};
 #[cfg(target_vendor = "apple")]
 use libproc::net_info::{SocketFDInfo, SocketInfoKind};
-#[cfg(target_vendor = "apple")]
-use libproc::processes::{ProcFilter, pids_by_type};
 #[cfg(target_vendor = "apple")]
 use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
 #[cfg(target_vendor = "apple")]
@@ -426,7 +426,7 @@ impl Watch {
             let watched = usize::try_from(pid).map_err(io::Error::other).and_then(|pid| Ok(queue.exits(pid)?.then_some(pid)));
             watched.inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), pid, "group member exit unwatched")).ok().flatten()
         };
-        let members = pids_by_type(ProcFilter::ByProgramGroup { pgrpid: group.get() })
+        let members = members(group)
             .inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "group members unread"))
             .ok()
             .map_or_default(|pids| pids.into_iter().filter_map(living).collect::<BTreeSet<_>>());
@@ -618,6 +618,17 @@ fn described(read: impl FnOnce() -> c_int) -> io::Result<Option<usize>> {
 }
 
 #[cfg(target_vendor = "apple")]
+fn members(group: NonZero<u32>) -> io::Result<Vec<u32>> {
+    let group = libc::pid_t::try_from(group.get()).map_err(io::Error::other)?;
+    let needed = described(|| unsafe { libc::proc_listpgrppids(group, ptr::null_mut(), 0) })?.unwrap_or_default();
+    let mut pids = Vec::<libc::pid_t>::with_capacity(needed / size_of::<libc::pid_t>());
+    let size = c_int::try_from(needed).map_err(io::Error::other)?;
+    let written = described(|| unsafe { libc::proc_listpgrppids(group, pids.as_mut_ptr().cast(), size) })?.unwrap_or_default();
+    unsafe { pids.set_len(written / size_of::<libc::pid_t>()) };
+    pids.into_iter().map(|pid| u32::try_from(pid).map_err(io::Error::other)).collect()
+}
+
+#[cfg(target_vendor = "apple")]
 fn listening<'fresh>(group: NonZero<u32>, fresh: &'fresh BTreeMap<Identity, &Path>) -> impl Iterator<Item = io::Result<Bound>> + 'fresh {
     fn record<T>(read: impl FnOnce(*mut c_void, c_int) -> c_int) -> io::Result<Option<T>> {
         let mut value = MaybeUninit::<T>::zeroed();
@@ -670,7 +681,7 @@ fn listening<'fresh>(group: NonZero<u32>, fresh: &'fresh BTreeMap<Identity, &Pat
         let binder = usize::try_from(pid).map_err(io::Error::other)?;
         Ok(fresh.get(&identity).map(|entry| Bound { path: entry.to_path_buf(), identity, binder: Some(binder) }))
     };
-    let members = iter::once(pids_by_type(ProcFilter::ByProgramGroup { pgrpid: group.get() })).flatten_ok();
+    let members = iter::once(members(group)).flatten_ok();
     let descriptors = members.map(move |pid| pid.and_then(listed)).flatten_ok();
     let sockets = descriptors.filter_ok(|(_, descriptor)| matches!(ProcFDType::from(descriptor.proc_fdtype), ProcFDType::Socket));
     let addresses = sockets.map(move |socket| socket.and_then(address)).flatten_ok();
