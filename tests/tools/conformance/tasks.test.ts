@@ -1,4 +1,4 @@
-import { homedir, tmpdir, userInfo } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import type { ProjectNodesWithFiles } from '@nx/conformance/testing';
 import type { TargetConfiguration } from '@nx/devkit';
 import rule from '@rasm/conformance/tasks';
@@ -24,12 +24,12 @@ const stubbed = (variable: string, value: string) => {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('tasks', () => {
-    it('accepts ignored cached outputs apart under every configuration, a clean target, and machine paths only in projects caching nothing', async () => {
+    it('accepts ignored cached outputs apart under every configuration, a clean target, timestamps and machine folder names inside relative paths, and machine paths only in projects caching nothing', async () => {
         stubbed('RASM_CONFORMANCE_MODE', 'ci');
         const lib = cleaned(
             'lib',
             {
-                'build--tsc': run({ cache: true, inputs: ['{projectRoot}/**/*', { env: 'RASM_CONFORMANCE_MODE' }], outputs: ['{workspaceRoot}/.artifacts/tsc/{projectName}'], options: { cwd: '{projectRoot}' }, configurations: { release: {} } }),
+                'build--tsc': run({ cache: true, inputs: ['{projectRoot}/**/*', { env: 'RASM_CONFORMANCE_MODE' }], outputs: ['{workspaceRoot}/.artifacts/tsc/{projectName}'], options: { cwd: '{projectRoot}', scratch: `.cache${tmpdir()}` }, configurations: { release: { command: 'echo 2001-01-01T00:00:00Z' } } }),
                 'pack--pnpm': run({ cache: true, outputs: ['{projectRoot}/{options.out}'], options: { out: 'dist' }, configurations: { preview: { out: 'dist/preview' } }, dependsOn: ['build--tsc'] }),
             },
             ['src/index.ts'],
@@ -84,20 +84,18 @@ describe('tasks', () => {
         expect(reported(await checked(lib, project('bare', { targets: { 'build--tsc': run({ cache: true, outputs: ['{projectRoot}/dist'] }) } })), rows)).toStrictEqual(rows);
     });
 
-    it('reports a machine path, user name, or timestamp anywhere in a project caching a target, a path outside the workspace in a cached target, and a hashed variable naming this machine', async () => {
+    it('reports a machine path anywhere in a project caching a target, a path outside the workspace in a cached target, and a hashed variable naming this machine', async () => {
         stubbed('RASM_CONFORMANCE_HOME', homedir());
         const rows = [
             'lib | lib:build--tsc hashes ../shared/** outside the workspace',
-            `lib | lib:build--tsc.outputs.0 holds {workspaceRoot}/.artifacts/${userInfo().username}, which names this machine`,
-            `lib | lib:build--tsc.options.cwd holds ${tmpdir()}, which names this machine`,
+            `lib | lib:build--tsc.options.cwd holds ${tmpdir()}, which names a folder of this machine`,
             `lib | lib:build--tsc runs in ${tmpdir()} outside the workspace`,
-            `lib | lib:build--tsc:stamped runs in ${tmpdir()} outside the workspace`,
-            'lib | lib:build--tsc.configurations.stamped.command holds echo 2026-11-15T10:31:00',
+            `lib | lib:build--tsc:release runs in ${tmpdir()} outside the workspace`,
             `lib | lib:serve.options.command holds node ${homedir()}/serve.js`,
-            `lib | lib:build--tsc hashes RASM_CONFORMANCE_HOME=${homedir()}, which names this machine`,
+            `lib | lib:build--tsc hashes RASM_CONFORMANCE_HOME=${homedir()}, which names a folder of this machine`,
         ];
         const lib = cleaned('lib', {
-            'build--tsc': run({ cache: true, inputs: ['{workspaceRoot}/../shared/**', { env: 'RASM_CONFORMANCE_HOME' }], outputs: [`{workspaceRoot}/.artifacts/${userInfo().username}`], options: { cwd: tmpdir() }, configurations: { stamped: { command: 'echo 2026-11-15T10:31:00' } } }),
+            'build--tsc': run({ cache: true, inputs: ['{workspaceRoot}/../shared/**', { env: 'RASM_CONFORMANCE_HOME' }], outputs: ['{workspaceRoot}/.artifacts/tsc/lib'], options: { cwd: tmpdir() }, configurations: { release: {} } }),
             serve: run({ options: { command: `node ${homedir()}/serve.js` } }),
         });
         expect(reported(await checked(lib), rows)).toStrictEqual(rows);

@@ -1,21 +1,18 @@
-import { homedir, hostname, tmpdir, userInfo } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, posix, resolve } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, readNxJson } from '@nx/devkit';
 import { createTaskId, getExecutorNameForTask, getTargetInputs, resolveNxTokensInOptions } from '@nx/devkit/internal';
 import { Clean } from '@rasm/nx/executors/clean';
 import { above, below, EXECUTORS, inside } from '@rasm/nx/inference';
-import { Array, Config, ConfigProvider, DateTime, Effect, Function, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
+import { Array, Config, ConfigProvider, Effect, Function, Graph, Match, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import { getInputs } from 'nx/src/hasher/task-hasher';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { createGitIgnoreChecker } from 'nx/src/utils/ignore';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const STAMP = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?/gu;
 const GLOBBED = /\/[^/]*[*?[{].*$/u;
-const FOLDERS = [homedir(), tmpdir()];
-const NAMES = new Set([userInfo().username, hostname()]);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -31,22 +28,16 @@ const strings = (value: unknown, at: string): readonly (readonly [at: string, te
         Match.orElse(() => []),
     );
 
-const machined = (root: string, text: string) => [root, ...FOLDERS].some((folder) => text.includes(folder)) || text.split('/').some((segment) => NAMES.has(segment)) || text.matchAll(STAMP).some(([stamp]) => Option.exists(DateTime.make(stamp), DateTime.isPastUnsafe));
-
-const reaching = (edges: Record.ReadonlyRecord<string, readonly string[]>, held: ReadonlySet<string>): ReadonlySet<string> => {
-    const next = held.union(new Set(Record.keys(Record.filter(edges, (targets) => targets.some((target) => held.has(target))))));
-    return next.size === held.size ? held : reaching(edges, next);
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 export default createConformanceRule({
     name: 'tasks',
     category: 'reliability',
     description:
-        'Keeps each output of a cached target, under each configuration, in a folder git ignores and apart from the outputs of every other cached target, as a replay deletes and restores it; names every cached target declaring outputs in the targets of a @rasm/nx:clean target of its project, as a clean run removes those alone, and keeps every cached task from depending on a @rasm/nx:clean task; and keeps the checkout, home, or temporary folder, a user or host name segment, and a past timestamp out of every project caching a target and out of every variable a cached task hashes, and a path outside the workspace out of the input filesets, outputs, working folder, and hashed variables of every cached target, as one remote cache serves every runner',
+        'Keeps each output of a cached target, under each configuration, in a folder git ignores and apart from the outputs of every other cached target, as a replay deletes and restores it; names every cached target declaring outputs in the targets of a @rasm/nx:clean target of its project, as a clean run removes those alone, and keeps every cached task from depending on a @rasm/nx:clean task; and keeps a path under the checkout, home, or temporary folder out of every project caching a target and out of every variable a cached task hashes, and a path outside the workspace out of the input filesets, outputs, working folder, and hashed variables of every cached target, as one remote cache serves every runner',
     implementation: ({ tree, projectGraph }) => {
         const { root } = tree;
+        const machine = new RegExp(`(?<![\\w.~{}$/-])(?:${[root, homedir(), tmpdir()].map(RegExp.escape).join('|')})(?![\\w.-])`, 'u');
         const outside = (path: string) => !inside(root)(resolve(root, path));
         const ignored = createGitIgnoreChecker(tree);
         const nxJson = readNxJson(tree) ?? {};
@@ -66,17 +57,18 @@ export default createConformanceRule({
         const caching = new Set(cached.map(({ node }) => node.name));
         const texts = declared.filter(({ node }) => caching.has(node.name)).flatMap(({ node, target, configuration }) => strings(Struct.pick(configuration, ['inputs', 'outputs', 'options', 'configurations']), `${node.name}:${target}`).map(([at, text]) => ({ node, at, text })));
         const graph = createTaskGraph(projectGraph, {}, Array.dedupe(declared.map(({ node }) => node.name)), Array.dedupe(declared.map(({ target }) => target)), undefined, {});
-        const edges = Record.map(graph.tasks, (_, id) => [...(graph.dependencies[id] ?? []), ...(graph.continuousDependencies[id] ?? [])].map(Struct.get('id')));
-        const cleaning = new Set(
-            Object.values(graph.tasks)
-                .filter((task) => getExecutorNameForTask(task, projectGraph) === EXECUTORS.clean)
-                .map(Struct.get('id')),
-        );
-        const reached = reaching(edges, cleaning);
+        const tasks = Object.values(graph.tasks);
+        const indexes = new Map(tasks.map(({ id }, index) => [id, index]));
+        const cleaning = new Set(tasks.flatMap((task, index) => (getExecutorNameForTask(task, projectGraph) === EXECUTORS.clean ? [index] : [])));
+        const plan = Graph.fromSnapshot({
+            type: 'directed',
+            nodes: tasks.map((data, index) => ({ index, data })),
+            edges: tasks.flatMap(({ id }, source) => [...(graph.dependencies[id] ?? []), ...(graph.continuousDependencies[id] ?? [])].flatMap((edge) => Array.fromNullishOr(indexes.get(edge.id)).map((target) => ({ source, target, data: undefined })))).map((edge, index) => ({ ...edge, index })),
+        });
         const found = [
-            ...Object.values(graph.tasks)
-                .filter(({ id, cache }) => cache && !cleaning.has(id) && reached.has(id))
-                .map(({ id, target }) => ({ sourceProject: target.project, message: `${id} is cached and depends on a ${EXECUTORS.clean} task, which deletes outputs before every replay, drop that dependsOn entry` })),
+            ...Array.filterMap(Graph.entries(Graph.dfs(plan, { start: [...cleaning], direction: 'incoming' })), ([index, { id, cache, target }]) =>
+                cache && !cleaning.has(index) ? Result.succeed({ sourceProject: target.project, message: `${id} is cached and depends on a ${EXECUTORS.clean} task, which deletes outputs before every replay, drop that dependsOn entry` }) : Result.failVoid,
+            ),
             ...bases
                 .filter(({ base }) => !isAbsolute(base) && inside('.')(base) && !(below('.')(base) && (ignored.isIgnoredDirectory(base) || ignored.isIgnoredFile(base))))
                 .map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` })),
@@ -90,7 +82,7 @@ export default createConformanceRule({
             ...cached
                 .filter(({ node, target, configuration: { outputs = [] } }) => Array.isReadonlyArrayNonEmpty(outputs) && !removed.has(createTaskId(node.name, target, undefined)))
                 .map(({ node, target }) => ({ sourceProject: node.name, message: `${node.name}:${target} is cached and declares outputs no ${EXECUTORS.clean} target of ${node.name} names in its targets, so no clean run removes them, name it in one` })),
-            ...texts.filter(({ text }) => machined(root, text)).map(({ node, at, text }) => ({ sourceProject: node.name, message: `${at} holds ${text}, which names this machine or this run, state it relative to {workspaceRoot} or {projectRoot}` })),
+            ...texts.filter(({ text }) => machine.test(text)).map(({ node, at, text }) => ({ sourceProject: node.name, message: `${at} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
             ...bases.filter(({ base }) => outside(base)).map(({ project, label, base }) => ({ sourceProject: project, message: `${label} writes ${base} outside the workspace, which no other runner holds, write it under an ignored folder inside` })),
             ...cached.flatMap(({ node, target }) =>
                 resolveNxTokensInOptions(
@@ -108,14 +100,12 @@ export default createConformanceRule({
                     .map((cwd) => ({ sourceProject: node.name, message: `${label} runs in ${cwd} outside the workspace, which no other runner holds, run it inside` })),
             ),
         ];
-        const variables = Object.values(graph.tasks)
-            .filter(({ cache }) => cache)
-            .flatMap((task) => Array.filterMap(getInputs(task, projectGraph, nxJson).selfInputs, (input) => ('env' in input ? Result.succeed({ id: task.id, project: task.target.project, variable: input.env }) : Result.failVoid)));
+        const variables = tasks.filter(({ cache }) => cache).flatMap((task) => Array.filterMap(getInputs(task, projectGraph, nxJson).selfInputs, (input) => ('env' in input ? Result.succeed({ id: task.id, project: task.target.project, variable: input.env }) : Result.failVoid)));
         return Effect.filterMapEffect(variables, ({ id, project, variable }) =>
             Config.option(Config.String(variable)).pipe(
-                Config.map(Option.filter((held) => machined(root, held) || outside(held))),
+                Config.map(Option.filter((held) => machine.test(held) || outside(held))),
                 Config.map(Result.fromOption(Function.constVoid)),
-                Config.map(Result.map((held) => ({ sourceProject: project, message: `${id} hashes ${variable}=${held}, which names this machine or a path outside the workspace, so no other runner shares its cache entry, drop it from the inputs` }))),
+                Config.map(Result.map((held) => ({ sourceProject: project, message: `${id} hashes ${variable}=${held}, which names a folder of this machine or a path outside the workspace, so no other runner shares its cache entry, drop it from the inputs` }))),
             ),
         ).pipe(
             Effect.map((named) => ({ severity: 'high' as const, details: { violations: [...found, ...named] } })),
