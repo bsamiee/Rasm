@@ -530,7 +530,7 @@ __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_metal(void* _Nonnull
 #endif
 ```
 
-`display.h` declares `rasm_rhino_display_metal`, and the block repeats the status of `scripting.h` to stand alone. The entry writes its pipeline's Metal device and command queue at +0, refusing `Unsupported` where the pipeline draws on another technology and `Declined` outside a frame, where `GetMetalRenderCommandEncoder` answers nil. Rhino's encoder stays off the face, as no SDK declaration states its pass format, and passes Rasm encodes on Rhino's device composite into its frame through `CRhinoDisplayEngine::DrawBitmap` with `PixelFormat::RGBA16F` or `RGBA32F`.
+`display.h` declares `rasm_rhino_display_metal`, and the block repeats the status of `scripting.h` to stand alone. The entry writes its pipeline's Metal device and command queue at +0, which exist with or without a frame, and refuses `Unsupported` where the pipeline draws on another technology. Rhino's encoder stays off the face, as no SDK declaration states its pass format, and passes Rasm encodes on Rhino's device composite into its frame through `CRhinoDisplayEngine::DrawBitmap` with `PixelFormat::RGBA16F` or `RGBA32F`.
 
 ## [15]-[NUMERICS]
 
