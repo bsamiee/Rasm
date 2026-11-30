@@ -177,11 +177,11 @@ jobs:
             - id: scope
               if: ${{ matrix.cargo || matrix.host }}
               run: |-
-                  projects="$(nx show projects --affected --withTarget="${TARGETS}" --exclude="${EXCLUDE}" --projects="${SCOPE}" --json)"
+                  projects="$(nx show projects --affected --withTarget="${TARGETS}" --exclude="${SCOPE}" --json)"
                   affected="$(jq 'length > 0' <<< "${projects}")"
                   printf "affected=%s\n" "${affected}" >> "${GITHUB_OUTPUT}"
               env:
-                  SCOPE: ${{ matrix.host || '*' }}
+                  SCOPE: ${{ matrix.host && format('*,!{0}', matrix.host) || matrix.exclude }}
             - id: state
               if: ${{ matrix.cargo && steps.scope.outputs.affected == 'true' }}
               uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
