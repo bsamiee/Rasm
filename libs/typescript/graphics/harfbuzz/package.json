@@ -62,12 +62,11 @@
                 "executor": "nx:run-commands",
                 "options": {
                     "commands": [
-                        "rm -rf .cache/harfbuzzjs dist",
+                        "git clean -dffxq -- .cache/harfbuzzjs dist",
                         "git -c advice.detachedHead=false clone --quiet --depth 1 --revision 3f162fa2c6ba68b40839fe2c11502a26632e20df --recurse-submodules --shallow-submodules https://github.com/harfbuzz/harfbuzzjs.git .cache/harfbuzzjs",
                         "mkdir dist",
-                        "ln -s ../../dist .cache/harfbuzzjs/dist",
-                        "ln -s ../../node_modules .cache/harfbuzzjs/node_modules",
-                        "npm_config_loglevel=warn make --jobs --directory .cache/harfbuzzjs all --old-file node_modules CXX='em++ -I../..'"
+                        "make --jobs --directory .cache/harfbuzzjs --old-file dist harfbuzz harfbuzz-subset CXX=\"em++ -I../..\" HARFBUZZ_TARGET=../../dist/harfbuzz.js HARFBUZZ_SUBSET_TARGET=../../dist/harfbuzz-subset.wasm",
+                        "tsdown --config .cache/harfbuzzjs/tsdown.config.ts --out-dir ../../dist"
                     ],
                     "cwd": "{projectRoot}",
                     "parallel": false
@@ -91,7 +90,7 @@
                     "{projectRoot}/dist"
                 ],
                 "metadata": {
-                    "description": "Builds harfbuzzjs at its v1.6.4 release commit with Emscripten through its own make all, HarfBuzz reading config-override.h after the harfbuzzjs override, into a harfbuzzjs dist"
+                    "description": "Builds harfbuzzjs at its v1.6.4 release commit with Emscripten through its own make targets and tsdown config, HarfBuzz reading config-override.h after the harfbuzzjs override, into a harfbuzzjs dist"
                 }
             },
             "clean--emscripten": {
