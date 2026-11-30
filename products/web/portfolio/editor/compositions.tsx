@@ -109,11 +109,7 @@ const Compositions = ({
                 <div data-open={choosing || undefined}>
                     <ReorderableList
                         actions={(keys) => (
-                            <ModalDialog.Confirm
-                                {...confirmation}
-                                label={`Remove ${format.count(keys.size, { one: 'selected composition', other: 'selected compositions' })}`}
-                                onConfirm={() => setDraft(updateEntry(entry.id, Struct.evolve({ compositions: Array.filter((candidate) => !keys.has(candidate.id)) })))}
-                            />
+                            <ModalDialog.Confirm {...confirmation} label={`Remove ${format.count(keys.size, { one: 'selected composition', other: 'selected compositions' })}`} onConfirm={() => setDraft(updateEntry(entry.id, Struct.evolve({ compositions: Array.filter((candidate) => !keys.has(candidate.id)) })))} />
                         )}
                         aria-label={`${entryTitle(entry)} compositions`}
                         className="editor-sequence"
