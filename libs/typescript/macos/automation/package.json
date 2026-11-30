@@ -41,12 +41,12 @@
             "./act": "./dist/act.js",
             "./capture": "./dist/capture.js",
             "./event": "./dist/event.js",
-            "./instance": "./dist/instance.js",
-            "./installation": "./dist/installation.js",
             "./failure": "./dist/failure.js",
-            "./installed": "./dist/installed.js",
-            "./interface-description": "./dist/interface-description.js",
-            "./interface-map": "./dist/interface-map.js",
+            "./interface/description": "./dist/interface/description.js",
+            "./interface/map": "./dist/interface/map.js",
+            "./workspace/installation": "./dist/workspace/installation.js",
+            "./workspace/installed": "./dist/workspace/installed.js",
+            "./workspace/instance": "./dist/workspace/instance.js",
             "./package.json": "./package.json"
         },
         "access": "public"

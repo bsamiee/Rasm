@@ -8,9 +8,9 @@ import { SqlClient } from 'effect/sql';
 import { Act } from '#/act';
 import { AutomationServer } from '#/client';
 import { Element } from '#/element';
-import { Instance } from '#/workspace/instance';
 import { InterfaceDescription } from '#/interface/description';
 import { applications, catalog, containers } from '#/interface/map-relations';
+import { Instance } from '#/workspace/instance';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
