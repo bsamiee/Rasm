@@ -281,7 +281,7 @@ public static class Calls {
             brightPass: static bright => Terms.Of(new BrightPassTerms { Threshold = bright.Threshold, Knee = bright.Knee }).Called(Named(bright)),
             raster: static raster => Terms.Of(new RasterTerms {
                 Lines = raster.Lines, Interlaced = raster.Interlaced.Flag, Count = raster.Count, Beam = raster.Beam,
-                Mask = new PhosphorMaskTerms { Gap = raster.Mask.Gap, Period = raster.Mask.Period, Shift = raster.Mask.Shift }, Pitch = (float)raster.Pitch, Strength = raster.Strength,
+                Mask = new PhosphorMaskTerms { Gap = raster.Mask.Gap, Period = raster.Mask.Period }, Pitch = (float)raster.Pitch, Strength = raster.Strength,
                 Depth = (float)raster.Depth,
             }).Called(Named(raster)),
             snow: static snow => Terms.Of(new SnowTerms {
@@ -289,7 +289,7 @@ public static class Calls {
                 Seed = snow.Seed.Terms,
             }).Called(Named(snow)),
             crossColor: static cross => Terms.Of(bind => new CrossColorTerms {
-                Lowpass = bind(new Table.Pass(cross.Lowpass)), Subcarrier = (float)cross.Standard.Subcarrier(1),
+                Lowpass = bind(new Table.Pass(cross.Lowpass)), Subcarrier = (float)cross.Standard.Subcarrier,
                 Phase = (float)double.Ieee754Remainder(cross.Standard.Cycles * (cross.Count * cross.Standard.Lines), 1d), Advance = (float)double.Ieee754Remainder(cross.Standard.Cycles, 1d),
                 Lines = cross.Lines, Alternates = cross.Standard.Alternates.Flag, Odd = long.IsOddInteger(cross.Count * cross.Standard.Lines).Flag, Amount = cross.Amount,
             }).Called(Named(cross)),

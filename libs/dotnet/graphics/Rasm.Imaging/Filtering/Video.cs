@@ -13,53 +13,56 @@ namespace Rasm.Imaging.Filtering;
 
 [SmartEnum<string>]
 public sealed partial class PhosphorMask {
-    public static readonly PhosphorMask ApertureGrille = new("aperture-grille", gap: 0f, period: new Vector2(2f, 1f), shift: new Vector2(1f, 0f));
-    public static readonly PhosphorMask SlotMask = new("slot-mask", gap: 1f / 3f, period: new Vector2(2f, 1f), shift: new Vector2(1f, 0.5f));
-    public static readonly PhosphorMask ShadowMask = new("shadow-mask", gap: 1f / 3f, period: new Vector2(1f, 2f), shift: new Vector2(0.5f, 1f));
+    public static readonly PhosphorMask ApertureGrille = new("aperture-grille", gap: 0f, period: new Vector2(2f, 1f));
+    public static readonly PhosphorMask SlotMask = new("slot-mask", gap: 1f / 3f, period: new Vector2(2f, 1f));
+    public static readonly PhosphorMask ShadowMask = new("shadow-mask", gap: 1f / 3f, period: new Vector2(1f, 2f));
 
     public float Gap { get; }
     public Vector2 Period { get; }
-    public Vector2 Shift { get; }
 }
 
-[SmartEnum<string>]
+[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class TelevisionSystem {
-    public static readonly TelevisionSystem Ntsc = new("ntsc", lines: 525, lineRate: 4.5e6d / 286d, cycles: 455d / 2d, alternates: false);
-    public static readonly TelevisionSystem Pal = new("pal", lines: 625, lineRate: 15625d, cycles: (1135d / 4d) + (1d / 625d), alternates: true);
+    public static readonly TelevisionSystem Ntsc = new(lines: 525, lineRate: 4.5e6d / 286d, cycles: 455d / 2d, alternates: false);
+    public static readonly TelevisionSystem Pal = new(lines: 625, lineRate: 15625d, cycles: (1135d / 4d) + (1d / 625d), alternates: true);
 
     private const double ActiveSamples = 720d;
     private const double SamplingRate = 13.5e6d;
 
+    private readonly double lineRate;
+
     public int Lines { get; }
-    public double LineRate { get; }
     public double Cycles { get; }
     public bool Alternates { get; }
 
-    public long Frame(double seconds) => (long)double.Floor(seconds * LineRate / Lines);
+    public double Subcarrier => Cycles * ActiveSamples * lineRate / SamplingRate;
 
-    public double Subcarrier(int width) => Cycles * ActiveSamples * LineRate / SamplingRate / width;
+    public long Frame(double seconds) => (long)double.Floor(seconds * lineRate / Lines);
 
     public Fin<PixelPass> CrossColor(PixelPass signal, int width, int lines, long count, float amount) =>
-        Gaussian.Kernel(1d / (6d * Subcarrier(width))).Map(PixelPass (taps) =>
+        Gaussian.Kernel(width / (6d * Subcarrier)).Map(PixelPass (taps) =>
             new PixelPass.Positional(signal, new PositionalOperation.CrossColor(new PixelPass.Filtered(signal, new ImageFilter.Separable(taps, [1d], WrapMode.Clamp)), this, lines, count, amount)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Video {
-    public static Fin<ImmutableArray<double>> Echo(double sigma, double delay, float share) => Gaussian.Taps(double.Abs(delay) + (3d * sigma)).Map(count => {
-        double nearest = double.Abs(delay - double.Round(delay, MidpointRounding.ToEven));
-        double[] shape = [.. Enumerable.Range(0, count).Select(tap => double.Abs(tap - (count / 2) + delay))
-            .Select(distance => sigma > 0d ? double.Exp(((nearest * nearest) - (distance * distance)) / (2d * sigma * sigma)) : double.Max(1d - distance, 0d))];
-        TensorPrimitives.Multiply(shape, share / TensorPrimitives.Sum(shape), shape);
-        shape[count / 2] += 1d - share;
-        return ImmutableCollectionsMarshal.AsImmutableArray(shape);
-    });
+    public static Fin<ImmutableArray<double>> Echo(double sigma, double delay, float share) =>
+        Fault.Unless(sigma >= 0d, ImagingReason.Range, sigma).Bind(_ => Gaussian.Taps(double.Abs(delay) + (3d * sigma))).Map(count => {
+            double nearest = double.Abs(delay - double.Round(delay, MidpointRounding.ToEven));
+            double[] shape = [.. Enumerable.Range(0, count).Select(tap => double.Abs(tap - (count / 2) + delay))
+                .Select(distance => sigma > 0d ? double.Exp(((nearest * nearest) - (distance * distance)) / (2d * sigma * sigma)) : double.Max(1d - distance, 0d))];
+            TensorPrimitives.Multiply(shape, share / TensorPrimitives.Sum(shape), shape);
+            shape[count / 2] += 1d - share;
+            return ImmutableCollectionsMarshal.AsImmutableArray(shape);
+        });
 
     public static Fin<PixelPass> Decomposed(PixelPass input, YbrConfiguration ybr, Transfer encoding, Func<PixelPass, Fin<PixelPass>> planes) {
         Configuration signal = new(ybrConfig: ybr);
-        return planes(new PixelPass.Point(input.Straight, ColorTransform.Of([encoding.Encode, new ColorTransform.Affine(Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr))])))
-            .Map(processed => input.Recolored(new PixelPass.Point(processed.Opaque, ColorTransform.Of([new ColorTransform.Affine(Gamut.Columns(signal, ColourSpace.Ypbpr, signal, ColourSpace.Rgb)), encoding.Decode]))));
+        ColorTransform into = ColorTransform.Of([encoding.Encode, new ColorTransform.Affine(Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr))]);
+        return from back in into.Inverse()
+               from processed in planes(new PixelPass.Point(input.Straight, into))
+               select input.Recolored(new PixelPass.Point(processed.Opaque, back));
     }
 
     public static Fin<PixelPass> Halation(PixelPass input, Seq<(Vector2 Sigma, float Weight)> lobes) =>
@@ -71,10 +74,8 @@ public static class Video {
         select input.Recolored(blurred.Tail.Fold(first, static (sum, lobe) => BlendingMode.Normal.Composite(sum, lobe, 1f, [], PixelAlphaCompositionMode.Plus)));
 
     public static Fin<PixelPass> LineNoise(PixelPass signal, PixelExtent extent, int lines, double length, float lumaLevel, float chromaLevel, HashSeed seed) =>
-        Gaussian.Kernel(length, 2d).Map(PixelPass (taps) => new PixelPass.Positional(signal, new PositionalOperation.Channels(
-            BlendingMode.Normal.Composite(signal,
-                new PixelPass.Point(new PixelPass.Filtered(new PixelPass.Generated(extent, new ProceduralField.Normals(seed, Some(lines))), new ImageFilter.Separable(taps, [1d], WrapMode.Clamp)).Opaque,
-                    new ColorTransform.Affine(Matrix4x4.CreateScale(lumaLevel, chromaLevel, chromaLevel))),
-                1f, [], PixelAlphaCompositionMode.Plus),
-            ChannelSource.SourceRed, ChannelSource.SourceGreen, ChannelSource.SourceBlue, ChannelSource.InputAlpha)));
+        Gaussian.Kernel(length, 2d).Map(PixelPass (taps) => BlendingMode.Add.Composite(signal,
+            new PixelPass.Point(new PixelPass.Filtered(new PixelPass.Generated(extent, new ProceduralField.Normals(seed, Some(lines))), new ImageFilter.Separable(taps, [1d], WrapMode.Periodic)).Opaque,
+                new ColorTransform.Affine(Matrix4x4.CreateScale(lumaLevel, chromaLevel, chromaLevel))),
+            1f, []).WithAlpha(signal));
 }
