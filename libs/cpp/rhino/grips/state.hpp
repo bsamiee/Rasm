@@ -6,7 +6,7 @@
 #include <optional>
 #include <vector>
 
-#include "rhino/display/drawing.hpp"
+#include "rhino/display/lists.hpp"
 #include "rhino/input/drags.hpp"
 #include "rhino/runtime/runtime.h"
 

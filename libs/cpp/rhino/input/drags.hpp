@@ -12,8 +12,8 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/display/drawing.h"
-#include "rhino/display/drawing.hpp"
+#include "rhino/display/lists.h"
+#include "rhino/display/lists.hpp"
 #include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::input {

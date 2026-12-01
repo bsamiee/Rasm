@@ -18,7 +18,7 @@
 #include <type_traits>
 #include <vector>
 
-#include "rhino/display/drawing.h"
+#include "rhino/display/lists.h"
 #include "rhino/display/state.hpp"
 #include "rhino/runtime/callbacks.hpp"
 #include "rhino/runtime/decoding.hpp"

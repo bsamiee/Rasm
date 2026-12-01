@@ -14,8 +14,8 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/display/drawing.h"
-#include "rhino/display/drawing.hpp"
+#include "rhino/display/lists.h"
+#include "rhino/display/lists.hpp"
 #include "rhino/display/state.hpp"
 #include "rhino/grips/state.hpp"
 #include "rhino/input/drags.hpp"
