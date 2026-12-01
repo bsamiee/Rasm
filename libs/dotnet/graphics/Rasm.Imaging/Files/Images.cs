@@ -127,13 +127,24 @@ public abstract partial record ImageFile {
                     new Chromaticity(stated.RedX, stated.RedY), new Chromaticity(stated.GreenX, stated.GreenY), new Chromaticity(stated.BlueX, stated.BlueY),
                     new WhitePoint(stated.WhiteX, stated.WhiteY))).As());
 
-    private static void Unassociated(Span<Vector4> pixels) {
-        for (int x = 0; x < pixels.Length; x++) {
-            Vector128<float> lanes = pixels[x].AsVector128();
-            Vector128<float> alpha = Vector128.Shuffle(lanes, Vector128.Create(3));
-            Vector128<float> color = Vector128.ConditionalSelect(Vector128.GreaterThan(alpha, Vector128<float>.Zero), lanes / alpha, Vector128<float>.Zero);
-            pixels[x] = Vector128.ConditionalSelect(Vector128.Create(-1, -1, -1, 0).AsSingle(), color, lanes).AsVector4();
+    private static void Associated(ReadOnlySpan<Vector4> straight, Span<Vector4> associated) {
+        for (int x = 0; x < straight.Length; x++) {
+            (Vector128<float> lanes, Vector128<float> alpha, Vector128<float> partial) = Partial(straight[x]);
+            associated[x] = Vector128.ConditionalSelect(partial, lanes * alpha, lanes).AsVector4();
         }
+    }
+
+    private static void Unassociated(Span<Vector4> pixels) {
+        foreach (ref Vector4 pixel in pixels) {
+            (Vector128<float> lanes, Vector128<float> alpha, Vector128<float> partial) = Partial(pixel);
+            pixel = Vector128.ConditionalSelect(partial, lanes / alpha, lanes).AsVector4();
+        }
+    }
+
+    private static (Vector128<float> Lanes, Vector128<float> Alpha, Vector128<float> Partial) Partial(Vector4 pixel) {
+        Vector128<float> lanes = pixel.AsVector128();
+        Vector128<float> alpha = Vector128.Shuffle(lanes, Vector128.Create(3));
+        return (lanes, alpha, Vector128.GreaterThan(alpha, Vector128<float>.Zero) & Vector128.LessThan(alpha, Vector128<float>.One) & Vector128.Create(-1, -1, -1, 0).AsSingle());
     }
 
     private static DecoderOptions Decoding(ColorProfileHandling handling, Option<SixLabors.ImageSharp.Configuration> configuration) =>

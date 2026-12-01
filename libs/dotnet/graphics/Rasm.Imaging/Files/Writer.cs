@@ -146,7 +146,7 @@ public abstract partial record ImageFile {
         if (alpha)
             source.CopyTo(line.Slice(visible.Left, visible.Width));
         else
-            PixelOperations<RgbaVector>.Instance.ToVector4(SixLabors.ImageSharp.Configuration.Default, MemoryMarshal.Cast<Vector4, RgbaVector>(source), line.Slice(visible.Left, visible.Width), PixelConversionModifiers.Premultiply);
+            Associated(source, line.Slice(visible.Left, visible.Width));
     }
 
     private static Seq<(TiffTag Tag, object[] Values)> Rgb(OutputDepth depth, Option<ColorEncoding> encoding, FileMetadata metadata) => [

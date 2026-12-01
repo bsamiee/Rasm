@@ -8,7 +8,6 @@ using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
-using SixLabors.ImageSharp.PixelFormats;
 using TinyEXR;
 
 namespace Rasm.Imaging.Files;
@@ -125,7 +124,7 @@ public abstract partial record ImageFile {
             using SpanOwner<Vector4> associated = colored ? SpanOwner<Vector4>.Allocate(count) : default;
             ReadOnlySpan<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(layer.Pixels.Block);
             if (colored) {
-                PixelOperations<RgbaVector>.Instance.ToVector4(SixLabors.ImageSharp.Configuration.Default, MemoryMarshal.Cast<Vector4, RgbaVector>(pixels), associated.Span, PixelConversionModifiers.Premultiply);
+                Associated(pixels, associated.Span);
                 pixels = associated.Span;
             }
             ReadOnlySpan2D<float> samples = MemoryMarshal.Cast<Vector4, float>(pixels).AsSpan2D(count, 4);
