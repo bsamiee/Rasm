@@ -185,7 +185,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             .TraverseM(pixels => images.Find(pixels).Match(Some: static handle => IO.pure(handle), None: () => pixels.Acquire().Map(handle => images.FindOrAdd(pixels, handle)))).As()
         from backdrops in Looks.Backdrops(toSeq(lowering.Requests.Keys).Map(static request => request.Look))
         from tables in IO.lift(() => Resolve(backdrops))
-        from written in IO.lift(() => Write(presence, host, stated, refresh, backdrops.First, tables))
+        from written in IO.lift(() => Write(widget.Frame, presence, host, stated, refresh, backdrops.First, tables))
         from checked in lowering.Faults.Count == 0 ? IO.pure(written) : IO.fail<Unit>(Error.Many(toSeq(lowering.Faults)))
         select checked;
 
@@ -318,7 +318,8 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
 
     // --- [ROWS]
 
-    private Unit Write(WidgetPresence presence, WidgetHost host, RasmRhinoPresenceFlagBits stated, double refresh, Backdrop first, Seq<(RasmRhinoStyle First, RasmRhinoStyle Alternate)> tables) {
+    private Unit Write(
+        Option<Parameter<Plane>> frame, WidgetPresence presence, WidgetHost host, RasmRhinoPresenceFlagBits stated, double refresh, Backdrop first, Seq<(RasmRhinoStyle First, RasmRhinoStyle Alternate)> tables) {
         for (int position = 0; position < lowering.Declarations.Count; position++) {
             bool locked = presence.Locked.Exists(held => held == position);
             components.Add(lowering.Declarations[position].Measure.Components, component => Lowered(component, locked));
@@ -340,6 +341,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             scale = double.Max(presence.Scale, 0.25d),
             singular = Lowered(singular),
             plural = Lowered(plural),
+            frame = frame.Map(static held => Run(held)).IfNone(default(RasmRhinoRange)),
             presence = stated | (presence.Visible ? 0 : RasmRhinoPresenceFlagBits.Hidden) | (presence.Enabled ? 0 : RasmRhinoPresenceFlagBits.Disabled) | (first.Dark ? RasmRhinoPresenceFlagBits.Dark : 0),
             alternate = alternates ? (uint)tables.Count : 0u,
         };

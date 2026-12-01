@@ -365,6 +365,7 @@ public sealed record Panel(params Seq<PanelRow> Rows) {
 // --- [WIDGETS]
 
 public sealed record Widget(Seq<Part> Parts) : Monoid<Widget> {
+    public Option<Parameter<Plane>> Frame { get; init; }
     public Seq<Panel> Panels { get; init; }
     public HashMap<(KeyboardKey Key, ModifierKey Modifier), StateEdit> Pressed { get; init; }
     public WidgetSheet Sheet { get; init; } = WidgetSheet.Empty;
@@ -379,6 +380,7 @@ public sealed record Widget(Seq<Part> Parts) : Monoid<Widget> {
 
     public Widget Combine(Widget other) =>
         new(Parts + other.Parts) {
+            Frame = Frame | other.Frame,
             Panels = Panels + other.Panels,
             Pressed = Pressed.Union(other.Pressed, Merge: static (_, _, over) => over),
             Sheet = Sheet.Combine(other.Sheet),

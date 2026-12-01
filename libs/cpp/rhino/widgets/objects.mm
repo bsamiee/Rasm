@@ -92,13 +92,6 @@ auto event_of(RasmRhinoDisplayEventKind kind, const Residence& residence, const 
     };
 }
 
-auto frame_of(RasmRhinoRange frame, std::size_t components) -> std::expected<std::optional<std::uint32_t>, Refusal> {
-    return frame.count == 0U                                     ? std::expected<std::optional<std::uint32_t>, Refusal>{std::nullopt}
-           : frame.count != frame_components                     ? std::unexpected{Refusal::Invalid}
-           : components < std::size_t{frame.first} + frame.count ? std::unexpected{Refusal::Outside}
-                                                                 : std::expected<std::optional<std::uint32_t>, Refusal>{frame.first};
-}
-
 auto entry_of(const CRhinoDoc& document, const grips::Shown& shown, std::uint32_t index) -> CRhinoCommand::result {
     display::List& list = *shown.list;
     const RasmRhinoPart& part = list.rows.parts[index];
@@ -313,11 +306,11 @@ auto DefinedWidget::AddToDocNotification() -> void {
 
 auto DefinedWidget::GumballHack(const CRhinoDoc&, CRhinoGumball& gumball, bool) const -> bool {
     const std::optional<grips::Shown> shown = this->shown();
-    const std::optional<std::uint32_t> frame = residence()->frame;
-    if (!shown || !frame || shown->list->values.size() < *frame + frame_components) {
+    const RasmRhinoRange frame = shown ? shown->list->rows.frame : RasmRhinoRange{.first = 0U, .count = 0U};
+    if (frame.count != display::plane_components) {
         return false;
     }
-    const std::span<const display::Value> values = std::span{shown->list->values}.subspan(*frame, frame_components);
+    const std::span<const display::Value> values = std::span{shown->list->values}.subspan(frame.first, frame.count);
     const auto at = [values](std::size_t first) { return ON_3dVector{values[first].current, values[first + 1U].current, values[first + 2U].current}; };
     const ON_Plane plane{ON_3dPoint{at(0U)}, at(3U), at(6U)};
     std::array<ON_3dPoint, 8> corners{};
@@ -341,16 +334,15 @@ auto DefinedWidget::DeleteFromDocNotification() -> void {
 
 auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResident& resident, Insert insert) -> std::expected<RasmRhinoHandle, Refusal> {
     const std::shared_ptr<display::State>& display = session.display;
-    return display->lists.find(list).and_then([&](const std::shared_ptr<display::List>& found) {
+    return display->lists.find(list).and_then([&](const std::shared_ptr<display::List>&) {
         return build_from(
-                   [&](CRhinoDoc& document, std::span<const RasmRhinoUuid> associated, std::optional<std::uint32_t> frame) {
+                   [&](CRhinoDoc& document, std::span<const RasmRhinoUuid> associated) {
                        return display->hosts.add([&](RasmRhinoHandle) {
                            const auto residence = std::make_shared<Residence>(Residence{
                                .display = display,
                                .widgets = session.widgets,
                                .list = list,
                                .associated = associated | std::views::transform([](const RasmRhinoUuid& id) { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>(),
-                               .frame = frame,
                                .grips = session.grips->id(),
                                .object = ON_nil_uuid,
                                .document = document.RuntimeSerialNumber(),
@@ -364,8 +356,7 @@ auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResi
                        });
                    },
                    document_of(resident.document),
-                   elements_of(resident.associated, resident.associated_count),
-                   frame_of(resident.frame, found->rows.components.size()))
+                   elements_of(resident.associated, resident.associated_count))
             .and_then([](std::expected<RasmRhinoHandle, Refusal> added) { return added; });
     });
 }

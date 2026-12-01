@@ -396,8 +396,8 @@ public static unsafe class Hosts {
                 };
                 return NativeMethods.rasm_rhino_ui_object_add(session, list.Handle, &row, attached);
             }),
-            resident: static (list, held) => Resident(list, held.Document, held.Associated, held.Follows, held.Frame, &NativeMethods.rasm_rhino_widgets_object_add),
-            phantom: static (list, held) => Resident(list, held.Document, held.Associated, held.Follows, None, &NativeMethods.rasm_rhino_widgets_phantom_object_add));
+            resident: static (list, held) => Resident(list, held.Document, held.Associated, held.Follows, &NativeMethods.rasm_rhino_widgets_object_add),
+            phantom: static (list, held) => Resident(list, held.Document, held.Associated, held.Follows, &NativeMethods.rasm_rhino_widgets_phantom_object_add));
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<RasmRhinoHandle> Grips(ShownWidget shown, RhinoObject owner) =>
@@ -410,14 +410,12 @@ public static unsafe class Hosts {
         RhinoDoc document,
         Seq<Guid> associated,
         bool follows,
-        Option<Parameter<Plane>> frame,
         delegate*<RasmRhinoSession*, RasmRhinoHandle, RasmRhinoResident*, RasmRhinoHandle*, RasmRhinoStatus> add) =>
         Native.Acquire(shown, (session, attached) => {
             fixed (Guid* ids = associated.ToArray()) {
                 RasmRhinoResident row = new() {
                     associated = ids,
                     associated_count = (nuint)associated.Count,
-                    frame = frame.Map(static held => new RasmRhinoRange { first = held.First, count = (uint)held.Measure.Components.Count }).IfNone(default(RasmRhinoRange)),
                     document = document.RuntimeSerialNumber,
                     follows = Convert.ToByte(follows),
                 };

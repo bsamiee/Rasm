@@ -27,8 +27,6 @@ inline constexpr std::uint32_t body_inputs = ~(1U << static_cast<std::uint32_t>(
 
 inline constexpr std::uint32_t entered_inputs = (1U << static_cast<std::uint32_t>(RasmRhinoInputKindHold)) | (1U << static_cast<std::uint32_t>(RasmRhinoInputKindChoose));
 
-inline constexpr std::uint32_t frame_components = 9U;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 class State;
@@ -38,7 +36,6 @@ struct Residence {
     std::weak_ptr<State> widgets;
     RasmRhinoHandle list;
     std::vector<ON_UUID> associated;
-    std::optional<std::uint32_t> frame;
     ON_UUID grips;
     ON_UUID object;
     unsigned int document;
