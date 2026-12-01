@@ -57,7 +57,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino Plug-Ins">
-        <ProjectReference Include="../../../../products/apps/rhino/*/*.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" Private="false" /> <!-- Built shells whose described icon Rhino's own loader reads -->
+        <ProjectReference Include="../../../../products/apps/rhino/*/*.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" /> <!-- Built shells whose described icon Rhino's own loader reads -->
     </ItemGroup>
 
     <ItemGroup Label="Rhino Test Host">
