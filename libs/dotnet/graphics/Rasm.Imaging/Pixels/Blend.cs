@@ -51,7 +51,7 @@ public sealed partial class BlendingMode {
     public Option<PixelPass> Mixed(PixelPass input, PixelPass stage, float mix, Seq<Mask> masks) =>
         mix is 0f ? None
         : this == Normal && mix is 1f && masks.IsEmpty ? stage
-        : Composite(input, new PixelPass.Positional(stage, new PositionalOperation.Unpremultiply()).Opaque, mix, masks, PixelAlphaCompositionMode.SrcAtop);
+        : input.Recolored(Composite(input.Straight, stage.Straight, mix, masks.Map(mask => mask with { Matte = mask.Matte | Some(input) })));
 }
 
 public sealed record Mask(MaskOperation Operation, MaskKey Key, Option<PixelPass> Matte, bool Inverted) {

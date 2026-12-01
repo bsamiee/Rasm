@@ -101,6 +101,7 @@ public abstract partial record PositionalOperation {
             crossColor: static cross => [cross.Lowpass],
             channels: static channels => channels.Source.ToSeq(),
             unpremultiply: static _ => [],
+            premultiply: static _ => [],
             edgeSource: static _ => [],
             bokehDepth: static _ => [],
             reciprocal: static _ => []);
@@ -125,6 +126,7 @@ public abstract partial record PositionalOperation {
     }
 
     public sealed record Unpremultiply : PositionalOperation;
+    public sealed record Premultiply : PositionalOperation;
     public sealed record EdgeSource(Filtering.EdgeSource Source) : PositionalOperation;
     public sealed record BokehDepth(Camera Camera, double Cap) : PositionalOperation;
     public sealed record Reciprocal : PositionalOperation;
@@ -193,5 +195,12 @@ public static class KernelCodes {
 public static class Opacity {
     extension(PixelPass pass) {
         public PixelPass Opaque => new PixelPass.Positional(pass, new PositionalOperation.Channels(None, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.One));
+
+        public PixelPass Straight => new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply()).Opaque;
+
+        public PixelPass Recolored(PixelPass color) =>
+            new PixelPass.Positional(
+                new PixelPass.Positional(color, new PositionalOperation.Channels(pass, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha)),
+                new PositionalOperation.Premultiply());
     }
 }
