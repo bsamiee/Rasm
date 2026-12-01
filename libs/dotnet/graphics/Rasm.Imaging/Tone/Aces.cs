@@ -21,5 +21,5 @@ public sealed record AcesRendering {
         (Fault.Unless((float)device.Peak.Nits.ToDouble() is > 0f and < float.PositiveInfinity, ImagingReason.Range, device.Peak), Cone(device.LimitingGamut))
             .Apply((_, cone) => new AcesRendering(device.Peak, device.LimitingGamut, cone)).As();
 
-    private static Fin<Gamut> Cone(Gamut gamut) => Gamut.Of(new(0.8336d, 0.1735d), new(2.3854d, -1.4659d), new(0.087d, -0.125d), gamut.Rgb.WhitePoint);
+    private static Fin<Gamut> Cone(Gamut gamut) => Gamut.Of(new(0.8336d, 0.1735d), new(2.3854d, -1.4659d), new(0.087d, -0.125d), gamut.Configuration.Rgb.WhitePoint);
 }

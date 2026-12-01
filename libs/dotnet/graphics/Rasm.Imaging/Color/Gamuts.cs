@@ -36,7 +36,6 @@ public sealed partial record Gamut : IConvertible<string> {
             string.Join(':', PrimariesForm.Cons(Coordinates(red, green, blue, white).Map(static coordinate => coordinate.ToString(CultureInfo.InvariantCulture))))))) { }
 
     public Configuration Configuration { get; }
-    public RgbConfiguration Rgb => Configuration.Rgb;
     public Matrix4x4 ToXyz { get; }
     public Vector3 Luminance { get; }
 
@@ -48,9 +47,10 @@ public sealed partial record Gamut : IConvertible<string> {
         Validated(red, green, blue, white).Map(static stated => Known.Find(known => Vector256.Sum(Vector256.Abs(known.primaries - stated.primaries)) < 1e-3f).IfNone(stated));
 
     public Fin<Gamut> Inset(Vector3 inset, Vector3 rotation) {
-        Configuration own = new(Rgb, new XyzConfiguration(Rgb.WhitePoint));
-        Chromaticity white = Rgb.WhitePoint.Chromaticity;
-        return Validated(Moved(Rgb.ChromaticityR, inset.X, rotation.X), Moved(Rgb.ChromaticityG, inset.Y, rotation.Y), Moved(Rgb.ChromaticityB, inset.Z, rotation.Z), Rgb.WhitePoint);
+        RgbConfiguration rgb = Configuration.Rgb;
+        Configuration own = new(rgb, new XyzConfiguration(rgb.WhitePoint));
+        Chromaticity white = rgb.WhitePoint.Chromaticity;
+        return Validated(Moved(rgb.ChromaticityR, inset.X, rotation.X), Moved(rgb.ChromaticityG, inset.Y, rotation.Y), Moved(rgb.ChromaticityB, inset.Z, rotation.Z), rgb.WhitePoint);
 
         Chromaticity Moved(Chromaticity primary, double share, double turn) {
             (double sin, double cos) = double.SinCos(double.Atan2(primary.Y - white.Y, primary.X - white.X) + turn);
@@ -111,7 +111,7 @@ public sealed partial record Gamut : IConvertible<string> {
     public Option<CicpColorPrimaries> Cicp { get; private init; }
     private Option<string> Key { get; init; }
 
-    public string ToValue() => Key.IfNone(Rgb.Name);
+    public string ToValue() => Key.IfNone(Configuration.Rgb.Name);
 
     public static Fault<ImagingReason>? Validate(string? value, IFormatProvider? provider, out Gamut? item) => TextValidation.Parsed(value, Read, out item);
 

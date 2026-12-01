@@ -235,10 +235,10 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
         ];
 
         Matrix4x4 colorants = Gamut.Columns(Gamut.Configuration, ColourSpace.RgbLinear, Pcs, ColourSpace.Xyz);
-        Matrix4x4 adaptation = Matrix4x4.Transpose(Gamut.Columns(new Configuration(xyzConfig: new XyzConfiguration(Gamut.Rgb.WhitePoint)), ColourSpace.Xyz, Pcs, ColourSpace.Xyz));
+        Matrix4x4 adaptation = Matrix4x4.Transpose(Gamut.Columns(new Configuration(xyzConfig: new XyzConfiguration(Gamut.Configuration.Rgb.WhitePoint)), ColourSpace.Xyz, Pcs, ColourSpace.Xyz));
         Seq<uint> illuminant = XyzNumber(new Vector3(KnownIlluminants.D50Icc.X, KnownIlluminants.D50Icc.Y, KnownIlluminants.D50Icc.Z));
         Seq<(Seq<IccProfileTag> Tags, byte[] Data)> elements = [
-            ([IccProfileTag.ProfileDescription], MultiLocalizedUnicode(string.Join(' ', Gamut.Rgb.Name, Transfer.ToValue()))),
+            ([IccProfileTag.ProfileDescription], MultiLocalizedUnicode(string.Join(' ', Gamut.Configuration.Rgb.Name, Transfer.ToValue()))),
             ([IccProfileTag.Copyright], MultiLocalizedUnicode("No copyright")),
             ([IccProfileTag.MediaWhitePoint], Element(IccTypeSignature.Xyz, illuminant)),
             ([IccProfileTag.ChromaticAdaptation], Element(IccTypeSignature.S15Fixed16Array, [.. XyzNumber(adaptation.X.AsVector3()), .. XyzNumber(adaptation.Y.AsVector3()), .. XyzNumber(adaptation.Z.AsVector3())])),

@@ -97,9 +97,9 @@ public abstract partial record ImageFile {
                 compression: Codec == ExrCompression.Pxr24 && !layers.ForAll(static layer => layer.Channels.Color) ? Compression.ZIP : Codec.Method,
                 displayWindow: new Box2i(0, 0, canvas.Width - 1, canvas.Height - 1),
                 name: Multipart ? layers[0].Name.ValueUnsafe() : null,
-                chromaticities: Gamut.Filter(static gamut => gamut.InteropId.IsNone).Map(static gamut => new Chromaticities(
-                    (float)gamut.Rgb.ChromaticityR.X, (float)gamut.Rgb.ChromaticityR.Y, (float)gamut.Rgb.ChromaticityG.X, (float)gamut.Rgb.ChromaticityG.Y,
-                    (float)gamut.Rgb.ChromaticityB.X, (float)gamut.Rgb.ChromaticityB.Y, (float)gamut.Rgb.WhitePoint.Chromaticity.X, (float)gamut.Rgb.WhitePoint.Chromaticity.Y)).ToNullable(),
+                chromaticities: Gamut.Filter(static gamut => gamut.InteropId.IsNone).Map(static gamut => gamut.Configuration.Rgb).Map(static rgb => new Chromaticities(
+                    (float)rgb.ChromaticityR.X, (float)rgb.ChromaticityR.Y, (float)rgb.ChromaticityG.X, (float)rgb.ChromaticityG.Y,
+                    (float)rgb.ChromaticityB.X, (float)rgb.ChromaticityB.Y, (float)rgb.WhitePoint.Chromaticity.X, (float)rgb.WhitePoint.Chromaticity.Y)).ToNullable(),
                 attributes: text.Map(static attribute => new HeaderAttribute(attribute.Name, "string", Encoding.UTF8.GetBytes(attribute.Text))))
                 .WithFloatAttribute("utcOffset", (float)-metadata.Created.Offset.TotalSeconds)
                 .WithFloatAttribute("xDensity", (float)metadata.Density);

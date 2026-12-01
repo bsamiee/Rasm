@@ -113,7 +113,7 @@ internal static class Exports {
                 OptionSpecs.Of(nameof(choice.Size), OptionType.Integer(2, 256), choice.Size, size => kit.Advance(choice with { Size = size })),
                 OptionSpecs.Of(nameof(choice.Low), OptionType.Number(-24d, 16d), choice.Low, low => kit.Advance(choice with { Low = (float)low })),
                 OptionSpecs.Of(nameof(choice.Span), OptionType.Number(1d, 40d), choice.Span, span => kit.Advance(choice with { Span = (float)span })),
-                OptionSpecs.Of(nameof(choice.Gamut), OptionType.List(Gamut.Known, static gamut => gamut.Rgb.Name), choice.Gamut, gamut => kit.Advance(choice with { Gamut = gamut })),
+                OptionSpecs.Of(nameof(choice.Gamut), OptionType.List(Gamut.Known, static gamut => gamut.Configuration.Rgb.Name), choice.Gamut, gamut => kit.Advance(choice with { Gamut = gamut })),
                 Literal(doc, nameof(Transfer), choice.Transfer.ToValue(), text => Transfer.Read(text).Map(transfer => choice with { Transfer = transfer }), kit),
                 OptionSpecs.Of(nameof(choice.Format), OptionType.List(toSeq(LutFormat.Items), static format => format.Key), choice.Format, format => kit.Advance(choice with { Format = format })),
             ],
