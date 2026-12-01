@@ -41,10 +41,11 @@ foreach(library IN ITEMS RhCore OpenNURBS RhMaterialEditor)
 endforeach()
 target_include_directories(rhino_sdk_cpp::RhCore INTERFACE "${rhino_sdk_cpp_INCLUDE_DIR}")
 target_compile_definitions(rhino_sdk_cpp::RhCore INTERFACE "$<$<COMPILE_LANGUAGE:OBJCXX>:$<IF:$<CONFIG:Debug>,${rhino_sdk_cpp_Debug_DEFINITIONS},${rhino_sdk_cpp_Release_DEFINITIONS}>>")
-target_compile_options(
-    rhino_sdk_cpp::RhCore
-    INTERFACE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;-fno-operator-names;-includerhinoSdkStdafxPreamble.h;-includerhinoSdk.h;-includeRhRdkHeaders.h;-includerhinoSdkChecks.h>"
-)
+target_compile_options(rhino_sdk_cpp::RhCore INTERFACE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;-fno-operator-names>")
+foreach(header IN ITEMS rhinoSdkStdafxPreamble.h rhinoSdk.h RhRdkHeaders.h rhinoSdkChecks.h)
+    target_precompile_headers(rhino_sdk_cpp::RhCore INTERFACE "$<$<COMPILE_LANGUAGE:OBJCXX>:<${header}$<ANGLE-R>>")
+    target_compile_options(rhino_sdk_cpp::RhCore INTERFACE "$<$<AND:$<COMPILE_LANGUAGE:OBJCXX>,$<BOOL:$<TARGET_PROPERTY:DISABLE_PRECOMPILE_HEADERS>>>:-include${header}>")
+endforeach()
 target_link_options(rhino_sdk_cpp::RhCore INTERFACE -fobjc-link-runtime)
 target_link_libraries(rhino_sdk_cpp::RhCore INTERFACE rhino_sdk_cpp::OpenNURBS macos_sdk::Foundation)
 target_link_libraries(rhino_sdk_cpp::RhMaterialEditor INTERFACE rhino_sdk_cpp::RhCore)

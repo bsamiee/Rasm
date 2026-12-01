@@ -473,7 +473,7 @@ Objective-C++ units build in `xcode` under ARC, follow every rule above, and hol
 ### [13.2]-[RHINO]
 
 Rhino code builds in `xcode` against `rhino_sdk_cpp`'s newest tag, which mise installs at `RHINO_SDK_CPP_ROOT` apart from RhinoCommon's NuGet pin, so native features run in the tag's Rhino version, at its service release or later:
-- SDK headers enter as system headers through the imported target's force-included preamble, never a wrapper header
+- SDK headers enter as system headers through the imported target's precompiled header, never a wrapper header
 - Units are Objective-C++ with `-fno-operator-names`, which the SDK's `Base.xcconfig` sets to keep `or` from being a reserved word
 - Native code covers what RhinoCommon cannot reach, and a capability C# reaches stays in C#
 - SDK types (`ON_3dPoint`, `ON_wString`, `ON_SimpleArray`) appear at SDK calls and convert to C face aggregates in one unit per concept

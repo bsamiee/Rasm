@@ -86,16 +86,20 @@ RasmRhinoStatus rasm_rhino_display_metal(void* _Nonnull pipeline, RasmRhinoMetal
 - Such a class is no `std::bit_cast` source, `ON_SimpleArray` element, or face aggregate
 - ARC retains a returned value as its `return` evaluates, before leaving each scope, so a function returns from inside `@autoreleasepool` with its result alive
 - Framework headers the SDK leaves out enter through `#import <Framework/Framework.h>`, and a unit calling a framework class or function links its `macos_sdk::<Framework>` imported target
-- `IRhRdkRenderWindow.h` imports `<Metal/Metal.h>` into every Rhino unit through the force-included `RhRdkHeaders.h`
+- `IRhRdkRenderWindow.h` imports `<Metal/Metal.h>` into every Rhino unit through `RhRdkHeaders.h`
 - `.config/cmake/package.cmake` gives each Objective-C++ member unit `-fobjc-arc` with its ARC and selector warnings
 
 ## [03]-[RHINO_BUILD]
 
 Rhino units compile with settings McNeel's `XCConfig` files give plug-ins, which `.config/cmake/Findrhino_sdk_cpp.cmake` reads from `$RHINO_SDK_CPP_ROOT`, where mise installs the newest `rhino_sdk_cpp` tag:
 - RhinoCommon keeps its NuGet `RhinoVersion` apart from that tag, so a native feature requires the tag's Rhino release
-- `Base.xcconfig` compiles every source as Objective-C++ (`GCC_INPUT_FILETYPE = sourcecode.cpp.objcpp`) under ARC, and `rhino_sdk_cpp::RhCore` carries `-fobjc-arc`, `-fno-operator-names`, and its force-includes to `OBJCXX` units alone, so every Rhino unit is a `.mm` file
+- `Base.xcconfig` compiles every source as Objective-C++ (`GCC_INPUT_FILETYPE = sourcecode.cpp.objcpp`) under ARC, and `rhino_sdk_cpp::RhCore` gives `OBJCXX` units alone `-fobjc-arc`, `-fno-operator-names`, and its SDK headers, so every Rhino unit is a `.mm` file
 - `-fno-operator-names` keeps `or` from being a reserved word, as `Base.xcconfig` states, so `and`, `or`, and `not` are identifiers in Rhino units and code spells `&&`, `||`, and `!`
-- Force-includes name `rhinoSdkStdafxPreamble.h`, `rhinoSdk.h`, `RhRdkHeaders.h`, and `rhinoSdkChecks.h` in `README.md`'s order, and `rhinoSdkStdafxPreamble.h` stops a build with `#error` where an MFC header precedes it
+- `rhino_sdk_cpp::RhCore` precompiles `rhinoSdkStdafxPreamble.h`, `rhinoSdk.h`, `RhRdkHeaders.h`, and `rhinoSdkChecks.h` in `README.md`'s order
+- `rhinoSdkStdafxPreamble.h` stops a build with `#error` where an MFC header precedes it
+- Targets turning `DISABLE_PRECOMPILE_HEADERS` on take the four headers as `-include` options, CMake's header set verification targets included
+- Preset `tidy` sets `CMAKE_DISABLE_PRECOMPILE_HEADERS`, as LLVM's `clang-tidy` refuses a precompiled header Apple clang writes
+- McNeel's `README.md` sample force-includes the four headers, as `target_precompile_headers` conflicts with its `-x objective-c++` under the Xcode generator
 - Defines come from the `GCC_PREPROCESSOR_DEFINITIONS` row of `Debug.xcconfig` under `Debug` and of `Release.xcconfig` elsewhere, read at configure time, `Debug` adding `_DEBUG=1` and `ON__DEBUG` and `Release` adding `NDEBUG=1`, and code tests none of them
 - `RHINO_SDK_VERSION` and `RHINO_SDK_SERVICE_RELEASE` exist after `#define RHINO__SDK__VERSION__DEFINITION__`, `#include "rhinoSdkVersion.h"`, and `#undef RHINO__SDK__VERSION__DEFINITION__`, the form `rhinoSdkPlugInDeclare.h` writes, as `rhinoSdkVersion.h` stops with `#error` otherwise
 - Running values of both come from `RhinoSdkVersion()` and `RhinoSdkServiceRelease()` of `rhinoSdkUtilities.h`

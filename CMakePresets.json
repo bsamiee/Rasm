@@ -31,7 +31,8 @@
             "hidden": true,
             "cacheVariables": {
                 "CMAKE_CXX_CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.config/.clang-tidy;--format-style=file:${sourceDir}/.config/.clang-format",
-                "CMAKE_OBJCXX_CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.config/.clang-tidy;--format-style=file:${sourceDir}/.config/.clang-format"
+                "CMAKE_OBJCXX_CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.config/.clang-tidy;--format-style=file:${sourceDir}/.config/.clang-format",
+                "CMAKE_DISABLE_PRECOMPILE_HEADERS": true
             }
         },
         { "name": "default", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
