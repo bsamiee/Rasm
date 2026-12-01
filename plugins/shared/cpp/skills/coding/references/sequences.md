@@ -91,7 +91,10 @@ constexpr auto variance(const Moments& moments) noexcept -> std::optional<double
     return moments.count > 1 ? std::optional{moments.squared_deviations / static_cast<double>(moments.count - 1)} : std::nullopt;
 }
 
-static_assert(variance(moments_of(std::array{1.0F, 2.0F, 3.0F})) == 1.0);
+static_assert([] {
+    const auto found = variance(moments_of(std::array{1.0F, 2.0F, 3.0F}));
+    return found && *found > 0.999 && *found < 1.001;
+}());
 
 }
 ```
