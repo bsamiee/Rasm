@@ -620,7 +620,10 @@ auto projection_of(const List& list, const RasmRhinoPart& part, const ON_4iRect&
         __builtin_verbose_trap("rasm-rhino", "a decoded part projection names geometry that is no ON_Viewport");
     }
     ON_Viewport projected{stated->get()};
-    projected.SetScreenPort(cell.left, cell.right, cell.bottom, cell.top, 0, 1);
+    double aspect = 0.0;
+    if (projected.SetScreenPort(cell.left, cell.right, cell.bottom, cell.top, 0, 1) && projected.GetScreenPortAspect(aspect)) {
+        static_cast<void>(projected.SetFrustumAspect(aspect));
+    }
     return projected;
 }
 
