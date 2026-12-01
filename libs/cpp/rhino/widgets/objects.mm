@@ -91,13 +91,8 @@ auto DefinedWidget::CopyFrom(const ON_Object* source) -> bool {
         return false;
     }
     CRhinoWidget::operator=(*other);
-    const bool attached = engine_->attached(*this);
-    engine_->detach(*this);
-    engine_ = other->engine_;
+    share(*this, engine_, other->engine_);
     frame_ = other->frame_;
-    if (attached) {
-        engine_->attach(*this);
-    }
     return true;
 }
 

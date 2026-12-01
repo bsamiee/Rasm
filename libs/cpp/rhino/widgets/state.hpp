@@ -44,16 +44,9 @@ struct Text {
     double height;
 };
 
-struct PlaneTexture {
-    ON_Plane plane;
-    ON_Texture texture;
-    ON_Interval x;
-    ON_Interval y;
-    double transparency;
-};
-
-struct SphereTexture {
-    ON_Sphere sphere;
+template <typename Surface>
+struct SurfaceTexture {
+    Surface surface;
     ON_Texture texture;
     ON_Interval horizontal;
     ON_Interval vertical;
@@ -104,8 +97,23 @@ struct Axes {
     ON_Xform xform;
 };
 
-using Shape = std::
-    variant<ON_Line, Arrow, DottedLine, ON_Arc, ON_Circle, ON_Ellipse, ClippingPlane, Text, PlaneTexture, SphereTexture, CylinderTexture, CylinderCapTexture, Box, Plane, Cylinder, Ellipsoid, Axes>;
+using Shape = std::variant<ON_Line,
+                           Arrow,
+                           DottedLine,
+                           ON_Arc,
+                           ON_Circle,
+                           ON_Ellipse,
+                           ClippingPlane,
+                           Text,
+                           SurfaceTexture<ON_Plane>,
+                           SurfaceTexture<ON_Sphere>,
+                           CylinderTexture,
+                           CylinderCapTexture,
+                           Box,
+                           Plane,
+                           Cylinder,
+                           Ellipsoid,
+                           Axes>;
 
 struct Primitive {
     Shape shape;
@@ -463,6 +471,17 @@ template <typename Derived, typename Base>
     requires std::derived_from<std::remove_const_t<Derived>, std::remove_const_t<Base>>
 auto kind_of(Base& object [[clang::lifetimebound]], const ON_ClassId& identity) -> std::optional<Derived&> {
     return object.IsKindOf(&identity) ? std::optional<Derived&>{static_cast<Derived&>(object)} : std::nullopt;
+}
+
+template <typename EngineType, typename Object>
+    requires requires(EngineType& engine, Object& object) { engine.attach(object); }
+auto share(Object& object, std::shared_ptr<EngineType>& engine, const std::shared_ptr<EngineType>& other) -> void {
+    const bool attached = engine->attached(object);
+    engine->detach(object);
+    engine = other;
+    if (attached) {
+        engine->attach(object);
+    }
 }
 
 inline auto grip_at(const WidgetDefinition& definition [[clang::lifetimebound]], int index) -> std::optional<const Grip&> {

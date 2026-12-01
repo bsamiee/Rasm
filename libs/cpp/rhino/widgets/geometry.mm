@@ -146,16 +146,20 @@ struct Emitter {
         }
     }
 
-    auto operator()(const PlaneTexture& texture) const -> void {
-        const std::optional<ON_Plane> plane = place(placement, texture.plane);
+    auto operator()(const SurfaceTexture<ON_Plane>& texture) const -> void {
+        const std::optional<ON_Plane> plane = place(placement, texture.surface);
         if (texture_cache && plane) {
-            texture_cache->AddTexture(
-                *plane, scale(texture.x, stretch_of(placement, texture.plane.xaxis)), scale(texture.y, stretch_of(placement, texture.plane.yaxis)), texture.texture, object, texture.transparency);
+            texture_cache->AddTexture(*plane,
+                                      scale(texture.horizontal, stretch_of(placement, texture.surface.xaxis)),
+                                      scale(texture.vertical, stretch_of(placement, texture.surface.yaxis)),
+                                      texture.texture,
+                                      object,
+                                      texture.transparency);
         }
     }
 
-    auto operator()(const SphereTexture& texture) const -> void {
-        const std::optional<ON_Sphere> sphere = place(placement, texture.sphere);
+    auto operator()(const SurfaceTexture<ON_Sphere>& texture) const -> void {
+        const std::optional<ON_Sphere> sphere = place(placement, texture.surface);
         if (texture_cache && sphere) {
             texture_cache->AddTexture(*sphere, texture.horizontal[0], texture.horizontal[1], texture.vertical[0], texture.vertical[1], texture.texture, object, texture.transparency);
         }

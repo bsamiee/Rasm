@@ -108,27 +108,21 @@ auto text_shape_of(const RasmRhinoWidgetText& face) -> std::expected<Text, Refus
                       positive(face.height));
 }
 
-auto plane_texture_of(const RasmRhinoWidgetPlaneTexture& face, std::span<const ON_Texture> textures) -> std::expected<PlaneTexture, Refusal> {
+template <typename Surface, typename Face>
+    requires requires(const Face& face) {
+        { face.texture } -> std::convertible_to<std::uint32_t>;
+        { face.transparency } -> std::convertible_to<double>;
+    }
+auto surface_texture_of(const Face& face, std::span<const ON_Texture> textures, const std::expected<Surface, Refusal>& surface, const RasmRhinoInterval& horizontal, const RasmRhinoInterval& vertical)
+    -> std::expected<SurfaceTexture<Surface>, Refusal> {
     return build_from(
-        [](const ON_Plane& plane, const ON_Texture& texture, const ON_Interval& horizontal, const ON_Interval& vertical, double transparency) {
-            return PlaneTexture{.plane = plane, .texture = texture, .x = horizontal, .y = vertical, .transparency = transparency};
+        [](const Surface& held, const ON_Texture& texture, const ON_Interval& across, const ON_Interval& along, double transparency) {
+            return SurfaceTexture<Surface>{.surface = held, .texture = texture, .horizontal = across, .vertical = along, .transparency = transparency};
         },
-        plane_of(face.plane),
+        surface,
         pick(textures, face.texture),
-        interval_of(face.x),
-        interval_of(face.y),
-        transparency_of(face.transparency));
-}
-
-auto sphere_texture_of(const RasmRhinoWidgetSphereTexture& face, std::span<const ON_Texture> textures) -> std::expected<SphereTexture, Refusal> {
-    return build_from(
-        [](const ON_Sphere& sphere, const ON_Texture& texture, const ON_Interval& horizontal, const ON_Interval& vertical, double transparency) {
-            return SphereTexture{.sphere = sphere, .texture = texture, .horizontal = horizontal, .vertical = vertical, .transparency = transparency};
-        },
-        sphere_of(face.sphere),
-        pick(textures, face.texture),
-        interval_of(face.horizontal),
-        interval_of(face.vertical),
+        interval_of(horizontal),
+        interval_of(vertical),
         transparency_of(face.transparency));
 }
 
@@ -194,9 +188,9 @@ auto shape_of(const RasmRhinoWidgetPrimitive& face, std::span<const ON_Texture> 
     case RasmRhinoWidgetPrimitiveKindText:
         return text_shape_of(shape.text);
     case RasmRhinoWidgetPrimitiveKindPlaneTexture:
-        return plane_texture_of(shape.plane_texture, textures);
+        return surface_texture_of(shape.plane_texture, textures, plane_of(shape.plane_texture.plane), shape.plane_texture.x, shape.plane_texture.y);
     case RasmRhinoWidgetPrimitiveKindSphereTexture:
-        return sphere_texture_of(shape.sphere_texture, textures);
+        return surface_texture_of(shape.sphere_texture, textures, sphere_of(shape.sphere_texture.sphere), shape.sphere_texture.horizontal, shape.sphere_texture.vertical);
     case RasmRhinoWidgetPrimitiveKindCylinderTexture:
         return cylinder_texture_of(shape.cylinder_texture, textures);
     case RasmRhinoWidgetPrimitiveKindCylinderCapTexture:

@@ -38,12 +38,7 @@ auto DefinedPhantomObject::CopyFrom(const ON_Object* source) -> bool {
         return false;
     }
     CRhinoPhantomObject::operator=(*other);
-    const bool attached = engine_->attached(*this);
-    engine_->detach(*this);
-    engine_ = other->engine_;
-    if (attached) {
-        engine_->attach(*this);
-    }
+    share(*this, engine_, other->engine_);
     return true;
 }
 
