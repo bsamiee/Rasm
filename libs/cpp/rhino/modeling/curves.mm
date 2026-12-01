@@ -50,8 +50,7 @@ extern "C" RasmRhinoStatus rasm_rhino_modeling_curve_offset_normal(const void* _
     return status_of(build_from(offset_normal,
                                 cast<ON_Surface>(*static_cast<const ON_Geometry*>(surface)),
                                 cast<ON_NurbsCurve>(*static_cast<const ON_Geometry*>(curve)),
-                                cast<ON_NurbsCurve>(*static_cast<const ON_Geometry*>(heights)))
-                         .and_then(std::identity{}),
+                                cast<ON_NurbsCurve>(*static_cast<const ON_Geometry*>(heights))),
                      *offset);
 }
 

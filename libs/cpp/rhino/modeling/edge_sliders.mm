@@ -115,8 +115,7 @@ extern "C" RasmRhinoStatus rasm_rhino_modeling_edge_slider_create(const void* _N
                                                                   RasmRhinoEdgeSlider* _Nullable* _Nonnull slider) noexcept {
     return status_of(
         build_from(
-            std::bind_front(create_slider, std::cref(*static_cast<const ON_Geometry*>(geometry))), elements_of(edges, edge_count), elements_of(vertices, vertex_count), number_of(minimum_edge_length))
-            .and_then(std::identity{}),
+            std::bind_front(create_slider, std::cref(*static_cast<const ON_Geometry*>(geometry))), elements_of(edges, edge_count), elements_of(vertices, vertex_count), number_of(minimum_edge_length)),
         *slider);
 }
 
@@ -129,7 +128,7 @@ rasm_rhino_modeling_edge_slider_pick_read(const RasmRhinoEdgeSlider* _Nonnull sl
 
 extern "C" RasmRhinoStatus
 rasm_rhino_modeling_edge_slider_slide(RasmRhinoEdgeSlider* _Nonnull slider, uint8_t across, uint8_t absolute, double amount, double smoothness, void* _Nullable* _Nonnull slid) noexcept {
-    return status_of(build_from(std::bind_front(slide_edges, std::ref(*slider), across != 0U, absolute != 0U), number_of(amount), number_of(smoothness)).and_then(std::identity{}), *slid);
+    return status_of(build_from(std::bind_front(slide_edges, std::ref(*slider), across != 0U, absolute != 0U), number_of(amount), number_of(smoothness)), *slid);
 }
 
 }

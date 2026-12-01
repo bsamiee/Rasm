@@ -533,21 +533,20 @@ auto strings_of(std::span<const std::uint16_t> characters, std::vector<RasmRhino
 
 auto font_of(const Rows& rows, const RasmRhinoFont& font) -> std::expected<std::reference_wrapper<const ON_Font>, Refusal> {
     return build_from(
-               [&rows, &font](ON_Font::Weight weight, ON_Font::Style style, ON_Font::Stretch stretch) {
-                   return present(ON_Font::GetManagedFont(static_cast<const wchar_t*>(text_of(rows, font.family)),
-                                                          weight,
-                                                          style,
-                                                          stretch,
-                                                          ON_Font::Default.IsUnderlined(),
-                                                          ON_Font::Default.IsStrikethrough(),
-                                                          ON_FontMetrics::DefaultLineFeedRatio,
-                                                          ON_Font::Default.LogfontCharSet()),
-                                  Refusal::Invalid);
-               },
-               from_unsigned<&ON_Font::FontWeightFromUnsigned>(font.weight),
-               from_unsigned<&ON_Font::FontStyleFromUnsigned>(font.style),
-               from_unsigned<&ON_Font::FontStretchFromUnsigned>(font.stretch))
-        .and_then(std::identity{});
+        [&rows, &font](ON_Font::Weight weight, ON_Font::Style style, ON_Font::Stretch stretch) {
+            return present(ON_Font::GetManagedFont(static_cast<const wchar_t*>(text_of(rows, font.family)),
+                                                   weight,
+                                                   style,
+                                                   stretch,
+                                                   ON_Font::Default.IsUnderlined(),
+                                                   ON_Font::Default.IsStrikethrough(),
+                                                   ON_FontMetrics::DefaultLineFeedRatio,
+                                                   ON_Font::Default.LogfontCharSet()),
+                           Refusal::Invalid);
+        },
+        from_unsigned<&ON_Font::FontWeightFromUnsigned>(font.weight),
+        from_unsigned<&ON_Font::FontStyleFromUnsigned>(font.style),
+        from_unsigned<&ON_Font::FontStretchFromUnsigned>(font.stretch));
 }
 
 auto decode_text(Rows rows, const RasmRhinoDisplayList& face) -> std::expected<Rows, Refusal> {

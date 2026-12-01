@@ -27,6 +27,12 @@ struct Overloaded : Cases... {
     using Cases::operator()...;
 };
 
+template <typename Value>
+concept Outcome = requires { typename Value::value_type; } && std::same_as<Value, std::expected<typename Value::value_type, Refusal>>;
+
+template <typename Value>
+using OutcomeOf = std::conditional_t<Outcome<Value>, Value, std::expected<Value, Refusal>>;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 template <typename Face, typename Sdk>
@@ -92,12 +98,12 @@ auto decode_each(std::span<const Element> elements, Decode decode) -> std::expec
 
 // --- [AGGREGATES]
 
-template <typename Build, typename... Values>
+template <typename Build, typename... Values, typename Built = OutcomeOf<std::invoke_result_t<Build&, Values...>>>
     requires std::invocable<Build&, Values...>
-auto build_from(Build build, std::expected<Values, Refusal>... parts) -> std::expected<std::invoke_result_t<Build&, Values...>, Refusal> {
+auto build_from(Build build, std::expected<Values, Refusal>... parts) -> Built {
     const std::array<std::optional<Refusal>, sizeof...(Values)> refusals{(parts ? std::optional<Refusal>{} : std::optional{parts.error()})...};
     const auto refused = std::ranges::find_if(refusals, [](const std::optional<Refusal>& refusal) { return refusal.has_value(); });
-    return refused == refusals.end() ? std::expected<std::invoke_result_t<Build&, Values...>, Refusal>{std::invoke(build, *std::move(parts)...)} : std::unexpected{**refused};
+    return refused == refusals.end() ? Built{std::invoke(build, *std::move(parts)...)} : std::unexpected{**refused};
 }
 
 // --- [ENUMERATIONS]

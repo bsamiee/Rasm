@@ -341,15 +341,14 @@ auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResi
     const std::shared_ptr<display::State>& display = session.display;
     return display->lists.find(list).and_then([&](const std::shared_ptr<display::List>&) {
         return build_from(
-                   [&](CRhinoDoc& document, std::span<const RasmRhinoUuid> associated) {
-                       return display->hosts.add([&](RasmRhinoHandle) {
-                           const std::shared_ptr<Residence> residence = residence_of(session, list, resident, document, associated);
-                           return insert(document, residence, *session.widgets).transform(std::bind_front(resident_of, residence));
-                       });
-                   },
-                   document_of(resident.document),
-                   elements_of(resident.associated, resident.associated_count))
-            .and_then([](std::expected<RasmRhinoHandle, Refusal> added) { return added; });
+            [&](CRhinoDoc& document, std::span<const RasmRhinoUuid> associated) {
+                return display->hosts.add([&](RasmRhinoHandle) {
+                    const std::shared_ptr<Residence> residence = residence_of(session, list, resident, document, associated);
+                    return insert(document, residence, *session.widgets).transform(std::bind_front(resident_of, residence));
+                });
+            },
+            document_of(resident.document),
+            elements_of(resident.associated, resident.associated_count));
     });
 }
 
