@@ -16,42 +16,22 @@ typedef enum RasmRhinoEventKind {
     RasmRhinoEventKindDeleteLayerCheck,
     RasmRhinoEventKindAliasTable,
     RasmRhinoEventKindObjectReplaced,
-    RasmRhinoEventKindTransformObject,
-    RasmRhinoEventKindAfterTransformObject,
     RasmRhinoEventKindChangeObjectSelectState,
-    RasmRhinoEventKindSetActiveDetailObject,
-    RasmRhinoEventKindDisplayModeChanged,
     RasmRhinoEventKindDisplayModeSettingsChanged,
     RasmRhinoEventKindBeforePostReadViewUpdate,
-    RasmRhinoEventKindAfterPostReadViewUpdate,
-    RasmRhinoEventKindIsIdle,
     RasmRhinoEventKindModelessUserInterfaceDocChanged,
     RasmRhinoEventKindTargetDocChanged,
-    RasmRhinoEventKindPlugInSettingsChanged,
     RasmRhinoEventKindUiFileOpen,
     RasmRhinoEventKindUiFileClosed,
     RasmRhinoEventKindUiFileMacroNew,
     RasmRhinoEventKindUiFileMacroDelete,
     RasmRhinoEventKindUiFileMacroModified,
-    RasmRhinoEventKindMainLoop,
-    RasmRhinoEventKindViewModified,
-    RasmRhinoEventKindDocUserStringChanged,
-    RasmRhinoEventKindPageViewPropertiesChanged,
-    RasmRhinoEventKindViewEnableDrawingChanged,
-    RasmRhinoEventKindObjectAnalysisModeChanged,
-    RasmRhinoEventKindDocSectionStyleTableChanged,
-    RasmRhinoEventKindDocMarkupTableChanged,
-    RasmRhinoEventKindDocMarkupViewChanged,
-    RasmRhinoEventKindDocPageViewGroupTableChanged,
-    RasmRhinoEventKindWorksessionFile,
     RasmRhinoEventKindLazyTimer,
     RasmRhinoEventKindRenderingSettingsChanged,
     RasmRhinoEventKindPostEffectSettingsChanged,
     RasmRhinoEventKindDisplayUpdateBegin,
     RasmRhinoEventKindDisplayUpdateEnded,
-    RasmRhinoEventKindUndoRedoBegin,
     RasmRhinoEventKindUserDataTransformed,
-    RasmRhinoEventKindSelectionChanged,
     RasmRhinoEventKindContentRenaming,
     RasmRhinoEventKindContentNotesChanging,
     RasmRhinoEventKindContentNotesChanged,
@@ -74,12 +54,9 @@ typedef enum RasmRhinoEventKind {
     RasmRhinoEventKindTextureMappingTable,
     RasmRhinoEventKindModifyObjectTextureMapping,
     RasmRhinoEventKindCustomRenderMeshesChanged,
-    RasmRhinoEventKindDecalAdded,
-    RasmRhinoEventKindDecalDeleted,
-    RasmRhinoEventKindDecalModified,
+    RasmRhinoEventKindDecalChanged,
     RasmRhinoEventKindAsynchronousBakingCompleted,
     RasmRhinoEventKindPostEffectParamChanged,
-    RasmRhinoEventKindDecalUserDataTransformed,
     RasmRhinoEventKindRenderWindowChannel,
     RasmRhinoEventKindRenderWindowSessionState,
     RasmRhinoEventKindRenderWindowPostEffectProgress,
@@ -134,7 +111,6 @@ typedef enum RasmRhinoContentKind {
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct RasmRhinoEvent {
-    RasmRhinoXform xform;
     const RasmRhinoUuid* _Nullable ids;
     const uint32_t* _Nullable numbers;
     const uint16_t* _Nullable text;
@@ -143,11 +119,13 @@ typedef struct RasmRhinoEvent {
     size_t number_count;
     size_t text_count;
     size_t layer_count;
+    size_t split;
     RasmRhinoUuid id;
     uint32_t document;
+    uint32_t serial;
     uint32_t value;
+    uint32_t previous;
     int32_t index;
-    RasmRhinoEventKind kind;
     uint8_t flag;
 } RasmRhinoEvent;
 

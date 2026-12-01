@@ -19,7 +19,6 @@ namespace rasm::rhino::events {
 
 struct Watch {
     std::array<std::uint8_t, sizeof(ON_UUID)> product;
-    std::array<std::uint8_t, sizeof(ON_UUID)> subject;
     RasmRhinoEventKind kind;
     RasmRhinoHeadlessFlags headless;
 
