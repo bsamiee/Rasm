@@ -48,7 +48,7 @@ describe.each([McpProtocol.v2025_11_25, McpProtocol.v2026_07_28])('upstream spea
             const greeted = yield* client.getPrompt({ name: 'greet', arguments: { who: 'there' } });
             assert.deepStrictEqual<unknown>(
                 {
-                    called: [called[0]?.startsWith('handle ') ?? false, called[2]],
+                    called: [called[0]?.startsWith('handle: ') ?? false, called[2]],
                     read: Array.map(Array.flatMap(read, Struct.get('contents')), (content) => [content.uri, 'text' in content ? content.text : undefined]),
                     completed: Array.map(completed, ({ completion }) => completion.values.toSorted()),
                     greeted: Array.map(greeted.messages, ({ content }) => ('text' in content ? content.text : undefined)),
@@ -134,7 +134,7 @@ describe('upstream session', () => {
         'lists nothing at once while its endpoint has not answered',
         Effect.fnUntraced(
             function* () {
-                const first = yield* Stream.runHead(Upstream.fromHttp({ peer: PEER, endpoint: Effect.never })).pipe(Effect.timeoutOrElse({ duration: SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(PEER, `the upstream source listed nothing after ${Duration.format(SETTLED)}`)) }));
+                const first = yield* Stream.runHead(Upstream.fromHttp({ peer: PEER, endpoint: Effect.never, refresh: Duration.infinity })).pipe(Effect.timeoutOrElse({ duration: SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(PEER, `the upstream source listed nothing after ${Duration.format(SETTLED)}`)) }));
                 assert.deepStrictEqual(first, Option.some([]));
             },
             Effect.provide([FetchHttpClient.layer, layerSecureRandom]),

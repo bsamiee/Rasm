@@ -235,9 +235,9 @@ const proxied = Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapt
     const [token, rejected] = [MutableRef.make('first'), MutableRef.make(0)];
     const handler = MutableRef.make((yield* upstream(protocol, token, rejected)).handler);
     const fetch: typeof globalThis.fetch = (input, init) => MutableRef.get(handler)(new Request(input, init));
-    const proxy = Layer.effectDiscard(Upstream.serve([Upstream.fromHttp({ peer: PEER, endpoint: Effect.sync(() => ({ url: UPSTREAM, headers: { authorization: `Bearer ${MutableRef.get(token)}` } })), filters, presence })], { route: (peers) => Effect.succeed(Array.headNonEmpty(peers)) })).pipe(
-        Layer.provide([FetchHttpClient.layer, Layer.succeed(FetchHttpClient.Fetch, fetch), layerSecureRandom]),
-    );
+    const proxy = Layer.effectDiscard(
+        Upstream.serve([Upstream.fromHttp({ peer: PEER, endpoint: Effect.sync(() => ({ url: UPSTREAM, headers: { authorization: `Bearer ${MutableRef.get(token)}` } })), refresh: Duration.infinity, filters, presence })], { route: (peers) => Effect.succeed(Array.headNonEmpty(peers)) }),
+    ).pipe(Layer.provide([FetchHttpClient.layer, Layer.succeed(FetchHttpClient.Fetch, fetch), layerSecureRandom]));
     const { client } = yield* connected(proxy);
     yield* relisted(client, client.listResources(), ({ resources }) => resources.some(({ uri }) => uri === 'upstream://note'));
     return { client, token, rejected, restart: Effect.map(upstream(protocol, token, rejected), ({ handler: next }) => MutableRef.set(handler, next)) };

@@ -25,7 +25,7 @@ const linked = Effect.fnUntraced(function* (silent: readonly Stream.Stream<reado
     const offers = (name: string) => relisted(client, names(client), Array.contains(name));
     yield* offers('unique');
     const [issued] = lines(yield* client.callTool({ name: 'test_simple_text', arguments: {} }));
-    const handle = yield* Effect.fromNullishOr(issued?.split(' ')[1]);
+    const handle = yield* Effect.fromNullishOr(issued?.match(/^handle: (?<id>[^,]+), /u)?.groups?.['id']);
     return { client, handle, offers };
 });
 

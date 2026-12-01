@@ -6,7 +6,7 @@ import { Called, lines, opened, STATE } from '#/fixtures';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROTOCOL = McpProtocol.v2026_07_28;
-const ISSUED = /^handle [\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12} holds your state, pass it on later calls$/u;
+const ISSUED = /^handle: (?<handle>[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}), pass on later calls$/u;
 const INVALID_PARAMS = -32_602;
 const CALLS = {
     test_simple_text: [{}, ['text']],
@@ -27,7 +27,7 @@ const Listed = Schema.Struct({ result: Schema.Struct({ tools: Schema.Array(Schem
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const refusal = (message: unknown) => Effect.map(Schema.decodeUnknownEffect(Refused)(message), ({ error }) => error.code);
-const named = (line: string | undefined) => line?.split(' ')[1] ?? '';
+const named = (line: string | undefined) => ISSUED.exec(line ?? '')?.groups?.['handle'] ?? '';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
