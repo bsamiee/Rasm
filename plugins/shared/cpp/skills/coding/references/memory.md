@@ -139,7 +139,7 @@ public:
         requires std::same_as<std::invoke_result_t<Make, Handle>, Value>
     constexpr auto add(Make make) -> std::expected<Handle, Refusal> {
         if (!free_ && std::in_range<std::uint32_t>(slots_.size())) {
-            slots_.push_back(Slot{.value = std::nullopt, .generation = 1U, .next = std::nullopt});
+            slots_.emplace_back();
             free_ = static_cast<std::uint32_t>(slots_.size() - 1);
         }
         if (!free_) {
@@ -173,7 +173,7 @@ public:
 private:
     struct Slot {
         std::optional<Value> value;
-        std::uint32_t generation;
+        std::uint32_t generation{1U};
         std::optional<std::uint32_t> next;
     };
 
