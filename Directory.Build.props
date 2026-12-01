@@ -56,7 +56,6 @@
 
     <PropertyGroup Label="Configurations" Condition="'$(RhinoHost)' == 'true' and $([MSBuild]::IsOSPlatform(`OSX`))">
         <Configurations>Debug;Release;xcode-asan</Configurations> <!-- Nx passes a configuration by name to the CMake preset building the native library, so one name instruments the library and every project that loads it -->
-        <NativePreset Condition="'$(Configuration)' == 'Debug'">debug</NativePreset>
         <NativePreset Condition="'$(Configuration)' == 'xcode-asan'">xcode-asan</NativePreset>
         <DebugSymbols Condition="'$(Configuration)' == 'xcode-asan'">true</DebugSymbols>
     </PropertyGroup>
