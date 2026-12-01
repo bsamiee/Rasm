@@ -27,7 +27,7 @@ Sources, strongest first:
 - Related products share a source where words relate as products do (`Sunshine` host, `Moonlight` client), otherwise form alone
 
 Forms that fail:
-- Fits any product: `forge`, `foundry`, `atelier`, `nexus`, `hub`, `studio`, `core`, `engine`, `relay`
+- Fits any product: `nexus`, `hub`, `studio`, `core`, `engine`, `bridge`, `works`, `labs`
 - Description: `<verb>-<noun>`, `<field>-tool`, `<adjective><noun>`
 - Formula affix: `open-`, `super-`, `turbo-`, `tiny-`, `-ify`, `-ly`, `-kit`, `-craft`, `-flow`, `-ai`
 - Borrowed identity: another product, vendor, language, or version inside a name
@@ -42,7 +42,7 @@ Each row names one subject with a failing and a passing name:
 |  [02]   | Tracer of a process's cause     | `ProcessInsight`             | `witr`                  | Acronym of "why is this running"       |
 |  [03]   | Stream host and its client      | `StreamCore`, `StreamClient` | `Sunshine`, `Moonlight` | Client reflects what host emits        |
 |  [04]   | Request router                  | `Rahdar`                     | `Hashti`                | Road keeper also means highwayman      |
-|  [05]   | Infrastructure engine           | `Zirsa`                      | `Zirbana`               | Clipped form holds no meaning          |
+|  [05]   | Storage service                 | `Anba`                       | `Anbar`                 | Clipped form holds no meaning          |
 |  [06]   | Layout built from few shapes    | `LayoutKit`                  | `Girih`                 | Five tile shapes compose every pattern |
 |  [07]   | Message bus under every service | `DataFlow`                   | `Qanat`                 | Buried channel feeds all above it      |
 |  [08]   | Platform base                   | `Substrate`                  | `Oinarri`, `Darsena`    | Basque foundation, and a harbor basin  |
@@ -64,7 +64,7 @@ Each row names one place with a failing and a passing name:
 |  [01]   | `parsers/parser-json`       | `parsers/json`            | Child repeats parent                  |
 |  [02]   | `<product>-runtime`         | `<product>-worker`        | Consumers add a worker, not a runtime |
 |  [03]   | `apps/web`, `apps/partners` | `apps/web`, `apps/mobile` | Form and audience on one level        |
-|  [04]   | `<product>/foundry`         | `<product>/build`         | Figurative word inside structure      |
+|  [04]   | `<product>/workshop`        | `<product>/build`         | Figurative word inside structure      |
 
 ## [03]-[PROCESS]
 
