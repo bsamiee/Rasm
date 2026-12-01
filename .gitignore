@@ -54,6 +54,7 @@ xcuserdata/
 /products/apps/unreal/**/DerivedDataCache/
 /products/apps/unreal/**/Intermediate/
 /products/apps/unreal/**/Saved/
+/products/apps/unreal/**/compile_commands.json
 
 # --- [SECRETS] --------------------------------------------------------------------------
 

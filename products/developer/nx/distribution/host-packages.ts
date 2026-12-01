@@ -419,4 +419,4 @@ const HOSTS: readonly Host[] = [
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ANALYSIS, BUILDER, EXTENSION, type Fields, FOLDERS, HOSTS, type Host, Linked, located, routed, zipped };
+export { ANALYSIS, BUILDER, EXTENSION, type Fields, FOLDERS, HOSTS, type Host, Linked, located, Project, routed, zipped };

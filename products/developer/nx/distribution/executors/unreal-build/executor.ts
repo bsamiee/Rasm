@@ -7,7 +7,7 @@ import { executor, spawned, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Equivalence, FileSystem, Function, Option, Path, Predicate, pipe, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { engine } from '#/engine';
-import { ANALYSIS, FOLDERS, Linked, zipped } from '#/host-packages';
+import { ANALYSIS, FOLDERS, Linked, Project, zipped } from '#/host-packages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -36,12 +36,12 @@ const Unreal = Schema.Struct({
         description: `Packages installed into folders of a .uplugin before each BuildPlugin run, each target reading the engine root from ${INSTALL.variable} and taking its install folder under ${INSTALL.argument}, absent installing none`,
     }),
     users: Schema.Array(Schema.String).annotate({ description: '.uproject files enabling a plug-in that sits outside their plug-in folders, each receiving the package on install', default: [] }),
-    operation: Schema.Literals(['build', 'check', 'test', 'pack', 'install']).annotate({ description: 'What runs: the build, the build under UnrealBuildTool static analysis, the automation tests named after the plug-in, the archives, or the copy into each user project', default: 'build' }),
+    operation: Schema.Literals(['build', 'check', 'test', 'pack', 'install']).annotate({ description: 'What runs: the build with its compile database, the build under UnrealBuildTool static analysis, the automation tests named after the plug-in, the archives, or the copy into each user project', default: 'build' }),
     __unparsed__: Words,
 }).annotate({
     title: 'Unreal',
     description:
-        "Builds a .uproject's editor target through UnrealBuildTool, with its Clang static analyzer, unity builds off, and no precompiled headers for a check, or for a .uplugin packages it through AutomationTool's BuildPlugin with strict includes once per engine on this machine its hosts name, skipping a host whose engine is absent, after each package its descriptor maps to a folder installs there under a .gitignore holding *, runs the automation tests named after it through UnrealEditor-Cmd in each host and reads their result from the exported report, zips the tracked sources with those installed packages and the engine's EngineVersion once per engine after the Fab store checks pass, or copies the package into the Plugins folder of each user project, swapped in for the one installed there",
+        "Builds a .uproject's editor target through UnrealBuildTool once its GenerateClangDatabase mode writes compile_commands.json beside the .uproject and into each AdditionalPluginDirectories folder outside the project folder, with its Clang static analyzer, unity builds off, and no precompiled headers and no database for a check, or for a .uplugin packages it through AutomationTool's BuildPlugin with strict includes once per engine on this machine its hosts name, skipping a host whose engine is absent, after each package its descriptor maps to a folder installs there under a .gitignore holding *, runs the automation tests named after it through UnrealEditor-Cmd in each host and reads their result from the exported report, zips the tracked sources with those installed packages and the engine's EngineVersion once per engine after the Fab store checks pass, or copies the package into the Plugins folder of each user project, swapped in for the one installed there",
 });
 const Report = Schema.fromJsonString(Schema.Struct({ tests: Schema.NonEmptyArray(Schema.Struct({ fullTestPath: Schema.String, state: Schema.String })) }));
 const Listed = Schema.fromJsonString(Schema.Struct({ FabURL: Schema.optionalKey(Schema.String), Modules: Schema.Array(Schema.Struct({ Name: Schema.String, PlatformAllowList: Schema.String.pipe(Schema.Array, Schema.optionalKey), PlatformDenyList: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) }));
@@ -65,7 +65,15 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
         Effect.fromOption(() => new Cause.UnknownError(hosts, `${descriptor} is loaded by no .uproject whose EngineAssociation names an engine on this machine`)),
     );
     type Loading = (typeof loading)[number];
-    const edited = ({ scripts, platform, project: at }: Loading, analysis: readonly string[], named: readonly (typeof operation)[]) => tool(path.join(scripts, 'RunUBT.sh'), ['-TargetType=Editor', platform, 'Development', `-Project=${at}`, '-WaitMutex', ...analysis], named);
+    const edited = ({ scripts, platform, project: at }: Loading, given: readonly string[], named: readonly (typeof operation)[]) => tool(path.join(scripts, 'RunUBT.sh'), ['-TargetType=Editor', platform, `-Project=${at}`, '-WaitMutex', ...given], named);
+    const indexed = Effect.fnUntraced(function* (each: Loading) {
+        const folder = path.dirname(each.project);
+        const database = path.join(folder, 'compile_commands.json');
+        yield* edited(each, ['DebugGame', '-Mode=GenerateClangDatabase', `-OutputDir=${folder}`], ['build']);
+        const { AdditionalPluginDirectories = [] } = yield* Effect.flatMap(fs.readFileString(each.project), Schema.decodeEffect(Project));
+        const beside = yield* Effect.filter(AdditionalPluginDirectories.map((at) => path.resolve(folder, at)).filter(Predicate.not(inside(folder))), (at) => fs.exists(at));
+        yield* Effect.forEach(beside, (at) => fs.copyFile(database, path.join(at, path.basename(database))), { discard: true });
+    });
     const packaged = ({ scripts, version }: Loading) => tool(path.join(scripts, 'RunUAT.sh'), ['BuildPlugin', `-Plugin=${absolute(descriptor)}`, `-Package=${placed('build', version, name)}`, '-StrictIncludes', ...dependencies.map((at) => `-Dependencies=${absolute(at)}`)], ['build']);
     const linked = ({ platform, root }: Loading) =>
         Effect.forEach(
@@ -88,7 +96,7 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
         );
     const tested = Effect.fnUntraced(function* (each: Loading) {
         const report = placed('test', path.basename(each.project, path.extname(each.project)));
-        yield* edited(each, [], []);
+        yield* edited(each, ['Development'], []);
         yield* fs.remove(report, { recursive: true, force: true });
         const exited = yield* Effect.result(tool(path.join(each.binaries, 'UnrealEditor-Cmd'), [each.project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${report}`], ['test']));
         const { tests } = yield* Effect.mapError(
@@ -139,15 +147,15 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
         yield* stored(text, tracked, root, sources);
         yield* zipped({ at: stage, names: sources }, placed('pack', `${name}-${version}.zip`));
     }, Effect.scoped);
-    const compiled = (analysis: readonly string[]) => (editor ? Effect.forEach(loading, (each) => edited(each, analysis, ['build', 'check']), { discard: true }) : Effect.forEach(engines, (each) => Effect.andThen(linked(each), packaged(each)), { discard: true }));
+    const compiled = <E, R>(built: (each: Loading) => Effect.Effect<void, E, R>) => (editor ? Effect.forEach(loading, built, { discard: true }) : Effect.forEach(engines, (each) => Effect.andThen(linked(each), packaged(each)), { discard: true }));
     const packed = Effect.gen(function* () {
         const [text, tracked] = yield* Effect.all([fs.readFileString(absolute(descriptor)), Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [posix.join(posix.dirname(descriptor), '**')])), fs.remove(placed('pack'), { recursive: true, force: true })]);
         yield* fs.makeDirectory(placed('pack'), { recursive: true });
         yield* Effect.forEach(engines, (each) => archived(text, tracked, each), { discard: true });
     });
     yield* {
-        build: compiled([]),
-        check: compiled(ANALYSIS),
+        build: compiled((each) => Effect.andThen(indexed(each), edited(each, ['Development'], ['build']))),
+        check: compiled((each) => edited(each, ['Development', ...ANALYSIS], ['check'])),
         test: Effect.forEach(loading, tested, { discard: true }),
         pack: packed,
         install: Effect.flatMap(
