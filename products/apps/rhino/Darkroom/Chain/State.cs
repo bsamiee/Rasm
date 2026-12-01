@@ -97,7 +97,7 @@ internal static class EffectRow {
 internal static class StoredStates {
     private const string Discriminator = "$type";
 
-    private static readonly Seq<string> Wrapped = Seq(nameof(NoiseBasis.Voronoi), nameof(NoiseBasis.Perlin)).Map(Text);
+    private static readonly Seq<string> Wrapped = Seq(nameof(NoiseBasis.Voronoi), nameof(NoiseBasis.Perlin), nameof(NoiseBasis.Wave), nameof(NoiseBasis.Gabor)).Map(Text);
 
     private static readonly FrozenDictionary<(Type State, string Field), Func<string, Option<string>>> Retyped = new Dictionary<(Type State, string Field), Func<string, Option<string>>> {
         [(typeof(SceneExposure), "Meter")] = static _ => None,

@@ -17,14 +17,12 @@ public readonly record struct HashSeed(int Seed, uint Period, uint Stream);
 [ComplexValueObject]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class Octaves {
-    private const float MostDetail = 15f;
-
     public float Detail { get; }
     public float Roughness { get; }
     public float Lacunarity { get; }
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float detail, ref float roughness, ref float lacunarity) =>
-        validationError = detail is >= 0f and <= MostDetail && roughness >= 0f && float.IsFinite(roughness) && lacunarity > 0f && float.IsFinite(lacunarity)
+        validationError = detail is >= 0f and <= 15f && roughness is >= 0f and <= 1f && lacunarity is > 0f and <= 1000f && float.IsFinite(float.Pow(lacunarity, float.Ceiling(detail)))
             ? null
             : Fault.Of(ImagingReason.Range, (detail, roughness, lacunarity));
 }
@@ -131,6 +129,38 @@ public sealed partial class PerlinNoise {
     }
 }
 
+[ComplexValueObject]
+[ValidationError<Fault<ImagingReason>>]
+public sealed partial class GaborNoise {
+    public NoiseDimensions Dimensions { get; }
+    public float Frequency { get; }
+    public float Anisotropy { get; }
+    public Angle Orientation { get; }
+
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref float frequency, ref float anisotropy, ref Angle orientation) =>
+        validationError = frequency >= 0f && float.IsFinite(frequency) && anisotropy is >= 0f and <= 1f && double.IsFinite(orientation.Radians)
+            ? null
+            : Fault.Of(ImagingReason.Range, (dimensions, frequency, anisotropy, orientation));
+}
+
+[ComplexValueObject]
+[ValidationError<Fault<ImagingReason>>]
+public sealed partial class WaveNoise {
+    public NoiseDimensions Dimensions { get; }
+    public Octaves Octaves { get; }
+    public float Distortion { get; }
+    public WaveForm Form { get; }
+    public WaveProfile Profile { get; }
+    public Angle Phase { get; }
+    public float DetailScale { get; }
+
+    static partial void ValidateFactoryArguments(
+        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref WaveForm form, ref WaveProfile profile, ref Angle phase, ref float detailScale) =>
+        validationError = distortion is >= -1000f and <= 1000f && detailScale is >= -1000f and <= 1000f && phase.Radians is >= -1000d and <= 1000d
+            ? null
+            : Fault.Of(ImagingReason.Range, (distortion, phase, detailScale));
+}
+
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [JsonDerivedType(typeof(Perlin), nameof(Perlin))]
 [JsonDerivedType(typeof(Voronoi), nameof(Voronoi))]
@@ -150,12 +180,12 @@ public abstract partial record NoiseBasis {
         public static Voronoi Default { get; } = new(VoronoiNoise.Create(NoiseDimensions.Three, Perlin.Default.Noise.Octaves, VoronoiFeature.F1, 2f, 1f, 0f));
     }
 
-    public sealed record Gabor(NoiseDimensions Dimensions, float Frequency, float Anisotropy, Angle Orientation) : NoiseBasis;
+    public sealed record Gabor(GaborNoise Noise) : NoiseBasis;
 
     public sealed record Magic(MagicNoise Noise) : NoiseBasis;
 
-    public sealed record Wave(NoiseDimensions Dimensions, Octaves Octaves, float Distortion, WaveForm Form, WaveProfile Profile, Angle Phase, float DetailScale) : NoiseBasis {
-        public static Wave Default { get; } = new(NoiseDimensions.Three, Perlin.Default.Noise.Octaves, 0f, WaveForm.Bands, WaveProfile.Sine, Angle.Zero, 1f);
+    public sealed record Wave(WaveNoise Noise) : NoiseBasis {
+        public static Wave Default { get; } = new(WaveNoise.Create(NoiseDimensions.Three, Perlin.Default.Noise.Octaves, 0f, WaveForm.Bands, WaveProfile.Sine, Angle.Zero, 1f));
     }
 
     public sealed record White(NoiseDimensions Dimensions) : NoiseBasis {
