@@ -399,7 +399,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                 shown = Lowered(part.Shown.IfNone(1d)),
                 repeat = Lowered(part.Repeat.Map(static held => held.Count).IfNone(1d)),
                 repeat_offset = Lowered(part.Repeat.Map(static held => held.Offset).IfNone(Point3d.Origin)),
-                repeat_turn = Lowered(part.Repeat.Map(static held => held.Turn).IfNone(0d)),
+                repeat_rotation = Lowered(part.Repeat.Map(static held => held.Rotation).IfNone(0d)),
                 input = Lowered(part.Input, laid.Candidate),
                 primitives = primitives.Add(part.Primitives, primitive => Lowered(primitive, laid.Label, on, environment)),
                 motions = motions.Add(part.Motions, Lowered),
@@ -469,7 +469,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                 plane = Plane.WorldXY,
                 components = Run(held.By),
                 rail = list.Lowered(held.Rail),
-                flags = held.Turns ? RasmRhinoMotionFlagBits.Turns : default,
+                flags = held.FollowsTangent ? RasmRhinoMotionFlagBits.FollowsTangent : default,
             }) switch {
                 var row => row with { origin = Lowered(motion.Origin.IfNone((Place)row.plane.Origin)), spans = Lowered(motion.Spans.Bind(static span => Seq(span.From, span.To))) },
             };
@@ -546,7 +546,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
 
     private static readonly Seq<(Func<Primitive.Ruler, bool> Holds, RasmRhinoRulerFlagBits Flag)> Markings = [
         (static held => held.Labeled, RasmRhinoRulerFlagBits.Labels),
-        (static held => held.Turned, RasmRhinoRulerFlagBits.Turned),
+        (static held => held.AlignedLabels, RasmRhinoRulerFlagBits.AlignedLabels),
         (static held => held.Snaps, RasmRhinoRulerFlagBits.Snaps),
     ];
 

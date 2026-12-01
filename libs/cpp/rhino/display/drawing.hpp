@@ -247,7 +247,7 @@ struct Placement {
     ON_Xform inverse;
     ON_3dPoint origin;
     ON_3dVector offset;
-    double turn;
+    double rotation;
     double shown;
     double opacity;
     std::uint32_t copies;

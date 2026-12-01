@@ -91,7 +91,7 @@ public abstract partial record Motion {
     public sealed record Scale(Property By, Plane Plane, Axes Axes) : Motion;
 
     public sealed record Along(Property By, Rail Rail) : Motion {
-        public bool Turns { get; init; }
+        public bool FollowsTangent { get; init; }
     }
 
     public Motion Times(Scalar factor) =>
@@ -248,7 +248,7 @@ public abstract partial record Primitive {
     public sealed record Ruler(Rail Rail, Seq<Graduation> Graduations) : Primitive {
         public Option<(Scalar From, Scalar To)> Drawn { get; init; }
         public bool Snaps { get; init; }
-        public bool Turned { get; init; }
+        public bool AlignedLabels { get; init; }
         public bool Labeled { get; init; } = true;
         public float Spacing { get; init; } = 100f;
         public float Major { get; init; } = 12f;
@@ -318,7 +318,7 @@ public sealed record Part(params Seq<Primitive> Primitives) {
     public Option<string> Tooltip { get; init; }
     public Option<Scalar> Shown { get; init; }
     public Option<Part> Group { get; init; }
-    public Option<(Scalar Count, Place Offset, Scalar Turn)> Repeat { get; init; }
+    public Option<(Scalar Count, Place Offset, Scalar Rotation)> Repeat { get; init; }
     public bool Enabled { get; init; } = true;
 
     public Scalar In(WidgetStyleState state) => new Scalar.State(this).Is((int)state.Lowered);

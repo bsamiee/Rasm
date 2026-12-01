@@ -241,7 +241,7 @@ public static class Gizmos {
                 Handles.Ring(Handles.Grip(step) with { Step = Some<Property>(count), Readout = Some<Readout>($"{count} × {spacing}") })
                 + new Part(new Primitive.Object(source)) {
                     Role = WidgetRole.Preview,
-                    Repeat = Some<(Scalar Count, Place Offset, Scalar Turn)>((count - 1d, Place.On(new Plane(Point3d.Origin, plane.XAxis, plane.YAxis), spacing, 0d), 0d)),
+                    Repeat = Some<(Scalar Count, Place Offset, Scalar Rotation)>((count - 1d, Place.On(new Plane(Point3d.Origin, plane.XAxis, plane.YAxis), spacing, 0d), 0d)),
                     Motions = [step],
                 },
         };

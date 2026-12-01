@@ -517,14 +517,14 @@ auto along(const List& list, Evaluation& evaluation, std::uint32_t part, const R
     std::array<ON_3dPoint, 1> points{};
     std::array<ON_3dVector, 1> tangents{};
     sample(list, evaluation, part, list.rows.rails[motion.rail], values, points, tangents);
-    const ON_Xform turned = [&] {
+    const ON_Xform followed = [&] {
         ON_Xform rotation = ON_Xform::IdentityTransformation;
-        if (has_flag(motion.flags, RasmRhinoMotionFlagBitsTurns) && tangents[0].IsNotZero()) {
+        if (has_flag(motion.flags, RasmRhinoMotionFlagBitsFollowsTangent) && tangents[0].IsNotZero()) {
             rotation.Rotation(plane.xaxis, tangents[0], plane.origin);
         }
         return rotation;
     }();
-    return ON_Xform::TranslationTransformation(points[0] - plane.origin) * turned;
+    return ON_Xform::TranslationTransformation(points[0] - plane.origin) * followed;
 }
 
 template <std::invocable<std::size_t> Values>
@@ -604,7 +604,7 @@ auto copies_of(double count) -> std::uint32_t {
 
 auto copy_of(const Placement& placement, std::uint32_t copy) -> ON_Xform {
     const auto times = static_cast<double>(copy);
-    return ON_Xform::TranslationTransformation(times * placement.offset) * ON_Xform::RotationTransformationFromAngleRadians(times * placement.turn, ON_3dVector::ZAxis, ON_3dPoint::Origin);
+    return ON_Xform::TranslationTransformation(times * placement.offset) * ON_Xform::RotationTransformationFromAngleRadians(times * placement.rotation, ON_3dVector::ZAxis, ON_3dPoint::Origin);
 }
 
 auto place(List& list, Evaluation& evaluation, const View& view, std::uint32_t index, Clock::time_point now) -> void {
@@ -616,7 +616,7 @@ auto place(List& list, Evaluation& evaluation, const View& view, std::uint32_t i
     const double seconds = state_style_of(style_of(list, evaluation, part.style), evaluation.placements[index].state).transition.seconds;
     const double step = seconds > 0.0 ? elapsed_seconds(std::max({evaluation.at, list.changes[index].at, latest_of(list, index)}), now) / seconds : std::numeric_limits<double>::infinity();
     const ON_3dVector offset = place_of(list, evaluation, index, part.repeat_offset, Source::Current) - ON_3dPoint::Origin;
-    const double turn = evaluate(list, evaluation, index, part.repeat_turn);
+    const double rotation = evaluate(list, evaluation, index, part.repeat_rotation);
     const std::uint32_t copies = copies_of(evaluate(list, evaluation, index, part.repeat));
     Placement& placement = evaluation.placements[index];
     const double shown = placement.shown + std::clamp(target - placement.shown, -step, step);
@@ -626,7 +626,7 @@ auto place(List& list, Evaluation& evaluation, const View& view, std::uint32_t i
         .inverse = framed.sized.Inverse(),
         .origin = framed.origin,
         .offset = offset,
-        .turn = turn,
+        .rotation = rotation,
         .shown = shown,
         .opacity = 0.0,
         .copies = copies,
@@ -698,7 +698,7 @@ auto initial_evaluation(const Rows& rows, unsigned int viewport) -> Evaluation {
         .inverse = ON_Xform::IdentityTransformation,
         .origin = ON_3dPoint::Origin,
         .offset = ON_3dVector::ZeroVector,
-        .turn = 0.0,
+        .rotation = 0.0,
         .shown = 0.0,
         .opacity = 0.0,
         .copies = 1U,

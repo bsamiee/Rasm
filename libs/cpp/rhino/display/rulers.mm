@@ -35,7 +35,7 @@ constexpr double chord_angle = std::numbers::pi / 90.0;
 constexpr double chord_tolerance = 0.25;
 constexpr double label_clearance = 16.0;
 constexpr double rank_emergence = 0.5;
-constexpr double turn_limit = 0.5;
+constexpr double align_limit = 0.5;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -461,13 +461,13 @@ auto normal_of(const RulerContext& context, const RulerFrame& across, double sid
                                         .value_or(flat);
 }
 
-auto mark_of(const Run& run, std::uint32_t index, double fade, const RulerFrame& across, const ON_2dVector& normal, double clearance, bool turns) -> Mark {
-    const bool turned = turns && across.foreshortening >= turn_limit;
+auto mark_of(const Run& run, std::uint32_t index, double fade, const RulerFrame& across, const ON_2dVector& normal, double clearance, bool aligned) -> Mark {
+    const bool rotated = aligned && across.foreshortening >= align_limit;
     const double heading = std::atan2(-across.along.y, across.along.x);
-    const double angle = !turned ? 0.0 : heading > std::numbers::pi / 2.0 ? heading - std::numbers::pi : heading < -std::numbers::pi / 2.0 ? heading + std::numbers::pi : heading;
+    const double angle = !rotated ? 0.0 : heading > std::numbers::pi / 2.0 ? heading - std::numbers::pi : heading < -std::numbers::pi / 2.0 ? heading + std::numbers::pi : heading;
     const double width = run.max.x - run.min.x;
     const double height = run.max.y - run.min.y;
-    const double extent = turned ? 0.5 * height : 0.5 * ((width * std::fabs(normal.x)) + (height * std::fabs(normal.y)));
+    const double extent = rotated ? 0.5 * height : 0.5 * ((width * std::fabs(normal.x)) + (height * std::fabs(normal.y)));
     ON_2dVector middle{0.5 * (run.min.x + run.max.x), -0.5 * (run.min.y + run.max.y)};
     middle.Rotate(-angle);
     const double offset = clearance + extent;
@@ -547,7 +547,7 @@ auto rule_labels(const RulerContext& context, const Rank& rank, bool emerging, s
     const double side = right && !left ? 1.0 : -1.0;
     const bool ticked = side < 0.0 ? right : left;
     const double major = static_cast<double>(context.ruler.get().major) * context.dpi;
-    const bool turns = has_flag(context.ruler.get().flags, RasmRhinoRulerFlagBitsTurned);
+    const bool aligned = has_flag(context.ruler.get().flags, RasmRhinoRulerFlagBitsAlignedLabels);
     for (const auto [index, value, parameter, run] : std::views::zip(std::views::indices(rank.values.size()), rank.values, rank.parameters, rank.runs)) {
         const double fade = emerging ? fade_of(rank.screen, index, context.view.get().port, rank.spacing) : 1.0;
         const bool shown = fade > 0.0 && inside(context.view.get().port, rank.screen[index]) && std::ranges::none_of(covered, [value](double held) { return equal(held, value); });
@@ -556,7 +556,7 @@ auto rule_labels(const RulerContext& context, const Rank& rank, bool emerging, s
                                              .transform([&across](const ON_3dPoint& end) { return std::hypot(end.x - across->screen.x, end.y - across->screen.y); })
                                              .value_or(0.0)
                                        : 0.0;
-            marks.labels.push_back(mark_of(run, static_cast<std::uint32_t>(marks.runs.size()), fade, *across, normal_of(context, *across, side), tick + context.gap, turns));
+            marks.labels.push_back(mark_of(run, static_cast<std::uint32_t>(marks.runs.size()), fade, *across, normal_of(context, *across, side), tick + context.gap, aligned));
             marks.runs.push_back(run);
         }
     }

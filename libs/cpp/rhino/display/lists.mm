@@ -172,7 +172,7 @@ auto check(const Rows& rows, const RasmRhinoMotion& motion) -> std::expected<voi
         require(motion.spans.count == 0U || motion.spans.count == pair * motion.components.count, Refusal::Invalid),
         require(motion.axes < (1U << coordinates), Refusal::Invalid),
         plane_of(motion.plane),
-        flag_set_of<RasmRhinoMotionFlagBitsTurns>(motion.flags),
+        flag_set_of<RasmRhinoMotionFlagBitsFollowsTangent>(motion.flags),
         enumerator_of<RasmRhinoMotionKindTranslate, RasmRhinoMotionKindRotate, RasmRhinoMotionKindScale, RasmRhinoMotionKindAlong>(motion.kind).and_then([&rows, &motion](RasmRhinoMotionKind kind) {
             return kind == RasmRhinoMotionKindAlong ? within(rows.rails.size(), motion.rail) : require(std::cmp_less_equal(std::popcount(motion.axes), motion.components.count), Refusal::Invalid);
         }));
@@ -264,7 +264,7 @@ auto check(const Rows& rows, const RasmRhinoRuler& ruler) -> std::expected<void,
                            RasmRhinoRulerFlagBitsRight,
                            RasmRhinoRulerFlagBitsFacesNormal,
                            RasmRhinoRulerFlagBitsFacesPlane,
-                           RasmRhinoRulerFlagBitsTurned,
+                           RasmRhinoRulerFlagBitsAlignedLabels,
                            RasmRhinoRulerFlagBitsSnaps>(ruler.flags));
 }
 
@@ -693,7 +693,7 @@ auto scalars_of(const RasmRhinoPrimitive& primitive) -> std::vector<RasmRhinoSca
 }
 
 auto scalars_of(const RasmRhinoPart& part) {
-    return std::array{part.origin.x, part.origin.y, part.origin.z, part.repeat_offset.x, part.repeat_offset.y, part.repeat_offset.z, part.shown, part.repeat, part.repeat_turn};
+    return std::array{part.origin.x, part.origin.y, part.origin.z, part.repeat_offset.x, part.repeat_offset.y, part.repeat_offset.z, part.shown, part.repeat, part.repeat_rotation};
 }
 
 auto scalars_of(const RasmRhinoCell& cell) { return std::array{cell.shown, cell.extent}; }

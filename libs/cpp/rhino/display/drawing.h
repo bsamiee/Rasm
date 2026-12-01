@@ -100,7 +100,7 @@ typedef enum RasmRhinoRailFlagBits {
 typedef uint32_t RasmRhinoRailFlags;
 
 typedef enum RasmRhinoMotionFlagBits {
-    RasmRhinoMotionFlagBitsTurns = 1U << 0U,
+    RasmRhinoMotionFlagBitsFollowsTangent = 1U << 0U,
 } RasmRhinoMotionFlagBits;
 
 typedef uint32_t RasmRhinoMotionFlags;
@@ -208,7 +208,7 @@ typedef enum RasmRhinoRulerFlagBits {
     RasmRhinoRulerFlagBitsRight = 1U << 2U,
     RasmRhinoRulerFlagBitsFacesNormal = 1U << 3U,
     RasmRhinoRulerFlagBitsFacesPlane = 1U << 4U,
-    RasmRhinoRulerFlagBitsTurned = 1U << 5U,
+    RasmRhinoRulerFlagBitsAlignedLabels = 1U << 5U,
     RasmRhinoRulerFlagBitsSnaps = 1U << 6U,
 } RasmRhinoRulerFlagBits;
 
@@ -623,7 +623,7 @@ typedef struct RasmRhinoPart {
     RasmRhinoPlace repeat_offset;
     RasmRhinoScalar shown;
     RasmRhinoScalar repeat;
-    RasmRhinoScalar repeat_turn;
+    RasmRhinoScalar repeat_rotation;
     RasmRhinoInput input;
     RasmRhinoRange primitives;
     RasmRhinoRange motions;
