@@ -15,7 +15,7 @@ C# targets hold `.cs` files of projects `Workspace.slnx` lists. Placeholders: `<
 |  [07]   | MSBuild          | `msbuild:antipatterns`, `msbuild:evaluation`  | `.csproj`, `.props`, `.targets`                  |
 |  [08]   | Packages         | `msbuild:packaging`                           | `Directory.Packages.props`, `.slnx`              |
 
-Rhino and Grasshopper code takes table rows alone. File `using` lines never decide rows, as `Directory.Build.targets` adds global usings per `PackageReference` (`LanguageExt.Prelude`, `Thinktecture`, aliases `Duration` and `Length`).
+Rhino and Grasshopper code takes table rows alone. File `using` lines never decide rows, as `Directory.Build.targets` adds global usings per reference (`LanguageExt.Prelude`, `Thinktecture`, `Rasm.Telemetry.Api`, aliases `Duration` and `Length`).
 
 ## [02]-[SOURCES]
 

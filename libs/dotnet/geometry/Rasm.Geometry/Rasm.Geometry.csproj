@@ -31,6 +31,5 @@
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
-        <Using Include="Rasm.Telemetry.Api" />
     </ItemGroup>
 </Project>

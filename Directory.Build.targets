@@ -46,6 +46,10 @@
         <Using Include="Grasshopper2.Types.Numeric" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
     </ItemGroup>
 
+    <ItemGroup Label="Workspace Usings">
+        <Using Include="Rasm.Telemetry.Api" Condition="@(ProjectReference->AnyHaveMetadataValue('Filename', 'Rasm.Telemetry.Api'))" />
+    </ItemGroup>
+
     <ItemGroup Label="Analyzers" Condition="'$(IsRoslynComponent)' != 'true' and '$(RunAnalyzers)' != 'false'">
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Rasm.Analyzers/Rasm.Analyzers.csproj;$(RepositoryRoot)products/developer/roslyn/Rasm.Analyzers.CodeFixes/Rasm.Analyzers.CodeFixes.csproj" ReferenceOutputAssembly="false" OutputItemType="Analyzer" PrivateAssets="all" />
     </ItemGroup>
