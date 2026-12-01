@@ -651,13 +651,14 @@ auto build_sector(const List& list, Evaluation& evaluation, std::uint32_t part, 
     const double from = evaluate(list, evaluation, part, sector.from);
     const double to = evaluate(list, evaluation, part, sector.to);
     const std::expected<ON_Plane, Refusal> plane = plane_of(sector.plane);
-    const bool full = std::abs(to - from) >= ON_2PI - ON_ZERO_TOLERANCE;
+    const double sweep = std::abs(to - from);
+    const bool full = sweep >= ON_2PI || equal(sweep, ON_2PI);
     const ON_Interval angles{std::min(from, to), full ? std::min(from, to) + ON_2PI : std::max(from, to)};
     const auto arc_at = [&](double radius) { return std::make_unique<ON_ArcCurve>(ON_Arc{ON_Circle{*plane, radius}, angles}); };
     if (!plane || outer <= 0.0) {
         return Built{};
     }
-    if (std::abs(outer - inner) <= ON_ZERO_TOLERANCE * std::max(1.0, outer)) {
+    if (equal(outer, inner)) {
         std::unique_ptr<ON_Curve> arc = arc_at(outer);
         if (from > to) {
             arc->Reverse();
@@ -720,7 +721,7 @@ auto build_ruler(const List& list, Evaluation& evaluation, std::uint32_t part, c
     std::array<ON_3dVector, 2> tangents{};
     std::array<double, 2> parameters{};
     sample(list, evaluation, part, rail, values, ends, tangents);
-    if (curve && curve->GetClosestPoint(ends[0], &parameters[0]) && curve->GetClosestPoint(ends[1], &parameters[1]) && std::abs(parameters[1] - parameters[0]) > ON_ZERO_TOLERANCE) {
+    if (curve && curve->GetClosestPoint(ends[0], &parameters[0]) && curve->GetClosestPoint(ends[1], &parameters[1]) && !equal(parameters[0], parameters[1])) {
         curve->Trim(ON_Interval{std::min(parameters[0], parameters[1]), std::max(parameters[0], parameters[1])});
     }
     return Built{.strokes = stroke_of(std::move(curve), open_ends), .runs = {}, .fill = std::nullopt, .body = nullptr, .material = std::nullopt, .filled = {}, .wires = {}, .digest = 0U};
