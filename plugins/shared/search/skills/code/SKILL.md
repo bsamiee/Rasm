@@ -75,11 +75,13 @@ ilspycmd -p -o <dir>/ilspy/<Name>/<Version> <dll>
 ```
 
 TypeScript exports from the native compiler's export list, run from `<main>`, `<skill>` this skill's folder, `<project>` the folder whose `package.json` declares the package:
-1. Index: groups with member counts and module summaries under the `folder` it prints, a package name adding its other entry points (`effect/ai`), exit 1 when empty
-2. Group: `<folder>/<group>.tsv` read whole, a row per member with name, kind, `<file>:<start>-<end>` span, and first doc line
-3. Member: its row found by name across groups, then its doc comment, overloads, and declaration read at the span
+1. Install: the script's locked dependencies into `<skill>/scripts`, once per copy of the skill
+2. Index: groups with member counts and module summaries under the `folder` it prints, a package name adding its other entry points (`effect/ai`), exit 1 when empty
+3. Group: `<folder>/<group>.tsv` read whole, a row per member with name, kind, `<file>:<start>-<end>` span, and first doc line
+4. Member: its row found by name across groups, then its doc comment, overloads, and declaration read at the span
 
 ```bash
+npm ci --prefix <skill>/scripts
 node <skill>/scripts/exports.ts <project> <specifier>
 cat <folder>/<group>.tsv
 rg '^<member>\t' <folder>
