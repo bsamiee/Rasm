@@ -389,23 +389,12 @@ auto crowded(std::span<const ON_2dPoint> screen, std::size_t index, double lengt
     return (index > 0U && close(index - 1U)) || close(index + 1U);
 }
 
-auto label_of(const Ruling& ruling, const RasmRhinoGraduation& graduation, double value, double ordinal) -> Run {
-    const RasmRhinoFormat& stated = ruling.list.rows.formats[graduation.format];
-    const RasmRhinoFormat shown = [&] {
-        RasmRhinoFormat held = stated;
-        held.digits = stated.digits < 0 && graduation.marks.count == 0U ? digits_of(stated, graduation.step, ruling.document) : stated.digits;
-        return held;
-    }();
-    const double items = static_cast<double>(shown.items.count);
-    const double index = graduation.marks.count == 0U && items > 0.0 ? std::fmod(std::fmod(ordinal, items) + items, items) : ordinal;
-    return measure(format(ruling.list, shown, shown.kind == RasmRhinoFormatKindItem ? index : value, ruling.document), ruling.font, ruling.height, static_cast<float>(ruling.tracking));
-}
-
 auto rank_of(const Ruling& ruling, const RasmRhinoGraduation& graduation, std::span<const double> marked) -> std::optional<Rank> {
     const bool regular = graduation.marks.count == 0U;
     const double step = graduation.step;
     const double first = regular ? std::ceil((ruling.visible.Min() / step) - ON_SQRT_EPSILON) : 0.0;
-    const double count = regular ? std::floor((ruling.visible.Max() / step) + ON_SQRT_EPSILON) - first + 1.0 : static_cast<double>(marked.size());
+    const double count = regular ? std::floor((ruling.visible.Max() / step) + ON_SQRT_EPSILON) - first + 1.0
+                                 : static_cast<double>(std::ranges::count_if(marked, [&ruling](double mark) { return ruling.visible.Includes(mark); }));
     if ((regular && !(step > 0.0)) || !(count <= ruling.cap)) {
         return std::nullopt;
     }
@@ -423,9 +412,18 @@ auto rank_of(const Ruling& ruling, const RasmRhinoGraduation& graduation, std::s
     std::vector<double> parameters = parameters_of(ruling.track, values);
     std::vector<ON_2dPoint> screen =
         points_at(ruling.track, parameters) | std::views::transform([&ruling](const ON_3dPoint& point) { return flat_of(ruling.view, point); }) | std::ranges::to<std::vector>();
-    std::vector<Run> runs = has_flag(ruling.ruler.flags, RasmRhinoRulerFlagBitsLabels)
-                                ? majors | std::views::transform([&](const std::array<double, 2>& major) { return label_of(ruling, graduation, major[0], major[1]); }) | std::ranges::to<std::vector>()
-                                : std::vector<Run>{};
+    const RasmRhinoFormat& stated = ruling.list.rows.formats[graduation.format];
+    const RasmRhinoFormat shown = [&] {
+        RasmRhinoFormat held = stated;
+        held.digits = stated.digits < 0 && regular ? digits_of(stated, step, ruling.document) : stated.digits;
+        return held;
+    }();
+    const double items = static_cast<double>(shown.items.count);
+    const auto label = [&](const std::array<double, 2>& major) {
+        const double index = regular && items > 0.0 ? std::fmod(std::fmod(major[1], items) + items, items) : major[1];
+        return measure(format(ruling.list, shown, shown.kind == RasmRhinoFormatKindItem ? index : major[0], ruling.document), ruling.font, ruling.height, static_cast<float>(ruling.tracking));
+    };
+    std::vector<Run> runs = has_flag(ruling.ruler.flags, RasmRhinoRulerFlagBitsLabels) ? majors | std::views::transform(label) | std::ranges::to<std::vector>() : std::vector<Run>{};
     const double spacing = runs.empty() ? ruling.spacing : std::max(ruling.spacing, std::ranges::fold_left(runs, 0.0, [](double held, const Run& run) {
                                                                                         return std::max(held, run.max.x - run.min.x);
                                                                                     }) + (label_clearance * ruling.view.dpi));
@@ -499,13 +497,14 @@ auto mark_of(const Run& run, std::uint32_t index, double fade, const Across& acr
 
 auto ticks_of(const Ruling& ruling, const Rank& rank) -> std::vector<Tick> {
     const RasmRhinoGraduation& graduation = rank.graduation.get();
+    const double step = graduation.step;
     const double major = static_cast<double>(ruling.ruler.major) * ruling.view.dpi;
     const double divisions = static_cast<double>(graduation.divisions);
+    const double first = std::floor(ruling.visible.Min() / step);
     const std::vector<std::array<double, 2>> intervals =
         graduation.marks.count == 0U
-            ? std::views::iota(static_cast<std::int64_t>(std::floor(ruling.visible.Min() / graduation.step)), static_cast<std::int64_t>(std::floor(ruling.visible.Max() / graduation.step)) + 1)
-                  | std::views::transform([&graduation](std::int64_t multiple) { return std::array{static_cast<double>(multiple) * graduation.step, graduation.step}; })
-                  | std::ranges::to<std::vector>()
+            ? std::views::indices(static_cast<std::size_t>(std::floor(ruling.visible.Max() / step) - first + 1.0))
+                  | std::views::transform([first, step](std::size_t multiple) { return std::array{(first + static_cast<double>(multiple)) * step, step}; }) | std::ranges::to<std::vector>()
             : rank.values | std::views::pairwise | std::views::transform([](const auto& pair) { return std::array{std::get<0>(pair), std::get<1>(pair) - std::get<0>(pair)}; })
                   | std::ranges::to<std::vector>();
     std::vector<Tick> ticks = rank.values | std::views::transform([major](double value) { return Tick{.value = value, .length = major, .fixed = true}; }) | std::ranges::to<std::vector>();
