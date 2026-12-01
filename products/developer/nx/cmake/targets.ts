@@ -28,11 +28,11 @@ const varied = <A>(workflows: readonly Workflow[], each: (workflow: Workflow) =>
 
 const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath }: { readonly outputPath?: string }, workflows: Array.NonEmptyReadonlyArray<Workflow>, declared: Stated, context: CreateNodesContext, anchor: Anchor) => {
     const head = Option.getOrElse(
-        Array.findFirst(workflows, ({ expanded }) => expanded),
+        Array.findFirst(workflows, ({ contained }) => contained),
         () => Array.headNonEmpty(workflows),
     );
     const compiling = workflows.filter(() => member.compiled);
-    const cached = compiling.filter(({ expanded }) => expanded);
+    const cached = compiling.filter(({ contained }) => contained);
     const tested = head.test === undefined ? [] : cached.filter(({ test }) => test !== undefined);
     const within = (at: string) => posix.relative(tree.root, at) || '.';
     const checked = Array.findFirst(cached, ({ tidy }) => tidy.length > 0);
@@ -102,7 +102,7 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
             },
         );
     });
-    const installed = head.expanded ? [`--x-install-root=${posix.join(posix.relative(member.root, head.tree), 'vcpkg_installed')}`] : [];
+    const installed = head.contained ? [`--x-install-root=${posix.join(posix.relative(member.root, head.tree), 'vcpkg_installed')}`] : [];
     const tools: Verbs = {
         build: Record.getSomes({ cmake: compiled }),
         pack: Record.getSomes({ cpack }),

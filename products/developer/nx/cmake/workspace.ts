@@ -169,6 +169,8 @@ const evaluate = (macros: (text: string) => string) => {
 
 const step = (steps: Presets['workflowPresets'][number]['steps'], kind: string) => steps.find((each) => each.type === kind)?.name;
 
+const contained = (at: string) => at.search(MACRO) === -1 && !isAbsolute(at) && inside('.')(at);
+
 const graph = <N>(nodes: readonly N[], key: (node: N) => string, successors: (node: N) => readonly string[]) => {
     const indexes = new Map(nodes.map((node, index) => [key(node), index] as const));
     return Graph.fromSnapshot({
@@ -222,12 +224,12 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
                 Array.findFirst(chain, ({ vendor }) => Option.fromUndefinedOr(vendor?.[VENDOR]?.inputs)),
                 Array.empty<string>,
             ).map(located),
-            (at) => (at.search(MACRO) === -1 && !isAbsolute(at) && inside('.')(at) ? Result.succeed(at) : Result.fail(at)),
+            (at) => (contained(at) ? Result.succeed(at) : Result.fail(at)),
         );
         return {
             platforms: Result.map(Result.all(Record.map(SYSTEMS, (system) => evaluate(macros(source, system))(Option.getOrElse(conditionOf(configure), Function.constTrue)))), (held) => Record.keys(Record.filter(held, Function.identity))),
             tree,
-            expanded: tree.search(MACRO) === -1,
+            contained: contained(tree),
             toolchain: Option.getOrUndefined(Option.map(Option.firstSomeOf([Option.fromNullishOr(variables['VCPKG_CHAINLOAD_TOOLCHAIN_FILE']), Array.findFirst(chain, ({ toolchainFile }) => Option.fromUndefinedOr(toolchainFile)), Option.fromNullishOr(variables['CMAKE_TOOLCHAIN_FILE'])]), located)),
             tidy: Record.collect(
                 Record.filterMap(variables, (stated, variable) => (TIDY.test(variable) && stated !== null && stated !== '' ? Result.succeed(stated) : Result.failVoid)),
