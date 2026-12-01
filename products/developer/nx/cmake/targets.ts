@@ -59,7 +59,7 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
         const reset: Readonly<Record<string, string>> = Record.fromIterableWith(workflow.tidy, ({ variable }) => [`${variable}_EXPORT_FIXES_DIR`, ''] as const);
         return {
             folder: posix.join(workflow.tree, member.build),
-            configure: ['cmake', '--preset', workflow.configure, '-S', '.', ...Record.collect({ ...reset, ...defines }, (name, value) => `-D${name}=${value}`)],
+            configure: ['cmake', '--preset', workflow.configure, ...Record.collect({ ...reset, ...defines }, (name, value) => `-D${name}=${value}`)],
             build: ['cmake', '--build', within(workflow.tree), ...preset(workflow.build), '--target', all],
         };
     };
