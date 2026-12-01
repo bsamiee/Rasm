@@ -112,3 +112,17 @@ describe('running the tsc targets', () => {
         expect(existsSync(join(workspace.root, 'libs/lib/pwned'))).toBe(false);
     });
 });
+
+describe('running the oxlint targets', () => {
+    it.for([
+        { options: {}, success: true },
+        { options: { denyWarnings: true }, success: false },
+    ])('fails on a warning the oxlint configuration raises only where its options deny warnings ($options)', async ({ options, success }, { workspace }) => {
+        workspace
+            .install(typescript, import.meta.resolve('oxlint/package.json'))
+            .write({ ...LIB, 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}', 'libs/lib/index.ts': 'debugger;\nexport const value = 1;', '.oxlintrc.json': JSON.stringify({ rules: { 'no-debugger': 'warn' }, options }) });
+        const graph = await workspace.graph({ createNodes });
+
+        await expect(workspace.run(graph, 'lib', 'check--oxlint')).resolves.toMatchObject({ success });
+    });
+});

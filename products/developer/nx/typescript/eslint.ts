@@ -79,7 +79,6 @@ const inspected = Effect.fnUntraced(function* (workspaceRoot: string, compiler: 
                 options: { cwd: root },
                 cache: true,
                 inputs: ['default', ...(typed ? ['^default'] : []), ...Array.cartesianWith(['{workspaceRoot}'], files, posix.join), ...Array.match(linked, { onEmpty: () => [], onNonEmpty: (projects) => [{ input: 'default', projects: [...projects] }] }), { externalDependencies: [...packages] }],
-                outputs: [],
                 metadata: { description: `Lints the files ${at} governs in the project with eslint`, help: { command: `${exec} eslint --help`, example: { args: ['--format', 'json'] } } },
             }));
             const read = Array.fromOption(held).flatMap(Struct.get('read'));

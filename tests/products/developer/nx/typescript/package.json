@@ -12,6 +12,7 @@
         "cf": "catalog:",
         "eslint": "catalog:",
         "nx": "catalog:",
+        "oxlint": "catalog:",
         "vitest": "catalog:"
     }
 }

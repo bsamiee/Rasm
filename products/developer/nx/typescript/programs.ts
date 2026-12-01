@@ -186,7 +186,7 @@ const compiled =
         const oxlint = Option.match(lint, {
             onNone: (): Verbs => ({}),
             onSome: ({ paths, nested, inputs, packages: linters }): Verbs => {
-                const argv = ['oxlint', '--deny-warnings', ...nested.flatMap((at) => ['--ignore-pattern', posix.join(at, '**')]), ...paths];
+                const argv = ['oxlint', ...nested.flatMap((at) => ['--ignore-pattern', posix.join(at, '**')]), ...paths];
                 const help = { command: `${anchor.exec} oxlint --help`, example: { args: ['--type-check'] } };
                 const run = { options: { cwd: root }, dependsOn: typed.dependsOn, inputs: [...typed.inputs, ...inputs, { externalDependencies: [...linters] }] };
                 return {
@@ -195,8 +195,7 @@ const compiled =
                             command: line(argv),
                             ...run,
                             cache: true,
-                            outputs: [],
-                            metadata: { technologies: ['oxlint'], description: `Lints ${scope} with oxlint, its type-aware rules reading the programs of each file's tsconfig.json and warnings failing through --deny-warnings`, help },
+                            metadata: { technologies: ['oxlint'], description: `Lints ${scope} with oxlint under the rules and options its configuration states, typeAware reading the programs of each file's tsconfig.json and denyWarnings failing on a warning`, help },
                         },
                     },
                     fix: { oxlint: { command: line([...argv, '--fix']), ...run, metadata: { technologies: ['oxlint'], description: `Applies the oxlint fixes to ${scope} with oxlint --fix`, help } } },
