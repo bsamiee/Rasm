@@ -258,3 +258,8 @@ Forms below pass every check, so review refuses each:
 
 - Hidden test preset `sanitizers` sets `ASAN_OPTIONS`, `LSAN_OPTIONS`, and `UBSAN_OPTIONS` for `asan` and `fuzz`, and `tsan` sets `TSAN_OPTIONS`, each with `halt_on_error` where its runtime reads it
 - `LSAN_OPTIONS` turns on leak detection, as `detect_leaks=1` in `ASAN_OPTIONS` ended every process on Windows
+
+## [09]-[DEBUGGING]
+
+Native stops run through the `debugger` MCP server (`mcp-debugger`, language `cpp`):
+- `CODELLDB_PATH` of mise `[env]` names the adapter of row `github:vadimcn/codelldb`, which `mcp-debugger` runs in place of the CodeLLDB it bundles

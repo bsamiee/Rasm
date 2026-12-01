@@ -19,6 +19,9 @@ Engine facts every route reads:
 - Logs sit in `~/Library/Logs/Unreal Engine/<Project>Editor/`, and `GetLogEntries` on `unreal-mcp` reads the running editor's log
 - Crash reports sit in `~/Library/Application Support/Epic/UnrealEngine/5.8/Saved/Crashes` and `~/Library/Logs/DiagnosticReports`
 - `UnrealAtoS <binary> <pc>` prints the symbol and line of one crash address, and UBT logs to `~/Library/Application Support/Epic/UnrealBuildTool/Log.txt`
+- `unreal-mcp` answers once a `.uproject` enables the experimental `ModelContextProtocol` and `AllToolsets` plug-ins and the editor starts its server, so a refused connection means no editor serves it
+- Editors start that server under `bAutoStartServer`, `-ModelContextProtocolStartServer`, or console `ModelContextProtocol.StartServer [<port>]`
+- `UModelContextProtocolSettings` in `EditorPerProjectUserSettings` default to port 8000, path `/mcp`, no auto start, and `bEnableToolSearch`, which lists `list_toolsets`, `describe_toolset`, and `call_tool` alone
 
 ## [02]-[DEBUGGING]
 
@@ -32,14 +35,14 @@ Routes by code kind:
 |  [04]   | Verse                 | None, the engine holds no Verse debugger client                              |
 
 `debugger` tools load through ToolSearch as `mcp__plugin_tool_debugger__<tool>`, and a C++ session runs in order:
-1. `create_debug_session` takes `language` `cpp`, and `CODELLDB_PATH` points it at the CodeLLDB that mise installs
+1. `create_debug_session` takes `language` `cpp`, and `CODELLDB_PATH` names the CodeLLDB adapter it runs
 2. `attach_to_process` takes `processId` `<pid>` and pauses the engine, and `list_threads` names `GameThread`
 3. `continue_execution`, then `wait_for_stop`, returns the `EXC_BREAKPOINT` stop in `GuardedMain` with its frames
 4. `get_stack_trace`, `get_local_variables`, and `evaluate_expression` read a stop, native C++ taking a `/nat ` prefix
 5. `detach_from_process` leaves the engine running, and `terminateProcess` true ends it
 
 `debugger` rules:
-- `mcp-debugger` 0.27.0 bundles CodeLLDB 1.12.3, and `CODELLDB_PATH` replaces it with mise's CodeLLDB, as the bundled 1.11.8 of 0.26 crashed in `ParseTrieEntries` reading engine symbols
+- `CODELLDB_PATH` replaces the CodeLLDB `mcp-debugger` bundles (1.12.3 in 0.27.0), as the bundled 1.11.8 of 0.26 crashed in `ParseTrieEntries` reading engine symbols
 - `mcp-debugger doctor cpp` names the `env:CODELLDB_PATH` adapter and prints version 1.12.3 (its `DEFAULT_CODELLDB_VERSION`) for any adapter lacking `version.json`
 - Expressions without `/nat ` take CodeLLDB's simple syntax and refuse a cast
 
@@ -54,7 +57,7 @@ C++ rebuilds reach a running editor through Hot Reload, as Live Coding sits unde
 - UBT reads `<engine>/Intermediate/EditorRuns/<pid>`, writes `UnrealEditor-<module>-<n>.dylib`, and the editor's watcher loads it
 - Console `Module Recompile <module>` builds and reloads, and `Module List|Load|Unload|Reload <module>` act on loaded modules
 - Hot Reload stays off under `-unattended` and in commandlets, and a changed reflected header takes an editor restart
-- Hot Reload on a Mac is read from source and unverified, as Rasm holds no `.uproject`
+- Hot Reload on a Mac is read from source, unverified against a running editor
 
 ## [04]-[PYTHON]
 
