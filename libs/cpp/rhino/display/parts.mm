@@ -1352,10 +1352,12 @@ auto draw_pass(List& list, State& state, Evaluation& evaluation, CRhinoDisplayPi
     flush(pipeline, evaluation, batch);
 }
 
-auto write_label(CRhinoDisplayPipeline& pipeline, const Run& run, const Candidate& candidate, const Look& look) -> void {
+auto write_label(CRhinoDisplayPipeline& pipeline, const Run& run, const Candidate& candidate, const Look& look, bool focused) -> void {
     const ON_4fRect box{static_cast<float>(candidate.min.x), static_cast<float>(candidate.min.y), static_cast<float>(candidate.max.x), static_cast<float>(candidate.max.y)};
     fill(pipeline, box, look);
-    outline(pipeline, box, look);
+    if (focused) {
+        outline(pipeline, box, look);
+    }
     static_cast<void>(write(pipeline, run, candidate.at, candidate.angle, look));
 }
 
@@ -1366,7 +1368,11 @@ auto draw_labels(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipe
         switch (candidate.claim) {
         case Claim::Readout:
             if (const std::optional<Run>& run = evaluation.readouts[candidate.part]) {
-                write_label(pipeline, *run, candidate, look_with(list, evaluation, candidate.part, list.rows.parts[candidate.part].readout_style, readout_state(list, candidate.part, state), now));
+                write_label(pipeline,
+                            *run,
+                            candidate,
+                            look_with(list, evaluation, candidate.part, list.rows.parts[candidate.part].readout_style, readout_state(list, candidate.part, state), now),
+                            list.interaction.focused == candidate.part);
             }
             break;
         case Claim::Tick: {
@@ -1375,7 +1381,8 @@ auto draw_labels(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipe
             write_label(pipeline,
                         marks.runs[mark.run],
                         candidate,
-                        faint(look_with(list, evaluation, candidate.part, list.rows.primitives[candidate.primitive].data.ruler.label_style, state, now), static_cast<float>(mark.fade)));
+                        faint(look_with(list, evaluation, candidate.part, list.rows.primitives[candidate.primitive].data.ruler.label_style, state, now), static_cast<float>(mark.fade)),
+                        false);
             break;
         }
         case Claim::Label:
@@ -1394,7 +1401,8 @@ auto draw_labels(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipe
             write_label(pipeline,
                         *run,
                         readout_candidate(list, evaluation, index, *run, *device, *selection.port, 0.0, true),
-                        look_with(list, evaluation, index, part.readout_style, readout_state(list, index, evaluation.placements[index].state), now));
+                        look_with(list, evaluation, index, part.readout_style, readout_state(list, index, evaluation.placements[index].state), now),
+                        list.interaction.focused == index);
         }
     }
 }
