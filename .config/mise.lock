@@ -644,24 +644,24 @@ backend = "dotnet:ClangSharpPInvokeGenerator"
 specifiers = ["latest"]
 
 [[tools."dotnet:dotnet-counters"]]
-version = "10.0.750501"
+version = "11.0.757901"
 backend = "dotnet:dotnet-counters"
-specifiers = ["latest"]
+specifiers = ["11.0.757901"]
 
 [[tools."dotnet:dotnet-dump"]]
-version = "10.0.750501"
+version = "11.0.757901"
 backend = "dotnet:dotnet-dump"
-specifiers = ["latest"]
+specifiers = ["11.0.757901"]
 
 [[tools."dotnet:dotnet-stack"]]
-version = "10.0.750501"
+version = "11.0.757901"
 backend = "dotnet:dotnet-stack"
-specifiers = ["latest"]
+specifiers = ["11.0.757901"]
 
 [[tools."dotnet:dotnet-trace"]]
-version = "10.0.750501"
+version = "11.0.757901"
 backend = "dotnet:dotnet-trace"
-specifiers = ["latest"]
+specifiers = ["11.0.757901"]
 
 [[tools."dotnet:ilspycmd"]]
 version = "11.2.0.10050"

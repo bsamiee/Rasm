@@ -84,7 +84,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
     const tested = moded(({ configuration }) => ({
         commands: [
             { command: line(['dotnet', 'restore', '--no-dependencies', `-p:Configuration=${configuration}`]), forwardAllArgs: false },
-            ...node.results.map((at) => ({ command: line(['node', '--eval', 'fs.rmSync(process.argv[1], { recursive: true, force: true })', posix.relative(root, at)]), forwardAllArgs: false })),
+            ...node.results.map((at) => ({ command: line(['node', '--eval', 'const d = process.argv[1]; fs.existsSync(d) && fs.globSync("*.trx", { cwd: d }).forEach((f) => fs.rmSync(path.join(d, f)))', posix.relative(root, at)]), forwardAllArgs: false })),
             line(['dotnet', 'test', '--no-build', '--configuration', configuration]),
         ],
     }));

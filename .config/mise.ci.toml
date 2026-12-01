@@ -16,6 +16,7 @@ enable_tools = [
     "doppler",
     "dotnet",
     "dotnet:ClangSharpPInvokeGenerator",
+    "dotnet:dotnet-dump",
     "gh",
     "github:docker/buildx",
     "github:harehare/mq",

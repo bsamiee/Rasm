@@ -52,7 +52,7 @@ PIXI_WORKSPACE_MANIFEST = "{{config_root}}/.config/pixi.toml"
 
 # --- [ARTIFACTS]
 
-DOTNET_DbgMiniDumpName = "{{ env.ARTIFACTS_DIR }}/dotnet/dumps/%e-%p.dmp"
+DOTNET_DbgMiniDumpName = "{{ env.ARTIFACTS_DIR }}/dotnet/%e-%p.dmp"
 FOUNDRY_OUTPUT_DIR     = "{{ env.ARTIFACTS_DIR }}/foundry"
 
 # --- [CACHES]
@@ -254,12 +254,12 @@ uv                                  = "latest"
 
 # --- [DIAGNOSTICS]
 
-"dotnet:dotnet-counters"           = "latest"
-"dotnet:dotnet-dump"               = "latest"
-"dotnet:dotnet-stack"              = "latest"
-"dotnet:dotnet-trace"              = "latest"
+"dotnet:dotnet-counters"           = "11.0.757901"
+"dotnet:dotnet-dump"               = "11.0.757901"
+"dotnet:dotnet-stack"              = "11.0.757901"
+"dotnet:dotnet-trace"              = "11.0.757901"
 "dotnet:ilspycmd"                  = { postinstall = '''{% if os() == "windows" %}{% set at = "%MISE_TOOL_INSTALL_PATH%" %}{% set version = "%MISE_TOOL_VERSION%" %}{% else %}{% set at = "$MISE_TOOL_INSTALL_PATH" %}{% set version = "$MISE_TOOL_VERSION" %}{% endif %}dotnet tool uninstall ilspycmd --tool-path "{{ at }}/bin" && dotnet tool install ilspycmd --tool-path "{{ at }}/bin" --version {{ version }} --allow-roll-forward''', version = "latest" }
-"github:viewizard/dncdbg" = { matching_regex = '^dncdbg-[\d.]+-(linux|macos|windows)-(arm64|x64)\.(tar\.gz|zip)$', version = "latest" }
+"github:viewizard/dncdbg"          = { matching_regex = '^dncdbg-[\d.]+-(linux|macos|windows)-(arm64|x64)\.(tar\.gz|zip)$', version = "latest" }
 "github:microsoft/vscode-js-debug" = { asset_pattern = "js-debug-dap-*.tar.gz", bin_path = "js-debug/src", version = "latest" }
 "github:vadimcn/codelldb"          = { bin_path = "extension/adapter", format = "zip", os = ["macos"], version = "latest" }
 
