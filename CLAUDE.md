@@ -107,7 +107,9 @@ Source files group declarations into sections and a type's members into groups n
 - Rust: `mod` lines are `[COMPOSITION]`, `pub use` lists `[EXPORTS]`
 - C++: concepts and unit enumerations are `[TYPES]`, classes and aggregates `[MODELS]`, refusal enumerations `[ERRORS]`
 - C++: module declarations, the global module fragment, imports, and includes join the preamble, `export import` lines are `[EXPORTS]`
+- MSL: `[[kernel]]` functions are `[COMPOSITION]`, `[[stitchable]]` and `[[visible]]` functions `[OPERATIONS]`, `constant` values `[CONSTANTS]`
 - CMake: `find_package` calls are `[DEPENDENCIES]`, targets with their sources and links `[TARGETS]`, `install` calls `[INSTALL]`
+- CMake: config-file `find_*` and `find_package_handle_standard_args` calls are `[RESULTS]`, imported targets `[TARGETS]`, version files `[VERSION]`
 - Bash: `readonly` values are `[CONSTANTS]`, `declare -Ar` maps `[TABLES]`, `main` `[COMPOSITION]`
 - SQL: types and domains are `[TYPES]`, tables `[MODELS]`, functions `[OPERATIONS]`, indexes, triggers, and grants `[COMPOSITION]`
 - XML: a divider fills with `─` to column 90 (`<!-- [ITEMS] ─── -->`), as XML forbids `--` inside a comment
