@@ -23,9 +23,6 @@ typedef enum RasmRhinoPickMode {
 typedef enum RasmRhinoPickFlagBits {
     RasmRhinoPickFlagBitsSubobjectSelection = 1U << 0U,
     RasmRhinoPickFlagBitsGroupSelection = 1U << 1U,
-    RasmRhinoPickFlagBitsIgnoreSelectionState = 1U << 2U,
-    RasmRhinoPickFlagBitsIgnoreLocking = 1U << 3U,
-    RasmRhinoPickFlagBitsIgnoreVisibility = 1U << 4U,
 } RasmRhinoPickFlagBits;
 
 typedef uint32_t RasmRhinoPickFlags;
@@ -36,14 +33,9 @@ typedef struct RasmRhinoPickFilterHandle {
     RasmRhinoHandle handle;
 } RasmRhinoPickFilterHandle;
 
-typedef struct RasmRhinoPickRules {
-    uint32_t object_types;
-    uint32_t geometry_attributes;
-} RasmRhinoPickRules;
-
 typedef struct RasmRhinoPickFilterEvent {
-    RasmRhinoObject object;
-    RasmRhinoPickFilterHandle filter;
+    uint32_t object;
+    uint32_t object_type;
     uint32_t view;
     RasmRhinoPickStyle style;
     RasmRhinoPickMode mode;
@@ -58,10 +50,7 @@ typedef struct RasmRhinoPickFilterCallbacks {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_pick_filter_add(RasmRhinoSession* _Nonnull session,
-                                                                          RasmRhinoPickRules rules,
-                                                                          const RasmRhinoPickFilterCallbacks* _Nullable callbacks,
-                                                                          RasmRhinoPickFilterHandle* _Nonnull filter);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_pick_filter_add(RasmRhinoSession* _Nonnull session, RasmRhinoPickFilterCallbacks callbacks, RasmRhinoPickFilterHandle* _Nonnull filter);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_pick_filter_remove(RasmRhinoSession* _Nonnull session, RasmRhinoPickFilterHandle filter);
 

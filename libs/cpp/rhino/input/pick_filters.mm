@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -7,7 +8,6 @@
 #include "rhino/input/state.hpp"
 #include "rhino/runtime/callbacks.hpp"
 #include "rhino/runtime/decoding.hpp"
-#include "rhino/runtime/interop.hpp"
 #include "rhino/runtime/retirement.hpp"
 #include "rhino/runtime/session.hpp"
 #include "rhino/runtime/status.hpp"
@@ -29,13 +29,8 @@ class DefinedPickFilter final : public CRhinoPickFilter {
 public:
     // --- [LIFETIME]
 
-    DefinedPickFilter(RasmRhinoHandle handle, RasmRhinoPickRules rules, std::optional<Registration<RasmRhinoPickFilterCallbacks>> registration)
-        : registration_{std::move(registration)}, handle_{handle} {
-        if (rules.object_types != 0U || rules.geometry_attributes != 0U) {
-            CRhinoGetObject& ruled = rules_.emplace();
-            ruled.SetGeometryFilter(rules.object_types == 0U ? std::to_underlying(CRhinoGetObject::any_object) : rules.object_types);
-            ruled.SetGeometryAttributeFilter(rules.geometry_attributes);
-        }
+    explicit DefinedPickFilter(RasmRhinoPickFilterCallbacks callbacks)
+        : registration_{std::in_place, callbacks} {
         Register();
     }
 
@@ -47,50 +42,42 @@ public:
     ~DefinedPickFilter() override = default;
 
     static auto retire(std::unique_ptr<DefinedPickFilter> filter) -> void {
-        filter->rules_.reset();
         filter->registration_.reset();
         ProtectedRegion::retire(std::move(filter));
     }
 
     // --- [PICKING]
 
-    auto IsAcceptableCandidate(const CRhinoPickContext& context, const CRhinoObject* object, bool ignore_selection_state, bool ignore_locking, bool ignore_visibility) -> bool override {
-        if (object == nullptr || (rules_ && !object->PickFilter(*rules_, context.m_bSubSelect || (context.m_go != nullptr && context.m_go->SubObjectSelect())))) {
-            return false;
-        }
-        if (!registration_) {
+    auto IsAcceptableCandidate(const CRhinoPickContext& context, const CRhinoObject* object, bool, bool, bool) -> bool override {
+        const ProtectedRegion region;
+        const std::optional<Registration<RasmRhinoPickFilterCallbacks>> registration = registration_;
+        if (!registration) {
             return true;
         }
-        const ProtectedRegion region;
-        const Registration registration = *registration_;
         const RasmRhinoPickFilterEvent event{
-            .object = identity_of(*object),
-            .filter = {.handle = handle_},
+            .object = object->RuntimeSerialNumber(),
+            .object_type = static_cast<std::uint32_t>(object->ObjectType()),
             .view = CRhinoView::RuntimeSerialNumber(context.m_view),
             .style = static_cast<RasmRhinoPickStyle>(context.m_pick_style),
             .mode = static_cast<RasmRhinoPickMode>(context.m_pick_mode),
-            .flags = flag_of(context.m_bSubSelect, RasmRhinoPickFlagBitsSubobjectSelection) | flag_of(context.m_bPickGroups, RasmRhinoPickFlagBitsGroupSelection)
-                     | flag_of(ignore_selection_state, RasmRhinoPickFlagBitsIgnoreSelectionState) | flag_of(ignore_locking, RasmRhinoPickFlagBitsIgnoreLocking)
-                     | flag_of(ignore_visibility, RasmRhinoPickFlagBitsIgnoreVisibility),
+            .flags = flag_of(context.m_bSubSelect, RasmRhinoPickFlagBitsSubobjectSelection) | flag_of(context.m_bPickGroups, RasmRhinoPickFlagBitsGroupSelection),
         };
-        return registration.ask(event) != RasmRhinoStatusDeclined || !registration_;
+        return registration->ask(event) != RasmRhinoStatusDeclined || !registration_;
     }
 
 private:
-    std::optional<CRhinoGetObject> rules_;
     std::optional<Registration<RasmRhinoPickFilterCallbacks>> registration_;
-    RasmRhinoHandle handle_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
 
-auto add_filter(State& state, RasmRhinoPickRules rules, std::optional<RasmRhinoPickFilterCallbacks> callbacks) -> std::expected<RasmRhinoPickFilterHandle, Refusal> {
+auto add_filter(State& state, RasmRhinoPickFilterCallbacks callbacks) -> std::expected<RasmRhinoPickFilterHandle, Refusal> {
     return state.pick_filters
-        .add([rules, callbacks](RasmRhinoHandle handle) {
-            auto filter = std::make_unique<DefinedPickFilter>(handle, rules, callbacks.transform([](RasmRhinoPickFilterCallbacks registered) { return Registration{registered}; }));
-            return std::shared_ptr<DefinedPickFilter>{filter.release(), [](DefinedPickFilter* removed) { DefinedPickFilter::retire(std::unique_ptr<DefinedPickFilter>{removed}); }};
+        .add([callbacks](RasmRhinoHandle) {
+            return std::shared_ptr<DefinedPickFilter>{std::make_unique<DefinedPickFilter>(callbacks).release(),
+                                                      [](DefinedPickFilter* removed) { DefinedPickFilter::retire(std::unique_ptr<DefinedPickFilter>{removed}); }};
         })
         .transform([](RasmRhinoHandle handle) { return RasmRhinoPickFilterHandle{.handle = handle}; });
 }
@@ -99,11 +86,8 @@ auto add_filter(State& state, RasmRhinoPickRules rules, std::optional<RasmRhinoP
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_input_pick_filter_add(RasmRhinoSession* _Nonnull session,
-                                                            RasmRhinoPickRules rules,
-                                                            const RasmRhinoPickFilterCallbacks* _Nullable callbacks,
-                                                            RasmRhinoPickFilterHandle* _Nonnull filter) noexcept {
-    return status_of(add_filter(*session->input, rules, callbacks == nullptr ? std::nullopt : std::optional{*callbacks}), *filter);
+extern "C" RasmRhinoStatus rasm_rhino_input_pick_filter_add(RasmRhinoSession* _Nonnull session, RasmRhinoPickFilterCallbacks callbacks, RasmRhinoPickFilterHandle* _Nonnull filter) noexcept {
+    return status_of(add_filter(*session->input, callbacks), *filter);
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_input_pick_filter_remove(RasmRhinoSession* _Nonnull session, RasmRhinoPickFilterHandle filter) noexcept {

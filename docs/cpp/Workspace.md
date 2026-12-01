@@ -168,7 +168,7 @@ Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.cspro
 - Generation passes no `codegen` level, as the generator's default is the .NET release the repository targets
 - Section `[NativeMethods.g.cs]` of `.editorconfig` disables CS0649, and `.config/.globalconfig` disables CS8524
 - `_FaceRemap` rows bind each aggregate to its RhinoCommon value type and each flag mask to its `FlagBits` enumeration
-- Projects referencing Rasm.Rhino copy each `NativeAsset` row of their `RuntimeIdentifier`, else the SDK's, through root `Directory.Build.targets`
+- Projects copying package files copy each `NativeAsset` row of the SDK's runtime identifier and their `NativePreset`, through root `Directory.Build.targets`
 - Builds with `DebugSymbols` copy each native library's dSYM beside it through target `ResolveReferencedNativeSymbols`, and `Release` builds and packs take the library alone
 - `librasm-rhino.dylib` sits beside `Rasm.Rhino.dll` in a `.rhp`'s `lib/` and a test project's output, and packs at `runtimes/osx-arm64/native/`
 
@@ -182,6 +182,7 @@ Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.cspro
 - `NativeHandle` passes its handle to its issuing session alone, as handle generations start at 1 in each session
 - `Native.Register` passes its context to a registering entry and holds the engine through `Native.Acquire`
 - `Native.Dispatch` and `Native.Released` each run in one `Session.Run`, and `Dispatch` answers `Declined` where its handler fails
+- `Selections.Filter` runs its predicate through the `Session.Run` overload over a function, as a window pick asks it of every object and an effect's run enters the joinable task context
 - Analyzer RASM2204 requires one `Session.Run` per `[UnmanagedCallersOnly]` body
 
 ## [07]-[CHECKS]
