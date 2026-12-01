@@ -62,15 +62,17 @@ class Editor {
     }
 
     replace(target: Word | WordPart | readonly [Word, Word], content: Replacement): Edit {
-        const { tree, dialect } = this.script;
+        const { tree, text, dialect } = this.script;
         const [first, last] = isSpan(target) ? target : [target, target];
         const [start, end] = [tree.start(first), tree.end(last)];
+        const stmt = Option.toArray(Array.findLast(tree.path(first), ({ node }) => (node.type === 'Stmt' ? Option.some(node) : Option.none())));
         const adjacent = tree.links.get(first)?.parent === tree.links.get(last)?.parent;
         return refuse(start)(
             Result.gen(this, function* () {
                 const held = yield* adjacent ? contentOf(content) : Result.fail(refusal('Position')());
                 const fragment = yield* quote(this.#quoting(first), held, dialect);
-                return yield* this.#kept(tree.path(first), Array.of({ start, end, fragment }));
+                const crossed = stmt.flatMap(({ redirs }) => redirs.filter((redirect) => tree.start(redirect) > start && tree.start(redirect) < end)).map((redirect) => text.slice(tree.start(redirect), tree.visible(redirect)).wrap(' ', ''));
+                return yield* this.#kept(tree.path(first), Array.of({ start, end, fragment: Fragment.ReducerConcat.combineAll([fragment, ...crossed]) }));
             }),
         );
     }

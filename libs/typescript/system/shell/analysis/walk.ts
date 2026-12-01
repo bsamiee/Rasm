@@ -1,4 +1,4 @@
-import { Array, type Cause, Data, Effect, Equal, Function, HashMap, HashSet, Match, Option, Record, Ref, Stream } from 'effect';
+import { Array, type Cause, Data, Effect, Equal, Function, HashMap, HashSet, Match, Option, Predicate, Record, Ref, Stream } from 'effect';
 import { BinCmdOperator, type CallExpr, type Command, type Node, type Stmt, walk as visit, type Word } from 'sh-syntax';
 import { bind } from '#/analysis/binding';
 import { Invocation, Loop, Place, Program, Redirection, Stdin, Within, Written } from '#/analysis/invocation';
@@ -301,11 +301,14 @@ const nest = Effect.fnUntraced(function* (simple: SimpleCommand, invocation: Inv
     const { arguments: args, stdin } = invocation;
     const { context } = simple;
     const name = Option.getOrElse(invocation.name, () => '');
-    const environment = simple.assigns.reduce((held, { name: assigned, value }) => held.assign(assigned, HashSet.make(value.binding), true), simple.state);
+    const entered = Option.map(Array.last(args.collect('directory').flatMap(({ words }) => words)), ({ field }) => field.resolve(context.cwd(simple.scope)).text);
+    const pwd = Option.map(entered, Option.match({ onNone: () => Binding.Unknown({ origins: HashSet.empty() }), onSome: (value) => Binding.Known({ value }) }));
+    const [scope, state] = Option.match(pwd, { onNone: () => [simple.scope, simple.state] as const, onSome: (binding) => [simple.scope.set('PWD', binding), simple.state.bind('PWD', binding)] as const });
+    const environment = simple.assigns.reduce((held, { name: assigned, value }) => held.assign(assigned, HashSet.make(value.binding), true), state);
     const inside = context.enter(Within.Wrapper({ name })).set({ stage: Option.none(), background: false });
     const consumed = Option.exists(args.input, ({ roles }) => roles.includes('command'));
     const commands = yield* Effect.forEach(args.commands, (words) => {
-        const listed = new SimpleCommand({ ...simple, words, assigns: [], state: environment, context: inside.set({ stdin: consumed ? Stdin.Closed() : stdin }) });
+        const listed = new SimpleCommand({ ...simple, words, assigns: [], scope, state: environment, context: inside.set({ stdin: consumed ? Stdin.Closed() : stdin }) });
         const program = Option.map(
             Option.flatMap(Array.head(words), ({ text: written }) => written),
             (written) => written.slice(written.lastIndexOf('/') + 1),
@@ -333,10 +336,10 @@ const nest = Effect.fnUntraced(function* (simple: SimpleCommand, invocation: Inv
                 Option.flatMap(body.zero, ({ text: written }) => written),
                 () => script.dialect.binary,
             );
-            const entered = Option.isSome(args.host) ? new State({ ...environment.havoc(), positional: Option.some([]), name: 'sh' }) : environment.enter(script.scope, script.dialect, pass(body.operands), zero);
+            const start = Option.isSome(args.host) ? new State({ ...environment.havoc(), positional: Option.some([]), name: 'sh' }) : environment.enter(script.scope, script.dialect, pass(body.operands), zero);
             return (yield* run(
                 script.syntax.stmts,
-                entered,
+                start,
                 inside
                     .open(script, remote, new Set())
                     .enter(...body.frames)
@@ -412,6 +415,23 @@ const evaluate: Transfer = (simple, invocation) => {
         onSome: (given) => Effect.flatMap(context.walk.parse(given.join(' '), context.script.dialect), (script) => Effect.map(run(script.syntax.stmts, state, context.read(script).enter(Within.Eval())), (flow) => flow.prepend([invocation]))),
     });
 };
+const stray = end(({ state }) => Option.some(state.bind('PWD', Binding.Unknown({ origins: HashSet.empty() }))), keep);
+const delegate: Transfer = (simple, invocation) => {
+    const [words = []] = invocation.arguments.commands;
+    const name = Option.flatMap(Array.head(words), ({ text: written }) => written);
+    const transfer = Option.flatMap(
+        Option.filter(name, (held) => simple.context.script.dialect.builtins.has(held)),
+        (held) => Record.get(transfers, held),
+    );
+    return Option.match(Option.all([name, transfer]), {
+        onNone: () => spawn(Option.none)(simple, invocation),
+        onSome: ([held, move]) =>
+            Effect.flatMap(simple.context.walk.programs(held), (usage) => {
+                const inner = new SimpleCommand({ ...simple, words });
+                return Effect.map(move(inner, inner.invoke(Program.Builtin({ name: held }), usage)), (flow) => new Flow({ ...flow, found: [new Invocation({ ...invocation, inner: flow.found })] }));
+            }),
+    });
+};
 const transfers: Readonly<Record<string, Transfer>> = {
     ':': end(keep, Option.none),
     true: end(keep, Option.none),
@@ -421,6 +441,10 @@ const transfers: Readonly<Record<string, Transfer>> = {
     return: leave('returns'),
     exit: leave('exits'),
     cd: chdir,
+    chdir,
+    pushd: (simple, invocation) => (Option.exists(simple.operands, Predicate.isTupleOf(1)) ? chdir : stray)(simple, invocation),
+    popd: stray,
+    builtin: delegate,
     unset: end(
         assign((given) => given.filter((operand) => !operand.startsWith('-')), Binding.Unset()),
         keep,
