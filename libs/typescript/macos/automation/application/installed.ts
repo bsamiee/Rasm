@@ -1,7 +1,7 @@
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Unmatched } from '@rasm/search/unmatched';
-import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Layer, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Layer, Match, Option, Predicate, Record, Ref, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef } from 'effect';
 import type { Installation } from '#/application/installation';
 import { Instance } from '#/application/instance';
 import { AutomationClient } from '#/client';
@@ -44,12 +44,12 @@ class Installed extends Context.Service<Installed>()('@rasm/macos-automation/app
             const installed = yield* installations;
             return claim(installed, yield* lister(installed.filter(Predicate.not(backgroundOnly))));
         });
-        const entries = yield* Effect.flatMap(list, (rows) => SubscriptionRef.make(rows));
+        const [entries, resolved] = yield* Effect.flatMap(list, (rows) => Effect.all([SubscriptionRef.make(rows), Ref.make(Array.empty<Entry>())]));
         yield* SubscriptionRef.changes(server.installed).pipe(
             Stream.drop(1),
             Stream.runForEach(() =>
                 Effect.catch(
-                    Effect.flatMap(list, (rows) => SubscriptionRef.set(entries, rows)),
+                    Effect.flatMap(Effect.all([list, Ref.get(resolved)]), ([rows, kept]) => SubscriptionRef.set(entries, Array.unionWith(rows, kept, sameBundle))),
                     (failure) => Effect.logError('Application listing failed, the last listing stands', failure),
                 ),
             ),
@@ -63,16 +63,28 @@ class Installed extends Context.Service<Installed>()('@rasm/macos-automation/app
         );
         const find = Effect.fnUntraced(function* (given: string) {
             const [rows, installed, instances, stated] = yield* Effect.all([SubscriptionRef.get(entries), installations, SubscriptionRef.get(server.running), Effect.transposeOption(Option.map(bundleAt(given), (url) => server.installation({ url })))]);
-            const offered = unlisted(byBundle(rows), installed);
-            const outside = Array.dedupe(instances.map(({ url }) => url.href).filter((href) => !Record.has(byBundle(rows), href)));
+            const listed = byBundle(rows);
+            const offered = unlisted(listed, installed);
+            const outside = Array.dedupe(instances.map(({ url }) => url.href).filter((href) => !Record.has(listed, href)));
             const searched = Effect.all([Effect.map(server.installations({ name: given }), Struct.get('installations')), Effect.filterMapEffect(outside, (href) => Effect.result(Effect.tapError(server.installation({ url: new URL(href) }), Effect.logWarning)), { concurrency: 'unbounded' })], {
                 concurrency: 'unbounded',
             });
-            return yield* lookup(
-                [...rows, ...stated.pipe(Option.toArray, offered)],
-                Option.match(stated, { onNone: () => given, onSome: ({ url }) => url.href }),
-                Effect.map(searched, (found) => offered(found.flat())),
-            );
+            const row = yield* Option.match(stated, {
+                onSome: (installation) =>
+                    Effect.fromOption(
+                        Option.orElse(Record.get(listed, installation.url.href), () => Array.head(offered([installation]))),
+                        () => new Cause.IllegalArgumentError(`${installation.name} states activation policy ${installation.activationPolicy}, so it shows no window to drive`),
+                    ),
+                onNone: () =>
+                    lookup(
+                        rows,
+                        given,
+                        Effect.map(searched, (found) => offered(found.flat())),
+                    ),
+            });
+            const keep = (held: readonly Entry[]) => Array.unionWith(held, [row], sameBundle);
+            yield* Effect.when(Effect.andThen(Ref.update(resolved, keep), SubscriptionRef.update(entries, keep)), Effect.succeed(!Record.has(listed, row.url.href)));
+            return row;
         });
         const resolve = (given: string) =>
             Effect.flatMap(find(given), (row) =>
@@ -92,6 +104,7 @@ class Installed extends Context.Service<Installed>()('@rasm/macos-automation/app
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const byBundle = Function.memoize((rows: readonly Entry[]) => Record.fromIterableBy(rows, (row) => row.url.href));
+const sameBundle = Equivalence.mapInput(Equivalence.String, (row: Entry) => row.url.href);
 const instancesOf = (rows: readonly Instance[], holder: { readonly attaches: (instance: Instance) => boolean }) => (row: Pick<Entry, 'url' | 'identifier'>) => {
     const [own, elsewhere] = Array.partition(Option.getOrElse(Record.get(byIdentifier(rows), row.identifier), Array.empty), (each) => (each.url.href === row.url.href ? Result.succeed(each) : Result.fail(each)));
     const [held, foreign] = Array.partition(elsewhere, (each) => (holder.attaches(each) ? Result.succeed(each) : Result.fail(each)));

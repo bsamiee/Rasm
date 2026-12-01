@@ -30,7 +30,7 @@ import { scripts } from '#/scripts';
 
 const tools = Effect.fnUntraced(function* (identifier: string) {
     const links = yield* Link.listen(Evaluation.Rpcs.merge(Render.Rpcs, Typeset.Rpcs, InterfaceDescription.Rpcs, LinkedTools.Rpcs).middleware(Dialogs), UxpManifest.origin);
-    const [applications, files, built] = yield* Effect.all([Applications, FileSystem.FileSystem, Effect.map(Effect.context<AutomationClient | Installed>(), Context.pick(AutomationClient, Installed))]);
+    const [applications, files, built] = yield* Effect.all([Applications, FileSystem.FileSystem, Effect.map(Effect.context<AutomationClient | Installed | Effect.Services<typeof Target.Watches>>(), Context.pick(AutomationClient, Installed, Target.Watches))]);
     yield* Upstream.serve([Upstream.fromLinks(links), Native.upstreams], { route: applications.route });
     yield* declarations;
     const typesetting = Link.serves(Typeset.Rpcs);
@@ -100,7 +100,7 @@ Effect.gen(function* () {
             settings: [...ApplicationTools.settings, Applications.Registry],
         },
         { address, descriptors, gracefulShutdownTimeout: exitWindow, provider: preferences },
-        tools(identifier).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Layer.provideMerge(Installed.layer(Applications.fromInstallations), Applications.layer))), Layer.provide([layerNodeHttpOptions({ keepAlive: true }), layerDigest]), Layer.provideMerge(application)),
+        tools(identifier).pipe(Layer.provide(Target.layer), Layer.provide(Layer.provideMerge(Declarations.layer, Layer.provideMerge(Installed.layer(Applications.fromInstallations), Applications.layer))), Layer.provide([layerNodeHttpOptions({ keepAlive: true }), layerDigest]), Layer.provideMerge(application)),
         ended,
     );
 }).pipe(Effect.provide(Layer.provideMerge(Layer.merge(Job.layer, Darwin.layerTelemetry), layer)), runMain({ teardown }));

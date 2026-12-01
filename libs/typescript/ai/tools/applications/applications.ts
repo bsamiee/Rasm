@@ -226,8 +226,8 @@ const close = Effect.fnUntraced(function* (application: string | undefined, { wa
 const Applications = {
     tool,
     run: Effect.fnUntraced(function* ({ action = 'list', application, ...given }: Tool.Parameters<typeof tool>) {
-        const { attached } = yield* Handle.use((handle) => handle.get(Target));
-        const [named = application] = Record.keys(Record.filter(attached, (row) => application !== undefined && Array.containsWith(Unmatched.named)([row.name, row.identifier, ...row.aliases], application)));
+        const [{ attached }, entries] = yield* Effect.all([Handle.use((handle) => handle.get(Target)), Installed.use(({ entries: listed }) => SubscriptionRef.get(listed))]);
+        const [named = application] = Record.keys(Record.filter(Entry.byBundle(entries), (row, bundle) => HashSet.has(attached, bundle) && application !== undefined && Array.containsWith(Unmatched.named)([row.name, row.identifier, ...row.aliases], application)));
         return yield* { open: () => open(named, given), close: () => close(named, given), list: () => UndefinedOr.match(named, { onDefined: describe, onUndefined: () => list(given) }) }[action]();
     }),
 };

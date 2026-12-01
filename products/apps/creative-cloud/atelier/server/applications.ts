@@ -70,7 +70,10 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
                 const [handle, known] = yield* Effect.all([Handle.current, SubscriptionRef.get(installed)]);
                 const targeted = yield* Effect.transposeOption(Option.map(handle, (state) => state.get(Target)));
                 const held = Option.flatMap(targeted, (state) => state.held);
-                const target = Option.flatMap(held, ({ row }) => Array.findFirst(peers, Link.runsIn(row)));
+                const target = held.pipe(
+                    Option.flatMap(({ bundle }) => Record.get(byBundle(known), bundle)),
+                    Option.flatMap((row) => Array.findFirst(peers, Link.runsIn(row))),
+                );
                 const names = Array.dedupe(peers.map(({ application }) => (Predicate.isString(application) ? application : Option.match(Record.get(byBundle(known), application.href), { onNone: () => application.href, onSome: ({ name }) => name }))));
                 const rows = names.map((name) => new Row({ head: [name], call: Target.open(name) }));
                 return yield* Effect.fromOption(target, () => McpSchema.InvalidParams.make({ message: Report.text(new Report({ rows: [new Row({ head: ['target runs no plugin serving this call'] }), new Row({ head: ['serving:'], rows })] })) }));
