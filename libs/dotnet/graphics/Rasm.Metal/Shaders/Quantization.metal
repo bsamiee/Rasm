@@ -296,8 +296,6 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 // --- [THRESHOLDS]
 
 [[stitchable]] auto uniform_rounding(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
@@ -325,6 +323,8 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
     const float4 coded = uniform_coded(color, terms.MaxCode, float3(terms.Amount * ordered_threshold(terms.Thresholds, cell)));
     return terms.PreserveHue > 0.0f ? float4(preserve_hue(color.rgb, coded.rgb, terms.PreserveHue), color.a) : coded;
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 // --- [DIFFUSION]
 
