@@ -232,19 +232,24 @@ CustomChecks:
             Message: 'Pointer parameter, take a reference, `std::optional<T&>`, or a view'
           - BindName: return
             Message: 'Pointer return, return `std::optional<T&>`'
-    # A projection returns a pair ordering lexicographically, and a tuple over a pack holds unlike values with no field names
+    # A projection returns a pair ordering lexicographically, a tuple over a pack holds unlike values with no field names, `std::type_identity` of a tuple names a type list holding no value, and a holder's template arguments are read one level deep, as a map's allocator holds its pairs
     - Name: pair-signature
       Query: |-
           let pair qualType(hasCanonicalType(recordType(hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::pair", "::std::tuple"))))))
-          let field qualType(anyOf(pair, references(pair)))
+          let holder qualType(hasCanonicalType(recordType(hasDeclaration(classTemplateSpecializationDecl(unless(hasName("::std::type_identity")), hasAnyTemplateArgument(refersToType(pair)))))))
+          let held qualType(anyOf(pair, holder))
+          let field qualType(anyOf(held, references(held)))
           let signature functionDecl(unless(isImplicit()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(ofClass(isLambda()))), unless(cxxMethodDecl(isOverride())))
           match functionDecl(signature, returns(field)).bind("return")
           match parmVarDecl(hasType(field), hasDeclContext(signature)).bind("parameter")
+          match fieldDecl(hasType(field), unless(isImplicit()), unless(isInstantiated())).bind("field")
       Diagnostic:
           - BindName: return
-            Message: '`std::pair` or `std::tuple` return, return an aggregate naming each field'
+            Message: '`std::pair` or `std::tuple` in a return, return an aggregate naming each field'
           - BindName: parameter
-            Message: '`std::pair` or `std::tuple` parameter, take an aggregate naming each field'
+            Message: '`std::pair` or `std::tuple` in a parameter, take an aggregate naming each field'
+          - BindName: field
+            Message: '`std::pair` or `std::tuple` in a field, declare an aggregate naming each field'
     - Name: sentinel-return
       Query: |-
           match returnStmt(hasReturnValue(ignoringParenImpCasts(anyOf(unaryOperator(hasOperatorName("-"), hasUnaryOperand(ignoringParenImpCasts(integerLiteral(equals(1))))), declRefExpr(to(varDecl(hasAnyName("npos", "NSNotFound")))))))).bind("return")
