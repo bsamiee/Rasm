@@ -12,11 +12,7 @@ namespace Rasm.Rhino;
 
 internal unsafe delegate RasmRhinoStatus Entry<T>(RasmRhinoSession* session, T* value) where T : unmanaged;
 
-internal unsafe delegate RasmRhinoStatus HandleEntry<THandle, T>(RasmRhinoSession* session, THandle handle, T* value) where THandle : unmanaged where T : unmanaged;
-
-internal unsafe delegate RasmRhinoStatus Registration<THandle>(RasmRhinoSession* session, void* context, THandle* handle) where THandle : unmanaged;
-
-internal unsafe delegate RasmRhinoStatus Removal<THandle>(RasmRhinoSession* session, THandle handle) where THandle : unmanaged;
+internal unsafe delegate RasmRhinoStatus Registration(RasmRhinoSession* session, void* context, RasmRhinoHandle* handle);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -37,10 +33,6 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
             var product => Fault.Of(RhinoReason.Unsupported, product),
         };
 
-    protected override void Dispose(bool disposing) {
-        if (disposing) base.Dispose(disposing);
-    }
-
     protected override bool ReleaseHandle() {
         NativeMethods.rasm_rhino_close((RasmRhinoSession*)handle);
         return true;
@@ -48,27 +40,19 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
 
     // --- [CALLS]
 
-    public (RasmRhinoStatus Status, T Value) Invoke<T>(Entry<T> entry) where T : unmanaged {
-        T value = default;
-        bool referenced = false;
-        try {
-            if (!IsClosed) DangerousAddRef(ref referenced);
-            return (referenced ? entry((RasmRhinoSession*)handle, &value) : RasmRhinoStatus.Missing, value);
-        } finally {
-            if (referenced) DangerousRelease();
-        }
-    }
-
     public IO<TResult> Call<T, TResult>(Entry<T> entry, Func<RasmRhinoStatus, T, Fin<TResult>> answer) where T : unmanaged =>
         IO.lift(() => {
-            (RasmRhinoStatus status, T value) = Invoke(entry);
-            return answer(status, value);
+            T value = default;
+            bool referenced = false;
+            try {
+                DangerousAddRef(ref referenced);
+                return answer(entry((RasmRhinoSession*)handle, &value), value);
+            } catch (ObjectDisposedException) when (!referenced) {
+                return answer(RasmRhinoStatus.Missing, value);
+            } finally {
+                if (referenced) DangerousRelease();
+            }
         }).OnUiThread();
-}
-
-internal sealed unsafe class NativeHandle<THandle>(NativeSession session, THandle handle) where THandle : unmanaged {
-    public IO<TResult> Call<T, TResult>(HandleEntry<THandle, T> entry, Func<RasmRhinoStatus, T, Fin<TResult>> answer) where T : unmanaged =>
-        session.Call<T, TResult>((native, value) => entry(native, handle, value), answer);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -105,14 +89,13 @@ internal static unsafe class Native {
         }));
 
     [SupportedOSPlatform("macos27.0")]
-    public static IO<NativeHandle<THandle>> Acquire<THandle>(object subject, Entry<THandle> add, Removal<THandle> remove) where THandle : unmanaged =>
+    public static IO<RasmRhinoHandle> Acquire(object subject, Entry<RasmRhinoHandle> add) =>
         IO.lift(static () => Session.Native).Bind(session => Products.Acquired(
-            session.Call(add, (status, value) => status.ToFin(subject, new NativeHandle<THandle>(session, value))),
-            held => held.Call<Unit, Unit>((native, handle, _) => remove(native, handle), (status, _) => status is RasmRhinoStatus.Missing ? unit : status.ToFin(subject, unit))));
+            session.Call(add, (status, handle) => status.ToFin(subject, handle)),
+            handle => session.Call<Unit, Unit>((native, _) => NativeMethods.rasm_rhino_release(native, handle), (status, _) => status is RasmRhinoStatus.Missing ? unit : status.ToFin(subject, unit))));
 
     [SupportedOSPlatform("macos27.0")]
-    public static IO<NativeHandle<THandle>> Register<TContext, THandle>(object subject, TContext context, Registration<THandle> register, Removal<THandle> remove)
-        where TContext : class where THandle : unmanaged =>
+    public static IO<RasmRhinoHandle> Register<TContext>(object subject, TContext context, Registration register) where TContext : class =>
         Acquire(subject, (session, handle) => {
             GCHandle<object> held = new(context);
             RasmRhinoStatus? status = null;
@@ -123,7 +106,7 @@ internal static unsafe class Native {
                 if (status is not RasmRhinoStatus.Done)
                     held.Dispose();
             }
-        }, remove);
+        });
 
     // --- [CALLBACKS]
 

@@ -171,7 +171,7 @@ Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.cspro
 - `ListNativeMethodsInputs` writes constant `NativeMethods.FaceDigest`, and generates again once the digest or a release (generator, `clang++`) changes
 - Generation passes no `codegen` level, as the generator's default is the .NET release the repository targets
 - Section `[NativeMethods.g.cs]` of `.editorconfig` disables CS0649, and `.config/.globalconfig` disables CS8524
-- `_FaceType` rows bind each aggregate to its RhinoCommon value type, and `_FaceFlags` stems bind each flag mask to its `FlagBits` enumeration
+- `_FaceType` rows bind each aggregate to its RhinoCommon or `System.Drawing` value type, and `_FaceFlags` stems bind each flag mask to its `FlagBits` enumeration, which `--with-attribute` marks `[System.Flags]`
 - Projects copying package files copy each `NativeAsset` row of the SDK's runtime identifier and their `NativePreset`, through root `Directory.Build.targets`
 - `NativeAsset` rows with `Preset` metadata hold a build a project takes through property `NativePreset`, and none packs
 - Builds with `DebugSymbols` copy each native library's dSYM beside it, and `Release` builds and packs take the library alone
@@ -180,11 +180,10 @@ Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.cspro
 `Rasm.Rhino/Native.cs` holds the managed side of every entry:
 - `NativeSession.Open` passes the product's plug-in id and `NativeMethods.FaceDigest` to `rasm_rhino_open`
 - `NativeSession` is the `SafeHandle` that `Session` disposes on Rhino's UI thread
-- `NativeSession.Invoke` answers `Missing` for a closed session
+- `NativeSession.Call` holds its session through `DangerousAddRef`, which alone tells a closed session, and answers `Missing` for one
 - `ToFin` maps each status onto the `RhinoReason` of the same name, beside the subject its caller passes
 - `Native.Call`, `Native.Find`, and `Native.Acquire` run each native call on Rhino's UI thread through `.OnUiThread()`
-- `Native.Acquire` holds each engine as a scoped resource whose release calls the removal entry, taking `Missing` as an engine Rhino destroyed
-- `NativeHandle` passes its handle to its issuing session alone, as handle generations start at 1 in each session
+- `Native.Acquire` holds each engine as a scoped resource whose release calls `rasm_rhino_release` on its issuing session, taking `Missing` as an engine Rhino destroyed
 - `Native.Register` passes its context to a registering entry and holds the engine through `Native.Acquire`
 - `Native.Dispatch` and `Native.Released` each run in one `Session.Run`, and `Dispatch` answers `Declined` where its handler fails
 - Analyzer RASM2204 requires one `Session.Run` per `[UnmanagedCallersOnly]` body
