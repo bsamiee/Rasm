@@ -47,7 +47,7 @@ public static class CurveConstruction {
              .Map(station => new RasmRhinoRadiusSplineData { t = station.Parameter, distance = height.At(station.Normalized) }).ToArray()
          from heights in Products.Acquired(Native.Made<NurbsCurve>(height, (_, made) => {
              fixed (RasmRhinoRadiusSplineData* keys = data)
-                 return NativeMethods.rasm_rhino_modeling_radius_spline_make(path.Domain, keys, (nuint)data.Length, path.IsClosed ? RasmRhinoCurveForm.Closed : RasmRhinoCurveForm.Open, (void**)made);
+                 return NativeMethods.rasm_rhino_modeling_radius_spline_make(path.Domain, keys, (nuint)data.Length, Convert.ToByte(path.IsClosed), (void**)made);
          }))
          from offset in NativeGeometry.Made<NurbsCurve>(path, (source, made) => {
              RasmRhinoStatus status = NativeMethods.rasm_rhino_modeling_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(surface), source, (void*)Interop.NativeGeometryConstPointer(heights), made);
