@@ -31,7 +31,7 @@ Toolchain files set standard library, hardening, and sanitizer flags through `CM
 - `llvm` runs the first `clang++` on `PATH`, mise's LLVM row, with `-nostdlib++`
 - `llvm` links `libc++.a` through `-Wl,-load_hidden,` beside `-lc++abi` on macOS, so each binary holds a private standard library
 - `llvm` links `libc++.a` and `libc++abi.a` through LLD, compiler-rt, and libunwind on Linux
-- `xcode` runs `/usr/bin/clang++` against `/usr/lib/libc++.1.dylib`, the copy Rhino and Apple frameworks load, for each architecture `OpenNURBS.tbd` lists in `target_info`, at `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET`
+- `xcode` runs `/usr/bin/clang++` against `/usr/lib/libc++.1.dylib`, the copy Rhino and Apple frameworks load, for the host architecture at `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET`, as macOS 27 runs on arm64 alone
 - `unreal` runs `/usr/bin/clang++` and system libc++ on macOS, universal `arm64;x86_64` at the engine's `Mac_SDK.json` `DeploymentTarget`
 - On Linux, `unreal` runs clang and libc++ of the engine SDK `Linux_SDK.json` names, under `-nostdinc++`
 - `unreal` compiles `-fno-rtti`, `-fvisibility-ms-compat`, and `-fvisibility-inlines-hidden`, as Unreal Build Tool compiles modules
