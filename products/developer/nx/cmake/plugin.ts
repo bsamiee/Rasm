@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { type CreateNodes, type CreateNodesContext, createNodesFromFiles, DependencyType, type RawProjectGraphDependency } from '@nx/devkit';
+import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, type RawProjectGraphDependency } from '@nx/devkit';
 import { combineGlobPatterns, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { type Anchor, anchored, inferring, linking, manifested } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
@@ -21,11 +21,10 @@ class Options extends Schema.Opaque<Options>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const inferred = Effect.fnUntraced(function* (context: CreateNodesContext, anchor: Anchor, settings: Options, matched: ReadonlySet<string>, linked: Tree['members'], file: string) {
-    const tree = yield* readTree(context.workspaceRoot, file, matched);
-    linked.push(...tree.members);
+const inferred = Effect.fnUntraced(function* (context: CreateNodesContext, anchor: Anchor, settings: Options, listed: ReadonlySet<string>, file: string) {
+    const tree = yield* readTree(context.workspaceRoot, file, listed);
     const projects = yield* Effect.forEach(
-        tree.members.filter((member) => Array.isReadonlyArrayNonEmpty(tree.workflows) && (member.compiled || member.registries.length > 0)),
+        Array.isReadonlyArrayNonEmpty(tree.workflows) ? tree.members.filter((member) => member.compiled || member.registries.length > 0) : [],
         Effect.fnUntraced(function* (member: Tree['members'][number]) {
             const workflows = yield* Array.match(
                 tree.workflows.filter(({ disabled }) => disabled.isDisjointFrom(member.requires)),
@@ -37,8 +36,13 @@ const inferred = Effect.fnUntraced(function* (context: CreateNodesContext, ancho
             const declared = yield* manifested(context.workspaceRoot, member.root);
             return { root: member.root, name: member.name, metadata: { technologies: ['cmake'] }, ...memberProject(tree, member, settings, workflows, declared, context, anchor) };
         }),
+        { concurrency: 'unbounded' },
     );
-    return { projects: Record.fromIterableBy(projects, ({ root }) => root) };
+    return {
+        file,
+        projects: Record.fromIterableBy(projects, ({ root }) => root),
+        links: tree.members.flatMap(({ root, links }) => links.map((held): RawProjectGraphDependency => ({ source: root, target: held.root, type: DependencyType.static, sourceFile: held.file }))),
+    };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -49,12 +53,15 @@ const createNodes: CreateNodes = [
     `**/${PRESETS}`,
     inferring(Options, run, function* (matched, settings, context) {
         const listed = new Set(yield* Effect.promise(() => globWithWorkspaceContext(context.workspaceRoot, [combineGlobPatterns([PRESETS, MANIFEST, '*.cmake', REGISTRY.manifest, REGISTRY.configuration].map((file) => `**/${file}`))])));
-        const presets = matched.filter((file) => listed.has(posix.join(posix.dirname(file), MANIFEST)));
-        const linked: Tree['members'] = [];
         const anchor = anchored(context.workspaceRoot);
-        const results = yield* Effect.promise(() => createNodesFromFiles((file) => run(inferred(context, anchor, settings, listed, linked, file)), presets, settings, context));
-        yield* link(context.workspaceRoot, Function.constant(linked.flatMap(({ root, links }) => links.map((held): RawProjectGraphDependency => ({ source: root, target: held.root, type: DependencyType.static, sourceFile: held.file })))));
-        return results;
+        const [trees, failures] = yield* Effect.partition(
+            matched.filter((file) => listed.has(posix.join(posix.dirname(file), MANIFEST))),
+            (file) => Effect.mapError(inferred(context, anchor, settings, listed, file), (error): [string, Error] => [file, error]),
+            { concurrency: 'unbounded' },
+        );
+        const results = trees.map(({ file, projects }) => [file, { projects }] as const);
+        yield* link(context.workspaceRoot, Function.constant(trees.flatMap(({ links }) => links)));
+        return yield* Array.match(failures, { onEmpty: () => Effect.succeed(results), onNonEmpty: (errors) => Effect.fail(new AggregateCreateNodesError(errors, results)) });
     }),
 ];
 
