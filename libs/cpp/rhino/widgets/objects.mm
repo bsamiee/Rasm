@@ -230,11 +230,7 @@ auto DefinedWidget::adopt(const ON_Xform& frame) -> void {
 
 // --- [FEEDBACK]
 
-auto DefinedWidget::DrawFeedback(const ON_Xform& xform, CRhinoDisplayPipeline& pipeline) const -> void {
-    pipeline.PushModelTransform(xform * pipeline.ModelTransform());
-    Draw(pipeline);
-    pipeline.PopModelTransform();
-}
+auto DefinedWidget::DrawFeedback(const ON_Xform&, CRhinoDisplayPipeline&) const -> void {}
 
 auto DefinedWidget::UpdateFeedbackManager(const CRhinoWidgetGeometry&, const ON_Xform&) const -> void {}
 
