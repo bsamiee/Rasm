@@ -21,12 +21,12 @@ internal sealed class AppKitPlatform : IHostPlatform {
 
     public HostEvent<Unit> Changed { get; } =
         Subscriptions.Merged(
-            Observed(static notify => NSColor.Notifications.ObserveSystemColorsChanged((_, _) => notify())),
-            Observed(static notify => NSApplication.Notifications.ObserveDidChangeScreenParameters((_, _) => notify())),
-            Observed(static notify => NSWorkspace.SharedWorkspace.NotificationCenter.AddObserver(NSWorkspace.DisplayOptionsDidChangeNotification, _ => notify())));
+            Observed(static (deliver, label) => NSColor.Notifications.ObserveSystemColorsChanged((_, _) => Session.Start(deliver(unit), label))),
+            Observed(static (deliver, label) => NSApplication.Notifications.ObserveDidChangeScreenParameters((_, _) => Session.Start(deliver(unit), label))),
+            Observed(static (deliver, label) => NSWorkspace.SharedWorkspace.NotificationCenter.AddObserver(NSWorkspace.DisplayOptionsDidChangeNotification, _ => Session.Start(deliver(unit), label))));
 
-    private static HostEvent<Unit> Observed(Func<Action, NSObject> observe, [CallerArgumentExpression(nameof(observe))] string label = "") =>
-        new(label, deliver => use(() => observe(() => Session.Start(deliver(unit), label))).Map(unit));
+    private static HostEvent<Unit> Observed(Func<Func<Unit, IO<Unit>>, string, NSObject> observe, [CallerArgumentExpression(nameof(observe))] string label = "") =>
+        new(label, deliver => use(() => observe(deliver, label)).Map(unit));
 
     // --- [ACCESSIBILITY]
 
