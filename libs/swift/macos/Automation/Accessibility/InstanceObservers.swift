@@ -188,7 +188,7 @@ package actor InstanceObservers {
             for await notice in windowed where notice.is(\.success) { relist.yield() }
         }
         nonisolated(unsafe) let refcon: Unmanaged<AnyObject> = unsafe Unmanaged.passRetained(recount as AnyObject)
-        let hosts: [Result<AXObserver, ApplicationFailure>] = Set(InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)).map(\.host)).map { host in
+        let hosts: [Result<AXObserver, ApplicationFailure>] = Set(InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)).map(\.owner)).map { host in
             var created: AXObserver?
             let subject = "Status item notifications of \(NSRunningApplication(processIdentifier: host)?.localizedName ?? "the menu bar")"
             let answer: AXError = unsafe AXObserverCreate(
@@ -227,7 +227,7 @@ package actor InstanceObservers {
                 held.change = .listed(trigger.map { _ in [:] })
                 return
             }
-            let windows: [pid_t: [InstanceState.Window]] = InstanceState.Window.all(.optionAll)
+            let windows: [InstanceState.Window] = InstanceState.Window.all(.optionAll)
             if recount { held.counts = Result { () throws(ApplicationFailure) in try InstanceState.Activity.statusItems(hostedIn: windows) } }
             let counts: Result<[pid_t: Int], ApplicationFailure> = held.counts
             let running: Result<[Instance], ApplicationFailure> = Result { () throws(ApplicationFailure) in
@@ -240,7 +240,7 @@ package actor InstanceObservers {
                             let activity = InstanceState.Activity(
                                 status: instance.application.isFinishedLaunching ? .responding : .launching,
                                 active: instance.application.isActive,
-                                windows: windows[instance.process.pid, default: []],
+                                windows: windows.filter { row in row.owner == instance.process.pid },
                                 usage: nil,
                                 statusItems: counts.map { counts in counts[instance.process.pid, default: 0] },
                             )

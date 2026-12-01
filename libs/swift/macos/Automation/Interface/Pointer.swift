@@ -55,7 +55,7 @@ extension Pointer {
                 shown = (seed: seed, cursor: Cursor(image))
                 return shown?.cursor
             } : nil
-        let draggingFrame: CGRect? = windows.first { (row: InstanceState.Window) -> Bool in row.band == .dragging && row.onScreen }?.frame
+        let draggingFrame: CGRect? = windows.first { (row: InstanceState.Window) -> Bool in row.layer == CGWindowLevelForKey(.draggingWindow) && row.onScreen }?.frame
         guard cursor != nil || draggingFrame != nil else { return nil }
         self.init(cursor: cursor, draggingFrame: draggingFrame)
     }

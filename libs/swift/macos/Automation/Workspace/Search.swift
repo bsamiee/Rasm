@@ -15,6 +15,11 @@ extension Installation {
         let installations: [Installation]
         let unreadable: [ApplicationFailure]
     }
+
+    fileprivate struct Held: Sendable {
+        let modified: [Date?]
+        let read: Result<Installation, ApplicationFailure>
+    }
 }
 
 extension NSMetadataQuery {
@@ -92,7 +97,7 @@ extension Installation {
             }
             defer { observation.invalidate() }
             let updates = merge(NotificationCenter.default.messages(of: query, for: NSMetadataQuery.DidUpdateMessage.self, bufferSize: 1).map { _ in ApplicationFailure?.none }, changes)
-            var (held, unwatched): ([URL: (modified: [Date?], read: Result<Self, ApplicationFailure>)], [ApplicationFailure]) = ([:], [])
+            var (held, unwatched): ([URL: Held], [ApplicationFailure]) = ([:], [])
             for await update in chain([ApplicationFailure?.none].async, updates) {
                 unwatched += [update].compactMap(\.self)
                 query.disableUpdates()
@@ -148,9 +153,9 @@ extension Installation {
     @concurrent
     private static func read(
         _ bundles: [URL],
-        reusing held: [URL: (modified: [Date?], read: Result<Self, ApplicationFailure>)] = [:],
-    ) async -> (listing: Listing, held: [URL: (modified: [Date?], read: Result<Self, ApplicationFailure>)]) {
-        let finished: Mutex<[URL: (modified: [Date?], read: Result<Self, ApplicationFailure>)]> = Mutex([:])
+        reusing held: [URL: Held] = [:],
+    ) async -> (listing: Listing, held: [URL: Held]) {
+        let finished: Mutex<[URL: Held]> = Mutex([:])
         DispatchQueue.concurrentPerform(iterations: bundles.count) { (index: Int) in
             let (url, plist): (URL, URL) = (bundles[index], bundles[index].appending(components: "Contents", "Info.plist"))
             let modified: Result<[Date?]?, any Error> = Result { () throws -> [Date?]? in
@@ -160,13 +165,12 @@ extension Installation {
                     return [attributes, contents]
                 }
             }
-            let kept: (modified: [Date?], read: Result<Self, ApplicationFailure>)? = held[url]
-            let entry: (modified: [Date?], read: Result<Self, ApplicationFailure>)? =
-                switch (modified, kept) {
+            let entry: Held? =
+                switch (modified, held[url]) {
                     case (.success(nil), _): nil
                     case (.success(let modified?), let kept?) where kept.modified == modified && !modified.contains(nil): kept
-                    case (.success(let modified?), _): (modified, Result { () throws(ApplicationFailure) -> Self in try Self(at: url) })
-                    case (.failure(let error), _): ([], .failure(ApplicationFailure(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError))))
+                    case (.success(let modified?), _): Held(modified: modified, read: Result { () throws(ApplicationFailure) -> Self in try Self(at: url) })
+                    case (.failure(let error), _): Held(modified: [], read: .failure(ApplicationFailure(subject: url.path(percentEncoded: false), reason: .foundation(error as NSError))))
                 }
             finished.withLock { finished in finished[url] = entry }
         }

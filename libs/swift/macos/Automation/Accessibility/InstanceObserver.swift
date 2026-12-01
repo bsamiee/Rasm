@@ -196,7 +196,7 @@ package actor InstanceObserver {
         observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { [updates] property in
             instance.application.observe(property) { _, _ in updates.continuation.yield() }
         }
-        rows = InstanceState.Window.all(.optionAll, of: process)[process, default: []]
+        rows = InstanceState.Window.all(.optionAll, of: process)
         register()
         switch observer {
             case .success: update()
@@ -293,7 +293,7 @@ package actor InstanceObserver {
         let ordered: Bool = exchange(&reordered, with: false)
         let blocking: Bool = state[case: \.running]?.status.is(\.unresponsive) == true
         let before: [CGWindowID: InstanceState.Window] = Dictionary(windows(blocking: blocking).map { row in (row.number, row) }) { first, _ in first }
-        rows = InstanceState.Window.all(.optionAll, of: process)[process, default: []]
+        rows = InstanceState.Window.all(.optionAll, of: process)
         let shown: [InstanceState.Window] = windows(blocking: blocking)
         let after: [CGWindowID: InstanceState.Window] = Dictionary(shown.map { row in (row.number, row) }) { first, _ in first }
         let events: [(change: WindowNotification, window: InstanceState.Window)] = OrderedSet(shown.map(\.number) + before.keys.sorted()).flatMap {
@@ -349,18 +349,14 @@ package actor InstanceObserver {
                 send(.failure(failure))
                 return
         }
-        let listed: [[String: Any]] = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        let normal: [(owner: pid_t, window: CGWindowID)] = listed.compactMap { (row: [String: Any]) -> (owner: pid_t, window: CGWindowID)? in
-            guard row[kCGWindowLayer as String] as? Int == InstanceState.Window.Band.normal.level, let owner = row[kCGWindowOwnerPID as String] as? pid_t,
-                let window = row[kCGWindowNumber as String] as? CGWindowID
-            else { return nil }
-            return (owner, window)
-        }
-        let fronted: Int = front == process ? 0 : normal.firstIndex { (row: (owner: pid_t, window: CGWindowID)) -> Bool in row.owner == front } ?? 0
-        let covering: Set<CGWindowID> = Set(normal[..<fronted].compactMap { (row: (owner: pid_t, window: CGWindowID)) -> CGWindowID? in row.owner == process ? row.window : nil })
+        let normal: [InstanceState.Window] = InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements]).filter { row in row.layer == CGWindowLevelForKey(.normalWindow) }
+        let first: Int? = normal.firstIndex { (row: InstanceState.Window) -> Bool in row.owner == front }
+        let ahead: Int = front == process ? 0 : first ?? 0
+        let over: [InstanceState.Window] = normal[..<ahead].filter { (row: InstanceState.Window) -> Bool in row.owner == process }
+        let covering: Set<CGWindowID> = Set(over.map(\.number))
         let raised: Bool = !covering.isSubset(of: lowered) && covering.isDisjoint(with: stepWindows)
         lowered = raised ? covering : lowered.intersection(covering)
-        if raised, !instance.application.unhide() { send(.failure(ApplicationFailure(subject: "Unhiding \(instance.application.name)", reason: .refused))) }
+        if raised { _ = instance.application.unhide() }
     }
 
     func finish() async {
@@ -608,7 +604,7 @@ package actor InstanceObserver {
         let (described, hollow): (Set<CGWindowID>, [CGWindowID: Int]) = (read.described, read.unreadable)
         let served: [(id: Int, host: Int?)] = try read.windows.filter { row in row.remote != nil && !described.contains(row.number) }.map {
             (row: InstanceState.Window) throws(ApplicationFailure) -> (id: Int, host: Int?)? in
-            let server: pid_t? = row.remote.flatMap(windowDescription(of:))?.owner
+            let server: pid_t? = row.remote.flatMap { remote in InstanceState.Window.all(.optionIncludingWindow, relativeTo: remote).first?.owner }
             let listed: [AXUIElement] =
                 try server.map { (owner: pid_t) throws(ApplicationFailure) -> [AXUIElement] in
                     do throws(ApplicationFailure) {
@@ -862,7 +858,7 @@ package actor InstanceObserver {
             let held: [Container] = placed[row.number] ?? []
             var described: InstanceState.Window = row.described(
                 by: held.first { container in container.parent == nil } ?? held.first,
-                blocking: (blocking || quitSent) && row.onScreen && row.band == .modalPanel,
+                blocking: (blocking || quitSent) && row.onScreen && row.layer == CGWindowLevelForKey(.modalPanelWindow),
             )
             described.asking = described.asking || held.contains(where: \.asking)
             return described
@@ -1011,7 +1007,7 @@ package actor InstanceObserver {
     private func track(_ menu: AXUIElement, openedBy control: Control? = nil) throws(ApplicationFailure) {
         let head: Element = read(menu).element
         guard head.role == .menu, let frame = head.frame, !frame.isEmpty else { return }
-        let row: InstanceState.Window? = rows.filter { row in row.onScreen && row.band == .popUpMenu && row.frame.contains(frame) }
+        let row: InstanceState.Window? = rows.filter { row in row.onScreen && row.layer == CGWindowLevelForKey(.popUpMenuWindow) && row.frame.contains(frame) }
             .min { first, second in first.frame.width * first.frame.height < second.frame.width * second.frame.height }
         let listing: Int? = owners[head.id].flatMap { (ref: Int) -> Int? in locators.firstIndex(of: Locator(steps: Array(locators[ref].steps.dropLast()))) }
         let parent: Int? = head.facts[.parent]?.element.flatMap { (id: Int) -> Int? in owners[id] }
@@ -1036,7 +1032,7 @@ package actor InstanceObserver {
             extras: nil,
         )
         let address: Locator? = opener.map { entry in
-            entry.control.opens.map { ref in locators[ref] } ?? entry.control.locator.appending(Locator.Step(role: NSAccessibility.Role.menu.rawValue, key: .sole))
+            entry.control.opens.map { ref in locators[ref] } ?? entry.control.locator.appending(Locator.Step(role: .element(.menu), key: .sole))
         }
         let model = InterfaceModel(hierarchy, sequence: sequence, under: address.map { locator in [head.id: locator] } ?? [:], ref: intern)
         guard let container = model.containers.first(where: { container in container.kind == .menu && !container.controls.isEmpty }) else { return }
@@ -1147,7 +1143,7 @@ package actor InstanceObserver {
             guard owner?.processIdentifier == process else { throw ApplicationFailure(subject: subject, reason: .frontElsewhere(owner?.localizedName)) }
         }
         let events = messages(replaying: false)
-        let before: Set<CGWindowID> = Set(InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements], of: process)[process, default: []].map(\.number))
+        let before: Set<CGWindowID> = Set(InstanceState.Window.all([.optionOnScreenOnly, .excludeDesktopElements], of: process).map(\.number))
         let existing: Set<Int> = Set(open.values.filter { held in held.kind != .menu || !held.locator.steps.dropLast().elementsEqual(opener.locator.steps) }.map(\.ref))
         let collapsed: Bool = shown.flag(.expanded) == false
         let menus: AsyncStream<Void> = notices(of: .menuOpened)
@@ -1228,7 +1224,7 @@ package actor InstanceObserver {
             let element = located[container.ref].flatMap({ id in handles[id] })
         else { return false }
         if let number = container.window {
-            let row: InstanceState.Window? = InstanceState.Window.all(.optionIncludingWindow, relativeTo: number).values.joined().first { (row: InstanceState.Window) -> Bool in row.number == number }
+            let row: InstanceState.Window? = InstanceState.Window.all(.optionIncludingWindow, relativeTo: number).first { (row: InstanceState.Window) -> Bool in row.number == number }
             guard row?.onScreen == true else { return false }
         }
         let (answer, read) = read(element)
@@ -1241,7 +1237,7 @@ package actor InstanceObserver {
             return switch (control, index < steps.count - 1, opening) {
                 case (.some(let control), false, .some(let action)): (control, action)
                 case (.some(let control), _, _) where control.opens != nil || pressOpened.contains(control.role): (control, .press)
-                case (.some(let control), true, _) where steps[index + 1].role == NSAccessibility.Role.menu.rawValue: (control, .showMenu)
+                case (.some(let control), true, _) where steps[index + 1].role == .element(.menu): (control, .showMenu)
                 case (.some, _, _), (.none, _, _): nil
             }
         }

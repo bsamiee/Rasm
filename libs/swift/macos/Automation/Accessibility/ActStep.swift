@@ -424,22 +424,21 @@ extension ActStep {
         }
         let drawing: CGWindowID? = under?.drawingWindow
         let presenting: CGWindowID? = first?.window
-        let described: (bounds: CGRect, owner: pid_t)? = drawing.flatMap(windowDescription(of:))
+        let described: InstanceState.Window? = drawing.flatMap { drawing in InstanceState.Window.all(.optionIncludingWindow, relativeTo: drawing).first }
         let named: Bool = numbers.isEmpty || [drawing, under?.window, presenting].contains { (window: CGWindowID?) -> Bool in window.map(numbers.contains) == true }
         let frame: CGRect? = try under.flatMap { (under: AXUIElement) throws(ApplicationFailure) -> CGRect? in try under.element().element.frame }
         if let drawing, let described, named { return (drawing, described.owner, under, presenting, frame) }
-        let own: CGWindowID? = InstanceState.Window.all(.optionOnScreenOnly, of: process)[process, default: []].first { row in
+        let own: CGWindowID? = InstanceState.Window.all(.optionOnScreenOnly, of: process).first { row in
             (numbers.isEmpty || numbers.contains(row.number)) && row.frame.contains(point)
         }?.number
         if let own { return (own, process, under, own, frame) }
-        let listed: [pid_t: [InstanceState.Window]] = InstanceState.Window.all(.optionAll)
-        return InstanceState.Activity.statusBars(in: listed).first { bar in
+        return InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)).first { bar in
             var hit: AXUIElement?
-            guard bar.host != process, listed[bar.host, default: []].contains(where: { row in row.number == bar.number && row.frame.contains(point) }) else { return false }
-            let found: AXError = unsafe AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(bar.host), Float(point.x), Float(point.y), &hit)
+            guard bar.owner != process, bar.frame.contains(point) else { return false }
+            let found: AXError = unsafe AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(bar.owner), Float(point.x), Float(point.y), &hit)
             return found == .success && hit?.actualProcess == process
         }
-        .map { bar in (bar.number, bar.host, nil, nil, nil) }
+        .map { bar in (bar.number, bar.owner, nil, nil, nil) }
     }
 
     fileprivate func plan(on element: AXUIElement?, presented: Bool) throws(ApplicationFailure) -> Plan {
@@ -700,7 +699,7 @@ extension ActStep {
         let host: CGWindowID? =
             reached?.host
             ?? area.read.element.frame.flatMap { (frame: CGRect) -> CGWindowID? in
-                InstanceState.Window.all(.optionOnScreenOnly, of: process)[process, default: []].first { (row: InstanceState.Window) -> Bool in
+                InstanceState.Window.all(.optionOnScreenOnly, of: process).first { (row: InstanceState.Window) -> Bool in
                     row.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
                 }?.number
             }
@@ -978,10 +977,8 @@ extension ActStep {
         let changes: AsyncStream<InstanceObserver.Message> = await watch.messages()
         let placed: [Int: CGWindowID] = await watch.placements()
         let hosted = { () -> Set<CGWindowID> in
-            let owned: [pid_t: [InstanceState.Window]] = InstanceState.Window.all(.optionOnScreenOnly).filter { (entry: (key: pid_t, value: [InstanceState.Window])) -> Bool in
-                entry.key == process || responsiblePID(entry.key) == process
-            }
-            return Set(owned.values.joined().map(\.number))
+            let owned: [InstanceState.Window] = InstanceState.Window.all(.optionOnScreenOnly).filter { row in row.owner == process || responsiblePID(row.owner) == process }
+            return Set(owned.map(\.number))
         }
         let scrolling = { @Sendable (mode: Scrolling) async throws(ApplicationFailure) -> Scroll? in
             guard case .input(.wheel(let by, let unit), let path, .none, _, _, _, _, _) = action, let aim = path.first else { return nil }
@@ -1099,7 +1096,7 @@ extension ActStep {
         let reading = { (attribute: NSAccessibility.Attribute) async throws(ApplicationFailure) -> Fact.Scalar? in
             try await watch.perform(on: action.ref) { element throws(ApplicationFailure) in try element?.fact(attribute)?.scalar }
         }
-        let owner: pid_t? = planned.window.flatMap { (number: CGWindowID) -> pid_t? in windowDescription(of: number)?.owner }
+        let owner: pid_t? = planned.window.flatMap { (number: CGWindowID) -> pid_t? in InstanceState.Window.all(.optionIncludingWindow, relativeTo: number).first?.owner }
         let foreign: Bool = owner.map { (owner: pid_t) -> Bool in owner != process } == true
         let aim = InstanceObserver.Aim(window: foreign ? landing?.host ?? planned.window : planned.window, control: aimed, placed: placed)
         let pictured: Int? = await watch.pictured(aimed, in: aim.window)
@@ -1199,7 +1196,7 @@ extension ActStep {
         let barred: Bool =
             foreign
             && planned.window.map { (number: CGWindowID) -> Bool in
-                InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)).contains { (bar: (host: pid_t, number: CGWindowID)) -> Bool in bar.number == number }
+                InstanceState.Activity.statusBars(in: InstanceState.Window.all(.optionAll)).contains { (bar: InstanceState.Window) -> Bool in bar.number == number }
             } == true
         let routes: [InputRoute] =
             lifted.map { lifted in [lifted.route] }
@@ -1383,25 +1380,28 @@ extension AXUIElement {
 }
 
 extension InstanceObserver {
+    package struct Acted: Sendable {
+        package struct Diagnosis: Sendable {
+            package let usage: Result<ResourceUsage.Interval, Errno>
+            package let load: Result<SystemLoad.Interval, ProcessFailure>
+            package let faults: Result<[LogEntry], ProcessFailure>
+        }
+
+        package let outcomes: [Result<ActStep.Delivery, ApplicationFailure>]
+        package let state: InstanceState
+        package let diagnosis: Diagnosis?
+        package let released: [ApplicationFailure]
+    }
+
     @concurrent
     package nonisolated func act(
         _ steps: [ActStep],
         stepping: @escaping @Sendable (_ index: Int) -> Void = { _ in },
         clock: some Clock<Duration> & Sendable = ContinuousClock(),
-    ) async throws(ApplicationFailure) -> (
-        outcomes: [Result<ActStep.Delivery, ApplicationFailure>],
-        state: InstanceState,
-        diagnosis: (usage: Result<ResourceUsage.Interval, Errno>, load: Result<SystemLoad.Interval, ProcessFailure>, faults: Result<[LogEntry], ProcessFailure>)?,
-        released: [ApplicationFailure]
-    ) {
+    ) async throws(ApplicationFailure) -> Acted {
         await drive()
         return try await step {
-            [self] () async throws(ApplicationFailure) -> (
-                outcomes: [Result<ActStep.Delivery, ApplicationFailure>],
-                state: InstanceState,
-                diagnosis: (usage: Result<ResourceUsage.Interval, Errno>, load: Result<SystemLoad.Interval, ProcessFailure>, faults: Result<[LogEntry], ProcessFailure>)?,
-                released: [ApplicationFailure]
-            ) in
+            [self] () async throws(ApplicationFailure) -> Acted in
             let process: ProcessInstance = instance.process
             let started: Date = .now
             let began: (usage: Result<ResourceUsage, Errno>, load: Result<SystemLoad, ProcessFailure>) = (
@@ -1417,7 +1417,7 @@ extension InstanceObserver {
                     case .press, .select, .input: false
                 }
             }
-            let front: CGRect? = InstanceState.Window.all(.optionOnScreenOnly, of: process.pid)[process.pid, default: []].first { row in row.band == .normal }?.frame
+            let front: CGRect? = InstanceState.Window.all(.optionOnScreenOnly, of: process.pid).first { row in row.layer == CGWindowLevelForKey(.normalWindow) }?.frame
             let host: ActStep.Host = await MainActor.run { () -> ActStep.Host in
                 var display: CGDirectDisplayID = 0
                 var count: UInt32 = 0
@@ -1435,7 +1435,7 @@ extension InstanceObserver {
             var held: [Input.Contact: (clickState: Int64, route: InputRoute, path: [Input.Sample])] = [:]
             var generator = SystemRandomNumberGenerator()
             let popUps = { () -> [CGWindowID] in
-                InstanceState.Window.all(.optionOnScreenOnly, of: process.pid)[process.pid, default: []].filter { row in row.layer >= InstanceState.Window.Band.popUpMenu.level }.map(\.number)
+                InstanceState.Window.all(.optionOnScreenOnly, of: process.pid).filter { row in row.layer >= CGWindowLevelForKey(.popUpMenuWindow) }.map(\.number)
             }
             var (previous, shown, opened, stopped): (AsyncStream<Message>?, [CGWindowID], [[CGWindowID]], ApplicationFailure?) = (nil, popUps(), [], nil)
             for (index, step) in steps.enumerated() where stopped == nil && outcomes.last.map({ outcome in outcome[case: \.success].map { delivery in delivery.proof != .exit } == true }) ?? true {
@@ -1507,10 +1507,10 @@ extension InstanceObserver {
             let last: InstanceState = await update()
             let stalled: Bool = last[case: \.running].map { activity in activity.status != .responding } == true
             let missed: Bool = outcomes.contains { outcome in outcome[case: \.success].map { delivery in delivery.proof == .unanswered } ?? true }
-            guard stalled || missed else { return (outcomes, last, nil, released) }
+            guard stalled || missed else { return Acted(outcomes: outcomes, state: last, diagnosis: nil, released: released) }
             let usage = Result { () throws(Errno) in try ResourceUsage(of: process) }.flatMap { after in began.usage.map(after.since) }
             let load = began.load.flatMap { start in Result { () throws(ProcessFailure) in try SystemLoad.Interval(since: start) } }
-            return (outcomes, last, (usage, load, await faults(since: started)), released)
+            return Acted(outcomes: outcomes, state: last, diagnosis: Acted.Diagnosis(usage: usage, load: load, faults: await faults(since: started)), released: released)
         }
     }
 }

@@ -81,7 +81,7 @@ struct Observation: Encodable, Sendable {
     let kind: Container.Kind
     let title: String?
     let modal: Bool
-    let layer: Int?
+    let layer: CGWindowLevel?
     let size: CGSize?
     let `default`: Locator?
     let cancel: Locator?

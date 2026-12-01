@@ -7,11 +7,6 @@ import OrderedCollections
 import RegexBuilder
 import SPI
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let recognizedAttribute = NSAccessibility.Attribute(rawValue: "recognized")
-private let keyEquivalentAttribute = NSAccessibility.Attribute(rawValue: "keyEquivalent")
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Hierarchy: Sendable {
@@ -55,11 +50,11 @@ struct Hierarchy: Sendable {
         let (described, unreadable): (Set<CGWindowID>, [CGWindowID: Int]) = (self.described, self.unreadable)
         return windows.filter { row in
             row.onScreen && !described.contains(row.number) && (row.container == nil || unreadable[row.number] != nil)
-                && (row.layer < InstanceState.Window.Band.mainMenu.level || row.band == .popUpMenu)
+                && (row.layer < CGWindowLevelForKey(.mainMenuWindow) || row.layer == CGWindowLevelForKey(.popUpMenuWindow))
         }
     }
 
-    var flyouts: [InstanceState.Window] { undescribed.filter { row in row.band == .modalPanel || row.band == .popUpMenu } }
+    var flyouts: [InstanceState.Window] { undescribed.filter { row in [CGWindowLevelKey.modalPanelWindow, .popUpMenuWindow].map(CGWindowLevelForKey).contains(row.layer) } }
 }
 
 struct Control: Encodable, Equatable, Sendable {
@@ -333,7 +328,7 @@ struct Container: Encodable, Equatable, Sendable {
     let loadingProgress: Double?
     let window: CGWindowID?
     let frame: CGRect?
-    let layer: Int?
+    let layer: CGWindowLevel?
     let closed: Bool
     let modal: Bool
     let asking: Bool
@@ -467,8 +462,9 @@ package struct InterfaceModel: Encodable, Sendable {
 
 extension Element {
     fileprivate var label: Control.Label? {
-        let attributes: [NSAccessibility.Attribute] = [.title, .description, recognizedAttribute, .userInputLabels, .filename]
-        return attributes.lazy.compactMap { attribute in labelled(attribute) }.first
+        let stated: Control.Label? = labelled(.title) ?? labelled(.description)
+        let read: Control.Label? = stated ?? recognized.map { (line: RecognizedLine) -> Control.Label in Control.Label(text: line.text, source: .recognized) }
+        return read ?? labelled(.userInputLabels) ?? labelled(.filename)
     }
 
     fileprivate var inputLabels: [String] { facts[.userInputLabels]?.list?.compactMap(\.text).filter { text in !text.isEmpty } ?? [] }
@@ -503,7 +499,6 @@ extension Element {
             switch attribute {
                 case .value: .value
                 case .roleDescription: .roleDescription
-                case recognizedAttribute: .recognized
                 default: nil
             }
         return stated.lazy.compactMap(\.text).first { text in !text.isEmpty }.map { text in Control.Label(text: text, source: source) }
@@ -544,25 +539,35 @@ extension InterfaceModel {
             let column: CGFloat? = recognized.map { (line: RecognizedLine) -> (shared: Int, edge: CGFloat) in
                 (shared: recognized.count(where: { (other: RecognizedLine) -> Bool in abs(other.frame.minX - line.frame.minX) < line.frame.height }), edge: line.frame.minX)
             }.max { first, second in (first.shared, second.edge) < (second.shared, first.edge) }?.edge
-            let lines: [(facts: [NSAccessibility.Attribute: Fact], frame: CGRect, section: String?)] = recognized.reduce(
-                into: (section: String?.none, members: [(facts: [NSAccessibility.Attribute: Fact], frame: CGRect, section: String?)]())
+            let menu: Bool = flyouts.contains(row.number)
+            let lines: [(line: RecognizedLine, heading: Bool, section: String?)] = (menu ? recognized : []).reduce(
+                into: (section: String?.none, members: [(line: RecognizedLine, heading: Bool, section: String?)]())
             ) { walk, line in
                 let heading: Bool = line.isTitle || column.map { edge in line.frame.minX < edge - line.frame.height } == true
                 if heading { walk.section = line.text }
-                let facts: [NSAccessibility.Attribute: Fact?] = [
-                    .role: .text(value: (heading ? NSAccessibility.Role.staticText : .menuItem).rawValue),
-                    (heading ? .value : recognizedAttribute): .text(value: line.text),
-                    .enabled: heading ? nil : Fact.bool(value: line.enabled),
-                    keyEquivalentAttribute: heading ? nil : line.keyEquivalentTranscript.map(Fact.text(value:)),
-                ]
-                walk.members.append((facts: facts.compactMapValues(\.self), frame: line.frame, section: heading ? nil : walk.section))
+                walk.members.append((line: line, heading: heading, section: heading ? nil : walk.section))
             }.members
-            let menu: Bool = flyouts.contains(row.number)
-            let members: [(facts: [NSAccessibility.Attribute: Fact], frame: CGRect, section: String?)] = menu ? lines : [(facts: [:], frame: row.frame, section: nil)]
-            let sections: [Fact] = members.enumerated().compactMap { offset, member in
-                member.section.map { section in Fact.record(fields: [sectionObjectKey: .element(id: id - 1 - offset), sectionDescriptionKey: .text(value: section)]) }
+            let geometry = { (frame: CGRect) -> [NSAccessibility.Attribute: Fact] in [.position: .point(value: frame.origin), .size: .size(value: frame.size)] }
+            let shown: [Element] =
+                menu
+                ? lines.enumerated().map { offset, entry -> Element in
+                    let stated: [NSAccessibility.Attribute: Fact] =
+                        entry.heading
+                        ? [.role: .text(value: NSAccessibility.Role.staticText.rawValue), .value: .text(value: entry.line.text)]
+                        : [.role: .text(value: NSAccessibility.Role.menuItem.rawValue), .enabled: .bool(value: entry.line.enabled)]
+                    return Element(
+                        id: id - 1 - offset,
+                        facts: stated.merging(geometry(entry.line.frame)) { kept, _ in kept },
+                        actions: [],
+                        window: row.number,
+                        recognized: entry.heading ? nil : entry.line,
+                    )
+                }
+                : [Element(id: id - 1, facts: geometry(row.frame), actions: [], window: row.number)]
+            let sections: [Fact] = lines.enumerated().compactMap { offset, entry in
+                entry.section.map { section in Fact.record(fields: [sectionObjectKey: .element(id: id - 1 - offset), sectionDescriptionKey: .text(value: section)]) }
             }
-            let listed: [Fact] = members.indices.map { (index: Int) -> Fact in .element(id: id - 1 - index) }
+            let listed: [Fact] = shown.map { (member: Element) -> Fact in .element(id: member.id) }
             let content: [NSAccessibility.Attribute: Fact] = [.children: .list(values: listed), .sections: .list(values: sections)]
             let window: [NSAccessibility.Attribute: Fact?] = [
                 .role: .text(value: (menu ? NSAccessibility.Role.menu : .window).rawValue), .title: row.title.map(Fact.text(value:)), .position: .point(value: row.frame.origin),
@@ -577,10 +582,6 @@ extension InterfaceModel {
                     hosted.facts.merge(content) { (_: Fact, drawn: Fact) -> Fact in drawn }
                     return hosted
                 } ?? synthetic
-            let shown: [Element] = members.enumerated().map { offset, member -> Element in
-                let placed: [NSAccessibility.Attribute: Fact] = [.position: .point(value: member.frame.origin), .size: .size(value: member.frame.size)]
-                return Element(id: id - 1 - offset, facts: member.facts.merging(placed) { (stated: Fact, _: Fact) -> Fact in stated }, actions: [], window: row.number)
-            }
             return (head: head, members: shown, hosted: host != nil)
         }
         let drawnElements: [Element] = regions.flatMap { (region: (head: Element, members: [Element], hosted: Bool)) -> [Element] in [region.head] + region.members }
@@ -736,13 +737,13 @@ extension InterfaceModel {
         .flatMap { owner, group -> [(owner: Int, element: Element, kind: Control.Kind, set: [Element]?, label: Control.Label?, locator: Locator)] in
             let counts: [Locator.Step: Int] = Dictionary(
                 group.compactMap { entry -> (Locator.Step, Int)? in
-                    entry.label.flatMap { label in Locator.Step.Key.label(folding: label.text) }.map { key in (Locator.Step(role: (entry.element.role ?? .unknown).rawValue, key: key), 1) }
+                    entry.label.flatMap { label in Locator.Step.Key.label(folding: label.text) }.map { key in (Locator.Step(role: .element(entry.element.role ?? .unknown), key: key), 1) }
                 },
                 uniquingKeysWith: +,
             )
             let named: [(element: Element, kind: Control.Kind, set: [Element]?, label: Control.Label?)] = group.map { element, kind, set, label in
                 let key: Locator.Step.Key? = label.flatMap { label in .label(folding: label.text) }
-                let shared: Bool = key.map { key in counts[Locator.Step(role: (element.role ?? .unknown).rawValue, key: key), default: 0] > 1 } == true
+                let shared: Bool = key.map { key in counts[Locator.Step(role: .element(element.role ?? .unknown), key: key), default: 0] > 1 } == true
                 return (element: element, kind: kind, set: set, label: shared ? element.labelled(.help) ?? label : label)
             }
             let steps: [Locator.Step] = Locator.Step.distinguish(
@@ -893,7 +894,7 @@ extension InterfaceModel {
                 range: range.minimum == nil && range.maximum == nil && range.step == nil && range.wraps == nil ? nil : range,
                 mark: kind == .item ? element.text(NSAccessibility.Attribute(rawValue: kAXMenuItemMarkCharAttribute)) : nil,
                 shortcut: kind == .item ? key.map { key in Control.Shortcut(key: key, modifiers: modifiers) } : nil,
-                keyEquivalent: element.text(keyEquivalentAttribute),
+                keyEquivalent: element.recognized?.keyEquivalentTranscript,
                 opens: opens,
                 separated: separated.contains(element.id) ? true : nil,
                 alternate: primary,
@@ -931,7 +932,7 @@ extension InterfaceModel {
             let owned: CGWindowID? = chain.lazy.compactMap { (scope: Int) -> CGWindowID? in held[scope]?.window }.first
             let menuRows: [InstanceState.Window] =
                 frame.map { (frame: CGRect) -> [InstanceState.Window] in
-                    hierarchy.windows.filter { (row: InstanceState.Window) -> Bool in row.onScreen && row.band == .popUpMenu && row.frame.contains(frame) }
+                    hierarchy.windows.filter { (row: InstanceState.Window) -> Bool in row.onScreen && row.layer == CGWindowLevelForKey(.popUpMenuWindow) && row.frame.contains(frame) }
                 } ?? []
             let enclosing: InstanceState.Window? = menuRows.min { (first: InstanceState.Window, second: InstanceState.Window) -> Bool in
                 first.frame.width * first.frame.height < second.frame.width * second.frame.height

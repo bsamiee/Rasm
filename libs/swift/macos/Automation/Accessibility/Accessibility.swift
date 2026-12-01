@@ -103,6 +103,7 @@ struct Element: Hashable, Sendable {
     var descriptions: [NSAccessibility.Action: String] = [:]
     var settable: Bool?
     var rows: Int?
+    var recognized: RecognizedLine?
 
     func text(_ attribute: NSAccessibility.Attribute) -> String? { facts[attribute]?.text.flatMap { text in text.isEmpty ? nil : text } }
 
@@ -229,7 +230,7 @@ extension AXUIElement {
         guard let process, let answering = actualProcess else { return number }
         let served: pid_t = answering == process ? responsiblePID(process) : process
         guard served != answering else { return number }
-        return InstanceState.Window.all(.optionAll, of: served)[served]?.first { row in row.remote == number }?.number ?? number
+        return InstanceState.Window.all(.optionAll, of: served).first { row in row.remote == number }?.number ?? number
     }
 
     // --- [READS]

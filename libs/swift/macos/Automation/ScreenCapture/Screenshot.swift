@@ -331,7 +331,7 @@ extension InstanceObserver {
 
     nonisolated func frame(_ source: CaptureSource, showing menus: [Container]) async throws(ApplicationFailure) -> [Result<Framing, ApplicationFailure>] {
         let process: pid_t = instance.process.pid
-        let rows: [CGWindowID: InstanceState.Window] = Dictionary(InstanceState.Window.all(.optionAll, of: process)[process, default: []].map { row in (row.number, row) }) { first, _ in first }
+        let rows: [CGWindowID: InstanceState.Window] = Dictionary(InstanceState.Window.all(.optionAll, of: process).map { row in (row.number, row) }) { first, _ in first }
         let closed = ApplicationFailure(subject: "the window to capture", reason: .absent)
         let targets: [Result<(row: InstanceState.Window?, crop: CGRect?, subject: String), ApplicationFailure>] =
             switch (source, menus.isEmpty) {

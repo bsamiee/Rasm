@@ -39,67 +39,25 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
     }
 
     struct Window: Encodable, Equatable, Sendable {
-        enum Band: CaseIterable, Sendable {
-            case normal
-            case floating
-            case modalPanel
-            case utility
-            case dock
-            case mainMenu
-            case status
-            case popUpMenu
-            case overlay
-            case help
-            case dragging
-            case screenSaver
-            case assistiveTechHigh
-            case cursor
-
-            var level: Int {
-                let key: CGWindowLevelKey =
-                    switch self {
-                        case .normal: .normalWindow
-                        case .floating: .floatingWindow
-                        case .modalPanel: .modalPanelWindow
-                        case .utility: .utilityWindow
-                        case .dock: .dockWindow
-                        case .mainMenu: .mainMenuWindow
-                        case .status: .statusWindow
-                        case .popUpMenu: .popUpMenuWindow
-                        case .overlay: .overlayWindow
-                        case .help: .helpWindow
-                        case .dragging: .draggingWindow
-                        case .screenSaver: .screenSaverWindow
-                        case .assistiveTechHigh: .assistiveTechHighWindow
-                        case .cursor: .cursorWindow
-                    }
-                return Int(CGWindowLevelForKey(key))
-            }
-
-            private static let floors: [(level: Int, band: Self)] = allCases.map { band in (band.level, band) }.sorted { first, second in first.level > second.level }
-
-            init(layer: Int) { self = Self.floors.first { floor in floor.level <= layer }?.band ?? .normal }
-        }
-
         private enum CodingKeys: CodingKey {
             case number, title, frame, onScreen, hidden, container, kind, document, asking, presented
         }
 
+        let owner: pid_t
         let number: CGWindowID
         let title: String?
         let frame: CGRect
-        let layer: Int
-        let band: Band
-        let parent: CGWindowID?
-        let spaces: [UInt64]
+        let layer: CGWindowLevel
+        var parent: CGWindowID?
+        var spaces: [UInt64] = []
         let onScreen: Bool
-        let hidden: Bool
+        var hidden: Bool = false
         let shared: Bool
-        let remote: CGWindowID?
+        var remote: CGWindowID?
         var container: Int?
         var kind: Container.Kind?
         var document: URL?
-        var asking: Bool
+        var asking: Bool = false
         var presented: Bool
     }
 
@@ -114,73 +72,47 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
 }
 
 extension InstanceState.Window {
-    static func all(_ listed: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID, of owner: pid_t? = nil) -> [pid_t: [Self]] {
-        let information: [[String: Any]] = CGWindowListCopyWindowInfo(listed, window) as? [[String: Any]] ?? []
-        let listing: [(owner: pid_t, number: CGWindowID, title: String?, frame: CGRect, layer: Int, onScreen: Bool, shared: Bool)] = information.compactMap {
-            (row: [String: Any]) -> (owner: pid_t, number: CGWindowID, title: String?, frame: CGRect, layer: Int, onScreen: Bool, shared: Bool)? in
-            guard let owner = row[kCGWindowOwnerPID as String] as? pid_t, let number = row[kCGWindowNumber as String] as? CGWindowID, let layer = row[kCGWindowLayer as String] as? Int, layer >= 0,
-                let bounds = row[kCGWindowBounds as String] as? [String: Any], let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary), !frame.isEmpty
-            else { return nil }
-            let named: String? = row[kCGWindowName as String] as? String
-            let title: String? = named?.isEmpty == false ? named : nil
-            let onScreen: Bool = row[kCGWindowIsOnscreen as String] as? Bool ?? false
-            let shared: Bool = row[kCGWindowSharingState as String] as? UInt32 != CGWindowSharingType.none.rawValue
-            return (owner: owner, number: number, title: title, frame: frame, layer: layer, onScreen: onScreen, shared: shared)
-        }
-        let owners: Set<pid_t> = Set(listing.map(\.owner))
-        let responsibilities: [(server: pid_t, responsible: pid_t)] = owners.compactMap { (server: pid_t) -> (server: pid_t, responsible: pid_t)? in
-            let responsible: pid_t = responsiblePID(server)
-            return responsible == server || responsible == -1 ? nil : (server: server, responsible: responsible)
-        }
-        let servers: [pid_t: pid_t] = Dictionary(uniqueKeysWithValues: responsibilities)
-        let hosted: [(owner: pid_t, number: CGWindowID, title: String?, frame: CGRect, layer: Int, onScreen: Bool, shared: Bool)] = listing.filter {
-            (row: (owner: pid_t, number: CGWindowID, title: String?, frame: CGRect, layer: Int, onScreen: Bool, shared: Bool)) -> Bool in servers[row.owner] != nil
-        }
-        let served: [CGRect: [(owner: pid_t, number: CGWindowID, title: String?, frame: CGRect, layer: Int, onScreen: Bool, shared: Bool)]] = Dictionary(grouping: hosted) {
-            (row: (owner: pid_t, number: CGWindowID, title: String?, frame: CGRect, layer: Int, onScreen: Bool, shared: Bool)) -> CGRect in row.frame
-        }
-        let rows: [(owner: pid_t, number: CGWindowID, title: String?, frame: CGRect, layer: Int, onScreen: Bool, shared: Bool)] = listing.filter {
-            (row: (owner: pid_t, number: CGWindowID, title: String?, frame: CGRect, layer: Int, onScreen: Bool, shared: Bool)) -> Bool in
-            owner.map { (owner: pid_t) -> Bool in row.owner == owner } ?? true
-        }
-        let numbers: [CGWindowID] = rows.map(\.number)
-        let iterator: WindowIterator? = queryWindows(mainConnection(), numbers as CFArray, .spaces).flatMap(WindowIterator.init)
-        let queried: [(CGWindowID, (parent: CGWindowID?, spaces: [UInt64], shown: Bool))] = Array(
-            sequence(state: iterator) { (iterator: inout WindowIterator?) -> (CGWindowID, (parent: CGWindowID?, spaces: [UInt64], shown: Bool))? in
-                guard let current = iterator, current.advance() else { return nil }
-                let spaces: [UInt64] = Array(sequence(state: current.spaces) { (spaces: inout SpaceIterator?) -> UInt64? in spaces?.advance() == true ? spaces?.space : nil })
-                let parent: CGWindowID? = current.parent == kCGNullWindowID ? nil : current.parent
-                return (current.window, (parent: parent, spaces: spaces, shown: current.spaceAttributes.contains(.orderedIn)))
+    init?(row: [String: Any]) {
+        guard let owner = row[kCGWindowOwnerPID as String] as? pid_t, let number = row[kCGWindowNumber as String] as? CGWindowID, let layer = row[kCGWindowLayer as String] as? CGWindowLevel,
+            let bounds = row[kCGWindowBounds as String] as? [String: Any], let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary)
+        else { return nil }
+        let named: String? = row[kCGWindowName as String] as? String
+        let onScreen: Bool = row[kCGWindowIsOnscreen as String] as? Bool ?? false
+        self.init(
+            owner: owner,
+            number: number,
+            title: named?.isEmpty == false ? named : nil,
+            frame: frame,
+            layer: layer,
+            onScreen: onScreen,
+            shared: row[kCGWindowSharingState as String] as? UInt32 != CGWindowSharingType.none.rawValue,
+            presented: onScreen,
+        )
+    }
+
+    static func all(_ listed: CGWindowListOption, relativeTo window: CGWindowID = kCGNullWindowID, of owner: pid_t? = nil) -> [Self] {
+        let listing: [Self] = (CGWindowListCopyWindowInfo(listed, window) as? [[String: Any]] ?? []).compactMap(Self.init(row:)).filter { row in row.layer >= 0 && !row.frame.isEmpty }
+        let servers: [pid_t: pid_t] = Dictionary(
+            uniqueKeysWithValues: Set(listing.map(\.owner)).compactMap { (server: pid_t) -> (pid_t, pid_t)? in
+                let responsible: pid_t = responsiblePID(server)
+                return responsible == server || responsible == -1 ? nil : (server, responsible)
             }
         )
-        let placements: [CGWindowID: (parent: CGWindowID?, spaces: [UInt64], shown: Bool)] = Dictionary(queried) {
-            (first: (parent: CGWindowID?, spaces: [UInt64], shown: Bool), _: (parent: CGWindowID?, spaces: [UInt64], shown: Bool)) -> (parent: CGWindowID?, spaces: [UInt64], shown: Bool) in first
+        let served: [CGRect: [Self]] = Dictionary(grouping: listing.filter { row in servers[row.owner] != nil }, by: \.frame)
+        var rows: [Self] = listing.filter { row in owner.map { owner in row.owner == owner } ?? true }
+        let placed: [CGWindowID: Int] = Dictionary(rows.indices.map { index in (rows[index].number, index) }) { first, _ in first }
+        let iterator: WindowIterator? = queryWindows(mainConnection(), rows.map(\.number) as CFArray, .spaces).flatMap(WindowIterator.init)
+        for current in sequence(state: iterator, next: { (iterator: inout WindowIterator?) -> WindowIterator? in iterator?.advance() == true ? iterator : nil }) {
+            guard let index = placed[current.window] else { continue }
+            rows[index].parent = current.parent == kCGNullWindowID ? nil : current.parent
+            rows[index].spaces = Array(sequence(state: current.spaces) { (spaces: inout SpaceIterator?) -> UInt64? in spaces?.advance() == true ? spaces?.space : nil })
+            rows[index].hidden = !rows[index].onScreen && current.spaceAttributes.contains(.orderedIn)
         }
-        let windows: [(owner: pid_t, window: Self)] = rows.map {
-            (row: (owner: pid_t, number: CGWindowID, title: String?, frame: CGRect, layer: Int, onScreen: Bool, shared: Bool)) -> (owner: pid_t, window: Self) in
-            let placement: (parent: CGWindowID?, spaces: [UInt64], shown: Bool)? = placements[row.number]
-            let twin: CGWindowID? = served[row.frame]?.first { (twin: (owner: pid_t, number: CGWindowID, title: String?, frame: CGRect, layer: Int, onScreen: Bool, shared: Bool)) -> Bool in
-                servers[twin.owner] == row.owner && twin.title == row.title
-            }?.number
-            let built = Self(
-                number: row.number,
-                title: row.title,
-                frame: row.frame,
-                layer: row.layer,
-                band: Band(layer: row.layer),
-                parent: placement?.parent,
-                spaces: placement?.spaces ?? [],
-                onScreen: row.onScreen,
-                hidden: !row.onScreen && placement?.shown == true,
-                shared: row.shared,
-                remote: twin,
-                asking: false,
-                presented: row.onScreen,
-            )
-            return (owner: row.owner, window: built)
+        return rows.map { row in
+            var twinned: Self = row
+            twinned.remote = served[row.frame]?.first { twin in servers[twin.owner] == row.owner && twin.title == row.title }?.number
+            return twinned
         }
-        let grouped: [pid_t: [(owner: pid_t, window: Self)]] = Dictionary(grouping: windows) { (entry: (owner: pid_t, window: Self)) -> pid_t in entry.owner }
-        return grouped.mapValues { (owned: [(owner: pid_t, window: Self)]) -> [Self] in owned.map(\.window) }
     }
 
     func described(by container: Container?, blocking: Bool) -> Self {
@@ -195,18 +127,14 @@ extension InstanceState.Window {
 }
 
 extension InstanceState.Activity {
-    static func statusBars(in windows: [pid_t: [InstanceState.Window]]) -> [(host: pid_t, number: CGWindowID)] {
-        let hosts: [pid_t: [InstanceState.Window]] = windows.filter { (entry: (key: pid_t, value: [InstanceState.Window])) -> Bool in NSRunningApplication(processIdentifier: entry.key) != nil }
-        return hosts.flatMap { (entry: (key: pid_t, value: [InstanceState.Window])) -> [(host: pid_t, number: CGWindowID)] in
-            let bars: [InstanceState.Window] = entry.value.filter { (row: InstanceState.Window) -> Bool in row.band == .mainMenu }
-            return bars.map { (row: InstanceState.Window) -> (host: pid_t, number: CGWindowID) in (host: entry.key, number: row.number) }
-        }
+    static func statusBars(in windows: [InstanceState.Window]) -> [InstanceState.Window] {
+        windows.filter { (row: InstanceState.Window) -> Bool in row.layer == CGWindowLevelForKey(.mainMenuWindow) && NSRunningApplication(processIdentifier: row.owner) != nil }
     }
 
-    static func statusItems(hostedIn windows: [pid_t: [InstanceState.Window]]) throws(ApplicationFailure) -> [pid_t: Int] {
+    static func statusItems(hostedIn windows: [InstanceState.Window]) throws(ApplicationFailure) -> [pid_t: Int] {
         let counts: [[pid_t: Int]] = try statusBars(in: windows).map { bar throws(ApplicationFailure) -> [pid_t: Int] in
             do throws(ApplicationFailure) {
-                let shown: [AXUIElement] = try AXUIElementCreateApplication(bar.host).elements(.windows).filter { window in window.window == bar.number }
+                let shown: [AXUIElement] = try AXUIElementCreateApplication(bar.owner).elements(.windows).filter { window in window.window == bar.number }
                 let items: [AXUIElement] = Array(try shown.map { window throws(ApplicationFailure) -> [AXUIElement] in try window.elements(.children) }.joined())
                 let owners: [pid_t?] = try items.map { item throws(ApplicationFailure) -> pid_t? in try (item.elements(.children).first ?? item).process }
                 return Dictionary(owners.compactMap(\.self).map { owner in (owner, 1) }, uniquingKeysWith: +)

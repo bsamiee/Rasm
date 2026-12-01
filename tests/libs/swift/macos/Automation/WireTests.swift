@@ -50,7 +50,7 @@ struct WireTests {
     @Test
     func writesEachInstanceChangeWithItsLabelsBesideItsTag() throws {
         let changes: [InstanceEvent.Change] = [
-            .frontmost(active: false), .hidden(hidden: true), .started(identifier: nil, name: "Finder"), .status(status: .unresponsive(thread: .sleeping)), .status(status: .launching),
+            .frontmost(active: false), .hidden(hidden: true), .started(identifier: nil, name: "Finder", url: nil), .status(status: .unresponsive(thread: .sleeping)), .status(status: .launching),
             .asking(container: 4, kind: .dialog, title: "Save", text: ["Save changes?"], answers: [], default: 7, cancel: 8, close: nil, secure: nil, presentation: nil),
             .announced(text: "Exported", priority: .high),
         ]
@@ -62,21 +62,9 @@ struct WireTests {
 
     @Test
     func writesAWindowChangeByItsCaseName() throws {
-        let row = InstanceState.Window(
-            number: 43,
-            title: nil,
-            frame: CGRect(x: 10, y: 30, width: 800, height: 600),
-            layer: 0,
-            band: .normal,
-            parent: nil,
-            spaces: [1],
-            onScreen: true,
-            hidden: false,
-            shared: true,
-            remote: nil,
-            asking: false,
-            presented: true,
-        )
+        let listed = #"{"kCGWindowOwnerPID":501,"kCGWindowNumber":43,"kCGWindowLayer":0,"kCGWindowBounds":{"X":10,"Y":30,"Width":800,"Height":600},"kCGWindowIsOnscreen":true}"#
+        let host: [String: Any] = try #require(try JSONSerialization.jsonObject(with: Data(listed.utf8)) as? [String: Any])
+        let row: InstanceState.Window = try #require(InstanceState.Window(row: host))
         let written = try JSONSerialization.jsonObject(with: JSONEncoder().encode(InstanceEvent.Change.window(change: .moved, window: row))) as? [String: Any]
         expectNoDifference(written?["change"] as? String, "moved")
     }

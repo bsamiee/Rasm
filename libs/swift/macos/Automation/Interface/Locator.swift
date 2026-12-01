@@ -38,7 +38,31 @@ package struct Locator: Codable, Hashable, Sendable {
             }
         }
 
-        let role: String
+        enum Role: Codable, Hashable, Sendable {
+            case element(NSAccessibility.Role)
+            case pasteboard
+
+            private static let pasteboardToken = String(describing: NSPasteboard.self)
+
+            var token: String {
+                switch self {
+                    case .element(let role): role.rawValue
+                    case .pasteboard: Self.pasteboardToken
+                }
+            }
+
+            init(from decoder: any Decoder) throws {
+                let token: String = try decoder.singleValueContainer().decode(String.self)
+                self = token == Self.pasteboardToken ? .pasteboard : .element(NSAccessibility.Role(rawValue: token))
+            }
+
+            func encode(to encoder: any Encoder) throws {
+                var token = encoder.singleValueContainer()
+                try token.encode(self.token)
+            }
+        }
+
+        let role: Role
         let key: Key
 
         var stored: Self {
@@ -53,7 +77,7 @@ package struct Locator: Codable, Hashable, Sendable {
             let keyed: [Int: Self] = Key.allCasePaths.reduce(into: [:]) { keyed, level in
                 let open: [(index: Int, step: Self)] = siblings.indices.compactMap { (index: Int) -> (index: Int, step: Self)? in
                     guard keyed[index] == nil, let key = siblings[index].keys.first(where: { (key: Key) -> Bool in key.is(level) }) else { return nil }
-                    return (index: index, step: Self(role: siblings[index].role.rawValue, key: key))
+                    return (index: index, step: Self(role: .element(siblings[index].role), key: key))
                 }
                 let counts: [Self: Int] = Dictionary(open.map { entry in (entry.step, 1) }, uniquingKeysWith: +)
                 for entry in open where counts[entry.step] == 1 { keyed[entry.index] = entry.step }
@@ -67,7 +91,7 @@ package struct Locator: Codable, Hashable, Sendable {
                         walk.offsets = [:]
                     case .none:
                         walk.offsets[role, default: 0] += 1
-                        walk.steps.append(Self(role: role.rawValue, key: .offset(from: walk.reference, by: walk.offsets[role, default: 0])))
+                        walk.steps.append(Self(role: .element(role), key: .offset(from: walk.reference, by: walk.offsets[role, default: 0])))
                 }
             }.steps
         }
@@ -88,7 +112,7 @@ package struct Locator: Codable, Hashable, Sendable {
         do {
             return String(decoding: try Self.encoder.encode(stored.steps), as: UTF8.self)
         } catch {
-            throw ApplicationFailure(subject: "Address of \(steps.map(\.role).joined(separator: " > "))", reason: .foundation(error as NSError))
+            throw ApplicationFailure(subject: "Address of \(steps.map(\.role.token).joined(separator: " > "))", reason: .foundation(error as NSError))
         }
     }
 

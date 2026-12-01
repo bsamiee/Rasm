@@ -295,10 +295,8 @@ final class WindowServerConnection: Sendable {
         var subscribers: [UUID: (notifications: Set<WindowNotification>, owner: pid_t?, continuation: AsyncStream<Result<Notice, ApplicationFailure>>.Continuation)] = [:]
 
         mutating func request(on connection: Int32) {
-            let rows: [[String: Any]] = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
-            owners = Dictionary(
-                rows.compactMap { row in (row[kCGWindowNumber as String] as? CGWindowID).flatMap { number in (row[kCGWindowOwnerPID as String] as? pid_t).map { owner in (number, owner) } } }
-            ) { first, _ in first }
+            let rows: [InstanceState.Window] = (CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []).compactMap(InstanceState.Window.init(row:))
+            owners = Dictionary(rows.map { row in (row.number, row.owner) }) { first, _ in first }
             let windows: [CGWindowID] = Array(owners.keys)
             let answer: CGError = requestNotifications(connection, windows.span)
             let answered: Result<Void, ApplicationFailure> =
@@ -406,13 +404,6 @@ func pendingEventAge(of serial: ProcessSerialNumber) throws(ApplicationFailure) 
     let answer: CGError = unsafe unresponsiveStatus(mainConnection(), &serial, &seconds, &flags)
     guard answer == .success else { throw ApplicationFailure(subject: "Unresponsive status of \(serial.applicationName)", reason: .windowServer(answer)) }
     return flags == 0 ? nil : .seconds(seconds)
-}
-
-func windowDescription(of number: CGWindowID) -> (bounds: CGRect, owner: pid_t)? {
-    var listed: UnsafeRawPointer? = unsafe UnsafeRawPointer(bitPattern: UInt(number))
-    let row: [String: Any]? = unsafe (CGWindowListCreateDescriptionFromArray(CFArrayCreate(nil, &listed, 1, nil)) as? [[String: Any]])?.first
-    guard let owner = row?[kCGWindowOwnerPID as String] as? pid_t, let bounds = row?[kCGWindowBounds as String] as? [String: Any] else { return nil }
-    return CGRect(dictionaryRepresentation: bounds as CFDictionary).map { (bounds: CGRect) -> (bounds: CGRect, owner: pid_t) in (bounds, owner) }
 }
 
 private func focusedSerials() -> (front: Result<ProcessSerialNumber?, ApplicationFailure>, keyFocus: Result<ProcessSerialNumber?, ApplicationFailure>) {

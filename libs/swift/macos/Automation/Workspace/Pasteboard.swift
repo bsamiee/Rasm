@@ -61,7 +61,7 @@ extension Pasteboard {
     private static let reads: Mutex<[NSPasteboard.Name: (server: ProcessInstance, reading: Bool, read: Pasteboard)]> = Mutex([:])
     private static let writes: Mutex<[NSPasteboard.Name: (server: ProcessInstance, changeCount: Int)]> = Mutex([:])
 
-    static func locator(of name: NSPasteboard.Name) -> Locator { Locator(steps: [Locator.Step(role: String(describing: NSPasteboard.self), key: .identifier(value: name.rawValue))]) }
+    static func locator(of name: NSPasteboard.Name) -> Locator { Locator(steps: [Locator.Step(role: .pasteboard, key: .identifier(value: name.rawValue))]) }
 
     private static func server(of name: NSPasteboard.Name) throws(ApplicationFailure) -> ProcessInstance? {
         do throws(Errno) { return try ProcessInstance.all { executable in executable == FilePath(kPasteboardServerPath) }.first } catch {

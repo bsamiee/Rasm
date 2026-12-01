@@ -7,7 +7,7 @@ import Vision
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct RecognizedLine: Equatable, Sendable {
+struct RecognizedLine: Hashable, Sendable {
     let text: String
     let frame: CGRect
     let keyEquivalentTranscript: String?

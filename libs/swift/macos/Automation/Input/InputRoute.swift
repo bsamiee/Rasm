@@ -125,11 +125,13 @@ extension InputRoute {
             guard owned == .success else { throw ApplicationFailure(subject: "hit test of \(at)", reason: .windowServer(owned)) }
             guard owner == process else { throw ApplicationFailure(subject: at, reason: .covered(by: NSRunningApplication(processIdentifier: owner)?.localizedName)) }
         }
-        let target: (origin: CGPoint, owner: pid_t)? = try number.map { (number: CGWindowID) throws(ApplicationFailure) -> (origin: CGPoint, owner: pid_t) in
-            guard let described = windowDescription(of: number), !described.bounds.isEmpty else { throw ApplicationFailure(subject: "target window of the \(subject)", reason: .absent) }
-            return (described.bounds.origin, described.owner)
+        let target: InstanceState.Window? = try number.map { (number: CGWindowID) throws(ApplicationFailure) -> InstanceState.Window in
+            guard let described = InstanceState.Window.all(.optionIncludingWindow, relativeTo: number).first else {
+                throw ApplicationFailure(subject: "target window of the \(subject)", reason: .absent)
+            }
+            return described
         }
-        let origin: CGPoint? = target?.origin
+        let origin: CGPoint? = target?.frame.origin
         let receiver: pid_t = target?.owner ?? serving ?? process
         let stamps: [(field: CGEventField, value: Int64)] =
             number.map { (number: CGWindowID) -> [(field: CGEventField, value: Int64)] in
