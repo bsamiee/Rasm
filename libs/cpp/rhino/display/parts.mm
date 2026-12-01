@@ -449,16 +449,18 @@ auto facing(const List& list, const Evaluation& evaluation, std::uint32_t part, 
     const RasmRhinoInput& input = list.rows.parts[part].input;
     const CRhinoViewport* const viewport = CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport);
     const std::span<const RasmRhinoMotion> motions = input.kind == RasmRhinoInputKindHold ? slice(list.rows.motions, list.rows.drags[input.drag].motions) : std::span<const RasmRhinoMotion>{};
-    const std::uint32_t axes = motions.empty() ? 0U : motions.front().axes & 7U;
+    const std::uint32_t axes = motions.empty() ? 0U : motions.front().axes;
     const int count = std::popcount(axes);
     if (row.fade_high <= row.fade_low || viewport == nullptr || count == 0 || count == 3 || motions.front().kind == RasmRhinoMotionKindAlong) {
         return 1.0;
     }
     const ON_Plane plane = frame_of(motions.front().plane);
+    const ON_Plane frame = frame_of(list.rows.parts[part].frame);
     const std::array<ON_3dVector, 3> directions{plane.xaxis, plane.yaxis, plane.zaxis};
     const bool line = count == 1 && motions.front().kind != RasmRhinoMotionKindTurn;
     const double measure = [&] {
-        ON_3dVector direction = evaluation.placements[part].xform * directions[static_cast<std::size_t>(std::countr_zero(count == 2 ? (~axes & 7U) : axes))];
+        const ON_3dVector& axis = directions[static_cast<std::size_t>(std::countr_zero(count == 2 ? (~axes & 7U) : axes))];
+        ON_3dVector direction = evaluation.placements[part].xform * ON_3dVector{axis * frame.xaxis, axis * frame.yaxis, axis * frame.zaxis};
         return direction.Unitize() ? std::fabs(direction * viewport->VP().CameraZ()) : 1.0;
     }();
     const double seen = line ? 1.0 - measure : measure;
