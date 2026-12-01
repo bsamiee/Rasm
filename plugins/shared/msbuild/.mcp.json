@@ -6,7 +6,8 @@
             "default_tools_approval_mode": "approve",
             "disabled_tools": ["stop", "stop_instance"],
             "supports_parallel_tool_calls": true,
-            "disabledTools": ["stop", "stop_instance"]
+            "disabledTools": ["stop", "stop_instance"],
+            "tool_timeout_sec": 600
         }
     }
 }

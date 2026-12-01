@@ -3,7 +3,8 @@
         "aws-mcp": {
             "type": "http",
             "url": "http://127.0.0.1:7492/mcp-proxy-for-aws-cli/https%3A%2F%2Faws-mcp.us-east-1.api.aws%2Fmcp/--profile/bsamiee",
-            "default_tools_approval_mode": "approve"
+            "default_tools_approval_mode": "approve",
+            "tool_timeout_sec": 600
         },
         "debugger": {
             "type": "stdio",
@@ -15,7 +16,8 @@
         "parallels": {
             "type": "http",
             "url": "http://127.0.0.1:7492/pdfm-mcp",
-            "default_tools_approval_mode": "approve"
+            "default_tools_approval_mode": "approve",
+            "tool_timeout_sec": 600
         },
         "rasad": {
             "type": "http",

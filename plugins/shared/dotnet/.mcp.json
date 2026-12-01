@@ -11,7 +11,9 @@
             "disabledTools": ["load_solution", "unload_solution", "set_active_solution"],
             "env_http_headers": {
                 "Mcp-Muxer-Directory": "PWD"
-            }
+            },
+            "tool_timeout_sec": 600,
+            "startup_timeout_sec": 30
         }
     }
 }
