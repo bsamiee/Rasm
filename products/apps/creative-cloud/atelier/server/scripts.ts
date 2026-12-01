@@ -5,7 +5,7 @@ import { Report, Row } from '@rasm/agent-report';
 import type { Target } from '@rasm/application-tools/target';
 import { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
 import { Completion } from '@rasm/extendscript/completion';
-import { lower, originalLine } from '@rasm/extendscript/node';
+import { lower, originalLine } from '@rasm/extendscript/lowering';
 import { bundle } from '@rasm/extendscript/vite' with { type: 'macro' };
 import { AlertSuppression } from '@rasm/illustrator/scripting/alerts.es5';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';

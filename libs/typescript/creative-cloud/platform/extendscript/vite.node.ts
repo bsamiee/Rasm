@@ -3,7 +3,7 @@ import { checks } from '@rasm/vite/checks';
 import { Array, Cause, Effect, Schema } from 'effect';
 import type { MacroContext } from 'unplugin-macros';
 import { build, type Rolldown } from 'vite';
-import { lower } from '#/declarations.node';
+import { lower } from '#/lowering.node';
 
 // --- [MODELS] --------------------------------------------------------------------------
 

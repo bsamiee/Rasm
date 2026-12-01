@@ -1,12 +1,7 @@
-import { SourceMap } from 'node:module';
 import { ZipFile } from 'node:zlib';
 import { Declaration } from '@rasm/object-model/declaration';
-import { HostError } from '@rasm/object-model/host-object';
 import { run } from '@rasm/process';
-import { type EnvConfig, transformSync } from '@swc/wasm';
-import { parse, type Token, tokTypes } from 'acorn';
-import { simple } from 'acorn-walk';
-import { Array, Cause, Effect, FileSystem, Function, Option, Order, Path, PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Option, Path, PlatformError, Predicate, Record, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { XMLParser } from 'fast-xml-parser';
 
@@ -20,27 +15,11 @@ const CORE = {
         scriptui: { path: 'Assets2/xplat/CommonOMV/scriptui.xml', sha256: '468e4dbbf9a5ef84ea0695d607d8771ea3706a64f1d9d42b46f25102cd0f85ec' },
     },
 } as const;
-const ASSUMED = { assumptions: { iterableIsArray: true } };
 const ARRAY_TAGS = new Set(['classdef', 'elements', 'property', 'method', 'parameter', 'datatype']);
 const PARSER = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '', textNodeName: 'text', parseTagValue: false, parseAttributeValue: false, isArray: (name) => ARRAY_TAGS.has(name) });
-const RESERVED =
-    /^(?:abstract|boolean|break|byte|case|catch|char|class|const|continue|debugger|default|delete|do|double|else|enum|export|extends|false|final|finally|float|for|function|goto|if|implements|import|in|instanceof|int|interface|long|native|new|null|package|private|protected|public|return|short|static|super|switch|synchronized|this|throw|throws|transient|true|try|typeof|var|void|volatile|while|with)$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Diagnostic = Schema.TemplateLiteralParser(['  x ', Schema.String, '\n   ,-[', Schema.Int, ':', Schema.Int, ']', Schema.String]).annotate({ description: 'String @swc/wasm throws on a transform failure' });
-const Mapping = Schema.fromJsonString(
-    Schema.Struct({
-        version: Schema.Int,
-        sources: Schema.String.pipe(Schema.Array, Schema.mutable),
-        sourcesContent: Schema.String.pipe(Schema.Array, Schema.mutable, Schema.withDecodingDefaultKey(Effect.succeed([]))),
-        names: Schema.String.pipe(Schema.Array, Schema.mutable),
-        mappings: Schema.String,
-        file: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(''))),
-        sourceRoot: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(''))),
-    }),
-);
-const Entry = Schema.Struct({ generatedLine: Schema.Int, originalLine: Schema.Int });
 const Text = Schema.Union([Schema.String, Schema.Struct({ text: Schema.String }).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({ decode: Struct.get('text'), encode: (text) => ({ text }) })))]);
 const Datatype = Schema.Struct({ type: Text, array: Schema.optionalKey(Schema.Union([Schema.String, Schema.Struct({ size: Schema.String })])), value: Schema.optionalKey(Text), ...Struct.Record(['min', 'max'], Schema.optionalKey(Schema.FiniteFromString)) });
 const DescriptionFields = { name: Schema.String, shortdesc: Schema.optionalKey(Text), datatype: Schema.optionalKey(Schema.NonEmptyArray(Datatype).annotate({ description: 'Alternatives where a value takes more than one type' })) };
@@ -55,49 +34,6 @@ class Omv extends Schema.Opaque<Omv, { readonly brand: unique symbol }>()(Schema
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toExtendScript = (code: string): string => {
-    const tokens: Token[] = [];
-    const tree = parse(code, { ecmaVersion: 'latest', allowReturnOutsideFunction: true, onToken: tokens });
-    const wraps: (readonly [number, number, string, number, string])[] = Array.filterMap(Array.window(tokens, 2), ([dot, member]) => (dot.type === tokTypes.dot && RESERVED.test(code.slice(member.start, member.end)) ? Result.succeed([dot.start, member.start, '["', member.end, '"]'] as const) : Result.failVoid));
-    simple(tree, {
-        LogicalExpression: ({ operator, right }) => {
-            if (operator === '||' && right.type === 'LogicalExpression' && right.operator === '&&') {
-                wraps.push([right.start, right.start, '(', right.end, ')']);
-            }
-        },
-        ConditionalExpression: ({ consequent, alternate }) => {
-            wraps.push(...Array.filterMap([consequent, alternate], ({ type, start, end }) => (type === 'ConditionalExpression' ? Result.succeed([start, start, '(', end, ')'] as const) : Result.failVoid)));
-        },
-        Property: ({ key, computed }) => {
-            if (!computed && key.type === 'Identifier' && RESERVED.test(key.name)) {
-                wraps.push([key.start, key.start, '"', key.end, '"']);
-            }
-        },
-    });
-    const edits = Array.flatMap(wraps, ([from, start, open, end, close]) => [
-        { at: from, end: start, text: open, key: [from, true, from - end] as const },
-        { at: end, end, text: close, key: [end, false, end - from] as const },
-    ]);
-    const [rest, pieces] = Array.mapAccum(Array.sortWith(edits, Struct.get('key'), Order.Tuple([Order.Number, Order.Boolean, Order.Number])), 0, (from, { at, end, text }) => [end, `${code.slice(from, at)}${text}`]);
-    return `${pieces.join('')}${code.slice(rest)}`;
-};
-const lower = Object.assign(
-    (code: string, { rewrite = Function.identity, ...env }: EnvConfig & { readonly rewrite?: (code: string) => string }, syntax: 'typescript' | 'ecmascript' = 'ecmascript') =>
-        Effect.try({
-            try: () => Struct.evolve(transformSync(code, { isModule: false, env, jsc: { parser: { syntax }, ...ASSUMED }, sourceMaps: true }), { code: rewrite }),
-            catch: (cause) => Option.match(Schema.decodeUnknownOption(Diagnostic)(cause), { onNone: () => HostError.refused(`${syntax} transform`), onSome: ([, text, , line]) => HostError.thrown(text, Option.some(line)) })(cause),
-        }),
-    { extendscript: { targets: { ie: '6' }, exclude: ['transform-typeof-symbol'], rewrite: toExtendScript } },
-);
-const originalLine = (map: string | undefined) =>
-    Effect.map(Effect.orDie(Schema.decodeUnknownEffect(Mapping)(map)), (mapping) => {
-        const source = new SourceMap(mapping);
-        return (line: number) =>
-            Schema.decodeUnknownOption(Entry)(source.findEntry(line - 1, Number.MAX_SAFE_INTEGER)).pipe(
-                Option.filter((entry) => entry.generatedLine === line - 1),
-                Option.map((entry) => entry.originalLine + 1),
-            );
-    });
 const readCoreOmv = Effect.fn('readCoreOmv')(function* (folder: string) {
     const [fs, path, digest] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Digest.Digest]);
     const files = Record.map(CORE.members, (member) => path.join(folder, path.basename(member.path)));
@@ -154,4 +90,4 @@ const readOmv = (texts: Array.NonEmptyReadonlyArray<string>) => Effect.forEach(t
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { lower, originalLine, readCoreOmv, readOmv };
+export { readCoreOmv, readOmv };
