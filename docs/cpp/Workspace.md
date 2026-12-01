@@ -5,7 +5,6 @@ CMake tree of the C++ packages Nx runs.
 ## [01]-[TREE]
 
 Root `CMakeLists.txt` adds every package and suite to one tree:
-- Portable packages sit at `libs/cpp/<field>/<package>`, OS packages at `libs/cpp/<os>/<package>`, and a vendor's package at `libs/cpp/<vendor>` with its concept folders inside
 - Root adds each outermost `CMakeLists.txt` under `libs/cpp/*` and `libs/cpp/*/*`, then each suite under `tests/libs/cpp/*` and `tests/libs/cpp/*/*` where `Catch2` stays enabled
 - `CMAKE_MODULE_PATH` holds `.config/cmake` and `tests/support/cpp`, and `CMAKE_PROJECT_INCLUDE` runs `package.cmake` after each `project()`
 - `CMAKE_COMPILE_WARNING_AS_ERROR` fails each build on any warning, and `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a link item naming no target
