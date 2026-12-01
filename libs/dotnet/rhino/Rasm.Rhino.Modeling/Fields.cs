@@ -6,7 +6,7 @@ namespace Rasm.Rhino.Modeling;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Fields {
+public static class ScalarFields {
 
     // --- [LEAVES]
 

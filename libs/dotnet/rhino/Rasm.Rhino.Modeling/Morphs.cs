@@ -40,7 +40,7 @@ public abstract partial record MorphKind {
 
     public sealed record Lattice(Box Reference, BezierVolume Volume) : MorphKind;
 
-    public sealed record Along(Rail Source, Rail Target, Spacing Sampling) : MorphKind {
+    public sealed record Along(SweepRail Source, SweepRail Target, Spacing Sampling) : MorphKind {
         public LawPlacement Placement { get; init; } = new();
     }
 }

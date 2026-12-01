@@ -62,12 +62,12 @@ public abstract partial record Alignment {
         frames?.Length == count ? toSeq(frames) : Fault.Of(RhinoReason.Declined, (Frames: frames?.Length, Stations: count));
 }
 
-public sealed record Rail(Curve Path) {
+public sealed record SweepRail(Curve Path) {
     public Alignment Alignment { get; init; } = new Alignment.Freeform();
 
-    public static Rail Along(BrepTrim trim) => new(trim.Edge) { Alignment = new Alignment.Surface(trim) };
+    public static SweepRail Along(BrepTrim trim) => new(trim.Edge) { Alignment = new Alignment.Surface(trim) };
 
-    public static Fin<Rail> Along(BrepEdge edge) =>
+    public static Fin<SweepRail> Along(BrepEdge edge) =>
         Conversions.Required(toSeq(edge.TrimIndices()).Head, edge.EdgeIndex).Map(trim => Along(edge.Brep.Trims[trim]));
 }
 
@@ -183,7 +183,7 @@ public abstract partial record Frames {
         internal double Step => Sweep / Math.Max(Math.Abs(Sweep) >= double.Tau - RhinoMath.ZeroTolerance ? Count : Count - 1, 1);
     }
 
-    public sealed record Along(Rail Rail, Spacing Spacing) : Frames;
+    public sealed record Along(SweepRail Rail, Spacing Spacing) : Frames;
 
     public sealed record OnSurface(Surface Surface, Seq<Point2d> At) : Frames;
 

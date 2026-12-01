@@ -18,7 +18,7 @@ public abstract partial record CurveFit {
 }
 
 [Union(MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial record Sweep {
+public abstract partial record SweepDefinition {
 
     // --- [STATE]
 
@@ -28,7 +28,7 @@ public abstract partial record Sweep {
 
     // --- [CASES]
 
-    public sealed record Unplaced(Rail Rail, Seq<Curve> Shapes) : Sweep {
+    public sealed record Unplaced(SweepRail Rail, Seq<Curve> Shapes) : SweepDefinition {
         public SweepBlend Blend { get; init; } = SweepBlend.Local;
 
         public SweepMiter Miter { get; init; } = SweepMiter.None;
@@ -40,13 +40,13 @@ public abstract partial record Sweep {
         public bool RefitRail { get; init; } = true;
     }
 
-    public sealed record Placed(Rail Rail, Seq<(Curve Shape, double At)> Shapes) : Sweep {
+    public sealed record Placed(SweepRail Rail, Seq<(Curve Shape, double At)> Shapes) : SweepDefinition {
         public SweepBlend Blend { get; init; } = SweepBlend.Local;
 
         public SweepMiter Miter { get; init; } = SweepMiter.None;
     }
 
-    public sealed record Driven(Rail Rail, Curve Shape, Plane Basis, Spacing Spacing) : Sweep {
+    public sealed record Driven(SweepRail Rail, Curve Shape, Plane Basis, Spacing Spacing) : SweepDefinition {
         public LawPlacement Placement { get; init; } = new();
 
         public SweepBlend Blend { get; init; } = SweepBlend.Local;
@@ -54,7 +54,7 @@ public abstract partial record Sweep {
         public SweepMiter Miter { get; init; } = SweepMiter.None;
     }
 
-    public sealed record Rails(Curve First, Curve Second, Seq<Curve> Shapes) : Sweep {
+    public sealed record Rails(Curve First, Curve Second, Seq<Curve> Shapes) : SweepDefinition {
         public bool MaintainHeight { get; init; }
 
         public bool AutoAdjust { get; init; } = true;
@@ -64,11 +64,11 @@ public abstract partial record Sweep {
         public Option<Point3d> End { get; init; }
     }
 
-    public sealed record RailsPlaced(Curve First, Curve Second, Seq<(Curve Shape, double First, double Second)> Shapes) : Sweep {
+    public sealed record RailsPlaced(Curve First, Curve Second, Seq<(Curve Shape, double First, double Second)> Shapes) : SweepDefinition {
         public bool MaintainHeight { get; init; }
     }
 
-    public sealed record Pipe(Curve Rail, Law Radius, Spacing Spacing) : Sweep {
+    public sealed record Pipe(Curve Rail, Law Radius, Spacing Spacing) : SweepDefinition {
         public Option<Law> Inner { get; init; }
 
         public PipeCapMode Cap { get; init; } = PipeCapMode.Round;
@@ -128,7 +128,7 @@ public abstract partial record Sweep {
 
     // --- [LOWERING]
 
-    private static IO<Seq<Brep>> Hosted((Sweep Sweep, Tolerances Tolerances) at, Rail rail, Seq<Curve> shapes, Option<Point3d> start, Option<Point3d> end, SweepBlend blend, SweepMiter miter, bool refitRail) =>
+    private static IO<Seq<Brep>> Hosted((SweepDefinition Sweep, Tolerances Tolerances) at, SweepRail rail, Seq<Curve> shapes, Option<Point3d> start, Option<Point3d> end, SweepBlend blend, SweepMiter miter, bool refitRail) =>
         from host in IO.lift(() => rail.Alignment.Host.ToFin(Fault.Of(RhinoReason.Unsupported, rail.Alignment)))
         let fit = at.Sweep.Fit.Parameters
         from swept in Products.Many(() => Brep.CreateFromSweep(
@@ -136,12 +136,12 @@ public abstract partial record Sweep {
             host.Frame, host.Normal, at.Sweep.Closed, blend, miter, at.Tolerances.Absolute, fit.RebuildType, fit.RebuildPointCount, fit.RefitTolerance, refitRail))
         select swept;
 
-    private static IO<Seq<Brep>> OneRail((Sweep Sweep, Tolerances Tolerances) at, Rail rail, SweepBlend blend, SweepMiter miter, Seq<(Curve Shape, double At)> stations) =>
+    private static IO<Seq<Brep>> OneRail((SweepDefinition Sweep, Tolerances Tolerances) at, SweepRail rail, SweepBlend blend, SweepMiter miter, Seq<(Curve Shape, double At)> stations) =>
         rail.Alignment is Alignment.Surface
             ? Hosted(at, rail, toSeq(stations.OrderBy(static row => row.At)).Map(static row => row.Shape), None, None, blend, miter, refitRail: true)
             : Swept(at, rail, blend, miter, stations);
 
-    private static IO<Seq<Brep>> Swept((Sweep Sweep, Tolerances Tolerances) at, Rail rail, SweepBlend blend, SweepMiter miter, Seq<(Curve Shape, double At)> stations) =>
+    private static IO<Seq<Brep>> Swept((SweepDefinition Sweep, Tolerances Tolerances) at, SweepRail rail, SweepBlend blend, SweepMiter miter, Seq<(Curve Shape, double At)> stations) =>
         from host in IO.lift(() => Framed(rail))
         from sweeper in IO.lift(() => {
             SweepOneRail made = new() {
@@ -165,7 +165,7 @@ public abstract partial record Sweep {
         new Frames.Along(sweep.Rail, sweep.Spacing).Arrayed(tolerances, sweep.Shape, sweep.Basis, sweep.Placement)
             .Map(static placed => placed.Map(static row => (Shape: row.Copy, At: row.Station.Parameter)).Strict());
 
-    private static IO<SubD> Railed(Rail rail, Seq<Curve> shapes, bool closed, bool corners) =>
+    private static IO<SubD> Railed(SweepRail rail, Seq<Curve> shapes, bool closed, bool corners) =>
         from host in IO.lift(() => Framed(rail))
         from path in Products.Of(rail.Path.ToNurbsCurve)
         from sections in CurveLowerings.Nurbs(shapes)
@@ -178,6 +178,6 @@ public abstract partial record Sweep {
         from made in Products.Of(() => SubD.CreateFromSweep(rails[0], rails[1], sections, closed, corners))
         select made;
 
-    private static Fin<(SweepFrame Frame, Vector3d Normal)> Framed(Rail rail) =>
+    private static Fin<(SweepFrame Frame, Vector3d Normal)> Framed(SweepRail rail) =>
         rail.Alignment.Host.Filter(static held => held.Frame is not SweepFrame.AlignWithSurface).ToFin(Fault.Of(RhinoReason.Unsupported, rail.Alignment));
 }
