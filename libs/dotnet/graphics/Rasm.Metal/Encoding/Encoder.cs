@@ -204,8 +204,7 @@ internal sealed class CommandSegments(IMTLCommandBuffer first, TextureLease leas
     }
 
     internal Error Abandoned(Error error) {
-        ignore(Joined());
-        ignore(Lease.Dropped(joined: true));
+        Dispose();
         return error;
     }
 
