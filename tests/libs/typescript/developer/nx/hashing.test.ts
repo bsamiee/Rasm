@@ -124,6 +124,22 @@ describe('cache passes', () => {
     });
 });
 
+describe('aggregate targets', () => {
+    it("gives each verb one target running its tool targets with the run's parameters forwarded and hashing what Nx hashes for each, the inputs a manifest states included", () => {
+        const targets = aggregated(
+            { check: { tsc: { inputs: ['production', { externalDependencies: ['typescript'] }] }, eslint: {} }, build: { tsc: { inputs: ['default', { dependentTasksOutputFiles: '**/*.d.ts' }] } } },
+            { 'check--tsc': { inputs: ['production', '{workspaceRoot}/tsconfig.base.json'] }, 'check--custom': { inputs: ['{projectRoot}/custom/**'] } },
+            'typescript',
+            anchored(import.meta.dirname),
+        );
+
+        expect([targets['check'], targets['build']]).toStrictEqual([
+            { dependsOn: [{ target: 'check--*', params: 'forward' }], inputs: ['...', 'production', '{workspaceRoot}/tsconfig.base.json', 'default', '^default', '{projectRoot}/custom/**'] },
+            { dependsOn: [{ target: 'build--*', params: 'forward' }], inputs: ['...', 'default', { dependentTasksOutputFiles: '**/*.d.ts', transitive: true }] },
+        ]);
+    });
+});
+
 describe('clean targets', () => {
     it('derives one clean target naming each target whose tool declares outputs, by verb then tool, under the technology where tools differ', () => {
         const targets = aggregated({ build: { tsc: { outputs: ['{projectRoot}/dist'] }, vite: {} }, test: { vitest: { outputs: [] } }, pack: { npm: { outputs: ['{projectRoot}/*.tgz'] } } }, {}, 'typescript', anchored(import.meta.dirname));

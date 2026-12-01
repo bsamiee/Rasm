@@ -171,14 +171,14 @@ describe('task rows', () => {
 
     it('state the shell lines and folder run-commands runs, the options a configuration merges, and the help command', async () => {
         const { tasks: rows } = await graphOf(mini);
-        expect(Object.fromEntries(['site:lint-a', 'site:lint-b', 'site:fmt', 'site:fmt:check', 'site:types', 'site:build:release'].map((id) => [id, rows.get(id)]))).toMatchObject({
-            'site:lint-a': { runs: { _tag: 'Commands', cwd: 'apps/site', lines: ['eslint --max-warnings=0 .'] }, help: Option.none() },
-            'site:lint-b': { runs: { _tag: 'Commands', cwd: '.', lines: ['stylelint "**/*.css"', 'prettier --check .'] } },
-            'site:fmt': { runs: { _tag: 'Commands', cwd: '.', lines: ['oxfmt'] }, help: Option.some('oxfmt --help') },
-            'site:fmt:check': { runs: { _tag: 'Commands', cwd: '.', lines: ['oxfmt --check'] }, help: Option.some('oxfmt --help') },
-            'site:types': { runs: { _tag: 'Executor' } },
-            'site:build:release': { options: { blank: '', list: ['first', 'second/'], outputPath: 'release/site' } },
-        });
+        expect(['site:lint-a', 'site:lint-b', 'site:fmt', 'site:fmt:check', 'site:types'].map((id) => [id, rows.get(id)?.runs, rows.get(id)?.help])).toStrictEqual([
+            ['site:lint-a', { _tag: 'Commands', cwd: 'apps/site', lines: ['eslint --max-warnings=0 .'] }, Option.none()],
+            ['site:lint-b', { _tag: 'Commands', cwd: '.', lines: ['stylelint "**/*.css"', 'prettier --check .'] }, Option.none()],
+            ['site:fmt', { _tag: 'Commands', cwd: '.', lines: ['oxfmt'] }, Option.some('oxfmt --help')],
+            ['site:fmt:check', { _tag: 'Commands', cwd: '.', lines: ['oxfmt --check'] }, Option.some('oxfmt --help')],
+            ['site:types', { _tag: 'Executor' }, Option.none()],
+        ]);
+        expect(rows.get('site:build:release')?.options).toStrictEqual({ blank: '', list: ['first', 'second/'], outputPath: 'release/site' });
     });
 
     it('name the project owning each path as findProjectForPath does, and none outside the workspace', async () => {
