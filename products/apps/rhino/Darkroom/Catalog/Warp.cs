@@ -86,7 +86,7 @@ internal sealed record Turbulence(
 }
 
 internal sealed record MapDisplacement(ShortSideLength Softness, Vector2 Amount, Angle Rotation, Resampling Resampling) : IPixelStage<MapDisplacement> {
-    private static readonly LatestFile<PixelFrame> Maps = new(static path => ImageFile.Read(path).Map(static read => read.Frame));
+    private static readonly LatestFile<PixelFrame> Maps = new(static path => ImageFile.Read(path));
 
     public static MapDisplacement Default { get; } = new(ShortSideLength.Create(0.015f * ReferenceFrame.GreaterSide), Vector2.Zero, Angle.Zero, Resampling.Default) {
         Reading = Some(MapReading.Gradient),

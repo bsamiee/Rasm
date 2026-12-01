@@ -7,7 +7,6 @@ using System.Runtime.Intrinsics;
 using System.Text;
 using BitMiracle.LibTiff.Classic;
 using CommunityToolkit.HighPerformance;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Formats;
@@ -16,7 +15,6 @@ using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using TinyEXR;
 using TinyEXR.IO;
-using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Files;
 
@@ -26,7 +24,6 @@ public abstract partial record ImageFile {
 
     // --- [READING]
 
-    private static readonly ColorEncoding Untagged = new(Gamut.StandardRgb, Transfer.Gamma.Srgb);
     private static readonly ReaderOptions Whole = new(new ReaderLimits(
         maximumHeaderByteCount: long.MaxValue, maximumParts: int.MaxValue, maximumAttributesPerPart: int.MaxValue, maximumTotalAttributes: int.MaxValue,
         maximumChannelsPerPart: int.MaxValue, maximumAttributeByteCount: int.MaxValue, maximumTotalAttributeByteCount: long.MaxValue, maximumBlocksPerPart: int.MaxValue,
@@ -38,13 +35,13 @@ public abstract partial record ImageFile {
         ("U", 2, 0), ("V", 2, 1),
     }.ToFrozenDictionary(static row => row.Name, static row => (row.Family, row.Component), StringComparer.OrdinalIgnoreCase);
 
-    public static IO<(PixelFrame Frame, Option<ColorEncoding> Encoding)> Read(string path, Option<string> layer = default) =>
+    public static IO<PixelFrame> Read(string path, Option<string> layer = default) =>
         (from stream in use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
          from exr in IO.lift(() => Claimed(stream))
          from read in exr ? Loaded(stream, layer) : Decoded(stream, path)
          select read)
             .Bracket()
-            | @catch(static error => error.IsExceptional, error => IO.fail<(PixelFrame, Option<ColorEncoding>)>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
+            | @catch(static error => error.IsExceptional, error => IO.fail<PixelFrame>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
 
     private static bool Claimed(Stream stream) {
         Span<byte> magic = stackalloc byte[sizeof(uint)];
@@ -55,7 +52,7 @@ public abstract partial record ImageFile {
 
     // --- [EXR]
 
-    private static IO<(PixelFrame Frame, Option<ColorEncoding> Encoding)> Loaded(Stream stream, Option<string> layer) =>
+    private static IO<PixelFrame> Loaded(Stream stream, Option<string> layer) =>
         (from source in use(() => new StreamDataSource(stream, leaveOpen: true))
          from reader in use(() => ExrReader.OpenAsyncSource(source, Whole))
          from parsed in IO.liftVAsync(environment => reader.ParseHeaderAsync(environment.Token))
@@ -91,7 +88,7 @@ public abstract partial record ImageFile {
                     filled.Exists(static row => row is { Family: 0, Component: 3 }))),
             };
 
-    private static Fin<(PixelFrame Frame, Option<ColorEncoding> Encoding)> Layer(Part part, Seq<(Channel Channel, string Name)> channels) =>
+    private static Fin<PixelFrame> Layer(Part part, Seq<(Channel Channel, string Name)> channels) =>
         from level in (part.GetLevel(0, 0) is FlatLevel flat ? Some(flat) : None).ToFin(Fault.Of(ImagingReason.Unsupported, part.Header.Name))
         let kept = new Part(
             new Header(
@@ -104,13 +101,12 @@ public abstract partial record ImageFile {
         let interop = toSeq(part.Header.Attributes).Find(static attribute => attribute is { Name: FileMetadata.InteropId, TypeName: "string" }).Map(static attribute => Encoding.UTF8.GetString(attribute.Data))
         from header in (
                 Rows(toSeq(samples.ChannelNames)).ToFin(Fault.Of(ImagingReason.Empty, part.Header.Name)),
-                PixelExtent.Validated(int.CreateSaturating(part.Header.DisplayWindow.Width), int.CreateSaturating(part.Header.DisplayWindow.Height)),
-                Primaries(part.Header, interop))
-            .Apply(static (layout, extent, primaries) => (Layout: layout, Extent: extent, Primaries: primaries))
+                PixelExtent.Validated(int.CreateSaturating(part.Header.DisplayWindow.Width), int.CreateSaturating(part.Header.DisplayWindow.Height)))
+            .Apply(static (layout, extent) => (Layout: layout, Extent: extent))
             .As()
         let origin = new Point(part.Header.DataWindow.MinX - part.Header.DisplayWindow.MinX, part.Header.DataWindow.MinY - part.Header.DisplayWindow.MinY)
         let placed = Rectangle.Intersect(new Rectangle(origin, new Size(samples.Width, samples.Height)), new Rectangle(0, 0, header.Extent.Width, header.Extent.Height))
-        select (new PixelFrame(Point.Empty, header.Extent, header.Extent, block => {
+        select new PixelFrame(Point.Empty, header.Extent, header.Extent, block => {
             Span2D<Vector4> canvas = MemoryMarshal.Cast<float, Vector4>(block).AsSpan2D(header.Extent.Height, header.Extent.Width);
             canvas.Clear();
             for (int y = placed.Top; y < placed.Bottom; y++) {
@@ -124,24 +120,15 @@ public abstract partial record ImageFile {
                 if (header.Layout.Associated && interop != FileMetadata.InteropData)
                     Unassociated(line);
             }
-        }), header.Primaries.Map(static gamut => new ColorEncoding(gamut, new Transfer.Linear())));
-
-    private static Fin<Option<Gamut>> Primaries(Header header, Option<string> interop) =>
-        interop.Bind(static id => Gamut.Known.Find(known => known.InteropId == Some(id)))
-            .Match(
-                Some: static known => Some(known),
-                None: () => Optional(header.Chromaticities).Traverse(static stated => Gamut.Of(
-                    new Chromaticity(stated.RedX, stated.RedY), new Chromaticity(stated.GreenX, stated.GreenY), new Chromaticity(stated.BlueX, stated.BlueY),
-                    new WhitePoint(stated.WhiteX, stated.WhiteY))).As());
+        });
 
     // --- [RASTER]
 
-    private static IO<(PixelFrame Frame, Option<ColorEncoding> Encoding)> Decoded(Stream stream, string path) =>
+    private static IO<PixelFrame> Decoded(Stream stream, string path) =>
         (from info in IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Decoding(ColorProfileHandling.Preserve), stream, environment.Token))
          let cicp = Optional(info.Metadata.CicpProfile)
          let floating = toSeq(info.FrameMetadataCollection).Head.Exists(static frame =>
              frame.ExifProfile is { } exif && exif.TryGetValue(ExifTag.SampleFormat, out IExifValue<ushort[]>? format) && format.Value is [(ushort)SampleFormat.IEEEFP, ..])
-         from encoding in IO.lift(floating ? Fin.Succ(Option<ColorEncoding>.None) : cicp.Match(Some: ColorEncoding.Of, None: static () => Untagged).Map(Some))
          from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
          from frame in (
                  from image in use(floating
@@ -152,10 +139,10 @@ public abstract partial record ImageFile {
                  from size in IO.lift(PixelExtent.Validated(image.Width, image.Height))
                  select new PixelFrame(Point.Empty, size, size, block => image.CopyPixelDataTo(MemoryMarshal.Cast<float, RgbaVector>(block))))
              .Bracket()
-         select (frame, encoding))
+         select frame)
             | @catch(
                 static error => error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>() || error.HasException<NotSupportedException>(),
-                error => IO.fail<(PixelFrame, Option<ColorEncoding>)>(Fault.Of(ImagingReason.UnknownFormat, path, inner: error)));
+                error => IO.fail<PixelFrame>(Fault.Of(ImagingReason.UnknownFormat, path, inner: error)));
 
     private static IO<SixLabors.ImageSharp.Image<RgbaVector>> Tagged(Stream stream, string path) =>
         (from tiff in use(IO.lift(() => Optional(BitMiracle.LibTiff.Classic.Tiff.ClientOpen(path, "r", stream, new BorrowedTiffStream())).ToFin(Fault.Of(ImagingReason.Refused, path))))

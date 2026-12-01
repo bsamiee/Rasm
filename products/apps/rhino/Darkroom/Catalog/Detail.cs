@@ -58,7 +58,7 @@ internal sealed record Clarity(float Highlights, float Shadows, float Detail) : 
 internal sealed record FilmGrain(
     float Intensity, ShortSideLength Size, float Chroma, int Seed, Timing Timing, Hold Hold, float Shadows, float Midtones, float Highlights,
     float ShadowEdge, float MidtoneSpan, float HighlightSpan, Option<string> Scan, ShortSideLength ScanSpan) : IPixelStage<FilmGrain> {
-    private static readonly LatestFile<PixelFrame> Scans = new(static path => ImageFile.Read(path).Map(static read => read.Frame));
+    private static readonly LatestFile<PixelFrame> Scans = new(static path => ImageFile.Read(path));
 
     public static FilmGrain Default { get; } = new(
         0f, ShortSideLength.Create(1f / ReferenceFrame.Height), 0f, 0, Timing.Default, Hold.MinValue, 1f, 1f, 1f, 0.09f, 0.5f - 0.09f, 1f - 0.5f, None,
