@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import type { TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
 import { below, EXECUTORS, executors, line, PLATFORM, templated, type Verbs } from '@rasm/nx/inference';
-import { Array, Option, Record, Schema } from 'effect';
+import { Array, Config, Effect, FileSystem, Option, Record, Schema } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 
@@ -14,6 +14,7 @@ const CREDENTIAL = 'NUGET_API_KEY';
 const ANALYZER = fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll'));
 const ENVIRONMENT = { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1', DOTNET_DbgEnableMiniDump: '1', DOTNET_DbgMiniDumpType: '1', DOTNET_EnableCrashReport: '1' } as const;
 const TEMPORARY = { variable: 'CACHE_DIR', segments: plugin.name.split('/') } as const;
+const dumping = Effect.flatMap(Effect.all([FileSystem.FileSystem, Config.option(Config.String('DOTNET_DbgMiniDumpName'))]), ([fs, named]) => Option.match(named, { onNone: () => Effect.void, onSome: (at) => fs.makeDirectory(dirname(at), { recursive: true }) }));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -84,7 +85,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
     const tested = moded(({ configuration }) => ({
         commands: [
             { command: line(['dotnet', 'restore', '--no-dependencies', `-p:Configuration=${configuration}`]), forwardAllArgs: false },
-            ...node.results.map((at) => ({ command: line(['node', '--eval', 'const d = process.argv[1]; fs.existsSync(d) && fs.globSync("*.trx", { cwd: d }).forEach((f) => fs.rmSync(path.join(d, f)))', posix.relative(root, at)]), forwardAllArgs: false })),
+            ...node.results.map((at) => ({ command: line(['node', '--eval', `const d = process.argv[1]; fs.existsSync(d) && fs.globSync('*.trx', { cwd: d }).forEach((f) => fs.rmSync(path.join(d, f)))`, posix.relative(root, at)]), forwardAllArgs: false })),
             line(['dotnet', 'test', '--no-build', '--configuration', configuration]),
         ],
     }));
@@ -143,7 +144,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
                     outputs: [...node.results.map(templated(root)), posix.join('{projectRoot}', '{options.results-directory}')],
                     metadata: metadata(
                         'test',
-                        `Tests the build build--dotnet wrote for ${node.name} with dotnet test --no-build, after a locked restore of the project alone that fetches only packages the machine lacks and writes no lock file and after removing the results folder of the last run, whose TRX report the test platform warns on overwriting, cached under the binaries the builds wrote and the files loading the project reads, as sources and compiler settings reach the tests through those binaries alone`,
+                        `Tests the build build--dotnet wrote for ${node.name} with dotnet test --no-build, after a locked restore of the project alone that fetches only packages the machine lacks and writes no lock file and after removing the TRX reports of the last run, which the test platform warns on overwriting, keeping its dumps, crash reports, and logs, cached under the binaries the builds wrote and the files loading the project reads, as sources and compiler settings reach the tests through those binaries alone`,
                     ),
                 },
             }),
@@ -186,4 +187,4 @@ const publishing = (node: Node): Readonly<Record<string, TargetConfiguration>> =
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ANALYZER, ENVIRONMENT, Node, publishing, targets };
+export { ANALYZER, dumping, ENVIRONMENT, Node, publishing, targets };

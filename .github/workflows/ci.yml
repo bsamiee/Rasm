@@ -231,8 +231,7 @@ jobs:
               with:
                   path: *graph
                   key: nx-${{ runner.os }}-${{ matrix.name }}-${{ hashFiles('.cache/nx/workspace-data/*.hash') }}
-            - if: ${{ failure() && contains(matrix.targets, 'test') }}
-              shell: bash
+            - if: ${{ failure() && hashFiles('.artifacts/dotnet/**/*.dmp') != '' }}
               run: find .artifacts/dotnet -name '*.dmp' -exec sh -c 'dotnet-dump analyze "$1" -c clrthreads -c "clrstack -all" -c exit > "$1.txt" 2>&1' _ {} \;
             - if: ${{ always() }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

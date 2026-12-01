@@ -258,9 +258,9 @@ uv                                  = "latest"
 "dotnet:dotnet-stack"              = "11.0.757901"
 "dotnet:dotnet-trace"              = "11.0.757901"
 "dotnet:ilspycmd"                  = { postinstall = '''{% if os() == "windows" %}{% set at = "%MISE_TOOL_INSTALL_PATH%" %}{% set version = "%MISE_TOOL_VERSION%" %}{% else %}{% set at = "$MISE_TOOL_INSTALL_PATH" %}{% set version = "$MISE_TOOL_VERSION" %}{% endif %}dotnet tool uninstall ilspycmd --tool-path "{{ at }}/bin" && dotnet tool install ilspycmd --tool-path "{{ at }}/bin" --version {{ version }} --allow-roll-forward''', version = "latest" }
-"github:viewizard/dncdbg"          = { matching_regex = '^dncdbg-[\d.]+-(linux|macos|windows)-(arm64|x64)\.(tar\.gz|zip)$', version = "latest" }
 "github:microsoft/vscode-js-debug" = { asset_pattern = "js-debug-dap-*.tar.gz", bin_path = "js-debug/src", version = "latest" }
 "github:vadimcn/codelldb"          = { bin_path = "extension/adapter", format = "zip", os = ["macos"], version = "latest" }
+"github:viewizard/dncdbg"          = { matching_regex = '^dncdbg-[\d.]+-(linux|macos|windows)-(arm64|x64)\.(tar\.gz|zip)$', version = "latest" }
 
 # --- [CONTAINERS]
 

@@ -11,13 +11,12 @@ disable_tools = [
     "cargo:cargo-mutants",
     "dotnet:ClangSharpPInvokeGenerator",
     "dotnet:dotnet-counters",
-    "dotnet:dotnet-dump",
     "dotnet:dotnet-stack",
     "dotnet:dotnet-trace",
     "dotnet:ilspycmd",
     "github:Link-/gh-token",
-    "github:viewizard/dncdbg",
     "github:llvm/llvm-project",
+    "github:viewizard/dncdbg",
     "http:rustc-source",
 ]
 
