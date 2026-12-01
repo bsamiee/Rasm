@@ -134,9 +134,9 @@ public abstract partial record ImageFile {
              frame.ExifProfile is { } exif && exif.TryGetValue(ExifTag.SampleFormat, out IExifValue<ushort[]>? format) && format.Value is [(ushort)SampleFormat.IEEEFP, ..])
          from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
          from frame in (
-                 from image in use(floating
+                 from image in floating
                      ? Tagged(stream, path)
-                     : IO.liftAsync(environment => SixLabors.ImageSharp.Image.LoadAsync<RgbaVector>(
+                     : use(IO.liftAsync(environment => SixLabors.ImageSharp.Image.LoadAsync<RgbaVector>(
                          Decoding(cicp.IsSome ? ColorProfileHandling.Preserve : ColorProfileHandling.Convert), stream, environment.Token)))
                  from oriented in IO.lift(() => image.Mutate(static context => context.AutoOrient()))
                  from size in IO.lift(PixelExtent.Validated(image.Width, image.Height))
@@ -148,16 +148,16 @@ public abstract partial record ImageFile {
                 error => IO.fail<PixelFrame>(Fault.Of(ImagingReason.UnknownFormat, path, inner: error)));
 
     private static IO<SixLabors.ImageSharp.Image<RgbaVector>> Tagged(Stream stream, string path) =>
-        (from tiff in use(IO.lift(() => Optional(BitMiracle.LibTiff.Classic.Tiff.ClientOpen(path, "r", stream, new BorrowedTiffStream())).ToFin(Fault.Of(ImagingReason.Refused, path))))
-         from image in IO.lift(Fin<SixLabors.ImageSharp.Image<RgbaVector>> (environment) => tiff.GetFieldDefaulted(TiffTag.BITSPERSAMPLE)[0].ToInt() switch {
-             16 => Floated<Half>(tiff, path, environment.Token),
-             32 => Floated<float>(tiff, path, environment.Token),
-             64 => Floated<double>(tiff, path, environment.Token),
-             var bits => Fault.Of(ImagingReason.Unsupported, (path, bits)),
-         })
-         select image).Bracket();
+        from tiff in use(IO.lift(() => Optional(BitMiracle.LibTiff.Classic.Tiff.ClientOpen(path, "r", stream, new BorrowedTiffStream())).ToFin(Fault.Of(ImagingReason.Refused, path))))
+        from image in tiff.GetFieldDefaulted(TiffTag.BITSPERSAMPLE)[0].ToInt() switch {
+            16 => Floated<Half>(tiff, path),
+            32 => Floated<float>(tiff, path),
+            64 => Floated<double>(tiff, path),
+            var bits => IO.fail<SixLabors.ImageSharp.Image<RgbaVector>>(Fault.Of(ImagingReason.Unsupported, (path, bits))),
+        }
+        select image;
 
-    private static Fin<SixLabors.ImageSharp.Image<RgbaVector>> Floated<T>(BitMiracle.LibTiff.Classic.Tiff tiff, string path, CancellationToken token) where T : unmanaged, INumberBase<T> {
+    private static IO<SixLabors.ImageSharp.Image<RgbaVector>> Floated<T>(BitMiracle.LibTiff.Classic.Tiff tiff, string path) where T : unmanaged, INumberBase<T> {
         (int width, int height, int samples) = (tiff.GetField(TiffTag.IMAGEWIDTH)[0].ToInt(), tiff.GetField(TiffTag.IMAGELENGTH)[0].ToInt(), tiff.GetFieldDefaulted(TiffTag.SAMPLESPERPIXEL)[0].ToInt());
         Photometric photometric = (Photometric)tiff.GetField(TiffTag.PHOTOMETRIC)[0].ToInt();
         bool separate = (PlanarConfig)tiff.GetFieldDefaulted(TiffTag.PLANARCONFIG)[0].ToInt() is PlanarConfig.SEPARATE;
@@ -169,43 +169,45 @@ public abstract partial record ImageFile {
         int interleaved = separate ? 1 : samples;
         Seq<(int Sample, int Component)> sampled = [.. Seq(0, 1, 2).Map(component => (color is 3 ? component : 0, component)), .. samples > color ? Seq((color, 3)) : []];
         Seq<(int Plane, int Column, int Component)> rows = sampled.Map(held => separate ? (held.Sample, 0, held.Component) : (0, held.Sample, held.Component)).Strict();
-        if (photometric is not (Photometric.RGB or Photometric.MINISBLACK) || samples < color)
-            return Fault.Of(ImagingReason.Unsupported, (path, photometric, samples));
-        SixLabors.ImageSharp.Image<RgbaVector> image = new(width, height, new RgbaVector(0f, 0f, 0f, 1f));
-        byte[] block = new byte[tiled ? tiff.TileSize() : tiff.StripSize()];
-        float[] values = new float[across * interleaved];
-        Fin<Seq<Unit>> read = toSeq(
-                from top in Enumerable.Range(0, (height + down - 1) / down)
-                from left in Enumerable.Range(0, (width + across - 1) / across)
-                from plane in Enumerable.Range(0, separate ? samples : 1)
-                select (Top: top * down, Left: left * across, Plane: (short)plane))
-            .TraverseM(Fin<Unit> (at) => {
-                if (token.IsCancellationRequested)
-                    return Errors.Cancelled;
-                int index = tiled ? tiff.ComputeTile(at.Left, at.Top, 0, at.Plane) : tiff.ComputeStrip(at.Top, at.Plane);
-                if ((tiled ? tiff.ReadEncodedTile(index, block, 0, -1) : tiff.ReadEncodedStrip(index, block, 0, -1)) < 0)
-                    return Fault.Of(ImagingReason.Refused, path, index);
-                int count = int.Min(across, width - at.Left);
-                for (int row = 0; row < int.Min(down, height - at.Top); row++) {
-                    TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<byte, T>(block.AsSpan(row * stride, count * interleaved * Unsafe.SizeOf<T>())), values.AsSpan(0, count * interleaved));
-                    Span2D<float> pixels = MemoryMarshal.Cast<RgbaVector, float>(image.DangerousGetPixelRowMemory(at.Top + row).Span.Slice(at.Left, count)).AsSpan2D(count, 4);
-                    foreach ((int _, int column, int component) in rows.Filter(held => held.Plane == at.Plane))
-                        values.AsSpan(0, count * interleaved).AsSpan2D(count, interleaved).GetColumn(column).CopyTo(pixels.GetColumn(component));
-                }
-                return unit;
-            })
-            .As();
-        if (tiff.GetFieldDefaulted(TiffTag.EXTRASAMPLES) is [_, { Value: ExtraSample[] and [ExtraSample.ASSOCALPHA, ..] }] && samples > color)
-            image.ProcessPixelRows(pixels => {
-                for (int y = 0; y < pixels.Height; y++)
-                    Unassociated(MemoryMarshal.Cast<RgbaVector, Vector4>(pixels.GetRowSpan(y)));
-            });
-        ExifProfile oriented = new();
-        oriented.SetValue(ExifTag.Orientation, (ushort)tiff.GetFieldDefaulted(TiffTag.ORIENTATION)[0].ToInt());
-        image.Metadata.ExifProfile = oriented;
-        if (read.IsFail)
-            image.Dispose();
-        return read.Map(_ => image);
+        return photometric is not (Photometric.RGB or Photometric.MINISBLACK) || samples < color
+            ? IO.fail<SixLabors.ImageSharp.Image<RgbaVector>>(Fault.Of(ImagingReason.Unsupported, (path, photometric, samples)))
+            : from image in use(IO.lift(() => new SixLabors.ImageSharp.Image<RgbaVector>(width, height, new RgbaVector(0f, 0f, 0f, 1f))))
+              from _ in IO.lift(Fin<Unit> (environment) => Filled(image, environment.Token))
+              select image;
+
+        Fin<Unit> Filled(SixLabors.ImageSharp.Image<RgbaVector> image, CancellationToken token) {
+            byte[] block = new byte[tiled ? tiff.TileSize() : tiff.StripSize()];
+            float[] values = new float[across * interleaved];
+            Fin<Seq<Unit>> read = toSeq(
+                    from top in Enumerable.Range(0, (height + down - 1) / down)
+                    from left in Enumerable.Range(0, (width + across - 1) / across)
+                    from plane in Enumerable.Range(0, separate ? samples : 1)
+                    select (Top: top * down, Left: left * across, Plane: (short)plane))
+                .TraverseM(at => Decoded(image, block, values, at, token))
+                .As();
+            if (tiff.GetFieldDefaulted(TiffTag.EXTRASAMPLES) is [_, { Value: ExtraSample[] and [ExtraSample.ASSOCALPHA, ..] }] && samples > color)
+                image.ProcessPixelRows(Unassociated);
+            ExifProfile oriented = new();
+            oriented.SetValue(ExifTag.Orientation, (ushort)tiff.GetFieldDefaulted(TiffTag.ORIENTATION)[0].ToInt());
+            image.Metadata.ExifProfile = oriented;
+            return read.Map(static _ => unit);
+        }
+
+        Fin<Unit> Decoded(SixLabors.ImageSharp.Image<RgbaVector> image, byte[] block, float[] values, (int Top, int Left, short Plane) at, CancellationToken token) {
+            if (token.IsCancellationRequested)
+                return Errors.Cancelled;
+            int index = tiled ? tiff.ComputeTile(at.Left, at.Top, 0, at.Plane) : tiff.ComputeStrip(at.Top, at.Plane);
+            if ((tiled ? tiff.ReadEncodedTile(index, block, 0, -1) : tiff.ReadEncodedStrip(index, block, 0, -1)) < 0)
+                return Fault.Of(ImagingReason.Refused, path, index);
+            int count = int.Min(across, width - at.Left);
+            for (int row = 0; row < int.Min(down, height - at.Top); row++) {
+                TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<byte, T>(block.AsSpan(row * stride, count * interleaved * Unsafe.SizeOf<T>())), values.AsSpan(0, count * interleaved));
+                Span2D<float> pixels = MemoryMarshal.Cast<RgbaVector, float>(image.DangerousGetPixelRowMemory(at.Top + row).Span.Slice(at.Left, count)).AsSpan2D(count, 4);
+                foreach ((int _, int column, int component) in rows.Filter(held => held.Plane == at.Plane))
+                    values.AsSpan(0, count * interleaved).AsSpan2D(count, interleaved).GetColumn(column).CopyTo(pixels.GetColumn(component));
+            }
+            return unit;
+        }
     }
 
     private static DecoderOptions Decoding(ColorProfileHandling handling) =>
@@ -218,6 +220,11 @@ public abstract partial record ImageFile {
             (Vector128<float> lanes, Vector128<float> alpha, Vector128<float> partial) = Partial(straight[x]);
             associated[x] = Vector128.ConditionalSelect(partial, lanes * alpha, lanes).AsVector4();
         }
+    }
+
+    private static void Unassociated(SixLabors.ImageSharp.PixelAccessor<RgbaVector> pixels) {
+        for (int y = 0; y < pixels.Height; y++)
+            Unassociated(MemoryMarshal.Cast<RgbaVector, Vector4>(pixels.GetRowSpan(y)));
     }
 
     private static void Unassociated(Span<Vector4> pixels) {
