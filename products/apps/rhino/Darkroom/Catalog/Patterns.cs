@@ -15,6 +15,8 @@ namespace Darkroom.Catalog;
 
 internal readonly record struct CornerColors;
 
+internal readonly record struct RampTotals;
+
 [SmartEnum<string>]
 internal sealed partial class GradientKind {
     public static readonly GradientKind Linear = new("linear");
@@ -113,14 +115,16 @@ internal sealed record Stripes(
 
 internal static class RampBlocks {
     private const int Bins = 64;
+    private const int Groups = 8;
 
     public static Fin<Seq<PixelPass>> Summed(ColorRamp ramp, Option<WaveProfile> profile, PassContext context) =>
         from table in RampLight.Table(ramp.Samples, context)
         from extent in PixelExtent.Validated(Bins, ramp.Samples.Length / Bins)
+        from blocks in PixelExtent.Validated(Groups, extent.Height / Groups)
         let bins = new PixelPass.Kernel(
             new PixelKernel<RampBins>(new RampBins { HasProfile = profile.IsSome.Flag, Profile = profile.Map(static wave => wave.Code).IfNone(default(WaveProfileCode)), Offset = ramp.Sampling.Offset }),
             [table], extent)
-        select Seq<PixelPass>(
-            bins, new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true)),
-            new PixelPass.Filtered(new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 0, Exclusive: true)), new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false)));
+        let within = new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true))
+        let totals = new PixelPass.Kernel(new PixelKernel<RampTotals>(default), [bins, within], blocks)
+        select Seq<PixelPass>(bins, within, totals, new PixelPass.Filtered(totals, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false)));
 }

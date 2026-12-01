@@ -24,37 +24,43 @@ inline auto ramp_bin(const Texture bins, const uint bin) -> float4 {
 }
 
 template <typename Texture>
-inline auto ramp_block_total(const Texture bins, const Texture within, const uint block) -> float4 {
-    const uint2 end = uint2(bins.get_width() - 1u, block);
-    return within.read(end) + bins.read(end);
+inline auto ramp_blocks(const Texture totals, const Texture groups, const uint first, const uint last) -> float4 {
+    const uint width = totals.get_width();
+    const uint lead = metal::min(last, (first / width + 1u) * width);
+    const uint tail = metal::max(lead, last / width * width);
+    float4 sum = float4(0.0f);
+    for (uint block = first; block < lead; ++block) {
+        sum += ramp_bin(totals, block);
+    }
+    for (uint group = lead / width; group < tail / width; ++group) {
+        sum += groups.read(uint2(width - 1u, group));
+    }
+    for (uint block = tail; block < last; ++block) {
+        sum += ramp_bin(totals, block);
+    }
+    return sum;
 }
 
 template <typename Texture>
-inline auto ramp_blocks_before(const Texture bins, const Texture within, const Texture blocks, const uint block) -> float4 {
-    return block < bins.get_height() ? blocks.read(uint2(bins.get_width() - 1u, block)) : blocks.read(uint2(bins.get_width() - 1u, block - 1u)) + ramp_block_total(bins, within, block - 1u);
-}
-
-template <typename Texture>
-inline auto ramp_span(const Texture bins, const Texture within, const Texture blocks, const uint first, const uint last) -> float4 {
+inline auto ramp_span(const Texture bins, const Texture within, const Texture totals, const Texture groups, const uint first, const uint last) -> float4 {
     const uint2 start = uint2(first % bins.get_width(), first / bins.get_width());
     const uint2 end = uint2(last % bins.get_width(), last / bins.get_width());
     if (end.y == start.y) {
         return within.read(end) - within.read(start);
     }
-    const float4 whole = end.y > start.y + 1u ? ramp_blocks_before(bins, within, blocks, end.y) - ramp_blocks_before(bins, within, blocks, start.y + 1u) : float4(0.0f);
     const float4 tail = end.y < bins.get_height() ? within.read(end) : float4(0.0f);
-    return (ramp_block_total(bins, within, start.y) - within.read(start)) + whole + tail;
+    return (ramp_bin(totals, start.y) - within.read(start)) + ramp_blocks(totals, groups, start.y + 1u, end.y) + tail;
 }
 
 template <typename Texture>
-inline auto ramp_segment(const Texture bins, const Texture within, const Texture blocks, const float low, const float high, const float total) -> float4 {
+inline auto ramp_segment(const Texture bins, const Texture within, const Texture totals, const Texture groups, const float low, const float high, const float total) -> float4 {
     if (low >= high) {
         return float4(0.0f);
     }
     const uint first = uint(metal::floor(low));
     const uint last = uint(metal::floor(high));
     const float4 lead = ramp_bin(bins, first) * ((metal::min(high, float(first + 1u)) - low) / total);
-    const float4 middle = last > first + 1u ? ramp_span(bins, within, blocks, first + 1u, last) / total : float4(0.0f);
+    const float4 middle = last > first + 1u ? ramp_span(bins, within, totals, groups, first + 1u, last) / total : float4(0.0f);
     const float4 tail = last > first && high > float(last) ? ramp_bin(bins, last) * ((high - float(last)) / total) : float4(0.0f);
     return lead + middle + tail;
 }
@@ -75,7 +81,7 @@ inline auto ramp_cell_mean(const Texture bins, const float position, const float
 }
 
 template <typename Texture>
-inline auto ramp_mean(const Texture bins, const Texture within, const Texture blocks, const float position, const float footprint) -> float4 {
+inline auto ramp_mean(const Texture bins, const Texture within, const Texture totals, const Texture groups, const float position, const float footprint) -> float4 {
     const uint count = bins.get_width() * bins.get_height();
     const float4 first = ramp_bin(bins, 0u);
     const float4 last = ramp_bin(bins, count - 1u);
@@ -91,26 +97,26 @@ inline auto ramp_mean(const Texture bins, const Texture within, const Texture bl
     const float4 above = high > 1.0f ? last * ((high - metal::max(low, 1.0f)) / footprint) : float4(0.0f);
     return high <= 0.0f  ? first
            : low >= 1.0f ? last
-                         : below + above + ramp_segment(bins, within, blocks, metal::max(low, 0.0f) * float(count), metal::min(high, 1.0f) * float(count), footprint * float(count));
+                         : below + above + ramp_segment(bins, within, totals, groups, metal::max(low, 0.0f) * float(count), metal::min(high, 1.0f) * float(count), footprint * float(count));
 }
 
 template <typename Texture>
-inline auto ramp_periodic_mean(const Texture bins, const Texture within, const Texture blocks, const float position, const float footprint) -> float4 {
+inline auto ramp_periodic_mean(const Texture bins, const Texture within, const Texture totals, const Texture groups, const float position, const float footprint) -> float4 {
     const uint count = bins.get_width() * bins.get_height();
-    const float4 whole = ramp_blocks_before(bins, within, blocks, bins.get_height());
-    if (metal::isinf(footprint)) {
-        return whole / float(count);
-    }
     if (footprint > 0.0f && footprint * float(count) <= 1.0f) {
         return ramp_cell_mean(bins, position, footprint, true);
+    }
+    const float4 whole = ramp_blocks(totals, groups, 0u, bins.get_height());
+    if (metal::isinf(footprint)) {
+        return whole / float(count);
     }
     const float low = position - footprint / 2.0f;
     const float periods = metal::floor(footprint);
     const float start = low - metal::floor(low);
     const float end = start + (footprint - periods);
     const float total = footprint * float(count);
-    const float4 wrapped = end > 1.0f ? ramp_segment(bins, within, blocks, 0.0f, (end - 1.0f) * float(count), total) : float4(0.0f);
-    return whole * (periods / footprint / float(count)) + ramp_segment(bins, within, blocks, start * float(count), metal::min(end, 1.0f) * float(count), total) + wrapped;
+    const float4 wrapped = end > 1.0f ? ramp_segment(bins, within, totals, groups, 0.0f, (end - 1.0f) * float(count), total) : float4(0.0f);
+    return whole * (periods / footprint / float(count)) + ramp_segment(bins, within, totals, groups, start * float(count), metal::min(end, 1.0f) * float(count), total) + wrapped;
 }
 
 // --- [PATTERNS]
@@ -169,28 +175,39 @@ inline auto grid_shade(constant GridLayer& terms, const Texture colors, const fl
     output.write(float4(color.rgb * color.a, color.a), position);
 }
 
+[[kernel]] void ramp_totals(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+                            metal::texture2d<float, metal::access::read> bins [[texture(1)]],
+                            metal::texture2d<float, metal::access::read> within [[texture(2)]],
+                            const uint2 position [[thread_position_in_grid]]) {
+    const uint2 last = uint2(bins.get_width() - 1u, position.y * output.get_width() + position.x);
+    output.write(within.read(last) + bins.read(last), position);
+}
+
 [[kernel]] void ramp_gradient(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                               metal::texture2d<float, metal::access::read> bins [[texture(1)]],
                               metal::texture2d<float, metal::access::read> within [[texture(2)]],
-                              metal::texture2d<float, metal::access::read> blocks [[texture(3)]],
+                              metal::texture2d<float, metal::access::read> totals [[texture(3)]],
+                              metal::texture2d<float, metal::access::read> groups [[texture(4)]],
                               constant RampGradient& terms [[buffer(0)]],
                               const uint2 position [[thread_position_in_grid]]) {
     const GradientParameter parameter = gradient_parameter(terms.Kind, transform(terms.Frame) * float3(float2(position), 1.0f), float2(terms.Extent));
     const float footprint = parameter.Slope / float(metal::min(output.get_width(), output.get_height()));
-    output.write(parameter.Periodic ? ramp_periodic_mean(bins, within, blocks, parameter.Position, footprint) : ramp_mean(bins, within, blocks, parameter.Position, footprint), position);
+    output.write(parameter.Periodic ? ramp_periodic_mean(bins, within, totals, groups, parameter.Position, footprint) : ramp_mean(bins, within, totals, groups, parameter.Position, footprint),
+                 position);
 }
 
 [[kernel]] void stripe_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                              metal::texture2d<float, metal::access::read> bins [[texture(1)]],
                              metal::texture2d<float, metal::access::read> within [[texture(2)]],
-                             metal::texture2d<float, metal::access::read> blocks [[texture(3)]],
+                             metal::texture2d<float, metal::access::read> totals [[texture(3)]],
+                             metal::texture2d<float, metal::access::read> groups [[texture(4)]],
                              constant StripeLayer& terms [[buffer(0)]],
                              const uint2 position [[thread_position_in_grid]]) {
     const float2 point = transform(terms.Frame) * float3(float2(position), 1.0f);
     float cosine = 0.0f;
     const float sine = metal::sincos(terms.Bend, cosine);
     const float at = (point.y * cosine + metal::abs(point.x) * sine) / terms.Wavelength + terms.Start;
-    output.write(ramp_periodic_mean(bins, within, blocks, at, 1.0f / (terms.Wavelength * float(metal::min(output.get_width(), output.get_height())))), position);
+    output.write(ramp_periodic_mean(bins, within, totals, groups, at, 1.0f / (terms.Wavelength * float(metal::min(output.get_width(), output.get_height())))), position);
 }
 
 [[kernel]] void corner_colors(metal::texture2d<float, metal::access::write> output [[texture(0)]],
