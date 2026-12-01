@@ -28,7 +28,7 @@ public sealed partial class Iris {
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref int blades, ref double rotation, ref double roundness, ref double obstruction, ref double squeeze) =>
         validationError = blades >= 3 && double.IsFinite(rotation) && roundness is >= 0d and <= 1d && obstruction is >= 0d and <= 1d
-            && squeeze > 0d && float.IsNormal((float)squeeze) && float.IsNormal((float)(1d / squeeze))
+            && squeeze is >= 0.5d and <= 2d
                 ? null
                 : Fault.Of(ImagingReason.Range, (blades, rotation, roundness, obstruction, squeeze));
 }

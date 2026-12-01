@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using CommunityToolkit.HighPerformance;
@@ -52,7 +53,7 @@ internal static class Filters {
             transpose: static (extent, _) => extent.Transposed,
             distanceTransform: static (extent, _) => extent,
             cumulativeSum: static (extent, _) => extent,
-            rowMinimum: static (extent, _) => PixelExtent.Validated(1, extent.Height).ThrowIfFail(),
+            rowMinimum: static (extent, _) => PixelExtent.Validated(2, extent.Height).ThrowIfFail(),
             normalScores: static (extent, _) => extent,
             bloom: static (extent, _) => extent,
             ghosts: static (extent, _) => extent,
@@ -283,16 +284,23 @@ internal static class Filters {
         int slices = 2 * ((int)float.Ceiling((float.Log2((float)Half.MaxValue) - float.Log2(FrameStatistic.Floor)) / SliceSpacing / 2f) + 1);
         return (
             from _ in IO.lift(Fault.Unless(pitch >= 1 && double.IsFinite(tone.Surround), ImagingReason.Range, (tone.Cell, tone.Surround)))
-            let lattice = new ToneLattice(target.Extent, pitch, slices, Spread(tone.Cell, pitch), Spread(tone.Surround, pitch))
+            let lattice = new ToneLattice(target.Extent, pitch, slices)
             from levels in target.Scratch
             from range in target.Scope.Scratch(Statistics.Bounds)
             from stops in target.Scratch
+            from sums in lattice.Targets.TraverseM(image => target.Scope.Scratch(image.Extent)).As()
             from slabs in target.Scope.Scratch(lattice.Grid, 2 * slices)
             from cells in target.Scope.Scratch(lattice.Grid)
             from logged in target.Scope.Dispatch(Statistics.Luminance(Statistics.Region(target.Extent), tone.Working) with { Logarithmic = true.Flag, Stored = true.Flag }, levels, [target.Source])
             from bounded in target.Scope.Execute(new Quantiles(target.Extent, [0f, 1f]), [levels], [range])
             from placed in target.Scope.Dispatch(new ToneStops { Spacing = SliceSpacing, Slices = slices }, stops, [target.Source, levels, range])
-            from splatted in target.Scope.Execute(lattice, [stops], [slabs, cells])
+            from splatted in target.Scope.Execute(lattice, [stops], sums.Map(static image => (MPSImage)image))
+            from layered in toSeq(sums.Take(slices / 2).Index()).TraverseM(pair =>
+                (from blurred in target.Scope.Scratch(lattice.Grid)
+                 from spread in Blur(new Target(target.Scope, pair.Item, blurred, lattice.Grid), Spread(tone.Cell, pitch), WrapMode.Black)
+                 from copied in target.Scope.Copy(blurred, slabs, new Rectangle(0, 0, lattice.Grid.Width, lattice.Grid.Height), Point.Empty, pair.Index)
+                 select copied).Bracket()).As()
+            from surrounded in Blur(new Target(target.Scope, sums[slices / 2], cells, lattice.Grid), Spread(tone.Surround, pitch), WrapMode.Black)
             from graded in target.Dispatch(
                 Terms.Of(new LocalToneTerms { Highlights = tone.Highlights, Shadows = tone.Shadows, Detail = tone.Detail, Pitch = pitch, MiddleGray = Metering.MiddleGray }).Called(Calls.Named(tone)),
                 [target.Source, stops, slabs, cells])

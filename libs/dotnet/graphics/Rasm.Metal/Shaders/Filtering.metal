@@ -185,11 +185,11 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
                              const uint2 position [[thread_position_in_grid]]) {
     const float own = metal::abs(radii.read(position).r);
     const float near = metal::max(0.0f, -extremes.read(uint2(0, 0)).r);
-    const int reach = int(metal::ceil(metal::max(own, near) * terms.Iris.Circumradius / metal::min(terms.Iris.Squeeze, 1.0f)));
+    const int2 reach = int2(metal::ceil(metal::max(own, near) * terms.Iris.Circumradius * float2(1.0f / terms.Iris.Squeeze, 1.0f)));
     float4 sum = float4(0.0f);
     float4 total = float4(0.0f);
-    for (int down = -reach; down <= reach; ++down) {
-        for (int across = -reach; across <= reach; ++across) {
+    for (int down = -reach.y; down <= reach.y; ++down) {
+        for (int across = -reach.x; across <= reach.x; ++across) {
             const int2 at = int2(position) + int2(across, down);
             const float4 weights = iris_tap(terms.Iris, terms.Fringe, iris_outline(terms.Iris, -float2(across, down)), metal::abs(metal::min(clamped(radii, at).r, own)));
             sum += weights * clamped(source, at);

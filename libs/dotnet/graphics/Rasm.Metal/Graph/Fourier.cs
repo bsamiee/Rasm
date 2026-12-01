@@ -1,5 +1,7 @@
 using System.Drawing;
 using System.Numerics;
+using Foundation;
+using Metal;
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
 using Rasm.Imaging;
@@ -15,7 +17,7 @@ namespace Rasm.Metal.Graph;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record PointSpreadProduct(PixelExtent Input, PixelExtent Spread, WrapMode Border) : GraphOperation {
-    internal override Seq<TensorImage> Feeds => [new TensorImage(Input, 4), Fourier.Layout(Spread)];
+    internal override Seq<TensorImage> Feeds => new TensorImage(Input, 4).Cons(Fourier.Layout(Spread).Blocks);
     internal override Seq<TensorImage> Targets => [new TensorImage(Input, 4)];
 
     private Margins Reach => new((Spread.Width - 1) / 2, (Spread.Height - 1) / 2, Spread.Width / 2, Spread.Height / 2);
@@ -28,7 +30,7 @@ internal sealed record PointSpreadProduct(PixelExtent Input, PixelExtent Spread,
         MPSGraphTensor bordered = open ? feeds[0] : graph.Pad(feeds[0], Input, reach, Border);
         (int left, int top) = open ? (reach.Right, reach.Bottom) : (Spread.Width - 1, Spread.Height - 1);
         (int columns, int rows) = open ? (Input.Width, Input.Height) : (Input.Width + Spread.Width - 1, Input.Height + Spread.Height - 1);
-        MPSGraphTensor whole = graph.Unfolded(feeds[1], Fourier.Layout(Spread), Spread);
+        MPSGraphTensor whole = graph.Unfolded(feeds.Tail, Fourier.Layout(Spread), Spread);
         MPSGraphTensor kept = graph.Slice(graph.Slice(whole, 1, 0, int.Min(Spread.Height, height), name: null), 2, 0, int.Min(Spread.Width, width), name: null);
         MPSGraphTensor taps = graph.DivisionNoNaN(kept, graph.ReductionSum(whole, [1, 2], name: null), name: null);
         MPSGraphTensor light = graph.Spectrum(graph.Filled(bordered, rows, columns, height, width));
@@ -88,13 +90,22 @@ internal static class Fourier {
                 PixelExtent.Validated((spread.Width + across - 1) / across, (spread.Height + down - 1) / down).ThrowIfFail(), 4 * across * down),
         };
 
+    extension(TensorImage layout) {
+        internal Seq<TensorImage> Blocks => toSeq(Enumerable.Repeat(layout with { Channels = 4 }, layout.Channels / 4));
+    }
+
     // --- [CONVOLUTION]
 
     internal static IO<Unit> Convolved(CommandScope scope, MPSImage input, MPSImage spread, PixelPass.Convolved pass, MPSImage destination) =>
         from extent in input.Colored
         from blocks in spread.Colored
         let logical = pass.Spread is PixelPass.Generated generated ? generated.Extent : blocks
-        from convolved in scope.Execute(new PointSpreadProduct(extent, logical, pass.Border), [input, spread], [destination])
+        from layers in IO.lift(() => spread.FeatureChannels is 4
+            ? Seq(spread)
+            : toSeq(Range(0, (int)spread.FeatureChannels / 4)).Traverse(slice => Optional(spread.Texture.CreateTextureView(
+                    spread.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1))).Map(static view => new MPSImage(view, 4))).As()
+                .ToFin(Fault.Of(MetalReason.Refused, spread.FeatureChannels)))
+        from convolved in scope.Execute(new PointSpreadProduct(extent, logical, pass.Border), input.Cons(layers), [destination])
         select convolved;
 
     // --- [SPECTRA]
@@ -196,14 +207,11 @@ internal static class Fourier {
         internal MPSGraphTensor Filled(MPSGraphTensor image, int rows, int columns, int height, int width) =>
             graph.Pad(image, MPSGraphPaddingMode.Constant, [0, 0, 0, 0], [0, height - rows, width - columns, 0], 0d, name: null);
 
-        internal MPSGraphTensor Unfolded(MPSGraphTensor blocks, TensorImage layout, PixelExtent spread) =>
-            ((spread.Width + layout.Extent.Width - 1) / layout.Extent.Width, layout.Channels / 4 / ((spread.Width + layout.Extent.Width - 1) / layout.Extent.Width)) switch {
-                (1, 1) => blocks,
-                var (across, down) => graph.Slice(
+        internal MPSGraphTensor Unfolded(Seq<MPSGraphTensor> blocks, TensorImage layout, PixelExtent spread) =>
+            ((spread.Width + layout.Extent.Width - 1) / layout.Extent.Width) switch {
+                var across => graph.Slice(
                     graph.Slice(
-                        graph.Reshape(
-                            graph.Transpose(graph.Reshape(blocks, [layout.Extent.Height, layout.Extent.Width, down, across, 4], name: null), [2, 0, 3, 1, 4], name: null),
-                            [1, down * layout.Extent.Height, across * layout.Extent.Width, 4], name: null),
+                        graph.ConcatTensors([.. toSeq(blocks.Chunk(across)).Map(row => graph.ConcatTensors(row, 2, name: null))], 1, name: null),
                         1, 0, spread.Height, name: null),
                     2, 0, spread.Width, name: null),
             };

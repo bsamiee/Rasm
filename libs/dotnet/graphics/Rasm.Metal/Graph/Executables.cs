@@ -137,17 +137,6 @@ internal static class Tensors {
 
         internal MPSGraphTensor Plane(MPSGraphTensor image, int channel, int count) => graph.Reshape(graph.Channel(image, channel), [count], name: null);
 
-        // --- [CONVOLUTION]
-
-        internal MPSGraphTensor Convolved(MPSGraphTensor planes, MPSGraphTensor weights, int across, int down) =>
-            graph.Convolution2D(
-                planes, weights,
-                new MPSGraphConvolution2DOpDescriptor {
-                    StrideInX = 1, StrideInY = 1, DilationRateInX = 1, DilationRateInY = 1, Groups = 1, PaddingLeft = (nuint)across, PaddingRight = (nuint)across, PaddingTop = (nuint)down, PaddingBottom = (nuint)down,
-                    PaddingStyle = MPSGraphPaddingStyle.Explicit, DataLayout = MPSGraphTensorNamedDataLayout.Nhwc, WeightsLayout = MPSGraphTensorNamedDataLayout.Hwio,
-                },
-                name: null);
-
         // --- [BORDERS]
 
         internal MPSGraphTensor Pad(MPSGraphTensor image, PixelExtent extent, Margins margins, WrapMode border) =>

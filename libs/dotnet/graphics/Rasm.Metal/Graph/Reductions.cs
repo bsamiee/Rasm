@@ -1,6 +1,5 @@
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
-using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Graph;
@@ -78,11 +77,11 @@ internal sealed record ChannelPlanes(PixelExtent Extent, bool Joined) : GraphOpe
         Joined ? [graph.ConcatTensors([.. feeds], 3, name: null)] : toSeq(Enumerable.Range(0, 4)).Map(channel => graph.Channel(feeds[0], channel));
 }
 
-internal sealed record ToneLattice(PixelExtent Extent, int Pitch, int Slices, double CellSigma, double SurroundSigma) : GraphOperation {
+internal sealed record ToneLattice(PixelExtent Extent, int Pitch, int Slices) : GraphOperation {
     internal PixelExtent Grid => PixelExtent.Validated((Extent.Width + Pitch - 1) / Pitch, (Extent.Height + Pitch - 1) / Pitch).ThrowIfFail();
 
     internal override Seq<TensorImage> Feeds => [new TensorImage(Extent, 4)];
-    internal override Seq<TensorImage> Targets => [new TensorImage(Grid, 2 * Slices), new TensorImage(Grid, 4)];
+    internal override Seq<TensorImage> Targets => toSeq(Enumerable.Repeat(new TensorImage(Grid, 4), (Slices / 2) + 1));
 
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         (PixelExtent grid, int count) = (Grid, Extent.Width * Extent.Height);
@@ -96,20 +95,17 @@ internal sealed record ToneLattice(PixelExtent Extent, int Pitch, int Slices, do
                 graph.Multiplication(graph.Cast(slice, MPSDataType.Int32, name: null), graph.Constant(cells, MPSDataType.Int32), name: null),
                 graph.Multiplication(Cells(graph, 0), graph.Constant(grid.Width, MPSDataType.Int32), name: null), name: null),
             Cells(graph, 1), name: null);
-        MPSGraphTensor log = graph.Plane(feeds[0], 0, count);
+        MPSGraphTensor level = graph.Plane(feeds[0], 0, count);
         MPSGraphTensor shares = graph.Reshape(graph.ConcatTensors([below, above], 0, name: null), [2 * count, 1], name: null);
-        MPSGraphTensor logs = graph.Reshape(graph.ConcatTensors([log, log], 0, name: null), [2 * count, 1], name: null);
+        MPSGraphTensor logs = graph.Reshape(graph.ConcatTensors([level, level], 0, name: null), [2 * count, 1], name: null);
         MPSGraphTensor splatted = graph.Scatter(
             graph.ConcatTensors([graph.Multiplication(logs, shares, name: null), shares], 1, name: null),
             graph.ConcatTensors([lower, graph.Addition(lower, graph.Constant(cells, MPSDataType.Int32), name: null)], 0, name: null),
             [Slices * cells, 2], 0, MPSGraphScatterMode.Add, name: null);
         MPSGraphTensor lattice = graph.Reshape(splatted, [Slices, grid.Height, grid.Width, 2], name: null);
-        MPSGraphTensor summed = Blur(graph, graph.ReductionSum(lattice, 0, name: null), 1, SurroundSigma);
-        MPSGraphTensor blurred = graph.Transpose(graph.Reshape(Blur(graph, lattice, Slices, CellSigma), [Slices, 2, grid.Height, grid.Width], name: null), [2, 3, 0, 1], name: null);
-        return [
-            graph.Reshape(blurred, Targets[0].Shape, name: null),
-            graph.Pad(graph.Transpose(summed, [3, 1, 2, 0], name: null), MPSGraphPaddingMode.Constant, [0, 0, 0, 0], [0, 0, 0, 2], 0d, name: null),
-        ];
+        return toSeq(Range(0, Slices / 2)).Map(pair => graph.Reshape(
+                graph.Transpose(graph.Slice(lattice, 0, 2 * pair, 2, name: null), [1, 2, 0, 3], name: null), [1, grid.Height, grid.Width, 4], name: null))
+            .Add(graph.Pad(graph.ReductionSum(lattice, 0, name: null), MPSGraphPaddingMode.Constant, [0, 0, 0, 0], [0, 0, 0, 2], 0d, name: null));
     }
 
     private MPSGraphTensor Cells(MPSGraph graph, int axis) =>
@@ -120,14 +116,6 @@ internal sealed record ToneLattice(PixelExtent Extent, int Pitch, int Slices, do
                     [axis is 0 ? Extent.Height : 1, axis is 0 ? 1 : Extent.Width], name: null),
                 [Extent.Height, Extent.Width], name: null),
             [Extent.Width * Extent.Height], name: null);
-
-    private MPSGraphTensor Blur(MPSGraph graph, MPSGraphTensor lattice, int slices, double sigma) {
-        ImmutableArray<double> taps = Gaussian.Kernel(sigma).ThrowIfFail();
-        MPSGraphTensor weights = graph.Values<float>([.. taps.Select(static tap => (float)tap)], MPSDataType.Float32);
-        MPSGraphTensor planes = graph.Reshape(graph.Transpose(lattice, [0, 3, 1, 2], name: null), [2 * slices, Grid.Height, Grid.Width, 1], name: null);
-        MPSGraphTensor across = graph.Convolved(planes, graph.Reshape(weights, [1, taps.Length, 1, 1], name: null), taps.Length / 2, 0);
-        return graph.Convolved(across, graph.Reshape(weights, [taps.Length, 1, 1, 1], name: null), 0, taps.Length / 2);
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
