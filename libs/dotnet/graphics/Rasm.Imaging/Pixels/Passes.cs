@@ -103,6 +103,20 @@ public abstract partial record PositionalOperation {
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial class PixelPass {
+
+    // --- [ALPHA]
+
+    public PixelPass Opaque => new Positional(this, new PositionalOperation.Opaque());
+
+    public PixelPass Straight => new Positional(this, new PositionalOperation.Unpremultiply()).Opaque;
+
+    public PixelPass WithAlpha(PixelPass source) =>
+        new Positional(this, new PositionalOperation.Channels(source, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
+
+    public PixelPass Recolored(PixelPass color) => new Positional(color.WithAlpha(this), new PositionalOperation.Premultiply());
+
+    // --- [CASES]
+
     public sealed class Frame : PixelPass;
 
     public sealed class Guide(GuideRole role) : PixelPass {
@@ -302,7 +316,6 @@ public static class PassEdges {
                 metering: static _ => [],
                 scope: static _ => [],
                 clipping: static _ => [],
-                range: static _ => [],
                 palette: static _ => [],
                 lighting: static _ => [],
                 patches: static _ => [],
@@ -337,18 +350,5 @@ public static class PassEdges {
                 ordered: static _ => [],
                 whiteNoise: static _ => [],
                 blueNoise: static _ => [ThresholdMap.BlueNoise.Texture]);
-    }
-}
-
-public static class Opacity {
-    extension(PixelPass pass) {
-        public PixelPass Opaque => new PixelPass.Positional(pass, new PositionalOperation.Opaque());
-
-        public PixelPass Straight => new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply()).Opaque;
-
-        public PixelPass WithAlpha(PixelPass source) =>
-            new PixelPass.Positional(pass, new PositionalOperation.Channels(source, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
-
-        public PixelPass Recolored(PixelPass color) => new PixelPass.Positional(color.WithAlpha(pass), new PositionalOperation.Premultiply());
     }
 }
