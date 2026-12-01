@@ -76,6 +76,7 @@ pub(crate) enum Feature {
     Mapped,
     Internal,
     Tracer,
+    Delegated,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
@@ -247,7 +248,7 @@ struct Exported {
 impl Language {
     pub(crate) const fn profile(self) -> Profile {
         match self {
-            Self::Javascript => Profile { kind: "pwa-node", features: &[Feature::Internal], .. },
+            Self::Javascript => Profile { kind: "pwa-node", features: &[Feature::Internal, Feature::Delegated], .. },
             Self::Python => Profile { kind: "debugpy", features: &[Feature::Named, Feature::Tracer], .. },
             Self::Dotnet => Profile { kind: "coreclr", features: &[Feature::Built, Feature::Mapped], .. },
             Self::Cpp | Self::Swift => Profile { kind: "lldb-dap", console: "`", features: &[Feature::Native, Feature::Built] },

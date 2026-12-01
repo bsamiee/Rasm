@@ -601,8 +601,10 @@ impl Core {
                 let index = owner.listen(connection, received, name.unwrap_or_else(|| "child".to_owned()));
                 owner.handshake(index, request, configuration).await
             };
-            if let Err(error) = opened.await {
-                owner.record(Some(NAME), false, &format!("child failed: {}\n", Report::new(&error)));
+            let Err(error) = opened.await else { return };
+            let failed = Arc::new(error);
+            if !owner.shift(|held| matches!(held.phase, Phase::Starting).then(|| Phase::Failed(Arc::clone(&failed)))) {
+                owner.record(Some(NAME), false, &format!("child failed: {}\n", Report::new(&failed)));
             }
         });
     }
@@ -842,8 +844,8 @@ impl Core {
                 ready
             }
         };
-        self.shift(|held| matches!(held.phase, Phase::Starting).then_some(Phase::Running));
         let profile = self.adapter.language.profile();
+        self.shift(|held| (matches!(held.phase, Phase::Starting) && (index > 0 || !profile.has(Feature::Delegated))).then_some(Phase::Running));
         let attached = profile.has(Feature::Native) && matches!(request, Request::Attach { pid: Some(_) });
         if attached && self.modules(&ready).await?.iter().any(|module| ["libcoreclr", "libmonosgen"].iter().any(|library| module.name.starts_with(library))) {
             let expression = format!("{}process handle SIGUSR1 --pass true --stop false --notify false", profile.console);
@@ -888,10 +890,19 @@ impl Session {
         let (closing, supervised) = (CancellationToken::new(), Arc::clone(&core));
         tracker.spawn(closing.clone().cancelled_owned().then(async move |()| supervised.release(false).await));
         let session = Self { core: Arc::clone(&core), _closing: Arc::new(closing.drop_guard()) };
-        let Err(cause) = async { core.handshake(core.connect().await?, request, configuration).await }.await else { return Ok(session) };
+        let started = async {
+            core.handshake(core.connect().await?, request, configuration).await?;
+            let mut states = core.state.subscribe();
+            let running = time::timeout(HANDSHAKE, states.wait_for(|held| !matches!(held.phase, Phase::Starting))).await;
+            running.map_err(|source| Retry::Handshake { limit: HANDSHAKE, source })?.map(drop).map_err(|watch::error::RecvError { .. }| DerangError::Died { stranded: None, source: None })
+        };
+        let failed = started.await.map_err(Arc::new).err().or_else(|| match &core.state.borrow().phase {
+            Phase::Failed(cause) => Some(Arc::clone(cause)),
+            Phase::Starting | Phase::Running | Phase::Stopped(_) | Phase::Exited { code: _ } | Phase::Detached => None,
+        });
+        let Some(cause) = failed else { return Ok(session) };
         core.quit.cancel();
         settled("drain adapter output", GRACE, core.drained.cancelled().map(Ok)).await;
-        let cause = Arc::new(cause);
         core.shift(|held| (!held.phase.ended()).then(|| Phase::Failed(Arc::clone(&cause))));
         Err(Fault::Unstarted { cause, output: core.printed(0, false).lines }.into())
     }
