@@ -1,20 +1,16 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
+using Rasm.Metal.Encoding;
 using Wacton.Unicolour;
 
 namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct VideoSync(
-    float Interlace, float Jitter, float Wrinkle, float WrinkleBand, float Switching, float SwitchBand, float Crest, float Bounce, int Lines, HashSeed Seed);
 
 [SmartEnum<string>]
 internal sealed partial class VideoStandard {
@@ -150,9 +146,18 @@ internal sealed record AnalogVideo(
         let height = context.Extent.Height
         let side = context.Extent.ShortSide
         let sync = new PixelPass.Kernel(
-            new PixelKernel<VideoSync>(new VideoSync(
-                Interlace * side, (float)Jitter.Pixels(context.Extent), Wrinkle * side, (float)WrinkleHeight.Pixels(context.Extent), HeadSwitch * side,
-                (float)HeadSwitchHeight.Pixels(context.Extent), (float)((1d - Fraction((double)WrinkleRate * Now(context))) * height), (float)Bounce.Pixels(context.Extent), Lines, new HashSeed(Seed, Shot(context), Stream))),
+            new PixelKernel<VideoSync>(new VideoSync {
+                Interlace = Interlace * side,
+                Jitter = (float)Jitter.Pixels(context.Extent),
+                Wrinkle = Wrinkle * side,
+                WrinkleBand = (float)WrinkleHeight.Pixels(context.Extent),
+                Switching = HeadSwitch * side,
+                SwitchBand = (float)HeadSwitchHeight.Pixels(context.Extent),
+                Crest = (float)((1d - Fraction((double)WrinkleRate * Now(context))) * height),
+                Bounce = (float)Bounce.Pixels(context.Extent),
+                Lines = Lines,
+                Seed = new HashSeed(Seed, Shot(context), Stream).Terms,
+            }),
             [table], context.Extent)
         select input.Through(new CoordinateMap.Composed(
             new CoordinateMap.Composed(
