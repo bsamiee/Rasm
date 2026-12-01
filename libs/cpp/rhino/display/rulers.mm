@@ -723,7 +723,7 @@ auto item_of(const List& list, const RasmRhinoFormat& shown, double value) -> ON
 }
 
 auto displacement_of(const List& list, std::optional<const CRhinoDoc&> document) -> ON_wString {
-    const std::optional<std::uint32_t> pressed = list.interaction.pressed;
+    const std::optional<std::uint32_t> pressed = list.interaction.pressed.transform([](const Press& press) { return press.part; });
     if (!pressed || list.rows.parts[*pressed].input.kind != RasmRhinoInputKindHold) {
         return ON_wString{};
     }

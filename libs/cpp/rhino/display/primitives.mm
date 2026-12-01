@@ -945,7 +945,7 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
         return {};
     case RasmRhinoPrimitiveKindLabel:
         return std::ranges::fold_left(
-            evaluation.candidates | std::views::filter([primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.accepted; }),
+            evaluation.candidates | std::views::filter([primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.verdict == Verdict::Accepted; }),
             std::expected<void, Refusal>{},
             [&](std::expected<void, Refusal> held, const Candidate& candidate) {
                 const ON_4fRect box{static_cast<float>(candidate.min.x), static_cast<float>(candidate.min.y), static_cast<float>(candidate.max.x), static_cast<float>(candidate.max.y)};
@@ -1063,10 +1063,10 @@ auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primiti
     case RasmRhinoPrimitiveKindShape:
         return picked(traced);
     case RasmRhinoPrimitiveKindLabel:
-        return std::ranges::fold_left(evaluation.candidates
-                                          | std::views::filter([primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.accepted; }),
-                                      std::optional<double>{},
-                                      [&](std::optional<double> nearest, const Candidate& candidate) { return nearer(nearest, reached(candidate.min, candidate.max)); });
+        return std::ranges::fold_left(
+            evaluation.candidates | std::views::filter([primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.verdict == Verdict::Accepted; }),
+            std::optional<double>{},
+            [&](std::optional<double> nearest, const Candidate& candidate) { return nearer(nearest, reached(candidate.min, candidate.max)); });
     case RasmRhinoPrimitiveKindImage: {
         ON_Xform screen;
         const ON_3dPoint at =

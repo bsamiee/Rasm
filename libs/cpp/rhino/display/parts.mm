@@ -260,13 +260,17 @@ auto state_of(const List& list, std::uint32_t part, const Interaction& interacti
     const Rows& rows = list.rows;
     const std::uint32_t group = rows.parts[part].group;
     const auto grouped = [&rows, group](std::optional<std::uint32_t> held) { return held.transform([&rows](std::uint32_t index) { return rows.parts[index].group; }) == group; };
-    const auto disabled = [&rows](std::uint32_t index) { return has_flag(rows.parts[index].flags, RasmRhinoPartFlagBitsDisabled) || locked(rows, rows.parts[index].input); };
+    const auto disabled = [&list, &rows](std::uint32_t index) {
+        return has_flag(rows.parts[index].flags, RasmRhinoPartFlagBitsDisabled) || locked(rows, rows.parts[index].input) || list.marked[index].locked;
+    };
     const auto selected = [&list](std::uint32_t index) {
         const RasmRhinoInput& input = list.rows.parts[index].input;
-        return input.kind == RasmRhinoInputKindChoose && equal(list.values[input.component].current, input.choice);
+        return list.marked[index].selected || (input.kind == RasmRhinoInputKindChoose && equal(list.values[input.component].current, input.choice));
     };
+    const std::optional<std::uint32_t> held = interaction.pressed.transform([](const Press& press) { return press.part; });
+    const bool faulted = interaction.pressed.transform([](const Press& press) { return press.faulted; }).value_or(false);
     return has_flag(rows.presence, RasmRhinoPresenceFlagBitsDisabled) || disabled(part) || disabled(group) ? RasmRhinoStyleStateDisabled
-           : grouped(interaction.pressed)                                                                  ? (interaction.faulted ? RasmRhinoStyleStateFaulted : RasmRhinoStyleStatePressed)
+           : grouped(held)                                                                                 ? (faulted ? RasmRhinoStyleStateFaulted : RasmRhinoStyleStatePressed)
            : selected(part) || selected(group)                                                             ? RasmRhinoStyleStateSelected
            : grouped(interaction.hovered)                                                                  ? RasmRhinoStyleStateHover
                                                                                                            : RasmRhinoStyleStateIdle;
@@ -394,7 +398,8 @@ auto facing(const List& list, const Evaluation& evaluation, std::uint32_t part, 
 
 auto subdued_of(const List& list, std::uint32_t part, const RasmRhinoStyle& row, Clock::time_point now) -> double {
     return list.interaction.pressed
-        .transform([&](std::uint32_t held) {
+        .transform([&](const Press& press) {
+            const std::uint32_t held = press.part;
             const bool spared = list.rows.parts[held].group == list.rows.parts[part].group
                                 || std::ranges::any_of(list.rows.reads[part], [&](std::uint32_t component) { return std::ranges::binary_search(list.rows.writes[held], component); });
             return spared ? 0.0 : progress(surface_of(row, RasmRhinoStyleStatePressed).transition, list.changes[held].at, now).value_or(1.0);
@@ -831,7 +836,9 @@ auto aligned_of(const Run& run, const RasmRhinoLabel& label) -> ON_2dVector {
     return ON_2dVector{across, up};
 }
 
-auto label_of(List& list, Evaluation& evaluation, std::uint32_t index, std::uint32_t primitive, const ON_Xform& device, double depth, bool accepted) -> void {
+auto verdict_of(const ON_BoundingBox& box, Verdict verdict) noexcept -> Verdict { return box.IsValid() ? verdict : Verdict::Refused; }
+
+auto label_of(List& list, Evaluation& evaluation, std::uint32_t index, std::uint32_t primitive, const ON_Xform& device, double depth, Verdict verdict) -> void {
     const RasmRhinoLabel& label = list.rows.primitives[primitive].data.label;
     const RasmRhinoStyle& row = style_of(list, evaluation, list.rows.parts[index].style);
     const ON_3dPoint anchor = device * evaluation.placements[index].sized * place_of(list, evaluation, index, label.at, Source::Current);
@@ -851,12 +858,12 @@ auto label_of(List& list, Evaluation& evaluation, std::uint32_t index, std::uint
             .run = run,
             .priority = label.priority,
             .claim = Claim::Label,
-            .accepted = accepted,
+            .verdict = verdict_of(box, verdict),
         });
     }
 }
 
-auto ruler_of(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, std::uint32_t index, std::uint32_t primitive, const Look& look, double depth, bool accepted) -> void {
+auto ruler_of(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, std::uint32_t index, std::uint32_t primitive, const Look& look, double depth, Verdict verdict) -> void {
     const RasmRhinoStyle& row = style_of(list, evaluation, list.rows.primitives[primitive].data.ruler.label_style);
     const Marks& marks = marks_of(list, evaluation, primitive, look, pipeline);
     const double dpi = evaluation.dpi;
@@ -873,7 +880,7 @@ auto ruler_of(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipelin
             .run = label,
             .priority = 0,
             .claim = Claim::Tick,
-            .accepted = accepted,
+            .verdict = verdict_of(box, verdict),
         });
     }
 }
@@ -894,7 +901,7 @@ auto bisector_of(const List& list, Evaluation& evaluation, std::uint32_t index, 
     return ON_Line{ON_3dPoint{rim.x, rim.y, 0.0}, ON_3dPoint{(2.0 * rim.x) - center.x, (2.0 * rim.y) - center.y, 0.0}};
 }
 
-auto readout_candidate(const List& list, Evaluation& evaluation, std::uint32_t index, const Run& run, const ON_Xform& device, const ON_4iRect& port, double depth, bool accepted) -> Candidate {
+auto readout_candidate(const List& list, Evaluation& evaluation, std::uint32_t index, const Run& run, const ON_Xform& device, const ON_4iRect& port, double depth, Verdict verdict) -> Candidate {
     const RasmRhinoStyle& row = style_of(list, evaluation, list.rows.parts[index].readout_style);
     const double dpi = evaluation.dpi;
     const double inset_x = static_cast<double>(row.inset_x) * dpi;
@@ -931,18 +938,18 @@ auto readout_candidate(const List& list, Evaluation& evaluation, std::uint32_t i
         .run = 0U,
         .priority = foremost,
         .claim = Claim::Readout,
-        .accepted = accepted,
+        .verdict = verdict_of(drawn, verdict),
     };
 }
 
-auto enlist(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, std::uint32_t index, const ON_Xform& placed, const ON_Xform& device, const Look& look, double depth, bool accepted)
+auto enlist(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, std::uint32_t index, const ON_Xform& placed, const ON_Xform& device, const Look& look, double depth, Verdict verdict)
     -> void {
     for (const std::uint32_t primitive : indices_of(list.rows.parts[index].primitives)) {
         if (list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindLabel) {
-            label_of(list, evaluation, index, primitive, device, depth, accepted);
+            label_of(list, evaluation, index, primitive, device, depth, verdict);
         } else if (list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler) {
             const PushedTransform pushed{pipeline, placed};
-            ruler_of(list, evaluation, pipeline, index, primitive, look, depth, accepted);
+            ruler_of(list, evaluation, pipeline, index, primitive, look, depth, verdict);
         }
     }
 }
@@ -977,18 +984,18 @@ auto collect(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline
                 .run = 0U,
                 .priority = foremost,
                 .claim = Claim::Handle,
-                .accepted = true,
+                .verdict = Verdict::Accepted,
             });
         }
-        enlist(list, evaluation, pipeline, index, placement.sized, view.device, look, depth, false);
+        enlist(list, evaluation, pipeline, index, placement.sized, view.device, look, depth, Verdict::Pending);
         if (const std::optional<Run>& run = evaluation.readouts[index]) {
-            evaluation.candidates.push_back(readout_candidate(list, evaluation, index, *run, view.device, view.port, depth, active));
+            evaluation.candidates.push_back(readout_candidate(list, evaluation, index, *run, view.device, view.port, depth, active ? Verdict::Accepted : Verdict::Pending));
         }
     }
     std::ranges::sort(evaluation.candidates, {}, order_of);
 }
 
-auto decided(const Candidate& candidate) noexcept [[clang::nonallocating]] -> bool { return candidate.accepted || !(candidate.min.x <= candidate.max.x); }
+auto decided(const Candidate& candidate) noexcept [[clang::nonallocating]] -> bool { return candidate.verdict != Verdict::Pending; }
 
 auto overlaps(const Candidate& left, const Candidate& right) noexcept [[clang::nonallocating]] -> bool {
     return left.min.x <= right.max.x && right.min.x <= left.max.x && left.min.y <= right.max.y && right.min.y <= left.max.y;
@@ -1002,7 +1009,7 @@ auto board_of(List& list, unsigned int viewport, unsigned int frame) noexcept [[
 auto overlapped(const State& state, unsigned int viewport, unsigned int frame, const Candidate& tested) noexcept [[clang::nonallocating]] -> bool {
     for (const auto entry : state.lists.entries()) {
         for (const Candidate& candidate : board_of(*entry.value.get(), viewport, frame)) {
-            if (candidate.accepted && overlaps(candidate, tested)) {
+            if (candidate.verdict == Verdict::Accepted && overlaps(candidate, tested)) {
                 return true;
             }
         }
@@ -1024,8 +1031,7 @@ auto head_of(const State& state, unsigned int viewport, unsigned int frame) noex
 
 auto accept(const State& state, unsigned int viewport, unsigned int frame) noexcept [[clang::nonallocating]] -> void {
     for (std::optional<Candidate&> head = head_of(state, viewport, frame); head; head = head_of(state, viewport, frame)) {
-        head->accepted = !overlapped(state, viewport, frame, *head);
-        head->min.x = head->accepted ? head->min.x : std::numeric_limits<double>::infinity();
+        head->verdict = overlapped(state, viewport, frame, *head) ? Verdict::Refused : Verdict::Accepted;
     }
 }
 
@@ -1075,7 +1081,7 @@ auto selected(const List& list, const Evaluation& evaluation, const Selection& s
     const RasmRhinoPart& part = list.rows.parts[index];
     const Placement& placement = evaluation.placements[index];
     const bool hosted = selection.port.has_value() || (part.frame_kind != RasmRhinoFrameKindScreen && !held_by_cell(list.rows, index));
-    const bool taken = selection.inputs == 0U || ((selection.inputs >> std::to_underlying(part.input.kind)) & 1U) != 0U;
+    const bool taken = !selection.inputs || ((*selection.inputs >> std::to_underlying(part.input.kind)) & 1U) != 0U;
     return hosted && taken && placement.visible && placement.opacity > 0.0 && selects(selection.depth, style_of(list, evaluation, part.style).behind);
 }
 
@@ -1157,7 +1163,7 @@ auto draw_part(List& list,
         return;
     }
     const ON_Xform placed = prefix * evaluation.placements[index].sized;
-    if (primary && list.interaction.pressed == index && row.ghost > 0.0F) {
+    if (primary && list.interaction.pressed.transform([](const Press& press) { return press.part; }) == index && row.ghost > 0.0F) {
         draw_primitives(list,
                         state,
                         evaluation,
@@ -1207,7 +1213,7 @@ auto write_label(CRhinoDisplayPipeline& pipeline, const Run& run, const Candidat
 
 auto draw_labels(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const View& view, const Selection& selection, Clock::time_point now) -> void {
     const auto chosen = [&](std::uint32_t index) { return contains(selection.parts, index) && selected(list, evaluation, selection, index); };
-    for (const Candidate& candidate : evaluation.candidates | std::views::filter([&chosen](const Candidate& held) { return held.accepted && chosen(held.part); })) {
+    for (const Candidate& candidate : evaluation.candidates | std::views::filter([&chosen](const Candidate& held) { return held.verdict == Verdict::Accepted && chosen(held.part); })) {
         const RasmRhinoStyleState state = evaluation.placements[candidate.part].state;
         switch (candidate.claim) {
         case Claim::Readout:
@@ -1421,8 +1427,14 @@ auto paint_of(const List& list, Evaluation& evaluation, std::uint32_t part, cons
 
 auto evaluation_of(List& list, CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> Evaluation& { return prepare(list, view_of(pipeline).value_or(unviewed()), now); }
 
+auto viewless(List& list, Clock::time_point now) -> Evaluation& { return prepare(list, unviewed(), now); }
+
 auto look_of(const List& list, Evaluation& evaluation, std::uint32_t part, Clock::time_point now) -> Look {
     return look_with(list, evaluation, part, list.rows.parts[part].style, evaluation.placements[part].state, now);
+}
+
+auto style_look_of(const List& list, Evaluation& evaluation, std::uint32_t style, RasmRhinoStyleState state) -> Look {
+    return resolved_of(list, evaluation, std::uint32_t{0}, style_of(list, evaluation, style), state);
 }
 
 auto ease(List& list, std::uint32_t first, std::span<const double> values, const RasmRhinoTransition& transition, Clock::time_point now) -> std::expected<void, Refusal> {
@@ -1431,7 +1443,7 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
                        && std::isfinite(transition.y1) && std::isfinite(transition.y2);
     return require(fits, Refusal::Outside).and_then([&] { return require(timed && std::ranges::all_of(values, [](double value) { return std::isfinite(value); }), Refusal::Invalid); }).transform([&] {
         for (const auto [component, target] : std::views::zip(std::views::iota(first), values)) {
-            if (!list.interaction.pressed.transform([&](std::uint32_t held_part) { return std::ranges::binary_search(list.rows.writes[held_part], component); }).value_or(false)) {
+            if (!list.interaction.pressed.transform([&](const Press& press) { return std::ranges::binary_search(list.rows.writes[press.part], component); }).value_or(false)) {
                 Value& value = list.values[component];
                 value = Value{
                     .current = transition.seconds > 0.0 ? value.current : target,
@@ -1473,6 +1485,13 @@ auto restore(List& list) noexcept -> void {
         value.transition.seconds = 0.0;
     }
     list.revision += 1U;
+}
+
+auto mark(List& list, std::uint32_t part, Marked marked) noexcept -> void {
+    if (list.marked[part] != marked) {
+        list.marked[part] = marked;
+        list.revision += 1U;
+    }
 }
 
 auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
@@ -1524,7 +1543,7 @@ auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const 
 auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport) -> ON_BoundingBox {
     const Clock::time_point now = Clock::now();
     const auto found = viewport.transform([&list](const CRhinoViewport& held_viewport) { return std::ranges::find(list.evaluations, held_viewport.RuntimeSerialNumber(), &Evaluation::viewport); });
-    Evaluation& evaluation = found && *found != list.evaluations.end() ? **found : prepare(list, unviewed(), now);
+    Evaluation& evaluation = found && *found != list.evaluations.end() ? **found : viewless(list, now);
     return std::ranges::fold_left(every(list.rows.parts.size()) | std::views::filter([&](std::uint32_t index) {
                                       return evaluation.placements[index].shown > 0.0 && list.rows.parts[index].frame_kind != RasmRhinoFrameKindScreen;
                                   }),
@@ -1554,7 +1573,7 @@ extern "C" RasmRhinoStatus rasm_rhino_display_list_draw(RasmRhinoSession* _Nonnu
         draw(*held_list,
              *session->display,
              *static_cast<CRhinoDisplayPipeline*>(pipeline),
-             Selection{.port = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(held_list->rows.parts.size())}, .inputs = 0U, .depth = Depth::Every});
+             Selection{.port = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(held_list->rows.parts.size())}, .inputs = std::nullopt, .depth = Depth::Every});
     }));
 }
 

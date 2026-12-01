@@ -129,7 +129,8 @@ public:
         if (state != nullptr && stage != stages.end()) {
             if (const auto found = state->lists.find(list())) {
                 List& list = *found->get();
-                draw(list, *state, pipeline, {.port = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .inputs = 0U, .depth = stage->depth});
+                draw(
+                    list, *state, pipeline, {.port = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .inputs = std::nullopt, .depth = stage->depth});
             }
         }
         return true;

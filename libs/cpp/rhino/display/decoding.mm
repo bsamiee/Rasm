@@ -777,6 +777,13 @@ auto reads_in(const Rows& rows, std::span<const RasmRhinoScalar> scalars) -> Rea
     return Reads{.parts = operands(Operand::Placed) | std::ranges::to<std::vector>(), .components = std::flat_set<std::uint32_t>{std::from_range, operands(Operand::Component)}};
 }
 
+auto check_panel_styles(Rows rows) -> std::expected<Rows, Refusal> {
+    const auto unplaced = [&rows](std::uint32_t style) { return reads_in(rows, style_scalars(rows, style)).parts.empty(); };
+    return require(std::ranges::all_of(rows.panels, unplaced, &RasmRhinoPanel::style) && std::ranges::all_of(rows.cells, unplaced, &RasmRhinoCell::style), Refusal::Invalid).transform([&rows] {
+        return std::move(rows);
+    });
+}
+
 auto placement_reads(const Rows& rows, const RasmRhinoPart& part) -> Reads {
     const std::span<const RasmRhinoMotion> motions = slice(rows.motions, part.motions);
     std::vector<RasmRhinoScalar> scalars{std::from_range, scalars_of(part)};
@@ -1009,11 +1016,12 @@ auto decode(const RasmRhinoDisplayList& face, std::optional<const Rows&> prior) 
         .and_then(check_rows)
         .and_then(own_primitives)
         .and_then(measure_programs)
+        .and_then(check_panel_styles)
         .and_then(order_parts);
 }
 
 auto define(List& list, Rows rows) -> void {
-    const std::optional<std::uint32_t> held = list.interaction.pressed;
+    const std::optional<std::uint32_t> held = list.interaction.pressed.transform([](const Press& press) { return press.part; });
     if (held && !keeps(list.rows, rows, *held)) {
         list.pending = std::move(rows);
         return;
@@ -1023,6 +1031,7 @@ auto define(List& list, Rows rows) -> void {
     };
     list.values = values_of(list.values, rows.values, held.transform([&list](std::uint32_t part) { return std::span<const std::uint32_t>{list.rows.writes[part]}; }));
     list.changes.resize(rows.parts.size(), Change{.at = {}, .from = RasmRhinoStyleStateIdle, .to = RasmRhinoStyleStateIdle});
+    list.marked.resize(rows.parts.size(), Marked{.selected = false, .locked = false});
     list.built.resize(rows.primitives.size());
     std::erase_if(list.images, [&rows](const auto& entry) {
         const auto& [key, image] = entry;
@@ -1054,12 +1063,13 @@ rasm_rhino_display_list_add(RasmRhinoSession* _Nonnull session, const RasmRhinoD
                                      .registration = Registration{callbacks},
                                      .values = {},
                                      .changes = {},
-                                     .built = {},
+                                     .marked = {},
                                      .evaluations = {},
                                      .images = {},
                                      .pending = std::nullopt,
                                      .interaction = {},
                                      .revision = 0U,
+                                     .defined = 0U,
                                  });
                                  define(*made, std::move(rows));
                                  return made;
