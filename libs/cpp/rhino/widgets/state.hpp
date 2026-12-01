@@ -58,10 +58,10 @@ struct PendingDrop {
 class State : public std::enable_shared_from_this<State> {
 public:
     explicit State(const ON_UUID& product);
-    State(const State&) = delete("objects of the document read the names this state interns by address");
-    State(State&&) = delete("objects of the document read the names this state interns by address");
-    auto operator=(const State&) -> State& = delete("objects of the document read the names this state interns by address");
-    auto operator=(State&&) -> State& = delete("objects of the document read the names this state interns by address");
+    State(const State&) = delete("document objects read interned names by address");
+    State(State&&) = delete("document objects read interned names by address");
+    auto operator=(const State&) -> State& = delete("document objects read interned names by address");
+    auto operator=(State&&) -> State& = delete("document objects read interned names by address");
     ~State() = default;
 
     auto widget() const noexcept -> const ON_ClassId& { return widget_; }
@@ -91,10 +91,10 @@ public:
     explicit ObjectHost(std::shared_ptr<ObjectBinding> binding) noexcept
         : display::Host{binding->list}, binding_{std::move(binding)} {}
 
-    ObjectHost(const ObjectHost&) = delete("the host pool holds a host by address");
-    ObjectHost(ObjectHost&&) = delete("the host pool holds a host by address");
-    auto operator=(const ObjectHost&) -> ObjectHost& = delete("the host pool holds a host by address");
-    auto operator=(ObjectHost&&) -> ObjectHost& = delete("the host pool holds a host by address");
+    ObjectHost(const ObjectHost&) = delete("host pool holds each host by address");
+    ObjectHost(ObjectHost&&) = delete("host pool holds each host by address");
+    auto operator=(const ObjectHost&) -> ObjectHost& = delete("host pool holds each host by address");
+    auto operator=(ObjectHost&&) -> ObjectHost& = delete("host pool holds each host by address");
     ~ObjectHost() override;
 
     auto shows(const CRhinoViewport& viewport) const -> bool override;

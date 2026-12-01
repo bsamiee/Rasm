@@ -44,10 +44,10 @@ public:
         m_grips_id = id;
     }
 
-    Enabler(const Enabler&) = delete("Rhino's grips enabler list holds it by address");
-    Enabler(Enabler&&) = delete("Rhino's grips enabler list holds it by address");
-    auto operator=(const Enabler&) -> Enabler& = delete("Rhino's grips enabler list holds it by address");
-    auto operator=(Enabler&&) -> Enabler& = delete("Rhino's grips enabler list holds it by address");
+    Enabler(const Enabler&) = delete("Rhino's grips enabler list holds each enabler by address");
+    Enabler(Enabler&&) = delete("Rhino's grips enabler list holds each enabler by address");
+    auto operator=(const Enabler&) -> Enabler& = delete("Rhino's grips enabler list holds each enabler by address");
+    auto operator=(Enabler&&) -> Enabler& = delete("Rhino's grips enabler list holds each enabler by address");
     ~Enabler() override = default;
 
     auto TurnOnGrips(CRhinoObject* object) const -> void override;
@@ -104,10 +104,10 @@ public:
         }
     }
 
-    DefinedGrips(const DefinedGrips&) = delete("Rhino holds grips by the address of their owner");
-    DefinedGrips(DefinedGrips&&) = delete("Rhino holds grips by the address of their owner");
-    auto operator=(const DefinedGrips&) -> DefinedGrips& = delete("Rhino holds grips by the address of their owner");
-    auto operator=(DefinedGrips&&) -> DefinedGrips& = delete("Rhino holds grips by the address of their owner");
+    DefinedGrips(const DefinedGrips&) = delete("Rhino holds grips by their owner's address");
+    DefinedGrips(DefinedGrips&&) = delete("Rhino holds grips by their owner's address");
+    auto operator=(const DefinedGrips&) -> DefinedGrips& = delete("Rhino holds grips by their owner's address");
+    auto operator=(DefinedGrips&&) -> DefinedGrips& = delete("Rhino holds grips by their owner's address");
     ~DefinedGrips() override { end(display::Clock::now()); }
 
     // --- [LIST]

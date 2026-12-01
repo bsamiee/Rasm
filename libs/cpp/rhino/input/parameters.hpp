@@ -96,9 +96,9 @@ struct Pane {
 class Lowering {
 public:
     explicit Lowering(std::weak_ptr<display::List> list);
-    Lowering(const Lowering&) = delete("one loop serves one held drag");
+    Lowering(const Lowering&) = delete("one loop serves one hold");
     Lowering(Lowering&&) noexcept = default;
-    auto operator=(const Lowering&) -> Lowering& = delete("one loop serves one held drag");
+    auto operator=(const Lowering&) -> Lowering& = delete("one loop serves one hold");
     auto operator=(Lowering&& other) noexcept -> Lowering&;
     ~Lowering();
 
@@ -134,10 +134,10 @@ struct Hold {
 class Gestures {
 public:
     Gestures(std::weak_ptr<display::List> list, std::uint32_t document, std::function<void(std::uint32_t part)> entered, Now& clock);
-    Gestures(const Gestures&) = delete("its AppKit monitor calls back through the state it captured");
-    Gestures(Gestures&&) = delete("its AppKit monitor calls back through the state it captured");
-    auto operator=(const Gestures&) -> Gestures& = delete("its AppKit monitor calls back through the state it captured");
-    auto operator=(Gestures&&) -> Gestures& = delete("its AppKit monitor calls back through the state it captured");
+    Gestures(const Gestures&) = delete("AppKit monitor calls back through the captured state");
+    Gestures(Gestures&&) = delete("AppKit monitor calls back through the captured state");
+    auto operator=(const Gestures&) -> Gestures& = delete("AppKit monitor calls back through the captured state");
+    auto operator=(Gestures&&) -> Gestures& = delete("AppKit monitor calls back through the captured state");
     ~Gestures();
 
 private:
@@ -150,10 +150,10 @@ private:
 class Subject {
 public:
     Subject() = default;
-    Subject(const Subject&) = delete("a getter holds its subject by reference");
-    Subject(Subject&&) = delete("a getter holds its subject by reference");
-    auto operator=(const Subject&) -> Subject& = delete("a getter holds its subject by reference");
-    auto operator=(Subject&&) -> Subject& = delete("a getter holds its subject by reference");
+    Subject(const Subject&) = delete("getter holds the subject by reference");
+    Subject(Subject&&) = delete("getter holds the subject by reference");
+    auto operator=(const Subject&) -> Subject& = delete("getter holds the subject by reference");
+    auto operator=(Subject&&) -> Subject& = delete("getter holds the subject by reference");
     virtual ~Subject() = default;
 
     virtual auto on_press(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<std::reference_wrapper<const Settings>> = 0;

@@ -84,10 +84,10 @@ public:
         }
     }
 
-    DepthScope(const DepthScope&) = delete("a depth pass restores the pipeline state it pushed");
-    DepthScope(DepthScope&&) = delete("a depth pass restores the pipeline state it pushed");
-    auto operator=(const DepthScope&) -> DepthScope& = delete("a depth pass restores the pipeline state it pushed");
-    auto operator=(DepthScope&&) -> DepthScope& = delete("a depth pass restores the pipeline state it pushed");
+    DepthScope(const DepthScope&) = delete("depth pass restores the pipeline state it pushed");
+    DepthScope(DepthScope&&) = delete("depth pass restores the pipeline state it pushed");
+    auto operator=(const DepthScope&) -> DepthScope& = delete("depth pass restores the pipeline state it pushed");
+    auto operator=(DepthScope&&) -> DepthScope& = delete("depth pass restores the pipeline state it pushed");
 
     ~DepthScope() {
         if (front_) {
@@ -112,10 +112,10 @@ public:
         pipeline.PushModelTransform(pipeline.ModelTransform() * transform);
     }
 
-    TransformScope(const TransformScope&) = delete("a model transform pops in the scope that pushed it");
-    TransformScope(TransformScope&&) = delete("a model transform pops in the scope that pushed it");
-    auto operator=(const TransformScope&) -> TransformScope& = delete("a model transform pops in the scope that pushed it");
-    auto operator=(TransformScope&&) -> TransformScope& = delete("a model transform pops in the scope that pushed it");
+    TransformScope(const TransformScope&) = delete("model transform pops in the scope that pushed it");
+    TransformScope(TransformScope&&) = delete("model transform pops in the scope that pushed it");
+    auto operator=(const TransformScope&) -> TransformScope& = delete("model transform pops in the scope that pushed it");
+    auto operator=(TransformScope&&) -> TransformScope& = delete("model transform pops in the scope that pushed it");
 
     ~TransformScope() { pipeline_.PopModelTransform(); }
 
@@ -128,10 +128,10 @@ public:
     ProjectionScope(CRhinoDisplayPipeline& pipeline, const ON_Viewport& projection, bool clears_depth)
         : pipeline_{pipeline}, prior_{push(pipeline, projection, std::nullopt, clears_depth)} {}
 
-    ProjectionScope(const ProjectionScope&) = delete("a projection pops in the scope that pushed it");
-    ProjectionScope(ProjectionScope&&) = delete("a projection pops in the scope that pushed it");
-    auto operator=(const ProjectionScope&) -> ProjectionScope& = delete("a projection pops in the scope that pushed it");
-    auto operator=(ProjectionScope&&) -> ProjectionScope& = delete("a projection pops in the scope that pushed it");
+    ProjectionScope(const ProjectionScope&) = delete("projection pops in the scope that pushed it");
+    ProjectionScope(ProjectionScope&&) = delete("projection pops in the scope that pushed it");
+    auto operator=(const ProjectionScope&) -> ProjectionScope& = delete("projection pops in the scope that pushed it");
+    auto operator=(ProjectionScope&&) -> ProjectionScope& = delete("projection pops in the scope that pushed it");
 
     ~ProjectionScope() {
         if (prior_) {

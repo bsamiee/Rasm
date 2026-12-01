@@ -642,10 +642,10 @@ struct Gestures::Monitor {
     Monitor(std::shared_ptr<Gesture> held, Now& timing)
         : gesture{held}, clock{timing}, token{monitor_of(std::move(held), timing)} {}
 
-    Monitor(const Monitor&) = delete("its AppKit monitor calls back through the gesture it captured");
-    Monitor(Monitor&&) = delete("its AppKit monitor calls back through the gesture it captured");
-    auto operator=(const Monitor&) -> Monitor& = delete("its AppKit monitor calls back through the gesture it captured");
-    auto operator=(Monitor&&) -> Monitor& = delete("its AppKit monitor calls back through the gesture it captured");
+    Monitor(const Monitor&) = delete("AppKit monitor calls back through the captured gesture");
+    Monitor(Monitor&&) = delete("AppKit monitor calls back through the captured gesture");
+    auto operator=(const Monitor&) -> Monitor& = delete("AppKit monitor calls back through the captured gesture");
+    auto operator=(Monitor&&) -> Monitor& = delete("AppKit monitor calls back through the captured gesture");
 
     ~Monitor() {
         if (token != nil) {

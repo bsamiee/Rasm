@@ -62,10 +62,10 @@ class Host {
 public:
     explicit Host(RasmRhinoHandle list) noexcept
         : list_{list} {}
-    Host(const Host&) = delete("a host owns the SDK object drawing its list");
-    Host(Host&&) = delete("a host owns the SDK object drawing its list");
-    auto operator=(const Host&) -> Host& = delete("a host owns the SDK object drawing its list");
-    auto operator=(Host&&) -> Host& = delete("a host owns the SDK object drawing its list");
+    Host(const Host&) = delete("host owns the SDK object drawing its list");
+    Host(Host&&) = delete("host owns the SDK object drawing its list");
+    auto operator=(const Host&) -> Host& = delete("host owns the SDK object drawing its list");
+    auto operator=(Host&&) -> Host& = delete("host owns the SDK object drawing its list");
     virtual ~Host() = default;
 
     auto list() const noexcept -> RasmRhinoHandle { return list_; }

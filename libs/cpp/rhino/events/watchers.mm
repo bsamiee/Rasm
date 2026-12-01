@@ -297,10 +297,10 @@ public:
     explicit Watcher(RasmRhinoEventKind kind)
         : kind_{kind} {}
 
-    Watcher(const Watcher&) = delete("Rhino calls a watcher at the address it registered, for the life of the process");
-    Watcher(Watcher&&) = delete("Rhino calls a watcher at the address it registered, for the life of the process");
-    auto operator=(const Watcher&) -> Watcher& = delete("Rhino calls a watcher at the address it registered, for the life of the process");
-    auto operator=(Watcher&&) -> Watcher& = delete("Rhino calls a watcher at the address it registered, for the life of the process");
+    Watcher(const Watcher&) = delete("Rhino calls each watcher at its registered address for the life of the process");
+    Watcher(Watcher&&) = delete("Rhino calls each watcher at its registered address for the life of the process");
+    auto operator=(const Watcher&) -> Watcher& = delete("Rhino calls each watcher at its registered address for the life of the process");
+    auto operator=(Watcher&&) -> Watcher& = delete("Rhino calls each watcher at its registered address for the life of the process");
 
     virtual ~Watcher() = default;
 
