@@ -84,7 +84,14 @@ function(set_member_options)
                 add_dependencies(${target}_verify_header_sets ${verifications})
             endif()
             if(APPLE AND type IN_LIST loaded AND folder STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-                add_custom_command(TARGET ${target} POST_BUILD COMMAND "$<$<CONFIG:Debug,RelWithDebInfo>:${dsymutil};$<TARGET_FILE:${target}>>" COMMAND_EXPAND_LISTS VERBATIM)
+                add_custom_command(
+                    TARGET ${target}
+                    POST_BUILD
+                    COMMAND "$<$<CONFIG:Debug,RelWithDebInfo>:${CMAKE_COMMAND};-E;rm;-rf;$<TARGET_FILE:${target}>.dSYM>"
+                    COMMAND "$<$<CONFIG:Debug,RelWithDebInfo>:${dsymutil};$<TARGET_FILE:${target}>>"
+                    COMMAND_EXPAND_LISTS
+                    VERBATIM
+                )
                 set_property(TARGET ${target} APPEND PROPERTY ADDITIONAL_CLEAN_FILES "$<TARGET_FILE:${target}>.dSYM")
             endif()
             set(checked "")
