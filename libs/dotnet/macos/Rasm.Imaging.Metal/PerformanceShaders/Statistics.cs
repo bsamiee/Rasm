@@ -86,7 +86,6 @@ internal static class Statistics {
     internal static PixelExtent Texel { get; } = PixelExtent.Validated(1, 1).ThrowIfFail();
     internal static PixelExtent Bounds { get; } = PixelExtent.Validated(2, 1).ThrowIfFail();
 
-    private const int MaximumClusters = 128;
     private const int MaximumCells = 1 << 24;
     private const int RegionCount = 8;
 
@@ -117,7 +116,7 @@ internal static class Statistics {
 
     private static PixelExtent Strip(int width, int height) => PixelExtent.Validated(width, height).ThrowIfFail();
 
-    private static int Clusters(int size) => int.Clamp(size, 1, MaximumClusters);
+    private static int Clusters(int size) => int.Clamp(size, 1, CoreImage.Filters.MaximumClusters);
 
     // --- [ENCODING]
 
@@ -301,7 +300,10 @@ internal static class Statistics {
             scope: static (texels, scope) => new MeasuredValue.Counts(Planes(texels, scope.Kind is Scope.Histogram or Scope.Waveform ? TracePlane.Items.Count : 1)),
             clipping: static (texels, _) => new MeasuredValue.Clipped(Channels(texels.Span[0, 0]), Channels(texels.Span[0, 1])),
             range: static (texels, _) => Levels(texels),
-            palette: static (texels, _) => new MeasuredValue.Palette(Entries(texels, 0)),
+            palette: static (texels, _) => Entries(texels, 0) switch {
+                { IsEmpty: true } => Fault.Of(ImagingReason.Empty, texels.Width),
+                var entries => new MeasuredValue.Palette(entries),
+            },
             lighting: static (texels, lighting) => Lit(texels, lighting.Working, Clusters(lighting.PaletteSize)),
             patches: static (texels, patches) => toSeq(texels.Span.GetRowSpan(0).ToArray())
                 .Map((texel, patch) => Fault.Unless(texel.W > 0f, ImagingReason.Empty, patches.Placement.Chart.D50.Count, patch).Map(_ => texel.AsVector3()))
