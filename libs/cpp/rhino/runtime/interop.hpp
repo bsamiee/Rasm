@@ -67,7 +67,7 @@ inline auto document_of(std::uint32_t serial) -> std::expected<std::reference_wr
 }
 
 inline auto object_of(const RasmRhinoObject& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, Refusal> {
-    const CRhinoObject* const found = CRhinoObject::FromId(object.document, std::bit_cast<ON_UUID>(object.id));
+    const CRhinoObject* const found = object.document == CRhinoDoc::NullRuntimeSerialNumber ? nullptr : CRhinoObject::FromId(object.document, std::bit_cast<ON_UUID>(object.id));
     return found == nullptr ? std::unexpected{Refusal::Missing} : std::expected<std::reference_wrapper<const CRhinoObject>, Refusal>{*found};
 }
 
