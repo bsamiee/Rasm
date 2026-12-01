@@ -88,6 +88,13 @@ public static class Codes {
         internal WaveProfileCode Code => item.Map(sine: WaveProfileCode.Sine, saw: WaveProfileCode.Saw, triangle: WaveProfileCode.Triangle, square: WaveProfileCode.Square);
     }
 
+    extension(SpotFunction item) {
+        public SpotFunctionCode Code =>
+            item.Map(
+                round: SpotFunctionCode.Round, ellipse: SpotFunctionCode.Ellipse, diamond: SpotFunctionCode.Diamond, square: SpotFunctionCode.Square, line: SpotFunctionCode.Line,
+                wavyLine: SpotFunctionCode.WavyLine, cross: SpotFunctionCode.Cross);
+    }
+
     // --- [CASES]
 
     extension(MaskKey value) {
@@ -182,14 +189,14 @@ public static class Codes {
                 gabor: static (terms, gabor) => terms with {
                     First = gabor.Frequency,
                     Second = gabor.Anisotropy,
-                    Third = (float)gabor.Orientation.Radians.ToDouble(),
+                    Third = (float)gabor.Orientation.Radians,
                     Dimensions = gabor.Dimensions.Key,
                 },
                 magic: static (terms, magic) => terms with { Distortion = magic.Noise.Distortion, Dimensions = NoiseDimensions.Three.Key, Variant = (uint)magic.Noise.Depth },
                 wave: static (terms, wave) => terms with {
                     Octaves = wave.Octaves.Terms,
                     Distortion = wave.Distortion,
-                    First = (float)wave.Phase.Radians.ToDouble(),
+                    First = (float)wave.Phase.Radians,
                     Second = wave.DetailScale,
                     Dimensions = wave.Dimensions.Key,
                     Variant = (uint)wave.Form.Code,
@@ -230,10 +237,10 @@ public static class Codes {
                 orthographic: static (terms, orthographic) => Windowed(terms, orthographic.Window, None),
                 equirectangular: static (terms, _) => terms,
                 cylindrical: static (terms, cylindrical) => Windowed(terms, cylindrical.Window, None),
-                equidistant: static (terms, equidistant) => terms with { Sweep = (float)equidistant.Sweep.Radians.ToDouble() },
-                equisolid: static (terms, equisolid) => terms with { Sweep = (float)equisolid.Sweep.Radians.ToDouble(), FocalRatio = (float)equisolid.FocalRatio },
-                stereographic: static (terms, stereographic) => terms with { Sweep = (float)stereographic.Sweep.Radians.ToDouble() },
-                panini: static (terms, panini) => terms with { Sweep = (float)panini.Field.Radians.ToDouble(), Panini = new Vector2(panini.Distance, panini.Compression) });
+                equidistant: static (terms, equidistant) => terms with { Sweep = (float)equidistant.Sweep.Radians },
+                equisolid: static (terms, equisolid) => terms with { Sweep = (float)equisolid.Sweep.Radians, FocalRatio = (float)equisolid.FocalRatio },
+                stereographic: static (terms, stereographic) => terms with { Sweep = (float)stereographic.Sweep.Radians },
+                panini: static (terms, panini) => terms with { Sweep = (float)panini.Field.Radians, Panini = new Vector2(panini.Distance, panini.Compression) });
     }
 
     extension(Camera camera) {

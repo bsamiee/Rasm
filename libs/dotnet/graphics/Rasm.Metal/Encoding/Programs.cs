@@ -400,7 +400,7 @@ public static class Calls {
             wave: static wave => Terms.Of(new WaveTerms {
                 Profile = wave.Profile.Code, Count = wave.Count, Wavelength = new Vector2(wave.Wavelength.Low, wave.Wavelength.High),
                 Amplitude = new Vector2(wave.Amplitude.Low, wave.Amplitude.High), Amount = wave.Amount, Direction = wave.Direction, Spread = wave.Spread, Shift = wave.Shift,
-                HasRings = wave.Rings.IsSome.Flag, Turn = wave.Rings.Map(static ring => (float)ring.Turn.Radians.ToDouble()).IfNone(0f),
+                HasRings = wave.Rings.IsSome.Flag, Turn = wave.Rings.Map(static ring => (float)ring.Turn.Radians).IfNone(0f),
                 Radius = wave.Rings.Map(static ring => (float)ring.Radius).IfNone(0f), Seed = wave.Seed.Terms,
             }),
             turbulence: static turbulence => Terms.Of(new TurbulenceTerms { Source = turbulence.Source.Terms(turbulence.Time), Amount = turbulence.Amount, Seed = turbulence.Seed.Terms }),
@@ -425,7 +425,7 @@ public static class Calls {
             surface: static surface => surface.Glass.Switch(new SurfaceTerms { Scale = surface.Scale, Held = surface.Held, Seed = surface.Seed.Terms },
                 raindrops: static (held, drops) => Terms.Of(new SurfaceRaindropsTerms {
                     Surface = held, Density = drops.Density, Size = drops.Size, Variation = drops.Variation, Softness = drops.Softness, Lens = drops.Lens, Trails = drops.Trails,
-                    Direction = (float)drops.Direction.Radians.ToDouble(), Fall = drops.Fall,
+                    Direction = (float)drops.Direction.Radians, Fall = drops.Fall,
                 }),
                 blocks: static (held, _) => Terms.Of(held),
                 canvas: static (held, _) => Terms.Of(held),
@@ -551,9 +551,20 @@ public static class Calls {
     // --- [FIELDS]
 
     private static Terms Fielded(Seq<(FieldInstructionTerms Instruction, int Change)> program, Func<FieldProgramTerms, Terms> record) =>
-        program.Fold(
-            record(new FieldProgramTerms { Count = (uint)program.Count, Depth = (uint)program.Scan(0, static (depth, step) => depth + step.Change).Max(0) }),
-            static (terms, step) => terms.Record(Terms.Of(step.Instruction)));
+        Need(program) switch {
+            var depth => program.Fold(
+                record(new FieldProgramTerms {
+                    Count = (uint)program.Count,
+                    Depth = (uint)Fault.Unless(depth <= (int)FieldLimit.Stack, MetalReason.Overflow, (depth, FieldLimit.Stack)).Map(_ => depth).ThrowIfFail(),
+                }),
+                static (terms, step) => terms.Record(Terms.Of(step.Instruction))),
+        };
+
+    private static int Need(Seq<(FieldInstructionTerms Instruction, int Change)> program) => program.Scan(0, static (depth, step) => depth + step.Change).Max(0);
+
+    private static Seq<(FieldInstructionTerms Instruction, int Change)> Joined(
+        Seq<(FieldInstructionTerms Instruction, int Change)> first, Seq<(FieldInstructionTerms Instruction, int Change)> second, bool commutes) =>
+        commutes && Need(second) > Need(first) ? second + first : first + second;
 
     private static Seq<(FieldInstructionTerms Instruction, int Change)> Postfix(DistanceField field, Matrix3x2 frame) =>
         field.Switch<Matrix3x2, Seq<(FieldInstructionTerms Instruction, int Change)>>(frame,
@@ -567,12 +578,12 @@ public static class Calls {
             triangle: static (frame, triangle) => [Leaf(triangle, frame, new Vector4(triangle.Half, triangle.Apex, triangle.Roundness), Vector4.Zero)],
             capsule: static (frame, capsule) => [Leaf(capsule, frame, new Vector4(capsule.Start, capsule.End.X, capsule.End.Y), new Vector4(capsule.From, capsule.To, 0f, 0f))],
             placed: static (frame, placed) =>
-                Postfix(placed.Field, frame * Matrix3x2.CreateTranslation(-placed.Center) * Matrix3x2.CreateRotation(-(float)placed.Rotation.Radians.ToDouble())),
+                Postfix(placed.Field, frame * Matrix3x2.CreateTranslation(-placed.Center) * Matrix3x2.CreateRotation(-(float)placed.Rotation.Radians)),
             inverted: static (frame, inverted) => Postfix(inverted.Field, frame).Add(Operator(inverted, 0f, 0)),
-            union: static (frame, union) => (Postfix(union.First, frame) + Postfix(union.Second, frame)).Add(Operator(union, union.Smoothing, -1)),
-            difference: static (frame, difference) => (Postfix(difference.First, frame) + Postfix(difference.Second, frame)).Add(Operator(difference, difference.Smoothing, -1)),
-            intersection: static (frame, intersection) => (Postfix(intersection.First, frame) + Postfix(intersection.Second, frame)).Add(Operator(intersection, intersection.Smoothing, -1)),
-            morph: static (frame, morph) => (Postfix(morph.First, frame) + Postfix(morph.Second, frame)).Add(Operator(morph, morph.Progress, -1)));
+            union: static (frame, union) => Joined(Postfix(union.First, frame), Postfix(union.Second, frame), commutes: true).Add(Operator(union, union.Smoothing, -1)),
+            difference: static (frame, difference) => Joined(Postfix(difference.First, frame), Postfix(difference.Second, frame), commutes: false).Add(Operator(difference, difference.Smoothing, -1)),
+            intersection: static (frame, intersection) => Joined(Postfix(intersection.First, frame), Postfix(intersection.Second, frame), commutes: true).Add(Operator(intersection, intersection.Smoothing, -1)),
+            morph: static (frame, morph) => Joined(Postfix(morph.First, frame), Postfix(morph.Second, frame), commutes: false).Add(Operator(morph, morph.Progress, -1)));
 
     private static (FieldInstructionTerms Instruction, int Change) Leaf(DistanceField node, Matrix3x2 frame, Vector4 first, Vector4 second) =>
         (new FieldInstructionTerms { Code = node.Code, Frame = frame, First = first, Second = second }, 1);

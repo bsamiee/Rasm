@@ -34,6 +34,7 @@ public sealed partial class MetalReason : IFaultReason {
     public static readonly MetalReason Mismatch = new("mismatched extent");
     public static readonly MetalReason Oversize = new("past the device's texture limit");
     public static readonly MetalReason Failed = new("failed on the GPU");
+    public static readonly MetalReason Overflow = new("past the stack its kernel holds");
 
     public string Message { get; }
 }

@@ -2,16 +2,6 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum SpotFunctionCode {
-    SpotFunctionCodeRound,
-    SpotFunctionCodeEllipse,
-    SpotFunctionCodeDiamond,
-    SpotFunctionCodeSquare,
-    SpotFunctionCodeLine,
-    SpotFunctionCodeWavyLine,
-    SpotFunctionCodeCross,
-} SpotFunctionCode;
-
 typedef enum SeparationCode {
     SeparationCodeMono,
     SeparationCodeProcess,
