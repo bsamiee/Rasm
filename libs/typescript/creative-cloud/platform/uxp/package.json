@@ -50,6 +50,7 @@
         "access": "public"
     },
     "dependencies": {
+        "@adobe-fixed-uxp/uxp-devtools-helper": "catalog:",
         "@effect/platform-node": "catalog:",
         "@exodus/bytes": "catalog:",
         "@rasm/icons": "workspace:*",

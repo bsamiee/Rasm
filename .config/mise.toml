@@ -80,6 +80,7 @@ X_VCPKG_REGISTRIES_CACHE       = "{{ env.CACHE_DIR }}/vcpkg/registries"
 
 # --- [INSTALLED_TOOLS]
 
+EXTENDSCRIPT_DEBUG = { tools = true, value = '{{ tools["http:extendscript-debug"]?.path or "" }}' }
 GHIDRA_INSTALL_DIR = { tools = true, value = '{{ tools["github:NationalSecurityAgency/ghidra"]?.path or "" }}' }
 JAVAC_PLUGINS      = { tools = true, value = '{% for jar in ["checker-qual", "dataflow-errorprone", "dataflow-nullaway", "error-prone", "jspecify", "nullaway"] %}{% set tool = tools["http:" ~ jar]?.path %}{% if tool %}{{ tool }}/{{ jar }}.jar{% if not loop.last %}:{% endif %}{% endif %}{% endfor %}' }
 VCPKG_ROOT         = { tools = true, value = '{{ tools["github:microsoft/vcpkg-tool"]?.path or "" }}' }
@@ -263,6 +264,7 @@ uv                                  = "latest"
 "github:microsoft/vscode-js-debug" = { asset_pattern = "js-debug-dap-*.tar.gz", bin_path = "js-debug/src", version = "latest" }
 "github:vadimcn/codelldb"          = { bin_path = "extension/adapter", format = "zip", os = ["macos"], version = "latest" }
 "github:viewizard/dncdbg"          = { matching_regex = '^dncdbg-[\d.]+-(linux|macos|windows)-(arm64|x64)\.(tar\.gz|zip)$', version = "latest" }
+"http:extendscript-debug"          = { format = "zip", os = ["macos"], url = "https://adobe.gallery.vsassets.io/_apis/public/gallery/publisher/adobe/extension/extendscript-debug/{{ version }}/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage", version = "latest", version_list_url = "https://marketplace.visualstudio.com/items?itemName=adobe.extendscript-debug", version_order = "semver", version_regex = '"version":"(\d+\.\d+\.\d+)"' }
 
 # --- [CONTAINERS]
 

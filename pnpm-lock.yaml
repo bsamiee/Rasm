@@ -6,6 +6,9 @@ settings:
 
 catalogs:
   default:
+    '@adobe-fixed-uxp/uxp-devtools-helper':
+      specifier: 1.6.3
+      version: 1.6.3
     '@adobe-uxp-types/uxp':
       specifier: 0.1.4
       version: 0.1.4
@@ -288,6 +291,12 @@ catalogs:
     '@vitest/ui':
       specifier: 5.1.2
       version: 5.1.2
+    '@vscode/debugadapter':
+      specifier: 1.68.0
+      version: 1.68.0
+    '@vscode/debugprotocol':
+      specifier: 1.68.0
+      version: 1.68.0
     '@xml-tools/ast':
       specifier: 5.0.6
       version: 5.0.6
@@ -1116,6 +1125,9 @@ importers:
 
   libs/typescript/creative-cloud/platform/extendscript:
     dependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.1.7(effect@4.1.7(patch_hash=f0fd39554e4f4ef6541062d62989fbd33b7bc70fb6dda6d09038bc222fcbbac3))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../object-model
@@ -1131,6 +1143,9 @@ importers:
       '@swc/wasm':
         specifier: 'catalog:'
         version: 1.16.22
+      '@vscode/debugadapter':
+        specifier: 'catalog:'
+        version: 1.68.0
       acorn:
         specifier: 'catalog:'
         version: 8.19.0
@@ -1144,6 +1159,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735)
+      '@vscode/debugprotocol':
+        specifier: 'catalog:'
+        version: 1.68.0
       effect:
         specifier: 'catalog:'
         version: 4.1.7(patch_hash=f0fd39554e4f4ef6541062d62989fbd33b7bc70fb6dda6d09038bc222fcbbac3)
@@ -1188,6 +1206,9 @@ importers:
 
   libs/typescript/creative-cloud/platform/uxp:
     dependencies:
+      '@adobe-fixed-uxp/uxp-devtools-helper':
+        specifier: 'catalog:'
+        version: 1.6.3
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.1.7(effect@4.1.7(patch_hash=f0fd39554e4f4ef6541062d62989fbd33b7bc70fb6dda6d09038bc222fcbbac3))(redis@6.3.1(@opentelemetry/api@1.10.0))
@@ -4148,6 +4169,9 @@ importers:
 
 packages:
 
+  '@adobe-fixed-uxp/uxp-devtools-helper@1.6.3':
+    resolution: {integrity: sha512-9lqA9AgxH3D7DjkVBQICtLx8x37YXelAKB2QDwRkSPf/W+eIXe4KSoFiPYsqYMl6cP9p5IIa4R741njbKvGDwQ==}
+
   '@adobe-uxp-types/uxp@0.1.4':
     resolution: {integrity: sha512-obI9YmEIkrxKiWgtMm/o1BeqoJzXvesVGZD/MFwAmgDS11C09rDIxZRMyJIFYge91BLKrtALArlCIsfy/1N8QQ==}
 
@@ -5492,6 +5516,10 @@ packages:
   '@isaacs/cliui@8.0.2':
     resolution: {integrity: sha512-O8jcjabXaleOG9DQ0+ARXWZBTfnP4WNAqzuiJK7ll44AmxGKv/J2M4TPjxjY3znBCfvBXFzucm1twdyFybFqEA==}
     engines: {node: '>=12'}
+
+  '@isaacs/fs-minipass@4.0.1':
+    resolution: {integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==}
+    engines: {node: '>=18.0.0'}
 
   '@isaacs/nonrecursive-glob-match@1.1.0':
     resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
@@ -7726,6 +7754,13 @@ packages:
   '@vitest/utils@5.1.2':
     resolution: {integrity: sha512-SledZ6XVTrtJlEs3ecDbuFWddjmc4QFCs1biOOaLjZGn6EHRwZuTJxgRN8KjHEb6a79XRIEdH9BtbFFXVelQKQ==}
 
+  '@vscode/debugadapter@1.68.0':
+    resolution: {integrity: sha512-D6gk5Fw2y4FV8oYmltoXpj+VAZexxJFopN/mcZ6YcgzQE9dgq2L45Aj3GLxScJOD6GeLILcxJIaA8l3v11esGg==}
+    engines: {node: '>=14'}
+
+  '@vscode/debugprotocol@1.68.0':
+    resolution: {integrity: sha512-2J27dysaXmvnfuhFGhfeuxfHRXunqNPxtBoR3koiTOA9rdxWNDTa1zIFLCFMSHJ9MPTPKFcBeblsyaCJCIlQxg==}
+
   '@xml-tools/ast@5.0.6':
     resolution: {integrity: sha512-WFk1M97tg4HWW2cnV8UIQOVkWTsyfB+p2IR+jTUJbl4oqQmfIU6I+syAK3vv08gTrKrbAtNE7oTJc8nShGwpMg==}
 
@@ -8157,6 +8192,10 @@ packages:
 
   chownr@1.1.4:
     resolution: {integrity: sha512-jJ0bqzaylmJtVnNgzTeSOs8DPavpbYgEr/b0YL8/2GO3xJEhInFmhKMUnEJQjZumK7KXGFhUy89PrsJWlakBVg==}
+
+  chownr@3.0.0:
+    resolution: {integrity: sha512-+IxzY9BZOQd/XuYPRmrvEVjF/nqj5kgT4kEq7VofrDoM1MxoRjEWkrCC3EtLi59TVawxTAn+orJwFQcrqEN1+g==}
+    engines: {node: '>=18'}
 
   cjs-module-lexer@1.2.3:
     resolution: {integrity: sha512-0TNiGstbQmCFwt4akjjBg5pLRTSyj/PkWQ1ZoO2zntmg9yLqSRxwEa4iCfQLGjqhiqBfOJa7W/E8wfGrTDmlZQ==}
@@ -9183,6 +9222,10 @@ packages:
     resolution: {integrity: sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A==}
     engines: {node: '>=16 || 14 >=14.17'}
 
+  minizlib@3.1.0:
+    resolution: {integrity: sha512-KZxYo1BUkWD2TVFLr0MQoM8vUUigWD3LlD83a/75BqC+4qE0Hb1Vo5v1FgcfaNXvfXzr+5EhQ6ing/CaBijTlw==}
+    engines: {node: '>= 18'}
+
   mkdirp-classic@0.5.3:
     resolution: {integrity: sha512-gKLcREMhtuZRwRAfqP3RFW+TK4JqApVBtOIftVgjuABpAtpxhPGaDcfvbhNvD0B8iD1oUr/txX35NjcaY6Ns/A==}
 
@@ -10061,6 +10104,10 @@ packages:
   tar-stream@3.2.2:
     resolution: {integrity: sha512-+8NeqHRjQWH9nYlwo2gamAMImZCVzI4UoEgDpWorBt9OEfppiZn+uSkskzQKPWIZyji/C8fpWO7u69G0DX0tbg==}
 
+  tar@7.5.24:
+    resolution: {integrity: sha512-to/OxuCk5DeVONcjjODT7aeoRq5NIPPlfPc0tNML+wLlnf6u5BcJz97Uukv3pT3jzorkFhUevylkAiBr+ZmV2w==}
+    engines: {node: '>=18'}
+
   teex@1.0.1:
     resolution: {integrity: sha512-eYE6iEI62Ni1H8oIa7KlDU6uQBtqr4Eajni3wX7rpfXD8ysFx8z0+dri+KWEPWpBsxXfxu58x/0jvTVT1ekOSg==}
 
@@ -10574,6 +10621,10 @@ packages:
   yallist@3.1.1:
     resolution: {integrity: sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g==}
 
+  yallist@5.0.0:
+    resolution: {integrity: sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==}
+    engines: {node: '>=18'}
+
   yaml@1.10.3:
     resolution: {integrity: sha512-vIYeF1u3CjlhAFekPPAk2h/Kv4T3mAkMox5OymRiJQB0spDP10LHvt+K7G9Ny6NuuMAb25/6n1qyUjAcGNf/AA==}
     engines: {node: '>= 6'}
@@ -10652,6 +10703,11 @@ packages:
     resolution: {integrity: sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA==}
 
 snapshots:
+
+  '@adobe-fixed-uxp/uxp-devtools-helper@1.6.3':
+    dependencies:
+      node-gyp-build: 4.8.4
+      tar: 7.5.24
 
   '@adobe-uxp-types/uxp@0.1.4': {}
 
@@ -12118,6 +12174,10 @@ snapshots:
       strip-ansi-cjs: strip-ansi@6.0.1
       wrap-ansi: 8.1.0
       wrap-ansi-cjs: wrap-ansi@7.0.0
+
+  '@isaacs/fs-minipass@4.0.1':
+    dependencies:
+      minipass: 7.1.3
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
 
@@ -14010,6 +14070,12 @@ snapshots:
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.0
 
+  '@vscode/debugadapter@1.68.0':
+    dependencies:
+      '@vscode/debugprotocol': 1.68.0
+
+  '@vscode/debugprotocol@1.68.0': {}
+
   '@xml-tools/ast@5.0.6':
     dependencies:
       '@xml-tools/common': 0.1.7
@@ -14440,6 +14506,8 @@ snapshots:
       fsevents: 2.3.3
 
   chownr@1.1.4: {}
+
+  chownr@3.0.0: {}
 
   cjs-module-lexer@1.2.3: {}
 
@@ -15413,6 +15481,10 @@ snapshots:
   minimist@1.2.8: {}
 
   minipass@7.1.3: {}
+
+  minizlib@3.1.0:
+    dependencies:
+      minipass: 7.1.3
 
   mkdirp-classic@0.5.3: {}
 
@@ -16533,6 +16605,14 @@ snapshots:
       - bare-buffer
       - react-native-b4a
 
+  tar@7.5.24:
+    dependencies:
+      '@isaacs/fs-minipass': 4.0.1
+      chownr: 3.0.0
+      minipass: 7.1.3
+      minizlib: 3.1.0
+      yallist: 5.0.0
+
   teex@1.0.1:
     dependencies:
       streamx: 2.28.1
@@ -16937,6 +17017,8 @@ snapshots:
   y18n@5.0.8: {}
 
   yallist@3.1.1: {}
+
+  yallist@5.0.0: {}
 
   yaml@1.10.3: {}
 
