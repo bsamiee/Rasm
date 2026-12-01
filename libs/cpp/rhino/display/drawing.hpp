@@ -31,10 +31,11 @@ enum class Depth : std::uint8_t {
     Front,
 };
 
-enum class Lettering : std::uint8_t {
+enum class Claim : std::uint8_t {
     Label,
     Tick,
     Readout,
+    Handle,
 };
 
 class Host {
@@ -193,6 +194,7 @@ struct Marks {
 struct Placement {
     ON_Xform xform;
     ON_Xform sized;
+    ON_Xform inverse;
     ON_3dPoint origin;
     ON_3dVector offset;
     double turn;
@@ -213,7 +215,7 @@ struct Candidate {
     std::uint32_t primitive;
     std::uint32_t run;
     std::int32_t priority;
-    Lettering lettering;
+    Claim claim;
     bool accepted;
 };
 
@@ -225,7 +227,10 @@ struct Evaluation {
     std::vector<Marks> marks;
     std::vector<std::optional<Run>> readouts;
     std::vector<Candidate> candidates;
+    std::vector<ON_3dPoint> points;
+    ON_Xform screen;
     ON_SHA1_Hash projection;
+    Clock::time_point at;
     std::uint64_t revision;
     double dpi;
     double point_size;
@@ -313,7 +318,7 @@ auto release(State& state, RasmRhinoHandle handle) -> std::expected<void, Refusa
 
 auto evaluate(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoScalar& scalar) noexcept [[clang::nonallocating]] -> double;
 
-auto paint_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPaint& paint) noexcept [[clang::nonallocating]] -> ON_Color;
+auto paint_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPaint& paint) noexcept -> ON_Color;
 
 auto evaluation_of(List& list, CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> Evaluation&;
 
