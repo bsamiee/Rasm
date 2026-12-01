@@ -20,10 +20,10 @@ public:
         }
     }
 
-    ProtectedRegion(const ProtectedRegion&) = delete("a region protects the frame that declares it");
-    ProtectedRegion(ProtectedRegion&&) = delete("a region protects the frame that declares it");
-    auto operator=(const ProtectedRegion&) -> ProtectedRegion& = delete("a region protects the frame that declares it");
-    auto operator=(ProtectedRegion&&) -> ProtectedRegion& = delete("a region protects the frame that declares it");
+    ProtectedRegion(const ProtectedRegion&) = delete("ProtectedRegion protects its declaring frame");
+    ProtectedRegion(ProtectedRegion&&) = delete("ProtectedRegion protects its declaring frame");
+    auto operator=(const ProtectedRegion&) -> ProtectedRegion& = delete("ProtectedRegion protects its declaring frame");
+    auto operator=(ProtectedRegion&&) -> ProtectedRegion& = delete("ProtectedRegion protects its declaring frame");
 
     ~ProtectedRegion() {
         if (outermost == this) {

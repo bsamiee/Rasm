@@ -91,10 +91,10 @@ private:
         Reservation(Pool& pool, std::uint32_t index) noexcept
             : pool_{pool}, index_{index} {}
 
-        Reservation(const Reservation&) = delete("a reservation returns its slot once");
-        Reservation(Reservation&&) = delete("a reservation returns its slot once");
-        auto operator=(const Reservation&) -> Reservation& = delete("a reservation returns its slot once");
-        auto operator=(Reservation&&) -> Reservation& = delete("a reservation returns its slot once");
+        Reservation(const Reservation&) = delete("Reservation returns its slot once");
+        Reservation(Reservation&&) = delete("Reservation returns its slot once");
+        auto operator=(const Reservation&) -> Reservation& = delete("Reservation returns its slot once");
+        auto operator=(Reservation&&) -> Reservation& = delete("Reservation returns its slot once");
 
         ~Reservation() {
             if (!pool_.slots_[index_].value) {
