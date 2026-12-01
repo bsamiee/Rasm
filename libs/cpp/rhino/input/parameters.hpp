@@ -52,7 +52,7 @@ struct Settings {
     std::optional<double> distance;
     std::vector<ON_3dPoint> snap_points;
     std::vector<ON_3dPoint> construction_points;
-    std::vector<ON_UUID> previews;
+    std::vector<CRhinoObjRef> previews;
     RasmRhinoDragFlags flags;
     int elevator;
 };
