@@ -26,7 +26,7 @@ const arities = { none: { attached: 0, following: 0 }, optional: { attached: 1, 
 const counts = { one: { least: 1, most: 1 }, optional: { least: 0, most: 1 }, rest: { least: 0, most: Number.POSITIVE_INFINITY } } as const;
 const effects = { reads: ['read', 'execute'], writes: ['write', 'create'], deletes: ['delete'] } as const;
 const assignment = /^[A-Za-z_]\w*=/u;
-const valued = /^--[^=]+=/u;
+const valued = /^--?[^-=][^=]*=/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -189,7 +189,11 @@ const uncluster = (state: Reading, spelled: Written, letters: readonly string[])
         { read: state, open: true },
     ).read;
 const spell = (state: Reading, word: Written): Reading => {
-    const lead = Option.match(word.text, { onSome: () => '', onNone: () => valued.exec(word.field.prefix)?.[0] ?? '' });
+    const isLong = (name: string) => name.startsWith('--') || Option.exists(state.usage.flag(name), (flag) => flag.spells(`-${name}`));
+    const lead = Option.fromNullishOr(valued.exec(word.field.prefix)?.[0]).pipe(
+        Option.filter((opening) => Option.isNone(word.text) && isLong(opening.slice(0, -1))),
+        Option.getOrElse(() => ''),
+    );
     const written = Option.getOrElse(word.text, () => lead);
     const cut = written.indexOf('=');
     const name = cut === -1 ? written : written.slice(0, cut);
@@ -200,7 +204,7 @@ const spell = (state: Reading, word: Written): Reading => {
                   Written.of,
               )
             : Option.some(new Written({ field: word.field.drop(lead.length), exact: false, node: Option.none() }));
-    return Match.value({ flagged: !state.ended && written.startsWith('-') && written.length > 1, closing: written === '--', long: written.startsWith('--') }).pipe(
+    return Match.value({ flagged: !state.ended && written.startsWith('-') && written.length > 1, closing: written === '--', long: isLong(name) }).pipe(
         Match.when({ flagged: false }, () => place(state, word)),
         Match.when({ closing: true }, () => ({ ...state, ended: true, dashed: Option.some(state.operands.length) })),
         Match.when({ long: true }, () => Option.match(state.usage.flag(name), { onNone: () => doubt(state, word, name, attached), onSome: (flag) => open(state, flag, name, word, attached) })),

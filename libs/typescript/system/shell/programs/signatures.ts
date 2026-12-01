@@ -51,6 +51,7 @@ const repair = (...flags: readonly string[]) => [
 ];
 const launch = (...names: readonly string[]) => names.map((name) => ({ name, ...wrapper }));
 const flag = <A extends 'none' | 'one' | 'rest'>(arity: A, ...spellings: readonly string[]) => spellings.map((spelling) => [arity, spelling] as const);
+const dashes = <A extends 'none' | 'one'>(arity: A, ...names: readonly string[]) => names.map((name) => [arity, `--${name}`, `-${name}`] as const);
 const interpret = (codes: readonly string[], ...rest: readonly Slot[]) => ({ operands: [{ ...program, count: 'optional', unless: codes }, ...rest], input: { ...code, unless: codes }, interspersed: false }) as const;
 const format = { flags: [...flag('none', '--check', '--all'), ['one', '-p', '--package'], ...flag('one', '--manifest-path', '--message-format')], values: { '--manifest-path': file } } as const satisfies Partial<Row>;
 const lint = { flags: [['none', '--fix', '--autocorrect']], operands: rewrite(trees, '--fix') } as const satisfies Partial<Row>;
@@ -434,12 +435,7 @@ const signatures: readonly Row[] = [
     { name: 'cpack', flags: flag('one', '--config', '-B'), values: { '--config': file, '-B': folder } },
     {
         name: 'clang-format',
-        flags: [
-            ['none', '-i'],
-            ['none', '-n', '--dry-run', '-dry-run'],
-            ['none', '-Werror', '--Werror'],
-            ['one', '--style'],
-        ],
+        flags: [...dashes('none', 'i', 'Werror'), ['none', '--dry-run', '-dry-run', '--n', '-n'], ...dashes('one', 'style')],
         operands: rewrite(files, '-i'),
         input: file,
         output: { ...stdout, unless: ['-i'] },
@@ -447,12 +443,11 @@ const signatures: readonly Row[] = [
     {
         name: 'clang-tidy',
         flags: [
-            ['none', '--fix', '-fix'],
-            ['none', '--fix-errors', '-fix-errors'],
-            ['one', '-p'],
+            ...dashes('none', 'allow-no-checks', 'dump-config', 'enable-check-profile', 'enable-module-headers-parsing', 'experimental-custom-checks', 'explain-config', 'fix', 'fix-errors', 'fix-notes', 'help', 'help-list', 'list-checks', 'quiet', 'system-headers', 'use-color', 'verify-config', 'version'),
+            ...dashes('one', 'checks', 'config', 'config-file', 'exclude-header-filter', 'export-fixes', 'extra-arg', 'extra-arg-before', 'format-style', 'header-filter', 'line-filter', 'load', 'p', 'removed-arg', 'store-check-profile', 'vfsoverlay', 'warnings-as-errors'),
         ],
-        values: { '-p': file },
-        operands: rewrite(files, '--fix', '--fix-errors'),
+        values: { '--config-file': file, '--export-fixes': target, '--load': file, '-p': file, '--store-check-profile': folder, '--vfsoverlay': file },
+        operands: rewrite(files, '--fix', '--fix-errors', '--fix-notes'),
     },
     {
         name: 'gersemi',
