@@ -455,6 +455,7 @@ namespace {
 
 template <typename Operation>
 auto with_object(State& state, RasmRhinoUserInterfaceObjectHandle object, Operation operation) {
+    const ProtectedRegion region;
     return state.objects.find(object.handle).transform([](const UserInterfaceObject& entry) { return entry.target; }).and_then([&operation](const Target& target) {
         return target.visit([&operation](auto held) { return std::invoke(operation, held.get()); });
     });
@@ -524,19 +525,20 @@ auto remove_object(State& state, RasmRhinoUserInterfaceObjectHandle object) -> s
 
 // --- [TEXT_BOXES]
 
-auto find_text_box(State& state, RasmRhinoUserInterfaceObjectHandle object) -> std::expected<std::reference_wrapper<CRhinoUserInterfaceTextBox>, Refusal> {
-    return with_object(state, object, []<typename Held>(Held& held) -> std::expected<std::reference_wrapper<CRhinoUserInterfaceTextBox>, Refusal> {
+template <std::invocable<CRhinoUserInterfaceTextBox&> Operation>
+auto with_text_box(State& state, RasmRhinoUserInterfaceObjectHandle object, Operation operation) {
+    return with_object(state, object, [&operation]<typename Held>(Held& held) -> std::invoke_result_t<Operation&, CRhinoUserInterfaceTextBox&> {
         if constexpr (std::derived_from<Held, CRhinoUserInterfaceTextBox>) {
-            return std::reference_wrapper<CRhinoUserInterfaceTextBox>{held};
+            return std::invoke(operation, held);
         } else {
             return std::unexpected{Refusal::Mismatched};
         }
     });
 }
 
-auto selection_of(const CRhinoUserInterfaceTextBox& box, ON_wString& text) -> RasmRhinoTextSelection {
+auto selection_of(const CRhinoUserInterfaceTextBox& box, ON_wString& text) -> std::expected<RasmRhinoTextSelection, Refusal> {
     text = box.SelectedText();
-    return {.start = box.SelectionStart(), .length = box.SelectionLength()};
+    return RasmRhinoTextSelection{.start = box.SelectionStart(), .length = box.SelectionLength()};
 }
 
 auto edit_clipboard(CRhinoUserInterfaceTextBox& box, RasmRhinoClipboardEdit edit) -> std::expected<void, Refusal> {
@@ -614,19 +616,25 @@ extern "C" RasmRhinoStatus rasm_rhino_ui_object_command_run(RasmRhinoSession* _N
 
 extern "C" RasmRhinoStatus
 rasm_rhino_ui_text_box_selection_read(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoTextSelection* _Nonnull selection, void* _Nonnull text) noexcept {
-    return status_of(find_text_box(*session->ui, object).transform([text](const CRhinoUserInterfaceTextBox& box) { return selection_of(box, *static_cast<ON_wString*>(text)); }), *selection);
+    return status_of(with_text_box(*session->ui, object, [text](const CRhinoUserInterfaceTextBox& box) { return selection_of(box, *static_cast<ON_wString*>(text)); }), *selection);
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_ui_text_box_selection_set(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoTextSelection selection) noexcept {
-    return status_of(find_text_box(*session->ui, object).transform([selection](CRhinoUserInterfaceTextBox& box) { box.SetSelection(selection.start, selection.length); }));
+    return status_of(with_text_box(*session->ui, object, [selection](CRhinoUserInterfaceTextBox& box) -> std::expected<void, Refusal> {
+        box.SetSelection(selection.start, selection.length);
+        return {};
+    }));
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_ui_text_box_selection_clear(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object) noexcept {
-    return status_of(find_text_box(*session->ui, object).transform([](CRhinoUserInterfaceTextBox& box) { box.ClearSelection(); }));
+    return status_of(with_text_box(*session->ui, object, [](CRhinoUserInterfaceTextBox& box) -> std::expected<void, Refusal> {
+        box.ClearSelection();
+        return {};
+    }));
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_ui_text_box_clipboard_edit(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObjectHandle object, RasmRhinoClipboardEdit edit) noexcept {
-    return status_of(find_text_box(*session->ui, object).and_then([edit](CRhinoUserInterfaceTextBox& box) { return edit_clipboard(box, edit); }));
+    return status_of(with_text_box(*session->ui, object, [edit](CRhinoUserInterfaceTextBox& box) { return edit_clipboard(box, edit); }));
 }
 
 }
