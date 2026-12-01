@@ -378,6 +378,6 @@ auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResi
 
 auto post(std::function<void()> work) -> void;
 
-auto raise_removal(const std::shared_ptr<Residence>& residence) -> void;
+auto raise_ended(const std::shared_ptr<Residence>& residence, RasmRhinoDisplayEventKind kind) -> void;
 
 }

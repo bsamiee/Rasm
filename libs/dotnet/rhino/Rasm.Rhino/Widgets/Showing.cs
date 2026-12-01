@@ -367,20 +367,19 @@ public static unsafe class Hosts {
             from recreated in host.Switch(
                 shown,
                 overlay: static (_, _) => IO.pure(unit),
-                resident: static (held, resident) => Recreated(held, resident.Document),
-                phantom: static (held, phantom) => Recreated(held, phantom.Document))
+                resident: static (held, resident) => Opened(resident.Document).Attach(_ => held.Detached),
+                phantom: static (held, phantom) => Subscriptions.Merged(Opened(phantom.Document), Scaled(phantom.Document)).Attach(_ => held.Detached))
             select (Shown: shown, Widget: widget))
         from ending in IO.lift(() => owned.Value.Shown.Ending(owned.Release))
         select (owned.Value.Widget, owned.Value.Shown.Refreshed);
 
-    [SupportedOSPlatform("macos27.0")]
-    private static IO<Unit> Recreated<T>(Shown<T> shown, RhinoDoc doc) where T : notnull =>
-        Subscriptions.Merged(
-                Subscriptions.On<DocumentOpenEventArgs>(static h => RhinoDoc.EndOpenDocument += h, static h => RhinoDoc.EndOpenDocument -= h)
-                    .Documents().In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit)),
-                Subscriptions.On<UnitsChangedWithScalingEventArgs>(static h => RhinoDoc.UnitsChangedWithScaling += h, static h => RhinoDoc.UnitsChangedWithScaling -= h)
-                    .Documents(static args => args.DocumentSerialNumber).In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit)))
-            .Attach(_ => shown.Detached);
+    private static HostEvent<Unit> Opened(RhinoDoc doc) =>
+        Subscriptions.On<DocumentOpenEventArgs>(static h => RhinoDoc.EndOpenDocument += h, static h => RhinoDoc.EndOpenDocument -= h)
+            .Documents().In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit));
+
+    private static HostEvent<Unit> Scaled(RhinoDoc doc) =>
+        Subscriptions.On<UnitsChangedWithScalingEventArgs>(static h => RhinoDoc.UnitsChangedWithScaling += h, static h => RhinoDoc.UnitsChangedWithScaling -= h)
+            .Documents(static args => args.DocumentSerialNumber).In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit));
 
     // --- [ATTACHING]
 

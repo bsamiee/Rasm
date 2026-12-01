@@ -1,6 +1,7 @@
 #include <expected>
 #include <memory>
 
+#include "rhino/display/drawing.h"
 #include "rhino/runtime/runtime.h"
 #include "rhino/runtime/session.hpp"
 #include "rhino/runtime/status.hpp"
@@ -27,7 +28,7 @@ auto insert_phantom(CRhinoDoc& document, const std::shared_ptr<Residence>& resid
 
 auto DefinedPhantomObject::DeleteFromDocNotification() -> void {
     CRhinoPhantomObject::DeleteFromDocNotification();
-    post([residence = residence()] { raise_removal(residence); });
+    post([residence = residence()] { raise_ended(residence, RasmRhinoDisplayEventKindRemoved); });
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

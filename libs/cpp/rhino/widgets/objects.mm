@@ -179,15 +179,6 @@ auto insert_widget(CRhinoDoc& document, const std::shared_ptr<Residence>& reside
     return id;
 }
 
-auto recreate(const std::shared_ptr<Residence>& residence) -> void {
-    const std::optional<grips::Shown> shown = grips::shown_of(residence->display, residence->list);
-    const std::shared_ptr<State> widgets = residence->widgets.lock();
-    CRhinoDoc* const document = CRhinoDoc::FromRuntimeSerialNumber(residence->document);
-    if (residence->hosted && shown && widgets != nullptr && document != nullptr && CRhinoObject::FromId(residence->document, residence->object) == nullptr) {
-        static_cast<void>(insert_widget(*document, residence, *widgets).transform([&residence](const ON_UUID& id) { residence->object = id; }));
-    }
-}
-
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -327,7 +318,7 @@ auto DefinedWidget::GumballHack(const CRhinoDoc&, CRhinoGumball& gumball, bool) 
 
 auto DefinedWidget::DeleteFromDocNotification() -> void {
     CRhinoWidget::DeleteFromDocNotification();
-    post([residence = residence(), deleted = std::exchange(deleted_, false)] { deleted ? raise_removal(residence) : recreate(residence); });
+    post([residence = residence(), kind = std::exchange(deleted_, false) ? RasmRhinoDisplayEventKindRemoved : RasmRhinoDisplayEventKindDetached] { raise_ended(residence, kind); });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -369,9 +360,9 @@ auto post(std::function<void()> work) -> void {
     CFRunLoopWakeUp(main);
 }
 
-auto raise_removal(const std::shared_ptr<Residence>& residence) -> void {
+auto raise_ended(const std::shared_ptr<Residence>& residence, RasmRhinoDisplayEventKind kind) -> void {
     if (const std::optional<grips::Shown> shown = grips::shown_of(residence->display, residence->list); shown && residence->hosted) {
-        static_cast<void>(input::raise(*shown->list, event_of(RasmRhinoDisplayEventKindRemoved, *residence, ON_Xform::IdentityTransformation)));
+        static_cast<void>(input::raise(*shown->list, event_of(kind, *residence, ON_Xform::IdentityTransformation)));
     }
 }
 
