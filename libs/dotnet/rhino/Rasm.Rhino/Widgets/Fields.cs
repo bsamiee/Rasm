@@ -110,7 +110,7 @@ public static class Fields {
             var items => (cell.Width / items.Count) switch {
                 var width => Grouped(items.Map((item, index) => Seq(
                     new Part(new Primitive.Path(new Place((width * index) + (cell.Height * 0.5d), cell.Height * 0.5d, 0d))) {
-                        Role = WidgetRole.Handle, Look = Handles.Dot, Input = new PartInput.Choose(choice, item.Value),
+                        Role = WidgetRole.Handle, Style = Handles.Dot, Input = new PartInput.Choose(choice, item.Value),
                     },
                     new Part(new Primitive.Label(item.Label, new Place((width * index) + cell.Height, cell.Height * 0.5d, 0d)) { Horizontal = TextHorizontalAlignment.Left }) {
                         Role = WidgetRole.Caption, Input = new PartInput.Choose(choice, item.Value),
@@ -237,7 +237,7 @@ public static class Fields {
     public static PanelField Swatch(Parameter<Unicolour> color) =>
         new PanelField.Drawn(cell => Slide(color.Slice(0, 1), (cell.Height, cell.Width)) switch {
             var hue =>
-                new Part(cell.Outline(0d, cell.Height)) { Role = WidgetRole.Field, Look = new WidgetLook { Fill = Some(WidgetPaint.Of(color)) } }
+                new Part(cell.Outline(0d, cell.Height)) { Role = WidgetRole.Field, Style = new WidgetStyle { Fill = Some(WidgetPaint.Of(color)) } }
                 + new Part(cell.Outline(cell.Height, cell.Width) with {
                     Fill = new Gradient(new Place(cell.Height, 0d, 0d), new Place(cell.Width, 0d, 0d), GradientType.Linear,
                         toSeq(Enumerable.Range(0, 7)).Map(sixth => new GradientStop(sixth / 6d, new WidgetPaint.Hsv(sixth * Math.Tau / 6d, color[1], color[2], 1d)))),
@@ -250,7 +250,7 @@ public static class Fields {
             new Part(cell.Outline(0d, cell.Width) with { Fill = new Gradient(new Place(0d, 0d, 0d), new Place(cell.Width, 0d, 0d), GradientType.Linear, stops) }) { Role = WidgetRole.Track }
             + stops.Choose(stop => stop.Position is Scalar.Read { Kind: RasmRhinoOperationKind.Component, Of: var parameter, At: var at }
                     ? Some(Grip(cell, Slide(parameter.Slice(at, 1), (0d, cell.Width))) with {
-                        Look = new WidgetLook { Fill = Some(stop.Color.Match(Left: static binding => (WidgetPaint)binding, Right: static hsv => hsv)) },
+                        Style = new WidgetStyle { Fill = Some(stop.Color.Match(Left: static binding => (WidgetPaint)binding, Right: static hsv => hsv)) },
                         Secondary = stop.Removed,
                     })
                     : None)
@@ -263,7 +263,7 @@ public static class Fields {
             var (center, outer, left) => (Hue: new Motion.Turn(color.Slice(0, 1), Screen) { Origin = Some(center) }, Field: Slide(color.Slice(1, 2), (left, cell.Width), (cell.Height, 0d))) switch {
                 var (hue, field) =>
                     toSeq(Enumerable.Range(0, Hues)).Map(at => (Widget)new Part(new Primitive.Sector(Screen, outer * 0.75d, outer, at * Math.Tau / Hues, (at + 1) * Math.Tau / Hues) { Origin = Some(center) }) {
-                        Role = WidgetRole.Track, Look = new WidgetLook { Fill = Some<WidgetPaint>(new WidgetPaint.Hsv((at + 0.5d) * Math.Tau / Hues, 1d, 1d, 1d)) }, Input = new PartInput.Hold(hue),
+                        Role = WidgetRole.Track, Style = new WidgetStyle { Fill = Some<WidgetPaint>(new WidgetPaint.Hsv((at + 0.5d) * Math.Tau / Hues, 1d, 1d, 1d)) }, Input = new PartInput.Hold(hue),
                     }).Fold(Widget.Empty, static (held, next) => held + next)
                     + new Part(new Primitive.Path(new Place(center.X + (outer * 0.875d), center.Y, 0d))) { Role = WidgetRole.Handle, Motions = [hue], Input = new PartInput.Hold(hue) }
                     + new Part(cell.Outline(left, cell.Width) with {
@@ -280,17 +280,17 @@ public static class Fields {
 
     // --- [PLOTS]
 
-    private static readonly WidgetSheet Compact = new(HashMap(((WidgetRole.TickLabel, Option<uint>.None), new WidgetLook { FontSize = Some<Scalar>(9d) })));
+    private static readonly WidgetStyleSheet Compact = new(HashMap(((WidgetRole.TickLabel, Option<uint>.None), new WidgetStyle { FontSize = Some<Scalar>(9d) })));
 
     public static PanelField Curve(Seq<Parameter> points) =>
         new PanelField.Drawn(cell => (Area(cell) switch {
             var (low, wide, high) => points.Map((point, index) =>
                     Handles.Grip(Slide(point, (low.X, wide.X), (low.Y, high.Y))) with {
-                        Look = index is 0 || index == points.Count - 1 ? Handles.Square with { Fill = Some<WidgetPaint>(WidgetSheet.Ink) } : Handles.Dot,
+                        Style = index is 0 || index == points.Count - 1 ? Handles.Square with { Fill = Some<WidgetPaint>(WidgetStyleSheet.Ink) } : Handles.Dot,
                     }) switch {
                         var grips => points.Head.Match(
                             Some: first =>
-                                (Widget)new Part(new Primitive.Path(low, new Place(wide.X, high.Y, 0d))) { Role = WidgetRole.Trace, Look = new WidgetLook { Opacity = Some<Scalar>(0.15d) } }
+                                (Widget)new Part(new Primitive.Path(low, new Place(wide.X, high.Y, 0d))) { Role = WidgetRole.Trace, Style = new WidgetStyle { Opacity = Some<Scalar>(0.15d) } }
                                 + Edge(new Primitive.Path(low, wide), first.Measure.Components[0], RulerSide.Left)
                                 + Edge(new Primitive.Path(low, high), first.Measure.Components[1], RulerSide.Right)
                                 + (points.Count > 2 ? new Part(new Primitive.Path(grips.Map(Place.Of))) { Role = WidgetRole.Guide } : Widget.Empty)

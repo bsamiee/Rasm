@@ -5,8 +5,8 @@ namespace Rasm.Rhino.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record WidgetPresence(bool Visible, bool Enabled, double Scale, WidgetSheet Sheet) {
-    public static readonly WidgetPresence Shown = new(Visible: true, Enabled: true, Scale: 1d, WidgetSheet.Empty);
+public sealed record WidgetPresence(bool Visible, bool Enabled, double Scale, WidgetStyleSheet StyleSheet) {
+    public static readonly WidgetPresence Shown = new(Visible: true, Enabled: true, Scale: 1d, WidgetStyleSheet.Empty);
 
     public Seq<int> Locked { get; init; }
 }

@@ -23,7 +23,7 @@ public static class Rulers {
         Handles.Engaged(grip) switch {
             var engaged =>
                 new Part(new Primitive.Ruler(rail, graduations) { Labeled = false }) {
-                    Role = WidgetRole.Tick, Group = Some(grip), Shown = Some(1d - engaged), Look = new WidgetLook { Opacity = Some<Scalar>(0.3d) },
+                    Role = WidgetRole.Tick, Group = Some(grip), Shown = Some(1d - engaged), Style = new WidgetStyle { Opacity = Some<Scalar>(0.3d) },
                 }
                 + new Part(new Primitive.Ruler(rail, graduations)) { Role = WidgetRole.Tick, Group = Some(grip), Shown = Some(engaged) }
                 + Handles.Ring(grip),

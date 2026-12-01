@@ -308,7 +308,7 @@ public abstract partial record PartInput {
 public sealed record Part(params Seq<Primitive> Primitives) {
     public WidgetRole Role { get; init; } = WidgetRole.Trace;
     public Option<uint> Series { get; init; }
-    public WidgetLook Look { get; init; } = WidgetLook.Empty;
+    public WidgetStyle Style { get; init; } = WidgetStyle.Empty;
     public PartFrame Frame { get; init; } = new PartFrame.Model(Plane.WorldXY);
     public Seq<Motion> Motions { get; init; }
     public PartInput Input { get; init; } = new PartInput.Passive();
@@ -321,7 +321,7 @@ public sealed record Part(params Seq<Primitive> Primitives) {
     public Option<(Scalar Count, Place Offset, Scalar Turn)> Repeat { get; init; }
     public bool Enabled { get; init; } = true;
 
-    public Scalar In(WidgetCondition condition) => new Scalar.State(this).Is((int)condition.State);
+    public Scalar In(WidgetStyleState state) => new Scalar.State(this).Is((int)state.Face);
 
     public static Widget operator +(Part left, Part right) => (Widget)left + right;
 }
@@ -372,7 +372,7 @@ public sealed record Widget(Seq<Part> Parts) : Monoid<Widget> {
     public Option<Parameter<Plane>> Frame { get; init; }
     public Seq<Panel> Panels { get; init; }
     public HashMap<(KeyboardKey Key, ModifierKey Modifier), StateEdit> Pressed { get; init; }
-    public WidgetSheet Sheet { get; init; } = WidgetSheet.Empty;
+    public WidgetStyleSheet StyleSheet { get; init; } = WidgetStyleSheet.Empty;
 
     public static Widget Empty { get; } = new([]);
 
@@ -387,10 +387,10 @@ public sealed record Widget(Seq<Part> Parts) : Monoid<Widget> {
             Frame = Frame | other.Frame,
             Panels = Panels + other.Panels,
             Pressed = Pressed.Union(other.Pressed, Merge: static (_, _, over) => over),
-            Sheet = Sheet.Combine(other.Sheet),
+            StyleSheet = StyleSheet.Combine(other.StyleSheet),
         };
 
-    public Widget Styled(WidgetSheet sheet) => this with { Sheet = Sheet.Combine(sheet) };
+    public Widget Styled(WidgetStyleSheet sheet) => this with { StyleSheet = StyleSheet.Combine(sheet) };
 
     public Widget Under(params Seq<Motion> parents) => this with { Parts = Parts.Map(part => part with { Motions = parents + part.Motions }) };
 }

@@ -9,11 +9,11 @@ public static class Handles {
 
     // --- [SHAPES]
 
-    public static WidgetLook Dot { get; } = new() { Point = PointStyle.RoundControlPoint };
+    public static WidgetStyle Dot { get; } = new() { Point = PointStyle.RoundControlPoint };
 
-    public static WidgetLook Square { get; } = new() { Point = PointStyle.ControlPoint };
+    public static WidgetStyle Square { get; } = new() { Point = PointStyle.ControlPoint };
 
-    public static WidgetLook Diamond { get; } = new() { Point = PointStyle.DiamondControlPoint };
+    public static WidgetStyle Diamond { get; } = new() { Point = PointStyle.DiamondControlPoint };
 
     private static readonly Primitive Origin = new Primitive.Path(new Place(0d, 0d, 0d));
 
@@ -22,7 +22,7 @@ public static class Handles {
     public static Part Grip(Drag drag) =>
         new(Origin) {
             Role = WidgetRole.Handle,
-            Look = drag.Motions.Last.Exists(static motion => Discrete(motion.By)) ? Diamond : WidgetLook.Empty,
+            Style = drag.Motions.Last.Exists(static motion => Discrete(motion.By)) ? Diamond : WidgetStyle.Empty,
             Frame = new PartFrame.Model(drag.Motions.Head.Map(PlaneOf).IfNone(Plane.WorldXY)),
             Motions = drag.Motions,
             Input = new PartInput.Hold(drag),
@@ -40,7 +40,7 @@ public static class Handles {
 
     public static Widget Free(Parameter<Point3d> at) => Ring(new Motion.Translate(at, Plane.WorldXY, Axes.XYZ));
 
-    internal static Scalar Engaged(Part grip) => grip.In(WidgetCondition.Hover).Most(grip.In(WidgetCondition.Pressed));
+    internal static Scalar Engaged(Part grip) => grip.In(WidgetStyleState.Hover).Most(grip.In(WidgetStyleState.Pressed));
 
     // --- [TRAVEL]
 

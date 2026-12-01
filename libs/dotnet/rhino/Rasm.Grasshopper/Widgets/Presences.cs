@@ -23,9 +23,9 @@ internal static class Presences {
                     .Map(static (parameter, position) => (Parameter: parameter, Position: position))
                     .Filter(bound => inputs.Exists(port => port.Driven && Moves(bound.Parameter, port)))
                     .Map(static bound => bound.Position),
-                Sheet = Tinted((tint | inputs.Choose(static port => Optional(port.Parameter.ColourOverride)).Head.Map(static colour => colour.ToEto())).IfNone(guises.Standard.Curves.Colour))
-                    .Combine(stated.Sheet)
-                    .Combine(owner.Selected && owner.Document?.Display.OnlySelected is false && guises.Selected.Curves.HasColour ? Tinted(guises.Selected.Curves.Colour) : WidgetSheet.Empty),
+                StyleSheet = Tinted((tint | inputs.Choose(static port => Optional(port.Parameter.ColourOverride)).Head.Map(static colour => colour.ToEto())).IfNone(guises.Standard.Curves.Colour))
+                    .Combine(stated.StyleSheet)
+                    .Combine(owner.Selected && owner.Document?.Display.OnlySelected is false && guises.Selected.Curves.HasColour ? Tinted(guises.Selected.Curves.Colour) : WidgetStyleSheet.Empty),
             },
         };
 
@@ -38,7 +38,7 @@ internal static class Presences {
         parameter.Set(parameter.State, parameter.Measure.Components.Map((component, at) => parameter.Values[at].Equals(component.Range.High) ? component.Range.Low : component.Range.High).ToArray())
             .Match(Succ: next => !port.Same(parameter.State, next), Fail: static _ => false);
 
-    private static WidgetSheet Tinted(Color colour) => WidgetSheet.Empty.Tinted(new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, colour.R, colour.G, colour.B, colour.A)));
+    private static WidgetStyleSheet Tinted(Color colour) => WidgetStyleSheet.Empty.Tinted(new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, colour.R, colour.G, colour.B, colour.A)));
 
     // --- [CHANGES]
 
