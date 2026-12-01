@@ -127,8 +127,10 @@
 
     <Target Name="ResolveReferencedNativeAssets" AfterTargets="ResolveProjectReferences" DependsOnTargets="GetNativeAssets" Condition="'$(BuildingProject)' == 'true' and '$(CopyLocalLockFileAssemblies)' == 'true'">
         <ItemGroup>
-            <_RuntimeNativeAsset Include="@(_ReferencedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(NETCoreSdkRuntimeIdentifier)')->WithMetadataValue('Preset', '$(NativePreset)')->Distinct())" />
-            <_RuntimeNativeAsset Condition="'%(_RuntimeNativeAsset.Preset)' != ''" Switch=" -c %(_RuntimeNativeAsset.Preset)" />
+            <_RuntimeNativeAsset Include="@(_ReferencedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(NETCoreSdkRuntimeIdentifier)')->WithMetadataValue('Preset', '')->Distinct())" Library="%(Filename)%(Extension)" />
+            <_PresetNativeAsset Include="@(_ReferencedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(NETCoreSdkRuntimeIdentifier)')->WithMetadataValue('Preset', '$(NativePreset)')->Distinct())" Library="%(Filename)%(Extension)" Switch=" -c $(NativePreset)" Condition="'$(NativePreset)' != ''" />
+            <_RuntimeNativeAsset Remove="@(_PresetNativeAsset)" MatchOnMetadata="Library" />
+            <_RuntimeNativeAsset Include="@(_PresetNativeAsset)" />
         </ItemGroup>
         <Error Condition="'@(_RuntimeNativeAsset)' != '' and !Exists('%(_RuntimeNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_RuntimeNativeAsset.FullPath), which nx build %(_RuntimeNativeAsset.NxImplicitDependency)%(_RuntimeNativeAsset.Switch) writes" />
         <ItemGroup>
