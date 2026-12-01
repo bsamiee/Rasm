@@ -18,6 +18,12 @@
         <NxRuntimeInput Include="$(_MetalVersion)" Condition="'@(MetalSource)' != ''" />
     </ItemGroup>
 
+    <ItemGroup Label="Metal Platform" Condition="'$(EmbedMetalLibrary)' == 'true' and '@(MetalSource)' != ''">
+        <SupportedPlatform Remove="@(SupportedPlatform)" />
+        <SupportedPlatform Include="macOS" />
+        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute"><_Parameter1>macos$(SupportedOSPlatformVersion)</_Parameter1></AssemblyAttribute>
+    </ItemGroup>
+
     <ItemGroup Label="Metal Codes" Condition="'$(EmbedMetalLibrary)' == 'true' and '@(MetalCodes)' != ''">
         <_MetalCodesTool Include="mise current dotnet:ClangSharpPInvokeGenerator;clang++ -dumpversion" />
         <NxRuntimeInput Include="@(_MetalCodesTool)" />

@@ -13,7 +13,6 @@
 
     <PropertyGroup Label="Metal">
         <EmbedMetalLibrary>true</EmbedMetalLibrary>
-        <SupportedOSPlatformVersion>$(MacOSDeploymentTarget)</SupportedOSPlatformVersion>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino Plug-In">
@@ -26,11 +25,6 @@
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup Label="Rhino Plug-In">
-        <SupportedPlatform Remove="Windows" />
-        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute"><_Parameter1>macos$(SupportedOSPlatformVersion)</_Parameter1></AssemblyAttribute>
-    </ItemGroup>
 
     <ItemGroup Label="Rhino">
         <PackageReference Include="RhinoCommon" />

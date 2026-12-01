@@ -25,6 +25,10 @@
         <_RhinoReferenceFramework>net$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 2))</_RhinoReferenceFramework>
     </PropertyGroup>
 
+    <PropertyGroup Label="Metal" Condition="'$(EmbedMetalLibrary)' == 'true'">
+        <SupportedOSPlatformVersion>$(MacOSDeploymentTarget)</SupportedOSPlatformVersion>
+    </PropertyGroup>
+
     <PropertyGroup Label="Native Assets">
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackNativeAssets</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
