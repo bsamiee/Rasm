@@ -7,32 +7,17 @@ using Rhino.FileIO;
 
 namespace Rasm.Rhino.Blocks;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-[SmartEnum<int>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public sealed partial class ReferenceScope {
-    public static readonly ReferenceScope TopLevel = new(0);
-    public static readonly ReferenceScope TopLevelAndNested = new(1);
-    public static readonly ReferenceScope FromOtherDefinitions = new(2);
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Hyperlink(string Address, Option<string> Tag) {
-    public Option<string> Tag { get; } = Tag.Bind(Conversions.Present);
-}
+public sealed record DefinitionMetadata(string Name) {
+    public Option<string> Description { get; init => field = value.Bind(Conversions.Present); }
 
-public sealed record DefinitionMetadata(string Name, Option<string> Description, Option<Hyperlink> Link) {
-    public Option<string> Description { get; } = Description.Bind(Conversions.Present);
+    public Option<string> Url { get; init => field = value.Bind(Conversions.Present); }
 
-    public Option<Hyperlink> Link { get; } = Link.Filter(static link => link.Address.Length > 0);
+    public Option<string> UrlDescription { get; init => field = value.Bind(Conversions.Present); }
 
     public static DefinitionMetadata Of(InstanceDefinitionGeometry definition) =>
-        new(definition.Name, Optional(definition.Description), Optional(definition.Url).Map(address => new Hyperlink(address, Optional(definition.UrlDescription))));
-
-    internal string Url => Conversions.Unset(Link.Map(static link => link.Address));
-
-    internal string UrlTag => Conversions.Unset(Link.Bind(static link => link.Tag));
+        new(definition.Name) { Description = Optional(definition.Description), Url = Optional(definition.Url), UrlDescription = Optional(definition.UrlDescription) };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -60,18 +45,6 @@ public static class Definitions {
 
         public bool ClippingDrawing => Conversions.Present(definition.GetUserString(ClippingDrawingKey)).IsSome;
 
-        public (int TopLevel, int Nested) Usage {
-            get {
-                definition.UseCount(out int topLevel, out int nested);
-                return (topLevel, nested);
-            }
-        }
-
-        public Seq<InstanceObject> References(ReferenceScope scope) => Conversions.Rows(definition.GetReferences(scope.Key));
-
-        public Option<int> Nesting(InstanceDefinition inner) =>
-            definition.Index == inner.Index ? None : Some(definition.UsesDefinition(inner.Index)).Filter(static level => level > 0);
-
         public IO<UInt128> Key() =>
             from members in IO.lift(() => Conversions.Rows(definition.GetObjects()).Map(static member => member.Geometry).Strict())
             from archive in IO.lift(() => definition.IsLinkedType ? ContentHash.CreateFromFile(definition.SourceArchive).Sha1ContentHash : [])
@@ -79,7 +52,8 @@ public static class Definitions {
             select ContentKeys.Of<InstanceDefinition>(stream => stream
                 .Text(metadata.Name)
                 .Rows(metadata.Description.ToSeq(), static (row, text) => row.Text(text))
-                .Rows(metadata.Link.ToSeq(), static (row, link) => row.Text(link.Address).Rows(link.Tag.ToSeq(), static (tag, text) => tag.Text(text)))
+                .Rows(metadata.Url.ToSeq(), static (row, text) => row.Text(text))
+                .Rows(metadata.UrlDescription.ToSeq(), static (row, text) => row.Text(text))
                 .Integer((int)definition.UpdateType)
                 .Integer((int)definition.LayerStyle)
                 .Integer(Convert.ToInt32(definition.SkipNestedLinkedDefinitions))

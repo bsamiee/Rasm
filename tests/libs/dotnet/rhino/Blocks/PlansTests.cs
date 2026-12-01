@@ -20,7 +20,7 @@ public sealed class PlansTests {
             using Point mark = new(Point3d.Origin);
             Seq<Seq<int>> placed = toSeq(Enumerable.Range(0, nesting.Count)).Map(at => toSeq(Enumerable.Range(0, at)).Filter(below => nesting.Edges[at, below]).Strict()).Strict();
             Seq<PlannedDefinition> plans = toSeq(nesting.Order)
-                .Map(at => new PlannedDefinition(Metadata(Named(at)), nesting.BasePoint, placed[at].Map(member => (PlannedMember)new PlannedMember.Instance(Named(member), nesting.Xform)).Add(new PlannedMember.Shape(mark))))
+                .Map(at => (PlannedDefinition)new PlannedDefinition.Embedded(Metadata(Named(at)), nesting.BasePoint, placed[at].Map(member => (PlannedMember)new PlannedMember.Instance(Named(member), nesting.Xform)).Add(new PlannedMember.Shape(mark))))
                 .Strict();
             (string[] created, int again, (bool Valid, string Log) audit) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from first in Plans.Reconcile(doc, plans, Prune.Keep, new RedrawPolicy.Silent())
@@ -41,9 +41,9 @@ public sealed class PlansTests {
     [InlineData(5)]
     public async Task RingOfDefinitionsBehindAnAcyclicTailFailsAsOneRepeatedRing(int count) {
         Seq<string> ring = toSeq(Enumerable.Range(0, count)).Map(static at => string.Create(CultureInfo.InvariantCulture, $"R{at}")).Strict();
-        Seq<PlannedDefinition> plans = ring.Map((name, at) => new PlannedDefinition(Metadata(name), Point3d.Origin, [new PlannedMember.Instance(ring[(at + 1) % count], Transform.Identity)]))
-            .Add(new PlannedDefinition(Metadata("T"), Point3d.Origin, [new PlannedMember.Instance(ring[0], Transform.Identity)]))
-            .Add(new PlannedDefinition(Metadata("U"), Point3d.Origin, [new PlannedMember.Instance("T", Transform.Identity)]))
+        Seq<PlannedDefinition> plans = ring.Map((name, at) => (PlannedDefinition)new PlannedDefinition.Embedded(Metadata(name), Point3d.Origin, [new PlannedMember.Instance(ring[(at + 1) % count], Transform.Identity)]))
+            .Add(new PlannedDefinition.Embedded(Metadata("T"), Point3d.Origin, [new PlannedMember.Instance(ring[0], Transform.Identity)]))
+            .Add(new PlannedDefinition.Embedded(Metadata("U"), Point3d.Origin, [new PlannedMember.Instance("T", Transform.Identity)]))
             .Strict();
         Error error = await Expect<Error>.FailAsync(RhinoHost.Headless(doc => Plans.Plan(doc, plans, Prune.Keep)));
         Fault<RhinoReason> fault = Assert.IsType<Fault<RhinoReason>>(Assert.Single(error.AsIterable().ToSeq()));
@@ -56,9 +56,9 @@ public sealed class PlansTests {
         using Point first = new(new Point3d(1, 2, 3));
         using Point moved = new(new Point3d(4, 5, 6));
         (Seq<RowPlan<InstanceDefinition, PlannedDefinition>> steps, Guid before, Guid after, Seq<Point3d> locations) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from added in Plans.Reconcile(doc, [new PlannedDefinition(Metadata("D"), Point3d.Origin, [new PlannedMember.Shape(first)])], Prune.Keep, new RedrawPolicy.Silent())
+            from added in Plans.Reconcile(doc, [new PlannedDefinition.Embedded(Metadata("D"), Point3d.Origin, [new PlannedMember.Shape(first)])], Prune.Keep, new RedrawPolicy.Silent())
             let original = doc.InstanceDefinitions.Find("D").Id
-            from changed in Plans.Reconcile(doc, [new PlannedDefinition(Metadata("D"), Point3d.Origin, [new PlannedMember.Shape(moved)])], Prune.Keep, new RedrawPolicy.Silent())
+            from changed in Plans.Reconcile(doc, [new PlannedDefinition.Embedded(Metadata("D"), Point3d.Origin, [new PlannedMember.Shape(moved)])], Prune.Keep, new RedrawPolicy.Silent())
             let definition = doc.InstanceDefinitions.Find("D")
             select (
                 changed.Value,
@@ -75,7 +75,7 @@ public sealed class PlansTests {
     public async Task PurgedStaleDefinitionLeavesTheTable() {
         using Point mark = new(Point3d.Origin);
         Assert.Equal(0, await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from added in Plans.Reconcile(doc, [new PlannedDefinition(Metadata("Stale"), Point3d.Origin, [new PlannedMember.Shape(mark)])], Prune.Keep, new RedrawPolicy.Silent())
+            from added in Plans.Reconcile(doc, [new PlannedDefinition.Embedded(Metadata("Stale"), Point3d.Origin, [new PlannedMember.Shape(mark)])], Prune.Keep, new RedrawPolicy.Silent())
             from purged in Plans.Reconcile(doc, [], Prune.Purge, new RedrawPolicy.Silent())
             select doc.InstanceDefinitions.GetList(ignoreDeleted: false).Length)));
     }
@@ -95,5 +95,5 @@ public sealed class PlansTests {
 
     private static string Named(int at) => string.Create(CultureInfo.InvariantCulture, $"B{at}");
 
-    private static DefinitionMetadata Metadata(string name) => new(name, None, None);
+    private static DefinitionMetadata Metadata(string name) => new(name);
 }

@@ -55,7 +55,7 @@ public sealed record DefinitionGraph {
         select Of(
             definitions.Map(static definition => definition.Id).Strict(),
             toSeq(members[true]),
-            toHashMap(definitions.Map(static definition => (definition.Id, Placed: definition.References(ReferenceScope.TopLevel).Map(static instance => instance.Id).Strict()))
+            toHashMap(definitions.Map(static definition => (definition.Id, Placed: Conversions.Rows(definition.GetReferences(wheretoLook: 0)).Map(static instance => instance.Id).Strict()))
                 .Filter(static row => !row.Placed.IsEmpty)),
             toHashMap(definitions.Filter(static definition => definition.IsLinkedType && definition.ObjectCount is 0)
                 .Choose(static definition => Conversions.Present(definition.SourceArchive).Map(path => (definition.Id, path)))),

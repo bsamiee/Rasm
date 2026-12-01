@@ -25,9 +25,6 @@ public static class Instances {
     // --- [FACTS]
 
     extension(InstanceObject instance) {
-        public Option<int> Depth(InstanceDefinition definition) =>
-            Conversions.Present(instance.UsesDefinition(definition.Index, out int nestingLevel), nestingLevel);
-
         public IO<Seq<(TextFields.InstanceAttributeField Field, string Value)>> AttributeFields() =>
             from definition in IO.lift(() => Conversions.Required(instance.InstanceDefinition))
             from fields in IO.lift(() => Conversions.Rows(TextFields.GetInstanceAttributeFields(definition)))
@@ -69,9 +66,14 @@ public static class Instances {
 
     // --- [WRITES]
 
-    public static IO<Seq<Guid>> Place(RhinoDoc doc, InstanceDefinition definition, Seq<Transform> xforms, Option<ObjectAttributes> attributes, Option<HistoryRecord> history, bool reference) =>
-        IO.lift(() => Products.Each(xforms, (xform, index) =>
-            Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition.Index, xform, attributes.ValueUnsafe(), history.ValueUnsafe(), reference)), index)));
+    public static IO<Seq<Guid>> Place(
+        RhinoDoc doc, InstanceDefinition definition, Seq<Transform> xforms, HashMap<string, string> fields, Option<ObjectAttributes> attributes, Option<HistoryRecord> history, bool reference) =>
+        (from steps in IO.lift(() => Filled(definition, fields))
+         from staged in use(() => attributes.Match(Some: static held => held.Duplicate(), None: doc.CreateDefaultAttributes))
+         from filled in Edits.Apply(Stages.InPlace<ObjectAttributes>(), staged, steps)
+         from placed in IO.lift(() => Products.Each(xforms, (xform, index) =>
+             Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition.Index, xform, filled, history.ValueUnsafe(), reference)), index)))
+         select placed).Bracket();
 
     private static IO<Guid> Added(RhinoDoc doc, ExplodedPiece piece, int index) =>
         piece.Piece is InstanceObject nested

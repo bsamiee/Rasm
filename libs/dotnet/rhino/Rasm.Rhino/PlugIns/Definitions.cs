@@ -19,6 +19,7 @@ namespace Rasm.Rhino.PlugIns;
 public sealed record ComputeEndpoint(string Path, Type Type);
 
 public sealed record PlugInDefinition {
+    public Option<string> LocalName { get; init; }
     public Option<PlugInLoadTime> LoadTime { get; init; }
     public Option<LicenseDefinition> License { get; init; }
     public Seq<Guid> Dependencies { get; init; }

@@ -18,6 +18,7 @@ using Rhino.Render.PostEffects;
 using Rhino.Runtime;
 using Rhino.UI;
 using PlugInMembers = (
+    string? LocalPlugInName,
     Rhino.PlugIns.PlugInLoadTime LoadTime,
     System.Func<(Rhino.PlugIns.LoadReturnCode Code, string Message)> OnLoad,
     System.Action CreateCommands,
@@ -87,7 +88,7 @@ internal sealed class PlugInBody {
     // --- [MEMBERS]
 
     public PlugInMembers Members =>
-        (LoadTime, Load, () => Commands(), static () => Session.Run(Session.Close), static () => Session.Run(HostDialogs.ResetMessageBoxes(ViewCatalog.Current)),
+        (definition.LocalName.Map(static english => LocalText.Of(english).Local).ValueUnsafe(), LoadTime, Load, () => Commands(), static () => Session.Run(Session.Close), static () => Session.Run(HostDialogs.ResetMessageBoxes(ViewCatalog.Current)),
             definition.Published.ValueUnsafe(), definition.Help.IsSome, DisplayHelp,
             static pages => Session.Run(ViewRegistration.OptionsDialogPages(pages)),
             static (doc, pages) => Session.Run(ViewRegistration.DocumentPropertiesDialogPages(doc, pages)),

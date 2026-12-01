@@ -82,29 +82,30 @@ public static class Links {
             select Path.GetFullPath(relative.Replace('\\', Path.DirectorySeparatorChar), folder)).Filter(File.Exists)
         || Conversions.Present(definition.SourceArchive).Bind(static path => Conversions.Present(FileSettings.FindFile(Path.GetFileName(path.Replace('\\', Path.DirectorySeparatorChar)))));
 
-    // --- [RELINKING]
+    // --- [UPDATES]
 
-    public static IO<Unit> Relink(RhinoDoc doc, InstanceDefinition definition, InputPath path, bool relative) =>
+    public static IO<Committed<Seq<Guid>>> Update(RhinoDoc doc, bool repair, Option<bool> relative, bool reload, string name, RedrawPolicy redraw) =>
+        from pending in IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Filter(static definition => definition.IsLinkedType && !definition.IsReference)
+            .Map(definition => (definition.Id, Writes: Pending(doc, definition, repair, relative, reload))).Filter(static row => !row.Writes.IsEmpty).Strict())
+        from committed in Commits.Commit(doc, name, redraw, pending.TraverseM(static row => row.Writes.TraverseM(static write => write).As().Map(_ => row.Id)).As())
+        select committed;
+
+    internal static IO<Unit> Relink(RhinoDoc doc, InstanceDefinition definition, InputPath path, InstanceDefinitionUpdateType type, InstanceDefinitionLayerStyle style, bool relative) =>
         (from folder in IO.lift(() => relative
              ? Conversions.Present(doc.Path).Bind(static held => Optional(Path.GetDirectoryName(held))).ToFin(Fault.Of(RhinoReason.Unqualified, doc.Name)).Map(Some)
              : Option<string>.None)
          from reference in use(Products.Of(() => FileReference.CreateFromFullAndRelativePaths(path, folder.Map(held => Path.GetRelativePath(held, path)).ValueUnsafe())))
-         from modified in Products.Accepted(() => doc.InstanceDefinitions.ModifySourceArchive(definition.Index, reference, definition.UpdateType, definition.LayerStyle, quiet: true))
+         from modified in Products.Accepted(() => doc.InstanceDefinitions.ModifySourceArchive(definition.Index, reference, type, style, quiet: true))
          select modified).Bracket();
 
-    public static IO<Committed<Seq<Guid>>> Repair(RhinoDoc doc, bool relative, string name, RedrawPolicy redraw) =>
-        Rewritten(doc, name, redraw, definition => !File.Exists(definition.SourceArchive)
-            ? Resolved(Conversions.Present(doc.Path), definition).Bind(static found => InputPath.Of(found).ToOption()).Map(path => Relink(doc, definition, path, relative))
-            : None);
-
-    public static IO<Committed<Seq<Guid>>> Relative(RhinoDoc doc, bool relative, string name, RedrawPolicy redraw) =>
-        Rewritten(doc, name, redraw, definition => InputPath.Of(definition.SourceArchive).ToOption().Map(path => Relink(doc, definition, path, relative)));
-
-    public static IO<Committed<Seq<Guid>>> Reload(RhinoDoc doc, string name, RedrawPolicy redraw) =>
-        Rewritten(doc, name, redraw, definition => Conversions.Present(definition.ArchiveFileStatus.Outdated, Products.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(definition))));
-
-    private static IO<Committed<Seq<Guid>>> Rewritten(RhinoDoc doc, string name, RedrawPolicy redraw, Func<InstanceDefinition, Option<IO<Unit>>> rewrite) =>
-        IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Filter(static definition => definition.IsLinkedType && !definition.IsReference)
-                .Choose(definition => rewrite(definition).Map(edit => edit.Map(_ => definition.Id))).Strict())
-            .Bind(edits => Commits.Commit(doc, name, redraw, edits.TraverseM(static edit => edit).As()));
+    private static Seq<IO<Unit>> Pending(RhinoDoc doc, InstanceDefinition definition, bool repair, Option<bool> relative, bool reload) =>
+        (Found: File.Exists(definition.SourceArchive), Relative: Conversions.Present(definition.SourceArchiveRelativePath).IsSome) switch {
+            var held => [
+                .. (held.Found ? Conversions.Present(relative.Exists(wanted => wanted != held.Relative), definition.SourceArchive)
+                    : repair ? Resolved(Conversions.Present(doc.Path), definition)
+                    : None).Bind(static path => InputPath.Of(path).ToOption())
+                    .Map(path => Relink(doc, definition, path, definition.UpdateType, definition.LayerStyle, relative.IfNone(held.Relative))).ToSeq(),
+                .. Conversions.Present(reload && definition.ArchiveFileStatus.Outdated, Products.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(definition))).ToSeq(),
+            ],
+        };
 }
