@@ -151,7 +151,9 @@ extension AutomationRequest {
                 let listings = await Installation.search(predicate, in: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)).map(Pushed.installations)
                 let followed = watches.follow(claimed)
                 let instances = watches.states(of: claimed, following: followed).map { states in
-                    Pushed.instances(read: EncodedResult(states.map { states in states.compactMap { instance, state in try? InstanceSnapshot(instance, state: state) } }))
+                    Pushed.instances(
+                        read: EncodedResult(states.map { states in states.compactMap { instance, listed in try? InstanceSnapshot(instance, state: listed.state, language: listed.language) } })
+                    )
                 }
                 let changes = watches.events(from: followed).compactMap { (event: Result<InstanceEvent, ApplicationFailure>) -> Pushed? in
                     switch event.map(\.isPushed) {

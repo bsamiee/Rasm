@@ -18,11 +18,17 @@ package actor InstanceObservers {
     package struct Followed: Sendable {
         let instance: Instance
         let message: InstanceObserver.Message?
+        let language: Locale.Language
+    }
+
+    package struct Listed: Equatable, Sendable {
+        package var state: InstanceState
+        package let language: Locale.Language?
     }
 
     private enum Change: Sendable {
         case listed(Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>)
-        case watched(instance: Instance, state: InstanceState)
+        case watched(instance: Instance, listed: Listed)
         case released(Instance)
     }
 
@@ -157,8 +163,8 @@ package actor InstanceObservers {
                 var followed: [ProcessInstance: InstanceObserver] = [:]
                 for await watch in requested where followed.updateValue(watch, forKey: watch.instance.process) !== watch {
                     group.addTask {
-                        for await message in await watch.messages() { delivery.yield(Followed(instance: watch.instance, message: message)) }
-                        delivery.yield(Followed(instance: watch.instance, message: nil))
+                        for await message in await watch.messages() { delivery.yield(Followed(instance: watch.instance, message: message, language: await watch.language)) }
+                        delivery.yield(Followed(instance: watch.instance, message: nil, language: await watch.language))
                     }
                 }
             }
@@ -170,7 +176,7 @@ package actor InstanceObservers {
     package nonisolated func states(
         of matching: @escaping @Sendable (NSRunningApplication) -> Bool,
         following followed: some AsyncSequence<Followed, Never> & Sendable,
-    ) -> some AsyncSequence<Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>, Never> & Sendable {
+    ) -> some AsyncSequence<Result<OrderedDictionary<Instance, Listed>, ApplicationFailure>, Never> & Sendable {
         let (recounts, recount) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (relists, relist) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let observations: [NSKeyValueObservation] = [
@@ -248,25 +254,26 @@ package actor InstanceObservers {
         .map(\.change)
         let driven = followed.compactMap { (followed: Followed) -> Change? in
             guard let message = followed.message else { return .released(followed.instance) }
-            return message[case: \.state].map { state in .watched(instance: followed.instance, state: state) }
+            return message[case: \.state].map { state in .watched(instance: followed.instance, listed: Listed(state: state, language: followed.language)) }
         }
-        let seed: (listed: Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>, watched: OrderedDictionary<Instance, InstanceState>) = (.success([:]), [:])
+        let seed: (listed: Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>, watched: OrderedDictionary<Instance, Listed>) = (.success([:]), [:])
         let held = merge(listed, driven).reductions(into: seed) {
-            (held: inout (listed: Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>, watched: OrderedDictionary<Instance, InstanceState>), change: Change) in
-            held.watched.removeAll { _, state in state.is(\.exited) }
+            (held: inout (listed: Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>, watched: OrderedDictionary<Instance, Listed>), change: Change) in
+            held.watched.removeAll { _, watched in watched.state.is(\.exited) }
             switch change {
                 case .listed(let listing): held.listed = listing
-                case .watched(let instance, let state): held.watched[instance] = state
+                case .watched(let instance, let listed): held.watched[instance] = listed
                 case .released(let instance): held.watched[instance] = nil
             }
         }
         return held.map { held in
             held.listed.map { listing in
-                listing.merging(held.watched) { listed, watched in
-                    guard var activity = watched[case: \.running] else { return watched }
-                    activity.statusItems = listed[case: \.running]?.statusItems
-                    return .running(activity)
-                }
+                listing.mapValues { state in Listed(state: state, language: nil) }
+                    .merging(held.watched) { listed, watched in
+                        guard var activity = watched.state[case: \.running] else { return watched }
+                        activity.statusItems = listed.state[case: \.running]?.statusItems
+                        return Listed(state: .running(activity), language: watched.language)
+                    }
             }
         }
         .removeDuplicates()

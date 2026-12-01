@@ -10,6 +10,7 @@ import { Diagnostics } from '#/diagnostics';
 import { ExecuteScript } from '#/execute-script';
 import { Inspect } from '#/inspect';
 import { Notices } from '#/notices';
+import { Target } from '#/target';
 import { View } from '#/view';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -37,6 +38,7 @@ const ApplicationTools = Object.assign(tools, {
     layer: ({ descriptions = {}, ...seams }: { readonly descriptions?: Readonly<Partial<Record<Exclude<keyof typeof tools.tools, typeof ExecuteScript.tool.name>, string>>> } & { readonly [Name in keyof typeof SEAMS]?: Context.Service.Shape<(typeof SEAMS)[Name]> } = {}) => {
         const options = { descriptions: { ...descriptions, execute_script: (seams.script ?? ExecuteScript.Script.defaultValue()).description }, alwaysLoad: [Applications.tool.name, View.tool.name, Inspect.tool.name, Act.tool.name] };
         return Layer.merge(seams.render === undefined ? Layer.provide(Handles.toolkit(tools, options), tools.toLayer(handlers)) : Layer.provide(Handles.toolkit(rendering, options), rendering.toLayer(handlers)), Notices.layer).pipe(
+            Layer.provide(Target.layer),
             Layer.provide(
                 Layer.succeedContext(
                     Context.empty().pipe(

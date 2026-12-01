@@ -245,7 +245,7 @@ const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
     yield* Array.match(early, { onEmpty: () => Effect.void, onNonEmpty: (streams) => returnEarly(Stream.mergeAll(streams, { concurrency: 'unbounded' })) });
 });
 const current = Effect.gen(function* () {
-    const [installed, { running }, handle, watched] = yield* Effect.all([Installed, AutomationClient, Handle, Watches]);
+    const [installed, { running }, handle] = yield* Effect.all([Installed, AutomationClient, Handle]);
     const [target, rows, entries] = yield* Effect.all([handle.get(Key), SubscriptionRef.get(running), SubscriptionRef.get(installed.entries)]);
     const listed = Entry.byBundle(entries);
     const { held, named } = target;
@@ -270,9 +270,14 @@ const current = Effect.gen(function* () {
         });
         return new Cause.NoSuchElementError(Report.text(report));
     });
-    const { language } = yield* watched(aimed.seen.instance);
-    yield* hold([Hold.Using({ instance: aimed.seen.instance })]);
-    const live: typeof Instance.Watched.Type = { ...aimed.seen, language };
+    const live = yield* SubscriptionRef.changes(running).pipe(
+        Stream.map((latest) => Record.get(Instance.running(latest), aimed.seen.instance)),
+        Stream.takeWhile(Option.isSome),
+        Stream.filterMap((present) => Result.fromOption(Option.filter(present, Schema.is(Instance.Watched)), Function.constVoid)),
+        Stream.runHead,
+        Effect.flatMap((watched) => Effect.fromOption(watched, () => new Cause.NoSuchElementError(`instance ${aimed.seen.instance} ended before its watch`))),
+    );
+    yield* hold([Hold.Using({ instance: live.instance })]);
     return { row: aimed.row, live };
 });
 const blocking = (name: string, find: (rows: readonly Instance[]) => Option.Option<Instance>) => Effect.map(AutomationClient, ({ running }) => SubscriptionRef.changes(running).pipe(Stream.map(find), Stream.filterMap(reportStanding(name))));
@@ -282,7 +287,7 @@ const ends = Effect.flatMap(Effect.all([Handle.use((handle) => handle.get(Key)),
         { onNone: () => Effect.succeed(Stream.never), onSome: ({ name, instance }) => blocking(name, (rows) => Record.get(Instance.byInstance(rows), instance)) },
     ),
 );
-const Target = Object.assign(Key, { layer: Watches.layer, Watches, Hold, current, find: attach((installed) => installed.find), resolve: attach((installed) => installed.resolve), set, hold, ends, blocking, open });
+const Target = Object.assign(Key, { layer: Watches.layer, Hold, current, find: attach((installed) => installed.find), resolve: attach((installed) => installed.resolve), set, hold, ends, blocking, open });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
