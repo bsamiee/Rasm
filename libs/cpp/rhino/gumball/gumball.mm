@@ -43,11 +43,11 @@ struct Control {
     Write write;
 };
 
-template <typename Value, typename Slot, typename Accepts>
+template <typename Value, typename Writer, typename Accepts>
 struct Field {
     RasmRhinoGumballFieldFlagBits bit;
     Value RasmRhinoGumballAppearance::* member;
-    Slot slot;
+    Writer write;
     Accepts accepts;
 };
 
@@ -64,15 +64,23 @@ struct Drag {
 template <bool CRhinoGumballAppearance::* Member>
 constexpr Write enable = [](CRhinoGumballAppearance& appearance, bool enabled) { appearance.*Member = enabled; };
 
-template <auto Member>
-constexpr auto member = [](CRhinoGumballAppearance& appearance) -> auto& { return appearance.*Member; };
+template <auto... Path>
+constexpr auto assign = [](CRhinoGumballAppearance& appearance, const auto& value) { (appearance.*....*Path) = value; };
 
-template <auto Group, auto Member>
-constexpr auto nested_member = [](CRhinoGumballAppearance& appearance) -> auto& { return appearance.*Group.*Member; };
+template <int CRhinoGumballSizes::* Size>
+constexpr auto size_field(RasmRhinoGumballFieldFlagBits bit, std::int32_t RasmRhinoGumballAppearance::* member) {
+    return Field{.bit = bit, .member = member, .write = assign<&CRhinoGumballAppearance::m_sizes, Size>, .accepts = [](std::int32_t pixels) { return pixels >= 0; }};
+}
 
-constexpr auto any = [](auto) { return true; };
-
-constexpr auto nonnegative = [](std::int32_t size) { return size >= 0; };
+template <ON_Color CRhinoGumballColors::* Color>
+constexpr auto color_field(RasmRhinoGumballFieldFlagBits bit, RasmRhinoColor RasmRhinoGumballAppearance::* member) {
+    return Field{
+        .bit = bit,
+        .member = member,
+        .write = [](CRhinoGumballAppearance& appearance, RasmRhinoColor color) { appearance.m_colors.*Color = color_of(color); },
+        .accepts = [](RasmRhinoColor) { return true; },
+    };
+}
 
 constexpr auto controls = std::to_array<Control>({
     {.bit = RasmRhinoGumballControlFlagBitsRelocate, .write = enable<&CRhinoGumballAppearance::m_bEnableRelocate>},
@@ -99,117 +107,42 @@ constexpr std::tuple fields{
     Field{
         .bit = RasmRhinoGumballFieldFlagBitsCutAxis,
         .member = &RasmRhinoGumballAppearance::cut_axis,
-        .slot = member<&CRhinoGumballAppearance::m_iCutAxis>,
+        .write = assign<&CRhinoGumballAppearance::m_iCutAxis>,
         .accepts = [](std::int8_t axes) { return axes >= 0 && axes <= 7; },
     },
     Field{
         .bit = RasmRhinoGumballFieldFlagBitsExtendAxis,
         .member = &RasmRhinoGumballAppearance::extend_axis,
-        .slot = member<&CRhinoGumballAppearance::m_iExtendAxis>,
+        .write = assign<&CRhinoGumballAppearance::m_iExtendAxis>,
         .accepts = [](std::int8_t axis) { return axis >= -1 && axis <= 2; },
     },
     Field{
         .bit = RasmRhinoGumballFieldFlagBitsFreeTranslate,
         .member = &RasmRhinoGumballAppearance::free_translate,
-        .slot = member<&CRhinoGumballAppearance::m_nEnableFreeTranslate>,
+        .write = assign<&CRhinoGumballAppearance::m_nEnableFreeTranslate>,
         .accepts = [](std::int32_t mode) { return mode >= 0 && mode <= 2; },
     },
-    Field{
-        .bit = RasmRhinoGumballFieldFlagBitsXAxisColor,
-        .member = &RasmRhinoGumballAppearance::x_axis_color,
-        .slot = nested_member<&CRhinoGumballAppearance::m_colors, &CRhinoGumballColors::m_xcolor>,
-        .accepts = any,
-    },
-    Field{
-        .bit = RasmRhinoGumballFieldFlagBitsYAxisColor,
-        .member = &RasmRhinoGumballAppearance::y_axis_color,
-        .slot = nested_member<&CRhinoGumballAppearance::m_colors, &CRhinoGumballColors::m_ycolor>,
-        .accepts = any,
-    },
-    Field{
-        .bit = RasmRhinoGumballFieldFlagBitsZAxisColor,
-        .member = &RasmRhinoGumballAppearance::z_axis_color,
-        .slot = nested_member<&CRhinoGumballAppearance::m_colors, &CRhinoGumballColors::m_zcolor>,
-        .accepts = any,
-    },
-    Field{
-        .bit = RasmRhinoGumballFieldFlagBitsMenuBallColor,
-        .member = &RasmRhinoGumballAppearance::menu_ball_color,
-        .slot = nested_member<&CRhinoGumballAppearance::m_colors, &CRhinoGumballColors::m_menubuttoncolor>,
-        .accepts = any,
-    },
-    Field{
-        .bit = RasmRhinoGumballFieldFlagBitsRadius,
-        .member = &RasmRhinoGumballAppearance::radius,
-        .slot = nested_member<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_radius>,
-        .accepts = nonnegative,
-    },
-    Field{
-        .bit = RasmRhinoGumballFieldFlagBitsTipLength,
-        .member = &RasmRhinoGumballAppearance::tip_length,
-        .slot = nested_member<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_tip_length>,
-        .accepts = nonnegative,
-    },
-    Field{
-        .bit = RasmRhinoGumballFieldFlagBitsTipWidth,
-        .member = &RasmRhinoGumballAppearance::tip_width,
-        .slot = nested_member<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_tip_width>,
-        .accepts = nonnegative,
-    },
-    Field{
-        .bit = RasmRhinoGumballFieldFlagBitsScaleHandleSize,
-        .member = &RasmRhinoGumballAppearance::scale_handle_size,
-        .slot = nested_member<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_tail_size>,
-        .accepts = nonnegative,
-    },
-    Field{
-        .bit = RasmRhinoGumballFieldFlagBitsPlaneLocation,
-        .member = &RasmRhinoGumballAppearance::plane_location,
-        .slot = nested_member<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_ptran_dist>,
-        .accepts = nonnegative,
-    },
-    Field{
-        .bit = RasmRhinoGumballFieldFlagBitsPlaneSize,
-        .member = &RasmRhinoGumballAppearance::plane_size,
-        .slot = nested_member<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_ptran_size>,
-        .accepts = nonnegative,
-    },
-    Field{
-        .bit = RasmRhinoGumballFieldFlagBitsAxisThickness,
-        .member = &RasmRhinoGumballAppearance::axis_thickness,
-        .slot = nested_member<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_axis_thickness>,
-        .accepts = nonnegative,
-    },
-    Field{
-        .bit = RasmRhinoGumballFieldFlagBitsArcThickness,
-        .member = &RasmRhinoGumballAppearance::arc_thickness,
-        .slot = nested_member<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_arc_thickness>,
-        .accepts = nonnegative,
-    },
-    Field{
-        .bit = RasmRhinoGumballFieldFlagBitsMenuBallLocation,
-        .member = &RasmRhinoGumballAppearance::menu_ball_location,
-        .slot = nested_member<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_menu_dist>,
-        .accepts = nonnegative,
-    },
-    Field{
-        .bit = RasmRhinoGumballFieldFlagBitsMenuBallSize,
-        .member = &RasmRhinoGumballAppearance::menu_ball_size,
-        .slot = nested_member<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_menu_size>,
-        .accepts = nonnegative,
-    },
+    color_field<&CRhinoGumballColors::m_xcolor>(RasmRhinoGumballFieldFlagBitsXAxisColor, &RasmRhinoGumballAppearance::x_axis_color),
+    color_field<&CRhinoGumballColors::m_ycolor>(RasmRhinoGumballFieldFlagBitsYAxisColor, &RasmRhinoGumballAppearance::y_axis_color),
+    color_field<&CRhinoGumballColors::m_zcolor>(RasmRhinoGumballFieldFlagBitsZAxisColor, &RasmRhinoGumballAppearance::z_axis_color),
+    color_field<&CRhinoGumballColors::m_menubuttoncolor>(RasmRhinoGumballFieldFlagBitsMenuBallColor, &RasmRhinoGumballAppearance::menu_ball_color),
+    size_field<&CRhinoGumballSizes::m_gumball_radius>(RasmRhinoGumballFieldFlagBitsRadius, &RasmRhinoGumballAppearance::radius),
+    size_field<&CRhinoGumballSizes::m_gumball_tip_length>(RasmRhinoGumballFieldFlagBitsTipLength, &RasmRhinoGumballAppearance::tip_length),
+    size_field<&CRhinoGumballSizes::m_gumball_tip_width>(RasmRhinoGumballFieldFlagBitsTipWidth, &RasmRhinoGumballAppearance::tip_width),
+    size_field<&CRhinoGumballSizes::m_gumball_tail_size>(RasmRhinoGumballFieldFlagBitsScaleHandleSize, &RasmRhinoGumballAppearance::scale_handle_size),
+    size_field<&CRhinoGumballSizes::m_gumball_ptran_dist>(RasmRhinoGumballFieldFlagBitsPlaneLocation, &RasmRhinoGumballAppearance::plane_location),
+    size_field<&CRhinoGumballSizes::m_gumball_ptran_size>(RasmRhinoGumballFieldFlagBitsPlaneSize, &RasmRhinoGumballAppearance::plane_size),
+    size_field<&CRhinoGumballSizes::m_axis_thickness>(RasmRhinoGumballFieldFlagBitsAxisThickness, &RasmRhinoGumballAppearance::axis_thickness),
+    size_field<&CRhinoGumballSizes::m_arc_thickness>(RasmRhinoGumballFieldFlagBitsArcThickness, &RasmRhinoGumballAppearance::arc_thickness),
+    size_field<&CRhinoGumballSizes::m_menu_dist>(RasmRhinoGumballFieldFlagBitsMenuBallLocation, &RasmRhinoGumballAppearance::menu_ball_location),
+    size_field<&CRhinoGumballSizes::m_menu_size>(RasmRhinoGumballFieldFlagBitsMenuBallSize, &RasmRhinoGumballAppearance::menu_ball_size),
     Field{
         .bit = RasmRhinoGumballFieldFlagBitsPlaneVisibilityAngle,
         .member = &RasmRhinoGumballAppearance::plane_visibility_angle,
-        .slot = nested_member<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_ptran_angle>,
+        .write = assign<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_ptran_angle>,
         .accepts = [](double degrees) { return std::isfinite(degrees) && degrees >= 0.0 && degrees <= 90.0; },
     },
-    Field{
-        .bit = RasmRhinoGumballFieldFlagBitsExtrudeBallSize,
-        .member = &RasmRhinoGumballAppearance::extrude_ball_size,
-        .slot = nested_member<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_extrude_ball_size>,
-        .accepts = nonnegative,
-    },
+    size_field<&CRhinoGumballSizes::m_extrude_ball_size>(RasmRhinoGumballFieldFlagBitsExtrudeBallSize, &RasmRhinoGumballAppearance::extrude_ball_size),
 };
 
 static_assert(
@@ -405,19 +338,18 @@ auto appearance_of(const RasmRhinoGumballAppearance& requested) -> std::expected
                        && std::apply([&](const auto&... field) { return ((!stated(field) || field.accepts(requested.*field.member)) && ...); }, fields),
                    Refusal::Invalid)
         .transform([&requested, &stated] {
-            const Overloaded sdk_value{[](RasmRhinoColor color) { return color_of(color); }, [](auto value) { return value; }};
             CRhinoGumballAppearance appearance;
             for (const Control& control : controls) {
                 if (has_flag(requested.shown | requested.hidden, control.bit)) {
                     control.write(appearance, has_flag(requested.shown, control.bit));
                 }
             }
-            const auto assign = [&](const auto& field) {
+            const auto write = [&](const auto& field) {
                 if (stated(field)) {
-                    field.slot(appearance) = sdk_value(requested.*field.member);
+                    field.write(appearance, requested.*field.member);
                 }
             };
-            std::apply([&assign](const auto&... field) { (assign(field), ...); }, fields);
+            std::apply([&write](const auto&... field) { (write(field), ...); }, fields);
             return appearance;
         });
 }
