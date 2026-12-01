@@ -9,6 +9,10 @@
         <PackageOutputPath>$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', 'package', '$(MSBuildProjectName)', '$(Version)'))</PackageOutputPath>
     </PropertyGroup>
 
+    <PropertyGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
+        <DefaultItemExcludes>$(DefaultItemExcludes);build/**;buildTransitive/**</DefaultItemExcludes>
+    </PropertyGroup>
+
     <PropertyGroup Label="Compiler Report">
         <ErrorLog>$(IntermediateOutputPath)$(MSBuildProjectName).sarif,version=2.1</ErrorLog>
     </PropertyGroup>
@@ -56,6 +60,10 @@
 
     <ItemGroup Label="Package Assets">
         <PackageReference Update="HyperJet" PrivateAssets="contentfiles;analyzers;build;buildtransitive" /> <!-- HyperJet buildTransitive targets add global usings and DScalar aliases, which stay in the referencing project -->
+    </ItemGroup>
+
+    <ItemGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
+        <None Include="build/**;buildTransitive/**" Pack="true" PackagePath="%(Identity)" />
     </ItemGroup>
 
     <ItemGroup Label="Fetched Files">

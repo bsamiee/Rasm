@@ -64,7 +64,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Package Files">
-        <None Include="buildTransitive/*" Pack="true" PackagePath="buildTransitive/" />
-        <None Include="Shaders/*.h" Pack="true" PackagePath="Shaders/" />
+        <None Update="Shaders/*.h" Pack="true" PackagePath="%(Identity)" />
     </ItemGroup>
 </Project>

@@ -44,9 +44,4 @@
         <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../Rasm.Rhino/Rasm.Rhino.csproj" />
     </ItemGroup>
-
-    <ItemGroup Label="Package Files">
-        <Compile Remove="buildTransitive/**" />
-        <None Include="buildTransitive/*" Pack="true" PackagePath="buildTransitive/" />
-    </ItemGroup>
 </Project>
