@@ -186,8 +186,8 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
         from backdrops in Looks.Backdrops(toSeq(lowering.Requests.Keys).Map(static request => request.Look))
         from tables in IO.lift(() => Resolve(backdrops))
         from written in IO.lift(() => Write(widget.Frame, presence, host, stated, refresh, backdrops.First, tables))
-        from checked in lowering.Faults.Count == 0 ? IO.pure(written) : IO.fail<Unit>(Error.Many(toSeq(lowering.Faults)))
-        select checked;
+        from verified in lowering.Faults.Count == 0 ? IO.pure(written) : IO.fail<Unit>(Error.Many(toSeq(lowering.Faults)))
+        select verified;
 
     public RasmRhinoScalar Lowered(Scalar scalar) {
         if (scalar is Scalar.Constant constant)
@@ -381,7 +381,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
     private RasmRhinoRange Lowered(Reading reading) =>
         readings.Add(reading.Runs, run => run.Switch(
             this,
-            text: static (pools, held) => new RasmRhinoReadingRun { kind = RasmRhinoReadingKind.Text, text = pools.Lowered(held.Value) },
+            text: static (pools, held) => new RasmRhinoReadingRun { kind = RasmRhinoReadingKind.Text, text = pools.Lowered(held.Content) },
             value: static (pools, held) => new RasmRhinoReadingRun {
                 kind = RasmRhinoReadingKind.Value,
                 value = pools.Lowered(held.Of),
@@ -470,8 +470,8 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
                 rail = pools.Lowered(held.Rail),
                 flags = held.Turns ? RasmRhinoMotionFlagBits.Turns : 0,
             }) switch {
-            var row => row with { origin = Lowered(motion.Origin.IfNone((Place)row.plane.Origin)), spans = Lowered(motion.Spans.Bind(static span => Seq(span.From, span.To))) },
-        };
+                var row => row with { origin = Lowered(motion.Origin.IfNone((Place)row.plane.Origin)), spans = Lowered(motion.Spans.Bind(static span => Seq(span.From, span.To))) },
+            };
 
     private static RasmRhinoMotion Moved(RasmRhinoMotionKind kind, Parameter by, Plane plane, Axes axes) =>
         new() { kind = kind, plane = plane, axes = axes.Mask, components = Run(by) };

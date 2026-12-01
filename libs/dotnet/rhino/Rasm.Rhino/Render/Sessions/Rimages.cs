@@ -108,8 +108,8 @@ public sealed record Rimage(string FileName, Size Size, Seq<EffectEntry> Effects
         from effect in mapper.Match(
             Some: Fin<EffectEntry> (chosen) => new EffectEntry.Selectable(id, chosen == id),
             None: () => (Text(entry, "on").Traverse(Parsed<bool>).As(), Text(entry, "shown").Traverse(Parsed<bool>).As())
-                .Apply((on, shown) => (EffectEntry) new EffectEntry.Listed(id, on.IfNone(noneValue: false), shown.IfNone(noneValue: false))).As())
-        select(effect, toHashMap(toSeq(entry.Element("state")?.Elements()).Map(static field => (field.Name.LocalName, field.Value))));
+                .Apply((enabled, shown) => (EffectEntry)new EffectEntry.Listed(id, enabled.IfNone(noneValue: false), shown.IfNone(noneValue: false))).As())
+        select (effect, toHashMap(toSeq(entry.Element("state")?.Elements()).Map(static field => (field.Name.LocalName, field.Value))));
 
     private static Fin<T> Value<T>(XElement parent, XName part) where T : IParsable<T> =>
         Text(parent, part).ToFin(Fault.Of(RhinoReason.Missing, part)).Bind(Parsed<T>);

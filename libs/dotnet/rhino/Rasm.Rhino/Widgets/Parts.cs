@@ -13,7 +13,7 @@ namespace Rasm.Rhino.Widgets;
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ReadingRun {
-    public sealed record Text(string Value) : ReadingRun;
+    public sealed record Text(string Content) : ReadingRun;
 
     public sealed record Value(Scalar Of, ValueFormat Format) : ReadingRun;
 

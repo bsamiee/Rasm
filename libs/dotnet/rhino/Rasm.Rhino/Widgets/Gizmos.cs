@@ -281,7 +281,7 @@ public static class Gizmos {
 
     public static Widget Triad(Parameter<Plane> frame) =>
         (Radius: (double)GumballSettings.GumballRadius, Corner: (double)GumballSettings.PlaneLocation, Side: (double)GumballSettings.PlaneSize) switch {
-            var (radius, corner, side) => (Gap: Math.Clamp(GumballSettings.TipLength / (2d * radius), 1d / 32d, 1d / 4d) * radius) switch {
+            var (radius, corner, side) => (Math.Clamp(GumballSettings.TipLength / (2d * radius), 1d / 32d, 1d / 4d) * radius) switch {
                 var gap => Arms.Map((arm, index) => (Arm: arm, Series: (uint)index)).Fold(
                     (Widget)(Handles.Grip(new Drag(new Motion.Translate(frame, Plane.WorldXY, Axes.XYZ))) with { Readout = Some(new Reading(new ReadingRun.Displacement())) }),
                     (held, next) => held

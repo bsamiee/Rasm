@@ -1,5 +1,6 @@
 using System.Numerics;
 using Rhino.UI;
+using Plane = Rhino.Geometry.Plane;
 
 namespace Rasm.Rhino.Widgets;
 
