@@ -172,6 +172,7 @@ public static class Fields {
             + stops.Choose(stop => stop.Position is Scalar.Read { Kind: RasmRhinoOperationKind.Component, Of: var parameter, At: var at }
                     ? Some(Grip(cell, new Motion.Translate(parameter.Slice(at, 1), Screen, Axes.X) { Spans = [(0d, cell.Width)] }) with {
                         Look = new WidgetLook { Fill = Some(stop.Color.Match(Left: static binding => (WidgetPaint)binding, Right: static hsv => hsv)) },
+                        Secondary = stop.Removed,
                     })
                     : None)
                 .Fold(Widget.Empty, static (held, next) => held + next));

@@ -87,6 +87,8 @@ public sealed record GradientStop {
     public Scalar Position { get; }
 
     public Either<ColorBinding, WidgetPaint.Hsv> Color { get; }
+
+    public Option<StateEdit> Removed { get; init; }
 }
 
 public sealed record Gradient(Place From, Place To, GradientType Type, Seq<GradientStop> Stops) {
