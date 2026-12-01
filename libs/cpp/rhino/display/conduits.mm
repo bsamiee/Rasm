@@ -116,6 +116,7 @@ public:
     // --- [CHANNELS]
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
+        const Clock::time_point now = Clock::now();
         const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
         const std::shared_ptr<State> state = state_.lock();
         const auto stage = std::ranges::find(stages, channel, &Stage::channel);
@@ -129,8 +130,11 @@ public:
         if (state != nullptr && stage != stages.end()) {
             if (const auto found = state->lists.find(list())) {
                 List& list = *found->get();
-                draw(
-                    list, *state, pipeline, {.port = std::nullopt, .inputs = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .depth = stage->depth});
+                draw(list,
+                     *state,
+                     pipeline,
+                     {.port = std::nullopt, .inputs = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .depth = stage->depth},
+                     now);
             }
         }
         return true;
@@ -153,6 +157,7 @@ public:
     // --- [CHANNELS]
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
+        const Clock::time_point now = Clock::now();
         const std::shared_ptr<State> state = state_.lock();
         const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
         const auto join = std::ranges::find(joins, channel, &Join::channel);
@@ -162,8 +167,8 @@ public:
                                                                                                        [&](const auto host) { return std::invoke(join->shows, *host.value.get(), *viewport); });
                                                                         }) | std::views::transform([](const auto entry) -> List& { return *entry.value.get(); }),
                                                                         ON_BoundingBox::EmptyBoundingBox,
-                                                                        [viewport](ON_BoundingBox joined, List& list) {
-                                                                            joined.Union(bounds_of(list, *viewport));
+                                                                        [viewport, now](ON_BoundingBox joined, List& list) {
+                                                                            joined.Union(bounds_of(list, *viewport, now));
                                                                             return joined;
                                                                         }));
         }

@@ -1554,8 +1554,7 @@ auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
     list.revision += 1U;
 }
 
-auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selection& selection) -> void {
-    const Clock::time_point now = Clock::now();
+auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void {
     const std::optional<View> view = view_of(pipeline);
     const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
     if (!view || viewport == nullptr || has_flag(list.rows.presence, RasmRhinoPresenceFlagBitsHidden)) {
@@ -1594,8 +1593,7 @@ auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const 
                                   });
 }
 
-auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport) -> ON_BoundingBox {
-    const Clock::time_point now = Clock::now();
+auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport, Clock::time_point now) -> ON_BoundingBox {
     const auto found = viewport.transform([&list](const CRhinoViewport& held_viewport) { return std::ranges::find(list.evaluations, held_viewport.RuntimeSerialNumber(), &Evaluation::viewport); });
     Evaluation& evaluation = found && *found != list.evaluations.end() ? **found : viewless(list, now);
     return std::ranges::fold_left(every(list.rows.parts.size()) | std::views::filter([&](std::uint32_t index) {
@@ -1628,24 +1626,28 @@ auto span_of(List& list, const CRhinoViewport& viewport, std::optional<ON_4iRect
 
 extern "C" RasmRhinoStatus
 rasm_rhino_display_list_values_set(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, uint32_t first, const double* _Nullable values, size_t count, RasmRhinoTransition transition) noexcept {
+    const Clock::time_point now = Clock::now();
     return status_of(session->display->lists.find(handle).and_then([&](std::shared_ptr<List>& held_list) {
         return elements_of(values, count).and_then([&](std::span<const double> given) {
-            return transition_of(transition).and_then([&](const RasmRhinoTransition& checked) { return ease(*held_list, first, given, checked, Clock::now()); });
+            return transition_of(transition).and_then([&](const RasmRhinoTransition& checked) { return ease(*held_list, first, given, checked, now); });
         });
     }));
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_display_list_bounds_read(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, RasmRhinoBoundingBox* _Nonnull bounds) noexcept {
-    return status_of(session->display->lists.find(handle).transform([](std::shared_ptr<List>& held_list) { return std::bit_cast<RasmRhinoBoundingBox>(bounds_of(*held_list, std::nullopt)); }),
+    const Clock::time_point now = Clock::now();
+    return status_of(session->display->lists.find(handle).transform([now](std::shared_ptr<List>& held_list) { return std::bit_cast<RasmRhinoBoundingBox>(bounds_of(*held_list, std::nullopt, now)); }),
                      *bounds);
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_display_list_draw(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, void* _Nonnull pipeline) noexcept {
+    const Clock::time_point now = Clock::now();
     return status_of(session->display->lists.find(handle).transform([&](std::shared_ptr<List>& held_list) {
         draw(*held_list,
              *session->display,
              *static_cast<CRhinoDisplayPipeline*>(pipeline),
-             Selection{.port = std::nullopt, .inputs = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(held_list->rows.parts.size())}, .depth = Depth::Every});
+             Selection{.port = std::nullopt, .inputs = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(held_list->rows.parts.size())}, .depth = Depth::Every},
+             now);
     }));
 }
 

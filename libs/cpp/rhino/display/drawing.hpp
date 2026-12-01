@@ -502,11 +502,11 @@ auto enter(List& list, const Interaction& next, Clock::time_point now) -> void;
 
 auto mark(List& list, std::uint32_t part, Marked marked) noexcept -> void;
 
-auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selection& selection) -> void;
+auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void;
 
 auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection) -> std::optional<Hit>;
 
-auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport) -> ON_BoundingBox;
+auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport, Clock::time_point now) -> ON_BoundingBox;
 
 auto span_of(List& list, const CRhinoViewport& viewport, std::optional<ON_4iRect> port, std::uint32_t part) -> std::optional<double>;
 
