@@ -39,9 +39,9 @@ internal sealed record Denoise(
     public static Fin<Option<PixelPass>> Pass(Denoise state, PixelPass input, PassContext context) =>
         context.Rendering ? None
             : Some<PixelPass>(new PixelPass.Denoised(input,
-                state.Guides.Roles.Find(static role => role == GuideRole.Albedo).Bind(context.Guide).Map(albedo => state.Prefilter.Cleaned(
-                    new DenoiseGuides(albedo, state.Guides.Roles.Find(static role => role == GuideRole.Normal).Bind(context.Guide), Clean: false), state.Quality)),
-                new DenoiseFilter.Beauty(), state.Quality));
+                new DenoiseFilter.Beauty(state.Guides.Roles.Find(static role => role == GuideRole.Albedo).Bind(context.Guide).Map(albedo => state.Prefilter.Cleaned(
+                    new DenoiseGuides(albedo, state.Guides.Roles.Find(static role => role == GuideRole.Normal).Bind(context.Guide), Clean: false), state.Quality))),
+                state.Quality));
 }
 
 internal sealed record Clarity(float Highlights, float Shadows, float Detail) : IPixelStage<Clarity> {

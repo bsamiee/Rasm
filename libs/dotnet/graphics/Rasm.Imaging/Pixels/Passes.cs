@@ -169,9 +169,8 @@ public abstract partial class PixelPass {
         public SortOrder Order { get; } = order;
     }
 
-    public sealed class Denoised(PixelPass color, Option<DenoiseGuides> guides, DenoiseFilter filter, DenoiseQuality quality) : PixelPass {
-        public PixelPass Color { get; } = color;
-        public Option<DenoiseGuides> Guides { get; } = guides;
+    public sealed class Denoised(PixelPass input, DenoiseFilter filter, DenoiseQuality quality) : PixelPass {
+        public PixelPass Input { get; } = input;
         public DenoiseFilter Filter { get; } = filter;
         public DenoiseQuality Quality { get; } = quality;
     }
@@ -203,7 +202,7 @@ public static class PassEdges {
                 measured: static measured => measured.Input.Cons(measured.Measurement.Inputs),
                 quantized: static quantized => quantized.Input.Cons(quantized.Scheme.Inputs),
                 sorted: static sorted => [sorted.Input],
-                denoised: static denoised => denoised.Color.Cons(denoised.Guides.ToSeq().Bind(static guides => guides.Albedo.Cons(guides.Normal.ToSeq()))),
+                denoised: static denoised => denoised.Input.Cons(denoised.Filter.Inputs),
                 kernel: static kernel => kernel.Arguments);
     }
 
@@ -254,6 +253,15 @@ public static class PassEdges {
                 lines: static _ => [],
                 outlines: static outlines => outlines.Depth.Cons(outlines.Strokes.Bind(static stroke =>
                     stroke.Sources.Map(static source => source.Guide) + stroke.Width.Taper.Map(static taper => taper.Taper).ToSeq())));
+    }
+
+    extension(DenoiseFilter filter) {
+        private Seq<PixelPass> Inputs =>
+            filter.Switch<Seq<PixelPass>>(
+                beauty: static beauty => beauty.Guides.ToSeq().Bind(static guides => guides.Albedo.Cons(guides.Normal.ToSeq())),
+                lightmap: static _ => [],
+                albedo: static _ => [],
+                normal: static _ => []);
     }
 
     extension(CoordinateMap coordinates) {

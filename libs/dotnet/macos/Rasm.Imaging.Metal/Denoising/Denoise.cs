@@ -27,8 +27,6 @@ internal enum OidnError {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal readonly record struct UnitNormals;
-
 internal sealed record OidnFilter(string Type, string Image, Seq<(string Name, bool Value)> Parameters);
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -108,18 +106,14 @@ internal static partial class Denoise {
     // --- [EXECUTION]
 
     internal static IO<Unit> Denoised(CommandScope scope, PixelPass.Denoised pass, MPSImage color, MPSImage destination) =>
-        from unguided in IO.lift(Fault.Unless(pass.Guides.IsNone, ImagingReason.Unsupported, nameof(DenoiseGuides.Albedo)))
-        from denoised in pass.Filter.Switch(
-            beauty: _ => Filtered(scope, new OidnFilter("RT", "color", [("hdr", true)]), pass.Quality, color, destination),
+        pass.Filter.Switch(
+            beauty: beauty =>
+                from unguided in IO.lift(Fault.Unless(beauty.Guides.IsNone, ImagingReason.Unsupported, nameof(DenoiseGuides.Albedo)))
+                from filtered in Filtered(scope, new OidnFilter("RT", "color", [("hdr", true)]), pass.Quality, color, destination)
+                select filtered,
             lightmap: lightmap => Filtered(scope, new OidnFilter("RTLightmap", "color", [("directional", lightmap.Directional)]), pass.Quality, color, destination),
             albedo: albedo => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, Calls.Named(albedo))),
-            normal: _ => (
-                from extent in color.Colored
-                from directions in scope.Scratch(extent)
-                from scaled in scope.Dispatch(new UnitNormals(), directions, [color])
-                from filtered in Filtered(scope, new OidnFilter("RT", "normal", []), pass.Quality, directions, destination)
-                select filtered).Bracket())
-        select denoised;
+            normal: _ => Filtered(scope, new OidnFilter("RT", "normal", []), pass.Quality, color, destination));
 
     private static IO<Unit> Filtered(CommandScope scope, OidnFilter filter, DenoiseQuality quality, MPSImage source, MPSImage destination) =>
         from extent in source.Colored

@@ -294,7 +294,7 @@ public sealed class CommandScope {
                 from _ in CoreImage.Filters.Glyphs(this, glyphs.Field, destination)
                 select destination,
             denoised: denoised =>
-                from source in Image(denoised.Pass.Color)
+                from source in Image(denoised.Pass.Input)
                 from extent in Extent(source)
                 from destination in Destination(node, output, extent)
                 from _ in Denoising.Denoise.Denoised(this, denoised.Pass, source, destination)
