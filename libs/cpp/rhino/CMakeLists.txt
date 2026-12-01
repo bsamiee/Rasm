@@ -7,7 +7,6 @@ endif()
 project(
     rasm-rhino
     VERSION 0.1.0
-    COMPAT_VERSION 0.1.0
     SPDX_LICENSE MIT
     DESCRIPTION "Rhino SDK capabilities RhinoCommon lacks, behind a C face"
     HOMEPAGE_URL "https://github.com/bsamiee/Rasm"
