@@ -1,5 +1,3 @@
-#include <CoreFoundation/CFRunLoop.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -26,6 +24,7 @@
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/interop.hpp"
+#include "rhino/runtime/main_thread.hpp"
 #include "rhino/runtime/runtime.h"
 #include "rhino/runtime/session.hpp"
 #include "rhino/runtime/status.hpp"
@@ -47,7 +46,7 @@ auto network_order(ON_UUID id) noexcept -> ON_UUID {
     return id;
 }
 
-auto identity_of(const ON_UUID& product, std::string_view name) -> ON_UUID {
+auto uuid_of(const ON_UUID& product, std::string_view name) -> ON_UUID {
     const auto space = std::bit_cast<std::array<std::byte, sizeof(ON_UUID)>>(network_order(product));
     ON_SHA1 digest;
     digest.AccumulateBytes(space.data(), space.size());
@@ -64,7 +63,7 @@ auto identity_of(const ON_UUID& product, std::string_view name) -> ON_UUID {
 
 auto class_of(const ON_UUID& product, const ON_ClassId& base) -> const ON_ClassId& {
     const std::string_view name{base.ClassName()};
-    const ON_UUID id = identity_of(product, name);
+    const ON_UUID id = uuid_of(product, name);
     if (const ON_ClassId* const registered = ON_ClassId::ClassId(id); registered != nullptr) {
         return *registered;
     }
@@ -155,7 +154,7 @@ auto register_command(const ON_UUID& product, std::weak_ptr<State> state) -> std
     }
     const std::wstring_view named{plugin->PlugInName()};
     ON_wString name = ON_wString{(named | std::views::filter([](wchar_t letter) { return std::iswalnum(static_cast<wint_t>(letter)) != 0; }) | std::ranges::to<std::wstring>()).c_str()} + L"EditValue";
-    auto made = std::make_unique<EditCommand>(*plugin, identity_of(product, "CRhinoCommand"), std::move(name), std::move(state));
+    auto made = std::make_unique<EditCommand>(*plugin, uuid_of(product, "CRhinoCommand"), std::move(name), std::move(state));
     return RhinoApp().RegisterCommand(made.get()) != 0 ? std::optional{ON_wString{made.release()->EnglishCommandName()}} : std::nullopt;
 }
 
@@ -351,15 +350,6 @@ auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoObje
             document_of(object_host.document),
             elements_of(object_host.associated, object_host.associated_count));
     });
-}
-
-auto post(std::function<void()> work) -> void {
-    const auto main = CFRunLoopGetMain();
-    const auto held = std::make_shared<const std::function<void()>>(std::move(work));
-    CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, ^{
-        (*held)();
-    });
-    CFRunLoopWakeUp(main);
 }
 
 auto notify_end(const std::shared_ptr<ObjectBinding>& binding, RasmRhinoDisplayEventKind kind) -> void {

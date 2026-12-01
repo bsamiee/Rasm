@@ -142,16 +142,17 @@ mise installs the newest `rhino_sdk_cpp` tag through row `http:rhino-sdk-cpp` at
 Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, and covers what RhinoCommon cannot reach, a capability C# reaches staying in C#:
 - Concept folders are `runtime`, `input`, `ui`, `display`, `document`, `events`, `grips`, `gumball`, `modeling`, and `widgets`, each holding its interface header `<concept>/<concept>.h` and its `.mm` units, and `display` also the display list header `drawing.h`
 - `input`, `ui`, `display`, `events`, `grips`, and `widgets` hold what lives between calls in a `state.hpp`, and `runtime/library.mm` constructs each state
-- `runtime/session.hpp` forward-declares those states, so a state edit recompiles its own concept alone
+- `runtime/session.hpp` forward-declares those states, and `runtime/library.mm`, constructing each, includes every `state.hpp`
 - `runtime/runtime.h` is the shared interface header, with the status, session, and value aggregates every concept reads
 - `runtime/status.hpp`, `handles.hpp`, `callbacks.hpp`, and `decoding.hpp` name no SDK type, so suites compile them in the `llvm` family
 - `runtime/status.hpp` holds `Refusal` and the `status_of` overloads an entry answers through
-- `runtime/handles.hpp` holds `Pool`
+- `runtime/handles.hpp` holds `Pool` and the global `operator==` argument-dependent lookup finds for `RasmRhinoHandle`, as a defaulted comparison must be a member or friend, which a C struct takes neither of
 - `runtime/callbacks.hpp` holds `Registration` and `ask`, which calls through the copy `registration_of` takes from a pool, so a removal during a call leaves the context it reads
-- `runtime/decoding.hpp` holds the forms of elements, aggregates, enumerations, flag sets, and scalars, `build_from` refusing with the first refused part
+- `runtime/decoding.hpp` holds the forms of elements, aggregates, enumerations, and flag sets, `build_from` refusing with the first refused part
 - `enumerator_of` and `flag_set_of` accept the enumerators and flag bits magic_enum reflects from an enumeration's declaration, and a mask of no bit, which no `FlagBits` enumeration names
-- `runtime/interop.hpp` holds the document and object lookups, `identity_of` (a document object's `RasmRhinoObject`), and the geometry decoders
-- `runtime/retirement.hpp` holds `ProtectedRegion`, and an object retired through it ends on the main queue once no region is in progress
+- `runtime/interop.hpp` holds the document and object lookups, `identity_of` (a document object's `RasmRhinoObject`), and the scalar and geometry decoders, `valid` and `positive` refusing openNURBS's unset values through `ON_IsValid`
+- `runtime/main_thread.hpp` holds `post`, which runs work on Rhino's main run loop in its common modes, so nested run loops run it, and every concept posts main-thread work through it
+- `runtime/retirement.hpp` holds `ProtectedRegion`, and an object retired through it ends through `post` once no region is in progress
 - `runtime` opens namespace `rasm::rhino`, and every other concept `rasm::rhino::<concept>`, which resolves `runtime` unqualified
 - Interface headers are the public `HEADERS` file set, and file set `private_headers` holds each `.hpp`
 - `install(TARGETS)` puts interface headers under `${CMAKE_INSTALL_INCLUDEDIR}/rhino`, and `rasm-rhino.cps` names `${CMAKE_INSTALL_INCLUDEDIR}` as the include directory
@@ -198,7 +199,7 @@ Interface headers of the package take one form per decision:
 - Callers pass a handle only to the session that issued it, as every session numbers its pools from 1
 - `rasm_rhino_release` asks each concept's ending in `runtime/library.mm` in turn, and the first answer other than `Mismatched` is its own
 - Every pool is read and written on the main thread
-- Watchers Rhino calls on another thread post their event to the main run loop through `CFRunLoopPerformBlock` in the common modes
+- Watchers Rhino calls on another thread post their event through `post`, capturing the watcher, which lives for the process
 - Posted events look their subscription up again on the main run loop
 - `elements_of` of `runtime/decoding.hpp` holds the package's `unsafe_buffer_usage` region, and `runtime/interop.hpp` the layout asserts against SDK types
 

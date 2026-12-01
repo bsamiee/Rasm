@@ -1,5 +1,3 @@
-#include <CoreFoundation/CoreFoundation.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -24,6 +22,7 @@
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/interop.hpp"
+#include "rhino/runtime/main_thread.hpp"
 #include "rhino/runtime/session.hpp"
 #include "rhino/runtime/status.hpp"
 
@@ -347,7 +346,11 @@ protected:
             announce(Event::of(arguments...));
             return;
         }
-        post(current, std::make_shared<const Event>(Event::of(arguments...)));
+        post([this, current, event = std::make_shared<const Event>(Event::of(arguments...))] {
+            if (epoch_.load(std::memory_order_relaxed) == current) {
+                announce(*event);
+            }
+        });
     }
 
     template <typename... Arguments>
@@ -364,16 +367,6 @@ protected:
 
 private:
     auto announce(const Event& event) const -> void { tell(subscriptions_, registration_in, handle_, event.encode({})); }
-
-    auto post(std::uint64_t posted, const std::shared_ptr<const Event>& event) const -> void {
-        auto* const main = CFRunLoopGetMain();
-        CFRunLoopPerformBlock(main, kCFRunLoopCommonModes, ^{
-            if (epoch_.load(std::memory_order_relaxed) == posted) {
-                announce(*event);
-            }
-        });
-        CFRunLoopWakeUp(main);
-    }
 };
 
 namespace {

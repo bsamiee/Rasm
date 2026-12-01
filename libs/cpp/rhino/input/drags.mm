@@ -3,7 +3,6 @@
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSView.h>
-#import <CoreFoundation/CFRunLoop.h>
 #import <Foundation/NSGeometry.h>
 #import <Foundation/NSRunLoop.h>
 #import <Foundation/NSTimer.h>
@@ -101,16 +100,6 @@ struct Lowering::Loop final : std::enable_shared_from_this<Lowering::Loop> {
     explicit Loop(std::weak_ptr<display::List> lowered) noexcept
         : list{std::move(lowered)} {}
 
-    auto post() -> void {
-        const std::weak_ptr<Loop> weak = weak_from_this();
-        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
-            if (const std::shared_ptr<Loop> loop = weak.lock()) {
-                loop->run(display::Clock::now);
-            }
-        });
-        CFRunLoopWakeUp(CFRunLoopGetMain());
-    }
-
     auto run(Now& clock) -> void {
         const std::shared_ptr<display::List> lowered = list.lock();
         const display::Clock::time_point now = clock();
@@ -167,26 +156,14 @@ struct Lowering::Loop final : std::enable_shared_from_this<Lowering::Loop> {
 Lowering::Lowering(std::weak_ptr<display::List> list)
     : loop_{std::make_shared<Loop>(std::move(list))} {}
 
-auto Lowering::operator=(Lowering&& other) noexcept -> Lowering& {
-    if (loop_ != nullptr && loop_ != other.loop_) {
-        loop_->cancel();
-    }
-    loop_ = std::exchange(other.loop_, nullptr);
-    return *this;
-}
-
-Lowering::~Lowering() {
-    if (loop_ != nullptr) {
-        loop_->cancel();
-    }
-}
-
 auto Lowering::mark() -> void {
     const std::shared_ptr<display::List> list = loop_->list.lock();
     if (list != nullptr && follows(*list) && !std::exchange(loop_->waiting, true)) {
-        loop_->post();
+        loop_->schedule(display::Clock::duration::zero());
     }
 }
+
+auto Lowering::stop() -> void { loop_.reset(); }
 
 // --- [POINTERS]
 
@@ -277,8 +254,8 @@ auto DefinedDrag::CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint&
 
 auto DefinedDrag::OnMouseDown(CRhinoViewport& viewport, UINT, const ON_3dPoint& point, const ON_2iPoint* pixel) -> void {
     pointer_ = pointer_from(*this, viewport, point, pixel == nullptr ? std::nullopt : std::optional{*pixel}, display::Clock::now());
-    if (const std::optional<std::reference_wrapper<const Settings>> settings = pointer_.and_then([&](const Pointer& pointer) { return subject_.on_press(viewport, pointer); })) {
-        apply(settings->get(), *this);
+    if (const std::optional<const Settings&> settings = pointer_.and_then([&](const Pointer& pointer) { return subject_.on_press(viewport, pointer); })) {
+        apply(*settings, *this);
     }
 }
 
@@ -324,12 +301,12 @@ auto guide(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& from, const ON_3dP
 
 class DragSubject final : public Subject {
 public:
-    DragSubject(std::shared_ptr<display::List> list, std::optional<std::reference_wrapper<display::State>> drawing, std::uint32_t document, std::optional<Hold> held, std::optional<ON_2dPoint> origin)
+    DragSubject(std::shared_ptr<display::List> list, std::optional<display::State&> drawing, std::uint32_t document, std::optional<Hold> held, std::optional<ON_2dPoint> origin)
         : list_{std::move(list)}, drawing_{drawing}, held_{std::move(held)}, origin_{origin}, document_{document} {}
 
     // --- [PRESSING]
 
-    auto on_press(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<std::reference_wrapper<const Settings>> override {
+    auto on_press(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<const Settings&> override {
         if (held_) {
             return std::nullopt;
         }
@@ -339,7 +316,7 @@ public:
             held_.emplace(**std::move(made));
             origin_ = pointer.pixel;
         }
-        return held_.transform([](const Hold& held) { return std::cref(held.settings); });
+        return held_ ? std::optional<const Settings&>{held_->settings} : std::nullopt;
     }
 
     auto settings() const -> const Settings& { return held_->settings; }
@@ -365,7 +342,7 @@ public:
 
     auto on_draw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint&, display::Clock::time_point now) -> void override {
         if (drawing_) {
-            display::draw(*list_, drawing_->get(), pipeline, display::Selection{.port = std::nullopt, .inputs = std::nullopt, .parts = parts_of(*list_), .depth = display::Depth::Every}, now);
+            display::draw(*list_, *drawing_, pipeline, display::Selection{.port = std::nullopt, .inputs = std::nullopt, .parts = parts_of(*list_), .depth = display::Depth::Every}, now);
         }
         if (held_ && held_->capture) {
             draw_capture(pipeline, *held_, *held_->capture, now);
@@ -440,7 +417,7 @@ private:
     }
 
     std::shared_ptr<display::List> list_;
-    std::optional<std::reference_wrapper<display::State>> drawing_;
+    std::optional<display::State&> drawing_;
     std::optional<Hold> held_;
     std::optional<ON_2dPoint> origin_;
     std::uint32_t document_;
@@ -760,8 +737,6 @@ auto apply(const Settings& settings, CRhinoGripUserInterfaceObject& grip) -> voi
 
 namespace {
 
-auto stop(Lowering) -> void {}
-
 auto finish(display::List& list, std::optional<std::uint32_t> part, display::Clock::time_point now) -> void {
     if (part) {
         display::enter(list, interaction_with(list, std::nullopt), now);
@@ -776,7 +751,7 @@ auto drop_event(std::span<Hold> held) -> RasmRhinoDisplayEvent {
         verbose_abort("drop without a held gesture");
     }
     for (Hold& gesture : held) {
-        stop(std::move(gesture.lowering));
+        gesture.lowering.stop();
     }
     return event_of(RasmRhinoDisplayEventKindDropped, nameless(held.front().document), ON_3dPoint::Origin, 0U);
 }
@@ -820,7 +795,7 @@ auto drop(display::List& list, std::span<Hold> held, display::Clock::time_point 
 }
 
 auto cancel(display::List& list, Hold held, display::Clock::time_point now) -> void {
-    stop(std::move(held.lowering));
+    held.lowering.stop();
     display::restore(list);
     notify(list, event_of(RasmRhinoDisplayEventKindCanceled, nameless(held.document), ON_3dPoint::Origin, 0U));
     finish(list, held.part, now);
@@ -997,7 +972,7 @@ auto gizmo(display::State& state, const std::shared_ptr<display::List>& list, co
             std::array dropped{*std::move(held)};
             drop(*list, dropped, now);
         } else if (held) {
-            stop(std::move(held->lowering));
+            held->lowering.stop();
             finish(*list, held->part, now);
         } else if (result == CRhinoGet::number) {
             enter_number(list, getter.Number(), serial, now);

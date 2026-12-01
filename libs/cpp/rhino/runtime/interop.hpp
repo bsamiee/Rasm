@@ -99,6 +99,14 @@ inline auto utf16_of(const ON_wString& text) -> std::vector<std::uint16_t> {
     return transcoded(ON_ConvertUTF32ToUTF16, transcoded(ON_ConvertWideCharToUTF32, std::wstring_view{text.Array(), static_cast<std::size_t>(text.Length())}));
 }
 
+// --- [SCALARS]
+
+inline auto valid(double value) noexcept -> std::expected<double, Refusal> { return ON_IsValid(value) ? std::expected<double, Refusal>{value} : std::unexpected{Refusal::Invalid}; }
+
+inline auto positive(double value) noexcept -> std::expected<double, Refusal> {
+    return valid(value).and_then([](double held) { return ON_IsValidPositiveNumber(held) ? std::expected<double, Refusal>{held} : std::unexpected{Refusal::OutOfRange}; });
+}
+
 // --- [GEOMETRY]
 
 template <typename Geometry>
@@ -110,7 +118,7 @@ auto check(const Geometry& geometry) -> std::expected<Geometry, Refusal> {
 }
 
 template <std::derived_from<ON_Object> Derived>
-auto cast(const ON_Object& object) -> std::expected<std::reference_wrapper<const Derived>, Refusal> {
+auto cast(const ON_Object& object [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Refusal> {
     return present(Derived::Cast(&object), Refusal::Mismatched);
 }
 

@@ -111,12 +111,8 @@ auto stops_of(const Overlay& overlay, std::span<const Target> targets) -> std::v
 
 auto entry_of(std::span<const Part> stops, bool forward) -> std::optional<Part> { return stops.empty() ? std::nullopt : std::optional{forward ? stops.front() : stops.back()}; }
 
-auto same(const Part& left, const Part& right) noexcept -> bool { return rhino::same(left.list, right.list) && left.part == right.part; }
-
-auto focus_changed(const std::optional<Part>& from, const std::optional<Part>& to) -> bool { return from.has_value() != to.has_value() || (from && !same(*from, *to)); }
-
 auto next_stop(std::span<const Part> stops, const Part& focused, int tab) -> std::optional<Part> {
-    const auto at = std::ranges::find_if(stops, [&focused](const Part& stop) { return same(stop, focused); });
+    const auto at = std::ranges::find(stops, focused);
     const std::ptrdiff_t next = at == stops.end() ? (tab > 0 ? 0 : std::ssize(stops) - 1) : std::distance(stops.begin(), at) + tab;
     return next >= 0 && next < std::ssize(stops) ? std::optional{stops[static_cast<std::size_t>(next)]} : std::nullopt;
 }
@@ -149,7 +145,7 @@ auto mark_hover(const Overlay& overlay, std::span<const Target> targets, std::op
         if (const std::shared_ptr<display::List> list = overlay.list_of(target.list)) {
             const std::optional<std::uint32_t> prior = list->interaction.hovered;
             const bool owned = prior.transform([&](std::uint32_t part) { return owns(list->rows, target, part); }).value_or(false);
-            const std::optional<std::uint32_t> hovered = hit && rhino::same(hit->list, target.list) ? std::optional{hit->part} : owned ? std::nullopt : prior;
+            const std::optional<std::uint32_t> hovered = hit && hit->list == target.list ? std::optional{hit->part} : owned ? std::nullopt : prior;
             update_interaction(*list, now, [&](display::Interaction& next) {
                 next.hovered = hovered;
                 next.modifiers = held;
@@ -455,7 +451,7 @@ auto DefinedUserInterfaceObject<Base>::hover(std::optional<Part> hit, display::C
     if (overlay != nullptr) {
         mark_hover(*overlay, targets(), hit, modifiers(), now);
     }
-    const bool moved = focus_changed(hovered_, hit);
+    const bool moved = hovered_ != hit;
     hovered_ = hit;
     const std::shared_ptr<display::List> list = overlay == nullptr || !hit ? nullptr : overlay->list_of(hit->list);
     const RasmRhinoPart* const part = list == nullptr ? nullptr : &list->rows.parts[hit->part];
@@ -487,8 +483,7 @@ auto DefinedUserInterfaceObject<Base>::take(CRhinoDoc& document, Part part, Focu
     }
     for (const RasmRhinoHandle handle : overlay->lists) {
         if (const std::shared_ptr<display::List> list = overlay->list_of(handle)) {
-            update_interaction(
-                *list, now, [&](display::Interaction& next) { next.focused = rhino::same(handle, part.list) && reason != FocusReason::Pointer ? std::optional{part.part} : std::nullopt; });
+            update_interaction(*list, now, [&](display::Interaction& next) { next.focused = handle == part.list && reason != FocusReason::Pointer ? std::optional{part.part} : std::nullopt; });
         }
     }
     overlay->focus = Focus{.part = part, .reason = reason};
@@ -592,7 +587,7 @@ auto DefinedUserInterfaceObject<Base>::OnMouseMove(const CRhinoMouseEventArgs& m
         return;
     }
     const std::optional<Part> hit = locate(mouse);
-    const bool moved = focus_changed(hovered_, hit);
+    const bool moved = hovered_ != hit;
     hover(hit, now);
     if (moved) {
         Base::OnMouseLeave(mouse);
@@ -630,9 +625,9 @@ auto DefinedUserInterfaceObject<Base>::OnMouseUp(const CRhinoMouseEventArgs& mou
             }
             update_interaction(*list, now, [](display::Interaction& next) { next.pressed.reset(); });
             const RasmRhinoInput& input = list->rows.parts[pressing.part.part].input;
-            if (hit && same(*hit, pressing.part) && input.kind == RasmRhinoInputKindPress) {
+            if (hit == pressing.part && input.kind == RasmRhinoInputKindPress) {
                 raise(*overlay, mouse, pressing.part.list, input.edit, {});
-            } else if (hit && same(*hit, pressing.part)) {
+            } else if (hit == pressing.part) {
                 commit(*overlay,
                        mouse,
                        pressing.part.list,
@@ -833,7 +828,7 @@ auto DefinedUserInterfaceObject<Base>::OnKeyboardFocusChanged(bool focused) -> v
     const std::vector<Target> held = targets();
     const bool inside = overlay->focus && std::ranges::any_of(held, [&](const Target& target) {
                             const std::shared_ptr<display::List> list = overlay->list_of(target.list);
-                            return list != nullptr && rhino::same(target.list, overlay->focus->part.list) && owns(list->rows, target, overlay->focus->part.part);
+                            return list != nullptr && target.list == overlay->focus->part.list && owns(list->rows, target, overlay->focus->part.part);
                         });
     const std::optional<Part> entry = focused && !inside ? entry_of(stops_of(*overlay, held), (modifiers() & NSEventModifierFlagShift) == 0U) : std::nullopt;
     if (entry) {
@@ -906,21 +901,21 @@ auto Overlay::detach(RasmRhinoHandle list, display::Clock::time_point now) -> vo
     Gesture prior = std::exchange(gesture, std::monostate{});
     std::move(prior).visit(Overloaded{
         [&](Solving solving) {
-            if (held != nullptr && rhino::same(solving.list, list)) {
+            if (held != nullptr && solving.list == list) {
                 input::cancel(*held, std::move(solving.held), now);
             }
         },
         [&](Stepping stepping) {
-            if (held != nullptr && rhino::same(stepping.list, list)) {
+            if (held != nullptr && stepping.list == list) {
                 input::cancel(*held, std::move(stepping.held), now);
             }
         },
         [&](auto other) { gesture = std::move(other); },
     });
-    if (focus && rhino::same(focus->part.list, list)) {
+    if (focus && focus->part.list == list) {
         focus.reset();
     }
-    std::erase_if(lists, [list](RasmRhinoHandle attached) { return rhino::same(attached, list); });
+    std::erase(lists, list);
     layout(*this);
 }
 

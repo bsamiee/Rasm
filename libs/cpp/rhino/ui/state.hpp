@@ -12,6 +12,7 @@
 #include "rhino/display/drawing.hpp"
 #include "rhino/display/state.hpp"
 #include "rhino/input/drags.hpp"
+#include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/runtime.h"
 #include "rhino/runtime/status.hpp"
 
@@ -52,6 +53,8 @@ struct Target {
 struct Part {
     RasmRhinoHandle list;
     std::uint32_t part;
+
+    friend auto operator==(const Part&, const Part&) -> bool = default;
 };
 
 struct Child {

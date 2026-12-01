@@ -35,6 +35,13 @@ struct PanelCell {
     Child child;
 };
 
+struct Revision {
+    RasmRhinoHandle list;
+    std::uint64_t defined;
+
+    friend auto operator==(const Revision&, const Revision&) -> bool = default;
+};
+
 struct Row {
     RasmRhinoHandle list;
     RasmRhinoScalar shown;
@@ -80,7 +87,7 @@ auto groups_of(const Overlay& overlay) -> std::vector<Group> {
 }
 
 auto reuse(const std::vector<PanelCell>& prior, const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, std::uint32_t cell, RasmRhinoCellKind kind) -> Child {
-    const auto found = std::ranges::find_if(prior, [&](const PanelCell& held) { return rhino::same(held.list, list) && held.cell == cell && held.kind == kind; });
+    const auto found = std::ranges::find_if(prior, [&](const PanelCell& held) { return held.list == list && held.cell == cell && held.kind == kind; });
     return found != prior.end() ? found->child : cell_of(overlay, list, cell);
 }
 
@@ -297,7 +304,7 @@ struct Panels {
     }
 
     std::vector<std::shared_ptr<Panel>> grids;
-    std::vector<std::pair<RasmRhinoHandle, std::uint64_t>> revisions;
+    std::vector<Revision> revisions;
     PointerCallback pointer_callback;
 };
 
@@ -322,12 +329,12 @@ auto layout(Overlay& overlay) -> void {
         overlay.panels = std::make_shared<Panels>(overlay.weak_from_this());
     }
     Panels& panels = *overlay.panels;
-    const std::vector<std::pair<RasmRhinoHandle, std::uint64_t>> revisions = overlay.lists | std::views::transform([&overlay](RasmRhinoHandle handle) {
-                                                                                 const std::shared_ptr<display::List> list = overlay.list_of(handle);
-                                                                                 return std::pair{handle, list == nullptr ? std::uint64_t{0} : list->defined};
-                                                                             })
-                                                                             | std::ranges::to<std::vector>();
-    if (std::ranges::equal(revisions, panels.revisions, [](const auto& left, const auto& right) { return rhino::same(left.first, right.first) && left.second == right.second; })) {
+    const std::vector<Revision> revisions = overlay.lists | std::views::transform([&overlay](RasmRhinoHandle handle) {
+                                                const std::shared_ptr<display::List> list = overlay.list_of(handle);
+                                                return Revision{.list = handle, .defined = list == nullptr ? std::uint64_t{0} : list->defined};
+                                            })
+                                            | std::ranges::to<std::vector>();
+    if (revisions == panels.revisions) {
         return;
     }
     panels.revisions = revisions;

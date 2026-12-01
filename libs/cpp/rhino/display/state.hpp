@@ -48,7 +48,25 @@ using Image = std::variant<Bitmap, Svg>;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Host;
+class Host {
+public:
+    explicit Host(RasmRhinoHandle list) noexcept
+        : list_{list} {}
+    Host(const Host&) = delete("host owns the SDK object drawing its list");
+    Host(Host&&) = delete("host owns the SDK object drawing its list");
+    auto operator=(const Host&) -> Host& = delete("host owns the SDK object drawing its list");
+    auto operator=(Host&&) -> Host& = delete("host owns the SDK object drawing its list");
+    virtual ~Host() = default;
+
+    auto list() const noexcept -> RasmRhinoHandle { return list_; }
+
+    virtual auto shows(const CRhinoViewport& viewport) const -> bool = 0;
+
+    virtual auto extends(const CRhinoViewport& viewport) const -> bool = 0;
+
+private:
+    RasmRhinoHandle list_;
+};
 
 struct List;
 
@@ -56,7 +74,7 @@ struct State {
     Pool<Image> images;
     Pool<std::shared_ptr<List>> lists;
     Pool<std::unique_ptr<Host>> hosts;
-    std::unique_ptr<CRhinoDisplayConduit> extents;
+    std::unique_ptr<CRhinoDisplayConduit> extents{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

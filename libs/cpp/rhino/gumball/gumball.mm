@@ -298,7 +298,7 @@ public:
 
     // --- [SUBJECT]
 
-    auto on_press(CRhinoViewport& viewport, const input::Pointer& pointer) -> std::optional<std::reference_wrapper<const input::Settings>> override {
+    auto on_press(CRhinoViewport& viewport, const input::Pointer& pointer) -> std::optional<const input::Settings&> override {
         m_pick_result.SetToDefaultPickResult();
         hovered_.SetToDefaultPickResult();
         const std::optional<CRhinoPickContext> context = context_of(viewport, pointer);
@@ -318,7 +318,7 @@ public:
             .flags = flag_of(CRhinoGumballAppearance::default_bSnappy || m_pick_result.m_gumball_mode == gb_mode_translatefree, RasmRhinoDragFlagBitsObjectSnap) | RasmRhinoDragFlagBitsOrtho,
             .elevator = 0,
         };
-        return std::cref(settings_);
+        return settings_;
     }
 
     auto on_move(CRhinoViewport& viewport, const input::Pointer& pointer) -> std::optional<ON_Xform> override {

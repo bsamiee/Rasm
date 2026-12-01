@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <expected>
@@ -82,14 +81,14 @@ auto elements_of(const Element* _Nullable first, std::size_t count) noexcept -> 
 #pragma clang unsafe_buffer_usage end
 }
 
-template <typename Element, std::invocable<const Element&> Decode, typename Value = std::invoke_result_t<Decode&, const Element&>::value_type>
-auto decode_each(std::span<const Element> elements, Decode decode) -> std::expected<std::vector<Value>, Refusal> {
-    std::vector<Value> values;
+template <typename Element, std::invocable<const Element&> Decode, typename Decoded = std::invoke_result_t<Decode&, const Element&>>
+auto decode_each(std::span<const Element> elements, Decode decode) -> std::expected<std::vector<typename Decoded::value_type>, typename Decoded::error_type> {
+    std::vector<typename Decoded::value_type> values;
     values.reserve(elements.size());
     for (const Element& element : elements) {
-        std::expected<Value, Refusal> decoded = std::invoke(decode, element);
+        Decoded decoded = std::invoke(decode, element);
         if (!decoded) {
-            return std::unexpected{decoded.error()};
+            return std::unexpected{std::move(decoded).error()};
         }
         values.push_back(*std::move(decoded));
     }
@@ -132,12 +131,6 @@ template <typename Flags>
     requires std::is_enum_v<Flags>
 constexpr auto flag_of(bool set, Flags flag) noexcept -> std::underlying_type_t<Flags> {
     return set ? std::to_underlying(flag) : std::underlying_type_t<Flags>{};
-}
-
-// --- [SCALARS]
-
-inline auto positive(double value) noexcept -> std::expected<double, Refusal> {
-    return !std::isfinite(value) ? std::unexpected{Refusal::Invalid} : value <= 0.0 ? std::unexpected{Refusal::OutOfRange} : std::expected<double, Refusal>{value};
 }
 
 }

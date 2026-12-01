@@ -99,10 +99,12 @@ public:
     Lowering(const Lowering&) = delete("one loop serves one hold");
     Lowering(Lowering&&) noexcept = default;
     auto operator=(const Lowering&) -> Lowering& = delete("one loop serves one hold");
-    auto operator=(Lowering&& other) noexcept -> Lowering&;
-    ~Lowering();
+    auto operator=(Lowering&&) noexcept -> Lowering& = default;
+    ~Lowering() = default;
 
     auto mark() -> void;
+
+    auto stop() -> void;
 
 private:
     struct Loop;
@@ -156,7 +158,7 @@ public:
     auto operator=(Subject&&) -> Subject& = delete("getter holds the subject by reference");
     virtual ~Subject() = default;
 
-    virtual auto on_press(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<std::reference_wrapper<const Settings>> = 0;
+    virtual auto on_press(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<const Settings&> = 0;
 
     virtual auto on_move(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<ON_Xform> = 0;
 

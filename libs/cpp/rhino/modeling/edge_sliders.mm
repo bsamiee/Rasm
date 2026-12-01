@@ -76,8 +76,6 @@ auto create_slider(const ON_Geometry& geometry, std::span<const std::int32_t> ed
 
 // --- [SLIDING]
 
-auto number_of(double value) -> std::expected<double, Refusal> { return ON_IsValid(value) ? std::expected<double, Refusal>{value} : std::unexpected{Refusal::Invalid}; }
-
 auto read_pick(const RasmRhinoEdgeSlider& slider, const ON_3dPoint& point, bool across) -> std::expected<RasmRhinoEdgeSliderPick, Refusal> {
     return slider.held.visit([&point, across](const auto& edge_slider) -> std::expected<RasmRhinoEdgeSliderPick, Refusal> {
         bool positive_direction{};
@@ -114,7 +112,7 @@ extern "C" RasmRhinoStatus rasm_rhino_modeling_edge_slider_create(const void* ge
                                                                   RasmRhinoEdgeSlider* _Nullable* _Nonnull slider) noexcept {
     return status_of(
         build_from(
-            std::bind_front(create_slider, std::cref(*static_cast<const ON_Geometry*>(geometry))), elements_of(edges, edge_count), elements_of(vertices, vertex_count), number_of(minimum_edge_length)),
+            std::bind_front(create_slider, std::cref(*static_cast<const ON_Geometry*>(geometry))), elements_of(edges, edge_count), elements_of(vertices, vertex_count), valid(minimum_edge_length)),
         *slider);
 }
 
@@ -126,7 +124,7 @@ extern "C" RasmRhinoStatus rasm_rhino_modeling_edge_slider_pick_read(const RasmR
 
 extern "C" RasmRhinoStatus
 rasm_rhino_modeling_edge_slider_slide(RasmRhinoEdgeSlider* slider, uint8_t across, uint8_t absolute, double amount, double smoothness, void* _Nullable* _Nonnull slid) noexcept {
-    return status_of(build_from(std::bind_front(slide_edges, std::ref(*slider), across != 0U, absolute != 0U), number_of(amount), number_of(smoothness)), *slid);
+    return status_of(build_from(std::bind_front(slide_edges, std::ref(*slider), across != 0U, absolute != 0U), valid(amount), valid(smoothness)), *slid);
 }
 
 }

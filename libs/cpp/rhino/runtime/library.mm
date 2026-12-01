@@ -37,7 +37,7 @@ auto session_of(const ON_UUID& product) -> std::unique_ptr<RasmRhinoSession> {
         .input = std::make_unique<input::State>(input::State{.pick_filters{next()}}),
         .ui = std::make_shared<ui::State>(),
         .events = std::make_unique<events::State>(product, next()),
-        .display = std::make_shared<display::State>(display::State{.images{next()}, .lists{next()}, .hosts{next()}, .extents = nullptr}),
+        .display = std::make_shared<display::State>(display::State{.images{next()}, .lists{next()}, .hosts{next()}}),
     });
 }
 

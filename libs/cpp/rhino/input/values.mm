@@ -1108,16 +1108,7 @@ auto split_of(const display::List& list, const RasmRhinoFormat& format, const ON
     if (!separated) {
         return number_of(text, settings);
     }
-    return std::ranges::fold_left(*separated,
-                                  std::expected<std::vector<double>, ParseError>{std::vector<double>{}},
-                                  [&settings](std::expected<std::vector<double>, ParseError> numbers, const ON_wString& segment) {
-                                      return std::move(numbers).and_then([&](std::vector<double> held) {
-                                          return number_of(segment, settings).transform([&held](double part) {
-                                              held.push_back(part);
-                                              return std::move(held);
-                                          });
-                                      });
-                                  })
+    return decode_each(std::span<const ON_wString>{*separated}, [&settings](const ON_wString& segment) { return number_of(segment, settings); })
         .and_then([&pieces, &text](std::vector<double> numbers) -> std::expected<double, ParseError> {
             const bool negative = text[0] == static_cast<wchar_t>(ON_UnicodeCodePoint::ON_HyphenMinus);
             const double magnitude = std::ranges::fold_left(std::views::zip(pieces, numbers | std::views::drop(1)), std::fabs(numbers.front()), [](double held, const auto& pair) {

@@ -213,16 +213,19 @@ public:
         }
         const display::List& list = *shown->list;
         const auto evaluation = std::ranges::find(shown->list->evaluations, viewport->RuntimeSerialNumber(), &display::Evaluation::viewport);
+        if (evaluation == shown->list->evaluations.end()) {
+            return false;
+        }
         const std::uint32_t inputs = inputs_of();
         const auto snapping = [&](std::uint32_t part) { return evaluation->placements[part].visible && takes(list, inputs, part); };
-        return evaluation != shown->list->evaluations.end()
-               && std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(list.rows.parts.size())) | std::views::filter(snapping), false, [&](bool snapped, std::uint32_t part) {
-                      const RasmRhinoRange primitives = list.rows.parts[part].primitives;
-                      return std::ranges::fold_left(std::views::iota(primitives.first, primitives.first + primitives.count),
-                                                    false,
-                                                    [&](bool held, std::uint32_t primitive) { return display::snap(list, *evaluation, primitive, *this, context, event) || held; })
-                             || snapped;
-                  });
+        bool snapped = false;
+        for (const std::uint32_t primitive : std::views::indices(static_cast<std::uint32_t>(list.rows.parts.size())) | std::views::filter(snapping)
+                                                 | std::views::transform([&list](std::uint32_t part) { return display::indices_of(list.rows.parts[part].primitives); }) | std::views::join) {
+            if (display::snap(list, *evaluation, primitive, *this, context, event)) {
+                snapped = true;
+            }
+        }
+        return snapped;
     }
 
     // --- [GRIPS]
@@ -377,8 +380,6 @@ private:
 using Insert = auto(CRhinoDoc& document, const std::shared_ptr<ObjectBinding>& binding, const State& widgets) -> std::expected<ON_UUID, Refusal>;
 
 auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoObjectHost& object_host, Insert& insert) -> std::expected<RasmRhinoHandle, Refusal>;
-
-auto post(std::function<void()> work) -> void;
 
 auto notify_end(const std::shared_ptr<ObjectBinding>& binding, RasmRhinoDisplayEventKind kind) -> void;
 

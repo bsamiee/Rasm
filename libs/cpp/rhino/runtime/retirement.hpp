@@ -1,10 +1,10 @@
 #pragma once
 
-#include <dispatch/dispatch.h>
-
 #include <memory>
 #include <utility>
 #include <vector>
+
+#include "rhino/runtime/main_thread.hpp"
 
 namespace rasm::rhino {
 
@@ -45,10 +45,9 @@ public:
     }
 
     static auto retire(std::shared_ptr<void> object) -> void {
-        dispatch_async_f(dispatch_get_main_queue(), std::make_unique<std::shared_ptr<void>>(std::move(object)).release(), [](void* context) {
-            const std::unique_ptr<std::shared_ptr<void>> retired{static_cast<std::shared_ptr<void>*>(context)};
+        post([retired = std::move(object)] {
             if (outermost != nullptr) {
-                outermost->retired_.push_back(std::move(*retired));
+                outermost->retired_.push_back(retired);
             }
         });
     }

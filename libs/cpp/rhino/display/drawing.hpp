@@ -58,26 +58,6 @@ enum class Source : std::uint8_t {
 
 using DrawableClasses = std::tuple<ON_Curve, ON_Hatch, ON_PointCloud, ON_Mesh, ON_Brep, ON_Surface, ON_SubD, ON_Annotation, ON_TextDot, ON_Light, ON_NurbsCage>;
 
-class Host {
-public:
-    explicit Host(RasmRhinoHandle list) noexcept
-        : list_{list} {}
-    Host(const Host&) = delete("host owns the SDK object drawing its list");
-    Host(Host&&) = delete("host owns the SDK object drawing its list");
-    auto operator=(const Host&) -> Host& = delete("host owns the SDK object drawing its list");
-    auto operator=(Host&&) -> Host& = delete("host owns the SDK object drawing its list");
-    virtual ~Host() = default;
-
-    auto list() const noexcept -> RasmRhinoHandle { return list_; }
-
-    virtual auto shows(const CRhinoViewport& viewport) const -> bool = 0;
-
-    virtual auto extends(const CRhinoViewport& viewport) const -> bool = 0;
-
-private:
-    RasmRhinoHandle list_;
-};
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 inline constexpr std::uint32_t plane_components = 9U;
@@ -440,10 +420,8 @@ inline auto state_style_of(const RasmRhinoStyle& row [[clang::lifetimebound]], R
 
 // --- [HOSTS]
 
-using rhino::same;
-
 inline auto hosts_of(const State& state [[clang::lifetimebound]], RasmRhinoHandle list) {
-    return state.hosts.entries() | std::views::filter([list](const auto entry) noexcept { return same(entry.value.get()->list(), list); });
+    return state.hosts.entries() | std::views::filter([list](const auto entry) noexcept { return entry.value.get()->list() == list; });
 }
 
 // --- [LISTS]
