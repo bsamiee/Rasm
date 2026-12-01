@@ -398,18 +398,11 @@ public:
     void OnUpdateObjectMesh(CRhinoDoc& doc, CRhinoObject& object, ON::mesh_type mesh_type) override { deliver(RasmRhinoEventKindUpdateObjectMesh, doc, object, mesh_type); }
 
     auto DeleteLayerCheck(CRhinoDoc& doc, ON_SimpleArray<int>& layer_index_list, bool quiet) -> int override {
-        if (kind() != RasmRhinoEventKindDeleteLayerCheck || !attached()) {
-            return CRhinoEventWatcher::DeleteLayerCheck(doc, layer_index_list, quiet);
-        }
-        if (!::RhinoIsMainThread()) {
-            return 0;
-        }
         std::vector<std::int32_t> staged = layer_index_list | std::ranges::to<std::vector>();
-        const RasmRhinoStatus status = answer(staged, doc, quiet);
-        if (status == RasmRhinoStatusMissing) {
+        if (kind() != RasmRhinoEventKindDeleteLayerCheck || !attached() || !::RhinoIsMainThread() || answer(staged, doc, quiet) != RasmRhinoStatusDone) {
             return CRhinoEventWatcher::DeleteLayerCheck(doc, layer_index_list, quiet);
         }
-        if (status != RasmRhinoStatusDone || std::ranges::all_of(staged, [](std::int32_t layer) { return layer < 0; })) {
+        if (std::ranges::all_of(staged, [](std::int32_t layer) { return layer < 0; })) {
             return 0;
         }
         if (std::ranges::equal(staged, layer_index_list)) {
@@ -526,6 +519,8 @@ public:
 
     void OnModifyObjectTextureMapping(const CRhRdkDocument&, const CRhinoObject& obj) override { deliver(RasmRhinoEventKindModifyObjectTextureMapping, obj); }
 
+    void OnUserDataTransformed(const CRhinoObject& obj) override { deliver(RasmRhinoEventKindUserDataTransformed, obj); }
+
     void OnCustomRenderMeshesChanged(const CRhRdkDocument& rdk_document, const CRhinoObject* object, eCRMChanged crmc) override {
         const std::optional<RasmRhinoRenderMeshChange> encoded = render_mesh_changes.encode(crmc);
         if (encoded && object != nullptr) {
@@ -595,7 +590,7 @@ private:
     }
 
     Hints hint_;
-    ON_UUID session_ = ON_nil_uuid;
+    ON_UUID session_{};
 };
 
 }
