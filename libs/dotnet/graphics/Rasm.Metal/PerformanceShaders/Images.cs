@@ -45,8 +45,8 @@ internal static class Images {
             scope.Dispatch(Calls.Kernel(new PixelKernel<T>(values) { Taps = taps }), destination, inputs);
 
         internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long taps = 1L) =>
-            IO.lift(() => {
-                Seq<MTLRegion> regions = CommandSegments.Regions(destination.Width, destination.Height, taps, new MTLSize(1, 1, 1));
+            from regions in IO.lift(CommandSegments.Regions(destination.Width, destination.Height, taps, new MTLSize(1, 1, 1)))
+            from encoded in IO.lift(() => {
                 MPSOffset offset = kernel.Offset;
                 foreach (MTLRegion region in regions) {
                     ignore(scope.Buffer.Spent(region.Size.Width * region.Size.Height * taps));
@@ -55,7 +55,8 @@ internal static class Images {
                     kernel.EncodeToCommandBuffer(scope.Buffer, source, destination);
                 }
                 return unit;
-            });
+            })
+            select encoded;
 
         internal IO<Unit> Copy(MPSImage source, MPSImage destination, Rectangle region, Point place) => scope.Copy(source, destination, region, place, 0);
 

@@ -32,12 +32,9 @@ inline void diffused(metal::texture2d<float, metal::access::read_write> output,
                      const device DitherTerms& dither,
                      const float strength,
                      const Quantize quantize,
-                     const uint2 group,
+                     constant StepWindow& window,
                      const uint2 local,
                      const uint2 size) {
-    if (metal::any(group != 0u)) {
-        return;
-    }
     const uint2 extent = uint2(output.get_width(), output.get_height());
     const uint2 lanes = metal::min(size, extent);
     const uint threads = lanes.x * lanes.y;
@@ -45,29 +42,30 @@ inline void diffused(metal::texture2d<float, metal::access::read_write> output,
     const TableTexture weights = dither.Weights;
     const int2 reach = int2(weights.get_width(), weights.get_height());
     const uint lag = uint(reach.x);
-    for (uint texel = lane; texel < extent.x * extent.y; texel += threads) {
-        const uint2 at = uint2(texel % extent.x, texel / extent.x);
-        output.write(unassociated(input.read(at)), at);
+    if (window.Start == 0u) {
+        for (uint texel = lane; texel < extent.x * extent.y; texel += threads) {
+            const uint2 at = uint2(texel % extent.x, texel / extent.x);
+            output.write(unassociated(input.read(at)), at);
+        }
+        output.fence();
+        metal::threadgroup_barrier(metal::mem_flags::mem_texture);
     }
-    output.fence();
-    metal::threadgroup_barrier(metal::mem_flags::mem_texture);
-    for (uint step = 0u; step < extent.x + lag * (extent.y - 1u); ++step) {
-        for (uint row = lane; row < extent.y && lag * row <= step; row += threads) {
+    for (uint step = window.Start; step < window.End; ++step) {
+        const uint first = step < extent.x ? 0u : (step - extent.x) / lag + 1u;
+        for (uint row = first + lane; row < extent.y && lag * row <= step; row += threads) {
             const uint2 at = uint2(step - lag * row, row);
-            if (at.x < extent.x) {
-                const float4 value = output.read(at);
-                const float3 entry = quantize(value.rgb);
-                const float3 error = (value.rgb - entry) * strength;
-                output.write(associated(float4(entry, value.a)), at);
-                for (int line = 0; line < reach.y; ++line) {
-                    for (int across = 0; across < reach.x; ++across) {
-                        const float weight = weights.read(uint2(across, line)).x;
-                        const int2 target = int2(at) + int2(across - dither.Offset, line);
-                        if (weight != 0.0f && metal::all(target >= 0) && metal::all(target < int2(extent))) {
-                            const float4 held = output.read(uint2(target));
-                            if (held.a > 0.0f) {
-                                output.write(float4(metal::clamp(held.rgb + error * weight, 0.0f, 1.0f), held.a), uint2(target));
-                            }
+            const float4 value = output.read(at);
+            const float3 entry = quantize(value.rgb);
+            const float3 error = (value.rgb - entry) * strength;
+            output.write(associated(float4(entry, value.a)), at);
+            for (int line = 0; line < reach.y; ++line) {
+                for (int across = 0; across < reach.x; ++across) {
+                    const float weight = weights.read(uint2(across, line)).x;
+                    const int2 target = int2(at) + int2(across - dither.Offset, line);
+                    if (weight != 0.0f && metal::all(target >= 0) && metal::all(target < int2(extent))) {
+                        const float4 held = output.read(uint2(target));
+                        if (held.a > 0.0f) {
+                            output.write(float4(metal::clamp(held.rgb + error * weight, 0.0f, 1.0f), held.a), uint2(target));
                         }
                     }
                 }
@@ -333,11 +331,11 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
 [[kernel]] void uniform_diffusion_kernel(metal::texture2d<float, metal::access::read_write> output [[texture(0)]],
                                          metal::texture2d<float, metal::access::read> input [[texture(1)]],
                                          const device UniformTerms& terms [[buffer(0)]],
-                                         const uint2 group [[threadgroup_position_in_grid]],
+                                         constant StepWindow& window [[buffer(1)]],
                                          const uint2 local [[thread_position_in_threadgroup]],
                                          const uint2 size [[threads_per_threadgroup]]) {
     const float max_code = terms.MaxCode;
-    diffused(output, input, terms.Dither, terms.Amount, [=](const float3 value) { return dither_round(max_code * value, max_code) / max_code; }, group, local, size);
+    diffused(output, input, terms.Dither, terms.Amount, [=](const float3 value) { return dither_round(max_code * value, max_code) / max_code; }, window, local, size);
 }
 
 // --- [PALETTES]
@@ -382,10 +380,10 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
                                          metal::texture2d<float, metal::access::read> input [[texture(1)]],
                                          metal::texture2d<float, metal::access::read> entries [[texture(2)]],
                                          const device PaletteTerms& terms [[buffer(0)]],
-                                         const uint2 group [[threadgroup_position_in_grid]],
+                                         constant StepWindow& window [[buffer(1)]],
                                          const uint2 local [[thread_position_in_threadgroup]],
                                          const uint2 size [[threads_per_threadgroup]]) {
-    diffused(output, input, terms.Dither, terms.Strength, [=](const float3 value) { return nearest_entry(entries, value); }, group, local, size);
+    diffused(output, input, terms.Dither, terms.Strength, [=](const float3 value) { return nearest_entry(entries, value); }, window, local, size);
 }
 
 // --- [CODECS]

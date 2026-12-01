@@ -79,6 +79,7 @@ public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
 
 public sealed record Call(Assembly Library, string Function, Terms Terms) {
     public long Taps { get; init; } = 1L;
+    public Option<int> Wavefront { get; init; }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -325,7 +326,7 @@ public static class Calls {
             Left: thresholds => Terms.Of(bind => new UniformTerms { MaxCode = uniform.Levels.MaxCode, Amount = uniform.Amount, Dither = Thresholded(thresholds, bind) })
                 .Called(Named(uniform, thresholds)),
             Right: diffusion => Terms.Of(bind => new UniformTerms { MaxCode = uniform.Levels.MaxCode, Amount = uniform.Amount, Dither = Diffused(diffusion, bind) })
-                .Called(Named(uniform, diffusion)));
+                .Called(Named(uniform, diffusion)) with { Taps = diffusion.Weights.Length, Wavefront = diffusion.Weights.Width });
 
     public static Call Posterized(QuantizationScheme.Posterized posterized) =>
         Terms.Of(bind => new PosterizedTerms {
@@ -339,7 +340,10 @@ public static class Calls {
             : palette.Method.Pattern.Match(
                 Left: thresholds => Some(thresholds).Filter(static map => map is not ThresholdMap.Rounding)
                     .Map(map => Terms.Of(bind => new PaletteTerms { Strength = palette.Strength, Dither = Thresholded(map, bind) }).Called(Named(palette, map))),
-                Right: diffusion => Some(Terms.Of(bind => new PaletteTerms { Strength = palette.Strength, Dither = Diffused(diffusion, bind) }).Called(Named(palette, diffusion))));
+                Right: diffusion => Some(Terms.Of(bind => new PaletteTerms { Strength = palette.Strength, Dither = Diffused(diffusion, bind) }).Called(Named(palette, diffusion)) with {
+                    Taps = diffusion.Weights.Length,
+                    Wavefront = diffusion.Weights.Width,
+                }));
 
     private const long JpegGenerationTaps = 576L;
 

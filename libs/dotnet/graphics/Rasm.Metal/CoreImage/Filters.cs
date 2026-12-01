@@ -35,7 +35,7 @@ internal static class Filters {
              reduced: reduced => Reduce(scope, input, extent, int.Clamp(reduced.Colors.IfNone(QuantizerConstants.MaxColors), QuantizerConstants.MinColors, QuantizerConstants.MaxColors)),
              mapped: mapped => scope.Image(mapped.Lights))
          from written in dither.Match(
-             Some: call => scope.Dispatch(call with { Taps = (long)entries.Width * (long)entries.Height }, destination, [input, entries]),
+             Some: call => scope.Dispatch(call with { Taps = call.Taps + ((long)entries.Width * (long)entries.Height) }, destination, [input, entries]),
              None: () => Nearest(scope, input, entries, destination))
          select written).Bracket();
 

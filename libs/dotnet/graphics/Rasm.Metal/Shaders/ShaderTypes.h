@@ -56,6 +56,11 @@ typedef struct GridOrigin {
     uint32_t Y;
 } GridOrigin;
 
+typedef struct StepWindow {
+    uint32_t Start;
+    uint32_t End;
+} StepWindow;
+
 #ifdef __METAL_VERSION__
 template <typename T>
 struct Optional {
