@@ -1,14 +1,12 @@
-cmake_policy(SET CMP0124 NEW)
+cmake_policy(VERSION 4.5)
 
 # --- [TOOLCHAIN] ------------------------------------------------------------------------
 
 # --- [APPLE]
 
 if(CMAKE_HOST_APPLE)
-    if(NOT DEFINED CMAKE_C_COMPILER)
-        set(CMAKE_C_COMPILER /usr/bin/clang)
-    endif()
     if(NOT DEFINED CMAKE_CXX_COMPILER)
+        set(CMAKE_C_COMPILER /usr/bin/clang)
         set(CMAKE_CXX_COMPILER /usr/bin/clang++)
     endif()
     if(NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)

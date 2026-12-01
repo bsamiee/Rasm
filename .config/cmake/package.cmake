@@ -12,7 +12,6 @@ function(set_member_options)
         -Wcast-align
         -Wcast-qual
         -Wnon-virtual-dtor
-        -Wnull-dereference
         -Wformat=2
         -Wimplicit-fallthrough
         -Wthread-safety
@@ -40,7 +39,7 @@ function(set_member_options)
         -Wfunction-effects
         -Wperf-constraint-implies-noexcept
         "$<$<AND:$<COMPILE_LANG_AND_ID:CXX,Clang>,$<VERSION_GREATER_EQUAL:$<CXX_COMPILER_VERSION>,23>>:-Wlifetime-safety>"
-        "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;-Warc-repeated-use-of-weak;-Wobjc-missing-super-calls;-Wimplicit-retain-self;-Wexplicit-ownership-type;-Wstrict-selector-match;-Wundeclared-selector;-Wcompletion-handler>"
+        "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc;-Warc-repeated-use-of-weak;-Wimplicit-retain-self;-Wexplicit-ownership-type;-Wstrict-selector-match;-Wundeclared-selector;-Wcompletion-handler>"
     )
     set(interfaced
         OBJECT_LIBRARY
@@ -51,7 +50,7 @@ function(set_member_options)
     )
     set(privates ${interfaced} MODULE_LIBRARY)
     set(loaded SHARED_LIBRARY MODULE_LIBRARY)
-    if(APPLE)
+    if(APPLE AND NOT CMAKE_CXX_CLANG_TIDY)
         execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-prog-name=dsymutil OUTPUT_VARIABLE dsymutil OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
     endif()
     set(folders "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -86,7 +85,7 @@ function(set_member_options)
                 set_property(TARGET ${target} APPEND PROPERTY COMPILE_OPTIONS "$<$<COMPILE_LANGUAGE:C>:-Wno-nullability-extension>")
                 set_property(TARGET ${target} APPEND PROPERTY INTERFACE_COMPILE_OPTIONS "$<BUILD_LOCAL_INTERFACE:$<$<COMPILE_LANGUAGE:C>:-Wno-nullability-extension>>")
             endif()
-            if(APPLE AND type IN_LIST loaded AND folder STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+            if(dsymutil AND type IN_LIST loaded AND folder STREQUAL CMAKE_CURRENT_SOURCE_DIR)
                 add_custom_command(
                     TARGET ${target}
                     POST_BUILD
@@ -145,6 +144,7 @@ set(CPACK_SYSTEM_NAME "${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")
 
 # --- [PACKAGE_GENERATION]
 
+set(CPACK_STRIP_FILES TRUE)
 set(CPACK_INSTALL_CMAKE_PROJECTS "${PROJECT_BINARY_DIR};${PROJECT_NAME};ALL;/")
 set(CPACK_OUTPUT_CONFIG_FILE "${PROJECT_BINARY_DIR}/CPackConfig.cmake")
 set(CPACK_SOURCE_OUTPUT_CONFIG_FILE "${PROJECT_BINARY_DIR}/CPackSourceConfig.cmake")

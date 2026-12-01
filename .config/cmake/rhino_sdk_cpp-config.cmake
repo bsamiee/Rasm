@@ -56,7 +56,11 @@ block(SCOPE_FOR VARIABLES)
         rhino_sdk_cpp::RhCore
         INTERFACE "$<$<COMPILE_LANGUAGE:OBJCXX>:$<IF:$<CONFIG:Debug>,${rhino_sdk_cpp_Debug_GCC_PREPROCESSOR_DEFINITIONS},${rhino_sdk_cpp_Release_GCC_PREPROCESSOR_DEFINITIONS}>>"
     )
-    target_compile_options(rhino_sdk_cpp::RhCore INTERFACE "$<$<COMPILE_LANGUAGE:OBJCXX>:$<$<BOOL:${rhino_sdk_cpp_Base_CLANG_ENABLE_OBJC_ARC}>:-fobjc-arc>;${rhino_sdk_cpp_Base_OTHER_CFLAGS}>")
+    target_compile_options(
+        rhino_sdk_cpp::RhCore
+        INTERFACE
+            "$<$<COMPILE_LANGUAGE:OBJCXX>:$<$<BOOL:${rhino_sdk_cpp_Base_CLANG_ENABLE_OBJC_ARC}>:-fobjc-arc>;${rhino_sdk_cpp_Base_OTHER_CFLAGS};-fmacro-prefix-map=$ENV{RHINO_SDK_CPP_ROOT}=rhino_sdk_cpp>"
+    )
     foreach(header IN ITEMS rhinoSdkStdafxPreamble.h rhinoSdk.h RhRdkHeaders.h rhinoSdkChecks.h)
         target_precompile_headers(rhino_sdk_cpp::RhCore INTERFACE "$<$<COMPILE_LANGUAGE:OBJCXX>:<${header}$<ANGLE-R>>")
         target_compile_options(rhino_sdk_cpp::RhCore INTERFACE "$<$<AND:$<COMPILE_LANGUAGE:OBJCXX>,$<BOOL:$<TARGET_PROPERTY:DISABLE_PRECOMPILE_HEADERS>>>:-include${header}>")

@@ -1,5 +1,5 @@
 include_guard(GLOBAL)
-cmake_policy(SET CMP0124 NEW)
+cmake_policy(VERSION 4.5)
 
 # --- [LLVM_TOOLCHAIN] -------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-prog-name=clang-scan-deps
 
 # --- [RUNTIME_FLAGS]
 
-if(NOT CMAKE_HOST_APPLE AND NOT CMAKE_HOST_WIN32)
+if(CMAKE_HOST_LINUX)
     set(CMAKE_LINKER_TYPE LLD)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
     string(APPEND CMAKE_CXX_FLAGS_INIT " -stdlib=libc++")
@@ -47,9 +47,11 @@ endif()
 # --- [LIBRARY_HEADERS]
 
 if(CMAKE_HOST_APPLE)
-    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-resource-dir OUTPUT_VARIABLE resources OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-    cmake_path(SET headers NORMALIZE "${resources}/../../../include/c++/v1")
-    string(APPEND CMAKE_CXX_FLAGS_INIT " -stdlib++-isystem${headers}")
+    block(SCOPE_FOR VARIABLES PROPAGATE CMAKE_CXX_FLAGS_INIT)
+        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-resource-dir OUTPUT_VARIABLE resources OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+        cmake_path(SET headers NORMALIZE "${resources}/../../../include/c++/v1")
+        string(APPEND CMAKE_CXX_FLAGS_INIT " \"-stdlib++-isystem${headers}\"")
+    endblock()
 endif()
 
 # --- [COMMON_SETTINGS]

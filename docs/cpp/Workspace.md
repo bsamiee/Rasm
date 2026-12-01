@@ -75,7 +75,7 @@ Each family builds what its toolchain serves:
 - `package.cmake` makes each member source depend on the clang-tidy program and `--config-file` its launcher names, so a config or tool change lints every unit again
 - Members take `package.cmake`'s warning set as target options, so a member's CMake names no warning flag
 - `package.cmake` exports the prefix `rasm_` from each shared member, through the version script `exports.map` it writes on Linux
-- `package.cmake` removes `<library>.dSYM` and runs the compiler's `dsymutil` after each shared or module library links under `Debug` or `RelWithDebInfo` on macOS
+- `package.cmake` removes `<library>.dSYM` and runs the compiler's `dsymutil` after each shared or module library links under `Debug` or `RelWithDebInfo` on macOS, lint builds aside
 - `.clangd` reads database `.artifacts/cmake/default` for `libs/cpp` and `tests/libs/cpp` and `.artifacts/cmake/xcode` for `libs/cpp/rhino`, whose `.hpp` headers parse as Objective-C++ and whose faces parse as C17
 - `.clangd` parses Metal files as C++17 and reports none of their diagnostics
 
@@ -85,11 +85,11 @@ Toolchain files decide the compiler and standard library of a family's members, 
 - `llvm` runs the first `clang++` on `PATH`, mise's LLVM row, and links that release's libc++ privately on macOS and Linux
 - `xcode` is `.config/cmake/toolchain.cmake` alone, which gives it Apple clang, the system libc++, and the host architecture, as the deployment target's macOS runs on arm64 alone
 - `unreal` compiles for the engine at `UNREAL_ENGINE_ROOT` as that engine compiles its modules
-- Each toolchain includes `.config/cmake/toolchain.cmake`, which takes `/usr/bin/clang`, `/usr/bin/clang++`, and `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET` on macOS, each where its family names none, gives Objective-C++ the C++ flags, and includes `hardening.cmake`
+- Each toolchain includes `.config/cmake/toolchain.cmake`, which takes `/usr/bin/clang`, `/usr/bin/clang++`, and `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET` on macOS where its family names no compiler or deployment target, gives Objective-C++ the C++ flags, and includes `hardening.cmake`
 - `toolchain.cmake` records source paths relative to the source tree (`-ffile-prefix-map`, `-ffile-compilation-dir`), so a dSYM binds a checkout path on every machine
-- Toolchain files scope scratch names in `block(SCOPE_FOR VARIABLES PROPAGATE <result>)` and loop names through `CMP0124`, which vcpkg's policy version 3.16 leaves `OLD`
+- Toolchain files scope scratch names in `block(SCOPE_FOR VARIABLES PROPAGATE <result>)`, and those holding loops set policy version 4.5, as vcpkg includes them under 3.16
 - `.config/cmake/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family, `-ffp-contract=off` among them
-- Hardening defines a libc++ mode on every host and `_MSVC_STL_HARDENING` on Windows alone, where `llvm` compiles against the MSVC STL
+- Hardening defines `_MSVC_STL_HARDENING` on Windows, where `llvm` compiles against the MSVC STL, and a libc++ mode on every other host
 - Nx hashes into a member the toolchain and triplets of its serving workflows, their includes, and files a triplet lists in `VCPKG_HASH_ADDITIONAL_FILES`
 - Each target command runs under `environment.cmake` of `@rasm/nx-cmake`, with a `CMAKE_SYSTEM_ENVIRONMENT_ID` of those files, `CMakePresets.json`, and each compiler's path and release
 - Changed identities refresh the tree, as its cache keeps `_INIT` flags, dropped preset variables, and the compiler `find_program` found
@@ -127,7 +127,7 @@ Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, an
 - `install(TARGETS)` puts faces under `${CMAKE_INSTALL_INCLUDEDIR}/rhino`, and `rasm-rhino.cps` names `${CMAKE_INSTALL_INCLUDEDIR}` as the include directory
 - `rasm-rhino.cps` requires `rhino_sdk_cpp`, so the install puts its config package under `${CMAKE_INSTALL_LIBDIR}/cmake/rhino_sdk_cpp`, read from a consumer's `RHINO_SDK_CPP_ROOT`
 - Project `rasm-rhino` states no `COMPAT_VERSION`, so its `.cps` file provides its own version alone
-- Package preset `xcode` packs the install tree as a `TXZ`, and release version actions move `project(VERSION)` by the package's own commits
+- Package preset `xcode` packs the install tree, its library stripped, as a `TXZ`, and release version actions move `project(VERSION)` by the package's own commits
 
 Faces of the package take one form per decision:
 
