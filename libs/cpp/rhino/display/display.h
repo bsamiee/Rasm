@@ -22,15 +22,6 @@ typedef enum RasmRhinoRowOrder {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct RasmRhinoMetal {
-    void* _Nonnull device;
-    void* _Nonnull queue;
-} RasmRhinoMetal;
-
-typedef struct RasmRhinoDisplayAttributes {
-    RasmRhinoHandle handle;
-} RasmRhinoDisplayAttributes;
-
 typedef struct RasmRhinoCacheHandle {
     RasmRhinoHandle handle;
 } RasmRhinoCacheHandle;
@@ -40,7 +31,6 @@ typedef struct RasmRhinoBitmap {
     size_t length;
     int32_t width;
     int32_t height;
-    int32_t row_stride;
     RasmRhinoPixelFormat format;
     RasmRhinoRowOrder row_order;
 } RasmRhinoBitmap;
@@ -57,13 +47,22 @@ typedef struct RasmRhinoScreenPoint {
     int32_t y;
 } RasmRhinoScreenPoint;
 
+typedef struct RasmRhinoPointPair {
+    RasmRhinoPoint world;
+    RasmRhinoScreenPoint screen;
+} RasmRhinoPointPair;
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+typedef struct RasmRhinoDisplayAttributes RasmRhinoDisplayAttributes;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_metal_read(void* _Nonnull pipeline, RasmRhinoMetal* _Nonnull metal);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_metal_command_queue_read(void* _Nonnull pipeline, void* _Nullable* _Nonnull command_queue);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_attributes_save(RasmRhinoSession* _Nonnull session, void* _Nonnull pipeline, RasmRhinoDisplayAttributes* _Nonnull saved);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_attributes_save(const void* _Nonnull pipeline, RasmRhinoDisplayAttributes* _Nullable* _Nonnull saved);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_attributes_restore(RasmRhinoSession* _Nonnull session, void* _Nonnull pipeline, RasmRhinoDisplayAttributes saved);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_attributes_restore(void* _Nonnull pipeline, RasmRhinoDisplayAttributes* _Nonnull saved);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_cache_handle_add(RasmRhinoSession* _Nonnull session, RasmRhinoCacheHandle* _Nonnull cache);
 
@@ -72,10 +71,9 @@ __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_cache_handle_reset(R
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_cache_handle_remove(RasmRhinoSession* _Nonnull session, RasmRhinoCacheHandle cache);
 
 __attribute__((nothrow)) RasmRhinoStatus
-rasm_rhino_display_bitmap_draw(RasmRhinoSession* _Nonnull session, void* _Nonnull pipeline, RasmRhinoCacheHandle cache, RasmRhinoBitmap bitmap, RasmRhinoViewportRectangle destination);
+rasm_rhino_display_bitmap_draw(RasmRhinoSession* _Nonnull session, const void* _Nonnull pipeline, RasmRhinoCacheHandle cache, RasmRhinoBitmap bitmap, RasmRhinoViewportRectangle destination);
 
-__attribute__((nothrow)) RasmRhinoStatus
-rasm_rhino_display_perspective_match(uint32_t view, const RasmRhinoScreenPoint* _Nullable screen, const RasmRhinoPoint* _Nullable world, size_t count, void* _Nonnull viewport);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_perspective_match(uint32_t view, const RasmRhinoPointPair* _Nullable pairs, size_t count, void* _Nonnull viewport);
 
 #ifdef __cplusplus
 }
