@@ -456,10 +456,10 @@ auto closest(const Settings& settings, const ON_3dPoint& point, const CRhinoView
 
 // --- [VIEWS]
 
-auto evaluated(display::List& list, const CRhinoViewport& viewport) -> std::expected<std::reference_wrapper<display::Evaluation>, Refusal> {
+auto evaluated(display::List& list, const CRhinoViewport& viewport, display::Clock::time_point now) -> std::expected<std::reference_wrapper<display::Evaluation>, Refusal> {
     return require(std::ranges::contains(list.evaluations, viewport.RuntimeSerialNumber(), &display::Evaluation::viewport), Refusal::Declined)
         .and_then([&viewport] { return present(viewport.DisplayPipeline(), Refusal::Declined); })
-        .transform([&list](CRhinoDisplayPipeline& pipeline) { return std::ref(display::evaluation_of(list, pipeline, display::Clock::now())); });
+        .transform([&list, now](CRhinoDisplayPipeline& pipeline) { return std::ref(display::evaluation_of(list, pipeline, now)); });
 }
 
 auto gauge_of(const CRhinoViewport& viewport, const RasmRhinoPart& part, double dpi) -> std::optional<ON_Xform> {
@@ -1055,7 +1055,7 @@ auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const
     return require(!has_flag(row.flags, RasmRhinoPartFlagBitsDisabled) && !has_flag(rows.presence, RasmRhinoPresenceFlagBitsDisabled)
                        && std::ranges::any_of(components, [&rows](std::uint32_t component) { return !locked(rows, component); }),
                    Refusal::Declined)
-        .and_then([&] { return evaluated(held, viewport); })
+        .and_then([&] { return evaluated(held, viewport, pointer.at); })
         .and_then([&](display::Evaluation& evaluation) {
             const std::vector<double> currents = values_of(held, &display::Value::current);
             const ON_Xform motions = outer_of(held, evaluation, part, currents);
@@ -1066,7 +1066,7 @@ auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const
                 display::enter(held,
                                display::Interaction{
                                    .hovered = held.interaction.hovered, .pressed = display::Press{.part = part, .faulted = false}, .focused = held.interaction.focused, .modifiers = pointer.modifiers},
-                               display::Clock::now());
+                               pointer.at);
                 return Held{
                     .settings = std::move(settings),
                     .lowering = Lowering{list},
@@ -1130,13 +1130,13 @@ auto press(const std::shared_ptr<display::List>& list, std::span<const std::uint
 
 auto move(display::List& list, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal> {
     return require(drag_of(list.rows, held.part).has_value(), Refusal::Declined).and_then([&] {
-        return evaluated(list, viewport).transform([&](display::Evaluation& evaluation) { return pointed(list, evaluation, held, viewport, pointer); });
+        return evaluated(list, viewport, pointer.at).transform([&](display::Evaluation& evaluation) { return pointed(list, evaluation, held, viewport, pointer); });
     });
 }
 
-auto move(display::List& list, Held& held, std::uint32_t component, double value) -> std::expected<ON_Xform, Refusal> {
+auto move(display::List& list, Held& held, std::uint32_t component, double value, display::Clock::time_point now) -> std::expected<ON_Xform, Refusal> {
     return require(std::ranges::binary_search(held.components, component) && !locked(list.rows, component), Refusal::Declined).transform([&] {
-        display::Evaluation& evaluation = display::viewless(list, display::Clock::now());
+        display::Evaluation& evaluation = display::viewless(list, now);
         const ON_Interval limit = limit_of(list, evaluation, held.part, component);
         std::vector<double> requested = values_of(list, &display::Value::current);
         std::vector<double> settled = requested;

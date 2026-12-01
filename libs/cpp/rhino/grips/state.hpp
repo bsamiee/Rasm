@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -13,7 +14,7 @@ namespace rasm::rhino::grips {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-using Drop = std::function<CRhinoObject*(const CRhinoObject& owner, display::List& list, std::vector<input::Held> held)>;
+using Drop = std::function<std::unique_ptr<CRhinoObject>(const CRhinoObject& owner, display::List& list, std::vector<input::Held> held, display::Clock::time_point now)>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -40,9 +41,9 @@ public:
     auto operator=(State&&) -> State& = delete("Rhino's grips enabler reads the open state by address");
     ~State();
 
-    [[nodiscard]] auto id() const noexcept [[clang::lifetimebound]] -> const ON_UUID& { return id_; }
+    auto id() const noexcept [[clang::lifetimebound]] -> const ON_UUID& { return id_; }
 
-    [[nodiscard]] auto find(const CRhinoObject& object) const [[clang::lifetimebound]] -> std::optional<const Gripped&>;
+    auto find(const CRhinoObject& object) const [[clang::lifetimebound]] -> std::optional<const Gripped&>;
 
     auto grip(Gripped gripped) -> void;
 
@@ -60,8 +61,6 @@ inline auto shown_of(const std::weak_ptr<display::State>& display, RasmRhinoHand
     const auto found = state == nullptr ? std::unexpected{Refusal::Missing} : state->lists.find(list);
     return found ? std::optional{Shown{.state = std::move(state), .list = found->get()}} : std::nullopt;
 }
-
-inline auto writable_of(unsigned int document, const ON_UUID& object) -> CRhinoObject* _Nullable { return const_cast<CRhinoObject*>(CRhinoObject::FromId(document, object)); }
 
 inline auto hit_of(display::List& list, const CRhinoPickContext& context, const display::Selection& selection) -> std::optional<display::Hit> {
     const CRhinoViewport* const viewport = context.m_view == nullptr ? nullptr : &context.m_view->ActiveViewport();
@@ -88,8 +87,9 @@ inline auto pick(const CRhinoObject& object, display::List& list, const CRhinoPi
         .value_or(0);
 }
 
-auto pointer_of(const CRhinoViewport& viewport, const ON_3dPoint& at, const CRhinoGetPoint* _Nullable getter) -> input::Pointer;
+auto pointer_of(const CRhinoViewport& viewport, const ON_3dPoint& at, std::optional<const CRhinoGetPoint&> getter, display::Clock::time_point now) -> input::Pointer;
 
-auto grips_of(std::weak_ptr<display::State> display, RasmRhinoHandle list, const ON_UUID& id, Drop drop) -> std::unique_ptr<CRhinoObjectGrips>;
+auto grips_of(std::weak_ptr<display::State> display, RasmRhinoHandle list, const ON_UUID& id, std::optional<std::uint32_t> inputs, Drop drop, display::Clock::time_point now)
+    -> std::unique_ptr<CRhinoObjectGrips>;
 
 }

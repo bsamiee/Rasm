@@ -1,12 +1,14 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -23,6 +25,12 @@ enum class Unparsed : std::uint8_t {
     DivideByZero,
     Overflow,
 };
+
+using Now = auto() noexcept -> display::Clock::time_point;
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+inline constexpr std::uint32_t held_inputs = 1U << std::to_underlying(RasmRhinoInputKindHold);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -66,6 +74,7 @@ struct Pointer {
     std::optional<CRhinoSnapEvent> snap;
     std::optional<double> typed;
     std::optional<double> pressure;
+    display::Clock::time_point at;
     std::uint32_t modifiers;
 };
 
@@ -124,7 +133,7 @@ struct Held {
 
 class Gestures {
 public:
-    Gestures(std::weak_ptr<display::List> list, std::uint32_t document, std::function<void(std::uint32_t part)> entered);
+    Gestures(std::weak_ptr<display::List> list, std::uint32_t document, std::function<void(std::uint32_t part)> entered, Now& clock);
     Gestures(const Gestures&) = delete("its AppKit monitor calls back through the state it captured");
     Gestures(Gestures&&) = delete("its AppKit monitor calls back through the state it captured");
     auto operator=(const Gestures&) -> Gestures& = delete("its AppKit monitor calls back through the state it captured");
@@ -147,15 +156,15 @@ public:
     auto operator=(Subject&&) -> Subject& = delete("a getter holds its subject by reference");
     virtual ~Subject() = default;
 
-    [[nodiscard]] virtual auto pressed(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<std::reference_wrapper<const Settings>> = 0;
+    virtual auto pressed(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<std::reference_wrapper<const Settings>> = 0;
 
-    [[nodiscard]] virtual auto moved(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<ON_Xform> = 0;
+    virtual auto moved(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<ON_Xform> = 0;
 
-    virtual auto drawn(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void = 0;
+    virtual auto drawn(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point, display::Clock::time_point now) -> void = 0;
 
-    [[nodiscard]] virtual auto pane() const -> std::optional<Pane> = 0;
+    virtual auto pane() const -> std::optional<Pane> = 0;
 
-    [[nodiscard]] virtual auto prompt() const -> ON_wString = 0;
+    virtual auto prompt() const -> ON_wString = 0;
 };
 
 class DefinedDrag final : public CRhinoGetXform {
@@ -185,7 +194,7 @@ auto press(const std::shared_ptr<display::List>& list, std::span<const std::uint
 
 auto move(display::List& list, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal>;
 
-auto move(display::List& list, Held& held, std::uint32_t component, double value) -> std::expected<ON_Xform, Refusal>;
+auto move(display::List& list, Held& held, std::uint32_t component, double value, display::Clock::time_point now) -> std::expected<ON_Xform, Refusal>;
 
 auto stepped(const display::List& list, std::uint32_t component, double value, double steps) -> double;
 
@@ -209,12 +218,16 @@ auto apply(const Settings& settings, CRhinoGripUserInterfaceObject& grip) -> voi
 
 auto raise(const display::List& list, RasmRhinoDisplayEvent event) -> RasmRhinoStatus;
 
-auto drop(display::List& list, std::span<Held> held, std::optional<void*&> replacement) -> RasmRhinoStatus;
+auto notify(const display::List& list, RasmRhinoDisplayEvent event) -> void;
 
-auto cancel(display::List& list, Held held) -> void;
+auto drop(display::List& list, std::span<Held> held, std::optional<void*&> replacement, display::Clock::time_point now) -> RasmRhinoStatus;
+
+auto drop(display::List& list, std::span<Held> held, display::Clock::time_point now) -> void;
+
+auto cancel(display::List& list, Held held, display::Clock::time_point now) -> void;
 
 // --- [ROUTES]
 
-auto drag(display::State& state, const std::shared_ptr<display::List>& list, std::uint32_t part, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse) -> CRhinoCommand::result;
+auto drag(display::State& state, const std::shared_ptr<display::List>& list, std::uint32_t part, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, Now& clock) -> CRhinoCommand::result;
 
 }
