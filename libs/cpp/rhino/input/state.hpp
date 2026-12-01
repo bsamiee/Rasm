@@ -1,9 +1,7 @@
 #pragma once
 
-#include <expected>
 #include <memory>
 #include <optional>
-#include <variant>
 
 #include "rhino/input/input.h"
 #include "rhino/runtime/callbacks.hpp"
@@ -34,29 +32,6 @@ private:
     CRhinoGetObject filter_;
 };
 
-template <typename Geometry, typename Slider>
-class EdgeSlide {
-public:
-    EdgeSlide(const Geometry& geometry, const ON_SimpleArray<int>& edges, const ON_SimpleArray<int>& vertices, double minimum_edge_length);
-
-    EdgeSlide(const EdgeSlide&) = delete("the slider holds the address of the geometry it slides");
-    EdgeSlide(EdgeSlide&&) = delete("the slider holds the address of the geometry it slides");
-    auto operator=(const EdgeSlide&) -> EdgeSlide& = delete("the slider holds the address of the geometry it slides");
-    auto operator=(EdgeSlide&&) -> EdgeSlide& = delete("the slider holds the address of the geometry it slides");
-
-    ~EdgeSlide() = default;
-
-    auto pick(const ON_3dPoint& point, bool across) const -> std::expected<RasmRhinoEdgeSliderPick, Refusal>;
-
-    auto slide(ON_Geometry& output, bool across, bool absolute, double amount, double smoothness) -> std::expected<void, Refusal>;
-
-private:
-    Geometry geometry_;
-    Slider slider_;
-};
-
-using EdgeSlider = std::variant<EdgeSlide<ON_Mesh, RhinoMeshEdgeSlider>, EdgeSlide<ON_SubD, RhinoSubDEdgeSlider>>;
-
 struct PickFilter {
     std::optional<Registration<RasmRhinoPickFilterCallbacks>> registration;
     std::unique_ptr<DefinedPickFilter> filter;
@@ -73,7 +48,6 @@ struct State {
     ~State() = default;
 
     Pool<PickFilter> pick_filters;
-    Pool<std::unique_ptr<EdgeSlider>> edge_sliders;
 };
 
 }

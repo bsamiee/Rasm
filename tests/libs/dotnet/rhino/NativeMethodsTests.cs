@@ -315,8 +315,8 @@ public sealed class NativeMethodsTests {
     }
 
     [Fact]
-    public async Task RadiusSplineOfOneEntryAnswersOutside() {
-        RasmRhinoStatus status = await CallAsync(static () => Spline([new() { t = 0, distance = 1.5 }], counted: true, RasmRhinoCurveForm.Open).Status);
+    public async Task RadiusSplineOfNoEntryAnswersOutside() {
+        RasmRhinoStatus status = await CallAsync(static () => Spline([], counted: true, RasmRhinoCurveForm.Open).Status);
         Assert.Equal(RasmRhinoStatus.Outside, status);
     }
 

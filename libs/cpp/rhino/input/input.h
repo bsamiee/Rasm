@@ -20,21 +20,6 @@ typedef enum RasmRhinoPickMode {
     RasmRhinoPickModeShaded = 2,
 } RasmRhinoPickMode;
 
-typedef enum RasmRhinoSlideDirection {
-    RasmRhinoSlideDirectionAcross,
-    RasmRhinoSlideDirectionAlong,
-} RasmRhinoSlideDirection;
-
-typedef enum RasmRhinoSlideMeasure {
-    RasmRhinoSlideMeasureAbsolute,
-    RasmRhinoSlideMeasureProportional,
-} RasmRhinoSlideMeasure;
-
-typedef enum RasmRhinoSlideSide {
-    RasmRhinoSlideSidePositive,
-    RasmRhinoSlideSideNegative,
-} RasmRhinoSlideSide;
-
 typedef enum RasmRhinoPickFlagBits {
     RasmRhinoPickFlagBitsSubobjectSelection = 1U << 0U,
     RasmRhinoPickFlagBitsGroupSelection = 1U << 1U,
@@ -50,10 +35,6 @@ typedef uint32_t RasmRhinoPickFlags;
 typedef struct RasmRhinoPickFilterHandle {
     RasmRhinoHandle handle;
 } RasmRhinoPickFilterHandle;
-
-typedef struct RasmRhinoEdgeSliderHandle {
-    RasmRhinoHandle handle;
-} RasmRhinoEdgeSliderHandle;
 
 typedef struct RasmRhinoPickRules {
     uint32_t object_types;
@@ -75,20 +56,6 @@ typedef struct RasmRhinoPickFilterCallbacks {
     void* _Nonnull context;
 } RasmRhinoPickFilterCallbacks;
 
-typedef struct RasmRhinoEdgeSlide {
-    double amount;
-    double smoothness;
-    RasmRhinoSlideDirection direction;
-    RasmRhinoSlideMeasure measure;
-} RasmRhinoEdgeSlide;
-
-typedef struct RasmRhinoEdgeSliderPick {
-    RasmRhinoPoint point;
-    double edge_length;
-    double offset;
-    RasmRhinoSlideSide side;
-} RasmRhinoEdgeSliderPick;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_pick_filter_add(RasmRhinoSession* _Nonnull session,
@@ -97,22 +64,6 @@ __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_pick_filter_add(RasmRh
                                                                           RasmRhinoPickFilterHandle* _Nonnull filter);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_pick_filter_remove(RasmRhinoSession* _Nonnull session, RasmRhinoPickFilterHandle filter);
-
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_edge_slider_add(RasmRhinoSession* _Nonnull session,
-                                                                          const void* _Nonnull geometry,
-                                                                          const int32_t* _Nullable edges,
-                                                                          size_t edge_count,
-                                                                          const int32_t* _Nullable vertices,
-                                                                          size_t vertex_count,
-                                                                          double minimum_edge_length,
-                                                                          RasmRhinoEdgeSliderHandle* _Nonnull slider);
-
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_edge_slider_pick(
-    RasmRhinoSession* _Nonnull session, RasmRhinoEdgeSliderHandle slider, RasmRhinoPoint point, RasmRhinoSlideDirection direction, RasmRhinoEdgeSliderPick* _Nonnull pick);
-
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_edge_slider_slide(RasmRhinoSession* _Nonnull session, RasmRhinoEdgeSliderHandle slider, RasmRhinoEdgeSlide slide, void* _Nonnull geometry);
-
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_edge_slider_remove(RasmRhinoSession* _Nonnull session, RasmRhinoEdgeSliderHandle slider);
 
 #ifdef __cplusplus
 }
