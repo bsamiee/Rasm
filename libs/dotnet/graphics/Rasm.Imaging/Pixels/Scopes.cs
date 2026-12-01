@@ -6,6 +6,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Calibration;
 using Rasm.Imaging.Tone;
 using Wacton.Unicolour;
+using Temperature = Wacton.Unicolour.Temperature;
 
 namespace Rasm.Imaging.Pixels;
 

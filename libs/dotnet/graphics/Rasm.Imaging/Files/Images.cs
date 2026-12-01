@@ -66,13 +66,13 @@ public abstract partial record ImageFile {
 
     private static Fin<(int Index, Seq<(Channel Channel, string Name)> Channels)> Chosen(Seq<Header> headers, Option<string> layer) =>
         headers.Map(static (header, index) => (Index: index, Header: header))
-            .Bind(part => Layers(part.Header).Filter(held => layer.IsNone || held.Layer == layer).Map(held => (part.Index, part.Header, held.Channels)))
+            .Bind(part => LayersOf(part.Header).Filter(held => layer.IsNone || held.Layer == layer).Map(held => (part.Index, part.Header, held.Channels)))
             .Filter(static held => Rows(held.Channels.Map(static channel => channel.Name)).IsSome) switch {
                 var answering => answering.Find(static held => !held.Header.IsDeep).Map(static held => (held.Index, held.Channels))
                     .ToFin(answering.Head.Match(Some: static held => Fault.Of(ImagingReason.Unsupported, held.Header.Name), None: () => Fault.Of(ImagingReason.Empty, layer))),
             };
 
-    private static Seq<(Option<string> Layer, Seq<(Channel Channel, string Name)> Channels)> Layers(Header header) =>
+    private static Seq<(Option<string> Layer, Seq<(Channel Channel, string Name)> Channels)> LayersOf(Header header) =>
         toSeq(toSeq(header.Channels)
             .Map(static channel => (Channel: channel, Dot: channel.Name.LastIndexOf('.')))
             .GroupBy(static held => held.Dot > 0 ? Some(held.Channel.Name[..held.Dot]) : Option<string>.None)

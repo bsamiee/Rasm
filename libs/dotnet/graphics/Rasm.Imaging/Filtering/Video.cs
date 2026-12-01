@@ -59,9 +59,9 @@ public static class Video {
 
     public static Fin<PixelPass> Decomposed(PixelPass input, YbrConfiguration ybr, Transfer encoding, Func<PixelPass, Fin<PixelPass>> planes) {
         Configuration signal = new(ybrConfig: ybr);
-        ColorTransform into = ColorTransform.Of([encoding.Encode, new ColorTransform.Affine(Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr))]);
-        return from back in into.Inverse()
-               from processed in planes(new PixelPass.Point(input.Straight, into))
+        ColorTransform forward = ColorTransform.Of([encoding.Encode, new ColorTransform.Affine(Gamut.Columns(signal, ColourSpace.Rgb, signal, ColourSpace.Ypbpr))]);
+        return from back in forward.Inverse()
+               from processed in planes(new PixelPass.Point(input.Straight, forward))
                select input.Recolored(new PixelPass.Point(processed.Opaque, back));
     }
 
