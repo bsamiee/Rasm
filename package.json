@@ -26,6 +26,7 @@
         "@nx/web": "catalog:",
         "@playwright/test": "catalog:",
         "@projectwallace/stylelint-plugin": "catalog:",
+        "@rasm/extendscript": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-apple": "workspace:*",
         "@rasm/nx-cargo": "workspace:*",

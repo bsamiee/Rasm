@@ -243,7 +243,7 @@ impl Step {
             Self::Msbuild => ("dotnet", &["msbuild", "-getProperty:DeterministicSourcePaths"]),
             Self::Probe => ("python3", &["-c", PROBE]),
             Self::Remote => ("sudo", &["-n"]),
-            Self::Extendscript => ("node", &["--print", "require.resolve('@rasm/extendscript/debug-adapter')"]),
+            Self::Extendscript => ("node", &["--print", "require.resolve('@rasm/extendscript/debug-adapter', { paths: process.argv.slice(1) })"]),
         }
     }
 
@@ -312,7 +312,9 @@ impl Environment {
                     _ => None::<String>,
                 };
                 self.variables.insert("ELECTRON_RUN_AS_NODE".into(), "1".into());
-                Reach::Pipes { program: helper.ok_or_else(|| Reason::Missing.of(format_args!("application {CODE}")))?.into(), arguments: vec![self.run(Step::Extendscript, &[]).await?] }
+                let bases = [self.folder.as_str(), self.root.as_str()];
+                let adapter = Step::Extendscript.spawned(self.find("node")?.as_os_str(), &self.folder, &self.variables, &bases).await?;
+                Reach::Pipes { program: helper.ok_or_else(|| Reason::Missing.of(format_args!("application {CODE}")))?.into(), arguments: vec![adapter] }
             }
             (Language::Python | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift, Some(address)) => Reach::Address(address),
             (Language::Python, None) => Reach::Pipes { program: self.interpreter(started).await?, arguments: vec!["-m".to_owned(), "debugpy.adapter".to_owned()] },
