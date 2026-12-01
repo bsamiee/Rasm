@@ -36,6 +36,8 @@ public sealed partial class GradingStyle {
 }
 
 public sealed record GradingRgbmsw(float Red, float Green, float Blue, float Master, float Start, float Width) {
+    internal Option<GradingRgbmsw> Active => this is { Red: 1f, Green: 1f, Blue: 1f, Master: 1f } ? None : Some(this);
+
     public static GradingRgbmsw Neutral(float start, float width) => new(1f, 1f, 1f, 1f, start, width);
 }
 
@@ -62,22 +64,22 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
         Func<float, CurveKnots> highlight = slope => Bend(highlightStart, Highlights.Width, 1f, slope);
         Func<float, CurveKnots> shadow = slope => Bend(Shadows.Width, shadowStart, slope, 1f);
         return
-            from whites in (Through(2f - Highlights.Master, highlight, Whites.Start), Through(2f - Highlights.Master, highlight, Whites.Start + Whites.Width))
-                .Apply(static (start, end) => (Start: start, End: end)).As()
-            from blacks in (Through(Shadows.Master, shadow, Blacks.Start - Blacks.Width), Through(Shadows.Master, shadow, Blacks.Start))
-                .Apply(static (start, end) => (Start: start, End: end)).As()
+            from whites in Anchored(Whites, Through(2f - Highlights.Master, highlight, Whites.Start), Through(2f - Highlights.Master, highlight, Whites.Start + Whites.Width), White)
+            from blacks in Anchored(Blacks, Through(Shadows.Master, shadow, Blacks.Start - Blacks.Width), Through(Shadows.Master, shadow, Blacks.Start), Black)
             let zones = toSeq([
-                Zone(Midtones, value => Middle(style, value, Midtones.Start, Midtones.Width)),
-                Zone(Highlights, value => Bent(2f - value, highlight)),
-                Zone(Whites, value => White(whites.Start, whites.End, value)),
-                Zone(Shadows, value => Bent(value, shadow)),
-                Zone(Blacks, value => Black(blacks.Start, blacks.End, value)),
+                Midtones.Active.Map(zone => Zone(zone, value => Middle(style, value, zone.Start, zone.Width))),
+                Highlights.Active.Map(zone => Zone(zone, value => Bent(2f - value, highlight))),
+                whites,
+                Shadows.Active.Map(zone => Zone(zone, value => Bent(value, shadow))),
+                blacks,
                 SContrast is 1f ? None : Contrasted(style, SContrast) switch { var contrast => Some(new ToneZone(contrast, contrast, contrast, Kept)) }]).Somes()
             select zones.IsEmpty ? Option<ColorTransform>.None : Some<ColorTransform>(new ColorTransform.Tone(style, zones));
     }
 
-    private static Option<ToneZone> Zone(GradingRgbmsw zone, Func<float, ZoneCurve> curve) =>
-        zone is { Red: 1f, Green: 1f, Blue: 1f, Master: 1f } ? None : Some(new ToneZone(curve(zone.Red), curve(zone.Green), curve(zone.Blue), curve(zone.Master)));
+    private static ToneZone Zone(GradingRgbmsw zone, Func<float, ZoneCurve> curve) => new(curve(zone.Red), curve(zone.Green), curve(zone.Blue), curve(zone.Master));
+
+    private static Fin<Option<ToneZone>> Anchored(GradingRgbmsw zone, Fin<float> start, Fin<float> end, Func<float, float, float, ZoneCurve> curve) =>
+        zone.Active.Traverse(active => (start, end).Apply((x0, x1) => Zone(active, value => curve(x0, x1, value))).As()).As();
 
     private static ZoneCurve Bent(float value, Func<float, CurveKnots> knots) =>
         value switch {
@@ -154,14 +156,15 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
     private static CubicSpline Interpolant(CurveKnots knots) =>
         CubicSpline.InterpolateHermiteSorted(
             [knots.X[0] - 1d, .. knots.X.Select(static x => (double)x), knots.X[^1] + 1d],
-            [knots.Y[0] - knots.Slopes[0], .. knots.Y.Select(static y => (double)y), knots.Y[^1] + knots.Slopes[^1]],
+            [(double)knots.Y[0] - knots.Slopes[0], .. knots.Y.Select(static y => (double)y), (double)knots.Y[^1] + knots.Slopes[^1]],
             [knots.Slopes[0], .. knots.Slopes.Select(static slope => (double)slope), knots.Slopes[^1]]);
 
     private static Fin<float> Inverted(CurveKnots knots, float t) {
         CubicSpline spline = Interpolant(knots);
         double Margin(double x) => spline.Interpolate(x) - t;
         (double lower, double upper) = (knots.X[0], knots.X[^1]);
-        return ZeroCrossingBracketing.Expand(Margin, ref lower, ref upper) && Brent.TryFindRoot(Margin, lower, upper, accuracy: 1e-7, maxIterations: 100, out double root)
+        return lower < upper && double.IsFinite(Margin(lower)) && double.IsFinite(Margin(upper))
+            && ZeroCrossingBracketing.Expand(Margin, ref lower, ref upper) && Brent.TryFindRoot(Margin, lower, upper, accuracy: 1e-10, maxIterations: 100, out double root)
             ? (float)root
             : Fault.Of(ImagingReason.Range, (knots, t));
     }
