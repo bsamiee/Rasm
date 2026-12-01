@@ -12,10 +12,7 @@
 
     <PropertyGroup Label="Native Library">
         <_NativeLibrary>rasm-rhino</_NativeLibrary>
-        <_NativeRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', '..', '..', 'cpp', 'rhino'))</_NativeRoot>
-        <_CMakeSourceDir>$([MSBuild]::NormalizeDirectory($([MSBuild]::GetDirectoryNameOfFileAbove('$(_NativeRoot)', 'CMakePresets.json'))))</_CMakeSourceDir>
-        <_NativeMember>$([MSBuild]::MakeRelative('$(_CMakeSourceDir)', '$(_NativeRoot)'))</_NativeMember>
-        <_NativeBuild>$([MSBuild]::NormalizeDirectory('$(_CMakeSourceDir)', '.artifacts', 'cmake', 'xcode', '$(_NativeMember)'))</_NativeBuild>
+        <_NativeMember>libs/cpp/rhino/</_NativeMember>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -103,31 +100,16 @@
     </ItemGroup>
 
     <ItemGroup Label="Native Library">
-        <NativeAsset Include="$(_NativeBuild)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativeLibrary)" />
-        <_FaceHeader Include="$(_NativeRoot)*/*.h" />
-        <_FaceRemap Include="RasmRhinoUuid" Type="Guid" />
-        <_FaceRemap Include="RasmRhinoPoint" Type="Point3d" />
-        <_FaceRemap Include="RasmRhinoPoint2f" Type="Point2f" />
-        <_FaceRemap Include="RasmRhinoVector" Type="Vector3d" />
-        <_FaceRemap Include="RasmRhinoInterval" Type="Interval" />
-        <_FaceRemap Include="RasmRhinoLine" Type="Line" />
-        <_FaceRemap Include="RasmRhinoPlane" Type="Plane" />
-        <_FaceRemap Include="RasmRhinoCircle" Type="Circle" />
-        <_FaceRemap Include="RasmRhinoArc" Type="Arc" />
-        <_FaceRemap Include="RasmRhinoEllipse" Type="Ellipse" />
-        <_FaceRemap Include="RasmRhinoSphere" Type="Sphere" />
-        <_FaceRemap Include="RasmRhinoCylinder" Type="Cylinder" />
-        <_FaceRemap Include="RasmRhinoXform" Type="Transform" />
-        <_FaceRemap Include="RasmRhinoHeadlessFlags" Type="RasmRhinoHeadlessFlagBits" />
-        <_FaceRemap Include="RasmRhinoPickFlags" Type="RasmRhinoPickFlagBits" />
-        <_FaceRemap Include="RasmRhinoGripFlags" Type="RasmRhinoGripFlagBits" />
-        <_FaceRemap Include="RasmRhinoDirectionGripFlags" Type="RasmRhinoDirectionGripFlagBits" />
-        <_FaceRemap Include="RasmRhinoRotationGripFlags" Type="RasmRhinoRotationGripFlagBits" />
-        <_FaceRemap Include="RasmRhinoTextBoxFlags" Type="RasmRhinoTextBoxFlagBits" />
-        <_FaceRemap Include="RasmRhinoUserInterfaceFlags" Type="RasmRhinoUserInterfaceFlagBits" />
-        <_FaceRemap Include="RasmRhinoUserInterfaceStateFlags" Type="RasmRhinoUserInterfaceStateFlagBits" />
-        <NxRuntimeInput Include="mise current dotnet:ClangSharpPInvokeGenerator" />
-        <NxRuntimeInput Include="clang++ -dumpversion" />
+        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode/$(_NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativeLibrary)" />
+        <_FaceHeader Include="$(RepositoryRoot)$(_NativeMember)*/*.h" />
+        <_FaceType Include="Guid" Face="Uuid" />
+        <_FaceType Include="Point3d" Face="Point" />
+        <_FaceType Include="Vector3d" Face="Vector" />
+        <_FaceType Include="Transform" Face="Xform" />
+        <_FaceType Include="Point2f;Interval;Line;Plane;Circle;Arc;Ellipse;Sphere;Cylinder" Face="%(Identity)" />
+        <_FaceFlags Include="Headless;Pick;Grip;DirectionGrip;RotationGrip;TextBox;UserInterface;UserInterfaceState" />
+        <_NativeMethodsTool Include="mise current dotnet:ClangSharpPInvokeGenerator;clang++ -dumpversion" />
+        <NxRuntimeInput Include="@(_NativeMethodsTool)" />
     </ItemGroup>
 
     <ItemGroup Label="Native Face Access">
@@ -145,7 +127,7 @@
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="ListNativeMethodsInputs">
-        <Exec Command="%(NxRuntimeInput.Identity)" ConsoleToMSBuild="true" StandardOutputImportance="low">
+        <Exec Command="%(_NativeMethodsTool.Identity)" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" ItemName="_NativeMethodsInput" />
         </Exec>
         <GetFileHash Files="@(_FaceHeader)" Algorithm="SHA256">
@@ -169,7 +151,7 @@
         <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
             <_GeneratorEnvironment>DYLD_FALLBACK_LIBRARY_PATH=$([MSBuild]::NormalizeDirectory('$(_ResourceDirectory)', '..', '..'))</_GeneratorEnvironment>
         </PropertyGroup>
-        <Exec Command="ClangSharpPInvokeGenerator --language c --std c17 --additional -ffreestanding --additional --target=arm64-apple-macos --resource-directory &quot;$(_ResourceDirectory)&quot; --config types=unix --generate helper-types --generate generated-code=type --generate disable-runtime-marshalling --generate enum-member-type-name=false --generate file-scoped-namespaces --include-directory &quot;$([MSBuild]::NormalizePath('$(_NativeRoot)', '..'))&quot; @(_FaceHeader->'--file &quot;%(FullPath)&quot;', ' ') @(_FaceRemap->'--exclude %(Identity) --remap %(Identity)=%(Type)', ' ') --namespace $(RootNamespace) --method-class-name NativeMethods --library-path $(_NativeLibrary) --with-access-specifier &quot;*=Internal&quot; --output &quot;$(IntermediateOutputPath)NativeMethods.g.cs.tmp&quot;" EnvironmentVariables="$(_GeneratorEnvironment)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*Error\b|: (fatal )?error: " CustomWarningRegularExpression="^\s*Warning\b|: warning: " />
+        <Exec Command="ClangSharpPInvokeGenerator --language c --std c17 --additional -ffreestanding --additional --target=arm64-apple-macos --resource-directory &quot;$(_ResourceDirectory)&quot; --config types=unix --generate helper-types --generate generated-code=type --generate disable-runtime-marshalling --generate enum-member-type-name=false --generate file-scoped-namespaces --include-directory &quot;$([MSBuild]::NormalizePath('$(RepositoryRoot)', '$(_NativeMember)', '..'))&quot; @(_FaceHeader->'--file &quot;%(FullPath)&quot;', ' ') @(_FaceType->'--exclude RasmRhino%(Face) --remap RasmRhino%(Face)=%(Identity)', ' ') @(_FaceFlags->'--exclude RasmRhino%(Identity)Flags --remap RasmRhino%(Identity)Flags=RasmRhino%(Identity)FlagBits', ' ') --namespace $(RootNamespace) --method-class-name NativeMethods --library-path $(_NativeLibrary) --with-access-specifier &quot;*=Internal&quot; --output &quot;$(IntermediateOutputPath)NativeMethods.g.cs.tmp&quot;" EnvironmentVariables="$(_GeneratorEnvironment)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*Error\b|: (fatal )?error: " CustomWarningRegularExpression="^\s*Warning\b|: warning: " />
         <Move SourceFiles="$(IntermediateOutputPath)NativeMethods.g.cs.tmp" DestinationFiles="$(IntermediateOutputPath)NativeMethods.g.cs" />
         <ItemGroup>
             <Compile Include="$(IntermediateOutputPath)NativeMethods.g.cs" />
