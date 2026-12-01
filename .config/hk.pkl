@@ -29,6 +29,14 @@ steps {
     glob = "**/*.{c,cpp,cppm,ixx,cc,cxx,m,mm,hpp,hh,hxx,h,ipp,inl,tpp,metal}"
     batch = true
   }
+  ["cmake-presets"] {
+    glob = "**/CMakePresets.json"
+    workspace_indicator = "CMakePresets.json"
+    check = new CommandSpec {
+      command = new Command { argv = List("cmake", "-S", "{{workspace}}", "--list-presets=all") }
+      effect = "read"
+    }
+  }
   ["dotnet-format"] {
     glob = "**/*.cs"
     check = new CommandSpec {
