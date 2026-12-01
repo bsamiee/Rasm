@@ -130,6 +130,10 @@
         <NxRuntimeInput Include="clang++ -dumpversion" />
     </ItemGroup>
 
+    <ItemGroup Label="Test Access">
+        <InternalsVisibleTo Include="Rasm.Rhino.Tests" />
+    </ItemGroup>
+
     <ItemGroup Label="Package Files">
         <None Include="buildTransitive/*" Pack="true" PackagePath="buildTransitive/" />
     </ItemGroup>

@@ -83,6 +83,7 @@
 
     <ItemGroup Label="Rhino Test Host" Condition="'$(_RhinoBoot)' == 'windows'">
         <Compile Remove="Host/Darwin.cs" />
+        <Compile Remove="NativeMethodsTests.cs" />
         <NxEnvironmentInput Include="RHINO_INSTALLER" /> <!-- Installer URL naming the Rhino build CI installs, known before any install -->
         <PackageReference Include="Rhino.Inside" />
     </ItemGroup>
