@@ -38,5 +38,7 @@ public sealed record AffineMap {
 internal static class Vectors {
     extension(Vector3D<double> vector) {
         internal bool IsFinite => double.IsFinite(vector.X) && double.IsFinite(vector.Y) && double.IsFinite(vector.Z);
+
+        internal Vector3D<double> Each(Vector3D<double> other, Func<double, double, double> pick) => new(pick(vector.X, other.X), pick(vector.Y, other.Y), pick(vector.Z, other.Z));
     }
 }

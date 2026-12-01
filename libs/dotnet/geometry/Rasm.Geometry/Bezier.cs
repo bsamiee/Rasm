@@ -20,12 +20,15 @@ public sealed record HermiteSpline {
     public static Fin<HermiteSpline> Through(Seq<HermiteStation> stations) => Fault.Unless(stations.Count >= 2, GeometryRule.Count, stations.Count).Map(_ => new HermiteSpline(stations, closed: false));
 
     public static Fin<HermiteSpline> Tcb(Seq<Vector3D<double>> points, double tension, double continuity, double bias, bool closed) =>
-        (Fault.Unless(points.Count >= 2, GeometryRule.Count, points.Count), Fault.Unless(double.IsFinite(tension) && double.IsFinite(continuity) && double.IsFinite(bias), GeometryRule.Range, (tension, continuity, bias)))
-            .Apply((_, _) => (Before: (1d - tension) * (1d + bias) / 2d, After: (1d - tension) * (1d - bias) / 2d) switch {
-                var lean => new HermiteSpline(toSeq((Seq(closed ? points[^1] : points[0] + (points[0] - points[1])) + points + Seq(closed ? points[0] : points[^1] + (points[^1] - points[^2])))
-                    .AsIterable().Window(3, span => (Before: span[1] - span[0], After: span[2] - span[1]) switch {
-                        var chords => new HermiteStation(span[1], (lean.Before * (1d - continuity) * chords.Before) + (lean.After * (1d + continuity) * chords.After), (lean.Before * (1d + continuity) * chords.Before) + (lean.After * (1d - continuity) * chords.After)),
-                    })).Strict(), closed),
+        (Fault.Unless(points.Count >= 2, GeometryRule.Count, points.Count),
+         Fault.Unless(double.IsFinite(tension) && double.IsFinite(continuity) && double.IsFinite(bias), GeometryRule.Range, (tension, continuity, bias)))
+            .Apply((_, _) => {
+                (double before, double after) = ((1d - tension) * (1d + bias) / 2d, (1d - tension) * (1d - bias) / 2d);
+                Vector3D<double> first = closed ? points[^1] : points[0] + (points[0] - points[1]);
+                Vector3D<double> last = closed ? points[0] : points[^1] + (points[^1] - points[^2]);
+                return new HermiteSpline(toSeq((Seq(first) + points + Seq(last)).AsIterable().Window(3, span => (Before: before * (span[1] - span[0]), After: after * (span[2] - span[1])) switch {
+                    var lean => new HermiteStation(span[1], ((1d - continuity) * lean.Before) + ((1d + continuity) * lean.After), ((1d + continuity) * lean.Before) + ((1d - continuity) * lean.After)),
+                })).Strict(), closed);
             }).As();
 }
 
@@ -62,11 +65,18 @@ public sealed partial class HomogeneousGrid {
     public Matrix<double> W => w.Clone();
 
     public static Fin<HomogeneousGrid> Validated(Matrix<double> x, Matrix<double> y, Matrix<double> z, Matrix<double> w) =>
-        Fault.Unless(x.RowCount >= 2 && x.ColumnCount >= 2 && Seq(y, z, w).ForAll(component => component.RowCount == x.RowCount && component.ColumnCount == x.ColumnCount), GeometryRule.Shape, Seq(x, y, z, w).Map(static grid => (grid.RowCount, grid.ColumnCount)))
+        Fault.Unless(
+                x.RowCount >= 2 && x.ColumnCount >= 2 && Seq(y, z, w).ForAll(component => component.RowCount == x.RowCount && component.ColumnCount == x.ColumnCount),
+                GeometryRule.Shape,
+                Seq(x, y, z, w).Map(static grid => (grid.RowCount, grid.ColumnCount)))
             .Map(_ => new HomogeneousGrid(x.Clone(), y.Clone(), z.Clone(), w.Clone()));
 
-    internal HomogeneousGrid Bernstein(ParameterSpan u, ParameterSpan v) =>
-        (Rows: Basis(x.RowCount - 1, u), Columns: Basis(x.ColumnCount - 1, v)) switch { var basis => Seq(x, y, z, w).Map(component => basis.Rows * component.TransposeAndMultiply(basis.Columns)) switch { var net => new(net[0], net[1], net[2], net[3]) } };
+    internal HomogeneousGrid Bernstein(ParameterSpan u, ParameterSpan v) {
+        (Matrix<double> rows, Matrix<double> columns) = (Basis(x.RowCount - 1, u), Basis(x.ColumnCount - 1, v));
+        return new(Net(x), Net(y), Net(z), Net(w));
+
+        Matrix<double> Net(Matrix<double> component) => rows * component.TransposeAndMultiply(columns);
+    }
 
     private static Matrix<double> Basis(int degree, ParameterSpan span) =>
         Matrix<double>.Build.Dense(degree + 1, degree + 1, (row, power) => SpecialFunctions.Binomial(row, power) / SpecialFunctions.Binomial(degree, power))
@@ -113,6 +123,7 @@ public sealed partial class BezierVolume {
     }
 
     public static Fin<BezierVolume> Validated(int uDegree, int vDegree, int wDegree, Seq<Vector3D<double>> controls) =>
-        (Fault.Unless(uDegree >= 1 && vDegree >= 1 && wDegree >= 1, GeometryRule.Range, (uDegree, vDegree, wDegree)), Fault.Unless(controls.Count == ((Int128)uDegree + 1) * (vDegree + 1L) * (wDegree + 1L), GeometryRule.Count, controls.Count))
+        (Fault.Unless(uDegree >= 1 && vDegree >= 1 && wDegree >= 1, GeometryRule.Range, (uDegree, vDegree, wDegree)),
+         Fault.Unless(controls.Count == ((Int128)uDegree + 1) * (vDegree + 1L) * (wDegree + 1L), GeometryRule.Count, controls.Count))
             .Apply((_, _) => new BezierVolume(uDegree, vDegree, wDegree, LanguageExt.Seq.createRange(controls).Strict())).As();
 }

@@ -69,7 +69,9 @@ public abstract partial record AnalyticCurve {
 
         public static Fin<Harmonic> Validated(Seq<HarmonicTerm> terms) =>
             terms.Filter(static term => term.Frequency > 0 && (term.Cosine.LengthSquared() > 0d || term.Sine.LengthSquared() > 0d)).Map(static term => (long)term.Frequency) switch {
-                var moving => (terms.Map(static (term, index) => Fault.Unless(term.Frequency >= 0, GeometryRule.Range, term.Frequency, index)).Traverse(static held => held).As(), Fault.Unless(!moving.IsEmpty, GeometryRule.Degenerate, moving))
+                var moving => (
+                        terms.Map(static (term, index) => Fault.Unless(term.Frequency >= 0, GeometryRule.Range, term.Frequency, index)).Traverse(static held => held).As(),
+                        Fault.Unless(!moving.IsEmpty, GeometryRule.Degenerate, moving))
                     .Apply((_, _) => new Harmonic(terms, Seq(0d, double.Tau / Euclid.GreatestCommonDivisor(moving.ToArray())))).As(),
             };
     }
@@ -81,15 +83,20 @@ public abstract partial record AnalyticCurve {
         public (double N1, double N2, double N3) Exponents { get; }
         public (double A, double B) Radii { get; }
         public override Vector3D<double> At(double t) =>
-            double.SinCos(Symmetry.Numerator * t / (4d * Symmetry.Denominator)) switch { var (sin, cos) => Planar(Complex.FromPolarCoordinates(double.Pow(double.Pow(double.Abs(cos / Radii.A), Exponents.N2) + double.Pow(double.Abs(sin / Radii.B), Exponents.N3), -1d / Exponents.N1), t)) };
+            double.SinCos(Symmetry.Numerator * t / (4d * Symmetry.Denominator)) switch {
+                var (sin, cos) => Planar(Complex.FromPolarCoordinates(
+                    double.Pow(double.Pow(double.Abs(cos / Radii.A), Exponents.N2) + double.Pow(double.Abs(sin / Radii.B), Exponents.N3), -1d / Exponents.N1), t)),
+            };
 
         public static Fin<Superformula> Validated(int symmetryNumerator, int symmetryDenominator, double n1, double n2, double n3, double a, double b) =>
             (Fault.Unless(symmetryNumerator >= 1 && symmetryDenominator >= 1, GeometryRule.Count, (symmetryNumerator, symmetryDenominator)),
              Fault.Unless(double.IsFinite(n1) && n1 is not 0d && n2 > 0d && n3 > 0d && a > 0d && b > 0d, GeometryRule.Range, (n1, n2, n3, a, b)))
-                .Apply((_, _) => (Step: double.Tau * symmetryDenominator / symmetryNumerator, Count: 2L * symmetryNumerator / Euclid.GreatestCommonDivisor(symmetryNumerator, 2L * symmetryDenominator), Odd: n2 <= 1d, Even: n3 <= 1d) switch {
-                    var zeros => new Superformula(symmetryNumerator, symmetryDenominator, n1, n2, n3, a, b,
-                        Seq(0d) + toSeq(Range(zeros.Odd ? 1L : 2L, (zeros.Odd ? zeros.Count / 2 : 0L) + (zeros.Even ? (zeros.Count / 2) - 1 : 0L), zeros.Odd && zeros.Even ? 1L : 2L))
-                            .Map(zero => zeros.Step * zero) + Seq(zeros.Step * zeros.Count)),
+                .Apply((_, _) => {
+                    double step = double.Tau * symmetryDenominator / symmetryNumerator;
+                    long count = 2L * symmetryNumerator / Euclid.GreatestCommonDivisor(symmetryNumerator, 2L * symmetryDenominator);
+                    (bool odd, bool even) = (n2 <= 1d, n3 <= 1d);
+                    Seq<double> interior = toSeq(Range(odd ? 1L : 2L, (odd ? count / 2 : 0L) + (even ? (count / 2) - 1 : 0L), odd && even ? 1L : 2L)).Map(zero => step * zero);
+                    return new Superformula(symmetryNumerator, symmetryDenominator, n1, n2, n3, a, b, Seq(0d) + interior + Seq(step * count));
                 }).As();
     }
 
