@@ -27,8 +27,6 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-using Classes = std::tuple<ON_Curve, ON_Hatch, ON_PointCloud, ON_Mesh, ON_Brep, ON_Surface, ON_SubD, ON_Annotation, ON_TextDot, ON_Light, ON_NurbsCage>;
-
 using Record = auto (*)(const CRhinoWidgetGeometry& source, IRhWidgetDrawCache& cache, bool capped, CRhinoWidgetGeometry::eDrawNormal normal, std::optional<const CRhinoWidgetGeometry::CSweep&> sweep)
     -> void;
 
@@ -277,8 +275,7 @@ auto grade(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhi
     }
     const RasmRhinoGradient& gradient = list.rows.gradients[fill.first];
     const ON_SimpleArray<ON_ColorStop> stops = simple_array_of(slice(list.rows.stops, gradient.stops), [&](const RasmRhinoStop& stop) {
-        return ON_ColorStop{paint_of(list, evaluation, part, RasmRhinoPaint{.at = {}, .stops = {}, .color_components = stop.color_components, .color = stop.color}),
-                            evaluate(list, evaluation, part, stop.position)};
+        return ON_ColorStop{color_at(list, evaluation, part, stop.color_components, stop.color), evaluate(list, evaluation, part, stop.position)};
     });
     hatch.SetGradientType(static_cast<ON_GradientType>(gradient.type));
     hatch.SetGradientColors(stops);
@@ -409,7 +406,7 @@ auto dispatch(const ON_Geometry& geometry, Result otherwise, Visit apply) -> Res
         };
         static_cast<void>((take(std::type_identity<Class>{}) || ...));
         return found ? *std::move(found) : std::move(fallback);
-    }(geometry, std::move(otherwise), apply, std::type_identity<Classes>{});
+    }(geometry, std::move(otherwise), apply, std::type_identity<Drawn>{});
 }
 
 struct BuildVisit {

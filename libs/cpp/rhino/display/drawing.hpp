@@ -14,6 +14,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <tuple>
 #include <type_traits>
 #include <vector>
 
@@ -53,6 +54,8 @@ enum class Source : std::uint8_t {
     Current,
     Initial,
 };
+
+using Drawn = std::tuple<ON_Curve, ON_Hatch, ON_PointCloud, ON_Mesh, ON_Brep, ON_Surface, ON_SubD, ON_Annotation, ON_TextDot, ON_Light, ON_NurbsCage>;
 
 class Host {
 public:
@@ -494,6 +497,10 @@ auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport) -> ON_
 auto redraw(const List& list) -> void;
 
 // --- [PRIMITIVES]
+
+inline auto drawn(const ON_Geometry& geometry) -> bool {
+    return []<typename... Class>(const ON_Geometry& held, std::type_identity<std::tuple<Class...>>) { return ((Class::Cast(&held) != nullptr) || ...); }(geometry, std::type_identity<Drawn>{});
+}
 
 auto places_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places, Source source) -> ON_3dPointArray;
 

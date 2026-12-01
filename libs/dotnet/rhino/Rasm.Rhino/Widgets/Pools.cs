@@ -695,9 +695,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
         foreach ((LaidRow row, int index) in laid.Rows.Map(static (row, index) => (row, index))) {
             RasmRhinoScalar shown = Lowered(row.Row.Shown.IfNone(1d));
             RasmRhinoScalar extent = styles.Rows[(int)row.Style].states[(int)RasmRhinoStyleState.Idle].extent;
-            if (extent.program.count != 0u)
-                lowering.Faults.Add(Fault.Of(RhinoReason.Unsupported, row.Row));
-            cells.Add(row.Cells, cell => cell with { shown = shown, panel = at, row = (uint)index, extent = (float)extent.constant });
+            cells.Add(row.Cells, cell => cell with { shown = shown, extent = extent, panel = at, row = (uint)index });
         }
     }
 

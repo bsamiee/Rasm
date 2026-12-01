@@ -85,6 +85,7 @@ struct Ruling {
     double tracking;
     double gap;
     double spacing;
+    double length;
     double cap;
     RasmRhinoStyleFlags flags;
 };
@@ -322,7 +323,7 @@ auto dash(const View& view, const CRhinoDisplayPipeline& pipeline, const ON_Curv
 auto dash_strokes(const List& list, const Evaluation& evaluation, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline, Marks& marks) -> void {
     const double on = static_cast<double>(look.dash_on) * view.dpi;
     const double off = static_cast<double>(look.dash_off) * view.dpi;
-    if (!(on > 0.0 && off >= 0.0 && std::isfinite(on + off))) {
+    if (!(on > 0.0)) {
         return;
     }
     ON_SHA1 sha1;
@@ -475,25 +476,28 @@ auto ticks_of(const Ruling& ruling, const Rank& rank) -> std::vector<Tick> {
                   | std::views::transform([first, step](std::size_t multiple) { return std::array{(first + static_cast<double>(multiple)) * step, step}; }) | std::ranges::to<std::vector>()
             : rank.values | std::views::pairwise | std::views::transform([](const auto& pair) { return std::array{std::get<0>(pair), std::get<1>(pair) - std::get<0>(pair)}; })
                   | std::ranges::to<std::vector>();
+    const double shortest = std::max(static_cast<double>(std::min(ruling.ruler.medium, ruling.ruler.minor)), 1.0) * ruling.view.dpi;
+    const bool room = static_cast<double>(intervals.size()) * std::max(divisions - 1.0, 0.0) * shortest <= ruling.length;
     std::vector<Tick> ticks = rank.values | std::views::transform([major](double value) { return Tick{.value = value, .length = major, .fixed = true}; }) | std::ranges::to<std::vector>();
     ticks.append_range(std::array{ruling.drawn.Min(), ruling.drawn.Max()} | std::views::filter([&rank, &ruling](double end) {
                            return ruling.visible.Includes(end) && std::ranges::none_of(rank.values, [end](double value) { return equal(value, end); });
                        })
                        | std::views::transform([major](double end) { return Tick{.value = end, .length = major, .fixed = true}; }));
     const std::vector<Tick> divided =
-        intervals | std::views::transform([&](const std::array<double, 2>& interval) {
-            return std::views::iota(1U, std::max(graduation.divisions, 1U)) | std::views::transform([&ruling, &graduation, divisions, interval](std::uint32_t part) {
-                       const bool medium = 2U * part == graduation.divisions;
-                       return Tick{
-                           .value = interval[0] + (interval[1] * static_cast<double>(part) / divisions),
-                           .length = static_cast<double>(medium ? ruling.ruler.medium : ruling.ruler.minor) * ruling.view.dpi,
-                           .fixed = false,
-                       };
-                   });
-        })
-        | std::views::join
-        | std::views::filter([&](const Tick& tick) { return ruling.visible.Includes(tick.value) && std::ranges::none_of(ticks, [&tick](const Tick& held) { return equal(held.value, tick.value); }); })
-        | std::ranges::to<std::vector>();
+        !room ? std::vector<Tick>{}
+              : intervals | std::views::transform([&](const std::array<double, 2>& interval) {
+                    return std::views::iota(1U, std::max(graduation.divisions, 1U)) | std::views::transform([&ruling, &graduation, divisions, interval](std::uint32_t part) {
+                               const bool medium = 2U * part == graduation.divisions;
+                               return Tick{
+                                   .value = interval[0] + (interval[1] * static_cast<double>(part) / divisions),
+                                   .length = static_cast<double>(medium ? ruling.ruler.medium : ruling.ruler.minor) * ruling.view.dpi,
+                                   .fixed = false,
+                               };
+                           });
+                }) | std::views::join
+                    | std::views::filter(
+                        [&](const Tick& tick) { return ruling.visible.Includes(tick.value) && std::ranges::none_of(ticks, [&tick](const Tick& held) { return equal(held.value, tick.value); }); })
+                    | std::ranges::to<std::vector>();
     ticks.append_range(divided);
     std::ranges::sort(ticks, {}, &Tick::value);
     const double opening = ticks.empty() ? 0.0 : ticks.front().value;
@@ -595,7 +599,8 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     }
     const std::size_t lead = static_cast<std::size_t>(std::lround(seen->Min() * static_cast<double>(cull_chords)));
     const std::size_t tail = static_cast<std::size_t>(std::lround(seen->Max() * static_cast<double>(cull_chords)));
-    const double spacing = std::max(static_cast<double>(ruler.spacing), label_clearance) * view.dpi;
+    const double spacing = static_cast<double>(ruler.spacing) * view.dpi;
+    const double length = projected_length(view, std::span{chords}.subspan(lead, tail - lead + 1U));
     const Ruling ruling{
         .list = list,
         .track = *track,
@@ -611,7 +616,8 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
         .tracking = static_cast<double>(lettering.tracking) * view.dpi,
         .gap = static_cast<double>(lettering.gap) * view.dpi,
         .spacing = spacing,
-        .cap = (projected_length(view, std::span{chords}.subspan(lead, tail - lead + 1U)) / spacing) + 2.0,
+        .length = length,
+        .cap = (length / spacing) + 2.0,
         .flags = lettering.flags,
     };
     const std::vector<std::vector<double>> marked =

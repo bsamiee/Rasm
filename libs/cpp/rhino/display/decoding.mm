@@ -100,12 +100,6 @@ auto from_unsigned(Face value) -> std::expected<std::invoke_result_t<decltype(De
     });
 }
 
-auto check(const RasmRhinoTransition& transition) -> std::expected<void, Refusal> {
-    const auto unit = [](double value) { return value >= 0.0 && value <= 1.0; };
-    return require(std::isfinite(transition.seconds) && transition.seconds >= 0.0 && unit(transition.x1) && unit(transition.x2) && std::isfinite(transition.y1) && std::isfinite(transition.y2),
-                   Refusal::Invalid);
-}
-
 auto check(const Rows& rows, const RasmRhinoComponent& component) -> std::expected<void, Refusal> {
     return all(either(rows.scalars.size(), component.rest, 1U),
                within(rows.formats.size(), component.format),
@@ -135,7 +129,15 @@ auto check(const Rows& rows, const RasmRhinoPaint& paint) -> std::expected<void,
 }
 
 auto check(const Rows& rows, const RasmRhinoSurface& surface) -> std::expected<void, Refusal> {
-    return all(check(rows, surface.fill), check(rows, surface.stroke), check(rows, surface.ink), check(rows, surface.halo), check(surface.transition));
+    const auto length = [](float value) { return require(std::isfinite(value) && value >= 0.0F, Refusal::Invalid); };
+    return all(check(rows, surface.fill),
+               check(rows, surface.stroke),
+               check(rows, surface.ink),
+               check(rows, surface.halo),
+               transition_of(surface.transition),
+               length(surface.halo_width),
+               length(surface.dash_on),
+               length(surface.dash_off));
 }
 
 auto check(const Rows& rows, const RasmRhinoStyle& style) -> std::expected<void, Refusal> {
@@ -257,6 +259,7 @@ auto check(const Rows& rows, const RasmRhinoRuler& ruler) -> std::expected<void,
                within(rows.graduations.size(), ruler.graduations),
                within(rows.rails.size(), ruler.rail),
                check_style(rows, ruler.label_style),
+               positive(static_cast<double>(ruler.spacing)),
                flag_set_of<RasmRhinoRulerFlagBitsLabels,
                            RasmRhinoRulerFlagBitsLeft,
                            RasmRhinoRulerFlagBitsRight,
@@ -286,7 +289,7 @@ auto check(const Rows& rows, const RasmRhinoPrimitive& primitive) -> std::expect
     return either(rows.gradients.size(), primitive.fill, 1U).and_then([&rows, &primitive, &data] -> std::expected<void, Refusal> {
         switch (primitive.kind) {
         case RasmRhinoPrimitiveKindGeometry:
-            return within(rows.geometries.size(), data.geometry.geometry);
+            return within(rows.geometries.size(), data.geometry.geometry).and_then([&rows, &data] { return require(drawn(*rows.geometries[data.geometry.geometry]), Refusal::Unsupported); });
         case RasmRhinoPrimitiveKindPoint:
         case RasmRhinoPrimitiveKindImage:
         case RasmRhinoPrimitiveKindObject:
@@ -656,7 +659,7 @@ auto scalars_of(const RasmRhinoPart& part) {
     return std::array{part.origin.x, part.origin.y, part.origin.z, part.repeat_offset.x, part.repeat_offset.y, part.repeat_offset.z, part.shown, part.repeat, part.repeat_turn};
 }
 
-auto scalars_of(const RasmRhinoCell& cell) { return std::array{cell.shown}; }
+auto scalars_of(const RasmRhinoCell& cell) { return std::array{cell.shown, cell.extent}; }
 
 template <typename... Pools>
 auto every_scalar(const std::vector<RasmRhinoScalar>& scalars, const Pools&... pools) -> std::vector<RasmRhinoScalar> {
@@ -985,6 +988,13 @@ auto take_list(State& state, RasmRhinoHandle handle) -> std::expected<std::share
 }
 
 // --- [DECODING]
+
+auto transition_of(const RasmRhinoTransition& transition) -> std::expected<RasmRhinoTransition, Refusal> {
+    const auto unit = [](double value) { return value >= 0.0 && value <= 1.0; };
+    return require(std::isfinite(transition.seconds) && transition.seconds >= 0.0 && unit(transition.x1) && unit(transition.x2) && std::isfinite(transition.y1) && std::isfinite(transition.y2),
+                   Refusal::Invalid)
+        .transform([&transition] { return transition; });
+}
 
 auto same(const Rows& left_rows, const RasmRhinoScalar& left, const Rows& right_rows, const RasmRhinoScalar& right) -> bool {
     const auto operation = [](const RasmRhinoOperation& from, const RasmRhinoOperation& to) {

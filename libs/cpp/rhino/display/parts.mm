@@ -1455,26 +1455,25 @@ auto style_look_of(const List& list, Evaluation& evaluation, std::uint32_t style
 }
 
 auto ease(List& list, std::uint32_t first, std::span<const double> values, const RasmRhinoTransition& transition, Clock::time_point now) -> std::expected<void, Refusal> {
-    const bool fits = values.size() <= list.values.size() && first <= list.values.size() - values.size();
-    const bool timed = std::isfinite(transition.seconds) && transition.seconds >= 0.0 && transition.x1 >= 0.0 && transition.x1 <= 1.0 && transition.x2 >= 0.0 && transition.x2 <= 1.0
-                       && std::isfinite(transition.y1) && std::isfinite(transition.y2);
-    return require(fits, Refusal::Outside).and_then([&] { return require(timed && std::ranges::all_of(values, [](double value) { return std::isfinite(value); }), Refusal::Invalid); }).transform([&] {
-        for (const auto [component, target] : std::views::zip(std::views::iota(first), values)) {
-            if (!list.interaction.pressed.transform([&](const Press& press) { return std::ranges::binary_search(list.rows.writes[press.part], component); }).value_or(false)) {
-                Value& value = list.values[component];
-                value = Value{
-                    .current = transition.seconds > 0.0 ? value.current : target,
-                    .initial = target,
-                    .requested = target,
-                    .from = value.current,
-                    .changed = now,
-                    .transition = transition,
-                };
+    return require(std::in_range<std::uint32_t>(values.size()) && holds(list.values.size(), RasmRhinoRange{.first = first, .count = static_cast<std::uint32_t>(values.size())}), Refusal::Outside)
+        .and_then([&] { return require(std::ranges::all_of(values, [](double value) { return std::isfinite(value); }), Refusal::Invalid); })
+        .transform([&] {
+            for (const auto [component, target] : std::views::zip(std::views::iota(first), values)) {
+                if (!list.interaction.pressed.transform([&](const Press& press) { return std::ranges::binary_search(list.rows.writes[press.part], component); }).value_or(false)) {
+                    Value& value = list.values[component];
+                    value = Value{
+                        .current = transition.seconds > 0.0 ? value.current : target,
+                        .initial = target,
+                        .requested = target,
+                        .from = value.current,
+                        .changed = now,
+                        .transition = transition,
+                    };
+                }
             }
-        }
-        list.revision += 1U;
-        redraw(list);
-    });
+            list.revision += 1U;
+            redraw(list);
+        });
 }
 
 auto track(List& list, std::uint32_t component, double current, double requested) noexcept -> void {
@@ -1576,7 +1575,9 @@ auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport) -> ON_
 extern "C" RasmRhinoStatus
 rasm_rhino_display_list_values_set(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, uint32_t first, const double* _Nullable values, size_t count, RasmRhinoTransition transition) noexcept {
     return status_of(session->display->lists.find(handle).and_then([&](std::shared_ptr<List>& held_list) {
-        return elements_of(values, count).and_then([&](std::span<const double> given) { return ease(*held_list, first, given, transition, Clock::now()); });
+        return elements_of(values, count).and_then([&](std::span<const double> given) {
+            return transition_of(transition).and_then([&](const RasmRhinoTransition& checked) { return ease(*held_list, first, given, checked, Clock::now()); });
+        });
     }));
 }
 
