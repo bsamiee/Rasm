@@ -62,10 +62,10 @@ class DefinedGrips;
 class DefinedGrip final : public CRhinoGripObject {
 public:
     DefinedGrip(DefinedGrips& owner, int index, std::uint32_t part, const ON_3dPoint& at);
-    DefinedGrip(const DefinedGrip&) = delete("the grip list of its owner holds it by address");
-    DefinedGrip(DefinedGrip&&) = delete("the grip list of its owner holds it by address");
-    auto operator=(const DefinedGrip&) -> DefinedGrip& = delete("the grip list of its owner holds it by address");
-    auto operator=(DefinedGrip&&) -> DefinedGrip& = delete("the grip list of its owner holds it by address");
+    DefinedGrip(const DefinedGrip&) = delete("owner's grip list holds each grip by address");
+    DefinedGrip(DefinedGrip&&) = delete("owner's grip list holds each grip by address");
+    auto operator=(const DefinedGrip&) -> DefinedGrip& = delete("owner's grip list holds each grip by address");
+    auto operator=(DefinedGrip&&) -> DefinedGrip& = delete("owner's grip list holds each grip by address");
     ~DefinedGrip() override = default;
 
     auto part() const noexcept -> std::uint32_t { return part_; }
@@ -100,7 +100,7 @@ public:
                 grips_.push_back(std::make_unique<DefinedGrip>(*this, static_cast<int>(grips_.size()), part, evaluation.placements[part].origin));
                 m_grip_list.Append(grips_.back().get());
             }
-            placed_ = shown->list->revision;
+            revision_ = shown->list->revision;
         }
     }
 
@@ -170,7 +170,7 @@ private:
     Drop drop_;
     std::vector<std::unique_ptr<DefinedGrip>> grips_;
     std::vector<input::Held> held_;
-    std::uint64_t placed_{0U};
+    std::uint64_t revision_{0U};
 
     auto viewport_of() const -> std::optional<CRhinoViewport&> {
         const CRhinoDoc* const document = m_owner_object == nullptr ? nullptr : m_owner_object->Document();
@@ -235,12 +235,12 @@ private:
         display::List& list = *shown->list;
         if (m_bNewLocation) {
             follow(list, now);
-        } else if (held_.empty() && list.revision != placed_) {
+        } else if (held_.empty() && list.revision != revision_) {
             const display::Evaluation& evaluation = display::viewless(list, now);
             for (const std::unique_ptr<DefinedGrip>& grip : grips_) {
                 grip->place(evaluation.placements[grip->part()].origin);
             }
-            placed_ = list.revision;
+            revision_ = list.revision;
         }
     }
 
@@ -254,15 +254,39 @@ private:
     }
 };
 
+DefinedGrip::DefinedGrip(DefinedGrips& owner, int index, std::uint32_t part, const ON_3dPoint& at)
+    : owner_{owner}, part_{part} {
+    m_grip_owner = &owner;
+    m_grip_index = index;
+    place(at);
+}
+
+auto DefinedGrip::AddDragConstraints(CRhinoGetPoint& getter) const -> bool {
+    return owner_.begin(part_, GripLocation(), display::Clock::now())
+        .transform([&getter](const input::Settings& settings) {
+            input::apply(settings, getter);
+            return true;
+        })
+        .value_or(false);
+}
+
+auto DefinedGrip::Pick(const CRhinoPickContext& context, CRhinoObjRefArray& picked) const -> int {
+    if (context.m_pick_style != CRhinoPickContext::point_pick) {
+        return CRhinoGripObject::Pick(context, picked);
+    }
+    const std::optional<Shown> shown = owner_.shown();
+    return shown ? grips::pick(*this, *shown->list, context, {.port = std::nullopt, .inputs = input::held_inputs, .parts = {.first = part_, .count = 1U}, .depth = display::Depth::Every}, picked) : 0;
+}
+
 class ObjectGrips final : public display::Host {
 public:
     ObjectGrips(RasmRhinoHandle list, std::weak_ptr<State> grips, unsigned int document, const ON_UUID& object) noexcept
         : display::Host{list}, grips_{std::move(grips)}, document_{document}, object_{object} {}
 
-    ObjectGrips(const ObjectGrips&) = delete("the host pool holds a host by address");
-    ObjectGrips(ObjectGrips&&) = delete("the host pool holds a host by address");
-    auto operator=(const ObjectGrips&) -> ObjectGrips& = delete("the host pool holds a host by address");
-    auto operator=(ObjectGrips&&) -> ObjectGrips& = delete("the host pool holds a host by address");
+    ObjectGrips(const ObjectGrips&) = delete("host pool holds each host by address");
+    ObjectGrips(ObjectGrips&&) = delete("host pool holds each host by address");
+    auto operator=(const ObjectGrips&) -> ObjectGrips& = delete("host pool holds each host by address");
+    auto operator=(ObjectGrips&&) -> ObjectGrips& = delete("host pool holds each host by address");
 
     ~ObjectGrips() override {
         const std::shared_ptr<State> grips = grips_.lock();
@@ -292,7 +316,7 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto registered(const ON_UUID& id, State& state) -> std::optional<Enabler&> {
+auto register_enabler(const ON_UUID& id, State& state) -> std::optional<Enabler&> {
     auto made = std::make_unique<Enabler>(id, state);
     return RhinoApp().RegisterGripsEnabler(made.get()) ? std::optional<Enabler&>{*made.release()} : std::nullopt;
 }
@@ -311,35 +335,9 @@ auto host_of(const std::shared_ptr<display::State>& display, const std::shared_p
     const unsigned int document = found.DocumentRuntimeSerialNumber();
     const ON_UUID id = found.ModelObjectId();
     return enable(found, grips_of(display, list, grips->id(), std::nullopt, replacement_of, now)).transform([&](CRhinoObjectGrips&) -> std::unique_ptr<display::Host> {
-        grips->grip({.display = display, .list = list, .document = document, .object = id});
+        grips->add({.display = display, .list = list, .document = document, .object = id});
         return std::make_unique<ObjectGrips>(list, grips, document, id);
     });
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-auto DefinedGrip::AddDragConstraints(CRhinoGetPoint& getter) const -> bool {
-    return owner_.begin(part_, GripLocation(), display::Clock::now())
-        .transform([&getter](const input::Settings& settings) {
-            input::apply(settings, getter);
-            return true;
-        })
-        .value_or(false);
-}
-
-auto DefinedGrip::Pick(const CRhinoPickContext& context, CRhinoObjRefArray& picked) const -> int {
-    if (context.m_pick_style != CRhinoPickContext::point_pick) {
-        return CRhinoGripObject::Pick(context, picked);
-    }
-    const std::optional<Shown> shown = owner_.shown();
-    return shown ? grips::pick(*this, *shown->list, context, {.port = std::nullopt, .inputs = input::held_inputs, .parts = {.first = part_, .count = 1U}, .depth = display::Depth::Every}, picked) : 0;
-}
-
-DefinedGrip::DefinedGrip(DefinedGrips& owner, int index, std::uint32_t part, const ON_3dPoint& at)
-    : owner_{owner}, part_{part} {
-    m_grip_owner = &owner;
-    m_grip_index = index;
-    place(at);
 }
 
 }
@@ -347,14 +345,14 @@ DefinedGrip::DefinedGrip(DefinedGrips& owner, int index, std::uint32_t part, con
 // --- [SERVICES] ------------------------------------------------------------------------
 
 auto Enabler::TurnOnGrips(CRhinoObject* object) const -> void {
-    const std::optional<const Gripped&> gripped = object == nullptr || !state ? std::nullopt : state->find(*object);
-    if (object != nullptr && !(gripped && enable(*object, grips_of(gripped->display, gripped->list, m_grips_id, std::nullopt, replacement_of, display::Clock::now())))) {
+    const std::optional<const GripOwner&> owner = object == nullptr || !state ? std::nullopt : state->find(*object);
+    if (object != nullptr && !(owner && enable(*object, grips_of(owner->display, owner->list, m_grips_id, std::nullopt, replacement_of, display::Clock::now())))) {
         object->EnableGrips(true);
     }
 }
 
 State::State(const ON_UUID& product)
-    : id_{product}, enabler_{registered(product, *this)} {}
+    : id_{product}, enabler_{register_enabler(product, *this)} {}
 
 State::~State() {
     if (enabler_) {
@@ -362,19 +360,19 @@ State::~State() {
     }
 }
 
-auto State::find(const CRhinoObject& object) const -> std::optional<const Gripped&> {
+auto State::find(const CRhinoObject& object) const -> std::optional<const GripOwner&> {
     const auto found = std::ranges::find_if(
-        gripped_, [document = object.DocumentRuntimeSerialNumber(), id = object.ModelObjectId()](const Gripped& gripped) { return gripped.document == document && gripped.object == id; });
-    return found == gripped_.end() ? std::nullopt : std::optional<const Gripped&>{*found};
+        owners_, [document = object.DocumentRuntimeSerialNumber(), id = object.ModelObjectId()](const GripOwner& owner) { return owner.document == document && owner.object == id; });
+    return found == owners_.end() ? std::nullopt : std::optional<const GripOwner&>{*found};
 }
 
-auto State::grip(Gripped gripped) -> void {
-    release(gripped.document, gripped.object);
-    gripped_.push_back(std::move(gripped));
+auto State::add(GripOwner owner) -> void {
+    release(owner.document, owner.object);
+    owners_.push_back(std::move(owner));
 }
 
 auto State::release(unsigned int document, const ON_UUID& object) noexcept -> void {
-    std::erase_if(gripped_, [document, &object](const Gripped& gripped) { return gripped.document == document && gripped.object == object; });
+    std::erase_if(owners_, [document, &object](const GripOwner& owner) { return owner.document == document && owner.object == object; });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

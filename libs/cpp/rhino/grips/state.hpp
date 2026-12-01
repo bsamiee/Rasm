@@ -23,7 +23,7 @@ struct Shown {
     std::shared_ptr<display::List> list;
 };
 
-struct Gripped {
+struct GripOwner {
     std::weak_ptr<display::State> display;
     RasmRhinoHandle list;
     unsigned int document;
@@ -45,16 +45,16 @@ public:
 
     auto id() const noexcept [[clang::lifetimebound]] -> const ON_UUID& { return id_; }
 
-    auto find(const CRhinoObject& object) const [[clang::lifetimebound]] -> std::optional<const Gripped&>;
+    auto find(const CRhinoObject& object) const [[clang::lifetimebound]] -> std::optional<const GripOwner&>;
 
-    auto grip(Gripped gripped) -> void;
+    auto add(GripOwner owner) -> void;
 
     auto release(unsigned int document, const ON_UUID& object) noexcept -> void;
 
 private:
     ON_UUID id_;
     std::optional<Enabler&> enabler_;
-    std::vector<Gripped> gripped_;
+    std::vector<GripOwner> owners_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
