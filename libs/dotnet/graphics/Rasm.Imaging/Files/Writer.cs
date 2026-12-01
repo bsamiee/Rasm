@@ -46,7 +46,14 @@ public sealed partial class JpegColor {
 public abstract partial record RasterCodec {
     public sealed record Png(bool Wide) : RasterCodec;
 
-    public sealed record Jpeg(int Quality, JpegColor Color) : RasterCodec;
+    public sealed record Jpeg : RasterCodec {
+        private Jpeg(int quality, JpegColor color) => (Quality, Color) = (quality, color);
+
+        public int Quality { get; }
+        public JpegColor Color { get; }
+
+        public static Fin<Jpeg> Validated(int quality, JpegColor color) => Fault.Unless(quality is >= 1 and <= 100, ImagingReason.Range, quality).Map(_ => new Jpeg(quality, color));
+    }
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]

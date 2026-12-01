@@ -34,8 +34,8 @@ internal sealed record CodecDamage(int Quality, JpegColor ColorType, int Generat
     public static Fin<Option<PixelPass>> Pass(CodecDamage state, PixelPass input, PassContext context) =>
         state.Coded.Traverse(lines =>
                 PixelExtent.Validated(int.CreateSaturating(double.Max(1d, double.Round((double)context.Extent.Width * lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As()
-            .Map(size => Some<PixelPass>(new PixelPass.Quantized(input, new QuantizationScheme.Jpeg(
-                new RasterCodec.Jpeg(state.Quality, state.ColorType), state.Generations, size, VideoStandard.Encoding(context)))));
+            .Bind(size => RasterCodec.Jpeg.Validated(state.Quality, state.ColorType).Map(codec => Some<PixelPass>(new PixelPass.Quantized(input, new QuantizationScheme.Jpeg(
+                codec, state.Generations, size, VideoStandard.Encoding(context))))));
 }
 
 internal sealed record Glitch(

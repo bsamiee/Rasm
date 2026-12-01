@@ -50,7 +50,9 @@ internal sealed partial class TargetFile {
             frame, ChainScene.Working.Gamut, metadata.Software, None, source.Scene.FocalLength, source.Scene.Camera.Bind(static camera => camera.Focus).Map(static focus => (float)focus.FNumber)))));
     public static readonly TargetFile Layered = new("layered", FileExtension.Create(".tif"), [OutputDepth.UInt8, OutputDepth.Float32], Encoded(static (doc, source, target, _) => Document(doc, source, target)));
     public static readonly TargetFile Jpeg = new("jpeg", FileExtension.Create(".jpg"), [OutputDepth.UInt8], Encoded(static (_, source, target, _) =>
-        source.Formed(OutputDepth.UInt8).Map(formed => (ImageFile)new ImageFile.Raster(formed.Frame, formed.Encoding, Alpha: false, new RasterCodec.Jpeg(target.Quality, JpegColor.Ratio420)))));
+        from formed in source.Formed(OutputDepth.UInt8)
+        from codec in IO.lift(RasterCodec.Jpeg.Validated(target.Quality, JpegColor.Ratio420))
+        select (ImageFile)new ImageFile.Raster(formed.Frame, formed.Encoding, Alpha: false, codec)));
     public static readonly TargetFile Bmp = new("bmp", FileExtension.Create(".bmp"), [OutputDepth.UInt8], Windowed);
     public static readonly TargetFile Targa = new("targa", FileExtension.Create(".tga"), [OutputDepth.UInt8], Windowed);
 
