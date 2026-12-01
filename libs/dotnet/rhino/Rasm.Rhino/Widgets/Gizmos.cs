@@ -268,12 +268,9 @@ public static class Gizmos {
 
     // --- [GRAPHS]
 
-    public static Widget Graph(Seq<Parameter<Point3d>> nodes, Seq<(int From, int To)> joins) =>
-        nodes.Map(static node => Handles.Grip(new Motion.Translate(node, Plane.WorldXY, Axes.XYZ))) switch {
-            var grips => joins.Fold(
-                grips.Fold(Widget.Empty, static (held, grip) => held + grip),
-                (held, join) => held + new Part(new Primitive.Path(Place.Of(grips[join.From]), Place.Of(grips[join.To]))) { Role = WidgetRole.Line }),
-        };
+    public static Widget Graph(Seq<Parameter<Point3d>> nodes, Seq<(Parameter<Point3d> From, Parameter<Point3d> To)> joins) =>
+        joins.Fold(Widget.Empty, static (held, join) => held + new Part(new Primitive.Path(join.From, join.To)) { Role = WidgetRole.Line })
+        + nodes.Fold(Widget.Empty, static (held, node) => held + Handles.Free(node));
 
     // --- [GUMBALLS]
 
