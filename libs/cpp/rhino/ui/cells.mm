@@ -19,6 +19,7 @@
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/retirement.hpp"
 #include "rhino/runtime/runtime.h"
+#include "rhino/runtime/status.hpp"
 #include "rhino/ui/state.hpp"
 
 namespace rasm::rhino::ui {
@@ -425,7 +426,7 @@ auto cell_of(const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, std:
     case RasmRhinoCellKindList:
         return child(std::make_shared<Choice>(overlay, list, cell));
     }
-    __builtin_verbose_trap("rasm-rhino", "a cell kind past its cases reached the cell table");
+    verbose_abort("a cell kind past its cases reached the cell table");
 }
 
 auto typed_entry_of(const std::shared_ptr<Overlay>& overlay, Part part, const ON_3dPoint& at, const ON_wString& reading) -> std::shared_ptr<CRhinoUserInterfaceTextBox> {

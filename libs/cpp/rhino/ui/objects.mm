@@ -195,7 +195,7 @@ auto cursor_of(RasmRhinoInputKind kind, bool held) -> NSCursor* {
     case RasmRhinoInputKindCarry:
         return NSCursor.dragCopyCursor;
     }
-    __builtin_verbose_trap("rasm-rhino", "an input kind past its cases reached the cursor table");
+    verbose_abort("an input kind past its cases reached the cursor table");
 }
 
 // --- [KEYS]

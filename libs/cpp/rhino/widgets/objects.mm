@@ -72,7 +72,7 @@ auto class_of(const ON_UUID& product, const ON_ClassId& base) -> const ON_ClassI
     ON_String id_text;
     const std::string class_name = std::format("{} {}", name, std::string_view{ON_UuidToString(product, product_text)});
     if (class_name.size() > 79U) {
-        __builtin_verbose_trap("rasm-rhino", "an SDK class name and a product id made an ON_ClassId name past 79 characters");
+        verbose_abort("an SDK class name and a product id made an ON_ClassId name past 79 characters");
     }
     return *std::make_unique<ON_ClassId>(class_name.c_str(), name.data(), nullptr, ON_UuidToString(id, id_text)).release();
 }

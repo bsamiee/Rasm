@@ -772,7 +772,7 @@ auto finish(display::List& list, std::optional<std::uint32_t> part, display::Clo
 
 auto dropping(std::span<Held> held) -> RasmRhinoDisplayEvent {
     if (held.empty()) {
-        __builtin_verbose_trap("rasm-rhino", "a drop names no held gesture");
+        verbose_abort("a drop names no held gesture");
     }
     for (Held& gesture : held) {
         stop(std::move(gesture.lowering));
@@ -900,7 +900,7 @@ auto chosen(Selecting selecting, bool held, bool inside) -> bool {
     case Selecting::Remove:
         return held && !inside;
     }
-    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a drag switch");
+    verbose_abort("an enumeration value past its cases reached a drag switch");
 }
 
 auto window_pick_of(CRhinoView& view, const ON_4iRect& rectangle) -> std::optional<CRhinoPickContext> {
@@ -1026,7 +1026,7 @@ auto drag(display::State& state, const std::shared_ptr<display::List>& list, std
     case RasmRhinoInputKindChoose:
         return CRhinoCommand::nothing;
     }
-    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a drag switch");
+    verbose_abort("an enumeration value past its cases reached a drag switch");
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

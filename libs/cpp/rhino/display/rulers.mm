@@ -22,6 +22,7 @@
 #include "rhino/display/drawing.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/interop.hpp"
+#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::display {
 
@@ -131,7 +132,7 @@ auto arc_digits_of(ON_DimStyle::angle_format display, double step) -> int {
     case ON_DimStyle::angle_format::Grads:
         return places_of(step * 200.0 / ON_PI, 6, decimal(10.0));
     }
-    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
+    verbose_abort("an enumeration value past its cases reached a display list switch");
 }
 
 auto digits_of(const RasmRhinoFormat& shown, double step, std::optional<const CRhinoDoc&> document) -> int {
@@ -149,7 +150,7 @@ auto digits_of(const RasmRhinoFormat& shown, double step, std::optional<const CR
     case RasmRhinoFormatKindItem:
         return shown.digits;
     }
-    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
+    verbose_abort("an enumeration value past its cases reached a display list switch");
 }
 
 // --- [TRACKS]
@@ -869,7 +870,7 @@ auto format(const List& list, const RasmRhinoFormat& format, double value, std::
         case RasmRhinoFormatKindItem:
             return item_of(list, format, value);
         }
-        __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
+        verbose_abort("an enumeration value past its cases reached a display list switch");
     }();
     text += text_of(list.rows, format.suffix);
     return text;
@@ -897,7 +898,7 @@ auto reading_of(const List& list, Evaluation& evaluation, std::uint32_t part, Ra
             case RasmRhinoReadingKindDisplacement:
                 return displacement_of(list, document);
             }
-            __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
+            verbose_abort("an enumeration value past its cases reached a display list switch");
         }();
     }
     return text;

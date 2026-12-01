@@ -188,7 +188,7 @@ public:
             picked.Append(CRhinoObjRef{this, context});
             return 1;
         }
-        __builtin_verbose_trap("rasm-rhino", "a pick style past its cases reached a resident object");
+        verbose_abort("a pick style past its cases reached a resident object");
     }
 
     auto OnDoubleClick(const CRhinoDoubleClickContext& context) const -> ON_wString override {

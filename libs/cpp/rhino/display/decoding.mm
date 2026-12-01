@@ -613,7 +613,7 @@ auto operand_of(const Rows& rows, const RasmRhinoOperation& operation) -> std::e
         case Operand::State:
             return names(rows.parts.size(), classified);
         }
-        __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
+        verbose_abort("an enumeration value past its cases reached a display list switch");
     };
     const std::optional<Operand> operand = operand_of(operation.kind);
     return operand ? checked(*operand) : std::unexpected{Refusal::Invalid};
@@ -689,7 +689,7 @@ auto scalars_of(const RasmRhinoPrimitive& primitive) -> std::vector<RasmRhinoSca
     case RasmRhinoPrimitiveKindImage:
         return {data.image.at.x, data.image.at.y, data.image.at.z, data.image.width, data.image.height};
     }
-    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
+    verbose_abort("an enumeration value past its cases reached a display list switch");
 }
 
 auto scalars_of(const RasmRhinoPart& part) {
@@ -802,7 +802,7 @@ auto reach(const Rows& rows, const RasmRhinoPrimitive& primitive) -> std::vector
         held.append_range(slice(rows.readings, data.label.readings) | std::views::transform(&RasmRhinoReadingRun::value));
         return held;
     }
-    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
+    verbose_abort("an enumeration value past its cases reached a display list switch");
 }
 
 auto style_scalars(const Rows& rows, std::uint32_t style) -> std::vector<RasmRhinoScalar> {
@@ -928,7 +928,7 @@ auto writes_of(const Rows& rows, const RasmRhinoInput& input) -> std::flat_set<s
         return held;
     }
     }
-    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
+    verbose_abort("an enumeration value past its cases reached a display list switch");
 }
 
 auto order_parts(Rows rows) -> std::expected<Rows, Refusal> {
@@ -980,7 +980,7 @@ auto keeps(const Rows& live, const Rows& next, std::uint32_t held) -> bool {
         case RasmRhinoConstraintKindGeometry:
             return geometry(from.geometry, to.geometry);
         }
-        __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
+        verbose_abort("an enumeration value past its cases reached a display list switch");
     };
     const auto drag = [&motions, &constraint](const RasmRhinoDrag& left, const RasmRhinoDrag& right) { return motions(left.motions, right.motions) && constraint(left.constraint, right.constraint); };
     const RasmRhinoPart& prior = live.parts[held];
@@ -1021,7 +1021,7 @@ auto take_list(State& state, RasmRhinoHandle handle) -> std::expected<std::share
     return state.lists.take(handle).transform([&state, &hosts](std::shared_ptr<List> taken) {
         for (const RasmRhinoHandle host : hosts) {
             if (!take_host(state, host).transform(&ProtectedRegion::end)) {
-                __builtin_verbose_trap("rasm-rhino", "a host hosts_of listed left its pool before its list ended");
+                verbose_abort("a host hosts_of listed left its pool before its list ended");
             }
         }
         return std::shared_ptr<void>{std::move(taken)};
