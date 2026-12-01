@@ -11,7 +11,7 @@ Returned aggregates are built in their `return` statement, each field named by a
 #include <bit>
 #include <cstdint>
 
-namespace rasm::imaging {
+namespace imaging {
 
 struct TextureDescriptor {
     std::uint32_t width;
@@ -47,7 +47,7 @@ Switches over an enumeration name every enumerator and hold no `default`, so an 
 #include <cstdint>
 #include <utility>
 
-namespace rasm::imaging {
+namespace imaging {
 
 enum class Channel : std::uint8_t {
     Color,
@@ -93,7 +93,7 @@ Variants fold through their `visit` member over an overload set holding one arm 
 #include <cstdint>
 #include <variant>
 
-namespace rasm::imaging {
+namespace imaging {
 
 template <typename... Arms>
 struct Overloaded : Arms... {
@@ -146,7 +146,7 @@ Structured bindings name members of an aggregate, tuple-like, or array value whe
 #include <span>
 #include <vector>
 
-namespace rasm::imaging {
+namespace imaging {
 
 constexpr auto stretch(std::span<const float> levels) -> std::vector<float> {
     if (levels.empty()) {
@@ -178,7 +178,7 @@ Recursive data folds through a function calling itself per child, and its depth 
 #include <variant>
 #include <vector>
 
-namespace rasm::imaging {
+namespace imaging {
 
 template <typename... Arms>
 struct Overloaded : Arms... {

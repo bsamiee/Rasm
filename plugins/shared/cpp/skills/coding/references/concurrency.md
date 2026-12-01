@@ -25,7 +25,7 @@ Parallel loops run on threads their host already keeps, each element written by 
 #include <ranges>
 #include <vector>
 
-namespace rasm::imaging {
+namespace imaging {
 
 namespace {
 
@@ -48,7 +48,7 @@ auto expose(Scheduler scheduler, Plane plane, float stops) {
 auto main() -> int try {
     exec::static_thread_pool pool;
     std::vector<std::array<float, 4>> texels(1080UZ * 1920UZ);
-    return stdexec::sync_wait(rasm::imaging::expose(pool.get_scheduler(), rasm::imaging::Plane{texels.data(), 1080UZ, 1920UZ}, 1.0F)) ? EXIT_SUCCESS : EXIT_FAILURE;
+    return stdexec::sync_wait(imaging::expose(pool.get_scheduler(), imaging::Plane{texels.data(), 1080UZ, 1920UZ}, 1.0F)) ? EXIT_SUCCESS : EXIT_FAILURE;
 } catch (const std::exception&) {
     return EXIT_FAILURE;
 }
@@ -79,7 +79,7 @@ Fields one invariant relates and their mutex are one type, each field naming its
 #include <cstdint>
 #include <mutex>
 
-namespace rasm::tensors {
+namespace tensors {
 
 struct Timing {
     std::uint64_t passes;
@@ -128,7 +128,7 @@ Threads serving requests until their owner ends are a `std::jthread` member decl
 #include <thread>
 #include <utility>
 
-namespace rasm::rhino {
+namespace native {
 
 struct Arch {
     double span;

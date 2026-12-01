@@ -59,7 +59,7 @@ Generic operations take the function varying between uses as a parameter, as `st
 #include <span>
 #include <type_traits>
 
-namespace rasm::imaging {
+namespace imaging {
 
 template <std::regular_invocable<float, float> Error>
 constexpr auto mean_error(std::span<const float> rendered, std::span<const float> reference, Error error) noexcept(std::is_nothrow_invocable_v<Error&, float, float>) -> std::optional<double> {
@@ -146,7 +146,7 @@ constexpr auto distinct(std::span<const Point3d> polyline, double tolerance) noe
 `distinct` holds where each polyline point lies farther than `tolerance` from its successor, the sequential-point test `ON_Polyline::IsValid` states, and `std::bind_front(coincident, tolerance)` is a binary predicate `adjacent_find` calls with a document's absolute tolerance fixed once:
 - Bound arguments are decayed copies, so a bound `std::span` or `std::cref(value)` still borrows, its target outliving the bound object
 - `std::bind_back` fixes trailing arguments of a function taking its fixed argument last
-- Bound objects hold their function's address, so a hot path storing one takes `std::bind_front<f>` in `llvm` units, else a lambda naming `f`
+- Bound objects hold their function's address, so a hot path storing one takes `std::bind_front<f>` in code LLVM alone builds, else a lambda naming `f`
 - `std::bind` and placeholders go, as a bound object drops extra arguments silently and calls a nested bind expression before its outer function
 - Lambdas fix a middle argument or reorder arguments, naming each parameter they forward, as `<functional>` declares no `flip`
 - Lambdas returning a lambda per argument (curried form) serve a consumer receiving one argument per call alone
@@ -163,7 +163,7 @@ Callables pass by name only as objects, so algorithm function objects and transp
 #include <ranges>
 #include <span>
 
-namespace rasm::imaging {
+namespace imaging {
 
 inline auto max_error(std::span<const float> rendered, std::span<const float> reference) noexcept -> std::optional<float> {
     return rendered.size() != reference.size() || rendered.empty()
@@ -179,7 +179,7 @@ inline auto max_error(std::span<const float> rendered, std::span<const float> re
 - Member functions of standard types (`&std::string::size`) take a lambda alike, as `[namespace.std]` leaves a pointer to one unspecified
 - Overloaded names and function templates are no object, and a lambda calling one passes in its place
 - Algorithm function objects (`std::ranges::max`), customization point objects (`std::ranges::begin`), and transparent operators pass by name
-- Member pointers of Rasm and SDK types pass by name, and `std::mem_fn` wrapping one adds nothing for a callee calling through `std::invoke`
+- Member pointers of project and SDK types pass by name, and `std::mem_fn` wrapping one adds nothing for a callee calling through `std::invoke`
 - C calls taking a function pointer beside a `void*` context (`dispatch_apply_f`) take a captureless lambda casting the context back to its callable
 
 ## [05]-[COMPOSITION_ROOT]
@@ -194,7 +194,7 @@ Consumers take each dependency as the narrowest callable they call, and an entry
 #include <type_traits>
 #include <utility>
 
-namespace rasm::rhino {
+namespace native {
 
 template <typename Callable, typename Result, typename... Args>
 concept Returns = std::regular_invocable<const Callable&, Args...> && std::same_as<std::invoke_result_t<const Callable&, Args...>, Result>;

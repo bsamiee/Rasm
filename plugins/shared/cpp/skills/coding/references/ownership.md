@@ -13,7 +13,7 @@ Members returning a view into their object take one explicit object parameter ma
 #include <span>
 #include <vector>
 
-namespace rasm::imaging {
+namespace imaging {
 
 class Raster {
 public:
@@ -34,7 +34,7 @@ private:
 
 One `row` returns `std::span<const std::array<float, 4>>` from a `const` raster and `std::span<std::array<float, 4>>` from a mutable one, and `grid()[row, column]` reads one texel of the same storage:
 - `auto&` refuses non-`const` rvalues, so `Raster{extents}.row(0)` fails to compile, and `-Wdangling` reports a view outliving a `const` temporary
-- Rows past the last trap in `llvm` and `xcode` builds, where every hardening mode checks `subspan` bounds (`_LIBCPP_ASSERT_VALID_ELEMENT_ACCESS`)
+- Rows past the last trap in every hardened libc++ build, where each hardening mode checks `subspan` bounds (`_LIBCPP_ASSERT_VALID_ELEMENT_ACCESS`)
 
 ## [02]-[OPTIONAL_BORROWS]
 
@@ -47,7 +47,7 @@ Lookups that can miss return `std::optional<T&>` from a lending member, and a lo
 #include <utility>
 #include <vector>
 
-namespace rasm::rhino {
+namespace native {
 
 struct Point3d {
     double x;
@@ -93,14 +93,14 @@ inline auto mirror_drag(WidgetDefinition& definition, std::uint32_t dragged, con
 }
 ```
 
-`WidgetDefinition` holds grips a `rasm-rhino` widget draws, each naming its opposite, as `CRhinoWidget::GripOppositeIndex` defaults to `count - index`, one past the last grip for index 0 (`rhinoSdkWidget.h`). A missing grip and a grip without an opposite both answer `std::nullopt`, and `mirror_drag` moves the opposite grip against a drag, as paired handles of a scale widget move:
+`WidgetDefinition` holds grips a widget draws, each naming its opposite, as `CRhinoWidget::GripOppositeIndex` defaults to `count - index`, one past the last grip for index 0 (`rhinoSdkWidget.h`). A missing grip and a grip without an opposite both answer `std::nullopt`, and `mirror_drag` moves the opposite grip against a drag, as paired handles of a scale widget move:
 - `std::optional<T&>` holds one pointer, null when empty, in both libc++ releases, so it passes by value
 - Assignment rebinds a borrow and writes nothing through it, and `*borrow = value` writes its referent
 - `const` fixes which object a borrow names and leaves its referent writable, as `*` and `->` are `const` members returning `T&` and `T*`
 - Construction from a temporary is deleted (`reference_constructs_from_temporary_v`), and `std::optional{element}` deduces `std::optional<T>`, a copy
 - `value_or` returns a copy of its referent, and `*` on an empty borrow traps under every hardening mode
 - `transform` takes a callable returning an object, as Xcode's libc++ refuses a reference result that LLVM 23's accepts
-- Iteration over an optional needs `-fexperimental-library` in both releases, which no family passes, so an effect binds a borrow in an `if`
+- Iteration over an optional needs `-fexperimental-library` in both releases, which no build passes, so an effect binds a borrow in an `if`
 - Lookups refusing with a reason return `std::expected<std::reference_wrapper<T>, Refusal>`, as `std::expected` refuses a reference type
 
 ## [03]-[STORED_BORROWS]
@@ -129,7 +129,7 @@ Lambdas a caller stores, posts, or returns own each value they read, and an obje
 #include <expected>
 #include <functional>
 
-namespace rasm::rhino {
+namespace native {
 
 enum class Refusal : std::uint8_t {
     Missing,
@@ -169,7 +169,7 @@ Functions whose caller picks the source of their temporary storage take a `std::
 #include <span>
 #include <vector>
 
-namespace rasm::imaging {
+namespace imaging {
 
 inline auto median_luminance(std::span<const std::array<float, 4>> texels, std::pmr::memory_resource& scratch) -> std::optional<float> {
     std::pmr::vector<float> levels{&scratch};

@@ -11,7 +11,7 @@ Members differing by a type (a numeric width, their object's qualifiers) are one
 #include <concepts>
 #include <limits>
 
-namespace rasm::imaging {
+namespace imaging {
 
 template <std::unsigned_integral Channel>
     requires(std::numeric_limits<Channel>::digits < std::numeric_limits<float>::digits)
@@ -37,7 +37,7 @@ Members a generic operation reads through its type parameter are static members 
 #include <cmath>
 #include <concepts>
 
-namespace rasm::imaging {
+namespace imaging {
 
 struct Xyz {
     float x;
@@ -114,7 +114,7 @@ Operations reading no private member are free functions in their type's namespac
 #include <optional>
 #include <span>
 
-namespace rasm::geometry {
+namespace geometry {
 
 struct Vector3d {
     double x;
@@ -137,7 +137,7 @@ constexpr auto centroid(std::span<const Vector3d> points) noexcept -> std::optio
 }
 ```
 
-`dot(left, right)` resolves unqualified from any namespace, as argument-dependent lookup searches `rasm::geometry` for a `Vector3d` argument. Hidden friends join overload resolution only where an argument is a `Vector3d`, and `std::plus<>` inside `fold_left` finds `operator+` by argument-dependent lookup:
+`dot(left, right)` resolves unqualified from any namespace, as argument-dependent lookup searches `geometry` for a `Vector3d` argument. Hidden friends join overload resolution only where an argument is a `Vector3d`, and `std::plus<>` inside `fold_left` finds `operator+` by argument-dependent lookup:
 - Members hold what reads private state or keeps an invariant, and each derivation from public state is a free function
 - Named operations stay namespace members, as a hidden friend has no qualified name a caller passes or calls
 - Functions over a foreign type (`ON_3dPoint`) sit in their derivation's namespace, called qualified outside it, as lookup misses that namespace
@@ -186,7 +186,7 @@ Unit conversions of a literal are `consteval` literal operators in the package n
 ```cpp
 #include <numbers>
 
-namespace rasm::geometry {
+namespace geometry {
 
 struct Radians {
     double value;
@@ -199,7 +199,7 @@ consteval auto operator""_deg(unsigned long long degrees) noexcept -> Radians { 
 }
 ```
 
-`45_deg` and `22.5_deg` convert at compile time to radians, the unit `ON_Xform::Rotation` takes. Scopes bring `_deg` in by `using rasm::geometry::operator""_deg;`, as `google-build-using-namespace` refuses a using-directive outside `std` literal namespaces:
+`45_deg` and `22.5_deg` convert at compile time to radians, the unit `ON_Xform::Rotation` takes. Scopes bring `_deg` in by `using geometry::operator""_deg;`, as `google-build-using-namespace` refuses a using-directive outside `std` literal namespaces:
 - Literal operators spell `operator""_suffix` with no space, as C++23 deprecates the spaced form (`-Wdeprecated-literal-operator`)
 - Suffixes open with an underscore, as the standard reserves every other suffix (`-Wuser-defined-literals`)
 - Standard suffixes enter through `using namespace std::literals;` inside a function: `sv` for `std::string_view`, `ms` and `s` for durations

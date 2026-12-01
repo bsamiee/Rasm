@@ -1,54 +1,22 @@
 # [HOSTS]
 
-Covers each build family's toolchain, Objective-C++ under ARC, and Rhino SDK and Unreal Engine dialects, each fact read from the CMake file, SDK header, or engine source stating it.
+Covers each host's toolchain, Objective-C++ under ARC, and Rhino SDK and Unreal Engine dialects, each fact read from the SDK header, engine source, or tool documentation stating it.
 
-## [01]-[BUILD_FAMILIES]
+## [01]-[TOOLCHAINS]
 
-Families are configure presets of `CMakePresets.json` whose vcpkg triplet `.config/cmake/triplets/<family>.cmake` chainloads `.config/cmake/toolchains/<family>.cmake`, and each preset fixes one configuration:
-
-| [INDEX] | [PRESET]     | [FAMILY] | [CONFIGURATION]  | [ADDS]                                        |
-| :-----: | :----------- | :------- | :--------------- | :-------------------------------------------- |
-|  [01]   | `default`    | `llvm`   | `Debug`          | `ctest` suites                                |
-|  [02]   | `release`    | `llvm`   | `Release`        | Suites, `bench` benchmarks, `TXZ` package     |
-|  [03]   | `asan`       | `llvm`   | `RelWithDebInfo` | Sanitizers `address;undefined`                |
-|  [04]   | `tsan`       | `llvm`   | `RelWithDebInfo` | Sanitizer `thread`                            |
-|  [05]   | `fuzz`       | `llvm`   | `RelWithDebInfo` | Sanitizers `fuzzer-no-link;address;undefined` |
-|  [06]   | `lint`       | `llvm`   | `Debug`          | `clang-tidy` launchers, header-set checks     |
-|  [07]   | `unreal`     | `unreal` | `Release`        | C++20, a build folder per engine root         |
-|  [08]   | `xcode`      | `xcode`  | `RelWithDebInfo` | Package `rhino_sdk_cpp`                       |
-|  [09]   | `xcode-lint` | `xcode`  | `Debug`          | `rhino_sdk_cpp`, launchers, header-set checks |
-
-- Workflow presets serve a member when they disable no package a `REQUIRED` call of it or a member it links names (`@rasm/nx-cmake`)
-- Members default to the first serving preset whose binary dir the workspace holds, and their cached Nx targets take those alone
-- Members return before `project()` under `if(CMAKE_DISABLE_FIND_PACKAGE_<P> OR ...)` over each package their calls and linked members require, as configure refuses either
-- Members leave `CMAKE_FIND_REQUIRED` unset, and find a package one platform needs through a call without `REQUIRED` read through `<P>_FOUND`, as the plugin reads `REQUIRED` per call
-- Suites return before `project()` when the member they link is no target, as the root adds them after every member
-- Suites call `find_package(Catch2 REQUIRED)` behind that guard, so a preset disabling `Catch2` serves no suite
-- Root adds each outermost manifest alone, as the plugin folds a `project()` under a member's folder into that member
-- `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp` and `xcode` clears it, so a member requiring the Rhino SDK builds in `xcode` alone under tag `os:darwin`, and a portable member builds in every family, `default` first
-- `xcode` and `unreal` set `CMAKE_DISABLE_FIND_PACKAGE_Catch2`, so the root enables no testing there and `ctest` suites build in `llvm` alone
-- `tree` sets `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, in code `llvm` alone builds
-- `tidy` sets `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS`, and `package.cmake` adds `<target>_verify_header_sets` to `all`, so `lint` and `xcode-lint` compile each header of a member's file sets alone
-- `package.cmake` makes each member source depend on the clang-tidy program and `--config-file` its launcher names, so a config or tool change lints every unit again
-- Members take `.config/cmake/package.cmake`'s warning set as target options, raised to errors by root `CMAKE_COMPILE_WARNING_AS_ERROR`, so a member's CMake names no warning flag
-- `package.cmake` links each shared member with `-exported_symbol,_rasm_*` on Darwin and a version script exporting `rasm_*` on Linux, so its binary exports the C face alone
-
-### [01.1]-[TOOLCHAINS]
-
-Toolchain files set standard library, hardening, and sanitizer flags through `CMAKE_<LANG>_*_INIT` variables, which reach every unit, every `try_compile`, and each vcpkg port a family's triplet builds static and release with that toolchain:
-- `llvm` runs the first `clang++` on `PATH`, mise's LLVM row, with `-nostdlib++`
-- `llvm` links `libc++.a` through `-Wl,-load_hidden,` beside `-lc++abi` on macOS, so each binary holds a private standard library
-- `llvm` links `libc++.a` and `libc++abi.a` through LLD, compiler-rt, and libunwind on Linux, building position-independent code and exporting neither archive's symbols
-- Each toolchain includes `.config/cmake/toolchain.cmake`, which takes `/usr/bin/clang++` and `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET` on macOS where its family names neither, gives Objective-C++ the C++ flags, and includes `hardening.cmake`
-- `xcode` runs `/usr/bin/clang++` against `/usr/lib/libc++.1.dylib`, the copy Rhino and Apple frameworks load, for the host architecture, as macOS 27 runs on arm64 alone
-- `unreal` runs `/usr/bin/clang++` and system libc++ on macOS, universal `arm64;x86_64` at the engine's `Mac_SDK.json` `DeploymentTarget`
-- On Linux, `unreal` runs clang and libc++ of the engine SDK `Linux_SDK.json` names, under `-nostdinc++`
-- `unreal` compiles `-fno-rtti`, `-fvisibility-ms-compat`, and `-fvisibility-inlines-hidden`, as Unreal Build Tool compiles modules
-- `.config/cmake/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family
+Toolchains decide which standard library a binary holds, and code passing standard types to a host builds against the library that host loads:
+- Rhino and Apple frameworks load `/usr/lib/libc++.1.dylib`, so Rhino and macOS code builds with `/usr/bin/clang++` against it, for the host architecture, as macOS 27 runs on arm64 alone
+- Portable code built with LLVM's clang links `libc++.a` through `-Wl,-load_hidden,` beside `-lc++abi` under `-nostdlib++` on macOS, so each binary holds a private standard library
+- LLVM builds on Linux link `libc++.a` and `libc++abi.a` through LLD, compiler-rt, and libunwind, as position-independent code exporting neither archive's symbols (`-Wl,--exclude-libs`)
+- Unreal Engine modules build with `/usr/bin/clang++` and system libc++ on macOS, universal `arm64;x86_64` at the engine's `Mac_SDK.json` `DeploymentTarget`
+- On Linux, Unreal modules build with clang and libc++ of the engine SDK `Linux_SDK.json` names, under `-nostdinc++`
+- Unreal Build Tool compiles modules `-fno-rtti`, `-fvisibility-ms-compat`, and `-fvisibility-inlines-hidden`, so a package an Unreal plug-in builds compiles alike
+- Standard library, hardening, and sanitizer flags go through a toolchain file's `CMAKE_<LANG>_*_INIT` variables, which reach every unit, `try_compile`, and port its triplet builds
+- Targets name no `-stdlib`, `_LIBCPP_*`, or `-fsanitize` flag, as a flag one target adds misses `try_compile` and the ports it links
 - `-mbranch-protection` stays out, as x86-64 targets refuse it and arm64 processes on macOS run its PAC and BTI instructions as no-ops
 - Extensive libc++ hardening keeps bounds, input-range, and null checks and drops internal and semantic-requirement checks (`__assert`)
-- `_FORTIFY_SOURCE=3` joins Linux builds outside `Debug` alone, routing glibc calls through `__*_chk`, as macOS SDK headers fortify C units alone
-- Members name no `-stdlib`, `_LIBCPP_*`, or `-fsanitize` flag, as a flag one target adds misses `try_compile` and the ports it links
+- `_FORTIFY_SOURCE=3` serves Linux builds outside `Debug` alone, routing glibc calls through `__*_chk`, as macOS SDK headers fortify C units alone
+- Shared libraries export their C face alone through `-exported_symbol,_<prefix>_*` on Darwin and a version script naming `<prefix>_*` on ELF
 
 ## [02]-[OBJECTIVE_CPP]
 
@@ -57,33 +25,33 @@ Rhino units are Objective-C++ under ARC, and SDK headers declare framework types
 ```cpp rhino
 extern "C" {
 
-typedef enum RasmRhinoStatus {
-    RasmRhinoStatusDone,
-    RasmRhinoStatusDeclined,
-    RasmRhinoStatusMissing,
-    RasmRhinoStatusInvalid,
-    RasmRhinoStatusOutside,
-    RasmRhinoStatusMismatched,
-    RasmRhinoStatusUnsupported,
-} RasmRhinoStatus;
+typedef enum NativeStatus {
+    NativeStatusDone,
+    NativeStatusDeclined,
+    NativeStatusMissing,
+    NativeStatusInvalid,
+    NativeStatusOutside,
+    NativeStatusMismatched,
+    NativeStatusUnsupported,
+} NativeStatus;
 
-typedef struct RasmRhinoMetal {
+typedef struct NativeMetal {
     void* _Nonnull device;
     void* _Nonnull queue;
-} RasmRhinoMetal;
+} NativeMetal;
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_metal(void* _Nonnull pipeline, RasmRhinoMetal* _Nonnull metal);
+__attribute__((nothrow)) NativeStatus native_display_metal_read(void* _Nonnull pipeline, NativeMetal* _Nonnull metal);
 }
 
-RasmRhinoStatus rasm_rhino_display_metal(void* _Nonnull pipeline, RasmRhinoMetal* _Nonnull metal) noexcept {
+extern "C" NativeStatus native_display_metal_read(void* _Nonnull pipeline, NativeMetal* _Nonnull metal) noexcept {
     CRhinoDisplayPipeline& display = *static_cast<CRhinoDisplayPipeline*>(pipeline);
     const id<MTLDevice> device = display.GetMetalDevice();
     const id<MTLCommandQueue> queue = display.GetMetalCommandQueue();
     if (device == nil || queue == nil) {
-        return RasmRhinoStatusUnsupported;
+        return NativeStatusUnsupported;
     }
     *metal = {.device = (__bridge void*)device, .queue = (__bridge void*)queue};
-    return RasmRhinoStatusDone;
+    return NativeStatusDone;
 }
 ```
 
@@ -93,27 +61,27 @@ RasmRhinoStatus rasm_rhino_display_metal(void* _Nonnull pipeline, RasmRhinoMetal
 - ARC gives a C++ class holding a `__strong` member non-trivial copy, move, and destruction
 - Such a class is no `std::bit_cast` source, `ON_SimpleArray` element, or face aggregate
 - ARC retains a returned value as its `return` evaluates, before leaving each scope, so a function returns from inside `@autoreleasepool` with its result alive
-- Framework headers the SDK leaves out enter through `#import <Framework/Framework.h>`, and a member calling a framework class or function links it through `$<LINK_LIBRARY:FRAMEWORK,<Framework>>`
-- Protocol types bind no framework symbol, so `rasm-rhino` links no Apple framework and `-fobjc-link-runtime` of `rhino_sdk_cpp::RhCore` supplies the Objective-C runtime
+- Framework headers the SDK leaves out enter through `#import <Framework/Framework.h>`, and a target calling a framework class or function links it through `$<LINK_LIBRARY:FRAMEWORK,<Framework>>`
+- Protocol types bind no framework symbol, so a library naming them alone links no framework, and `-fobjc-link-runtime` supplies the Objective-C runtime
 - `IRhRdkRenderWindow.h` imports `<Metal/Metal.h>` into every Rhino unit through `RhRdkHeaders.h`
-- `.config/cmake/package.cmake` gives each Objective-C++ member unit `-fobjc-arc` with its ARC and selector warnings
+- Objective-C++ units compile `-fobjc-arc` with ARC and selector warnings (`-Warc-repeated-use-of-weak`, `-Wimplicit-retain-self`, `-Wundeclared-selector`)
 
 ## [03]-[RHINO_BUILD]
 
-Rhino units compile with settings McNeel's `XCConfig` files give plug-ins, which `.config/cmake/Findrhino_sdk_cpp.cmake` reads from `$RHINO_SDK_CPP_ROOT`, where mise installs the newest `rhino_sdk_cpp` tag:
-- RhinoCommon keeps its NuGet `RhinoVersion` apart from that tag, so a native feature requires the tag's Rhino release
-- `Base.xcconfig` compiles every source as Objective-C++ (`GCC_INPUT_FILETYPE = sourcecode.cpp.objcpp`) under ARC, and `rhino_sdk_cpp::RhCore` gives `OBJCXX` units alone `-fobjc-arc`, `-fno-operator-names`, and its SDK headers, so every Rhino unit is a `.mm` file
+Rhino units compile with the settings McNeel's `XCConfig` files of `rhino_sdk_cpp` give plug-ins, and one SDK tag exists per Rhino build:
+- RhinoCommon's NuGet release moves apart from the SDK tag, so a native feature requires the tag's Rhino release
+- `Base.xcconfig` compiles every source as Objective-C++ (`GCC_INPUT_FILETYPE = sourcecode.cpp.objcpp`) under ARC with `-fno-operator-names`, so every Rhino unit is a `.mm` file
 - `-fno-operator-names` keeps `or` from being a reserved word, as `Base.xcconfig` states, so `and`, `or`, and `not` are identifiers in Rhino units and code spells `&&`, `||`, and `!`
-- `rhino_sdk_cpp::RhCore` precompiles `rhinoSdkStdafxPreamble.h`, `rhinoSdk.h`, `RhRdkHeaders.h`, and `rhinoSdkChecks.h` in `README.md`'s order
+- Units precompile `rhinoSdkStdafxPreamble.h`, `rhinoSdk.h`, `RhRdkHeaders.h`, and `rhinoSdkChecks.h` in `README.md`'s order
 - `rhinoSdkStdafxPreamble.h` stops a build with `#error` where an MFC header precedes it
 - Targets turning `DISABLE_PRECOMPILE_HEADERS` on take the four headers as `-include` options, CMake's header set verification targets included
-- Preset `tidy` sets `CMAKE_DISABLE_PRECOMPILE_HEADERS`, as LLVM's `clang-tidy` refuses a precompiled header Apple clang writes
+- Lint builds turn precompiled headers off, as LLVM's `clang-tidy` refuses a precompiled header Apple clang writes
 - McNeel's `README.md` sample force-includes the four headers, as `target_precompile_headers` conflicts with its `-x objective-c++` under the Xcode generator
-- Defines come from the `GCC_PREPROCESSOR_DEFINITIONS` row of `Debug.xcconfig` under `Debug` and of `Release.xcconfig` elsewhere, read at configure time, `Debug` adding `_DEBUG=1` and `ON__DEBUG` and `Release` adding `NDEBUG=1`, and code tests none of them
+- Defines come from the `GCC_PREPROCESSOR_DEFINITIONS` row of `Debug.xcconfig` or `Release.xcconfig`, `Debug` adding `_DEBUG=1` and `ON__DEBUG` and `Release` adding `NDEBUG=1`, and code tests none
 - `RHINO_SDK_VERSION` and `RHINO_SDK_SERVICE_RELEASE` exist after `#define RHINO__SDK__VERSION__DEFINITION__`, `#include "rhinoSdkVersion.h"`, and `#undef RHINO__SDK__VERSION__DEFINITION__`, the form `rhinoSdkPlugInDeclare.h` writes, as `rhinoSdkVersion.h` stops with `#error` otherwise
 - Running values of both come from `RhinoSdkVersion()` and `RhinoSdkServiceRelease()` of `rhinoSdkUtilities.h`
 - `lib/` holds `.tbd` stubs of `RhCore`, `OpenNURBS`, and `RhMaterialEditor` stating `arm64-macos`, exports, and `@rpath` install names
-- Rhino loads the frameworks at run time, so a member no stub exports fails the link
+- Rhino loads the frameworks at run time, so a member no stub exports fails the link, and a library links each framework whose types it names
 - `RHINO_SDK_CLASS`, `RHINO_SDK_DATA`, and `RHINO_SDK_FUNCTION` expand to `visibility("default")` on macOS, and a class the headers only forward-declare (`CRhUserInterfaceObjectPrivate`) stays out of reach
 - Exports a stub lists and no header declares (`RhUseDimensionLayer`, `ToMetalFloatFormat`) stay out, as no declaration states their contract
 - Dimension layers come from the declared `CRhinoDocProperties::UseDimensionLayer` and `DimensionLayerId`
@@ -127,7 +95,7 @@ openNURBS `ON_` types hold geometry and values, `CRhino` classes hold the runnin
 #include <optional>
 #include <span>
 
-namespace rasm::rhino {
+namespace native {
 
 inline auto highest_of(std::span<const ON_3dPoint> points) -> std::optional<ON_3dPoint> { return points.empty() ? std::nullopt : std::optional{std::ranges::max(points, {}, &ON_3dPoint::z)}; }
 
@@ -147,7 +115,7 @@ inline auto rise_of(const ON_Polyline& profile, const ON_Plane& plane) -> std::o
 
 ## [05]-[RHINO_OWNERSHIP]
 
-SDK signatures and remarks state each transfer, and Rasm code moves ownership where a declaration's remark states it:
+SDK signatures and remarks state each transfer, and plug-in code moves ownership where a declaration's remark states it:
 
 ```cpp rhino
 #include <array>
@@ -156,7 +124,7 @@ SDK signatures and remarks state each transfer, and Rasm code moves ownership wh
 #include <mdspan>
 #include <utility>
 
-namespace rasm::rhino {
+namespace native {
 
 enum class Refusal : std::uint8_t {
     Declined,
@@ -199,7 +167,7 @@ Rhino states where plug-in code changes a document:
 
 ## [07]-[UNREAL]
 
-Unreal Build Tool compiles a plug-in's modules, and family `unreal` compiles packages a plug-in builds to match, each fact read from an installed engine's `UnrealBuildTool` source:
+Unreal Build Tool compiles a plug-in's modules, and packages a plug-in builds compile to match, each fact read from an installed engine's `UnrealBuildTool` source:
 - `CppStandardVersion` sets `Default`, `EngineDefault`, and `Minimum` to `Cpp20`, with `Cpp23` experimental, so headers a module includes hold C++20 members alone
 - `CppCompileEnvironment` defaults `bUseRTTI` to false, compiled `-fno-rtti`, and `bHideSymbolsByDefault` to true, compiled `-fvisibility-ms-compat -fvisibility-inlines-hidden`, the flags `unreal.cmake` repeats
 - `bEnableExceptions` defaults to false, compiled `-fno-exceptions` on Linux, yet `MacToolChain.cs` compiles every Mac module `-fexceptions`, so exception support differs by platform and package code throws on neither

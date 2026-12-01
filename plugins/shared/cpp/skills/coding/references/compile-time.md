@@ -15,7 +15,7 @@ Literals with an invariant convert through a `consteval` constructor, and an inv
 #include <string_view>
 #include <system_error>
 
-namespace rasm::rhino {
+namespace native {
 
 auto refuse(std::string_view rule) -> std::uint32_t;
 
@@ -62,7 +62,7 @@ Tables a formula fills are an `inline constexpr` value a lambda called in place 
 #include <cstdint>
 #include <ranges>
 
-namespace rasm::geometry {
+namespace geometry {
 
 template <std::size_t Degree>
 inline constexpr auto binomial_coefficients = [] {
@@ -94,7 +94,7 @@ Constant lookups are a sorted `constexpr` array searched by projection, and a fo
 #include <cstdint>
 #include <optional>
 
-namespace rasm::imaging {
+namespace imaging {
 
 struct Chromaticity {
     double x;
@@ -138,7 +138,7 @@ Requirements a template places on its types are a constraint, and a type failing
 #include <functional>
 #include <type_traits>
 
-namespace rasm::rhino {
+namespace native {
 
 template <typename Key>
     requires std::has_unique_object_representations_v<Key> && (sizeof(Key) == sizeof(std::uint64_t))
@@ -174,7 +174,7 @@ Packs index by position, structured bindings bind an aggregate's members as a pa
 #include <ranges>
 #include <type_traits>
 
-namespace rasm::imaging {
+namespace imaging {
 
 template <typename... Planes>
     requires(sizeof...(Planes) > 0)
@@ -211,7 +211,7 @@ Operations on each member of an aggregate fold over its binding pack:
 #include <cstdint>
 #include <vector>
 
-namespace rasm::imaging {
+namespace imaging {
 
 struct Frame {
     std::vector<float> depth;
@@ -231,14 +231,14 @@ auto resize(Planes& planes, std::size_t texels) -> void {
 `resize(frame, texels)` sizes a render frame's depth, normal, and object planes of distinct element types:
 - Tuples a library returns (`stdexec::sync_wait`'s result, a `std::views::zip` element) expand through `std::apply` over a fold
 - Binding packs bind aggregates alone, as `clang-analyzer-core.NullDereference` misreads one over a tuple-like type
-- `std::index_sequence` and recursive pack templates stay out, and `custom-index-sequence` reports them
+- `std::index_sequence` and recursive pack templates stay out, and a query check reports them
 
 Expansion statements give each member a statement body and compile under LLVM 23 alone:
 
 ```cpp llvm
 #include <cstddef>
 
-namespace rasm::imaging {
+namespace imaging {
 
 template <typename Planes>
 auto resize(Planes& planes, std::size_t texels) -> void {

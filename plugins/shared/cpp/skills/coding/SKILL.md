@@ -24,13 +24,13 @@ Covers C++ and Objective-C++ design from signature shape to host and C boundarie
 - [14]-[MEMORY](references/memory.md): Field layout, column storage, generation handles, caller buffers, and checked arithmetic
 - [15]-[CONCURRENCY](references/concurrency.md): Parallel loops, guarded state, workers, and atomics
 - [16]-[MODULES](references/modules.md): Module units, partitions, the global module fragment, and a header face
-- [17]-[HOSTS](references/hosts.md): Build families, Objective-C++, the Rhino dialect, and the Unreal dialect
+- [17]-[HOSTS](references/hosts.md): Toolchains, Objective-C++, the Rhino dialect, and the Unreal dialect
 - [18]-[C_ABI](references/c-abi.md): Exports, layout asserts, status, callbacks, generation handles, text and spans, and threads
 - [19]-[CHECKS](references/checks.md): Custom clang-tidy query checks, limits, warnings, and sanitizers
 
 [EXAMPLES]:
 - Blocks holding a `main` definition or an `extern "C"` face definition are source units, and every other block is a header
-- `main` is written `auto main() -> int`, as `custom-leading-return` refuses a leading return type on it
+- `main` is written `auto main() -> int`, the trailing return type every other function takes
 - Findings on a block change its form, or its role through the `main` or face entry it stands for, never an exemption
 
 ## [01]-[CURRENT_FORMS]
@@ -60,19 +60,18 @@ Forms recalled from an older standard take the member that replaced them, and `B
 |  [19]   | Index loop over neighbors or parallel arrays          | `std::views::pairwise`, `adjacent`, `zip`, `chunk_by`           | Both     |
 |  [20]   | Ranges copied into one, every nth element by index    | `std::views::concat`, `stride`                                  | LLVM 23  |
 
-- Shared packages, which `xcode` and `llvm` both build, use `Both` rows, and an `LLVM 23` member stays in a unit `llvm` alone builds
-- Units the `unreal` family builds hold C++20 members alone, the engine's standard
+- Code both compilers build uses `Both` rows, and an `LLVM 23` member stays in code LLVM alone builds
+- Code an Unreal module includes holds C++20 members alone, the engine's standard
 - Shared code tests no feature-test macro, as Xcode's libc++ leaves `__cpp_lib_ranges_fold` undefined beside its `fold_left`
 - Xcode's libc++ defines `__cpp_lib_bind_front` as `202306L` and declares no `bind_front<f>` overload, and neither library declares `bind_back<f>`
 - Shared code holds no non-void `std::expected` in a container or view, where Xcode's libc++ recurses in its `operator==` constraint and LLVM 23's does not (PR160431)
-- Iterating a `std::optional` needs `-fexperimental-library` in both libraries, which no family passes
+- Iterating a `std::optional` needs `-fexperimental-library` in both libraries, which no build passes
 - Both libraries lack `function_ref`, `move_only_function`, `copyable_function`, `inplace_vector`, `generator`, `std::indirect`, and `<stacktrace>`
 - Both libraries lack `submdspan`, `start_lifetime_as`, `std::atomic<std::shared_ptr>`, `<stdfloat>`, `std::simd`, and `std::execution` senders
 - Both libraries lack `views::chunk`, `slide`, `cartesian_product`, and `as_const`, and neither compiler has contracts or `<meta>` reflection
 - Absent members come from the package implementing their proposal (`stdexec` for `std::execution`), never a weaker stand-in or a hand copy
 - `std::span` from a braced list builds under Apple's libc++ alone, and a list passes as `std::array`
 - `trivially_relocatable_if_eligible` parses under Apple clang alone, as LLVM 23 lacks it, and no declaration spells it
-- Rules reach C++ through compiler warnings and clang-tidy alone, as ast-grep reads no C++
 - Use `references/language-features.md` for declarations replacing a family of members
 - Use `references/checks.md` for the check, warning, or sanitizer enforcing each rule
 
@@ -94,7 +93,7 @@ Function signatures are contracts: parameter types describe every value a functi
 - Parameters order dependencies and configuration, then policy, then the value, and `std::bind_front` specializes them at a composition root
 - Grouped inputs and outputs are named aggregates, and `std::pair` and `std::tuple` stay out of signatures
 - Operations reading no private member are free functions in their type's namespace, found by argument-dependent lookup
-- Results reach a reader, as `bugprone-unused-return-value` reports each discarded `rasm::` or outcome result, and `[[nodiscard]]` stays off
+- Results reach a reader, as `bugprone-unused-return-value` reports each discarded result of a project function or an outcome type, and `[[nodiscard]]` stays off
 - Use `references/functions.md` for combinators, functions as data, adapters, and the composition root
 - Use `references/attributes.md` for each attribute a declaration takes or omits
 
@@ -260,7 +259,7 @@ Dependent steps bind and stop at their first failure, and independent checks all
 #include <string_view>
 #include <system_error>
 
-namespace rasm::imaging {
+namespace imaging {
 
 enum class Refusal : std::uint8_t {
     Malformed,
@@ -387,7 +386,7 @@ Hot paths change in order: remove work, copies, and allocations, densify layout,
 - Cold work on a hot path (a refusal, a log line, first-use work) is a `[[gnu::cold]]` function the path calls
 - Run-time dispatch takes a batch: a virtual member or stored callable receives a `std::span`, never one element per call
 - Values written by different threads are `alignas(std::hardware_destructive_interference_size)`
-- Interference size is 256 under Apple clang 21 and 128 under LLVM 23, so a type aligned to it keeps one layout per family and stays off a C face
+- Interference size is 256 under Apple clang 21 and 128 under LLVM 23, so a type aligned to it keeps one layout per compiler and stays off a C face
 - Pointer arithmetic and raw subscripts stay out under `-Wunsafe-buffer-usage`, and libc++ hardening traps an index past a `std::span`
 - Object bytes are read through `std::bit_cast` and `std::as_bytes`, wire order through `std::byteswap` against `std::endian`
 - Use `references/memory.md` for layout, columns, handles, buffers, and checked arithmetic
@@ -416,7 +415,7 @@ Shared state has one owner, and work has a scope that joins it:
 
 ## [12]-[MODULES]
 
-Preset `tree` turns `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named modules build only in a target turning `CXX_SCAN_FOR_MODULES` on, which CMake 4.5 gives `import std` under Ninja with no `CXX_MODULE_STD` property. Such targets hold code the `llvm` family alone builds (suites, fuzz harnesses, tools), as CMake states no scan command for AppleClang and Xcode ships no `clang-scan-deps`. Each kind of unit has one job:
+Named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, which CMake 4.5 gives `import std` under Ninja with no `CXX_MODULE_STD` property. Such targets hold code LLVM's clang alone builds (suites, fuzz harnesses, tools), as CMake states no scan command for AppleClang and Xcode ships no `clang-scan-deps`. Each kind of unit has one job:
 
 | [INDEX] | [UNIT]                 | [DECLARATION]             | [HOLDS]                                               |
 | :-----: | :--------------------- | :------------------------ | :---------------------------------------------------- |
@@ -426,13 +425,14 @@ Preset `tree` turns `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named 
 |  [04]   | Implementation unit    | `module m;`               | Definitions of functions an interface declares        |
 |  [05]   | Global module fragment | `module;` then `#include` | Every header: shared packages, vcpkg packages, C      |
 
-- Packages more than one family builds declare their face in headers, define it in sources every family compiles, and import no named module
+- Packages more than one toolchain builds declare their face in headers, define it in sources every toolchain compiles, and import no named module
 - `import std;` follows the module declaration in each unit naming a standard member
 - Includes sit in the fragment alone, as one after the module declaration attaches its header's declarations to the module
 - Modules export no macro: `errno`, `stderr`, and `ckd_mul` come from a header in the global module fragment
 - Interfaces re-export what importers call from a fragment header through `export using`, as Clang's reduced BMI drops it otherwise
 - Exported names are declarations a consumer writes, and everything else stays attached to its module and unexported
-- Packages declare namespace `rasm::<package>`, and source unit functions, variables, and types no header declares sit in an anonymous namespace
+- Packages declare one namespace named for the package
+- Source unit functions, variables, and types no header declares sit in an anonymous namespace
 - `misc-use-internal-linkage` reports each such function, variable, or type outside one, and `-Wmissing-prototypes` each such function
 - Header definitions are `inline`, `constexpr`, `consteval`, templates, or members, and headers hold no anonymous namespace
 - `misc-definitions-in-headers` and `misc-anonymous-namespace-in-header` report a header breaking either
@@ -441,24 +441,24 @@ Preset `tree` turns `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named 
 
 ## [13]-[HOSTS]
 
-Build families decide the compiler, library, and standard each unit sees. Portable packages sit at `libs/cpp/<field>/<package>`, OS packages at `libs/cpp/<os>/<package>`, and a vendor's package at `libs/cpp/<vendor>` with its concept folders inside:
+Hosts decide the compiler, library, and standard each unit sees:
 
-| [INDEX] | [FAMILY] | [COMPILER]         | [LIBRARY]            | [STANDARD] | [BUILDS]                                       |
-| :-----: | :------- | :----------------- | :------------------- | :--------- | :--------------------------------------------- |
-|  [01]   | `llvm`   | LLVM 23.1.6        | Hidden static libc++ | C++26      | Portable, suites, fuzz targets                 |
-|  [02]   | `xcode`  | Apple clang 21.0.0 | System libc++        | C++26      | Portable, `libs/cpp/macos/*`, `libs/cpp/rhino` |
-|  [03]   | `unreal` | Apple clang 21.0.0 | System libc++        | C++20      | Portable packages an Unreal plug-in names      |
+| [INDEX] | [HOST]                 | [COMPILER]         | [LIBRARY]            | [STANDARD] | [BUILDS]                            |
+| :-----: | :--------------------- | :----------------- | :------------------- | :--------- | :---------------------------------- |
+|  [01]   | None                   | LLVM 23.1.6        | Hidden static libc++ | C++26      | Portable code, suites, fuzz         |
+|  [02]   | Rhino, macOS           | Apple clang 21.0.0 | System libc++        | C++26      | Portable code, Rhino and macOS code |
+|  [03]   | Unreal Engine on macOS | Apple clang 21.0.0 | System libc++        | C++20      | Portable code a plug-in names       |
 
-- On Linux, `unreal` builds with its engine SDK's clang and libc++
-- Rhino SDK headers pass `std::shared_ptr` and `std::vector`, and Rhino code links Rhino's system libc++ through `xcode`, never `llvm`'s copy
-- Standard library types cross no boundary between families, each family building its own copy of a package
+- On Linux, Unreal modules build with the engine SDK's clang and libc++
+- Rhino SDK headers pass `std::shared_ptr` and `std::vector`, so Rhino code links the system libc++ Rhino loads, never a private copy
+- Standard library types cross no boundary between toolchains, each toolchain building its own copy of a package
 - Code inside a host's tree follows that host's dialect: its containers, naming, and macros, with exceptions and RTTI off where it sets them off
 - Metal shading units (`.metal`) take clang-format and the C++ section labels
-- Use `references/hosts.md` for each family and dialect
+- Use `references/hosts.md` for each toolchain and dialect
 
 ### [13.1]-[OBJECTIVE_CPP]
 
-Objective-C++ units build in `xcode` under ARC, follow every rule above, and hold Objective-C objects in C++ types:
+Objective-C++ units build with Apple clang under ARC (`-fobjc-arc`), follow every rule above, and hold Objective-C objects in C++ types:
 - Objective-C objects a C++ member holds are strong references: copying its value retains, and its destructor releases
 - References back to an owner are `__weak` members, which read `nil` once that owner ends, loaded once into a strong local per scope
 - Core Foundation results of a `Create` or `Copy` function enter ARC through `CFBridgingRelease`
@@ -470,8 +470,8 @@ Objective-C++ units build in `xcode` under ARC, follow every rule above, and hol
 
 ### [13.2]-[RHINO]
 
-Rhino code builds in `xcode` against `rhino_sdk_cpp`'s newest tag, which mise installs at `RHINO_SDK_CPP_ROOT` apart from RhinoCommon's NuGet pin, so native features run in the tag's Rhino version, at its service release or later:
-- SDK headers enter as system headers through the imported target's precompiled header, never a wrapper header
+Rhino code builds with Apple clang against the C++ SDK of the Rhino version it targets, and runs in that version at the SDK's service release or later:
+- SDK headers enter as system headers through a precompiled header or force-includes, never a wrapper header
 - Units are Objective-C++ with `-fno-operator-names`, which the SDK's `Base.xcconfig` sets to keep `or` from being a reserved word
 - Native code covers what RhinoCommon cannot reach, and a capability C# reaches stays in C#
 - SDK types (`ON_3dPoint`, `ON_wString`, `ON_SimpleArray`) appear at SDK calls and convert to C face aggregates in one unit per concept
@@ -485,35 +485,35 @@ Rhino code builds in `xcode` against `rhino_sdk_cpp`'s newest tag, which mise in
 Unreal code follows its engine:
 - Plug-in code takes engine containers, `F`, `U`, `A`, `T`, `E`, and `I` prefixes, reflection macros, and C++20 without RTTI
 - Unreal Build Tool compiles Mac modules as Objective-C++ with `-fexceptions` and Linux modules with `-fno-exceptions`
-- Portable packages a plug-in builds are named in its `.uplugin` `nx.packages`, and engine types convert at the plug-in's calls into them
+- Engine types convert at a plug-in's calls into the portable packages it builds
 - Use `cpp:unreal` for debugging, Hot Reload, and logs of a running engine
 
 ## [14]-[C_ABI]
 
 C faces are plain C headers, one per concept beside its units (`<concept>/<concept>.h`), as ClangSharp generates C# from them as freestanding C17:
-- Headers include `<stdint.h>`, `<stddef.h>`, or their package's `"scripting/scripting.h"` alone and wrap declarations in `extern "C"` under `__cplusplus`
-- Package includes name their path from the package folder (`"scripting/handles.hpp"`), the base directory of its header file sets
-- `install(TARGETS)` puts the face file set under `${CMAKE_INSTALL_INCLUDEDIR}/<package>`, which exported targets and `.cps` files name as their include directory
-- `scripting.h` holds the status, session, and aggregates every concept reads
+- Headers include `<stdint.h>`, `<stddef.h>`, or the face header every concept reads alone, and wrap declarations in `extern "C"` under `__cplusplus`
+- One face header holds the status, session, handle, and aggregates every concept reads
 - Headers enter `.mm` units and the generator alone, as a nullability qualifier is a `-Wnullability-extension` finding in a plain C or C++ unit
-- Parameters are fixed-width integers, `double`, enumerations, nullability-qualified pointers, and plain aggregates of them
+- Parameters are fixed-width integers, `double`, SDK `float` fields (`ON_2fPoint`), enumerations, nullability-qualified pointers, and aggregates of them
 - `bool`, `char`, `long`, and `wchar_t` stay out, as their width, signedness, or C# mapping varies
 - Entries carry `__attribute__((nothrow))` and a nullability qualifier on each pointer level, no other attribute, and return the package status
 - Definitions in `.mm` units state `noexcept`, as `-Wmissing-exception-spec` reports a definition dropping the `nothrow` of its declaration
-- Shared libraries export `rasm_*` alone through the link options of `.config/cmake/package.cmake`, so entries keep default visibility
+- Shared libraries export the face prefix alone through the link step (`-exported_symbol,_<prefix>_*` on Darwin, a version script on ELF), so entries keep default visibility
 - Results leave through `_Nonnull` out parameters, and no text crosses, as C# adds the subject
-- Names are `rasm_<package>_<operation>` for entries, `Rasm<Package><Kind>` for types, and `RASM_<PACKAGE>_<NAME>` for macros
-- Enumerators take their enumeration's name as prefix (`RasmRhinoStatusDone`), as C enumerators share one scope
+- Names take one library prefix: `<prefix>_<concept>_<object>_<verb>` for entries, `<Prefix><Kind>` for types, and `<PREFIX>_<NAME>` for macros
+- Queries end in `_read`, objects precede verbs, and an entry creating an SDK object takes the SDK's verb (`make`)
+- Enumerators take their enumeration's name as prefix (`NativeStatusDone`), as C enumerators share one scope
 - Status is one plain enumeration, as Clang treats every enumeration as closed, and each refusal enumerator takes its status enumerator's value
-- Pointer and count pairs become `std::span` values inside their entry, in one `#pragma clang unsafe_buffer_usage` region per entry
-- Helpers take spans, as `custom-nullable-pointer` refuses a helper's pointer parameter
+- Pointer and count pairs become `std::span` values through one function template holding the library's one `#pragma clang unsafe_buffer_usage` region
+- That template refuses `Invalid` for a null pointer with a nonzero count, and every other helper takes the span
 - Aggregates mirroring an SDK type (`ON_3dPoint`, `ON_UUID`, `ON_Xform`) assert size, alignment, and field offsets in the converting unit
-- Engine objects cross as `{uint32_t index; uint32_t generation;}` handles into a pool whose generations start at 1
+- Engine objects cross as `{uint32_t index; uint32_t generation;}` handles, one struct per kind, into a pool whose generations start at 1
 - Zeroed handles name nothing, and a stale handle returns `Missing`
 - Callbacks are an `on(context, event)` entry and a `released(context)` entry, and `released` runs exactly once per registration answering `Done`
 - Contexts pass to native code only when their registering entry answers `Done`, and a refusal leaves C# owning and freeing its context
 - Pools are read again after each callback, as a callback can remove what its caller held
-- `RASM_<PACKAGE>_ABI` states the face version, and the opening entry refuses `Unsupported` on a mismatch
+- `<PREFIX>_ABI` states the face version, and the opening entry refuses `Unsupported` on a mismatch
+- Entries run on the host's main thread, and a pool another thread reaches stays behind a mutex
 - No C++ or Objective-C exception crosses an entry, and Metal objects cross unretained, valid for the call
 - Use `references/c-abi.md` for exports, layout asserts, status, callbacks, handles, spans, and threads
 
@@ -527,34 +527,34 @@ C faces are plain C headers, one per concept beside its units (`<concept>/<conce
 extern "C" {
 #endif
 
-typedef enum RasmRhinoStatus {
-    RasmRhinoStatusDone,
-    RasmRhinoStatusDeclined,
-    RasmRhinoStatusMissing,
-    RasmRhinoStatusInvalid,
-    RasmRhinoStatusOutside,
-    RasmRhinoStatusMismatched,
-    RasmRhinoStatusUnsupported,
-} RasmRhinoStatus;
+typedef enum NativeStatus {
+    NativeStatusDone,
+    NativeStatusDeclined,
+    NativeStatusMissing,
+    NativeStatusInvalid,
+    NativeStatusOutside,
+    NativeStatusMismatched,
+    NativeStatusUnsupported,
+} NativeStatus;
 
-typedef struct RasmRhinoMetal {
+typedef struct NativeMetal {
     void* _Nonnull device;
     void* _Nonnull queue;
-} RasmRhinoMetal;
+} NativeMetal;
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_metal(void* _Nonnull pipeline, RasmRhinoMetal* _Nonnull metal);
+__attribute__((nothrow)) NativeStatus native_display_metal_read(void* _Nonnull pipeline, NativeMetal* _Nonnull metal);
 
 #ifdef __cplusplus
 }
 #endif
 ```
 
-`display.h` declares `rasm_rhino_display_metal`, and the block repeats the status of `scripting.h` to stand alone. The entry writes its pipeline's Metal device and command queue at +0, which exist with or without a frame, and refuses `Unsupported` where the pipeline draws on another technology. Rhino's encoder stays off the face, as no SDK declaration states its pass format, and passes Rasm encodes on Rhino's device composite into its frame through `CRhinoDisplayEngine::DrawBitmap` with `PixelFormat::RGBA16F` or `RGBA32F`.
+Display faces declare `native_display_metal_read`, and the block repeats the shared status to stand alone. The entry writes its pipeline's Metal device and command queue at +0, which exist with or without a frame, and refuses `Unsupported` where the pipeline draws on another technology. Rhino's encoder stays off the face, as no SDK declaration states its pass format, and passes a plug-in encodes on Rhino's device composite into its frame through `CRhinoDisplayEngine::DrawBitmap` with `PixelFormat::RGBA16F` or `RGBA32F`.
 
 ## [15]-[NUMERICS]
 
 Numeric facts come from the host, package, or standard header that states them:
-- Every family compiles `-ffp-contract=off`, and `a * b + c` rounds twice on every build, `std::fma(a, b, c)` fusing where a formula wants it
+- Every build compiles `-ffp-contract=off`, and `a * b + c` rounds twice on every build, `std::fma(a, b, c)` fusing where a formula wants it
 - `-ffast-math` stays off, keeping NaN, infinity, and signed zero as IEEE 754 states them
 - Constants come from `<numbers>` (`std::numbers::pi_v<T>`), never a literal
 - Tolerances and unit scales come from the document (`CRhinoDoc::AbsoluteTolerance()`), and computed values compare within a tolerance

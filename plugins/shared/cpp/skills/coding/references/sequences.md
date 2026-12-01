@@ -15,7 +15,7 @@ Algorithms take the key each comparison reads as a projection, and a key costing
 #include <span>
 #include <vector>
 
-namespace rasm::rhino {
+namespace native {
 
 struct Point3d {
     double x;
@@ -69,7 +69,7 @@ Reductions take their named algorithm, and a result no algorithm names folds thr
 #include <optional>
 #include <span>
 
-namespace rasm::imaging {
+namespace imaging {
 
 struct Moments {
     std::uint64_t count;
@@ -100,7 +100,7 @@ static_assert(variance(moments_of(std::array{1.0F, 2.0F, 3.0F})) == 1.0);
 - `fold_left` takes no projection, so a member's sum folds over `std::views::transform(&T::member)`, where `count_if`, `any_of`, `contains`, `find`, `max_element`, and `minmax` each take one
 - Accumulators take the type `f(seed, element)` returns, so `std::plus{}` sums `double` samples from an `int` seed in `double`, where `std::accumulate` keeps its seed's type and truncates each partial sum
 - Channels of `std::uint8_t` sum in `int` from any seed no wider than `int`, which one 4096 × 2160 channel at full scale overflows, so a seed states its sum's width (`std::uint64_t{0}`)
-- `std::ranges::max`, `min`, and `minmax` copy their result and assert a non-empty range, trapping in every Rasm build, so a range that can be empty takes `max_element` tested against `end()`
+- `std::ranges::max`, `min`, and `minmax` copy their result and assert a non-empty range, trapping in every hardened build, so a range that can be empty takes `max_element` tested against `end()`
 
 ## [03]-[PIPELINES]
 
@@ -112,7 +112,7 @@ Views run each stage per element as a consumer pulls it, and one `std::ranges::t
 #include <span>
 #include <vector>
 
-namespace rasm::geometry {
+namespace geometry {
 
 struct Point3d {
     double x;
@@ -159,7 +159,7 @@ Positions come from zipping a range with its indices, neighbors from the `adjace
 #include <tuple>
 #include <vector>
 
-namespace rasm::rhino {
+namespace native {
 
 struct Point3d {
     double x;
@@ -200,7 +200,7 @@ constexpr auto batches(std::span<const std::uint32_t> materials) -> std::vector<
 - Closed `ON_Polyline`s repeat their start point at the end (`ON_Polyline::IsClosed`), so `pairwise` over one yields its closing segment with the rest
 - `chunk_by` splits between neighbors its predicate rejects, so one run per key reads input grouped by that key
 - Ranges of one type concatenate as a `std::array` of views under `std::views::join`, where `concat` builds under LLVM 23 alone
-- Units the `llvm` family alone builds take `std::views::enumerate`, whose index is the signed `range_difference_t`, and `std::views::stride`
+- Code LLVM alone builds takes `std::views::enumerate`, whose index is the signed `range_difference_t`, and `std::views::stride`
 
 ## [05]-[MOVES]
 
@@ -211,7 +211,7 @@ Elements leave an owned sequence through `std::views::as_rvalue`, which makes ea
 #include <ranges>
 #include <vector>
 
-namespace rasm::imaging {
+namespace imaging {
 
 struct Tile {
     std::uint32_t index;

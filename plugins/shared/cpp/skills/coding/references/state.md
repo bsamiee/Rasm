@@ -21,7 +21,7 @@ Transitions take a state by value and return its successor, and `std::ranges::fo
 #include <utility>
 #include <vector>
 
-namespace rasm::imaging {
+namespace imaging {
 
 struct Node {
     std::vector<std::size_t> inputs;
@@ -90,7 +90,7 @@ cached upload: Digest -> Cache -> (expected<Table>, Cache)
 #include <type_traits>
 #include <utility>
 
-namespace rasm::imaging {
+namespace imaging {
 
 enum class Refusal : std::uint8_t {
     Declined,
@@ -144,7 +144,7 @@ Engines are host objects (a Rhino user interface object or widget) holding one s
 #include <utility>
 #include <variant>
 
-namespace rasm::rhino {
+namespace native {
 
 struct Point {
     double x;
@@ -255,7 +255,7 @@ Indefinite loops advance a state until a run-time condition holds, and their mod
 #include <utility>
 #include <vector>
 
-namespace rasm::rhino {
+namespace native {
 
 struct HalfEdge {
     std::uint32_t next;

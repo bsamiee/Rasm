@@ -9,7 +9,7 @@ States are snapshots, and a transition takes the current snapshot by value and r
 ```cpp
 #include <cstdint>
 
-namespace rasm::rhino {
+namespace native {
 
 struct Point {
     double x;
@@ -58,7 +58,7 @@ Values compare by every field, and an entity keeps one identity across successiv
 #include <optional>
 #include <utility>
 
-namespace rasm::rhino {
+namespace native {
 
 struct Point {
     double x;
@@ -114,7 +114,7 @@ Versions one thread replaces while another reads sit in an `immer::atom`, as ass
 
 #include <cstdint>
 
-namespace rasm::rhino {
+namespace native {
 
 struct Point {
     double x;
@@ -158,7 +158,7 @@ Rhino's main thread adds an arch's outline as it creates the arch and removes it
 - Publishes racing a removal run again against the version lacking the arch and drop its outline
 - Functions passed to `update` hold no effect and no costly step, as a conflict runs them again, and the solver builds before it publishes
 - Under the default memory policy, `load`, `store`, and each publish take a spinlock that yields its thread (`spinlock_policy`)
-- `IMMER_NO_THREAD_SAFETY` turns reference counts and that lock off, the atom's thread safety with them, and Rasm builds leave it undefined
+- `IMMER_NO_THREAD_SAFETY` turns reference counts and that lock off, the atom's thread safety with them, and builds leave it undefined
 - `immer::atom` deletes copy and move, so its owner stays at the one address both threads hold
 - Neither libc++ declares `std::atomic<std::shared_ptr<T>>`, each `<version>` leaving `__cpp_lib_atomic_shared_ptr` commented out
 - `std::atomic_load` over a `std::shared_ptr`, deprecated since C++20, locks one of libc++'s global mutexes (`__get_sp_mut`)
@@ -198,7 +198,7 @@ Each change to a persistent container returns a new version sharing every unchan
 #include <utility>
 #include <vector>
 
-namespace rasm::rhino {
+namespace native {
 
 struct Point {
     double x;

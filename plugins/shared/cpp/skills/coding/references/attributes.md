@@ -4,44 +4,44 @@ Covers attributes declarations take and keep out, each with the check, pass, or 
 
 ## [01]-[RULES]
 
-Declarations carry each required attribute wherever its case holds, and an attribute neither table names stays off Rasm declarations:
+Declarations carry each required attribute wherever its case holds, and an attribute neither table names stays off every declaration:
 - Rows hold attributes Apple clang 21.0.0 and LLVM 23.1.6 both implement in one spelling, as shared packages build under both
 - Standard attributes take `[[...]]`, and Clang and GCC attributes take `[[clang::...]]` and `[[gnu::...]]`
 - Thread-safety attributes take the GNU spelling `__attribute__((...))`, as `guarded_by`, `pt_guarded_by`, and `locks_excluded` have no other
 - Clang parses a class member's GNU attributes after the class body and `[[...]]` in place, so a GNU argument alone names a member declared below
 - C face headers take the GNU spelling, as ClangSharp parses them as C17, which has no `[[...]]` syntax
 - `vector_size` takes the GNU spelling GCC's and Clang's vector documentation writes
-- Readers Clang leaves off (`-Wmissing-noreturn`, `-Wthread-safety`, `-Wfunction-effects`) come from the warning set of `.config/cmake/package.cmake`
+- Readers Clang leaves off (`-Wmissing-noreturn`, `-Wthread-safety`, `-Wfunction-effects`) join the warning flags every target compiles with
 - Units built outside that set (an Unreal module) leave those attributes unchecked
 
 ## [02]-[REQUIRED]
 
 Each attribute states a fact its reader checks or acts on, and a bare name takes the GNU spelling `__attribute__((<name>))`:
 
-| [INDEX] | [ATTRIBUTE]                         | [DECLARATION]                                    | [READER]                                        |
-| :-----: | :---------------------------------- | :----------------------------------------------- | :---------------------------------------------- |
-|  [01]   | `[[clang::lifetimebound]]`          | Parameter a result can refer to                  | `-Wdangling`                                    |
-|  [02]   | `[[clang::lifetime_capture_by(p)]]` | Parameter a call stores into parameter `p`       | `-Wdangling-capture`                            |
-|  [03]   | `[[gsl::Pointer]]`                  | Class viewing storage another object owns        | `-Wdangling-gsl`                                |
-|  [04]   | `[[gsl::Owner]]`                    | Class owning storage a view constructs over      | `-Wdangling-gsl`                                |
-|  [05]   | `= delete("<reason>")`              | Deleted function                                 | Call diagnostic quoting it                      |
-|  [06]   | `[[noreturn]]`                      | Function no path returns from                    | `-Wmissing-noreturn`                            |
-|  [07]   | `[[clang::trivial_abi]]`            | Hand-written owner whose address nothing records | Calling convention                              |
-|  [08]   | `[[clang::flag_enum]]`              | Enumeration combining enumerators bitwise        | `-Wflag-enum`, `-Wswitch`, `-Wassign-enum`      |
-|  [09]   | `noexcept [[clang::nonblocking]]`   | Frame path sending no Objective-C message        | `-Wfunction-effects`                            |
-|  [10]   | `[[clang::musttail]]`               | Tail call in recursion an input deepens          | Error where no tail call fits                   |
-|  [11]   | `[[gnu::cold]]`                     | Function holding cold work a hot path calls      | Branch weights                                  |
-|  [12]   | `guarded_by(m)`                     | Data member mutex `m` guards                     | `-Wthread-safety`                               |
-|  [13]   | `pt_guarded_by(m)`                  | Pointer member whose target `m` guards           | `-Wthread-safety`                               |
-|  [14]   | `requires_capability(m)`            | Member function its callers run holding `m`      | `-Wthread-safety`                               |
-|  [15]   | `locks_excluded(m)`                 | Member function locking `m`                      | `-Wthread-safety`                               |
-|  [16]   | `capability("mutex")`               | Lock type libc++ leaves unannotated              | `-Wthread-safety`                               |
-|  [17]   | `scoped_lockable`                   | Guard holding such a lock for its scope          | `-Wthread-safety`                               |
-|  [18]   | `acquire_capability`                | Member locking such a lock                       | `-Wthread-safety`                               |
-|  [19]   | `release_capability`                | Member unlocking such a lock                     | `-Wthread-safety`                               |
-|  [20]   | `vector_size(n)`                    | Lane type of a SIMD kernel                       | Code generation                                 |
-|  [21]   | `nothrow`                           | C face entry                                     | Exception specification, `custom-c-export`      |
-|  [22]   | `_Nonnull`, `_Nullable`             | Each pointer level of a C face header            | `custom-c-export`, `-Wnullability-completeness` |
+| [INDEX] | [ATTRIBUTE]                         | [DECLARATION]                                    | [READER]                                   |
+| :-----: | :---------------------------------- | :----------------------------------------------- | :----------------------------------------- |
+|  [01]   | `[[clang::lifetimebound]]`          | Parameter a result can refer to                  | `-Wdangling`                               |
+|  [02]   | `[[clang::lifetime_capture_by(p)]]` | Parameter a call stores into parameter `p`       | `-Wdangling-capture`                       |
+|  [03]   | `[[gsl::Pointer]]`                  | Class viewing storage another object owns        | `-Wdangling-gsl`                           |
+|  [04]   | `[[gsl::Owner]]`                    | Class owning storage a view constructs over      | `-Wdangling-gsl`                           |
+|  [05]   | `= delete("<reason>")`              | Deleted function                                 | Call diagnostic quoting it                 |
+|  [06]   | `[[noreturn]]`                      | Function no path returns from                    | `-Wmissing-noreturn`                       |
+|  [07]   | `[[clang::trivial_abi]]`            | Hand-written owner whose address nothing records | Calling convention                         |
+|  [08]   | `[[clang::flag_enum]]`              | Enumeration combining enumerators bitwise        | `-Wflag-enum`, `-Wswitch`, `-Wassign-enum` |
+|  [09]   | `noexcept [[clang::nonblocking]]`   | Frame path sending no Objective-C message        | `-Wfunction-effects`                       |
+|  [10]   | `[[clang::musttail]]`               | Tail call in recursion an input deepens          | Error where no tail call fits              |
+|  [11]   | `[[gnu::cold]]`                     | Function holding cold work a hot path calls      | Branch weights                             |
+|  [12]   | `guarded_by(m)`                     | Data member mutex `m` guards                     | `-Wthread-safety`                          |
+|  [13]   | `pt_guarded_by(m)`                  | Pointer member whose target `m` guards           | `-Wthread-safety`                          |
+|  [14]   | `requires_capability(m)`            | Member function its callers run holding `m`      | `-Wthread-safety`                          |
+|  [15]   | `locks_excluded(m)`                 | Member function locking `m`                      | `-Wthread-safety`                          |
+|  [16]   | `capability("mutex")`               | Lock type libc++ leaves unannotated              | `-Wthread-safety`                          |
+|  [17]   | `scoped_lockable`                   | Guard holding such a lock for its scope          | `-Wthread-safety`                          |
+|  [18]   | `acquire_capability`                | Member locking such a lock                       | `-Wthread-safety`                          |
+|  [19]   | `release_capability`                | Member unlocking such a lock                     | `-Wthread-safety`                          |
+|  [20]   | `vector_size(n)`                    | Lane type of a SIMD kernel                       | Code generation                            |
+|  [21]   | `nothrow`                           | C face entry                                     | Exception specification, query check       |
+|  [22]   | `_Nonnull`, `_Nullable`             | Each pointer level of a C face header            | Query check, `-Wnullability-completeness`  |
 
 - `-Wmissing-noreturn` reports a function that could carry `[[noreturn]]`, and `-Winvalid-noreturn` one carrying it that can return
 - `-Wflag-enum` reports an enumerator outside the union of the single-bit enumerators, and `-Wswitch` and `-Wassign-enum` accept a constant combining them
@@ -49,7 +49,7 @@ Each attribute states a fact its reader checks or acts on, and a bare name takes
 
 ## [03]-[BANNED]
 
-Banned forms take the form beside them, and `custom-attribute-ban` reports each one a query can read:
+Banned forms take the form beside them, and a query check reports each one a matcher can read:
 
 | [INDEX] | [BANNED]                                                                              | [IN_PLACE]                                      |
 | :-----: | :------------------------------------------------------------------------------------ | :---------------------------------------------- |
@@ -81,7 +81,7 @@ Banned forms take the form beside them, and `custom-attribute-ban` reports each 
 |  [26]   | `gnu::packed`                                                                         | Fields in descending alignment                  |
 |  [27]   | `gnu::constructor`, `gnu::destructor`                                                 | Face's opening entry                            |
 
-- `[[nodiscard]]`: `bugprone-unused-return-value` reports each discarded result of a `rasm::` function or outcome type, where the attribute lets `(void)` discard
+- `[[nodiscard]]`: `bugprone-unused-return-value` reports each discarded result of a project function or outcome type, where the attribute lets `(void)` discard
 - `[[maybe_unused]]`: it silences `-Wunused-*` over a declaration that goes, and `_` names a discarded binding on both compilers
 - `[[fallthrough]]`: arms return their value, cases sharing an arm list their labels together with no statement between, and `-Wimplicit-fallthrough` reports the rest
 - `[[deprecated]]`: a removal deletes every mention and rebuilds each consumer in one change, leaving no declaration to warn from
@@ -93,27 +93,27 @@ Banned forms take the form beside them, and `custom-attribute-ban` reports each 
 - `gnu::nonnull`: a null argument becomes undefined behavior the optimizer reads, where Clang emits no `nonnull` for a `_Nonnull` pointer
 - `_Null_unspecified` leaves a pointer undecided, `_Nullable_result` serves Swift's importer alone, and `assume_nonnull` makes each unqualified pointer `_Nonnull` silently
 - `enum_extensibility`: Clang treats an enumeration without it as closed, `closed` restating that default
-- `visibility`: the link step's export list (`-exported_symbol,_rasm_*`, an ELF version script) states exports
+- `visibility`: the link step's export list (`-exported_symbol,_<prefix>_*`, an ELF version script) states exports
 - `nothrow` outside a face: `noexcept` states the same exception specification in the language
 - Suppressions: each silences a check over the code it flags, and `unsafe_buffer_usage` on a function silences `-Wunsafe-buffer-usage` inside it
-- `clang::uninitialized`: it reopens reads of indeterminate stack values the `-ftrivial-auto-var-init` of `.config/cmake/hardening.cmake` closes, and neither compiler implements `[[indeterminate]]`
+- `clang::uninitialized`: it reopens reads of indeterminate stack values the toolchain's `-ftrivial-auto-var-init` closes, and neither compiler implements `[[indeterminate]]`
 - `lifetime_capture_by` special entities: Apple clang 21 spells them as arguments alone, and LLVM 23 reports that form under `-Wdeprecated-attributes`
 - `clang::noescape`: ownership's parameter forms state that a reference or view parameter is read before return, and marking some implies the rest escape
 - `clang::nonallocating`: a `std::mutex` lock is a call to a function defined elsewhere, which it refuses as `nonblocking` does, leaving function-local `static` variables its one difference
 - `clang::blocking`, `clang::allocating`: they disable inference alone, and an unconstrained function states nothing
 - `acquired_before`, `acquired_after`: a locked call holds one mutex, so no order exists to state
-- `[[no_unique_address]]`: Clang ignores it on MSVC targets and `msvc::no_unique_address` on the others, and no spelling serves every family
-- `[[carries_dependency]]`: it pairs with `memory_order_consume`, an order Rasm code never names
+- `[[no_unique_address]]`: Clang ignores it on MSVC targets and `msvc::no_unique_address` on the others, and no spelling serves every compiler
+- `[[carries_dependency]]`: it pairs with `memory_order_consume`, an order no code here names
 - `gnu::packed`: it misaligns members, and `-Waddress-of-packed-member` reports a reference bound to one
 - `gnu::constructor`: it runs at load, before any entry can return a status
-- Use `references/checks.md` for the forms `custom-attribute-ban` cannot read
+- Use `references/checks.md` for the forms a query check cannot read
 
 ## [04]-[LIFETIMES]
 
 Parameters a result can refer to carry `[[clang::lifetimebound]]` after their declarator, and the object parameter carries it after the member's qualifiers and `noexcept`, before a trailing return type:
 
 ```cpp
-namespace rasm::geometry {
+namespace geometry {
 
 struct Point3d {
     double x;
@@ -174,7 +174,7 @@ Frame paths, the functions a host calls each frame and every function they call,
 #include <ranges>
 #include <span>
 
-namespace rasm::geometry {
+namespace geometry {
 
 struct Point3d {
     double x;

@@ -1,10 +1,10 @@
 # [C_ABI]
 
-Covers the C face a native package exports and the C# ClangSharp generates from it, from header to callback.
+Covers the C face a native library exports to a managed host and the C# ClangSharp generates from it, from header to callback.
 
 ## [01]-[FACE]
 
-Face headers are plain C that ClangSharp's C17 parse and the package's Objective-C++ units both read, and `scripting.h` declares what every other face header of `rasm-rhino` includes it for:
+Face headers are plain C that ClangSharp's C17 parse and the library's Objective-C++ units both read, and one face header declares what every other face header includes it for:
 
 ```c
 #pragma once
@@ -16,44 +16,44 @@ Face headers are plain C that ClangSharp's C17 parse and the package's Objective
 extern "C" {
 #endif
 
-#define RASM_RHINO_ABI UINT32_C(1)
+#define NATIVE_ABI UINT32_C(1)
 
-typedef struct RasmRhinoUuid {
+typedef struct NativeUuid {
     uint32_t data1;
     uint16_t data2;
     uint16_t data3;
     uint8_t data4[8];
-} RasmRhinoUuid;
+} NativeUuid;
 
-typedef enum RasmRhinoStatus {
-    RasmRhinoStatusDone,
-    RasmRhinoStatusDeclined,
-    RasmRhinoStatusMissing,
-    RasmRhinoStatusInvalid,
-    RasmRhinoStatusOutside,
-    RasmRhinoStatusMismatched,
-    RasmRhinoStatusUnsupported,
-} RasmRhinoStatus;
+typedef enum NativeStatus {
+    NativeStatusDone,
+    NativeStatusDeclined,
+    NativeStatusMissing,
+    NativeStatusInvalid,
+    NativeStatusOutside,
+    NativeStatusMismatched,
+    NativeStatusUnsupported,
+} NativeStatus;
 
-typedef struct RasmRhinoSession RasmRhinoSession;
+typedef struct NativeSession NativeSession;
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_open(uint32_t abi, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session);
+__attribute__((nothrow)) NativeStatus native_open(uint32_t abi, NativeUuid product, NativeSession* _Nullable* _Nonnull session);
 
-__attribute__((nothrow)) void rasm_rhino_close(RasmRhinoSession* _Nonnull session);
+__attribute__((nothrow)) void native_close(NativeSession* _Nonnull session);
 
 #ifdef __cplusplus
 }
 #endif
 ```
 
-`RasmRhinoSession` stays incomplete in C, so C# holds a `RasmRhinoSession*` it passes to each entry and never reads, and the package's internal session header defines it as the owner of every engine pool. `product` is the calling plug-in's id, from which the session derives the class identities it registers, so each product's copy of the dylib claims classes of its own.
-- Exports are a link fact `.config/cmake/package.cmake` states and the header never does, so `nm -gU` lists `_rasm_*` entries alone
+`NativeSession` stays incomplete in C, so C# holds a `NativeSession*` it passes to each entry and never reads, and the library's internal session header defines it as the owner of every engine pool. `product` is the calling plug-in's id, from which the session derives the class identities it registers, so each product's copy of the library claims classes of its own.
+- Exports are a link fact the header never states, so `nm -gU` lists `_native_*` entries alone
 - Visibility stays default, as an `ld` export list keeps the global symbols it names and exports no symbol compiled hidden
-- `RASM_RHINO_ABI` increments with each change to a face declaration's meaning or layout, and C# passes its generated constant to `rasm_rhino_open`
+- `NATIVE_ABI` increments with each change to a face declaration's meaning or layout, and C# passes its generated constant to `native_open`
 - Entries decode each enumeration C# passes through the switch `types.md` shows and refuse `Invalid` past its enumerators, as C# casts any integer to an enumeration
 - Use `references/attributes.md` for the attributes a face declaration carries
 
-`rasm_rhino_open` refuses `Unsupported` unless the face C# was generated from and the SDK the package compiled against match what runs, and `Invalid` for a nil product id:
+`native_open` refuses `Unsupported` unless the face C# was generated from and the SDK the library compiled against match what runs, and `Invalid` for a nil product id:
 
 ```cpp rhino
 #include <rhinoSdkPlugInDeclare.h>
@@ -67,115 +67,93 @@ __attribute__((nothrow)) void rasm_rhino_close(RasmRhinoSession* _Nonnull sessio
 
 extern "C" {
 
-#define RASM_RHINO_ABI UINT32_C(1)
+#define NATIVE_ABI UINT32_C(1)
 
-typedef struct RasmRhinoUuid {
+typedef struct NativeUuid {
     uint32_t data1;
     uint16_t data2;
     uint16_t data3;
     uint8_t data4[8];
-} RasmRhinoUuid;
+} NativeUuid;
 
-typedef enum RasmRhinoStatus {
-    RasmRhinoStatusDone,
-    RasmRhinoStatusDeclined,
-    RasmRhinoStatusMissing,
-    RasmRhinoStatusInvalid,
-    RasmRhinoStatusOutside,
-    RasmRhinoStatusMismatched,
-    RasmRhinoStatusUnsupported,
-} RasmRhinoStatus;
+typedef enum NativeStatus {
+    NativeStatusDone,
+    NativeStatusDeclined,
+    NativeStatusMissing,
+    NativeStatusInvalid,
+    NativeStatusOutside,
+    NativeStatusMismatched,
+    NativeStatusUnsupported,
+} NativeStatus;
 
-typedef struct RasmRhinoSession RasmRhinoSession;
+typedef struct NativeSession NativeSession;
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_open(uint32_t abi, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session);
+__attribute__((nothrow)) NativeStatus native_open(uint32_t abi, NativeUuid product, NativeSession* _Nullable* _Nonnull session);
 
-__attribute__((nothrow)) void rasm_rhino_close(RasmRhinoSession* _Nonnull session);
+__attribute__((nothrow)) void native_close(NativeSession* _Nonnull session);
 }
 
-struct RasmRhinoSession {
+struct NativeSession {
     ON_UUID product;
 };
 
-namespace rasm::rhino {
+namespace native {
 
 namespace {
 
 enum class Refusal : std::uint8_t {
-    Declined = RasmRhinoStatusDeclined,
-    Missing = RasmRhinoStatusMissing,
-    Invalid = RasmRhinoStatusInvalid,
-    Outside = RasmRhinoStatusOutside,
-    Mismatched = RasmRhinoStatusMismatched,
-    Unsupported = RasmRhinoStatusUnsupported,
+    Declined = NativeStatusDeclined,
+    Missing = NativeStatusMissing,
+    Invalid = NativeStatusInvalid,
+    Outside = NativeStatusOutside,
+    Mismatched = NativeStatusMismatched,
+    Unsupported = NativeStatusUnsupported,
 };
 
-constexpr auto status_of(const std::expected<void, Refusal>& result) noexcept -> RasmRhinoStatus { return result ? RasmRhinoStatusDone : static_cast<RasmRhinoStatus>(result.error()); }
+constexpr auto status_of(const std::expected<void, Refusal>& result) noexcept -> NativeStatus { return result ? NativeStatusDone : static_cast<NativeStatus>(result.error()); }
 
 template <typename Owned, typename Out>
     requires std::assignable_from<Out&, Owned*>
-auto status_of(std::expected<std::unique_ptr<Owned>, Refusal> result, Out& out) noexcept -> RasmRhinoStatus {
+auto status_of(std::expected<std::unique_ptr<Owned>, Refusal> result, Out& out) noexcept -> NativeStatus {
     return status_of(std::move(result).transform([&out](std::unique_ptr<Owned> owned) noexcept { out = owned.release(); }));
 }
 
-auto open_session(std::uint32_t abi, const ON_UUID& product) -> std::expected<std::unique_ptr<RasmRhinoSession>, Refusal> {
-    return abi != RASM_RHINO_ABI || RhinoSdkVersion() != RHINO_SDK_VERSION || RhinoSdkServiceRelease() < RHINO_SDK_SERVICE_RELEASE ? std::unexpected{Refusal::Unsupported}
+auto open_session(std::uint32_t abi, const ON_UUID& product) -> std::expected<std::unique_ptr<NativeSession>, Refusal> {
+    return abi != NATIVE_ABI || RhinoSdkVersion() != RHINO_SDK_VERSION || RhinoSdkServiceRelease() < RHINO_SDK_SERVICE_RELEASE ? std::unexpected{Refusal::Unsupported}
            : ON_UuidIsNil(product) ? std::unexpected{Refusal::Invalid}
-                                   : std::expected<std::unique_ptr<RasmRhinoSession>, Refusal>{std::make_unique<RasmRhinoSession>(product)};
+                                   : std::expected<std::unique_ptr<NativeSession>, Refusal>{std::make_unique<NativeSession>(product)};
 }
 
 }
 
+extern "C" NativeStatus native_open(uint32_t abi, NativeUuid product, NativeSession* _Nullable* _Nonnull session) noexcept {
+    return status_of(open_session(abi, std::bit_cast<ON_UUID>(product)), *session);
 }
 
-RasmRhinoStatus rasm_rhino_open(uint32_t abi, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session) noexcept {
-    return rasm::rhino::status_of(rasm::rhino::open_session(abi, std::bit_cast<ON_UUID>(product)), *session);
-}
+extern "C" void native_close(NativeSession* _Nonnull session) noexcept { const std::unique_ptr<NativeSession> closed{session}; }
 
-void rasm_rhino_close(RasmRhinoSession* _Nonnull session) noexcept { std::default_delete<RasmRhinoSession>{}(session); }
+}
 ```
 
-C++ blocks restate inside `extern "C"` the face declarations their unit includes from `"scripting/scripting.h"`, and what they read from the package's internal headers, which a block defining a face entry defines in an anonymous namespace, so each block compiles alone. `Refusal` and `status_of` lower outcomes onto the status as `results.md` describes, and the `status_of` overload taking a `std::unique_ptr` releases its object into the out parameter on `Done` alone. Rhino loads a `.rhp` built against its exact SDK version and a service release at most its own, reading both from the exports `RHINO_PLUG_IN_DECLARE` writes, and a dylib C# loads skips that check, so `open_session` repeats it:
+Blocks restate inside `extern "C"` the face declarations their unit includes from the shared face header, and what they read from the library's internal headers, which a block defining a face entry defines in an anonymous namespace, so each block compiles alone. Entries are defined `extern "C"` inside the library's namespace, as C linkage names one function from every namespace declaring it. `Refusal` and `status_of` lower outcomes onto the status as `results.md` describes, and the `status_of` overload taking a `std::unique_ptr` releases its object into the out parameter on `Done` alone. `native_close` adopts the pointer `native_open` released into a `std::unique_ptr` that ends as the entry returns, the one place the session is deleted. Rhino loads a `.rhp` built against its exact SDK version and a service release at most its own, reading both from the exports `RHINO_PLUG_IN_DECLARE` writes, and a library C# loads skips that check, so `open_session` repeats it:
 - `rhinoSdkVersion.h` stops any unit including it without `RHINO__SDK__VERSION__DEFINITION__`, and `rhinoSdkPlugInDeclare.h` defines that macro around its include, so the one unit holding the check includes `rhinoSdkPlugInDeclare.h` for `RHINO_SDK_VERSION` and `RHINO_SDK_SERVICE_RELEASE`
 - `RhinoSdkVersion()` and `RhinoSdkServiceRelease()` of `rhinoSdkUtilities.h` answer for the running Rhino, and `RhCore.tbd` exports both
 
 ## [02]-[GENERATION]
 
-Target `GenerateNativeMethods` of `Rasm.Rhino.csproj` runs ClangSharpPInvokeGenerator over every face header into one `NativeMethods.g.cs`:
-
-| [INDEX] | [ARGUMENT]                                             | [EFFECT]                                                                        |
-| :-----: | :----------------------------------------------------- | :------------------------------------------------------------------------------ |
-|  [01]   | `--language c --std c17`                               | Parses each header as C17                                                       |
-|  [02]   | `--additional -ffreestanding`                          | Reads `stdint.h` and `stddef.h` from clang's resource directory                 |
-|  [03]   | `--additional --target=arm64-apple-macos`              | Parses for the dylib's one target                                               |
-|  [04]   | `--resource-directory <dir>`                           | Takes the resource directory `clang++ -print-resource-dir` prints               |
-|  [05]   | `--include-directory <package>`                        | Resolves `"runtime/runtime.h"`, which each face header includes                 |
-|  [06]   | `--config types=unix`                                  | Takes Unix type defaults on every host                                          |
-|  [07]   | `--generate disable-runtime-marshalling`               | Asks for `[assembly: DisableRuntimeMarshalling]`                                |
-|  [08]   | `--generate helper-types`                              | Writes `NativeTypeNameAttribute` and the assembly attributes asked for          |
-|  [09]   | `--generate generated-code=type`                       | Marks each generated type `[GeneratedCode]`                                     |
-|  [10]   | `--generate macro-bindings`                            | Writes `RASM_RHINO_ABI` as a C# constant typed by its value                     |
-|  [11]   | `--generate enum-member-type-name=false`               | Strips its enumeration's name from each enumerator (`RasmRhinoStatus.Done`)     |
-|  [12]   | `--generate file-scoped-namespaces`                    | Writes the namespace form `.editorconfig` requires                              |
-|  [13]   | `--exclude <Aggregate> --remap <Aggregate>=<Type>`     | Binds a face aggregate to its RhinoCommon value type, one per `_FaceRemap`      |
-|  [14]   | `--namespace`, `--method-class-name`, `--library-path` | Names the namespace, the class `NativeMethods` holding entries, the dylib       |
-|  [15]   | `--with-access-specifier *=Internal`                   | Declares every generated member `internal`                                      |
-|  [16]   | `--output NativeMethods.g.cs.tmp`                      | Writes a file the target moves over `NativeMethods.g.cs` once generation passes |
-
-- Generator releases follow the `latest` mise row, and an explicit resource directory replaces its search for an installed clang of its own LLVM major
-- `clang++` on `PATH` is the repository's LLVM, so generation, clang-tidy, and clang-format read one LLVM major
-- ClangSharp's native library names Homebrew's `libzstd.1.dylib` by absolute path, so the Exec sets `DYLD_FALLBACK_LIBRARY_PATH` to the `lib/` folder holding the resource directory
-- `dyld` finds `libzstd.1.dylib` there by leaf name once the absolute path misses, as the generator's ad hoc signature carries no hardened runtime
-- `ListNativeMethodsInputs` writes the generator's release and `clang++ -dumpversion` beside the face headers, so a new release generates again in MSBuild as in the Nx hash
-- Code generation keeps the generator's default .NET release, the one the repository builds, as `--config codegen=latest` names a newer one
-- Entries become `[DllImport("rasm-rhino", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]` over blittable types
+ClangSharpPInvokeGenerator parses each face header as freestanding C17 for the library's one target and writes one C# file of entries and structs:
+- `-ffreestanding` reads `stdint.h` and `stddef.h` from clang's resource directory, and `--resource-directory` names that directory in place of the generator's search for a clang of its own LLVM major
+- Entries become `[DllImport("<library>", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]` over blittable types
 - `size_t` becomes `nuint`, and a function pointer field becomes `delegate* unmanaged[Cdecl]<...>`
-- Binding assemblies declare neither attribute, as a second `[assembly: DisableRuntimeMarshalling]` fails CS0579
+- `--generate disable-runtime-marshalling` asks for `[assembly: DisableRuntimeMarshalling]`, and binding assemblies declare it nowhere else, as a second one fails CS0579
+- `--generate macro-bindings` writes `NATIVE_ABI` as a C# constant typed by its value
+- `--generate enum-member-type-name=false` strips its enumeration's name from each enumerator (`NativeStatus.Done`)
+- `--exclude <Aggregate> --remap <Aggregate>=<Type>` binds a face aggregate to a host value type of the same layout, and C# passes the value unconverted
 - ClangSharp passes clang `-Wno-pragma-once-outside-header`, as each header is the main file of its parse
 - Headers holding a clang error are skipped, and each binding warning adds one to the generator's exit code
 - Spellings the generator deprecates (`-c generate-*`, `latest-codegen`, `--libraryPath`, `--methodClassName`) warn at each run
-- Native code writes the fields of each generated struct, so a `[NativeMethods.g.cs]` section of `.editorconfig` sets CS0649 to none
-- C# declares no face entry, struct, enumeration, or constant by hand, as `NativeMethods.g.cs` holds each one the headers state
+- Native code writes the fields of each generated struct, so CS0649 goes to none for the generated file alone
+- C# declares no face entry, struct, enumeration, or constant by hand, as the generated file holds each one the headers state
 
 ## [03]-[LAYOUT]
 
@@ -190,66 +168,66 @@ Face aggregates take the layout of RhinoCommon's value types, which mirror openN
 
 extern "C" {
 
-typedef struct RasmRhinoUuid {
+typedef struct NativeUuid {
     uint32_t data1;
     uint16_t data2;
     uint16_t data3;
     uint8_t data4[8];
-} RasmRhinoUuid;
+} NativeUuid;
 
-typedef struct RasmRhinoPoint {
+typedef struct NativePoint {
     double x;
     double y;
     double z;
-} RasmRhinoPoint;
+} NativePoint;
 
-typedef struct RasmRhinoVector {
+typedef struct NativeVector {
     double x;
     double y;
     double z;
-} RasmRhinoVector;
+} NativeVector;
 
-typedef struct RasmRhinoPlane {
-    RasmRhinoPoint origin;
-    RasmRhinoVector xaxis;
-    RasmRhinoVector yaxis;
-    RasmRhinoVector zaxis;
+typedef struct NativePlane {
+    NativePoint origin;
+    NativeVector xaxis;
+    NativeVector yaxis;
+    NativeVector zaxis;
     double equation[4];
-} RasmRhinoPlane;
+} NativePlane;
 
-typedef enum RasmRhinoStatus {
-    RasmRhinoStatusDone,
-    RasmRhinoStatusDeclined,
-    RasmRhinoStatusMissing,
-    RasmRhinoStatusInvalid,
-    RasmRhinoStatusOutside,
-    RasmRhinoStatusMismatched,
-    RasmRhinoStatusUnsupported,
-} RasmRhinoStatus;
+typedef enum NativeStatus {
+    NativeStatusDone,
+    NativeStatusDeclined,
+    NativeStatusMissing,
+    NativeStatusInvalid,
+    NativeStatusOutside,
+    NativeStatusMismatched,
+    NativeStatusUnsupported,
+} NativeStatus;
 }
 
-namespace rasm::rhino {
+namespace native {
 
 enum class Refusal : std::uint8_t {
-    Declined = RasmRhinoStatusDeclined,
-    Missing = RasmRhinoStatusMissing,
-    Invalid = RasmRhinoStatusInvalid,
-    Outside = RasmRhinoStatusOutside,
-    Mismatched = RasmRhinoStatusMismatched,
-    Unsupported = RasmRhinoStatusUnsupported,
+    Declined = NativeStatusDeclined,
+    Missing = NativeStatusMissing,
+    Invalid = NativeStatusInvalid,
+    Outside = NativeStatusOutside,
+    Mismatched = NativeStatusMismatched,
+    Unsupported = NativeStatusUnsupported,
 };
 
 template <typename Face, typename Sdk>
 concept Mirrors = sizeof(Face) == sizeof(Sdk) && alignof(Face) == alignof(Sdk) && std::is_trivially_copyable_v<Face>;
 
-static_assert(Mirrors<RasmRhinoUuid, ON_UUID> && offsetof(RasmRhinoUuid, data2) == offsetof(ON_UUID, Data2) && offsetof(RasmRhinoUuid, data3) == offsetof(ON_UUID, Data3)
-              && offsetof(RasmRhinoUuid, data4) == offsetof(ON_UUID, Data4));
-static_assert(Mirrors<RasmRhinoPoint, ON_3dPoint> && offsetof(RasmRhinoPoint, y) == offsetof(ON_3dPoint, y) && offsetof(RasmRhinoPoint, z) == offsetof(ON_3dPoint, z));
-static_assert(Mirrors<RasmRhinoVector, ON_3dVector> && offsetof(RasmRhinoVector, y) == offsetof(ON_3dVector, y) && offsetof(RasmRhinoVector, z) == offsetof(ON_3dVector, z));
-static_assert(Mirrors<RasmRhinoPlane, ON_Plane> && offsetof(RasmRhinoPlane, xaxis) == offsetof(ON_Plane, xaxis) && offsetof(RasmRhinoPlane, yaxis) == offsetof(ON_Plane, yaxis)
-              && offsetof(RasmRhinoPlane, zaxis) == offsetof(ON_Plane, zaxis) && offsetof(RasmRhinoPlane, equation) == offsetof(ON_Plane, plane_equation));
+static_assert(Mirrors<NativeUuid, ON_UUID> && offsetof(NativeUuid, data2) == offsetof(ON_UUID, Data2) && offsetof(NativeUuid, data3) == offsetof(ON_UUID, Data3)
+              && offsetof(NativeUuid, data4) == offsetof(ON_UUID, Data4));
+static_assert(Mirrors<NativePoint, ON_3dPoint> && offsetof(NativePoint, y) == offsetof(ON_3dPoint, y) && offsetof(NativePoint, z) == offsetof(ON_3dPoint, z));
+static_assert(Mirrors<NativeVector, ON_3dVector> && offsetof(NativeVector, y) == offsetof(ON_3dVector, y) && offsetof(NativeVector, z) == offsetof(ON_3dVector, z));
+static_assert(Mirrors<NativePlane, ON_Plane> && offsetof(NativePlane, xaxis) == offsetof(ON_Plane, xaxis) && offsetof(NativePlane, yaxis) == offsetof(ON_Plane, yaxis)
+              && offsetof(NativePlane, zaxis) == offsetof(ON_Plane, zaxis) && offsetof(NativePlane, equation) == offsetof(ON_Plane, plane_equation));
 
-inline auto plane_of(const RasmRhinoPlane& face) -> std::expected<ON_Plane, Refusal> {
+inline auto plane_of(const NativePlane& face) -> std::expected<ON_Plane, Refusal> {
     ON_Plane plane;
     plane.origin = std::bit_cast<ON_3dPoint>(face.origin);
     plane.xaxis = std::bit_cast<ON_3dVector>(face.xaxis);
@@ -263,7 +241,8 @@ inline auto plane_of(const RasmRhinoPlane& face) -> std::expected<ON_Plane, Refu
 
 `ON_UUID` is `ON_UUID_struct`, which `rhinoSdkMacTypes.h` aliases as `GUID` on macOS, and `ON_3dPoint`, `ON_3dVector`, and `ON_Xform` default their copies and destructor, so `std::bit_cast` converts each at an SDK call. `ON_Plane` declares its destructor and has no trivial copy, so `plane_of` copies its fields, and `UpdateEquation` recomputes the equation, as RhinoCommon's `Plane` names its origin and axes in 96 of its 128 bytes and C# sends the other 32 as padding. A degenerate frame fails `ON_Plane::IsValid` and refuses `Invalid` before any SDK call reads it.
 - Fields take the fixed-width type of the SDK field (`uint32_t` for `unsigned int`, `uint8_t` for `unsigned char`), so alignment matches beside size
-- Aggregates matching a RhinoCommon value type in every release a product loads in take a `_FaceRemap` row of `Rasm.Rhino.csproj`, and C# passes the value unconverted
+- Fields the SDK states as `float` (`ON_2fPoint`, a grip's radius) stay `float`, as widening one to `double` changes the aggregate's layout
+- Aggregates matching a RhinoCommon value type in every release a product loads in take the generator's remap, and C# passes the value unconverted
 - `Point3d` is `[StructLayout(LayoutKind.Sequential, Pack = 8, Size = 24)]` over `m_x`, `m_y`, `m_z`, `Transform` is `Size = 128` over `m_00` to `m_33` row by row as `ON_Xform::m_xform` stores them, and `Guid` holds `int`, `short`, `short`, and 8 bytes as `ON_UUID` does
 
 ## [04]-[STATUS]
@@ -271,26 +250,24 @@ inline auto plane_of(const RasmRhinoPlane& face) -> std::expected<ON_Plane, Refu
 C# maps each status onto the reason of the same name in one exhaustive switch, and `Done` alone yields the value:
 
 ```csharp
-namespace Rasm.Rhino;
-
-internal static class Sdk {
-    extension(RasmRhinoStatus status) {
+internal static class Statuses {
+    extension(NativeStatus status) {
         public Fin<T> ToFin<T>(object subject, T value) =>
             status switch {
-                RasmRhinoStatus.Done => value,
-                RasmRhinoStatus.Declined => Fault.Of(RhinoReason.Declined, subject),
-                RasmRhinoStatus.Missing => Fault.Of(RhinoReason.Missing, subject),
-                RasmRhinoStatus.Invalid => Fault.Of(RhinoReason.Invalid, subject),
-                RasmRhinoStatus.Outside => Fault.Of(RhinoReason.Outside, subject),
-                RasmRhinoStatus.Mismatched => Fault.Of(RhinoReason.Mismatched, subject),
-                RasmRhinoStatus.Unsupported => Fault.Of(RhinoReason.Unsupported, subject),
+                NativeStatus.Done => value,
+                NativeStatus.Declined => Fault.Of(Reason.Declined, subject),
+                NativeStatus.Missing => Fault.Of(Reason.Missing, subject),
+                NativeStatus.Invalid => Fault.Of(Reason.Invalid, subject),
+                NativeStatus.Outside => Fault.Of(Reason.Outside, subject),
+                NativeStatus.Mismatched => Fault.Of(Reason.Mismatched, subject),
+                NativeStatus.Unsupported => Fault.Of(Reason.Unsupported, subject),
             };
     }
 }
 ```
 
-`RasmRhinoStatus` comes from `NativeMethods.g.cs`, and `.config/.globalconfig` silences CS8524, as analyzers RASM3002 and RASM3004 refuse a catch-all arm for unnamed enum values. A caller reads the entry's out parameter after the call and passes it as `value`, so `status.ToFin(location, added)` returns `added` on `Done` and a fault naming `location` otherwise.
-- Statuses carry no text, and `Fault.Of` adds the subject C# holds, so `RhinoReason` states each message once
+`NativeStatus` comes from the generated file, and the switch names each enumerator with no discard arm, so an enumerator the face adds fails the switch until it gains an arm, and CS8524, which reports unnamed integer values, goes off. A caller reads the entry's out parameter after the call and passes it as `value`, so `status.ToFin(location, added)` returns `added` on `Done` and a fault naming `location` otherwise.
+- Statuses carry no text, and `Fault.Of` adds the subject C# holds, so `Reason` states each message once
 - Every C# call of an entry passes its status to `ToFin`, which stands in for the `warn_unused_result` a face declaration cannot carry
 
 ## [05]-[HANDLES]
@@ -300,7 +277,7 @@ Values cross by the identity their owner gives them:
 | [INDEX] | [VALUE]                                            | [CROSSES_AS]                                                  |
 | :-----: | :------------------------------------------------- | :------------------------------------------------------------ |
 |  [01]   | Document                                           | Runtime serial, `uint32_t`                                    |
-|  [02]   | Document object                                    | `RasmRhinoObject`: document serial and object id              |
+|  [02]   | Document object                                    | `NativeObject`: document serial and object id                 |
 |  [03]   | Engine (user interface object, widget, cache)      | `{uint32_t index; uint32_t generation;}` handle, one per kind |
 |  [04]   | SDK object C# holds (geometry, pipeline, viewport) | `const void* _Nonnull` or `void* _Nonnull` valid for the call |
 |  [05]   | Geometry leaving for C#                            | Heap object `Interop.CreateFromNativePointer` adopts          |
@@ -308,9 +285,9 @@ Values cross by the identity their owner gives them:
 - `rhinoSdkDoc.h` has code keep a document's runtime serial in place of a `CRhinoDoc*`, as documents are deleted unexpectedly
 - One struct per kind keeps C# from passing a widget's handle for a user interface object, as ClangSharp writes a C# struct per C struct
 - Pools start each slot's generation at 1, so a zeroed handle (`default` in C#) answers `Missing`, as does a handle whose slot a later engine took
-- Concepts holding engines declare their state type in their own folder (`workspace/state.hpp`), and the session holds each in a `std::shared_ptr`
+- Concepts holding engines declare their state type beside their units, and the session holds each in a `std::shared_ptr`
 - Removal destroys the engine, and an engine Rhino destroys frees its own slot through a `std::weak_ptr` into its concept's state
-- `rasm_rhino_close` destroys each state, whose registrations call `released` for every live context, so an engine Rhino destroys later calls nothing
+- `native_close` destroys each state, whose registrations call `released` for every live context, so an engine Rhino destroys later calls nothing
 - C# takes SDK pointers from `Interop.NativeGeometryConstPointer`, `Interop.RhinoObjectConstPointer`, and `Interop.NativeNonConstPointer`, and keeps their RhinoCommon owner alive through `GC.KeepAlive` after the call
 
 ## [06]-[CALLBACKS]
@@ -326,74 +303,74 @@ Engines call one `on` per event with a tagged event and an answer slot, and `rel
 
 extern "C" {
 
-typedef struct RasmRhinoPoint {
+typedef struct NativePoint {
     double x;
     double y;
     double z;
-} RasmRhinoPoint;
+} NativePoint;
 
-typedef struct RasmRhinoHandle {
+typedef struct NativeHandle {
     uint32_t index;
     uint32_t generation;
-} RasmRhinoHandle;
+} NativeHandle;
 
-typedef enum RasmRhinoStatus {
-    RasmRhinoStatusDone,
-    RasmRhinoStatusDeclined,
-    RasmRhinoStatusMissing,
-    RasmRhinoStatusInvalid,
-    RasmRhinoStatusOutside,
-    RasmRhinoStatusMismatched,
-    RasmRhinoStatusUnsupported,
-} RasmRhinoStatus;
+typedef enum NativeStatus {
+    NativeStatusDone,
+    NativeStatusDeclined,
+    NativeStatusMissing,
+    NativeStatusInvalid,
+    NativeStatusOutside,
+    NativeStatusMismatched,
+    NativeStatusUnsupported,
+} NativeStatus;
 
-typedef struct RasmRhinoSession RasmRhinoSession;
+typedef struct NativeSession NativeSession;
 
-typedef struct RasmRhinoUserInterfaceObject {
+typedef struct NativeUserInterfaceObject {
     uint32_t index;
     uint32_t generation;
-} RasmRhinoUserInterfaceObject;
+} NativeUserInterfaceObject;
 
-typedef enum RasmRhinoUserInterfaceObjectEventKind {
-    RasmRhinoUserInterfaceObjectEventKindDrag,
-    RasmRhinoUserInterfaceObjectEventKindMouseWheel,
-} RasmRhinoUserInterfaceObjectEventKind;
+typedef enum NativeUserInterfaceObjectEventKind {
+    NativeUserInterfaceObjectEventKindDrag,
+    NativeUserInterfaceObjectEventKindMouseWheel,
+} NativeUserInterfaceObjectEventKind;
 
-typedef union RasmRhinoUserInterfaceObjectInput {
-    RasmRhinoPoint drag;
+typedef union NativeUserInterfaceObjectInput {
+    NativePoint drag;
     int32_t mouse_wheel;
-} RasmRhinoUserInterfaceObjectInput;
+} NativeUserInterfaceObjectInput;
 
-typedef struct RasmRhinoUserInterfaceObjectEvent {
-    RasmRhinoUserInterfaceObjectEventKind kind;
-    RasmRhinoUserInterfaceObjectInput input;
-    RasmRhinoPoint* _Nonnull answer;
-} RasmRhinoUserInterfaceObjectEvent;
+typedef struct NativeUserInterfaceObjectEvent {
+    NativeUserInterfaceObjectEventKind kind;
+    NativeUserInterfaceObjectInput input;
+    NativePoint* _Nonnull answer;
+} NativeUserInterfaceObjectEvent;
 
-typedef struct RasmRhinoUserInterfaceObjectCallbacks {
-    RasmRhinoStatus (*_Nonnull on)(void* _Nonnull context, const RasmRhinoUserInterfaceObjectEvent* _Nonnull event);
+typedef struct NativeUserInterfaceObjectCallbacks {
+    NativeStatus (*_Nonnull on)(void* _Nonnull context, const NativeUserInterfaceObjectEvent* _Nonnull event);
     void (*_Nonnull released)(void* _Nonnull context);
     void* _Nonnull context;
-} RasmRhinoUserInterfaceObjectCallbacks;
+} NativeUserInterfaceObjectCallbacks;
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_grip_add(
-    RasmRhinoSession* _Nonnull session, uint32_t document, RasmRhinoPoint location, RasmRhinoUserInterfaceObjectCallbacks callbacks, RasmRhinoUserInterfaceObject* _Nonnull grip);
+__attribute__((nothrow)) NativeStatus
+native_input_grip_add(NativeSession* _Nonnull session, uint32_t document, NativePoint location, NativeUserInterfaceObjectCallbacks callbacks, NativeUserInterfaceObject* _Nonnull grip);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_workspace_grip_remove(RasmRhinoSession* _Nonnull session, RasmRhinoUserInterfaceObject grip);
+__attribute__((nothrow)) NativeStatus native_input_grip_remove(NativeSession* _Nonnull session, NativeUserInterfaceObject grip);
 }
 
-namespace rasm::rhino {
+namespace native {
 
 class Grips {
 public:
-    auto callbacks(RasmRhinoHandle handle) const noexcept -> std::optional<RasmRhinoUserInterfaceObjectCallbacks>;
+    auto callbacks(NativeHandle handle) const noexcept -> std::optional<NativeUserInterfaceObjectCallbacks>;
 
-    auto release(RasmRhinoHandle handle) noexcept -> void;
+    auto release(NativeHandle handle) noexcept -> void;
 };
 
 class Grip final : public CRhinoGripUserInterfaceObject {
 public:
-    Grip(std::weak_ptr<Grips> grips, RasmRhinoHandle handle, const ON_3dPoint& location)
+    Grip(std::weak_ptr<Grips> grips, NativeHandle handle, const ON_3dPoint& location)
         : CRhinoGripUserInterfaceObject{location}, grips_{std::move(grips)}, handle_{handle} {
         SetReceivesMouseWheelEvents(true);
     }
@@ -410,51 +387,52 @@ public:
     }
 
     void OnDrag(const ON_3dPoint& point, const CRhinoMouseEventArgs& mouse) override {
-        if (dispatch(RasmRhinoUserInterfaceObjectEventKindDrag, {.drag = std::bit_cast<RasmRhinoPoint>(point)}, point) == RasmRhinoStatusDeclined) {
+        if (dispatch(NativeUserInterfaceObjectEventKindDrag, {.drag = std::bit_cast<NativePoint>(point)}, point) == NativeStatusDeclined) {
             CRhinoGripUserInterfaceObject::OnDrag(point, mouse);
         }
     }
 
     void OnMouseWheel(const CRhinoMouseEventArgs& mouse, int delta) override {
-        if (dispatch(RasmRhinoUserInterfaceObjectEventKindMouseWheel, {.mouse_wheel = delta}, GripLocation()) == RasmRhinoStatusDeclined) {
+        if (dispatch(NativeUserInterfaceObjectEventKindMouseWheel, {.mouse_wheel = delta}, GripLocation()) == NativeStatusDeclined) {
             CRhinoGripUserInterfaceObject::OnMouseWheel(mouse, delta);
         }
     }
 
 private:
-    auto dispatch(RasmRhinoUserInterfaceObjectEventKind kind, RasmRhinoUserInterfaceObjectInput input, const ON_3dPoint& location) -> RasmRhinoStatus {
+    auto dispatch(NativeUserInterfaceObjectEventKind kind, NativeUserInterfaceObjectInput input, const ON_3dPoint& location) -> NativeStatus {
         const std::shared_ptr<Grips> grips = grips_.lock();
         if (grips == nullptr) {
-            return RasmRhinoStatusDeclined;
+            return NativeStatusDeclined;
         }
-        const RasmRhinoHandle handle = handle_;
+        const NativeHandle handle = handle_;
         return grips->callbacks(handle)
-            .transform([this, &grips, handle, kind, input, &location](const RasmRhinoUserInterfaceObjectCallbacks& callbacks) {
-                auto answer = std::bit_cast<RasmRhinoPoint>(location);
-                const RasmRhinoUserInterfaceObjectEvent event{.kind = kind, .input = input, .answer = &answer};
-                const RasmRhinoStatus status = callbacks.on(callbacks.context, &event);
+            .transform([this, &grips, handle, kind, input, &location](const NativeUserInterfaceObjectCallbacks& callbacks) {
+                auto answer = std::bit_cast<NativePoint>(location);
+                const NativeUserInterfaceObjectEvent event{.kind = kind, .input = input, .answer = &answer};
+                const NativeStatus status = callbacks.on(callbacks.context, &event);
                 if (!grips->callbacks(handle)) {
-                    return RasmRhinoStatusMissing;
+                    return NativeStatusMissing;
                 }
-                if (status == RasmRhinoStatusDone) {
+                if (status == NativeStatusDone) {
                     SetGripLocation(std::bit_cast<ON_3dPoint>(answer));
                 }
                 return status;
             })
-            .value_or(RasmRhinoStatusDeclined);
+            .value_or(NativeStatusDeclined);
     }
 
     std::weak_ptr<Grips> grips_;
-    RasmRhinoHandle handle_;
+    NativeHandle handle_;
 };
 
 }
 ```
 
-`Grips` stands for the grip state the session holds in a `std::shared_ptr`, whose pool keeps each grip's registration of its callbacks: `callbacks` copies them from a live slot, and `release` empties a slot, ending its registration, which calls `released`. A grip Rhino destroys (a closing document, `RemoveUserInterfaceObject`) frees its slot from its destructor through the `std::weak_ptr`, and once `rasm_rhino_close` destroyed the state, `lock` answers null and the grip calls nothing. A handler can call back into the face and remove this grip, ending `this` inside `on`, so `dispatch` holds the state through the call, reads the pool again after it, and touches `this` only while the slot lives, reporting `Missing` once it went. `OnDrag` and `OnMouseWheel` keep Rhino's handling on `Declined`, and the constructor turns on wheel events, which `rhinoSdkUserInterfaceObject.h` leaves off by default.
+`Grips` stands for the grip state the session holds in a `std::shared_ptr`, whose pool keeps each grip's registration of its callbacks: `callbacks` copies them from a live slot, and `release` empties a slot, ending its registration, which calls `released`. A grip Rhino destroys (a closing document, `RemoveUserInterfaceObject`) frees its slot from its destructor through the `std::weak_ptr`, and once `native_close` destroyed the state, `lock` answers null and the grip calls nothing. A handler can call back into the face and remove this grip, ending `this` inside `on`, so `dispatch` holds the state through the call, reads the pool again after it, and touches `this` only while the slot lives, reporting `Missing` once it went. `OnDrag` and `OnMouseWheel` keep Rhino's handling on `Declined`, and the constructor turns on wheel events, which `rhinoSdkUserInterfaceObject.h` leaves off by default.
 - Contexts pass to native code on `Done` alone, as an entry runs each check before its pool's `add`, which constructs the engine once a slot exists
 - Refusals construct no engine and call no `released`, and `released` runs once after `Done`
 - `on` returns `Done` where the handler answered and `Declined` where it left the event to Rhino, and the engine reads `answer` after `Done` alone
+- Registrations are move-only owners of their callbacks, so a pool slot destroying one calls `released` exactly once
 
 ```csharp
 using System.Runtime.CompilerServices;
@@ -462,141 +440,156 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rhino.Geometry;
 
-namespace Rasm.Rhino;
-
-internal sealed record GripHandler(Func<RasmRhinoUserInterfaceObjectEvent, IO<Option<Point3d>>> Answer);
+internal sealed record GripHandler(Func<NativeUserInterfaceObjectEvent, IO<Option<Point3d>>> Answer);
 
 [SupportedOSPlatform("macos27.0")]
 internal static unsafe class Grips {
-    public static IO<RasmRhinoUserInterfaceObject> Add(uint document, Point3d location, GripHandler handler) =>
-        Sdk.Register<GripHandler, RasmRhinoUserInterfaceObject>(
+    public static IO<NativeUserInterfaceObject> Add(uint document, Point3d location, GripHandler handler) =>
+        Face.Register<GripHandler, NativeUserInterfaceObject>(
             location,
             handler,
-            (session, context, grip) => NativeMethods.rasm_rhino_workspace_grip_add(session, document, location, new() { on = &On, released = &Sdk.Released, context = context }, grip),
-            NativeMethods.rasm_rhino_workspace_grip_remove);
+            (session, context, grip) => NativeMethods.native_input_grip_add(session, document, location, new() { on = &On, released = &Face.Released, context = context }, grip),
+            NativeMethods.native_input_grip_remove);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static RasmRhinoStatus On(void* context, RasmRhinoUserInterfaceObjectEvent* @event) =>
-        Sdk.Dispatch<GripHandler>(context, handler =>
+    private static NativeStatus On(void* context, NativeUserInterfaceObjectEvent* @event) =>
+        Face.Dispatch<GripHandler>(context, handler =>
             from answer in handler.Answer(*@event)
             from status in answer.Match(
                 Some: point => IO.lift(() => {
                     *@event->answer = point;
-                    return RasmRhinoStatus.Done;
+                    return NativeStatus.Done;
                 }),
-                None: () => IO.pure(RasmRhinoStatus.Declined))
+                None: () => IO.pure(NativeStatus.Declined))
             select status);
 }
 ```
 
-`RasmRhinoUserInterfaceObject`, `RasmRhinoUserInterfaceObjectEvent`, and `NativeMethods` come from `NativeMethods.g.cs`, with `RasmRhinoPoint` remapped to `Point3d`. ClangSharp types each callback field `delegate* unmanaged[Cdecl]<...>`, and `&On` and `&Sdk.Released` convert to that type alone where `CallConvs` names `CallConvCdecl`, as the platform default convention is another function pointer type in C#.
-- `Sdk.Register` passes the handler as a `GCHandle<T>` context and frees it on any status but `Done`, and `released` frees it through `Sdk.Released`
-- `Sdk.Register` holds the grip as a scoped resource whose release calls the removal entry, taking `Missing` as a grip Rhino destroyed
-- `Sdk.Dispatch` runs the handler in one `Session.Run` answering `Declined` on failure, and `Sdk.Released` runs in one of its own
-- Analyzer RASM2204 requires one `Session.Run` per `[UnmanagedCallersOnly]` body, as an exception leaving one aborts Rhino
+`NativeUserInterfaceObject`, `NativeUserInterfaceObjectEvent`, and `NativeMethods` come from the generated file, with `NativePoint` remapped to `Point3d`. `Face` stands for the library's managed bridge, and ClangSharp types each callback field `delegate* unmanaged[Cdecl]<...>`, so `&On` and `&Face.Released` convert to that type alone where `CallConvs` names `CallConvCdecl`, as the platform default convention is another function pointer type in C#.
+- `Face.Register` passes the handler through one `GCHandle<object>` context and disposes it on every outcome but `Done`, a throw included, and `released` disposes it through `Face.Released`
+- `Face.Register` holds the grip as a scoped resource whose release calls the removal entry, taking `Missing` as a grip Rhino destroyed
+- `Face.Dispatch` tests the handle's target against its handler type and runs the handler in one catch boundary answering `Declined` on failure
+- Exceptions leaving an `[UnmanagedCallersOnly]` method end the process, so each such body, `Face.Released` included, is one call into a catch boundary
 - Callback fields hold function pointers alone, as disabled runtime marshalling refuses delegates and `[UnmanagedFunctionPointer]` types
 
 ## [07]-[SPANS_AND_TEXT]
 
-Inputs of variable length cross as a pointer and a count from a C# span, and the entry turns each pair into a `std::span` in one `unsafe_buffer_usage` region at its top:
+Inputs of variable length cross as a pointer and a count from a C# span, and one function template turns each pair into a `std::span` inside the library's one `unsafe_buffer_usage` region:
 
 ```cpp rhino
+#include <algorithm>
+#include <bit>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <span>
 #include <utility>
 
 extern "C" {
 
-typedef enum RasmRhinoStatus {
-    RasmRhinoStatusDone,
-    RasmRhinoStatusDeclined,
-    RasmRhinoStatusMissing,
-    RasmRhinoStatusInvalid,
-    RasmRhinoStatusOutside,
-    RasmRhinoStatusMismatched,
-    RasmRhinoStatusUnsupported,
-} RasmRhinoStatus;
+typedef enum NativeStatus {
+    NativeStatusDone,
+    NativeStatusDeclined,
+    NativeStatusMissing,
+    NativeStatusInvalid,
+    NativeStatusOutside,
+    NativeStatusMismatched,
+    NativeStatusUnsupported,
+} NativeStatus;
 
-typedef struct RasmRhinoMeshEdgeSlide {
-    double min_edge_length;
-    double amount;
-    double smoothness;
-} RasmRhinoMeshEdgeSlide;
+typedef struct NativeInterval {
+    double t0;
+    double t1;
+} NativeInterval;
 
-__attribute__((nothrow)) RasmRhinoStatus
-rasm_rhino_workspace_mesh_edges_slide(const void* _Nonnull mesh, const int32_t* _Nullable edges, size_t count, RasmRhinoMeshEdgeSlide slide, void* _Nullable* _Nonnull slid);
+typedef struct NativeRadiusSplineData {
+    double t;
+    double distance;
+} NativeRadiusSplineData;
+
+__attribute__((nothrow)) NativeStatus native_modeling_radius_spline_make(NativeInterval domain, const NativeRadiusSplineData* _Nullable data, size_t count, void* _Nullable* _Nonnull spline);
 }
 
-namespace rasm::rhino {
+namespace native {
 
 namespace {
 
 enum class Refusal : std::uint8_t {
-    Declined = RasmRhinoStatusDeclined,
-    Missing = RasmRhinoStatusMissing,
-    Invalid = RasmRhinoStatusInvalid,
-    Outside = RasmRhinoStatusOutside,
-    Mismatched = RasmRhinoStatusMismatched,
-    Unsupported = RasmRhinoStatusUnsupported,
+    Declined = NativeStatusDeclined,
+    Missing = NativeStatusMissing,
+    Invalid = NativeStatusInvalid,
+    Outside = NativeStatusOutside,
+    Mismatched = NativeStatusMismatched,
+    Unsupported = NativeStatusUnsupported,
 };
 
-constexpr auto status_of(const std::expected<void, Refusal>& result) noexcept -> RasmRhinoStatus { return result ? RasmRhinoStatusDone : static_cast<RasmRhinoStatus>(result.error()); }
+constexpr auto status_of(const std::expected<void, Refusal>& result) noexcept -> NativeStatus { return result ? NativeStatusDone : static_cast<NativeStatus>(result.error()); }
 
 template <typename Owned, typename Out>
     requires std::assignable_from<Out&, Owned*>
-auto status_of(std::expected<std::unique_ptr<Owned>, Refusal> result, Out& out) noexcept -> RasmRhinoStatus {
+auto status_of(std::expected<std::unique_ptr<Owned>, Refusal> result, Out& out) noexcept -> NativeStatus {
     return status_of(std::move(result).transform([&out](std::unique_ptr<Owned> owned) noexcept { out = owned.release(); }));
 }
 
-template <std::derived_from<ON_Object> Derived>
-auto cast(const ON_Object& object) -> std::expected<std::reference_wrapper<const Derived>, Refusal> {
-    const Derived* const derived = Derived::Cast(&object);
-    return derived == nullptr ? std::unexpected{Refusal::Mismatched} : std::expected<std::reference_wrapper<const Derived>, Refusal>{*derived};
+template <std::contiguous_iterator Iterator>
+auto elements_of(Iterator first, std::size_t count) noexcept -> std::expected<std::span<const std::iter_value_t<Iterator>>, Refusal> {
+    if (count != 0 && std::to_address(first) == nullptr) {
+        return std::unexpected{Refusal::Invalid};
+    }
+#pragma clang unsafe_buffer_usage begin
+    return std::span<const std::iter_value_t<Iterator>>{first, count};
+#pragma clang unsafe_buffer_usage end
 }
 
-auto slide_edges(const ON_Mesh& mesh, std::span<const std::int32_t> edges, RasmRhinoMeshEdgeSlide slide) -> std::expected<std::unique_ptr<ON_Mesh>, Refusal> {
-    if (edges.empty() || !std::in_range<int>(edges.size())) {
+static_assert(sizeof(NativeRadiusSplineData) == sizeof(MakeRadiusSplineData) && offsetof(NativeRadiusSplineData, t) == offsetof(MakeRadiusSplineData, m_t)
+              && offsetof(NativeRadiusSplineData, distance) == offsetof(MakeRadiusSplineData, m_distance));
+
+auto radius_spline(const ON_Interval& domain, std::span<const NativeRadiusSplineData> data) -> std::expected<std::unique_ptr<ON_NurbsCurve>, Refusal> {
+    if (data.size() < 2 || !std::in_range<int>(data.size())) {
         return std::unexpected{Refusal::Outside};
     }
-    ON_SimpleArray<int> indices{edges.size()};
-    indices.Append(static_cast<int>(edges.size()), edges.data());
-    RhinoMeshEdgeSlider slider{mesh, indices, slide.min_edge_length};
-    auto slid = std::make_unique<ON_Mesh>();
-    return slider.SlideAbsolute(*slid, slide.amount, slide.smoothness) ? std::expected<std::unique_ptr<ON_Mesh>, Refusal>{std::move(slid)} : std::unexpected{Refusal::Declined};
+    if (!domain.IsValid() || !std::ranges::all_of(data, [](const NativeRadiusSplineData& entry) { return std::isfinite(entry.t) && std::isfinite(entry.distance); })
+        || std::ranges::adjacent_find(data, std::ranges::greater_equal{}, &NativeRadiusSplineData::t) != data.end()) {
+        return std::unexpected{Refusal::Invalid};
+    }
+    ON_SimpleArray<MakeRadiusSplineData> distances{data.size()};
+    for (const NativeRadiusSplineData& entry : data) {
+        distances.Append(std::bit_cast<MakeRadiusSplineData>(entry));
+    }
+    std::unique_ptr<ON_NurbsCurve> spline{RhinoMakeRadiusSpline(domain, distances, false)};
+    return spline != nullptr ? std::expected<std::unique_ptr<ON_NurbsCurve>, Refusal>{std::move(spline)} : std::unexpected{Refusal::Declined};
 }
 
 }
 
+extern "C" NativeStatus native_modeling_radius_spline_make(NativeInterval domain, const NativeRadiusSplineData* _Nullable data, size_t count, void* _Nullable* _Nonnull spline) noexcept {
+    return status_of(elements_of(data, count).and_then([domain](std::span<const NativeRadiusSplineData> entries) { return radius_spline(std::bit_cast<ON_Interval>(domain), entries); }), *spline);
 }
 
-RasmRhinoStatus rasm_rhino_workspace_mesh_edges_slide(const void* _Nonnull mesh, const int32_t* _Nullable edges, size_t count, RasmRhinoMeshEdgeSlide slide, void* _Nullable* _Nonnull slid) noexcept {
-#pragma clang unsafe_buffer_usage begin
-    const std::span<const std::int32_t> indices{edges, count};
-#pragma clang unsafe_buffer_usage end
-    return rasm::rhino::status_of(
-        rasm::rhino::cast<ON_Mesh>(*static_cast<const ON_Geometry*>(mesh)).and_then([indices, slide](const ON_Mesh& source) { return rasm::rhino::slide_edges(source, indices, slide); }), *slid);
 }
 ```
 
-`mesh` is the `const ON_Geometry*` RhinoCommon's `Interop.NativeGeometryConstPointer` returns, `cast` refuses `Mismatched` for geometry of another type, and `slid` receives a heap `ON_Mesh` that `Interop.CreateFromNativePointer` adopts as a `Mesh`. C# passes `edges` from a `fixed` span with `(nuint)span.Length`, and `RhinoMeshEdgeSlider` takes its edges as an `ON_SimpleArray<int>`, filled once from the span.
-- Regions hold span constructions alone and sit in the `extern "C"` entry, as `custom-nullable-pointer` refuses a pointer parameter on every other function
+C# passes `data` from a `fixed` span with `(nuint)span.Length`, and `elements_of` refuses `Invalid` for a null pointer with a nonzero count before any helper reads the pair. `RhinoMakeRadiusSpline` takes its distances as an `ON_SimpleArray<MakeRadiusSplineData>`, which the loop fills once from the span, each element a `std::bit_cast` the layout assert proves, and `spline` receives the heap `ON_NurbsCurve` it returns, which `Interop.CreateFromNativePointer` adopts as a `NurbsCurve`.
+- `elements_of` takes a contiguous iterator, so a pointer and an `ON_SimpleArray` iterator pass alike, and its region holds the span construction alone
+- Entries pass each pointer and count to it, and every helper takes the span it returns
 - Null pointers with a zero count are an empty span, and an operation needing an element refuses `Outside` on one
+- Arrays inside a face aggregate read through the same call over the aggregate's pointer and count fields (`elements_of(face.points, face.point_count)`)
 - Outputs of variable length fill a RhinoCommon `InteropWrappers` container the caller owns and disposes, passed as `void* _Nonnull` (`SimpleArrayPoint3d` wraps an `ON_3dPointArray`, `SimpleArrayInt` an `ON_SimpleArray<int>`)
 - Failure text never crosses, and Rhino text crosses as the `ON_wString` a `StringWrapper` owns (`NonConstPointer`), which RhinoCommon fills from C# UTF-16 as the UTF-32 `wchar_t` of macOS
 
 ## [08]-[THREADS]
 
-Face entries run on their caller's thread, and the managed side picks the thread:
-- C# calls `rasm-rhino` entries from an effect run on Rhino's main thread (`OnUiThread()`) or from a Rhino callback, so face code tests no thread
+Face entries run on Rhino's main thread, and the managed side routes each call there:
+- C# runs each entry call on Rhino's main thread (`RhinoApp.InvokeOnUiThread`) or inside a Rhino callback, so face code tests no thread
 - Callbacks run where Rhino raises their event, its main thread for user interface objects and widgets, and a handler can enter the face again
 - Watchers registered for headless documents or a headless application can run on another thread, as `rhinoSdkEventWatcher.h` states
 - Renderers call `IRhRdkRenderSession` from their own thread, as `IRhRdkRenderWindow.h` states
 
-Pools reached from Rhino's main thread alone take no lock, and a pool another thread reaches shares one type with its mutex, as `Registrations` does in `libs/cpp/rhino/events/state.hpp`:
+Pools reached from Rhino's main thread alone take no lock, and a pool another thread reaches shares one type with its mutex:
 - Locked members return a copy and destroy what they removed after the lock, so a `released` or handler entering the face again finds the mutex free
-- `Pool` stays move-assignable, as `clear` exchanges the pool for an empty one under the lock and destroys the old one after it
+- Pools stay move-assignable, as clearing one exchanges it for an empty pool under the lock and destroys the old one after it

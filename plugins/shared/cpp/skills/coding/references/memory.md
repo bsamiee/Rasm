@@ -24,7 +24,7 @@ Fields sit in descending alignment, as each field pads to its own alignment:
 ```cpp
 #include <cstdint>
 
-namespace rasm::rhino {
+namespace native {
 
 struct Loose {
     bool selected;
@@ -58,7 +58,7 @@ Fields a pass reads without their neighbors are one array each, behind a type ke
 #include <span>
 #include <vector>
 
-namespace rasm::rhino {
+namespace native {
 
 struct Point3f {
     float x;
@@ -119,7 +119,7 @@ References into a pool reusing its slots are an index with a generation:
 #include <utility>
 #include <vector>
 
-namespace rasm::rhino {
+namespace native {
 
 struct Handle {
     std::uint32_t index;
@@ -129,6 +129,7 @@ struct Handle {
 enum class Refusal : std::uint8_t {
     Missing,
     Outside,
+    Declined,
 };
 
 template <typename Value>
@@ -136,36 +137,39 @@ template <typename Value>
 class Pool {
 public:
     template <std::invocable<Handle> Make>
-        requires std::same_as<std::invoke_result_t<Make, Handle>, Value>
+        requires std::convertible_to<std::invoke_result_t<Make, Handle>, std::expected<Value, Refusal>>
     constexpr auto add(Make make) -> std::expected<Handle, Refusal> {
-        if (!free_ && std::in_range<std::uint32_t>(slots_.size())) {
-            slots_.emplace_back();
-            free_ = static_cast<std::uint32_t>(slots_.size() - 1);
-        }
-        if (!free_) {
+        const std::optional<std::uint32_t> index = reserve();
+        if (!index) {
             return std::unexpected{Refusal::Outside};
         }
-        Slot& slot = slots_[*free_];
-        const Handle handle{.index = *free_, .generation = slot.generation};
-        free_ = slot.next;
-        slot.value.emplace(std::invoke(std::move(make), handle));
-        return handle;
+        const Handle handle{.index = *index, .generation = slots_[*index].generation};
+        const Reservation reservation{*this, *index};
+        std::expected<Value, Refusal> made = std::invoke(std::move(make), handle);
+        return std::move(made).transform([this, handle](Value value) noexcept {
+            slots_[handle.index].value.emplace(std::move(value));
+            return handle;
+        });
     }
 
     constexpr auto find(Handle handle) noexcept [[clang::lifetimebound]] -> std::expected<std::reference_wrapper<Value>, Refusal> {
-        if (handle.index >= slots_.size()) {
-            return std::unexpected{Refusal::Missing};
-        }
-        Slot& slot = slots_[handle.index];
-        return slot.generation == handle.generation && slot.value ? std::expected<std::reference_wrapper<Value>, Refusal>{*slot.value} : std::unexpected{Refusal::Missing};
+        return contains(handle) ? std::expected<std::reference_wrapper<Value>, Refusal>{*slots_[handle.index].value} : std::unexpected{Refusal::Missing};
+    }
+
+    constexpr auto contains(Handle handle) const noexcept -> bool {
+        return handle.index < slots_.size() && slots_[handle.index].generation == handle.generation && slots_[handle.index].value.has_value();
     }
 
     constexpr auto remove(Handle handle) noexcept -> std::expected<void, Refusal> {
-        return find(handle).transform([this, handle](Value&) noexcept { vacate(handle.index); });
+        if (!contains(handle)) {
+            return std::unexpected{Refusal::Missing};
+        }
+        vacate(handle.index);
+        return {};
     }
 
     constexpr auto release(Handle handle) noexcept -> void {
-        if (find(handle)) {
+        if (contains(handle)) {
             vacate(handle.index);
         }
     }
@@ -177,11 +181,46 @@ private:
         std::optional<std::uint32_t> next;
     };
 
+    class Reservation {
+    public:
+        constexpr Reservation(Pool& pool, std::uint32_t index) noexcept
+            : pool_{pool}, index_{index} {}
+
+        Reservation(const Reservation&) = delete("a reservation returns its slot once");
+        Reservation(Reservation&&) = delete("a reservation returns its slot once");
+        auto operator=(const Reservation&) -> Reservation& = delete("a reservation returns its slot once");
+        auto operator=(Reservation&&) -> Reservation& = delete("a reservation returns its slot once");
+
+        constexpr ~Reservation() {
+            if (!pool_.slots_[index_].value) {
+                pool_.vacate(index_);
+            }
+        }
+
+    private:
+        Pool& pool_;
+        std::uint32_t index_;
+    };
+
+    constexpr auto reserve() -> std::optional<std::uint32_t> {
+        if (!free_ && std::in_range<std::uint32_t>(slots_.size())) {
+            slots_.emplace_back();
+            free_ = static_cast<std::uint32_t>(slots_.size() - 1);
+        }
+        if (!free_) {
+            return std::nullopt;
+        }
+        const std::uint32_t index = *free_;
+        free_ = slots_[index].next;
+        return index;
+    }
+
     constexpr auto vacate(std::uint32_t index) noexcept -> void {
-        std::optional<Value> taken = std::exchange(slots_[index].value, std::nullopt);
-        slots_[index].generation += 1U;
-        if (slots_[index].generation != std::numeric_limits<std::uint32_t>::max()) {
-            slots_[index].next = std::exchange(free_, index);
+        Slot& slot = slots_[index];
+        std::optional<Value> taken = std::exchange(slot.value, std::nullopt);
+        slot.generation += 1U;
+        if (slot.generation != std::numeric_limits<std::uint32_t>::max()) {
+            slot.next = std::exchange(free_, index);
         }
         taken.reset();
     }
@@ -194,17 +233,20 @@ static_assert([] {
     Pool<std::uint32_t> pool;
     const auto first = pool.add([](Handle) { return std::uint32_t{7}; });
     const auto removed = pool.remove(*first);
+    const auto refused = pool.add([](Handle) -> std::expected<std::uint32_t, Refusal> { return std::unexpected{Refusal::Declined}; });
     const auto second = pool.add([](Handle handle) { return handle.generation; });
     pool.release(*first);
-    return !pool.find(Handle{}) && removed && pool.remove(*first).error() == Refusal::Missing && second->index == first->index && pool.find(*second)->get() == 2U;
+    return !pool.find(Handle{}) && removed && refused.error() == Refusal::Declined && pool.remove(*first).error() == Refusal::Missing && second->index == first->index
+           && pool.find(*second)->get() == 3U;
 }());
 
 }
 ```
 
-`add` calls its factory with a handle to the slot it fills once that slot exists, so a refusal (`Outside`, once every 32-bit index names a slot) constructs nothing, and an engine calling back with its own handle is built holding it. Handles survive growth of `slots_`, and `find` answers `Missing` once a handle's slot empties or takes a later value. Generations start at 1, so a zeroed handle (a C# `default`) names nothing, and a slot whose generation reaches its maximum retires, so no generation a stale holder keeps comes back. Freed slots chain from `free_` through `next` into the list `add` takes from first, so `remove` and `release` allocate nothing and stay `noexcept`. Both finish their bookkeeping before a value's destructor runs, so a destructor entering its pool again finds it consistent.
+`add` takes a slot off the free list before it calls its factory with that slot's handle, so an engine calling back with its own handle is built holding it, and an `add` the factory makes takes another slot. Factories return a value or a refusal, and `Reservation` gives back a slot its factory left empty, through a refusal or a throw, with its generation advanced, so the handle that factory saw names nothing. `add` refuses `Outside` once every 32-bit index names a slot. Handles survive growth of `slots_`, and `find` answers `Missing` once a handle's slot empties or takes a later value. Generations start at 1, so a zeroed handle (a C# `default`) names nothing, and a slot whose generation reaches its maximum retires, so no generation a stale holder keeps comes back. Freed slots chain from `free_` through `next` into the list `add` takes from first, so `remove` and `release` allocate nothing and stay `noexcept`. Both finish their bookkeeping before a value's destructor runs, so a destructor entering its pool again finds it consistent.
 
 - `release` serves owners' destructors, where `bugprone-unused-return-value` refuses discarding `remove`'s outcome, and ignores a stale handle
+- `contains` tests a handle with no borrow, so a caller reads its pool again after a callback that can remove what it held
 - References `find` returns end at the next `add`, which can relocate every value, and holders keep the handle in their place
 - Values whose address a host keeps (an engine Rhino calls) sit in the pool as `std::unique_ptr`, so relocation moves the owner alone
 - Values move without throwing (`std::is_nothrow_move_constructible_v`), as `vacate` moves each one out inside `noexcept`
@@ -218,7 +260,7 @@ Text a frame draws formats into storage on the stack or its caller's, and a hot 
 #include <format>
 #include <iterator>
 
-namespace rasm::rhino {
+namespace native {
 
 inline auto draw_rise(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& at, double rise) -> void {
     std::array<wchar_t, 16> label{};
@@ -247,7 +289,7 @@ Views reshape storage in place of copying it, and a strided mapping selects one 
 #include <optional>
 #include <span>
 
-namespace rasm::imaging {
+namespace imaging {
 
 using Plane = std::mdspan<float, std::dims<2>, std::layout_stride>;
 
@@ -274,7 +316,7 @@ Kernel sets are a `std::variant` of stateless kernel types visited once per span
 #include <span>
 #include <variant>
 
-namespace rasm::rhino {
+namespace native {
 
 template <typename Kernel>
 concept FalloffKernel = requires(float distance) {
@@ -316,7 +358,7 @@ Lanes are Clang vector types (`vector_size`), and masks come from a comparison s
 #include <bit>
 #include <span>
 
-namespace rasm::imaging {
+namespace imaging {
 
 using Lanes = float __attribute__((vector_size(4 * sizeof(float))));
 
@@ -335,7 +377,7 @@ inline auto unpremultiply(std::span<std::array<float, 4>> pixels) noexcept -> vo
 
 `unpremultiply` divides color by alpha in every lane, keeps zero where alpha is zero, and restores alpha from lane 7 of the joined pair, as `__builtin_shufflevector` numbers the second vector's lanes after the first's. Apple-hosted units call `vImageUnpremultiplyData_RGBAFFFF` for this pass.
 
-- Floating-point sums keep source order, as no family reassociates them, so a reduction loop runs one lane unless it accumulates explicit lanes
+- Floating-point sums keep source order, as no build reassociates them, so a reduction loop runs one lane unless it accumulates explicit lanes
 - NEON registers hold 4 floats on arm64, and a wider vector type splits into one operation per register
 
 ## [09]-[PARALLEL_ACCUMULATION]
@@ -357,7 +399,7 @@ Parallel passes accumulate into a local per share and merge it once that share e
 #include <span>
 #include <vector>
 
-namespace rasm::imaging {
+namespace imaging {
 
 namespace {
 
@@ -386,7 +428,7 @@ auto main() -> int try {
     exec::static_thread_pool pool;
     const std::vector<std::uint8_t> pixels(1080UZ * 1920UZ, std::uint8_t{128});
     std::array<std::uint32_t, 256> counts{};
-    return stdexec::sync_wait(rasm::imaging::histogram(pool.get_scheduler(), rasm::imaging::Levels{pixels.data(), 1080UZ, 1920UZ}, counts)) ? EXIT_SUCCESS : EXIT_FAILURE;
+    return stdexec::sync_wait(imaging::histogram(pool.get_scheduler(), imaging::Levels{pixels.data(), 1080UZ, 1920UZ}, counts)) ? EXIT_SUCCESS : EXIT_FAILURE;
 } catch (const std::exception&) {
     return EXIT_FAILURE;
 }
@@ -397,7 +439,7 @@ auto main() -> int try {
 - Floating-point totals take one row per band of a count their caller fixes, summed in band order after the loop, as shares vary with core count
 - One level runs in parallel, the shares or the kernel inside them, as both draw on one machine's cores
 - `std::hardware_destructive_interference_size` is 256 under Apple clang 21 and 128 under LLVM 23 on arm64 macOS, where `hw.cachelinesize` is 128
-- Types aligned to `std::hardware_destructive_interference_size` take one layout per family, so none crosses a C face or passes between families
+- Types aligned to `std::hardware_destructive_interference_size` take one layout per compiler, so none crosses a C face or passes between compilers
 - Use `references/concurrency.md` for the loop form each unit takes and the scheduler reaching it
 
 ## [10]-[BINARY_FORMATS]
@@ -412,7 +454,7 @@ Formats read each field at its offset in its stated byte order, from bytes a bou
 #include <optional>
 #include <span>
 
-namespace rasm::imaging {
+namespace imaging {
 
 struct Chunk {
     std::array<std::byte, 4> type;
@@ -456,7 +498,7 @@ Sizes an input decides go through a checked operation returning an outcome:
 #include <cstdint>
 #include <optional>
 
-namespace rasm::rhino {
+namespace native {
 
 struct MeshBytes {
     std::size_t positions;

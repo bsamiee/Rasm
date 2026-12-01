@@ -10,7 +10,7 @@ Values with an invariant keep their constructor private and build through a `con
 #include <cstdint>
 #include <expected>
 
-namespace rasm::imaging {
+namespace imaging {
 
 enum class Refusal : std::uint8_t {
     Empty,
@@ -55,7 +55,7 @@ Values sharing one representation and differing in meaning take one type per mea
 #include <concepts>
 #include <optional>
 
-namespace rasm::rhino {
+namespace native {
 
 template <typename Tag, std::regular Value>
 struct Tagged {
@@ -85,7 +85,7 @@ Closed sets of cases with data are a `std::variant` of aggregates, each holding 
 ```cpp
 #include <variant>
 
-namespace rasm::rhino {
+namespace native {
 
 struct Point3d {
     double x;
@@ -137,7 +137,7 @@ Enumerators a standard numbers take its numbers, and a decode listing every enum
 #include <cstdint>
 #include <optional>
 
-namespace rasm::imaging {
+namespace imaging {
 
 enum class Transfer : std::uint8_t {
     Linear = 8,
@@ -181,7 +181,7 @@ Resources take the standard owner their handle fits, and a handle no standard ow
 #include <memory>
 #include <utility>
 
-namespace rasm::rhino {
+namespace native {
 
 enum class Refusal : std::uint8_t {
     Declined,
@@ -207,7 +207,7 @@ Hand-written owners move their handle out through `std::exchange`, delete each c
 #include <span>
 #include <utility>
 
-namespace rasm::rhino {
+namespace native {
 
 enum class Refusal : std::uint8_t {
     Declined,

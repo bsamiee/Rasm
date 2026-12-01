@@ -8,10 +8,10 @@ Functions are pure when their result depends on their arguments alone and they c
 
 | [INDEX] | [SOURCE]         | [MEMBERS]                                                  | [REPORTED_BY]                                        |
 | :-----: | :--------------- | :--------------------------------------------------------- | :--------------------------------------------------- |
-|  [01]   | Function state   | `static` and `thread_local` locals, `mutable` lambdas      | `custom-static-local-state`, `custom-lambda-state`   |
+|  [01]   | Function state   | `static` and `thread_local` locals, `mutable` lambdas      | Query check                                          |
 |  [02]   | Mutable globals  | Namespace-scope variables                                  | `cppcoreguidelines-avoid-non-const-global-variables` |
-|  [03]   | Process state    | `std::getenv`, working directory, global locale            | `custom-ambient-input`                               |
-|  [04]   | Time and entropy | `std::chrono::steady_clock::now()`, `std::random_device`   | `custom-ambient-input`                               |
+|  [03]   | Process state    | `std::getenv`, working directory, global locale            | Query check                                          |
+|  [04]   | Time and entropy | `std::chrono::steady_clock::now()`, `std::random_device`   | Query check                                          |
 |  [05]   | Host singletons  | `RhinoApp().ActiveDoc()`, `MTLCreateSystemDefaultDevice()` | Review                                               |
 
 Functions reading a hidden input take its value as a parameter, and functions writing a hidden output split into a pure computation returning what to write and a boundary performing the write:
@@ -19,7 +19,7 @@ Functions reading a hidden input take its value as a parameter, and functions wr
 ```cpp rhino
 #include <vector>
 
-namespace rasm::rhino {
+namespace native {
 
 inline auto handles(const ON_Line& baseline, const ON_3dVector& up, double rise) -> std::vector<ON_Line> {
     const ON_3dPoint midpoint = baseline.Midpoint();
@@ -72,7 +72,7 @@ Dependencies arrive in the narrowest form a consumer reads:
 #include <span>
 #include <vector>
 
-namespace rasm::imaging {
+namespace imaging {
 
 namespace {
 
@@ -91,8 +91,8 @@ auto expired_tiles(std::span<const Tile> tiles, std::chrono::steady_clock::time_
 
 auto main() -> int try {
     const auto now = std::chrono::steady_clock::now();
-    const std::array tiles{rasm::imaging::Tile{.index = 0, .rendered = now - std::chrono::seconds{3}}, rasm::imaging::Tile{.index = 1, .rendered = now}};
-    std::println("{} tiles expired", rasm::imaging::expired_tiles(tiles, now, std::chrono::seconds{2}).size());
+    const std::array tiles{imaging::Tile{.index = 0, .rendered = now - std::chrono::seconds{3}}, imaging::Tile{.index = 1, .rendered = now}};
+    std::println("{} tiles expired", imaging::expired_tiles(tiles, now, std::chrono::seconds{2}).size());
     return EXIT_SUCCESS;
 } catch (const std::exception&) {
     return EXIT_FAILURE;
@@ -133,7 +133,7 @@ Senders describe work and run nothing until a consumer connects and starts them,
 #include <span>
 #include <tuple>
 
-namespace rasm::imaging {
+namespace imaging {
 
 namespace {
 
@@ -171,7 +171,7 @@ auto normalization(Scheduler scheduler, std::span<float> plane) {
 auto main() -> int try {
     exec::static_thread_pool pool{2};
     std::array samples{0.2F, 0.6F, 1.4F};
-    const auto normalized = rasm::imaging::normalization(pool.get_scheduler(), samples);
+    const auto normalized = imaging::normalization(pool.get_scheduler(), samples);
     const auto outcome = stdexec::sync_wait(normalized);
     return outcome && std::get<0>(*outcome) ? EXIT_SUCCESS : EXIT_FAILURE;
 } catch (const std::exception&) {
@@ -209,7 +209,7 @@ Receivers carry an environment answering queries, and a sender reads it once sta
 #include <span>
 #include <tuple>
 
-namespace rasm::geometry {
+namespace geometry {
 
 namespace {
 
@@ -233,7 +233,7 @@ auto joinable_ends(std::span<const double> gaps) {
 
 auto main() -> int try {
     const std::array gaps{0.0004, 0.02, 0.0009};
-    if (const auto joined = stdexec::sync_wait(stdexec::write_env(rasm::geometry::joinable_ends(gaps), stdexec::prop{rasm::geometry::get_tolerance, 0.001}))) {
+    if (const auto joined = stdexec::sync_wait(stdexec::write_env(geometry::joinable_ends(gaps), stdexec::prop{geometry::get_tolerance, 0.001}))) {
         std::println("{} joinable ends", std::get<0>(*joined));
     }
     return EXIT_SUCCESS;
@@ -256,7 +256,7 @@ Work owed at every exit of a scope belongs to the destructor of an owner declare
 #include <cstdint>
 #include <expected>
 
-namespace rasm::rhino {
+namespace native {
 
 enum class Refusal : std::uint8_t {
     Declined,
@@ -310,7 +310,7 @@ Senders extend a scope across asynchronous work:
 #include <utility>
 #include <vector>
 
-namespace rasm::imaging {
+namespace imaging {
 
 auto rendered_tiles() -> std::vector<std::vector<float>>;
 
@@ -321,10 +321,9 @@ auto encode_preview(std::span<const float> tile) noexcept -> void;
 auto main() -> int try {
     exec::static_thread_pool pool{2};
     stdexec::counting_scope scope;
-    for (std::vector<float> tile : rasm::imaging::rendered_tiles() | std::views::as_rvalue) {
-        stdexec::spawn(
-            stdexec::starts_on(pool.get_scheduler(), stdexec::just(std::move(tile)) | stdexec::then([](const std::vector<float>& pixels) noexcept { rasm::imaging::encode_preview(pixels); })),
-            scope.get_token());
+    for (std::vector<float> tile : imaging::rendered_tiles() | std::views::as_rvalue) {
+        stdexec::spawn(stdexec::starts_on(pool.get_scheduler(), stdexec::just(std::move(tile)) | stdexec::then([](const std::vector<float>& pixels) noexcept { imaging::encode_preview(pixels); })),
+                       scope.get_token());
     }
     return stdexec::sync_wait(scope.join()) ? EXIT_SUCCESS : EXIT_FAILURE;
 } catch (const std::exception&) {
@@ -364,7 +363,7 @@ Libraries complete with their refusal, and the application composes each policy 
 #include <type_traits>
 #include <utility>
 
-namespace rasm::imaging {
+namespace imaging {
 
 namespace {
 
@@ -408,9 +407,9 @@ auto main() -> int try {
     const std::array red{0.1F, 0.9F};
     const std::array green{0.4F, 0.4F};
     const std::array blue{0.2F, 0.7F};
-    const auto ranges = stdexec::sync_wait(rasm::imaging::plane_ranges(pool.get_scheduler(), std::span<const float>{red}, std::span<const float>{green}, std::span<const float>{blue})
-                                           | stdexec::then([](auto... found) noexcept { return rasm::imaging::Ranges{std::array{found...}}; })
-                                           | stdexec::upon_error([](rasm::imaging::Refusal refusal) noexcept { return rasm::imaging::Ranges{std::unexpect, refusal}; }));
+    const auto ranges = stdexec::sync_wait(imaging::plane_ranges(pool.get_scheduler(), std::span<const float>{red}, std::span<const float>{green}, std::span<const float>{blue})
+                                           | stdexec::then([](auto... found) noexcept { return imaging::Ranges{std::array{found...}}; })
+                                           | stdexec::upon_error([](imaging::Refusal refusal) noexcept { return imaging::Ranges{std::unexpect, refusal}; }));
     return ranges && std::get<0>(*ranges) ? EXIT_SUCCESS : EXIT_FAILURE;
 } catch (const std::exception&) {
     return EXIT_FAILURE;

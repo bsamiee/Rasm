@@ -60,7 +60,7 @@ Agents own their state and a `run_loop`, and messages run as tasks on its one th
 #include <expected>
 #include <optional>
 
-namespace rasm::rhino {
+namespace native {
 
 enum class Refusal : std::uint8_t {
     Invalid,
@@ -128,7 +128,7 @@ command -> decide against snapshot -> event -> append -> apply
 #include <variant>
 #include <vector>
 
-namespace rasm::rhino {
+namespace native {
 
 enum class Refusal : std::uint8_t {
     Invalid,

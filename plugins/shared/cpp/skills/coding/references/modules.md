@@ -1,36 +1,36 @@
 # [MODULES]
 
-Covers named modules and `import std` in targets the `llvm` family alone builds, from target setup to the headers of packages every family builds.
+Covers named modules and `import std` in targets LLVM's clang alone builds, from target setup to the headers of packages every toolchain builds.
 
 ## [01]-[TARGETS]
 
-Preset `tree` turns `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so a target holding module units turns scanning on itself and lists each importable unit in a `CXX_MODULES` file set:
+Trees keep `CMAKE_CXX_SCAN_FOR_MODULES` off, so a target holding module units turns scanning on itself and lists each importable unit in a `CXX_MODULES` file set:
 
 ```cmake
-add_library(rasm-imaging STATIC imaging.cpp)
-target_sources(rasm-imaging PUBLIC FILE_SET CXX_MODULES FILES extent.cppm metrics.cppm imaging.cppm)
-set_target_properties(rasm-imaging PROPERTIES CXX_SCAN_FOR_MODULES ON)
+add_library(imaging STATIC imaging.cpp)
+target_sources(imaging PUBLIC FILE_SET CXX_MODULES FILES extent.cppm metrics.cppm imaging.cppm)
+set_target_properties(imaging PROPERTIES CXX_SCAN_FOR_MODULES ON)
 ```
 
-`rasm-imaging` measures image extents and quality for the suites and tools `llvm` alone builds. CMake hands each compile only the modules its scan found, so every suite importing `rasm.imaging` turns `CXX_SCAN_FOR_MODULES` on as well:
+`imaging` measures image extents and quality for the suites and tools LLVM alone builds. CMake hands each compile only the modules its scan found, so every suite importing `imaging` turns `CXX_SCAN_FOR_MODULES` on as well:
 - Importable units (`export module m;`, `export module m:part;`, `module m:part;`) take `.cppm` and join a file set, which CMake always scans
 - Implementation units and ordinary sources importing a module take `.cpp`, which CMake scans only where the property is on
 - Modules other targets import sit in a `PUBLIC` file set, as CMake refuses an import from a `PRIVATE` set outside its target
 - Scanned targets of C++20 or later get `import std` under Ninja with no `CXX_MODULE_STD` property, built from the `std.cppm` LLVM ships
-- Packages `xcode` also builds hold no module unit: CMake's `AppleClang-CXX.cmake` states no scan command, and Xcode ships no `clang-scan-deps`
+- Packages Apple clang also builds hold no module unit: CMake's `AppleClang-CXX.cmake` states no scan command, and Xcode ships no `clang-scan-deps`
 - Packages an Unreal plug-in names hold none either, as the plug-in includes their headers
-- Module targets are suites under `tests/libs/cpp`, fuzz harnesses, and tools `llvm` alone builds, as `xcode` and `unreal` disable `Catch2` and enable no testing
+- Module targets are suites, fuzz harnesses, and tools LLVM alone builds
 
 ## [02]-[INTERFACE_PARTITIONS]
 
 Interface partitions export the declarations of one concept and read a sibling partition through `import :<partition>;`:
 
 ```cpp llvm
-export module rasm.imaging:extent;
+export module imaging:extent;
 
 import std;
 
-export namespace rasm::imaging {
+export namespace imaging {
 
 struct Extent {
     std::uint32_t width;
@@ -44,12 +44,12 @@ auto samples_for(Extent extent) noexcept -> std::optional<std::size_t>;
 ```
 
 ```cpp llvm
-export module rasm.imaging:metrics;
+export module imaging:metrics;
 
 import std;
 import :extent;
 
-export namespace rasm::imaging {
+export namespace imaging {
 
 auto psnr(Extent extent, std::span<const float> rendered, std::span<const float> reference) noexcept -> std::optional<double>;
 
@@ -58,7 +58,7 @@ auto psnr(Extent extent, std::span<const float> rendered, std::span<const float>
 
 Interfaces declare and implementation units define. Clang's `-Wmissing-prototypes` counts module linkage as external, so a function a module unit defines with no earlier declaration fails it, exported or not, and an edit to an interface rebuilds every importer where an implementation unit's edit rebuilds that unit alone:
 - Templates and `constexpr` functions keep their definitions in the interface, where importers instantiate and evaluate them, and `-Wmissing-prototypes` skips both
-- `export namespace rasm::imaging` exports each declaration inside it, and declarations no importer writes sit outside it
+- `export namespace imaging` exports each declaration inside it, and declarations no importer writes sit outside it
 - Module names spell their package's namespace with dots, which carry no hierarchy
 
 ## [03]-[PRIMARY_INTERFACE]
@@ -66,13 +66,13 @@ Interfaces declare and implementation units define. Clang's `-Wmissing-prototype
 Primary interfaces re-export every interface partition and declare nothing of their own:
 
 ```cpp llvm
-export module rasm.imaging;
+export module imaging;
 
 export import :extent;
 export import :metrics;
 ```
 
-Importers write `import rasm.imaging;`, as `import :<partition>;` names a partition inside its own module alone. An interface partition the primary interface exports neither directly nor through another partition is ill-formed with no diagnostic required (`[module.unit]`).
+Importers write `import imaging;`, as `import :<partition>;` names a partition inside its own module alone. An interface partition the primary interface exports neither directly nor through another partition is ill-formed with no diagnostic required (`[module.unit]`).
 
 ## [04]-[IMPLEMENTATION_UNITS]
 
@@ -83,11 +83,11 @@ module;
 
 #include <stdckdint.h>
 
-module rasm.imaging;
+module imaging;
 
 import std;
 
-namespace rasm::imaging {
+namespace imaging {
 
 auto samples_for(Extent extent) noexcept -> std::optional<std::size_t> {
     std::size_t samples{};
@@ -106,7 +106,7 @@ auto psnr(Extent extent, std::span<const float> rendered, std::span<const float>
 }
 ```
 
-`module rasm.imaging;` imports the primary interface and each partition it re-exports. `psnr` scores normalized float channels against a peak of 1, and identical frames score positive infinity:
+`module imaging;` imports the primary interface and each partition it re-exports. `psnr` scores normalized float channels against a peak of 1, and identical frames score positive infinity:
 - `import std;` follows the module declaration in each unit naming a standard member, and `std.compat` stays out, as it adds global C names alone
 - `import std` exports no macro, so `ckd_mul`, `stderr`, `EXIT_FAILURE`, and `errno` come from `<stdckdint.h>`, `<stdio.h>`, `<stdlib.h>`, and `<errno.h>` in the fragment
 - Definitions no interface declares sit in an anonymous namespace, whose internal linkage `-Wmissing-prototypes` skips
@@ -121,12 +121,12 @@ Internal partitions (`module m:part;`) hold declarations more than one implement
 
 ## [06]-[HEADERS]
 
-Packages every family builds keep their face in headers, and a module unit reads them, vcpkg package headers, and C headers through its global module fragment:
+Packages every toolchain builds keep their face in headers, and a module unit reads them, vcpkg package headers, and C headers through its global module fragment:
 - Includes sit in the fragment alone, as one after the module declaration attaches its header's declarations to the module (`-Winclude-angled-in-module-purview`)
 - Fragment declarations keep global module mangling, so a module unit calls the definitions a shared package's sources compile
 - Declarations in a module purview mangle with their module (`NS::foo@M`), so a definition in an ordinary source never links to one
 - Units mixing includes and imports put every `#include` first, as Clang rejects some headers included after an import that declared their names
 - Standard types cross between a shared header and a module unit as one entity, as libc++'s `std.cppm` includes each header and exports `using` declarations
-- Interfaces re-export what importers call by `export using rasm::imaging::mean;`, as Clang's reduced BMI drops fragment declarations its purview never reaches
+- Interfaces re-export what importers call by `export using imaging::mean;`, as Clang's reduced BMI drops fragment declarations its purview never reaches
 - Headers partitions share enter one partition's fragment, which its siblings import, as declarations repeated across imports slow a compile
 - Header units (`import <header>;`) stay out, as CMake builds none
