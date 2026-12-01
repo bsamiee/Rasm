@@ -15,17 +15,17 @@ public abstract partial record ToneCurveShape {
 
     public sealed record Segmented(Vector2 Toe, Vector2 Shoulder, float End, float Top, float Gamma, float White) : ToneCurveShape;
 
-    public sealed record Drago(float Bias, ToneLevel White, float Scale) : ToneCurveShape {
+    public sealed record Drago(float Bias, WhiteLevel White, float Scale) : ToneCurveShape {
         public override Seq<FrameStatistic> Statistics => White.Statistics;
     }
 
     public sealed record Reinhard : ToneCurveShape;
 
-    public sealed record ReinhardExtended(ToneLevel White) : ToneCurveShape {
+    public sealed record ReinhardExtended(WhiteLevel White) : ToneCurveShape {
         public override Seq<FrameStatistic> Statistics => White.Statistics;
     }
 
-    public sealed record Hable(float A, float B, float C, float D, float E, float F, ToneLevel White) : ToneCurveShape {
+    public sealed record Hable(float A, float B, float C, float D, float E, float F, WhiteLevel White) : ToneCurveShape {
         public override Seq<FrameStatistic> Statistics => White.Statistics;
     }
 }
@@ -56,6 +56,6 @@ public static class ToneCurve {
             (float)(white * (1d + (2d * overshoot))), (float)(1d + (0.5d * overshoot)), gamma, (float)white);
     }
 
-    public static ToneCurveShape Drago(float bias, ToneLevel white, Luminance peak) =>
+    public static ToneCurveShape Drago(float bias, WhiteLevel white, Luminance peak) =>
         new ToneCurveShape.Drago(bias, white, (float)(peak.Nits.ToDouble() / DynamicRange.Standard.WhiteLuminance));
 }

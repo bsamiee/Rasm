@@ -112,8 +112,8 @@ internal sealed record CurveControls(float PreserveHue, float Purity, Option<Gam
 internal abstract partial record ToneMapping {
     public abstract Fin<ViewTransform> Transform(PassContext context, Display display);
 
-    private static ToneLevel Whitened(Option<float> stops, Gamut working) =>
-        stops.Match<ToneLevel>(Some: chosen => new ToneLevel.Fixed(float.Exp2(chosen)), None: () => new ToneLevel.Measured(FrameStatistic.White, working));
+    private static WhiteLevel Whitened(Option<float> stops, Gamut working) =>
+        stops.Match<WhiteLevel>(Some: chosen => new WhiteLevel.Fixed(float.Exp2(chosen)), None: () => new WhiteLevel.Measured(FrameStatistic.White, working));
 
     public sealed record AgXView(Option<AgXLook> Look) : ToneMapping {
         public static AgXView Default { get; } = new(None);
