@@ -7,6 +7,7 @@ using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using TinyEXR;
+using Wacton.Unicolour;
 
 namespace Darkroom.Catalog;
 
@@ -50,10 +51,12 @@ internal sealed partial class FilmicLook {
 
 [SmartEnum]
 internal sealed partial class AgXBase {
+    private static readonly DynamicRange Rec2100HlgRange = new(DynamicRange.Standard.WhiteLuminance, DynamicRange.High.MaxLuminance, DynamicRange.High.MinLuminance);
+
     public static readonly AgXBase Rec1886 = new("AgX_Base_sRGB.cube", new ColorEncoding(Gamut.StandardRgb, Transfer.Gamma.Rec1886));
     public static readonly AgXBase DisplayP3 = new("AgX_Base_P3.cube", new ColorEncoding(Gamut.DisplayP3, Transfer.Gamma.Rec1886));
     public static readonly AgXBase Rec2020 = new("AgX_Base_Rec2020.cube", new ColorEncoding(Gamut.Rec2020, Transfer.Gamma.Rec1886));
-    public static readonly AgXBase Rec2100Hlg = new("AgX_Rec2100-HLG_p3_lim.cube", new ColorEncoding(Gamut.Rec2020, Transfer.Hlg.Standard));
+    public static readonly AgXBase Rec2100Hlg = new("AgX_Rec2100-HLG_p3_lim.cube", new ColorEncoding(Gamut.Rec2020, Transfer.Hlg.Of(Rec2100HlgRange).ThrowIfFail()));
 
     private readonly string resource;
 
@@ -94,7 +97,6 @@ internal sealed record CurveControls(float PreserveHue, float Purity, Option<Gam
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-[JsonPolymorphic]
 [JsonDerivedType(typeof(AgXView), nameof(AgXView))]
 [JsonDerivedType(typeof(AgXFalseColor), nameof(AgXFalseColor))]
 [JsonDerivedType(typeof(AcesOutput), nameof(AcesOutput))]

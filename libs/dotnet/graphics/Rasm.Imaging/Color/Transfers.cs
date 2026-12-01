@@ -55,8 +55,8 @@ public abstract partial record Transfer : IConvertible<string> {
         Named.TryGetValue(value, out Transfer? named) ? named
             : value.Split(':') switch {
                 [GammaForm, .. { Length: 1 or 2 } levels] => toSeq(levels).Traverse(Number<float>).As().Bind(static read => Gamma.Of(read[0], read.Tail.Head.IfNone(0f))).Map(static Transfer (gamma) => gamma),
-                [PqForm, .. { Length: 1 or 2 } levels] => Display(levels).Map(static Transfer (range) => new Pq(range)),
-                [HlgForm, .. { Length: 1 or 2 } levels] => Display(levels).Map(static Transfer (range) => new Hlg(range)),
+                [PqForm, .. { Length: 1 or 2 } levels] => from range in Display(levels) from displayed in Displayed(range) select (Transfer)new Pq(displayed),
+                [HlgForm, .. { Length: 1 or 2 } levels] => from range in Display(levels) from hlg in Hlg.Of(range) select (Transfer)hlg,
                 _ => Fault.Of(ImagingReason.UnknownFormat, value),
             };
 
@@ -65,12 +65,13 @@ public abstract partial record Transfer : IConvertible<string> {
     protected virtual bool PrintMembers(StringBuilder builder) => builder.Append(ToValue()).Length > 0;
 
     private static Fin<DynamicRange> Display(string[] levels) =>
-        from read in toSeq(levels).Traverse(Number<double>).As()
-        let range = new DynamicRange(read[0], read.Tail.Head.IfNone(DynamicRange.High.MaxLuminance), DynamicRange.High.MinLuminance)
-        from _ in Fault.Unless(
-            double.IsNormal(range.WhiteLuminance) && double.IsNormal(range.MaxLuminance) && range.WhiteLuminance > 0d && range.MaxLuminance > 0d,
-            ImagingReason.Range, (range.WhiteLuminance, range.MaxLuminance))
-        select range;
+        toSeq(levels).Traverse(Number<double>).As().Map(static read => new DynamicRange(read[0], read.Tail.Head.IfNone(DynamicRange.High.MaxLuminance), DynamicRange.High.MinLuminance));
+
+    private static Fin<DynamicRange> Displayed(DynamicRange range) =>
+        Fault.Unless(
+                double.IsNormal(range.WhiteLuminance) && double.IsNormal(range.MaxLuminance) && range.WhiteLuminance > 0d && range.MaxLuminance > 0d,
+                ImagingReason.Range, (range.WhiteLuminance, range.MaxLuminance))
+            .Map(_ => range);
 
     private static Fin<T> Number<T>(string text) where T : INumberBase<T> =>
         T.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out T? number) ? number : Fault.Of(ImagingReason.Malformed, text);
@@ -107,8 +108,9 @@ public abstract partial record Transfer : IConvertible<string> {
     public sealed record Hlg : Transfer {
         internal Hlg(DynamicRange range) => Luminance = (range.WhiteLuminance, range.MaxLuminance);
 
-        public static Hlg Standard { get; } = new(DynamicRange.Standard);
         public static Hlg High { get; } = new(DynamicRange.High);
+
+        public static Fin<Hlg> Of(DynamicRange range) => Displayed(range).Map(static displayed => new Hlg(displayed));
     }
 
     public sealed record AcesCc : Transfer;
