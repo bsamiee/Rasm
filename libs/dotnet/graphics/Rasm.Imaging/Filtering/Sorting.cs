@@ -41,5 +41,13 @@ public abstract partial record SortOrder {
                 : new PixelPass.Sorted(input, this);
     }
 
-    public sealed record Keyed(int Channel, bool Descending) : SortOrder;
+    public sealed record Keyed : SortOrder {
+        private Keyed(int channel, bool descending) => (Channel, Descending) = (channel, descending);
+
+        public int Channel { get; }
+        public bool Descending { get; }
+
+        public static Fin<Keyed> Validated(int channel, bool descending) =>
+            Fault.Unless(channel is >= 0 and < 4, ImagingReason.Range, channel).Map(_ => new Keyed(channel, descending));
+    }
 }
