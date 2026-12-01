@@ -441,10 +441,10 @@ public static unsafe class Hosts {
         RhinoDoc document,
         Seq<Guid> associated,
         bool follows,
-        delegate*<RasmRhinoSession*, RasmRhinoHandle, RasmRhinoResident*, RasmRhinoHandle*, RasmRhinoStatus> add) =>
+        delegate*<RasmRhinoSession*, RasmRhinoHandle, RasmRhinoObjectHost*, RasmRhinoHandle*, RasmRhinoStatus> add) =>
         Native.Acquire(shown, (session, attached) => {
             fixed (Guid* ids = associated.ToArray()) {
-                RasmRhinoResident row = new() {
+                RasmRhinoObjectHost row = new() {
                     associated = ids,
                     associated_count = (nuint)associated.Count,
                     document = document.RuntimeSerialNumber,

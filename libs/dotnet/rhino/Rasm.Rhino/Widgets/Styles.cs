@@ -501,7 +501,7 @@ internal static class Styles {
                             point_style = style.Point.IfNone(PointStyle.Simple),
                             flags = style.Upper.Exists(static upper => upper) ? RasmRhinoStyleFlagBits.Upper : default,
                         };
-                        foreach ((RasmRhinoStyleState state, RasmRhinoSurface surface) in surfaces)
+                        foreach ((RasmRhinoStyleState state, RasmRhinoStateStyle surface) in surfaces)
                             lowered.states[(int)state] = surface;
                         return lowered;
                     })
@@ -517,14 +517,14 @@ internal static class Styles {
                 type = gradient.Type,
             });
 
-        private Fin<RasmRhinoSurface> Surface(WidgetStyle idle, WidgetStyle state, RasmRhinoStyleState entered, StyleEnvironment environment, Unicolour on) =>
+        private Fin<RasmRhinoStateStyle> Surface(WidgetStyle idle, WidgetStyle state, RasmRhinoStyleState entered, StyleEnvironment environment, Unicolour on) =>
             (environment.Accessibility.DifferentiateWithoutColor && entered is RasmRhinoStyleState.Hover or RasmRhinoStyleState.Pressed or RasmRhinoStyleState.Selected) switch {
                 var marked => (
                         list.Paint(state.Fill, idle.Fill, environment, on, Floor(environment, 4.5d), (environment.Accessibility.ReduceTransparency || environment.Accessibility.IncreaseContrast) && state.Ink.IsSome),
                         list.Paint(state.Stroke, idle.Stroke, environment, on, Floor(environment, 4.5d), opaque: false),
                         list.Paint(state.Ink, idle.Ink, environment, on, Floor(environment, 7d), opaque: false),
                         list.Paint(marked ? state.Halo | Some<WidgetPaint>(WidgetStyleSheet.GroundHalo) : state.Halo, idle.Halo, environment, on, Floor(environment, 4.5d), opaque: false))
-                    .Apply((fill, stroke, ink, halo) => new RasmRhinoSurface {
+                    .Apply((fill, stroke, ink, halo) => new RasmRhinoStateStyle {
                         fill = fill,
                         stroke = stroke,
                         ink = ink,

@@ -40,8 +40,8 @@ auto DefinedPhantomObject::DeleteFromDocNotification() -> void {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" RasmRhinoStatus
-rasm_rhino_widgets_phantom_object_add(RasmRhinoSession* _Nonnull session, RasmRhinoHandle list, const RasmRhinoResident* _Nonnull resident, RasmRhinoHandle* _Nonnull host) noexcept {
-    return status_of(attach(*session, list, *resident, insert_phantom), *host);
+rasm_rhino_widgets_phantom_object_add(RasmRhinoSession* _Nonnull session, RasmRhinoHandle list, const RasmRhinoObjectHost* _Nonnull object_host, RasmRhinoHandle* _Nonnull host) noexcept {
+    return status_of(attach(*session, list, *object_host, insert_phantom), *host);
 }
 
 }

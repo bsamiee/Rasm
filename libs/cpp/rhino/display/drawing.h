@@ -436,7 +436,7 @@ typedef struct RasmRhinoTransition {
     double y2;
 } RasmRhinoTransition;
 
-typedef struct RasmRhinoSurface {
+typedef struct RasmRhinoStateStyle {
     RasmRhinoPaint fill;
     RasmRhinoPaint stroke;
     RasmRhinoPaint ink;
@@ -453,7 +453,7 @@ typedef struct RasmRhinoSurface {
     float dash_on;
     float dash_off;
     uint32_t reserved;
-} RasmRhinoSurface;
+} RasmRhinoStateStyle;
 
 typedef struct RasmRhinoSize2f {
     float width;
@@ -467,7 +467,7 @@ typedef struct RasmRhinoShadow {
 } RasmRhinoShadow;
 
 typedef struct RasmRhinoStyle {
-    RasmRhinoSurface states[RasmRhinoStyleStateCount];
+    RasmRhinoStateStyle states[RasmRhinoStyleStateCount];
     RasmRhinoPaint preview;
     RasmRhinoShadow shadow;
     uint32_t font;

@@ -335,7 +335,7 @@ auto mix(const ON_Color& from, const ON_Color& to, double time) -> ON_Color {
 // --- [LOOKS]
 
 auto resolve_look(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoStyle& row, RasmRhinoStyleState state) -> Look {
-    const RasmRhinoSurface& surface = surface_of(row, state);
+    const RasmRhinoStateStyle& surface = state_style_of(row, state);
     const auto scalar = [&](const RasmRhinoScalar& held) { return evaluate(list, evaluation, part, held); };
     const auto paint = [&](const RasmRhinoPaint& held) { return paint_of(list, evaluation, part, held); };
     return {
@@ -409,14 +409,14 @@ auto subdued_of(const List& list, std::uint32_t part, const RasmRhinoStyle& row,
             const std::uint32_t held = press.part;
             const bool spared = list.rows.parts[held].group == list.rows.parts[part].group
                                 || std::ranges::any_of(list.rows.reads[part], [&](std::uint32_t component) { return std::ranges::binary_search(list.rows.writes[held], component); });
-            return spared ? 0.0 : progress(surface_of(row, RasmRhinoStyleStatePressed).transition, list.changes[held].at, now).value_or(1.0);
+            return spared ? 0.0 : progress(state_style_of(row, RasmRhinoStyleStatePressed).transition, list.changes[held].at, now).value_or(1.0);
         })
         .value_or(0.0);
 }
 
 auto look_with(const List& list, Evaluation& evaluation, std::uint32_t part, std::uint32_t style, RasmRhinoStyleState state, Clock::time_point now) -> Look {
     const RasmRhinoStyle& row = style_of(list, evaluation, style);
-    const RasmRhinoTransition& transition = surface_of(row, state).transition;
+    const RasmRhinoTransition& transition = state_style_of(row, state).transition;
     const Change& change = list.changes[part];
     const Look entered = resolve_look(list, evaluation, part, row, state);
     Look look = (change.to == state ? progress(transition, change.at, now) : std::nullopt)
@@ -613,7 +613,7 @@ auto place(List& list, Evaluation& evaluation, const View& view, std::uint32_t i
     evaluation.placements[index].inverse = ON_Xform::IdentityTransformation;
     const PartFrame framed = part_frame_of(list, evaluation, view, index, Source::Current);
     const double target = std::clamp(evaluate(list, evaluation, index, part.shown), 0.0, 1.0);
-    const double seconds = surface_of(style_of(list, evaluation, part.style), evaluation.placements[index].state).transition.seconds;
+    const double seconds = state_style_of(style_of(list, evaluation, part.style), evaluation.placements[index].state).transition.seconds;
     const double step = seconds > 0.0 ? elapsed_seconds(std::max({evaluation.at, list.changes[index].at, latest_of(list, index)}), now) / seconds : std::numeric_limits<double>::infinity();
     const ON_3dVector offset = place_of(list, evaluation, index, part.repeat_offset, Source::Current) - ON_3dPoint::Origin;
     const double turn = evaluate(list, evaluation, index, part.repeat_turn);
@@ -749,7 +749,7 @@ auto view_digest_of(const List& list, const Evaluation& evaluation, std::optiona
 }
 
 auto is_animating(const List& list, const Evaluation& evaluation, Clock::time_point now) -> bool {
-    const double longest = std::ranges::fold_left(list.rows.styles | std::views::transform(&RasmRhinoStyle::states) | std::views::join, 0.0, [](double held, const RasmRhinoSurface& surface) {
+    const double longest = std::ranges::fold_left(list.rows.styles | std::views::transform(&RasmRhinoStyle::states) | std::views::join, 0.0, [](double held, const RasmRhinoStateStyle& surface) {
         return std::max(held, surface.transition.seconds);
     });
     const Clock::time_point changed = std::ranges::fold_left(list.values | std::views::transform(&Value::changed), Clock::time_point{}, std::ranges::max);

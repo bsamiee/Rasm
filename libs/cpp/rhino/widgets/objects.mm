@@ -159,7 +159,7 @@ auto register_command(const ON_UUID& product, std::weak_ptr<State> state) -> std
     return RhinoApp().RegisterCommand(made.get()) != 0 ? std::optional{ON_wString{made.release()->EnglishCommandName()}} : std::nullopt;
 }
 
-auto object_binding_of(const RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResident& resident, const CRhinoDoc& document, std::span<const RasmRhinoUuid> associated)
+auto object_binding_of(const RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoObjectHost& object_host, const CRhinoDoc& document, std::span<const RasmRhinoUuid> associated)
     -> std::shared_ptr<ObjectBinding> {
     return std::make_shared<ObjectBinding>(ObjectBinding{
         .display = session.display,
@@ -169,7 +169,7 @@ auto object_binding_of(const RasmRhinoSession& session, RasmRhinoHandle list, co
         .grips = session.grips->id(),
         .object = ON_nil_uuid,
         .document = document.RuntimeSerialNumber(),
-        .follows = resident.follows != 0U,
+        .follows = object_host.follows != 0U,
         .hosted = true,
     });
 }
@@ -338,18 +338,18 @@ auto DefinedWidget::DeleteFromDocNotification() -> void {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResident& resident, Insert& insert) -> std::expected<RasmRhinoHandle, Refusal> {
+auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoObjectHost& object_host, Insert& insert) -> std::expected<RasmRhinoHandle, Refusal> {
     const std::shared_ptr<display::State>& display = session.display;
     return display->lists.find(list).and_then([&](const std::shared_ptr<display::List>&) {
         return build_from(
             [&](CRhinoDoc& document, std::span<const RasmRhinoUuid> associated) {
                 return display->hosts.add([&](RasmRhinoHandle) {
-                    const std::shared_ptr<ObjectBinding> binding = object_binding_of(session, list, resident, document, associated);
+                    const std::shared_ptr<ObjectBinding> binding = object_binding_of(session, list, object_host, document, associated);
                     return insert(document, binding, *session.widgets).transform(std::bind_front(object_host_of, binding));
                 });
             },
-            document_of(resident.document),
-            elements_of(resident.associated, resident.associated_count));
+            document_of(object_host.document),
+            elements_of(object_host.associated, object_host.associated_count));
     });
 }
 
@@ -371,8 +371,8 @@ auto notify_end(const std::shared_ptr<ObjectBinding>& binding, RasmRhinoDisplayE
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" RasmRhinoStatus
-rasm_rhino_widgets_object_add(RasmRhinoSession* _Nonnull session, RasmRhinoHandle list, const RasmRhinoResident* _Nonnull resident, RasmRhinoHandle* _Nonnull host) noexcept {
-    return status_of(attach(*session, list, *resident, insert_widget), *host);
+rasm_rhino_widgets_object_add(RasmRhinoSession* _Nonnull session, RasmRhinoHandle list, const RasmRhinoObjectHost* _Nonnull object_host, RasmRhinoHandle* _Nonnull host) noexcept {
+    return status_of(attach(*session, list, *object_host, insert_widget), *host);
 }
 
 }

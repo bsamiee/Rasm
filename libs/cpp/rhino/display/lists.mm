@@ -127,7 +127,7 @@ auto check(const Rows& rows, const RasmRhinoPaint& paint) -> std::expected<void,
     return all(within(rows.stops.size(), paint.stops), either(rows.scalars.size(), paint.color_components, hsva));
 }
 
-auto check(const Rows& rows, const RasmRhinoSurface& surface) -> std::expected<void, Refusal> {
+auto check(const Rows& rows, const RasmRhinoStateStyle& surface) -> std::expected<void, Refusal> {
     const auto length = [](float value) { return require(std::isfinite(value) && value >= 0.0F, Refusal::Invalid); };
     return all(check(rows, surface.fill),
                check(rows, surface.stroke),
@@ -142,7 +142,7 @@ auto check(const Rows& rows, const RasmRhinoSurface& surface) -> std::expected<v
 auto check(const Rows& rows, const RasmRhinoStyle& style) -> std::expected<void, Refusal> {
     return std::ranges::fold_left(style.states,
                                   all(check(rows, style.preview), within(rows.fonts.size(), style.font), point_styles.decode(style.point_style), flag_set_of<RasmRhinoStyleFlagBitsUpper>(style.flags)),
-                                  [&rows](std::expected<void, Refusal> checked, const RasmRhinoSurface& surface) { return checked.and_then([&rows, &surface] { return check(rows, surface); }); });
+                                  [&rows](std::expected<void, Refusal> checked, const RasmRhinoStateStyle& surface) { return checked.and_then([&rows, &surface] { return check(rows, surface); }); });
 }
 
 auto check(const Rows& rows, const RasmRhinoGradient& gradient) -> std::expected<void, Refusal> {
@@ -639,7 +639,7 @@ auto scalars_of(const RasmRhinoStop& stop) { return std::array{stop.position}; }
 
 auto scalars_of(const RasmRhinoGradient& gradient) { return std::array{gradient.from.x, gradient.from.y, gradient.from.z, gradient.to.x, gradient.to.y, gradient.to.z, gradient.repeat}; }
 
-auto scalars_of(const RasmRhinoSurface& surface) {
+auto scalars_of(const RasmRhinoStateStyle& surface) {
     return std::array{
         surface.fill.at,
         surface.stroke.at,
@@ -656,7 +656,8 @@ auto scalars_of(const RasmRhinoSurface& surface) {
 }
 
 auto scalars_of(const RasmRhinoStyle& style) -> std::vector<RasmRhinoScalar> {
-    std::vector<RasmRhinoScalar> held = style.states | std::views::transform([](const RasmRhinoSurface& surface) { return scalars_of(surface); }) | std::views::join | std::ranges::to<std::vector>();
+    std::vector<RasmRhinoScalar> held =
+        style.states | std::views::transform([](const RasmRhinoStateStyle& surface) { return scalars_of(surface); }) | std::views::join | std::ranges::to<std::vector>();
     held.push_back(style.preview.at);
     return held;
 }
@@ -743,7 +744,7 @@ auto reach(const Rows& rows, const RasmRhinoPaint& paint) -> std::vector<RasmRhi
     return held;
 }
 
-auto reach(const Rows& rows, const RasmRhinoSurface& surface) -> std::vector<RasmRhinoScalar> {
+auto reach(const Rows& rows, const RasmRhinoStateStyle& surface) -> std::vector<RasmRhinoScalar> {
     std::vector<RasmRhinoScalar> held{std::from_range, scalars_of(surface)};
     held.append_range(std::array{surface.fill, surface.stroke, surface.ink, surface.halo} | std::views::transform([&rows](const RasmRhinoPaint& paint) { return reach(rows, paint); })
                       | std::views::join);
@@ -752,7 +753,7 @@ auto reach(const Rows& rows, const RasmRhinoSurface& surface) -> std::vector<Ras
 
 auto reach(const Rows& rows, const RasmRhinoStyle& style) -> std::vector<RasmRhinoScalar> {
     std::vector<RasmRhinoScalar> held = reach(rows, style.preview);
-    held.append_range(style.states | std::views::transform([&rows](const RasmRhinoSurface& surface) { return reach(rows, surface); }) | std::views::join);
+    held.append_range(style.states | std::views::transform([&rows](const RasmRhinoStateStyle& surface) { return reach(rows, surface); }) | std::views::join);
     return held;
 }
 

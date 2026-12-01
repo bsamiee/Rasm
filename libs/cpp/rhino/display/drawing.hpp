@@ -434,7 +434,9 @@ inline auto style_of(const List& list [[clang::lifetimebound]], const Evaluation
     return list.rows.styles[evaluation.dark == has_flag(list.rows.presence, RasmRhinoPresenceFlagBitsDark) || list.rows.alternate == 0U ? style : style + list.rows.alternate];
 }
 
-inline auto surface_of(const RasmRhinoStyle& row [[clang::lifetimebound]], RasmRhinoStyleState state) noexcept -> const RasmRhinoSurface& { return std::span{row.states}[std::to_underlying(state)]; }
+inline auto state_style_of(const RasmRhinoStyle& row [[clang::lifetimebound]], RasmRhinoStyleState state) noexcept -> const RasmRhinoStateStyle& {
+    return std::span{row.states}[std::to_underlying(state)];
+}
 
 // --- [HOSTS]
 

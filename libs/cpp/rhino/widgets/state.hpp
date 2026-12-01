@@ -376,7 +376,7 @@ private:
 
 using Insert = auto(CRhinoDoc& document, const std::shared_ptr<ObjectBinding>& binding, const State& widgets) -> std::expected<ON_UUID, Refusal>;
 
-auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResident& resident, Insert& insert) -> std::expected<RasmRhinoHandle, Refusal>;
+auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoObjectHost& object_host, Insert& insert) -> std::expected<RasmRhinoHandle, Refusal>;
 
 auto post(std::function<void()> work) -> void;
 
