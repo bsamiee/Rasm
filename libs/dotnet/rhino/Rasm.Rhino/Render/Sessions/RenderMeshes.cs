@@ -74,7 +74,7 @@ public abstract class DefinedMeshProvider(string name) : RenderMeshProvider {
 
     protected virtual IO<Option<object>> Parameter(RhinoDoc document, Guid objectId, string name) => IO.pure(Option<object>.None);
 
-    protected virtual IO<Unit> Parametrized(RhinoDoc document, Guid objectId, string name, object value) => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, $"{Name} parameter {name}"));
+    protected virtual IO<Unit> Parametrized(RhinoDoc document, Guid objectId, string name, object value) => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (GetType(), objectId, name)));
 
     // --- [REGISTRATION]
 
@@ -91,14 +91,15 @@ public static class Meshing {
     // --- [CUSTOM_MESHES]
 
     public static IO<RenderMeshes> RenderMeshes(RhinoObject rhinoObject, MeshRequest request, Seq<InstanceObject> ancestry) =>
-        Products.Of(() => Rendered(rhinoObject, request, ancestry))
-            .Bind(static read => read.Out.HasFlag(RenderMeshProvider.Flags.Canceled)
-                ? IO.lift(read.Value.Dispose) >> IO.fail<(RenderMeshes Value, RenderMeshProvider.Flags Out)>(Errors.Cancelled)
-                : read.Out.HasFlag(RenderMeshProvider.Flags.Incomplete)
-                    ? IO.lift(read.Value.Dispose) >> IO.lift(static () => RhinoApp.Wait()) >> IO.pure(read)
-                    : IO.pure(read))
-            .RepeatUntil(static read => !read.Out.HasFlag(RenderMeshProvider.Flags.Incomplete))
-            .Map(static read => read.Value);
+        (from read in Products.Of(() => Rendered(rhinoObject, request, ancestry))
+         let cancelled = read.Out.HasFlag(RenderMeshProvider.Flags.Canceled)
+         let incomplete = read.Out.HasFlag(RenderMeshProvider.Flags.Incomplete)
+         from released in when(cancelled || incomplete, IO.lift(read.Value.Dispose)).As()
+         from refused in when(cancelled, IO.fail<Unit>(Errors.Cancelled)).As()
+         from waited in when(incomplete, IO.lift(static () => RhinoApp.Wait())).As()
+         select (read.Value, Incomplete: incomplete))
+        .RepeatUntil(static read => !read.Incomplete)
+        .Map(static read => read.Value);
 
     private static (RenderMeshes? Value, RenderMeshProvider.Flags Out) Rendered(RhinoObject rhinoObject, MeshRequest request, Seq<InstanceObject> ancestry) {
         RenderMeshProvider.Flags flags = request.Flags;

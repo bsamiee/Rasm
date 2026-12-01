@@ -42,5 +42,5 @@ public static class SectionModels {
         Products.Of(() => section.ViewModel);
 
     private static IO<T> GetData<T>(IRdkViewModel model, ProviderId<T> provider, bool forWrite) where T : class =>
-        IO.lift(() => Conversions.Required((T?)model.GetData(provider.Id, forWrite, bAutoChangeBracket: true)));
+        IO.lift(() => Conversions.Required(model.GetData(provider.Id, forWrite, bAutoChangeBracket: true), subject: provider.Id).Bind(data => Conversions.Cast<T>(data, provider.Id)));
 }
