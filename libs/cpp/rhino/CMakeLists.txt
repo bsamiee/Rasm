@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 4.5)
 
+if(CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp OR CMAKE_DISABLE_FIND_PACKAGE_macos_sdk)
+    return()
+endif()
+
 project(
     rasm-rhino
     VERSION 0.1.0

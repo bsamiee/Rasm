@@ -13,16 +13,20 @@ Families are configure presets of `CMakePresets.json` whose vcpkg triplet `.conf
 |  [03]   | `asan`       | `llvm`   | `RelWithDebInfo` | Sanitizers `address;undefined`                |
 |  [04]   | `tsan`       | `llvm`   | `RelWithDebInfo` | Sanitizer `thread`                            |
 |  [05]   | `fuzz`       | `llvm`   | `RelWithDebInfo` | Sanitizers `fuzzer-no-link;address;undefined` |
-|  [06]   | `lint`       | `llvm`   | `Debug`          | `clang-tidy` launchers                        |
+|  [06]   | `lint`       | `llvm`   | `Debug`          | `clang-tidy` launchers, header-set checks     |
 |  [07]   | `unreal`     | `unreal` | `Release`        | C++20, a build folder per engine root         |
-|  [08]   | `xcode`      | `xcode`  | `RelWithDebInfo` | Packages `macos_sdk`, `rhino_sdk_cpp`         |
-|  [09]   | `xcode-lint` | `xcode`  | `Debug`          | Both packages, `clang-tidy` launchers         |
+|  [08]   | `xcode`      | `xcode`  | `RelWithDebInfo` | Package `rhino_sdk_cpp`                       |
+|  [09]   | `xcode-lint` | `xcode`  | `Debug`          | `rhino_sdk_cpp`, launchers, header-set checks |
 
-- Members build first in the earliest workflow preset whose configure preset disables no package their `find_package(<P> REQUIRED)` names (`products/developer/nx/cmake/plugin.ts`)
+- Workflow presets serve a member when they disable no package a `REQUIRED` call of it or a member it links names (`@rasm/nx-cmake`)
+- Members default to the first serving preset whose binary dir the workspace holds, and their cached Nx targets take those alone
+- Members return before `project()` under `if(CMAKE_DISABLE_FIND_PACKAGE_<P> OR ...)` over each package their `REQUIRED` calls name, as configure refuses a `REQUIRED` call naming a disabled package
+- Members leave `CMAKE_FIND_REQUIRED` unset, and find a package one platform needs through a call without `REQUIRED` read through `<P>_FOUND`, as the plugin reads `REQUIRED` per call
+- Suites return before `project()` when the member they link is no target, as the root adds them after every member
 - `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp` and `xcode` clears it, so a member requiring the Rhino SDK builds in `xcode` alone under tag `os:darwin`, and a portable member builds in every family, `default` first
 - `xcode` and `unreal` configure `BUILD_TESTING` off, so `ctest` suites build in `llvm` alone
 - `tree` sets `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, in code `llvm` alone builds
-- `tree` sets `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS`, so each header of a member's file sets compiles alone and includes every header it names
+- `tidy` sets `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS`, so `lint` and `xcode-lint` compile each header of a member's file sets alone in targets CMake leaves out of `all`
 - Members take `.config/cmake/package.cmake`'s warning set as target options, raised to errors by root `CMAKE_COMPILE_WARNING_AS_ERROR`, so a member's CMake names no warning flag
 
 ### [01.1]-[TOOLCHAINS]
