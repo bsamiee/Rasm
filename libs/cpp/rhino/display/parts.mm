@@ -80,11 +80,6 @@ struct Framed {
     bool ahead;
 };
 
-struct Prepared {
-    std::reference_wrapper<Evaluation> evaluation;
-    bool animating;
-};
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class PushedDepth {
@@ -840,17 +835,7 @@ auto held(List& list, unsigned int viewport) -> Evaluation& {
 
 auto digest_of(const List& list, const Evaluation& evaluation, std::optional<Clock::time_point> moving) -> std::uint64_t {
     ON_SHA1 sha1;
-    const auto index = [&sha1](std::optional<std::uint32_t> held_index) {
-        sha1.AccumulateBool(held_index.has_value());
-        sha1.AccumulateUnsigned32(held_index.value_or(0U));
-    };
     sha1.AccumulateUnsigned64(list.revision);
-    index(list.interaction.hovered);
-    index(list.interaction.pressed);
-    index(list.interaction.focused);
-    sha1.AccumulateUnsigned32(list.interaction.modifiers);
-    sha1.AccumulateBool(list.interaction.faulted);
-    sha1.AccumulateBytes(list.values.data(), list.values.size() * sizeof(Value));
     sha1.AccumulateSubHash(evaluation.projection);
     sha1.AccumulateDouble(evaluation.dpi);
     sha1.AccumulateDouble(evaluation.point_size);
@@ -890,13 +875,11 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
     }
 }
 
-auto prepare(List& list, const View& view, Clock::time_point now) -> Prepared {
+auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation& {
     Evaluation& evaluation = held(list, view.serial);
     refresh(list, evaluation, view, now);
-    return Prepared{.evaluation = evaluation, .animating = animating_of(list, evaluation, now)};
+    return evaluation;
 }
-
-auto viewless(List& list, Clock::time_point now) -> Evaluation& { return prepare(list, unviewed(), now).evaluation.get(); }
 
 // --- [LABELS]
 
@@ -1169,7 +1152,7 @@ auto labels(State& state, List& drawing, CRhinoDisplayPipeline& pipeline, const 
     for (const auto entry : state.lists.entries()) {
         List& list = *entry.value.get();
         if (&list == &drawing || shows(state, entry.handle, viewport)) {
-            Evaluation& evaluation = prepare(list, view, now).evaluation.get();
+            Evaluation& evaluation = prepare(list, view, now);
             collect(list, evaluation, pipeline, view, now);
             evaluation.frame = frame;
         }
@@ -1489,10 +1472,7 @@ auto paint_of(const List& list, Evaluation& evaluation, std::uint32_t part, cons
                                     }();
 }
 
-auto evaluation_of(List& list, CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> Evaluation& {
-    const std::optional<View> view = view_of(pipeline);
-    return view ? prepare(list, *view, now).evaluation.get() : viewless(list, now);
-}
+auto evaluation_of(List& list, CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> Evaluation& { return prepare(list, view_of(pipeline).value_or(unviewed()), now); }
 
 auto look_of(const List& list, Evaluation& evaluation, std::uint32_t part, Clock::time_point now) -> Look {
     return look_with(list, evaluation, part, list.rows.parts[part].style, evaluation.placements[part].state, now);
@@ -1564,16 +1544,15 @@ auto draw(List& list, State& state, CRhinoDisplayPipeline& pipeline, const Selec
         return;
     }
     const unsigned int frame = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
-    const Prepared prepared = prepare(list, *view, now);
-    if (prepared.evaluation.get().frame != frame) {
+    Evaluation& evaluation = prepare(list, *view, now);
+    if (evaluation.frame != frame) {
         labels(state, list, pipeline, *viewport, *view, now, frame);
     }
-    Evaluation& evaluation = prepared.evaluation.get();
     for (const Pass pass : passes) {
         draw_pass(list, state, evaluation, pipeline, *view, selection, pass, now);
     }
     draw_labels(list, evaluation, pipeline, *view, selection, now);
-    if (CRhinoView* const window = pipeline.GetRhinoView(); window != nullptr && prepared.animating) {
+    if (CRhinoView* const window = pipeline.GetRhinoView(); window != nullptr && animating_of(list, evaluation, now)) {
         window->Redraw();
     }
 }
@@ -1598,7 +1577,7 @@ auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const 
 auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport) -> ON_BoundingBox {
     const Clock::time_point now = Clock::now();
     const auto found = viewport.transform([&list](const CRhinoViewport& held_viewport) { return std::ranges::find(list.evaluations, held_viewport.RuntimeSerialNumber(), &Evaluation::viewport); });
-    Evaluation& evaluation = found && *found != list.evaluations.end() ? **found : viewless(list, now);
+    Evaluation& evaluation = found && *found != list.evaluations.end() ? **found : prepare(list, unviewed(), now);
     return std::ranges::fold_left(every(list.rows.parts.size()) | std::views::filter([&](std::uint32_t index) {
                                       return evaluation.placements[index].shown > 0.0 && list.rows.parts[index].frame_kind != RasmRhinoFrameKindScreen;
                                   }),
