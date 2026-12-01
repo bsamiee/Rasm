@@ -21,6 +21,7 @@ Stops run through server `debugger` language `extendscript`, a Debug Adapter Pro
 - Lowered programs keep their own lines in breakpoints, frames, and the thrown line
 - `session` `attach` with `settings` `{"specifier": "<specifier>"}` holds breakpoints for scripts the host runs later, keyed by the file path the engine names each script by
 - `specifier` takes a value of step 3, and `settings` `engine` names one engine where a host runs more than one, as the attach then fails listing every engine name
+- `Cannot find module` at launch or attach -> neither the program's project nor the client's depends on the adapter package
 - Breakpoints read `bound` once the engine lists them, and a breakpoint on a function's first line stands in for a function breakpoint
 - Uncaught throws stop as `exception` with their message, and a run then ends naming the thrown line
 - Conditions and hit counts run in the host, and logpoints print through `$.writeln` into the session output
