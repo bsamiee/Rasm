@@ -616,10 +616,11 @@ auto handled(Gesture& gesture, NSEvent* event) -> bool {
 }
 
 struct Gestures::Monitor {
-    explicit Monitor(std::shared_ptr<Gesture> gesture)
-        : token{[NSEvent addLocalMonitorForEventsMatchingMask:gestured
+    explicit Monitor(std::shared_ptr<Gesture> held)
+        : gesture{held},
+          token{[NSEvent addLocalMonitorForEventsMatchingMask:gestured
                                                       handler:^NSEvent* _Nullable(NSEvent* _Nonnull event) {
-                                                          return handled(*gesture, event) ? nil : event;
+                                                          return handled(*held, event) ? nil : event;
                                                       }]} {}
 
     Monitor(const Monitor&) = delete("its AppKit monitor calls back through the gesture it captured");
@@ -631,8 +632,12 @@ struct Gestures::Monitor {
         if (token != nil) {
             [NSEvent removeMonitor:token];
         }
+        if (const std::shared_ptr<display::List> list = gesture->list.lock(); list != nullptr && gesture->held) {
+            cancel(*list, *std::exchange(gesture->held, std::nullopt));
+        }
     }
 
+    std::shared_ptr<Gesture> gesture;
     id token;
 };
 
