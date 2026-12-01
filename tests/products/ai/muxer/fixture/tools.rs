@@ -53,14 +53,17 @@ impl Fixture {
         Ok("done".to_owned())
     }
 
-    #[tool(description = "Read no request for the time given, logging each step to standard error")]
-    fn stall(Parameters(Slow { millis, steps }): Parameters<Slow>) -> String {
+    #[tool(description = "Report progress once its notice is written, then read no request for the time given, logging each step to standard error")]
+    async fn stall(Parameters(Slow { millis, steps }): Parameters<Slow>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
+        if let Some(token) = context.meta.get_progress_token() {
+            context.peer.notify_progress(ProgressNotificationParam::new(token, 0.0)).await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+        }
         let pause = Duration::from_millis(millis).checked_div(steps).unwrap_or_default();
         for step in 1..=steps {
             thread::sleep(pause);
             tracing::info!(step, steps, "reading no request");
         }
-        "resumed".to_owned()
+        Ok("resumed".to_owned())
     }
 
     #[tool(description = "Ask the client a question and return its answer: an input-required result on 2026-07-28, an elicitation request before it")]

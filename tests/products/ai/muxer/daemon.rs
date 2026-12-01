@@ -3,7 +3,7 @@ use core::{assert_matches, iter};
 
 use camino::Utf8Path;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
-use mcp_muxer_tests::{Agent, Cause, Echo, FIXTURE, HarnessError, Isolated, Refused, Slow, call, exited, refusal, session};
+use mcp_muxer_tests::{Agent, Cause, Echo, FIXTURE, HarnessError, Isolated, Refused, Slow, call, exited, reached, refusal, session};
 use rasm_testing::Failure;
 use rmcp::model::{CallToolRequest, ClientRequest, ErrorCode, ProtocolVersion};
 use rmcp::service::{ClientLifecycleMode, PeerRequestOptions};
@@ -87,12 +87,14 @@ async fn daemon_stops_past_a_server_that_stopped_reading() -> Result<(), Failure
     const ENDED: Duration = Duration::from_secs(15);
     scoped(async |isolated: &Isolated| {
         let mut daemon = isolated.daemon(&[], &[]).await?;
-        let running = session(Agent::default(), daemon.fixture(&[], &[])?, ClientLifecycleMode::Initialize).await?;
+        let agent = Agent::default();
+        let running = session(agent.clone(), daemon.fixture(&[], &[])?, ClientLifecycleMode::Initialize).await?;
         let sent = async |params| {
             let unsent = |source| HarnessError::Called { tool: "stall".to_owned(), source: Box::new(source) };
             running.peer().send_cancellable_request(ClientRequest::CallToolRequest(CallToolRequest::new(params)), PeerRequestOptions::no_options()).await.map_err(unsent)
         };
         let _stalled = sent(call("stall", &Slow { millis: 600_000, steps: 600 })?).await?;
+        assert_eq!(reached(&agent.progress, 1).await?, 1, "the server reports its stall before it stops reading");
         let flood = iter::repeat_n(call("echo", &Echo { text: "x".repeat(16 << 10) })?, FLOOD);
         let _unread = stream::iter(flood).then(sent).try_collect::<Vec<_>>().await?;
         let held = daemon.settled(|held| held.iter().map(|served| served.calls).eq([FLOOD + 1])).await?;
