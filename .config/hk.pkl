@@ -63,7 +63,7 @@ steps {
   }
   ["editorconfig-checker"] = (Builtins.editorconfig_checker) {
     glob =
-      "**/*.{csproj,fsproj,vbproj,props,targets,slnx,pkl,plist,entitlements,globalconfig,modulemap,xcconfig}"
+      "**/*.{config,csproj,fsproj,vbproj,props,targets,slnx,xml,pkl,plist,entitlements,globalconfig,modulemap,xcconfig}"
     local checker = List("editorconfig-checker", "-format", "gcc", "-no-color")
     check { command { argv = checker + List("{{files}}") } }
     fix { command { argv = checker + List("-fix", "{{files}}") } }
@@ -92,16 +92,10 @@ steps {
     }
   }
   ["google-java-format"] = (Builtins.google_java_format) {
-    check {
-      command {
-        argv =
-          List("google-java-format", "--aosp", "--dry-run", "--set-exit-if-changed", "{{files}}")
-      }
-    }
-    check_list_files {
-      command { argv = List("google-java-format", "--aosp", "--dry-run", "{{files}}") }
-    }
-    fix { command { argv = List("google-java-format", "--aosp", "--replace", "{{files}}") } }
+    local formatter = List("google-java-format", "--aosp")
+    check { command { argv = formatter + List("--dry-run", "--set-exit-if-changed", "{{files}}") } }
+    check_list_files { command { argv = formatter + List("--dry-run", "{{files}}") } }
+    fix { command { argv = formatter + List("--replace", "{{files}}") } }
   }
   ["hk"] = Builtins.hk_validate
   ["jactionlint"] = (Builtins.jactionlint) {
@@ -169,13 +163,11 @@ steps {
     fix { command { argv = rustfmt + List("{{files}}") } }
   }
   ["ryl"] = (Builtins.ryl) {
-    local ryl = List("ryl", "check", "--output-format", "standard")
     types = null
     match_any =
       List(new FileSelector { types = List("yaml") }, new FileSelector { glob = clangConfigs })
     depends = "jactionlint"
-    check { command { argv = ryl + List("{{files}}") } }
-    fix { command { argv = ryl + List("--fix", "{{files}}") } }
+    check { command { argv = List("ryl", "check", "--output-format", "standard", "{{files}}") } }
     diagnostic_format = "stylish"
   }
   ["shellcheck"] = (Builtins.shellcheck)
