@@ -31,4 +31,6 @@ auto push(CRhinoDisplayPipeline& pipeline, std::optional<const ON_Viewport&> pro
 
 auto pop(CRhinoDisplayPipeline& pipeline, std::unique_ptr<RasmRhinoPriorFrame> prior) -> std::expected<void, Refusal>;
 
+auto restore(CRhinoDisplayPipeline& pipeline, std::unique_ptr<RasmRhinoPriorFrame> prior) -> void;
+
 }

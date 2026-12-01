@@ -125,7 +125,7 @@ public:
 
     ~PushedProjection() {
         if (prior_) {
-            static_cast<void>(pop(pipeline_, *std::move(prior_)));
+            restore(pipeline_, *std::move(prior_));
         }
     }
 

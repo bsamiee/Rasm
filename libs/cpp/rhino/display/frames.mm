@@ -125,6 +125,16 @@ auto prior_of(const CRhinoDisplayEngine& engine, const CDisplayPipelineAttribute
     });
 }
 
+auto reset(CRhinoDisplayPipeline& pipeline, CRhinoDisplayEngine& engine, CDisplayPipelineAttributes& attributes, const RasmRhinoPriorFrame& prior) -> void {
+    if (prior.lights) {
+        replace_lights(engine, *prior.lights);
+    }
+    if (prior.projection) {
+        pipeline.PopProjection();
+    }
+    attributes = prior.attributes;
+}
+
 auto enter(CRhinoDisplayPipeline& pipeline, CRhinoDisplayEngine& engine, std::optional<const ON_Viewport&> projection, std::optional<std::span<const ON_Light>> lights, bool clears_depth) -> void {
     if (projection) {
         pipeline.PushProjection(*projection);
@@ -188,16 +198,22 @@ auto pop(CRhinoDisplayPipeline& pipeline, std::unique_ptr<RasmRhinoPriorFrame> p
     return present(pipeline.Engine(), Refusal::Declined).and_then([&](CRhinoDisplayEngine& engine) {
         return present(pipeline.m_pDisplayAttrs, Refusal::Declined).and_then([&](CDisplayPipelineAttributes& attributes) {
             const bool restored = !prior->depth || pipeline.RestoreDepthBuffer();
-            if (prior->lights) {
-                replace_lights(engine, *prior->lights);
-            }
-            if (prior->projection) {
-                pipeline.PopProjection();
-            }
-            attributes = prior->attributes;
+            reset(pipeline, engine, attributes, *prior);
             return require(restored, Refusal::Declined);
         });
     });
+}
+
+auto restore(CRhinoDisplayPipeline& pipeline, std::unique_ptr<RasmRhinoPriorFrame> prior) -> void {
+    CRhinoDisplayEngine* const engine = pipeline.Engine();
+    CDisplayPipelineAttributes* const attributes = pipeline.m_pDisplayAttrs;
+    if (engine == nullptr || attributes == nullptr) {
+        return;
+    }
+    if (prior->depth) {
+        pipeline.RestoreDepthBuffer();
+    }
+    reset(pipeline, *engine, *attributes, *prior);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
