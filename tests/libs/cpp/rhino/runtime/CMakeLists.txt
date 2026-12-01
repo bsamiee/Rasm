@@ -21,7 +21,6 @@ target_sources(
             BASE_DIRS "${CMAKE_SOURCE_DIR}/libs/cpp"
             FILES "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/decoding.hpp" "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/handles.hpp" "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/runtime.h"
 )
-target_include_directories(rasm-rhino-runtime SYSTEM INTERFACE "${CMAKE_SOURCE_DIR}/libs/cpp")
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
