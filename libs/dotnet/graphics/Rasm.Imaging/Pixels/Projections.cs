@@ -18,30 +18,26 @@ public sealed partial class FrameQuad {
 
     public bool Mirrored => Turn(BottomLeft, TopLeft, TopRight) < 0f;
 
-    public FrameQuad FlippedHorizontal => new(TopRight, TopLeft, BottomLeft, BottomRight);
-    public FrameQuad FlippedVertical => new(BottomLeft, BottomRight, TopRight, TopLeft);
-    public FrameQuad Turned => new(BottomLeft, TopLeft, TopRight, BottomRight);
-
     public static Fin<FrameQuad> Validated(Vector2 topLeft, Vector2 topRight, Vector2 bottomRight, Vector2 bottomLeft) =>
         Fault.Unless((Turn(bottomLeft, topLeft, topRight), Turn(topLeft, topRight, bottomRight), Turn(topRight, bottomRight, bottomLeft), Turn(bottomRight, bottomLeft, topLeft))
-            is ( > 0f, > 0f, > 0f, > 0f) or ( < 0f, < 0f, < 0f, < 0f), ImagingReason.Degenerate, (topLeft, topRight, bottomRight, bottomLeft)).Map(_ => new FrameQuad(topLeft, topRight, bottomRight, bottomLeft));
+            is ( > 0f, > 0f, > 0f, > 0f) or ( < 0f, < 0f, < 0f, < 0f), ImagingReason.Degenerate, (topLeft, topRight, bottomRight, bottomLeft))
+            .Map(_ => Solved([(Vector2.Zero, topLeft), (Vector2.UnitX, topRight), (Vector2.One, bottomRight), (Vector2.UnitY, bottomLeft)]) switch {
+                var map => new FrameQuad(topLeft, topRight, bottomRight, bottomLeft, Planar(map), Planar(map.Inverse())),
+            });
 
     private static float Turn(Vector2 previous, Vector2 corner, Vector2 next) => Vector2.Cross(corner - previous, next - corner);
 
     // --- [MAPPING]
 
-    public Matrix4x4 Homography => Planar(Solved);
-    public Matrix4x4 Inverse => Planar(Solved.Inverse());
+    public Matrix4x4 Homography { get; }
+    public Matrix4x4 Inverse { get; }
 
-    private Matrix<double> Solved {
-        get {
-            Seq<(Vector2 Unit, Vector2 Corner)> pairs = [(Vector2.Zero, TopLeft), (Vector2.UnitX, TopRight), (Vector2.One, BottomRight), (Vector2.UnitY, BottomLeft)];
-            Matrix<double> system = Matrix<double>.Build.DenseOfRowArrays(pairs.Bind(static pair => Seq<double[]>(
-                [pair.Unit.X, pair.Unit.Y, 1d, 0d, 0d, 0d, -pair.Unit.X * pair.Corner.X, -pair.Unit.Y * pair.Corner.X],
-                [0d, 0d, 0d, pair.Unit.X, pair.Unit.Y, 1d, -pair.Unit.X * pair.Corner.Y, -pair.Unit.Y * pair.Corner.Y])));
-            Matrix<double> corners = Matrix<double>.Build.Dense(8, 1, [.. pairs.Bind(static pair => Seq<double>(pair.Corner.X, pair.Corner.Y))]);
-            return Matrix<double>.Build.DenseOfRowMajor(3, 3, [.. system.Solve(corners).Column(0), 1d]);
-        }
+    private static Matrix<double> Solved(Seq<(Vector2 Unit, Vector2 Corner)> pairs) {
+        Matrix<double> system = Matrix<double>.Build.DenseOfRowArrays(pairs.Bind(static pair => Seq<double[]>(
+            [pair.Unit.X, pair.Unit.Y, 1d, 0d, 0d, 0d, -pair.Unit.X * pair.Corner.X, -pair.Unit.Y * pair.Corner.X],
+            [0d, 0d, 0d, pair.Unit.X, pair.Unit.Y, 1d, -pair.Unit.X * pair.Corner.Y, -pair.Unit.Y * pair.Corner.Y])));
+        Matrix<double> corners = Matrix<double>.Build.Dense(8, 1, [.. pairs.Bind(static pair => Seq<double>(pair.Corner.X, pair.Corner.Y))]);
+        return Matrix<double>.Build.DenseOfRowMajor(3, 3, [.. system.Solve(corners).Column(0), 1d]);
     }
 
     private static Matrix4x4 Planar(Matrix<double> map) =>

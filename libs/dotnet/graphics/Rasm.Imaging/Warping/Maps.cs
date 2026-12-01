@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Text;
 using MathNet.Numerics.Integration;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -90,22 +89,6 @@ public abstract partial record CoordinateMap {
 
     public Sampling Sampling { get; }
     public (WrapMode Across, WrapMode Down) Wrap { get; }
-
-    // --- [EDGES]
-
-    public Seq<PixelPass> Inputs =>
-        Switch<Seq<PixelPass>>(
-            stMap: static map => [map.Coordinates],
-            offsets: static map => [map.Plane],
-            gradient: static map => [map.Height, .. map.Plane.ToSeq()],
-            composed: static map => map.First.Inputs + map.Second.Inputs,
-            planar: static _ => [],
-            reprojection: static _ => [],
-            displacement: static _ => [],
-            polar: static _ => [],
-            shaken: static _ => []);
-
-    protected virtual bool PrintMembers(StringBuilder builder) => false;
 
     // --- [INTEGRATION]
 

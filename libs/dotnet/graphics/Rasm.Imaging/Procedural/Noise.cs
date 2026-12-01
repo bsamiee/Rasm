@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Numerics;
-using System.Text;
 using System.Text.Json.Serialization;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -121,28 +120,8 @@ public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, Short
     public static NoiseSource Default { get; } = new(NoiseBasis.Perlin.Default, ShortSideLength.Create(1f), ShortSideLength.Create(1f), 0f, 0f, 0f);
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+[Union(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record ProceduralField {
-
-    // --- [EDGES]
-
-    public Seq<PixelPass> Inputs =>
-        Switch<Seq<PixelPass>>(
-            normals: static _ => [],
-            tiled: static tiled => [tiled.Tile],
-            spectral: static _ => [],
-            distance: static _ => [],
-            coverage: static _ => [],
-            focus: static _ => [],
-            spread: static _ => [],
-            surface: static _ => [],
-            glyphs: static _ => [],
-            noise: static _ => []);
-
-    protected virtual bool PrintMembers(StringBuilder builder) => false;
-
-    // --- [CASES]
-
     public sealed record Normals(HashSeed Seed, Option<int> Lines) : ProceduralField;
 
     public sealed record Tiled(PixelPass Tile, Option<HashSeed> Seed) : ProceduralField;
@@ -174,4 +153,6 @@ public abstract partial record ProceduralField {
     }
 
     public sealed record Noise(NoiseSource Source, Matrix3x2 Frame, float Time, HashSeed Seed) : ProceduralField;
+
+    public sealed record STMap(CoordinateMap Map, PixelExtent Source) : ProceduralField;
 }

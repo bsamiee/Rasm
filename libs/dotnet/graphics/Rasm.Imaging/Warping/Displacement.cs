@@ -22,12 +22,11 @@ public sealed partial class MapReading {
         PixelPass input, PixelExtent extent, Option<PixelFrame> map, Option<ShortSideLength> tile, ShortSideLength softness, Vector2 amount, float rotation, Vector3 luminance, float exposure,
         Sampling sampling, WrapMode wrap) =>
         from source in map.Match(Some: image => Fit(image, tile, extent), None: () => input)
-        let straight = new PixelPass.Positional(source, new PositionalOperation.Unpremultiply()).Opaque
         let reach = amount * extent.ShortSide
         let turn = float.SinCos(-rotation)
         let gain = new Matrix3x2(-reach.X * turn.Cos, -reach.X * turn.Sin, reach.Y * turn.Sin, -reach.Y * turn.Cos, 0f, 0f)
         let read = Switch(
-            (Source: straight, Sigma: softness.Pixels(extent), Gain: gain, Luminance: luminance, Exposure: exposure, Sampling: sampling, Wrap: (wrap, wrap)),
+            (Source: source.Straight, Sigma: softness.Pixels(extent), Gain: gain, Luminance: luminance, Exposure: exposure, Sampling: sampling, Wrap: (wrap, wrap)),
             gradient: static state => (CoordinateMap)new CoordinateMap.Gradient(
                 Relief(state.Source, state.Sigma, state.Luminance, state.Exposure), state.Gain * (float)(-double.Sqrt(double.Tau) * state.Sigma / 8d), None, state.Sampling, state.Wrap),
             luma: static state => new CoordinateMap.Offsets(new PixelPass.Point(Relief(state.Source, state.Sigma, state.Luminance, state.Exposure), Offset(state.Gain, 1f)), state.Sampling, state.Wrap),

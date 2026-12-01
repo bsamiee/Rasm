@@ -28,8 +28,6 @@ public abstract partial record ContourMarks {
 }
 
 public sealed record ContourWidth(double Pixels, Option<(double Meters, Camera Camera)> World, Option<(double Near, PixelPass Taper)> Taper) {
-    public Seq<PixelPass> Inputs => Taper.Map(static taper => taper.Taper).ToSeq();
-
     public static Fin<ContourWidth> Of(double pixels, Option<double> world, Option<Camera> camera, Option<(double Near, PixelPass Taper)> taper) =>
         pixels is 0d || world.Exists(static meters => meters is 0d)
             ? new ContourWidth(0d, None, taper)
@@ -37,9 +35,7 @@ public sealed record ContourWidth(double Pixels, Option<(double Meters, Camera C
                 .Map(placed => new ContourWidth(pixels, placed, taper));
 }
 
-public sealed record ContourLine(Seq<(ContourMarks Marks, PixelPass Guide)> Sources, float Alignment, ContourWidth Width, SignalLight Color) {
-    public Seq<PixelPass> Inputs => Sources.Map(static source => source.Guide) + Width.Inputs;
-}
+public sealed record ContourLine(Seq<(ContourMarks Marks, PixelPass Guide)> Sources, float Alignment, ContourWidth Width, SignalLight Color);
 
 [SmartEnum<string>]
 public sealed partial class EdgeOperator {

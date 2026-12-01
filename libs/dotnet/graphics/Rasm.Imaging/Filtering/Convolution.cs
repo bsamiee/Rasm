@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using System.Text;
 using MathNet.Numerics.Distributions;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -14,37 +13,6 @@ namespace Rasm.Imaging.Filtering;
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ImageFilter {
-
-    // --- [EDGES]
-
-    public Seq<PixelPass> Inputs =>
-        Switch<Seq<PixelPass>>(
-            gaussian: static _ => [],
-            separable: static _ => [],
-            convolution: static _ => [],
-            box: static _ => [],
-            integral: static _ => [],
-            laplacian: static _ => [],
-            dilate: static _ => [],
-            scale: static _ => [],
-            transpose: static _ => [],
-            distanceTransform: static _ => [],
-            cumulativeSum: static _ => [],
-            normalScores: static _ => [],
-            bloom: static _ => [],
-            ghosts: static _ => [],
-            bokehGather: static gather => [gather.Radius],
-            localTone: static _ => [],
-            kuwaharaQuadrants: static _ => [],
-            kuwaharaSectors: static _ => [],
-            edgeResponse: static _ => [],
-            lines: static _ => [],
-            outlines: static outlines => outlines.Depth.Cons(outlines.Strokes.Bind(static stroke => stroke.Inputs)));
-
-    protected virtual bool PrintMembers(StringBuilder builder) => false;
-
-    // --- [CASES]
-
     public sealed record Gaussian(double Sigma, WrapMode Border) : ImageFilter;
     public sealed record Separable(ImmutableArray<double> Row, ImmutableArray<double> Column, WrapMode Border) : ImageFilter;
     public sealed record Convolution(int Width, int Height, ImmutableArray<float> Weights, WrapMode Border) : ImageFilter;
@@ -114,8 +82,6 @@ public static class Glare {
 
 internal static class Coverage {
     extension(PixelPass pass) {
-        internal PixelPass Straight => new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply()).Opaque;
-
         internal PixelPass Recolored(PixelPass color) => BlendingMode.Normal.Composite(pass, color.Opaque, 1f, [], PixelAlphaCompositionMode.SrcAtop);
     }
 }

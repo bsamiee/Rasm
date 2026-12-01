@@ -111,7 +111,7 @@ internal static class LayerPasses {
     extension(PixelPass pass) {
         public PixelPass Times(PixelPass light) =>
             new PixelPass.Positional(BlendingMode.Multiply.Composite(pass.Opaque, light.Opaque, 1f, []),
-                new PositionalOperation.Channels(Some(pass), ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
+                new PositionalOperation.Channels(pass, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
     }
 }
 

@@ -68,8 +68,7 @@ internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, flo
 
     private static PixelPass Diffused(Fog state, PixelPass input, PixelPass layer, PassContext context) =>
         state.Diffusion.Match(
-            Some: radius => layer.Times(new PixelPass.Filtered(
-                new PixelPass.Positional(input, new PositionalOperation.Unpremultiply()).Opaque, new ImageFilter.Gaussian(radius.Pixels(context.Extent) / 3d, WrapMode.Clamp))),
+            Some: radius => layer.Times(new PixelPass.Filtered(input.Straight, new ImageFilter.Gaussian(radius.Pixels(context.Extent) / 3d, WrapMode.Clamp))),
             None: () => layer);
 }
 

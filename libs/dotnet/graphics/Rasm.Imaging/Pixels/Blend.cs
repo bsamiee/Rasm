@@ -54,9 +54,7 @@ public sealed partial class BlendingMode {
         : input.Recolored(Composite(input.Straight, stage.Straight, mix, masks.Map(mask => mask with { Matte = mask.Matte | Some(input) })));
 }
 
-public sealed record Mask(MaskOperation Operation, MaskKey Key, Option<PixelPass> Matte, bool Inverted) {
-    public Seq<PixelPass> Inputs => Matte.ToSeq();
-}
+public sealed record Mask(MaskOperation Operation, MaskKey Key, Option<PixelPass> Matte, bool Inverted);
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record MaskKey {

@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Text;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
@@ -15,17 +14,6 @@ namespace Rasm.Imaging.Quantization;
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ThresholdMap {
-
-    // --- [EDGES]
-
-    public Seq<PixelPass> Inputs =>
-        Switch<Seq<PixelPass>>(
-            rounding: static _ => [],
-            ordered: static _ => [],
-            whiteNoise: static _ => [],
-            blueNoise: static _ => [BlueNoise.Texture]);
-
-    protected virtual bool PrintMembers(StringBuilder builder) => false;
 
     // --- [CASES]
 
@@ -67,15 +55,6 @@ public sealed record DiffusionKernel(ReadOnlyMemory2D<float> Weights, int Offset
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Dithering {
-
-    // --- [EDGES]
-
-    public Seq<PixelPass> Inputs =>
-        Switch<Seq<PixelPass>>(
-            threshold: static threshold => threshold.Thresholds.Inputs,
-            diffusion: static _ => []);
-
-    protected virtual bool PrintMembers(StringBuilder builder) => false;
 
     // --- [CASES]
 
@@ -129,38 +108,12 @@ public sealed partial class Dither {
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record PaletteSource {
-
-    // --- [EDGES]
-
-    public Seq<PixelPass> Inputs =>
-        Switch<Seq<PixelPass>>(
-            reduced: static _ => [],
-            mapped: static mapped => [mapped.Lights]);
-
-    protected virtual bool PrintMembers(StringBuilder builder) => false;
-
-    // --- [CASES]
-
     public sealed record Reduced(Option<int> Colors) : PaletteSource;
     public sealed record Mapped(PixelPass Lights) : PaletteSource;
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record QuantizationScheme {
-
-    // --- [EDGES]
-
-    public Seq<PixelPass> Inputs =>
-        Switch<Seq<PixelPass>>(
-            threshold: static threshold => threshold.Thresholds.Inputs,
-            diffused: static _ => [],
-            palette: static palette => palette.Source.Inputs + palette.Method.Dithering.Inputs,
-            jpeg: static _ => []);
-
-    protected virtual bool PrintMembers(StringBuilder builder) => false;
-
-    // --- [CASES]
-
     public sealed record Threshold : QuantizationScheme {
         private Threshold(Quantizer levels, ThresholdMap thresholds, float amount, float preserveHue, float cell) =>
             (Levels, Thresholds, Amount, PreserveHue, Cell) = (levels, thresholds, amount, preserveHue, cell);

@@ -172,7 +172,7 @@ internal sealed record AnalogVideo(
         from luma in Luma(noised, context.Extent)
         from chroma in Chroma(noised, context.Extent)
         select (PixelPass)new PixelPass.Positional(
-            luma, new PositionalOperation.Channels(Some(chroma), ChannelSource.InputRed, ChannelSource.SourceGreen, ChannelSource.SourceBlue, ChannelSource.InputAlpha));
+            luma, new PositionalOperation.Channels(chroma, ChannelSource.InputRed, ChannelSource.SourceGreen, ChannelSource.SourceBlue, ChannelSource.InputAlpha));
 
     private Fin<PixelPass> Luma(PixelPass signal, PixelExtent extent) =>
         LumaBandwidth.Pixels(extent) switch {
@@ -216,7 +216,7 @@ internal sealed record AnalogVideo(
     private static PixelPass Added(PixelPass plane, PixelPass other, float weight) =>
         new PixelPass.Positional(
             BlendingMode.Add.Composite(plane.Opaque, new PixelPass.Point(other.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(weight)))), 1f, []),
-            new PositionalOperation.Channels(Some(plane), ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
+            new PositionalOperation.Channels(plane, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
 
     // --- [SNOW]
 

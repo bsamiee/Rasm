@@ -1,7 +1,6 @@
 using System.Drawing;
 using System.Numerics;
 using System.Numerics.Tensors;
-using System.Text;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Calibration;
@@ -53,27 +52,6 @@ public abstract partial record Scope {
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Measurement {
-
-    // --- [EDGES]
-
-    public Seq<PixelPass> Inputs =>
-        Switch<Seq<PixelPass>>(
-            luminance: static _ => [],
-            percentiles: static _ => [],
-            metering: static _ => [],
-            scope: static _ => [],
-            clipping: static _ => [],
-            range: static _ => [],
-            palette: static _ => [],
-            lighting: static _ => [],
-            patches: static _ => [],
-            comparison: static comparison => [comparison.Reference],
-            temperature: static _ => []);
-
-    protected virtual bool PrintMembers(StringBuilder builder) => false;
-
-    // --- [CASES]
-
     public sealed record Luminance(FrameStatistic Statistic, Gamut Working) : Measurement;
     public sealed record Percentiles(float Low, float High, Option<Gamut> Working) : Measurement;
     public sealed record Metering(Tone.Metering Meter, Gamut Working) : Measurement;

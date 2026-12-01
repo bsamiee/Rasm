@@ -72,9 +72,9 @@ public static class Video {
 
     public static Fin<PixelPass> LineNoise(PixelPass signal, PixelExtent extent, int lines, double length, float lumaLevel, float chromaLevel, HashSeed seed) =>
         Gaussian.Kernel(length, 2d).Map(PixelPass (taps) => new PixelPass.Positional(signal, new PositionalOperation.Channels(
-            Some<PixelPass>(BlendingMode.Normal.Composite(signal,
+            BlendingMode.Normal.Composite(signal,
                 new PixelPass.Point(new PixelPass.Filtered(new PixelPass.Generated(extent, new ProceduralField.Normals(seed, Some(lines))), new ImageFilter.Separable(taps, [1d], WrapMode.Clamp)).Opaque,
                     new ColorTransform.Affine(Matrix4x4.CreateScale(lumaLevel, chromaLevel, chromaLevel))),
-                1f, [], PixelAlphaCompositionMode.Plus)),
+                1f, [], PixelAlphaCompositionMode.Plus),
             ChannelSource.SourceRed, ChannelSource.SourceGreen, ChannelSource.SourceBlue, ChannelSource.InputAlpha)));
 }

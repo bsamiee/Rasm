@@ -85,8 +85,6 @@ public sealed class PixelFrame {
     public ReadOnlyMemory2D<Vector4> View => new(pixels, Size.Height, Size.Width);
     public Rectangle Window => new(Origin, new Size(Size.Width, Size.Height));
 
-    public PixelFrame Copy() => new(Origin, Size, Extent, destination => Block.CopyTo(destination));
-
     public static PixelFrame From(nint address, int stride, Point origin, PixelExtent size, PixelExtent extent, PixelLayout layout) =>
         new(origin, size, extent, block => layout.Read(address, stride, MemoryMarshal.Cast<float, Vector4>(block).AsSpan2D(size.Height, size.Width)));
 }
