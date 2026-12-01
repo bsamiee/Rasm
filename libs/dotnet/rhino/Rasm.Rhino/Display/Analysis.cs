@@ -1,5 +1,7 @@
 using System.Drawing;
 using Rasm.Rhino.Document;
+using Rasm.Rhino.Persistence;
+using Rasm.Rhino.Widgets;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
@@ -32,17 +34,34 @@ public sealed record FalseColorScale(Interval Range, Seq<ColorStop> Stops) {
 
     // --- [LEGEND]
 
-    public Option<UserInterfaceGrid> Legend(string heading, int rows, Func<double, string> label) =>
-        Tabulate().Map(color => {
-            UserInterfaceGrid grid = new(columnCount: 2);
-            grid.SetColumnAutoWidth(0);
-            grid.AddHeading(heading);
-            toSeq(Enumerable.Range(0, int.Max(rows, 2))).Map(row => Range.ParameterAt(1d - (row / (double)(int.Max(rows, 2) - 1)))).Iter(value => {
-                grid.AddLabel(label(value));
-                grid.AddChild(Swatch(color(value)));
-            });
-            return grid;
+    public IO<Unit> Legend(string heading, int rows, Func<double, string> label) =>
+        from color in IO.lift(Tabulate().ToFin(Fault.Of(RhinoReason.Missing, Stops)))
+        let fractions = toSeq(Enumerable.Range(0, int.Max(rows, 2))).Map(row => row / (double)(int.Max(rows, 2) - 1)).Strict()
+        from shown in OperatingSystem.IsMacOSVersionAtLeast(27)
+            ? Widgets.Widgets.Show(new WidgetBinding<Unit>(IO.pure(unit), static _ => IO.pure(unit)), _ => Overlay(heading, fractions, label), new WidgetHost.Overlay()).Map(static _ => unit)
+            : use(IO.lift(() => Grid(heading, fractions.Rev().Map(Range.ParameterAt).Map(value => (Label: label(value), Color: color(value))))),
+                static grid => IO.lift(grid.Unregister)).Map(static _ => unit)
+        select shown;
+
+    private Widget Overlay(string heading, Seq<double> fractions, Func<double, string> label) =>
+        new Panel(
+            new PanelRow { Caption = heading, Role = WidgetRole.Title },
+            new PanelRow(Fields.Gradient(Stops.Map(static stop => new GradientStop(stop.Position, new ColorBinding.Set(Colour(stop.Color)))))),
+            new PanelRow(new PanelField.Drawn(cell => new Part(fractions.Map((fraction, index) =>
+                (Primitive)new Primitive.Label(label(Range.ParameterAt(fraction)), new Place(cell.Width * fraction, cell.Height * 0.5d, 0d)) {
+                    Horizontal = index == 0 ? TextHorizontalAlignment.Left : index == fractions.Count - 1 ? TextHorizontalAlignment.Right : TextHorizontalAlignment.Center,
+                })) { Role = WidgetRole.Caption })));
+
+    private static Fin<UserInterfaceGrid> Grid(string heading, Seq<(string Label, Color Color)> rows) {
+        UserInterfaceGrid grid = new(columnCount: 2);
+        grid.SetColumnAutoWidth(0);
+        grid.AddHeading(heading);
+        rows.Iter(row => {
+            grid.AddLabel(row.Label);
+            grid.AddChild(Swatch(row.Color));
         });
+        return Fault.Unless(grid.RegisterForAllDocuments(), RhinoReason.Declined, grid).Map(_ => grid);
+    }
 
     private static UserInterfaceIcon Swatch(Color color) {
         UserInterfaceIcon swatch = new();
