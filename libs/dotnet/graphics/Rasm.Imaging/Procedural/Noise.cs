@@ -72,7 +72,12 @@ public sealed partial class MagicNoise {
 [JsonDerivedType(typeof(Wave), nameof(Wave))]
 [JsonDerivedType(typeof(White), nameof(White))]
 public abstract partial record NoiseBasis {
+
+    // --- [VALIDATION]
+
     public virtual Fin<NoiseBasis> Validate() => this;
+
+    // --- [CASES]
 
     public sealed record Perlin(NoiseDimensions Dimensions, Octaves Octaves, float Distortion, Fractal Fractal, float Offset, float Gain) : NoiseBasis {
         public static Perlin Default { get; } = new(NoiseDimensions.Three, new Octaves(2f, 0.5f, 2f), 0f, Fractal.Fbm, 0f, 1f);
@@ -109,6 +114,23 @@ public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, Short
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ProceduralField {
+
+    // --- [EDGES]
+
+    public Seq<PixelPass> Inputs =>
+        Switch<Seq<PixelPass>>(
+            normals: static _ => [],
+            tiled: static tiled => [tiled.Tile],
+            spectral: static _ => [],
+            coverage: static _ => [],
+            focus: static _ => [],
+            spread: static _ => [],
+            surface: static _ => [],
+            glyphs: static _ => [],
+            noise: static _ => []);
+
+    // --- [CASES]
+
     public sealed record Normals(HashSeed Seed, Option<int> Lines) : ProceduralField;
 
     public sealed record Tiled(PixelPass Tile, Option<HashSeed> Seed) : ProceduralField;

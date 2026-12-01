@@ -1,6 +1,5 @@
 using System.Numerics;
 using MathNet.Numerics.Integration;
-using MathNet.Numerics.LinearAlgebra;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using UnitsNet;
@@ -83,10 +82,27 @@ public abstract partial record Displacement {
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record CoordinateMap {
+
+    // --- [SAMPLING]
+
     private CoordinateMap(Sampling sampling, (WrapMode Across, WrapMode Down) wrap) => (Sampling, Wrap) = (sampling, wrap);
 
     public Sampling Sampling { get; }
     public (WrapMode Across, WrapMode Down) Wrap { get; }
+
+    // --- [EDGES]
+
+    public Seq<PixelPass> Inputs =>
+        Switch<Seq<PixelPass>>(
+            stMap: static map => [map.Coordinates],
+            offsets: static map => [map.Plane],
+            gradient: static map => [map.Height, .. map.Plane.ToSeq()],
+            composed: static map => map.First.Inputs + map.Second.Inputs,
+            planar: static _ => [],
+            reprojection: static _ => [],
+            displacement: static _ => [],
+            polar: static _ => [],
+            shaken: static _ => []);
 
     // --- [INTEGRATION]
 
@@ -117,9 +133,7 @@ public abstract partial record CoordinateMap {
         public Planar(Matrix3x2 transform, Sampling sampling, (WrapMode Across, WrapMode Down) wrap) : this(new Matrix4x4(transform), sampling, wrap) { }
 
         public static Planar Pinned(FrameQuad quad, PixelExtent source, Sampling sampling, (WrapMode Across, WrapMode Down) wrap) =>
-            (Matrix<double>.Build.DenseOfDiagonalArray([source.Width, source.Height, 1d]) * quad.Homography.Inverse()).Map(static value => (float)value) switch {
-                var h => new(new Matrix4x4(h[0, 0], h[1, 0], 0f, h[2, 0], h[0, 1], h[1, 1], 0f, h[2, 1], 0f, 0f, 1f, 0f, h[0, 2], h[1, 2], 0f, h[2, 2]), sampling, wrap),
-            };
+            new(quad.Inverse * Matrix4x4.CreateScale(source.Width, source.Height, 1f), sampling, wrap);
     }
 
     public sealed record Reprojection(Projection Output, Projection Input, Quaternion Turn, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap) : CoordinateMap(Sampling, Wrap) {
