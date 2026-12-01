@@ -472,7 +472,7 @@ public:
 
     auto GumballHack(const CRhinoDoc&, CRhinoGumball& gumball, bool) const -> bool override {
         const std::optional<grips::ListAccess> shown = access();
-        const RasmRhinoRange frame = shown ? shown->list->rows.frame : RasmRhinoRange{.first = 0U, .count = 0U};
+        const RasmRhinoRange frame = shown ? shown->list->rows.frame : RasmRhinoRange{};
         if (frame.count != display::plane_components) {
             return false;
         }
@@ -527,7 +527,7 @@ protected:
 
 private:
     std::reference_wrapper<const ON_ClassId> geometry_;
-    bool deleted_{false};
+    bool deleted_{};
 
     auto Internal_DeepCopy() const -> ON_Object* override { return std::make_unique<DefinedWidget>(*this).release(); }
 };
