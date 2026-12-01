@@ -35,7 +35,7 @@ Forms recalled from an older standard take the member that replaced them. `Clang
 Code more than one standard library compiles takes the members each of them holds, and a member fewer hold stays in code those compile:
 - Configure probes and `requires` expressions pick a member, and a feature-test macro does where its library's documentation states it
 - Xcode's libc++ leaves `__cpp_lib_ranges_fold` undefined beside its `fold_left` and defines `__cpp_lib_bind_front` as `202306L` with no `bind_front<f>`
-- Positions over more than one library come from `std::views::zip(std::views::iota(...), range)` or an index loop, as `enumerate` and `indices` each miss one
+- Positions over every library come from `zip` with `std::views::iota(0UZ, std::ranges::size(range))`, as `enumerate` and `indices` each miss one
 - Xcode's libc++ recurses in the `operator==` constraint of a non-void `std::expected` in a container or view, where LLVM's does not (PR160431)
 - Iterating a `std::optional` needs `-fexperimental-library` in both libc++ releases
 - `std::span` from a braced list builds under Xcode's libc++ alone, and a list passes as `std::array`

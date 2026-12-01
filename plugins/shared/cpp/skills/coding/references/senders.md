@@ -163,7 +163,7 @@ Senders state each policy as an adaptor around a child, which the application wr
 |  [06]   | Inverse of a failed step          | `exec::finally` over an inverse a flag enables                                  |
 |  [07]   | Cancellation an owner requests    | `inplace_stop_source` token through `write_env`, `counting_scope::request_stop` |
 |  [08]   | Stop as a value or an error       | `stopped_as_optional`, `stopped_as_error`                                       |
-|  [09]   | One result, more than one reader  | `stdexec::split`                                                                |
+|  [09]   | One result, more than one reader  | `exec::split`                                                                   |
 
 ```cpp
 #include <exec/static_thread_pool.hpp>

@@ -256,20 +256,20 @@ struct Sample {
 `Sample` sorts by depth, then by object, and `std::strong_order` places NaN and signed zero where `<` on `double` leaves a sort undefined:
 - Defaulted `operator<=>` on a `double` member is a partial order, which `std::ranges::sort` accepts and NaN breaks
 - `==` agrees with `<=>`, so an explicit order takes an explicit equality
-- Comparators inside a call project a key, and `std::ranges::less` compares any types where `std::less<>` needs no conversion
+- Comparators inside a call project a key, and `std::ranges::less` takes types ordered together where `std::less<>` takes any pair `<` accepts
 - Hash maps keyed by text take a transparent hash and `std::equal_to<>`, and `std::less<>` does the same for an ordered map
 
 Folds start from the identity of their operation, so an empty range answers it:
 
-| [INDEX] | [OPERATION]     | [IDENTITY]                            |
-| :-----: | :-------------- | :------------------------------------ |
-|  [01]   | Sum, count      | `0` of the result's width             |
-|  [02]   | Product         | `1`                                   |
-|  [03]   | Minimum         | `std::numeric_limits<T>::infinity()`  |
-|  [04]   | Maximum         | `-std::numeric_limits<T>::infinity()` |
-|  [05]   | All, any        | `true`, `false`                       |
-|  [06]   | Join            | Empty container                       |
-|  [07]   | Bitwise or, and | `0`, all bits set                     |
+| [INDEX] | [OPERATION]     | [IDENTITY]                           |
+| :-----: | :-------------- | :----------------------------------- |
+|  [01]   | Sum, count      | `0` of the result's width            |
+|  [02]   | Product         | `1`                                  |
+|  [03]   | Minimum         | `infinity()`, `max()` of an integer  |
+|  [04]   | Maximum         | `-infinity()`, `min()` of an integer |
+|  [05]   | All, any        | `true`, `false`                      |
+|  [06]   | Join            | Empty container                      |
+|  [07]   | Bitwise or, and | `0`, all bits set                    |
 
 ## [07]-[ANTI_PATTERNS]
 

@@ -53,7 +53,7 @@ auto main() -> int try {
 `mean` awaits `load` and passes its outcome on, so a dependent step reads as straight code where a sender chain nests `let_value`. `sync_wait` drives both on `main`'s thread:
 - Tasks return `std::expected` for the failures a caller branches on, as an error thrown inside a frame leaves through `std::exception_ptr`
 - Senders compose with tasks through `co_await`, so `when_all`, `starts_on`, and a stop token serve both
-- Task frames allocate once per call, through the allocator their consumer's environment names
+- Task frames allocate once per call, through the allocator a call passes after `std::allocator_arg`
 - Entry points run a task through `sync_wait`, and library code returns it
 
 ## [02]-[CAPTURES]
@@ -79,7 +79,6 @@ inline auto scaling(float gain) {
 - Parameters are values, and a view or reference parameter is a borrow the frame can outlive
 - Lambdas with captures take an explicit object parameter by value (`this auto`), which `AllowExplicitObjectParameters` passes through its check
 - Member coroutines end with their object, so one takes its state by value or its sender names the object's lifetime
-- Temporaries bound to a `const&` inside the body live until the full-expression ends, whatever suspends in it
 
 ## [03]-[SUSPENSION]
 
