@@ -153,7 +153,11 @@ public:
     }
 
     constexpr auto find(Handle handle) noexcept [[clang::lifetimebound]] -> std::expected<std::reference_wrapper<Value>, Refusal> {
-        return contains(handle) ? std::expected<std::reference_wrapper<Value>, Refusal>{*slots_[handle.index].value} : std::unexpected{Refusal::Missing};
+        if (handle.index >= slots_.size()) {
+            return std::unexpected{Refusal::Missing};
+        }
+        auto& slot = slots_[handle.index];
+        return slot.generation == handle.generation && slot.value ? std::expected<std::reference_wrapper<Value>, Refusal>{*slot.value} : std::unexpected{Refusal::Missing};
     }
 
     constexpr auto contains(Handle handle) const noexcept -> bool {
