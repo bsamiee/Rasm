@@ -205,7 +205,7 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
 
     private static readonly Configuration Pcs = new(xyzConfig: new XyzConfiguration(new WhitePoint(KnownIlluminants.D50Icc.X, KnownIlluminants.D50Icc.Y, KnownIlluminants.D50Icc.Z)));
 
-    public Option<IccProfile> Icc(DateTimeOffset created) =>
+    public Option<IccProfile> Icc(Option<DateTimeOffset> created = default) =>
         Transfer.Switch(
             linear: static _ => Some((Function: 0u, Parameters: Seq(1f))),
             gamma: static gamma => gamma.Offset is 0f
@@ -217,9 +217,9 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
             hlg: static _ => None,
             acesCc: static _ => None,
             log: static _ => None)
-        .Map(curve => Profile(curve.Function, curve.Parameters, created.UtcDateTime));
+        .Map(curve => Profile(curve.Function, curve.Parameters, created.Map(static at => at.UtcDateTime)));
 
-    private IccProfile Profile(uint function, Seq<float> parameters, DateTime created) {
+    private IccProfile Profile(uint function, Seq<float> parameters, Option<DateTime> created) {
         const int HeaderBytes = 128;
         static uint S15Fixed16(float value) => unchecked((uint)(int)double.Round(value * 65536d, MidpointRounding.ToEven));
         static Seq<uint> XyzNumber(Vector3 xyz) => [S15Fixed16(xyz.X), S15Fixed16(xyz.Y), S15Fixed16(xyz.Z)];
@@ -257,7 +257,10 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
         byte[] profile = [
             .. BigEndian([
                 (uint)(start + body.Length), 0, 0x04400000, (uint)IccProfileClass.DisplayDevice, (uint)IccColorSpaceType.Rgb, (uint)IccColorSpaceType.CieXyz,
-                (uint)((created.Year << 16) | created.Month), (uint)((created.Day << 16) | created.Hour), (uint)((created.Minute << 16) | created.Second), BinaryPrimitives.ReadUInt32BigEndian("acsp"u8),
+                .. created.Match(
+                    Some: static at => Seq((uint)((at.Year << 16) | at.Month), (uint)((at.Day << 16) | at.Hour), (uint)((at.Minute << 16) | at.Second)),
+                    None: static () => Seq(0u, 0u, 0u)),
+                BinaryPrimitives.ReadUInt32BigEndian("acsp"u8),
                 .. new uint[6], (uint)IccRenderingIntent.Perceptual, .. illuminant, .. new uint[12], (uint)count, .. table,
             ]),
             .. body,

@@ -13,11 +13,14 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using SixLabors.ImageSharp.Advanced;
+using SixLabors.ImageSharp.ColorProfiles;
 using SixLabors.ImageSharp.Formats;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Png.Chunks;
+using SixLabors.ImageSharp.Metadata;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
+using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using Wacton.Unicolour;
@@ -108,7 +111,7 @@ public abstract partial record ImageFile {
 
     public sealed record Tiff(PixelFrame Frame, OutputDepth Depth, Option<ColorEncoding> Encoding, bool Alpha) : ImageFile {
         public override IO<Unit> Write(FileMetadata metadata, Stream stream) =>
-            Scanlines(stream, Frame, Depth, Alpha, metadata, Rgb(Depth, Encoding, metadata), []);
+            Scanlines(stream, Frame, Depth, Alpha, metadata, RgbFields(Depth, Encoding, metadata), []);
     }
 
     public sealed record Dng(PixelFrame Frame, Gamut Gamut, string CameraModel, Option<float> Exposure, Option<Length> FocalLength, Option<float> Aperture) : ImageFile {
@@ -144,6 +147,8 @@ public abstract partial record ImageFile {
 
     // --- [READING]
 
+    public static ColorEncoding ReadEncoding { get; } = new(Gamut.StandardRgb, Transfer.Gamma.Srgb);
+
     public static IO<PixelFrame> Read(string path, Option<string> layer = default) =>
         (from stream in use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
          from exr in IO.lift(() => Claimed(stream))
@@ -155,16 +160,17 @@ public abstract partial record ImageFile {
     // --- [RASTER]
 
     private static IO<PixelFrame> Decoded(Stream stream, string path) =>
-        (from info in IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Decoding(ColorProfileHandling.Preserve), stream, environment.Token))
-         let cicp = Optional(info.Metadata.CicpProfile)
+        (from info in IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Decoding, stream, environment.Token))
          let floating = toSeq(info.FrameMetadataCollection).Head.Exists(static frame =>
              frame.ExifProfile is { } exif && exif.TryGetValue(ExifTag.SampleFormat, out IExifValue<ushort[]>? format) && format.Value is [(ushort)SampleFormat.IEEEFP, ..])
          from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
          from frame in (
                  from image in floating
                      ? Tagged(stream, path)
-                     : use(IO.liftAsync(environment => SixLabors.ImageSharp.Image.LoadAsync<RgbaVector>(
-                         Decoding(cicp.IsSome ? ColorProfileHandling.Preserve : ColorProfileHandling.Convert), stream, environment.Token)))
+                     : use(IO.liftAsync(environment => SixLabors.ImageSharp.Image.LoadAsync<RgbaVector>(Decoding, stream, environment.Token)))
+                 from source in IO.lift(Source(image.Metadata, path))
+                 from target in IO.lift(ReadEncoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, ReadEncoding.Transfer)))
+                 from converted in IO.lift(() => source.Iter(profile => Converted(image, new ColorProfileConverter(new ColorConversionOptions { SourceIccProfile = profile, TargetIccProfile = target }))))
                  from oriented in IO.lift(() => image.Mutate(static context => context.AutoOrient()))
                  from size in IO.lift(PixelExtent.Validated(image.Width, image.Height))
                  select new PixelFrame(Point.Empty, size, size, block => image.CopyPixelDataTo(MemoryMarshal.Cast<float, RgbaVector>(block))))
@@ -217,6 +223,7 @@ public abstract partial record ImageFile {
             ExifProfile oriented = new();
             oriented.SetValue(ExifTag.Orientation, (ushort)tiff.GetFieldDefaulted(TiffTag.ORIENTATION)[0].ToInt());
             image.Metadata.ExifProfile = oriented;
+            Optional(tiff.GetField(TiffTag.ICCPROFILE)).Filter(static field => field.Length > 1).Iter(field => image.Metadata.IccProfile = new IccProfile(field[1].GetBytes()));
             return read.Map(static _ => unit);
         }
 
@@ -237,8 +244,25 @@ public abstract partial record ImageFile {
         }
     }
 
-    private static DecoderOptions Decoding(ColorProfileHandling handling) =>
-        new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = handling };
+    private static DecoderOptions Decoding => new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = ColorProfileHandling.Preserve };
+
+    private static Fin<Option<IccProfile>> Source(ImageMetadata metadata, string path) =>
+        Optional(metadata.CicpProfile).Match(
+            Some: cicp => ColorEncoding.Of(cicp).Bind(encoding => encoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, (path, encoding.Transfer)))).Map(Some),
+            None: () => Optional(metadata.IccProfile));
+
+    private static void Converted(SixLabors.ImageSharp.Image<RgbaVector> image, ColorProfileConverter converter) =>
+        image.ProcessPixelRows(pixels => {
+            using SpanOwner<SixLabors.ImageSharp.ColorProfiles.Rgb> colors = SpanOwner<SixLabors.ImageSharp.ColorProfiles.Rgb>.Allocate(pixels.Width);
+            using SpanOwner<SixLabors.ImageSharp.ColorProfiles.Rgb> matched = SpanOwner<SixLabors.ImageSharp.ColorProfiles.Rgb>.Allocate(pixels.Width);
+            for (int y = 0; y < pixels.Height; y++) {
+                Span<Vector4> row = MemoryMarshal.Cast<RgbaVector, Vector4>(pixels.GetRowSpan(y));
+                SixLabors.ImageSharp.ColorProfiles.Rgb.FromScaledVector4(row, colors.Span);
+                converter.Convert(colors.Span, matched.Span);
+                for (int x = 0; x < row.Length; x++)
+                    row[x] = new Vector4(matched.Span[x].ToScaledVector4().AsVector3(), row[x].W);
+            }
+        });
 
     // --- [WRITING]
 
@@ -261,7 +285,7 @@ public abstract partial record ImageFile {
             Associated(source, line[visible.Left..visible.Right]);
     }
 
-    private static Seq<(TiffTag Tag, object[] Values)> Rgb(OutputDepth depth, Option<ColorEncoding> encoding, FileMetadata metadata) => [
+    private static Seq<(TiffTag Tag, object[] Values)> RgbFields(OutputDepth depth, Option<ColorEncoding> encoding, FileMetadata metadata) => [
         (TiffTag.PHOTOMETRIC, [Photometric.RGB]),
         (TiffTag.COMPRESSION, [Compression.ADOBE_DEFLATE]),
         (TiffTag.PREDICTOR, [depth.Levels.IsNone ? Predictor.FLOATINGPOINT : depth.Bits == 8 * depth.SampleBytes ? Predictor.HORIZONTAL : Predictor.NONE]),

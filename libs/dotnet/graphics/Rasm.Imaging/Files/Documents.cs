@@ -72,7 +72,7 @@ public abstract partial record ImageFile {
 
         public override IO<Unit> Write(FileMetadata metadata, Stream stream) =>
             from block in IO.lift(Fin<byte[]> (environment) => SourceData(environment.Token))
-            from written in Scanlines(stream, merged, depth, alpha: true, metadata, [.. Rgb(depth, encoding, metadata), (ImageSourceData, [block.Length, block])], SourceField)
+            from written in Scanlines(stream, merged, depth, alpha: true, metadata, [.. RgbFields(depth, encoding, metadata), (ImageSourceData, [block.Length, block])], SourceField)
             select written;
 
         private static int Counted(Seq<DocumentLayer> layers) =>
