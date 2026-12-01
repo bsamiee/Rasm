@@ -7,8 +7,13 @@ using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
 using Rhino.Render;
 using Rhino.Runtime;
+using Rhino.UI;
 
 namespace Rasm.Rhino;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum MouseEventKind { Move, EndMove, Down, EndDown, Up, EndUp, DoubleClick, Enter, Hover, Leave }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -216,6 +221,8 @@ public abstract partial record RenderWindowEvent {
 
 public sealed record LayerDeletion(RhinoDoc Document, Seq<Layer> Layers, bool Quiet);
 
+public sealed record MouseEvent(MouseEventKind Kind, MouseCallbackEventArgs Args);
+
 internal sealed record EventRow<TEvent>(RasmRhinoEventKind Kind, Type Case, Func<RasmRhinoEvent, Option<TEvent>> Decode);
 
 internal sealed record Pending<A>(long Since, Seq<A> Changes);
@@ -256,6 +263,28 @@ internal sealed class Debouncer<A> : IDisposable {
             var elapsed => IO.lift(() => timer.Change(quiet - elapsed, Timeout.InfiniteTimeSpan)).Map(unit),
         }).As()
         select unit;
+}
+
+internal sealed class MouseHook(Action<MouseEvent> deliver) : MouseCallback {
+    protected override void OnMouseMove(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.Move, e));
+
+    protected override void OnEndMouseMove(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.EndMove, e));
+
+    protected override void OnMouseDown(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.Down, e));
+
+    protected override void OnEndMouseDown(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.EndDown, e));
+
+    protected override void OnMouseUp(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.Up, e));
+
+    protected override void OnEndMouseUp(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.EndUp, e));
+
+    protected override void OnMouseDoubleClick(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.DoubleClick, e));
+
+    protected override void OnMouseEnter(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.Enter, e));
+
+    protected override void OnMouseHover(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.Hover, e));
+
+    protected override void OnMouseLeave(MouseCallbackEventArgs e) => deliver(new MouseEvent(MouseEventKind.Leave, e));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -325,6 +354,12 @@ public static class Subscriptions {
             from watcher in use(static () => new EventWatcher(includeHeadlessDocuments: true))
             from added in IO.lift(() => add(watcher, (_, args) => Session.Start(IO.pure(args).Bind(deliver), label)))
             select unit);
+
+    public static DocumentEvent<MouseEvent> Mouse =>
+        new(
+            nameof(Mouse),
+            static deliver => use(() => new MouseHook(raised => Session.Run(deliver(raised))) { Enabled = true }, static hook => hook.Enabled = false).Map(unit),
+            static raised => Conversions.Serial(raised.Args.View.Document));
 
     private static IO<Unit> Attached<THandler>(Action<THandler> add, Action<THandler> remove, THandler handler) where THandler : Delegate =>
         use(() => {
