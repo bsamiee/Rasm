@@ -1,7 +1,7 @@
 import { hash } from 'node:crypto';
 import { basename, dirname, extname, format, join, parse, posix, relative } from 'node:path';
 import { env, platform } from 'node:process';
-import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, DependencyType, hashArray, normalizePath, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
+import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, type CreateNodesResult, DependencyType, hashArray, normalizePath, type ProjectConfiguration, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns, emitPluginWorkerLog, globWithWorkspaceContext, hashFile, isCI, workspaceDataDirectory } from '@nx/devkit/internal';
 import { type Anchor, aggregated, anchored, caching, EXECUTORS, inferring, line, linking, manifested, Named, type Stated } from '@rasm/nx/inference';
 import { run, spawned } from '@rasm/nx/runtime';
@@ -94,11 +94,15 @@ const analyzed = Effect.fnUntraced(function* (workspaceRoot: string, matched: re
     };
 });
 
-const related = ({ nodes }: Report): readonly RawProjectGraphDependency[] =>
-    nodes.flatMap(({ file, references, packages }) => {
+const related = ({ nodes }: Report, projects: Readonly<Record<string, ProjectConfiguration>>): readonly RawProjectGraphDependency[] =>
+    nodes.flatMap(({ file, references, packages, implicit }) => {
         const pinned = Record.fromIterableWith(packages, (reference) => [reference.id, reference] as const);
         return [
             ...references.map((reference): RawProjectGraphDependency => ({ source: dirname(file), target: reference.root, ...(reference.declared === file && reference.linked ? { type: DependencyType.static, sourceFile: file } : { type: DependencyType.implicit }) })),
+            ...Record.collect(
+                Record.filter(projects, ({ name }) => name !== undefined && implicit.includes(name)),
+                (root): RawProjectGraphDependency => ({ source: dirname(file), target: root, type: DependencyType.implicit }),
+            ),
             ...packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source: dirname(file), target: external(reference), type: DependencyType.implicit })),
             ...packages.flatMap((reference) => Array.getSomes(reference.dependencies.map((dependency) => Record.get(pinned, dependency))).map((target): RawProjectGraphDependency => ({ source: external(reference), target: external(target), type: DependencyType.static }))),
         ];
@@ -136,7 +140,6 @@ const projected = (nodes: readonly Node[], manifests: readonly Stated[], anchor:
             targets: aggregated(targets({ ...node, inputs: Array.dedupe(closure.flatMap(({ inputs }) => inputs)), test: node.test && hosted(node) }, solution(closure), listed), manifest, 'dotnet', anchor, publishing(node)),
             ...(releasable(node) && { release: { version: { versionActions: `${plugin.name}/release/version-actions`, versionActionsOptions: { manifest: basename(node.file), releases: Array.dedupeWith(carried(node), Equivalence.mapInput(Equivalence.String, Struct.get('unshipped'))) } } } }),
             ...(tags.length > 0 && { tags }),
-            ...(node.implicit.length > 0 && { implicitDependencies: [...node.implicit] }),
         };
         const externalNodes = Record.fromIterableWith(node.packages, (reference): readonly [string, ProjectGraphExternalNode] => [external(reference), { type: 'nuget', name: external(reference), data: { version: reference.version, packageName: reference.id, hash: reference.hash } }]);
         return [node.file, { projects: { [project.root]: project }, externalNodes }];
@@ -177,7 +180,7 @@ const inferred = Effect.fnUntraced(function* (matched: Array.NonEmptyReadonlyArr
         }),
     );
     const report = Result.getOrElse(read, () => Report.empty);
-    yield* link(workspaceRoot, Function.constant(related(report)));
+    yield* link(workspaceRoot, ({ projects }) => related(report, projects));
     yield* Effect.forEach(
         report.nodes.filter((node) => node.external.length > 0),
         (node) => Effect.flatMap(Effect.option(fs.readFileString(listing(node))), (held) => (Option.contains(held, node.external.join('\n')) ? Effect.void : Effect.andThen(fs.makeDirectory(dirname(listing(node)), { recursive: true }), fs.writeFileString(listing(node), node.external.join('\n'))))),
