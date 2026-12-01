@@ -3,22 +3,15 @@
         "build": {
             "implementation": "./dist/executors/build/executor#execute",
             "batchImplementation": "./dist/executors/build/executor#batch",
+            "preferBatch": true,
             "schema": "./executors/build/schema.json",
-            "preferBatch": true,
             "description": "Runs dotnet build, publish, or pack once over a generated traversal project of every batched project, as the MSBuild target named for the verb or the -t a run passes, restoring inside the run, letting MSBuild order the projects, and reporting each project's own result from the run's binary log"
-        },
-        "check": {
-            "implementation": "./dist/executors/check/executor#execute",
-            "batchImplementation": "./dist/executors/check/executor#batch",
-            "schema": "./executors/check/schema.json",
-            "preferBatch": true,
-            "description": "Reads the SARIF 2.1 reports a project's compile wrote through ErrorLog and fails on each result at level warning or error that no suppression answers, printed as file(line,col): level id: text"
         },
         "format": {
             "implementation": "./dist/executors/format/executor#execute",
             "batchImplementation": "./dist/executors/format/executor#batch",
-            "schema": "./executors/format/schema.json",
             "preferBatch": true,
+            "schema": "./executors/format/schema.json",
             "description": "Runs dotnet format commands in order on one project, or once each over a solution of every batched project"
         }
     }

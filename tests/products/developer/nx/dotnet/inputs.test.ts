@@ -27,7 +27,6 @@ const TESTED = {
     '.globalconfig': 'is_global = true\n',
     'out/Lib/Lib.dll': 'lib',
     'out/Tests/Tests.dll': 'tests',
-    'obj/Tests/Tests.sarif': '{ "runs": [] }',
     ...report([
         node('libs/Lib/Lib.csproj', { inputs: ['.globalconfig', 'Directory.Build.props'], loaded: ['Directory.Build.props'], evaluated: mode('Debug', { outputs: ['out/Lib'] }) }),
         node('tests/Tests/Tests.csproj', {
@@ -35,7 +34,7 @@ const TESTED = {
             inputs: ['.globalconfig', 'Directory.Build.props'],
             loaded: ['Directory.Build.props'],
             references: [{ root: 'libs/Lib', declared: 'tests/Tests/Tests.csproj', linked: true }],
-            evaluated: mode('Debug', { outputs: ['out/Tests'], reports: ['obj/Tests/Tests.sarif'] }),
+            evaluated: mode('Debug', { outputs: ['out/Tests'] }),
         }),
     ]),
 };
@@ -85,7 +84,6 @@ describe('task hashes', () => {
         { edited: 'libs/Lib/Code.cs', text: 'class Code { }\n', build: true, test: false },
         { edited: 'out/Lib/Lib.dll', text: 'lib rebuilt', build: false, test: true },
         { edited: 'out/Tests/Tests.dll', text: 'tests rebuilt', build: false, test: true },
-        { edited: 'obj/Tests/Tests.sarif', text: '{ "runs": [{ "results": [] }] }', build: false, test: false },
     ])('hashes in test--dotnet the binaries the builds wrote and the files loading the test project reads, so editing $edited reruns the build ($build) and the tests ($test)', async ({ edited, text, build, test }, { workspace }) => {
         const before = await workspace.write(TESTED).graph({ createNodes, createDependencies });
         const [built, tested] = [await hasher(workspace.root, before, 'build--dotnet', 'Tests')({}), await hasher(workspace.root, before, 'test--dotnet', 'Tests')({})];
@@ -105,6 +103,14 @@ describe('task hashes', () => {
         const after = await workspace.write({ [edited]: 'class Rewritten;\n' }).graph({ createNodes, createDependencies });
 
         expect((await hasher(workspace.root, after, 'build--dotnet', 'App')({})) !== built).toBe(changes);
+    });
+});
+
+describe('compile check', () => {
+    it('checks the project through the build--dotnet compile, whose MSBuild run fails on each finding TreatWarningsAsErrors raises, running no task of its own', async ({ workspace }) => {
+        const graph = await workspace.write({ 'libs/Lib/Lib.csproj': PROJECT, ...report([node('libs/Lib/Lib.csproj')]) }).graph({ createNodes, createDependencies });
+
+        expect(graph.nodes['Lib']?.data.targets?.['check--dotnet-build']).toMatchObject({ executor: 'nx:noop', dependsOn: ['build--dotnet'] });
     });
 });
 

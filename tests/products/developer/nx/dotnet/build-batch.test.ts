@@ -2,7 +2,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ExecutorContext, TaskGraph } from '@nx/devkit';
 import { batch } from '@rasm/nx-dotnet/executors/build';
-import { batch as checked } from '@rasm/nx-dotnet/executors/check';
 import { batch as formatted } from '@rasm/nx-dotnet/executors/format';
 import { pathed, spanned } from '@rasm/testing/nx';
 import { Record } from 'effect';
@@ -21,8 +20,6 @@ const graphed = (dependencies: Record.ReadonlyRecord<string, readonly string[]>)
 });
 
 const context = (root: string): ExecutorContext => ({ root, cwd: root, isVerbose: false, projectsConfigurations: { version: 2, projects: {} }, nxJsonConfiguration: {}, projectGraph: { nodes: {}, dependencies: {} } });
-
-const sarif = (results: readonly unknown[]) => JSON.stringify({ runs: [{ results }] });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -80,21 +77,6 @@ describe('one MSBuild run per batch', () => {
         const after = vi.getRealSystemTime();
         expect(ran).toStrictEqual({ 'lib:build--dotnet': spanned(before, after), 'app:build--dotnet': spanned(before, after) });
         expect((ran['app:build--dotnet']?.endTime ?? 0) - (ran['lib:build--dotnet']?.endTime ?? 0)).toBeGreaterThan(0);
-    });
-});
-
-describe('check batch', () => {
-    it('stamps each task with the span of reading its own reports inside the batch, failing the one holding a finding', async ({ workspace }) => {
-        workspace.write({ 'a/a.sarif': sarif([]), 'b/b.sarif': sarif([{ ruleId: 'CA1000', level: 'warning', message: { text: 'Held' } }]) });
-        const before = vi.getRealSystemTime();
-
-        const ran = Record.fromIterableWith(await Array.fromAsync(checked(graphed({ a: [], b: [] }), { 'a:build--dotnet': { reports: ['a/a.sarif'] }, 'b:build--dotnet': { reports: ['b/b.sarif'] } }, {}, context(workspace.root))), ({ task, result }) => [task, result] as const);
-
-        const after = vi.getRealSystemTime();
-        expect([ran, Record.map(ran, ({ success }) => success)]).toStrictEqual([
-            { 'a:build--dotnet': spanned(before, after), 'b:build--dotnet': spanned(before, after) },
-            { 'a:build--dotnet': true, 'b:build--dotnet': false },
-        ]);
     });
 });
 

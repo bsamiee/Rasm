@@ -18,7 +18,7 @@ const dumping = Effect.flatMap(Effect.all([FileSystem.FileSystem, Config.option(
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Mode = Schema.Struct({ configuration: Schema.String, outputs: Schema.Array(Schema.String), published: Schema.Array(Schema.String), reports: Schema.Array(Schema.String), documents: Schema.Array(Schema.String), packed: Schema.String });
+const Mode = Schema.Struct({ configuration: Schema.String, outputs: Schema.Array(Schema.String), published: Schema.Array(Schema.String), documents: Schema.Array(Schema.String), packed: Schema.String });
 class Node extends Schema.Opaque<Node>()(
     Schema.Struct({
         file: Schema.String,
@@ -72,13 +72,13 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
         ...files.map((input) => posix.join('{workspaceRoot}', input)),
         ...Option.toArray(listed).map((at) => ({ runtime: `${line(['git', 'hash-object', '--no-filters', '--stdin-paths'])} < ${quoteShellArg(at)}` })),
     ];
-    const [inputs, compiled, executed] = [hashed('^default', node.inputs), hashed('^default', node.inputs, PLATFORM), hashed({ dependentTasksOutputFiles: '**/!(*.sarif)', transitive: true }, node.loaded, PLATFORM)];
+    const [inputs, compiled, executed] = [hashed('^default', node.inputs), hashed('^default', node.inputs, PLATFORM), hashed({ dependentTasksOutputFiles: '**/*', transitive: true }, node.loaded, PLATFORM)];
     const moded = <A extends object>(each: (mode: Node['evaluated']) => A) => ({ options: each(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), each(mode)] as const) });
     const verb = node.publishable ? 'publish' : 'build';
-    const built = moded(({ configuration, outputs, published, reports, documents }) => ({
+    const built = moded(({ configuration, outputs, published, documents }) => ({
         project,
         command: [verb, '--configuration', configuration],
-        outputs: [...outputs, ...published, ...reports, ...documents],
+        outputs: [...outputs, ...published, ...documents],
         solution: solution(configuration),
     }));
     const packed = moded(({ configuration, packed: folder }) => ({ project, command: ['pack', '--no-build', '-restore', '--configuration', configuration], outputs: [posix.join(folder, '*.nupkg')] }));
@@ -123,12 +123,10 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
         },
         check: {
             'dotnet-build': {
-                executor: DOTNET.check,
-                ...moded(({ reports }) => ({ reports })),
+                executor: 'nx:noop',
                 dependsOn: ['build--dotnet'],
-                cache: true,
                 inputs: compiled,
-                metadata: metadata('build', `Fails on each warning or error in the SARIF report dotnet build wrote for ${node.name}, printed as file(line,col): level id: text, cached under the inputs of build--dotnet, as the report holds analyzer timing no input decides`),
+                metadata: metadata('build', `Checks ${node.name} through the compile of build--dotnet, which fails on each compiler error, every warning included under TreatWarningsAsErrors`),
             },
             'dotnet-format': { ...formatted([['format', 'style', '--verify-no-changes']], `Fails on each IDE code style finding in ${node.name}, those no code fix resolves included, with dotnet format style --verify-no-changes, as no build runs IDE rules`), cache: true },
         },

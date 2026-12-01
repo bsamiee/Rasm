@@ -10,7 +10,7 @@ const SERVERLESS = { UseSharedCompilation: 'false' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const mode = (configuration: string, stated: Record.ReadonlyRecord<string, unknown> = {}) => ({ configuration, outputs: [], published: [], reports: [], documents: [], packed: '', ...stated });
+const mode = (configuration: string, stated: Record.ReadonlyRecord<string, unknown> = {}) => ({ configuration, outputs: [], published: [], documents: [], packed: '', ...stated });
 
 const node = (file: string, stated: Record.ReadonlyRecord<string, unknown> = {}) => ({
     file,
