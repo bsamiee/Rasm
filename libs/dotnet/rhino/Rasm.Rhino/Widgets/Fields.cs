@@ -34,12 +34,12 @@ public static class Fields {
             + new Part(new Primitive.Label(value, Middle(cell, 0d, cell.Width))) { Role = WidgetRole.Caption });
 
     public static PanelField Range(Parameter span) =>
-        new PanelField.Drawn(cell => (Low: span.Slice(0, 1), High: span.Slice(1, 1), Limits: span.Measure.Components[0].Range) switch {
-            var (low, high, limits) =>
+        new PanelField.Drawn(cell => (Low: span.Slice(0, 1), High: span.Slice(1, 1)) switch {
+            var (low, high) =>
                 new Part(cell.Outline(0d, cell.Width)) { Role = WidgetRole.Track }
                 + new Part(cell.Outline(cell.Width * Fraction(low), cell.Width * Fraction(high))) { Role = WidgetRole.Span }
-                + Grip(cell, new Drag(new Motion.Translate(low, Screen, Axes.X) { Spans = [(0d, cell.Width)] }) { Limits = [(limits.Low, span[1])] })
-                + Grip(cell, new Drag(new Motion.Translate(high, Screen, Axes.X) { Spans = [(0d, cell.Width)] }) { Limits = [(span[0], limits.High)] }),
+                + Grip(cell, new Drag(new Motion.Translate(low, Screen, Axes.X) { Spans = [(0d, cell.Width)] }) { Limits = [(low.Measure.Components[0].Range.Low, span[1])] })
+                + Grip(cell, new Drag(new Motion.Translate(high, Screen, Axes.X) { Spans = [(0d, cell.Width)] }) { Limits = [(span[0], high.Measure.Components[0].Range.High)] }),
         });
 
     public static PanelField Pad(Parameter at) =>
