@@ -128,24 +128,25 @@ internal static class Statistics {
             temperature: static (target, temperature) => (
                 from colors in target.Scratch
                 from sampled in target.Scope.Dispatch(new ColorSamples { Region = Region(target.Extent, temperature.Region) }, colors, [target.Source])
-                from summed in Totaled(target.Scope, colors, Whole(target.Extent), target.Destination)
-                select summed).Bracket())
+                from total in Totaled(target.Scope, colors, Whole(target.Extent))
+                from placed in target.Scope.Copy(total, target.Destination, new Rectangle(0, 0, 1, 1), Point.Empty)
+                select placed).Bracket())
         select encoded;
 
     // --- [REDUCTIONS]
 
-    private static IO<Unit> Totaled(CommandScope scope, MPSImage values, Rectangle region, MPSImage total) =>
-        from rows in IO.lift(Fault.Unless(!region.IsEmpty, ImagingReason.Empty, region).Bind(_ => PixelExtent.Validated(1, region.Height)))
+    private static IO<MPSTemporaryImage> Totaled(CommandScope scope, MPSImage values, Rectangle region) =>
+        from rows in IO.lift(Fault.Unless(!region.IsEmpty, ImagingReason.Empty, region).Bind(_ => PixelExtent.Validated(Bounds.Width, region.Height)))
         from column in scope.Scratch(rows)
+        from total in scope.Scratch(Bounds)
         from across in scope.Encode(new MPSImageReduceRowSum(scope.Device) { ClipRectSource = Clipped(region) }, values, column)
-        from down in scope.Encode(new MPSImageReduceColumnSum(scope.Device), column, total)
-        select down;
+        from down in scope.Encode(new MPSImageReduceColumnSum(scope.Device) { ClipRectSource = Clipped(new Rectangle(0, 0, 1, region.Height)) }, column, total)
+        select total;
 
     private static IO<Unit> Tabled(CommandScope scope, Seq<(MPSImage Values, Rectangle Region)> parts, MPSImage destination) =>
         parts.Map(static (part, index) => (part.Values, part.Region, Index: index))
             .TraverseM(part =>
-                from total in scope.Scratch(Texel)
-                from summed in Totaled(scope, part.Values, part.Region, total)
+                from total in Totaled(scope, part.Values, part.Region)
                 from placed in scope.Copy(total, destination, new Rectangle(0, 0, 1, 1), new Point(part.Index, 0))
                 select placed)
             .As()
@@ -153,9 +154,8 @@ internal static class Statistics {
 
     private static IO<Unit> Averaged<T>(Target target, T samples) where T : unmanaged =>
         (from values in target.Scratch
-         from total in target.Scope.Scratch(Texel)
          from sampled in target.Scope.Dispatch(samples, values, [target.Source])
-         from summed in Totaled(target.Scope, values, Whole(target.Extent), total)
+         from total in Totaled(target.Scope, values, Whole(target.Extent))
          from written in target.Scope.Dispatch(new StatisticTexel { Reduced = Reduction.Mean }, target.Destination, [total])
          select written).Bracket();
 
@@ -192,13 +192,12 @@ internal static class Statistics {
             from levels in target.Scratch
             from bounds in target.Scope.Scratch(Bounds)
             from weighted in target.Scratch
-            from total in target.Scope.Scratch(Texel)
             from sampled in target.Scope.Dispatch(Luminance(Region(window), working), levels, [target.Source])
             from ranked in target.Scope.Execute(new Quantiles(target.Extent, [meter.Low, meter.High]), [levels], [bounds])
             from metered in target.Scope.Dispatch(
                 new MeteringSamples { Center = Region(Rectangle.Inflate(window, -window.Width / 4, -window.Height / 4)), Border = 1f - meter.Center, Floor = FrameStatistic.Floor },
                 weighted, [levels, bounds])
-            from summed in Totaled(target.Scope, weighted, window, total)
+            from total in Totaled(target.Scope, weighted, window)
             from written in target.Scope.Dispatch(new StatisticTexel { Reduced = Reduction.Mean }, target.Destination, [total])
             select written).Bracket();
     }
