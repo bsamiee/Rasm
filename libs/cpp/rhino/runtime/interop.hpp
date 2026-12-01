@@ -8,13 +8,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <format>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
-#include <string>
-#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -48,13 +46,6 @@ static_assert(Mirrors<RasmRhinoSphere, ON_Sphere> && offsetof(RasmRhinoSphere, r
 static_assert(Mirrors<RasmRhinoCylinder, ON_Cylinder> && offsetof(RasmRhinoCylinder, height1) == offsetof(ON_Cylinder, height)
               && offsetof(RasmRhinoCylinder, height2) == offsetof(ON_Cylinder, height) + sizeof(double));
 static_assert(Mirrors<RasmRhinoXform, ON_Xform> && offsetof(RasmRhinoXform, xform) == offsetof(ON_Xform, m_xform));
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct ClassIdentity {
-    std::string name;
-    ON_UUID id;
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -95,6 +86,14 @@ auto decode_each(std::span<const Element> elements, Decode decode) {
             });
         });
     });
+}
+
+template <typename Build, typename... Values>
+    requires std::invocable<Build&, Values...>
+auto build_from(Build build, std::expected<Values, Refusal>... parts) -> std::expected<std::invoke_result_t<Build&, Values...>, Refusal> {
+    const std::array<std::optional<Refusal>, sizeof...(Values)> refusals{(parts ? std::optional<Refusal>{} : std::optional{parts.error()})...};
+    const auto refused = std::ranges::find_if(refusals, [](const std::optional<Refusal>& refusal) { return refusal.has_value(); });
+    return refused == refusals.end() ? std::expected<std::invoke_result_t<Build&, Values...>, Refusal>{std::invoke(build, *std::move(parts)...)} : std::unexpected{**refused};
 }
 
 template <typename Element, std::ranges::sized_range Range, typename Projection = std::identity>
@@ -244,33 +243,6 @@ inline auto constraint_of(const RasmRhinoConstraint& face) -> std::expected<Cons
 
 inline auto points_of(std::span<const RasmRhinoPoint> points) -> std::expected<std::vector<ON_3dPoint>, Refusal> {
     return decode_each(points, [](const RasmRhinoPoint& point) { return check(std::bit_cast<ON_3dPoint>(point)); });
-}
-
-// --- [IDENTITY]
-
-inline auto class_identity(const ON_UUID& product, std::string_view name) -> ClassIdentity {
-    const auto network_order = [](ON_UUID id) noexcept {
-        if constexpr (std::endian::native == std::endian::little) {
-            id.Data1 = std::byteswap(id.Data1);
-            id.Data2 = std::byteswap(id.Data2);
-            id.Data3 = std::byteswap(id.Data3);
-        }
-        return id;
-    };
-    const auto space = std::bit_cast<std::array<std::byte, sizeof(ON_UUID)>>(network_order(product));
-    ON_SHA1 digest;
-    digest.AccumulateBytes(space.data(), space.size());
-    digest.AccumulateBytes(name.data(), name.size());
-    const ON_SHA1_Hash hash = digest.Hash();
-    const auto named = [&hash] {
-        std::array<std::uint8_t, sizeof(ON_UUID)> bytes{};
-        std::ranges::copy(std::span{hash.m_digest}.first<sizeof(ON_UUID)>(), bytes.begin());
-        bytes[6] = static_cast<std::uint8_t>((bytes[6] & 0x0FU) | 0x50U);
-        bytes[8] = static_cast<std::uint8_t>((bytes[8] & 0x3FU) | 0x80U);
-        return bytes;
-    }();
-    ON_String product_text;
-    return {.name = std::format("{} {}", name, std::string_view{ON_UuidToString(product, product_text)}), .id = network_order(std::bit_cast<ON_UUID>(named))};
 }
 
 }
