@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Globalization;
 using System.Runtime.InteropServices;
 using AppKit;
 using CoreGraphics;
@@ -92,14 +91,11 @@ internal static class Filters {
 
     internal static IO<Unit> Glyphs(CommandScope scope, ProceduralField.Glyphs field, MPSImage destination) =>
         from extent in destination.Colored
-        let side = int.Max(1, (int)double.Ceiling(field.Cell))
-        let grid = new Size(extent.Width / side, extent.Height / side)
-        let text = new StringInfo(field.Characters)
-        let elements = toSeq(Enumerable.Range(0, text.LengthInTextElements).Select(at => text.SubstringByTextElements(at, 1))).Strict()
+        let rows = (field.Elements.Count + field.Columns - 1) / field.Columns
         from tiled in IO.lift(Fault.Unless(
-            extent.Width % side == 0 && extent.Height % side == 0 && (long)grid.Width * grid.Height >= elements.Count, MetalReason.Mismatch, (extent.Width, extent.Height, elements.Count, side)))
-        from font in IO.lift(() => Fitted(field.Font, elements, side))
-        from tiles in IO.lift(() => elements.Map((element, at) => Tile(element, font, new Point(at % grid.Width, grid.Height - 1 - (at / grid.Width)), side)).Traverse(identity).As())
+            (extent.Width, extent.Height) == (field.Columns * field.Side, rows * field.Side), MetalReason.Mismatch, (extent.Width, extent.Height, field.Columns, rows, field.Side)))
+        from font in IO.lift(() => Fitted(field.Font, field.Elements, field.Side))
+        from tiles in IO.lift(() => field.Elements.Map((element, at) => Tile(element, font, new Point(at % field.Columns, rows - 1 - (at / field.Columns)), field.Side)).Traverse(identity).As())
         from written in Render(scope, () => tiles.Fold(CIImage.ClearImage, static (atlas, tile) => tile.CreateByCompositingOverImage(atlas)), destination, flipped: true)
         select written;
 
