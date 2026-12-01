@@ -52,6 +52,10 @@ struct State {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto draw(Svg& svg, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewportRectangle& destination) -> std::expected<void, Refusal>;
+
 auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewportRectangle& destination) -> std::expected<void, Refusal>;
+
+auto release(State& state, RasmRhinoHandle handle) -> std::expected<void, Refusal>;
 
 }

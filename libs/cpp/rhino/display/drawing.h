@@ -99,6 +99,12 @@ typedef enum RasmRhinoRailFlagBits {
 
 typedef uint32_t RasmRhinoRailFlags;
 
+typedef enum RasmRhinoMotionFlagBits {
+    RasmRhinoMotionFlagBitsTurns = 1U << 0U,
+} RasmRhinoMotionFlagBits;
+
+typedef uint32_t RasmRhinoMotionFlags;
+
 typedef enum RasmRhinoConstraintKind {
     RasmRhinoConstraintKindNone,
     RasmRhinoConstraintKindLine,
@@ -148,9 +154,11 @@ typedef enum RasmRhinoStyleState {
     RasmRhinoStyleStateFaulted,
 } RasmRhinoStyleState;
 
-enum {
-    RasmRhinoStyleStateCount = 7,
-};
+typedef enum RasmRhinoStyleFlagBits {
+    RasmRhinoStyleFlagBitsUpper = 1U << 0U,
+} RasmRhinoStyleFlagBits;
+
+typedef uint32_t RasmRhinoStyleFlags;
 
 // --- [PRIMITIVES]
 
@@ -215,6 +223,12 @@ typedef enum RasmRhinoFrameKind {
     RasmRhinoFrameKindScreen,
 } RasmRhinoFrameKind;
 
+typedef enum RasmRhinoPartFlagBits {
+    RasmRhinoPartFlagBitsDisabled = 1U << 0U,
+} RasmRhinoPartFlagBits;
+
+typedef uint32_t RasmRhinoPartFlags;
+
 typedef enum RasmRhinoPanelFlagBits {
     RasmRhinoPanelFlagBitsFillsWidth = 1U << 0U,
     RasmRhinoPanelFlagBitsAtPointer = 1U << 1U,
@@ -255,7 +269,14 @@ typedef enum RasmRhinoDisplayEventKind {
     RasmRhinoDisplayEventKindCanceled,
     RasmRhinoDisplayEventKindTransformed,
     RasmRhinoDisplayEventKindRemoved,
+    RasmRhinoDisplayEventKindDetached,
 } RasmRhinoDisplayEventKind;
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+enum {
+    RasmRhinoStyleStateCount = 7,
+};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -325,7 +346,7 @@ typedef struct RasmRhinoMotion {
     uint32_t rail;
     uint32_t axes;
     RasmRhinoMotionKind kind;
-    uint8_t turns;
+    RasmRhinoMotionFlags flags;
 } RasmRhinoMotion;
 
 typedef union RasmRhinoConstraintData {
@@ -375,6 +396,7 @@ typedef struct RasmRhinoInput {
     uint32_t drag;
     uint32_t component;
     uint32_t edit;
+    uint32_t candidate_style;
     RasmRhinoObjectType onto;
     RasmRhinoInputKind kind;
 } RasmRhinoInput;
@@ -448,6 +470,7 @@ typedef struct RasmRhinoStyle {
     float fade_high;
     float tracking;
     RasmRhinoPointStyle point_style;
+    RasmRhinoStyleFlags flags;
 } RasmRhinoStyle;
 
 typedef struct RasmRhinoFont {
@@ -592,11 +615,12 @@ typedef struct RasmRhinoPart {
     uint32_t style;
     uint32_t readout_style;
     RasmRhinoFrameKind frame_kind;
-    uint8_t disabled;
+    RasmRhinoPartFlags flags;
 } RasmRhinoPart;
 
 typedef struct RasmRhinoCell {
     RasmRhinoScalar shown;
+    RasmRhinoScalar extent;
     RasmRhinoRange parts;
     RasmRhinoRange text;
     RasmRhinoRange caption;
@@ -607,7 +631,6 @@ typedef struct RasmRhinoCell {
     uint32_t component;
     uint32_t edit;
     uint32_t style;
-    float extent;
     RasmRhinoCellKind kind;
 } RasmRhinoCell;
 

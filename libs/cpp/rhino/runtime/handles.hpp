@@ -60,8 +60,12 @@ public:
         return slot.generation == handle.generation && slot.value ? Found{*slot.value} : Found{std::unexpected{Refusal::Missing}};
     }
 
+    auto take(RasmRhinoHandle handle) noexcept -> std::expected<Value, Refusal> {
+        return find(handle).transform([this, handle](const Value&) noexcept { return *vacate(handle.index); });
+    }
+
     auto remove(RasmRhinoHandle handle) noexcept -> std::expected<void, Refusal> {
-        return find(handle).transform([this, handle](const Value&) noexcept { vacate(handle.index); });
+        return take(handle).transform([](Value&&) noexcept {});
     }
 
     auto entries() const noexcept [[clang::lifetimebound]] {
@@ -113,13 +117,14 @@ private:
         return static_cast<std::uint32_t>(slots_.size() - 1);
     }
 
-    auto vacate(std::uint32_t index) noexcept -> void {
+    auto vacate(std::uint32_t index) noexcept -> std::optional<Value> {
         Slot& slot = slots_[index];
         std::optional<Value> taken = std::exchange(slot.value, std::nullopt);
         slot.generation += 1U;
         if (slot.generation != std::numeric_limits<std::uint32_t>::max()) {
             vacant_.push_back(index);
         }
+        return taken;
     }
 
     std::uint32_t serial_ = pool_serials += 1U;
