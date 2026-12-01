@@ -54,6 +54,10 @@ rasm-mcp                           = { workspace = true, features = ["app"] }
 rasm-process                       = { workspace = true }
 rasm-telemetry                     = { workspace = true, features = ["process"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit    = { workspace = true, features = ["NSWorkspace"] }
+objc2-foundation = { workspace = true, features = ["NSBundle", "NSString", "NSURL"] }
+
 # --- [LINTS] ----------------------------------------------------------------------------
 
 [lints]

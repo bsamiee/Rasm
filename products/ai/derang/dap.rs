@@ -1,6 +1,6 @@
 use core::future::ready;
 use core::mem::{self, DropGuard};
-use core::{fmt, iter, str};
+use core::{iter, str};
 use std::collections::BTreeMap;
 use std::error::Report;
 use std::io;
@@ -12,12 +12,15 @@ use dap_types::messages::{Events, Message, Request as Asked, Response};
 use dap_types::requests::{Cancel, Request};
 use dap_types::{CancelArguments, Capabilities, ErrorResponse};
 use futures::{StreamExt as _, TryFutureExt as _, TryStreamExt as _, stream};
+use itertools::Itertools as _;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use serde_json::{Map, Value};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::codec::{Decoder, Encoder, FramedRead, FramedWrite};
 use tokio_util::task::TaskTracker;
+
+use crate::{DerangError, Fault, Reason};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,20 +40,6 @@ pub(crate) enum Received {
     Event(Box<Events>),
     Asked(Asked),
     Closed(Option<Arc<io::Error>>),
-}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum DapError {
-    #[error("adapter refused: {command}{}", fmt::from_fn(|formatter| iter::chain(message, error).try_for_each(|text| write!(formatter, ", {text}"))))]
-    Refused { command: &'static str, message: Option<String>, error: Option<String> },
-    #[error("adapter closed")]
-    Closed { source: Option<Arc<io::Error>> },
-    #[error("adapter answer undecodable: {command}")]
-    Body { command: &'static str, source: Undecoded },
-    #[error("request unencodable: {command}")]
-    Encode { command: &'static str, source: serde_json::Error },
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -93,20 +82,20 @@ struct Link {
     outgoing: Result<mpsc::UnboundedSender<Message>, Option<Arc<io::Error>>>,
     sent: u64,
     cancels: bool,
-    waiters: BTreeMap<u64, oneshot::Sender<Result<Response, DapError>>>,
+    waiters: BTreeMap<u64, oneshot::Sender<Result<Response, DerangError>>>,
 }
 
 impl Link {
-    fn send(&mut self, message: impl FnOnce(u64) -> Message) -> Result<(), DapError> {
-        let outgoing = self.outgoing.as_ref().map_err(|cause| DapError::Closed { source: cause.clone() })?;
+    fn send(&mut self, message: impl FnOnce(u64) -> Message) -> Result<(), DerangError> {
+        let outgoing = self.outgoing.as_ref().map_err(|cause| closed(cause.as_ref()))?;
         self.sent = self.sent.saturating_add(1);
-        outgoing.send(message(self.sent)).map_err(|mpsc::error::SendError(_)| DapError::Closed { source: None })
+        outgoing.send(message(self.sent)).map_err(|mpsc::error::SendError(_)| closed(None))
     }
 
     fn close(&mut self, cause: Option<&Arc<io::Error>>) {
         self.outgoing = Err(cause.cloned());
         for waiter in mem::take(&mut self.waiters).into_values() {
-            drop(waiter.send(Err(DapError::Closed { source: cause.cloned() })));
+            drop(waiter.send(Err(closed(cause))));
         }
     }
 
@@ -116,9 +105,9 @@ impl Link {
         }
     }
 
-    fn ask<R>(&mut self, arguments: R::Arguments) -> Result<u64, DapError>
+    fn ask<R>(&mut self, arguments: R::Arguments) -> Result<u64, DerangError>
     where R: Request {
-        let encoded = serde_json::to_value(arguments).map_err(|source| DapError::Encode { command: R::COMMAND, source })?;
+        let encoded = serde_json::to_value(arguments).map_err(|source| Reason::Failed.by(format_args!("request {}", R::COMMAND), source))?;
         self.send(|seq| Message::Request(Asked { seq, command: R::COMMAND.to_owned(), arguments: Some(encoded) }))?;
         Ok(self.sent)
     }
@@ -157,16 +146,16 @@ impl Connection {
 
     pub(crate) fn declare(&self, capabilities: &Capabilities) { self.0.with_mut(|link| link.cancels = capabilities.supports_cancel_request.unwrap_or_default()); }
 
-    pub(crate) fn request<R>(&self, arguments: R::Arguments) -> impl Future<Output = Result<R::Response, DapError>> + Send
+    pub(crate) fn request<R>(&self, arguments: R::Arguments) -> impl Future<Output = Result<R::Response, DerangError>> + Send
     where R: Request {
         let (waiter, answered) = oneshot::channel();
         let sent = self.0.with_mut(|link| link.ask::<R>(arguments).inspect(|&seq| link.waiters.extend([(seq, waiter)])));
         let abandoned = sent.map(|seq| DropGuard::new(seq, move |seq| self.abandon(seq)));
         async move {
             let abandoned = abandoned?;
-            let Response { success, body, message, .. } = answered.await.map_err(|oneshot::error::RecvError { .. }| DapError::Closed { source: None })??;
+            let Response { success, body, message, .. } = answered.await.map_err(|oneshot::error::RecvError { .. }| closed(None))??;
             DropGuard::dismiss(abandoned);
-            let undecodable = |source| DapError::Body { command: R::COMMAND, source };
+            let undecodable = |source| Reason::Unreadable.by(format_args!("answer to {}", R::COMMAND), source);
             match (success, body) {
                 (true, Some(body)) => serde_path_to_error::deserialize(body).map_err(undecodable),
                 (true, None) => serde_path_to_error::deserialize(Value::Null).or_else(|_null: Undecoded| serde_path_to_error::deserialize(Value::Object(Map::new()))).map_err(undecodable),
@@ -174,13 +163,13 @@ impl Connection {
                     let refusal = body.map(serde_path_to_error::deserialize::<_, ErrorResponse>).transpose().map_err(undecodable)?.and_then(|refused| refused.error);
                     let variables = refusal.as_ref().and_then(|held| held.variables.as_ref()).map(serde_path_to_error::deserialize::<_, BTreeMap<String, String>>).transpose().map_err(undecodable)?;
                     let error = refusal.map(|held| variables.iter().flatten().fold(held.format, |text, (name, value)| text.replace(&format!("{{{name}}}"), value)));
-                    Err(DapError::Refused { command: R::COMMAND, message, error })
+                    Err(Reason::Refused.of(iter::chain([format!("adapter {}", R::COMMAND)], message).chain(error).join(", ")))
                 }
             }
         }
     }
 
-    pub(crate) fn respond(&self, asked: &Asked, refusal: Option<String>) -> Result<(), DapError> {
+    pub(crate) fn respond(&self, asked: &Asked, refusal: Option<String>) -> Result<(), DerangError> {
         self.0.with_mut(|link| link.send(|seq| Message::Response(Response { seq, request_seq: asked.seq, success: refusal.is_none(), command: asked.command.clone(), body: None, message: refusal })))
     }
 
@@ -191,3 +180,7 @@ impl Connection {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn closed(cause: Option<&Arc<io::Error>>) -> DerangError { cause.map_or_else(|| Reason::Died.of("adapter connection"), |cause| Reason::Died.by("adapter connection", Fault::Io(Arc::clone(cause)))) }

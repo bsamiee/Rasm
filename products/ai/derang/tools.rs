@@ -19,7 +19,7 @@ use tokio_util::task::TaskTracker;
 
 use crate::adapter::{Adapter, Environment, Language, Target};
 use crate::session::{Action, Edit, Evaluate, FunctionSpec, Read, Registry, Request, Resume, Seen, Session, Spec};
-use crate::{Argument, DerangError};
+use crate::{Argument, DerangError, Reason, listed};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -114,6 +114,11 @@ pub(crate) struct Started {
     terminate: bool,
 }
 
+#[derive(Debug, Deserialize)]
+struct Hosted {
+    specifier: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 struct Held {
     session: Session,
@@ -133,7 +138,10 @@ pub(crate) struct Debugging {
 impl Debugging {
     fn held(&self, asked: Option<u32>) -> Result<(u32, Held), DerangError> {
         let found = asked.or(self.target).and_then(|key| self.sessions.get(&key).map(|held| (key, held.clone())));
-        found.ok_or_else(|| DerangError::Absent { session: asked, known: self.sessions.keys().copied().collect() })
+        found.ok_or_else(|| {
+            let named = asked.map_or_else(|| "target".to_owned(), |key| key.to_string());
+            Reason::Unknown.of(format_args!("session {named}, sessions {}", listed(&self.sessions.keys().collect::<Vec<_>>())))
+        })
     }
 }
 
@@ -230,8 +238,8 @@ impl Derang {
             held.session.forget(temporary).await?;
         }
         match (action, held.session.stops() > after, phase.ended()) {
-            (Action::Pause, false, false) => Err(DerangError::PauseIgnored { settle: SETTLE }.into()),
-            (Action::Pause, true, false) if !held.session.in_program().await? => Err(DerangError::NoProgramFrame.into()),
+            (Action::Pause, false, false) => Err(Reason::Unpaused.of(format_args!("pause, {} s", SETTLE.as_secs())).into()),
+            (Action::Pause, true, false) if !held.session.in_program().await? => Err(Reason::AdapterFrame.of("pause").into()),
             (Action::Pause | Action::Wait | Action::Continue | Action::Next | Action::StepIn | Action::StepOut, _, _) => Ok(answered(&state, key, &held.session).await),
         }
     }
@@ -245,18 +253,22 @@ impl Derang {
     #[tool(description = EVALUATE, annotations(open_world_hint = false), meta = always_loaded())]
     async fn evaluate(Parameters(evaluate): Parameters<Evaluate>, Extension(state): Extension<watch::Sender<Debugging>>, cancelled: CancellationToken) -> Answer {
         let (_, held) = state.borrow().held(evaluate.session)?;
-        Ok(cancelled.run_until_cancelled(held.session.evaluate(evaluate)).await.ok_or(DerangError::Cancelled)??.into_iter().collect())
+        Ok(cancelled.run_until_cancelled(held.session.evaluate(evaluate)).await.ok_or_else(|| Reason::Cancelled.of("call"))??.into_iter().collect())
     }
 
     async fn started(&self, state: &watch::Sender<Debugging>, started: Started, again: Option<(u32, Registry)>, progress: &Progress, context: &RequestContext<RoleServer>) -> Answer {
-        let language = started.language.ok_or(DerangError::Required { argument: Argument::Language })?;
+        let language = started.language.ok_or_else(|| Reason::Required.of(Argument::Language))?;
         let (named, argument) = match started.action {
-            Lifecycle::Attach => ([started.pid.map(|pid| format!("pid {pid}")), started.address.map(|address| address.to_string()), started.websocket.clone()], Argument::Attached),
+            Lifecycle::Attach if language == Language::Extendscript => {
+                let decoded = serde_path_to_error::deserialize::<_, Hosted>(Value::Object(started.settings.clone()));
+                (decoded.map_err(|source| Reason::Unreadable.by("settings", source))?.specifier, Argument::Specifier)
+            }
+            Lifecycle::Attach => (started.pid.map(|pid| format!("pid {pid}")).or_else(|| started.address.map(|address| address.to_string())).or_else(|| started.websocket.clone()), Argument::Attached),
             Lifecycle::Launch | Lifecycle::List | Lifecycle::Restart | Lifecycle::Detach =>
-                ([started.program.as_ref().map(ToString::to_string), started.module.clone(), started.test.clone().or_else(|| started.url.clone())], Argument::Launched),
+                (started.program.as_ref().map(ToString::to_string).or_else(|| started.module.clone()).or_else(|| started.test.clone()).or_else(|| started.url.clone()), Argument::Launched),
         };
-        let name = named.into_iter().flatten().next().ok_or(DerangError::Required { argument })?;
-        let root = rasm_mcp::roots(context).await.into_iter().next().map(Utf8PathBuf::from_path_buf).transpose().map_err(|path| DerangError::Unnamed { path })?;
+        let name = named.ok_or_else(|| Reason::Required.of(argument))?;
+        let root = rasm_mcp::roots(context).await.into_iter().next().map(Utf8PathBuf::from_path_buf).transpose().map_err(|path| Reason::Unreadable.of(format_args!("{} as UTF-8", path.display())))?;
         let caller = root.unwrap_or_else(|| self.folder.clone());
         let (again, kept) = again.unzip();
         let registry = kept.map_or_else(|| Registry::of(language, started.breakpoints.clone(), started.functions.clone(), started.exceptions.clone()), Ok)?;

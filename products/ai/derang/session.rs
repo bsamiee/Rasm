@@ -38,9 +38,9 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use tokio_util::task::TaskTracker;
 
 use crate::adapter::{Adapter, LOOPBACK, Language, Liveness, Reach, Target};
-use crate::dap::{Connection, DapError, Listening, Received};
+use crate::dap::{Connection, Listening, Received};
 use crate::tools::{read_call, resume_call};
-use crate::{Argument, DerangError};
+use crate::{Argument, DerangError, Fault, Reason, listed};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -247,7 +247,7 @@ pub(crate) enum Phase {
     Running,
     Stopped(Stop),
     Exited { code: Option<u64> },
-    Failed(Arc<DerangError>),
+    Failed(DerangError),
     Detached,
 }
 
@@ -312,8 +312,8 @@ pub(crate) enum Left {
     Suspended,
     #[display("may be left suspended by the adapter's death")]
     Unsure,
-    #[display("unread, {}", Report::new(_0.as_ref()))]
-    Unread(Arc<DerangError>),
+    #[display("unread, {}", Report::new(_0))]
+    Unread(DerangError),
 }
 
 #[derive(Debug, Clone)]
@@ -442,7 +442,7 @@ impl Phase {
                 state.value("stopped").facts(facts.chain((*program > 0).then(|| format!("program {program}"))).unique())
             }
             Self::Exited { code } => state.value("exited").facts(code.map(|code| format!("code {code}"))),
-            Self::Failed(cause) => state.value("failed").facts([Report::new(cause.as_ref())]),
+            Self::Failed(cause) => state.value("failed").facts([Report::new(cause)]),
             Self::Detached => state.value("detached"),
         }
     }
@@ -452,8 +452,9 @@ impl Place {
     fn of(language: Language, given: String) -> Result<Self, DerangError> {
         match (given.starts_with('<') && given.ends_with('>'), language) {
             (true, Language::Python) => Ok(Self::Named(given)),
-            (true, Language::Javascript | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift) => Err(DerangError::NamedSource { name: given, language }),
-            (false, Language::Javascript | Language::Python | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift) => Ok(Self::File(given.into())),
+            (true, Language::Javascript | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift | Language::Extendscript) =>
+                Err(Reason::Unmatched.of(format_args!("source name {given} for {language}"))),
+            (false, Language::Javascript | Language::Python | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift | Language::Extendscript) => Ok(Self::File(given.into())),
         }
     }
 }
@@ -464,17 +465,17 @@ impl Placed {
         let line = match (&place, at) {
             (Place::File(_) | Place::Named(_), At::Line { line }) => line,
             (Place::File(file), At::Statement { statement, near }) => {
-                let source = fs_err::read_to_string(file).map_err(|source| DerangError::Source { file: file.clone(), source })?;
+                let source = fs_err::read_to_string(file).map_err(|source| Reason::Unreadable.by(file, source))?;
                 let (wanted, numbered) = (statement.trim(), (1_u32..).zip(source.lines().map(str::trim)).collect_vec());
                 let exact = numbered.iter().filter(|(_, line)| *line == wanted).map(|(number, _)| *number).collect_vec();
                 let found = if exact.is_empty() { numbered.iter().filter(|(_, line)| line.contains(wanted)).map(|(number, _)| *number).collect_vec() } else { exact };
                 match (found.as_slice(), near) {
                     ([only], _) => *only,
                     ([first, ..], Some(near)) => found.iter().copied().min_by_key(|line| line.abs_diff(near)).unwrap_or(*first),
-                    ([], _) | ([_, _, ..], None) => return Err(DerangError::Statement { file: file.clone(), statement: wanted.to_owned(), lines: found }),
+                    ([], _) | ([_, _, ..], None) => return Err(Reason::Unmatched.of(format_args!("statement {wanted} in {file}, lines {}", listed(&found)))),
                 }
             }
-            (Place::Named(name), At::Statement { statement: _, near: _ }) => return Err(DerangError::Unanchored { name: name.clone() }),
+            (Place::Named(name), At::Statement { statement: _, near: _ }) => return Err(Reason::Unmatched.of(format_args!("statement for {name}, give line"))),
         };
         Ok(Self { anchor: Anchor::Line(place, line), condition, hit, log, .. })
     }
@@ -554,7 +555,7 @@ impl Program {
     }
 
     fn needs(&self, wanted: impl IntoIterator<Item = Capability>) -> Result<(), DerangError> {
-        wanted.into_iter().find(|capability| !self.can(*capability)).map_or(Ok(()), |capability| Err(DerangError::Undeclared { capability }))
+        wanted.into_iter().find(|capability| !self.can(*capability)).map_or(Ok(()), |capability| Err(Reason::Undeclared.of(capability)))
     }
 
     fn filters(&self) -> Vec<String> { self.capabilities.exception_breakpoint_filters.iter().flatten().map(|declared| declared.filter.clone()).collect() }
@@ -562,13 +563,13 @@ impl Program {
     fn known(&self, stated: &[String]) -> Result<(), DerangError> {
         let declared = self.filters();
         let unknown = stated.iter().filter(|filter| !declared.contains(filter)).cloned().collect_vec();
-        unknown.is_empty().then_some(()).ok_or(DerangError::Filters { unknown, declared })
+        unknown.is_empty().then_some(()).ok_or_else(|| Reason::Unmatched.of(format_args!("filters {}, declared {}", listed(&unknown), listed(&declared))))
     }
 
     async fn thread(&self, thread: Option<i64>) -> Result<i64, DerangError> {
         match thread {
             Some(thread) => Ok(thread),
-            None => self.connection.request::<requests::Threads>(ThreadsArgument {}).await?.threads.first().map(|first| first.id).ok_or(DerangError::NoThread),
+            None => self.connection.request::<requests::Threads>(ThreadsArgument {}).await?.threads.first().map(|first| first.id).ok_or_else(|| Reason::Absent.of("thread")),
         }
     }
 
@@ -586,14 +587,14 @@ impl Core {
             (Language::Python, Request::Launch { test: true }) => (Some("userUnhandled"), false),
             (Language::Python, Request::Attach { pid: _ }) => (None, true),
             (Language::Python, Request::Launch { test: false })
-            | (Language::Javascript | Language::Dotnet | Language::Cpp | Language::Swift, Request::Launch { test: _ } | Request::Attach { pid: _ }) => (None, false),
+            | (Language::Javascript | Language::Dotnet | Language::Cpp | Language::Swift | Language::Extendscript, Request::Launch { test: _ } | Request::Attach { pid: _ }) => (None, false),
         };
         let declared = program.capabilities.exception_breakpoint_filters.iter().flatten().filter(|_| !quiet);
         let armed = declared.filter(|filter| filter.default.unwrap_or_default() || implied == Some(filter.filter.as_str())).map(|filter| filter.filter.clone());
         stated.map_or_else(|| armed.collect(), <[String]>::to_vec)
     }
 
-    fn program(&self, index: usize) -> Result<Program, DerangError> { self.state.borrow().programs.get(index).cloned().ok_or(DerangError::NoTarget { target: index }) }
+    fn program(&self, index: usize) -> Result<Program, DerangError> { self.state.borrow().programs.get(index).cloned().ok_or_else(|| Reason::Unknown.of(format_args!("program {index}"))) }
 
     fn update(&self, index: usize, change: impl FnOnce(&mut Program)) { self.state.send_modify(|held| held.programs.get_mut(index).map_or((), change)) }
 
@@ -699,7 +700,7 @@ impl Core {
             Some(Err(undecoded)) => Some(format!("undecodable: {}", Report::new(undecoded))),
             None => Some(format!("{NAME} answers no {}", asked.command)),
         };
-        if let Err(error) = self.program(index).and_then(|program| program.connection.respond(asked, refusal).map_err(DerangError::from)) {
+        if let Err(error) = self.program(index).and_then(|program| program.connection.respond(asked, refusal)) {
             tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), command = asked.command, "reverse request unanswered");
         }
         if let Some(Ok(StartDebuggingRequestArguments { configuration, request })) = started {
@@ -711,12 +712,14 @@ impl Core {
         let owner = Arc::clone(self);
         self.tracker.spawn(async move {
             let opened = async {
-                let Configured { kind: _, name, connect } = serde_path_to_error::deserialize::<_, Configured>(&configuration).map_err(|source| DerangError::Configuration { source })?;
+                let Configured { kind: _, name, connect } =
+                    serde_path_to_error::deserialize::<_, Configured>(&configuration).map_err(|source| Reason::Unreadable.by("adapter configuration", source))?;
                 let stated = match connect {
-                    Some(Connect { host, port }) => lookup_host((host.unwrap_or_else(|| LOOPBACK.to_owned()), port)).await.map_err(|source| DerangError::Lookup { port, source })?.next(),
+                    Some(Connect { host, port }) =>
+                        lookup_host((host.unwrap_or_else(|| LOOPBACK.to_owned()), port)).await.map_err(|source| Reason::Unreachable.by(format_args!("child address port {port}"), source))?.next(),
                     None => None,
                 };
-                let address = stated.or_else(|| owner.state.borrow().announced).ok_or(DerangError::Required { argument: Argument::Address })?;
+                let address = stated.or_else(|| owner.state.borrow().announced).ok_or_else(|| Reason::Required.of(Argument::Address))?;
                 let request = match request {
                     StartDebuggingRequestArgumentsRequest::Launch => Request::Launch { test: false },
                     StartDebuggingRequestArgumentsRequest::Attach => Request::Attach { pid: None },
@@ -744,7 +747,12 @@ impl Core {
             Received::Closed(source) => {
                 let (attached, stopped) = (matches!(owner.request, Request::Attach { .. }), owner.state.borrow().phase.stopped().is_some());
                 owner.state.send_modify(|held| held.suspended = attached.then_some(stopped));
-                let died = || Phase::Failed(Arc::new(DerangError::Died { attached, stopped, source: DapError::Closed { source } }));
+                let target = match (attached, stopped) {
+                    (true, true) => "the target left suspended at its stop",
+                    (true, false) => "the target may be suspended",
+                    (false, true | false) => "adapter connection",
+                };
+                let died = || Phase::Failed(source.as_ref().map_or_else(|| Reason::Died.of(target), |cause| Reason::Died.by(target, Fault::Io(Arc::clone(cause)))));
                 if owner.shift(|held| (!held.phase.ended()).then(died)) {
                     owner.retire();
                 }
@@ -768,10 +776,10 @@ impl Core {
         for program in before.programs.iter().rev().filter(|_| !before.phase.ended()) {
             settled("clear breakpoints", QUIT, apply(self, slice::from_ref(program), &cleared, &places)).await;
             if let Some(thread_id) = stopped.filter(|_| !ends) {
-                settled("continue", QUIT, program.connection.request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None }).err_into()).await;
+                settled("continue", QUIT, program.connection.request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None })).await;
             }
             let disconnect = DisconnectArguments { restart: Some(false), terminate_debuggee: Some(ends), suspend_debuggee: Some(false) };
-            settled("disconnect", QUIT, program.connection.request::<requests::Disconnect>(disconnect).err_into()).await;
+            settled("disconnect", QUIT, program.connection.request::<requests::Disconnect>(disconnect)).await;
         }
         self.quit.cancel();
         settled("adapter exit", QUIT.saturating_mul(2), self.gone.cancelled().map(Ok)).await;
@@ -782,13 +790,14 @@ impl Core {
                 Err(time::error::Elapsed { .. }) => Target::liveness(pid)?,
             };
             match (ends, read) {
-                (false, Liveness::Stopped) =>
-                    kill(Pid::from_raw(pid.cast_signed()), Signal::SIGCONT).map_err(|source| DerangError::Signal { pid, source }).and_then(|()| Target::liveness(pid).map(Some)),
+                (false, Liveness::Stopped) => kill(Pid::from_raw(pid.cast_signed()), Signal::SIGCONT)
+                    .map_err(|source| Reason::Refused.by(format_args!("SIGCONT to process {pid}"), source))
+                    .and_then(|()| Target::liveness(pid).map(Some)),
                 (true, Liveness::Stopped) | (true | false, Liveness::Running | Liveness::Gone) => Ok(Some(read)),
             }
         };
         match (state.await, before.suspended) {
-            (Err(error), _) => Left::Unread(Arc::new(error)),
+            (Err(error), _) => Left::Unread(error),
             (Ok(Some(Liveness::Gone)), _) => Left::Ended,
             (Ok(None), _) if ends => Left::Ended,
             (Ok(None), _) => Left::Unwatched,
@@ -832,9 +841,10 @@ impl Session {
         let Err(cause) = async { handshake(&core, connect(&core).await?, request, configuration).await }.await else { return Ok(session) };
         core.quit.cancel();
         settled("drain adapter output", QUIT, core.drained.cancelled().map(Ok)).await;
-        let (cause, lines) = (Arc::new(cause), core.printed(0, false).0);
-        core.shift(|held| (!held.phase.ended()).then(|| Phase::Failed(Arc::clone(&cause))));
-        Err(DerangError::Opening { source: cause, lines })
+        let lines = core.printed(0, false).0;
+        core.shift(|held| (!held.phase.ended()).then(|| Phase::Failed(cause.clone())));
+        let printed = lines.iter().format_with("", |line, write| write(&format_args!("\n  {line}")));
+        Err(Reason::Unstarted.of(format_args!("{}\n  adapter output:{printed}", Report::new(&cause))))
     }
 
     pub(crate) async fn release(&self, terminate: bool) -> Left { self.core.release(terminate).await }
@@ -1014,7 +1024,7 @@ impl Session {
         let stopped = held.phase.stopped().and_then(|stop| held.programs.get(stop.program).map(|program| (program, stop.event.thread_id)));
         match (self.core.adapter.language, stopped) {
             (Language::Javascript, Some((program, thread))) => Ok(program.frames(thread, 0).await?.0.first().is_some_and(|top| top.source.as_ref().is_some_and(|source| source.path.is_some()))),
-            (Language::Python | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift, _) | (Language::Javascript, None) => Ok(true),
+            (Language::Python | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift | Language::Extendscript, _) | (Language::Javascript, None) => Ok(true),
         }
     }
 
@@ -1034,15 +1044,18 @@ impl Session {
                 self.frame_rows(key, &frames, total, first, frames.len())
             }
             Of::Scopes => {
-                let frame_id = program.frames(thread, 0).await?.0.into_iter().nth(frame).ok_or(DerangError::NoFrame { index: frame })?.id;
+                let frame_id = program.frames(thread, 0).await?.0.into_iter().nth(frame).ok_or_else(|| Reason::Absent.of(format_args!("frame {frame}")))?.id;
                 let scopes = self.scopes(index, &program, frame_id).await?;
                 let chosen = scopes.iter().filter(|held| scope.as_ref().is_none_or(|name| &held.name == name)).collect_vec();
-                scope.clone().filter(|_| chosen.is_empty()).map_or(Ok(()), |name| Err(DerangError::Scope { name, known: scopes.iter().map(|held| held.name.clone()).collect() }))?;
+                scope
+                    .clone()
+                    .filter(|_| chosen.is_empty())
+                    .map_or(Ok(()), |name| Err(Reason::Unmatched.of(format_args!("scope {name}, scopes {}", listed(&scopes.iter().map(|held| held.name.as_str()).collect_vec())))))?;
                 let listed = stream::iter(chosen.into_iter().enumerate()).then(|(position, held)| self.scope(index, &program, held, scope.is_some() || position == 0)).try_collect::<Vec<_>>().await?;
                 iter::once(Row::new(["frame"]).value(frame)).chain(listed).collect()
             }
             Of::Value => {
-                let reference = reference.ok_or(DerangError::Required { argument: Argument::Reference })?;
+                let reference = reference.ok_or_else(|| Reason::Required.of(Argument::Reference))?;
                 self.rescoped(index, &program, reference).await?;
                 self.variables(index, &program, reference, (start, count)).await?.iter().map(|held| variable("value", held)).collect()
             }
@@ -1054,14 +1067,14 @@ impl Session {
                 let listed = self.core.modules(&program).await?;
                 listed.iter().skip(first.saturating_cast()).take(count.map_or(usize::MAX, u64::saturating_cast)).map(symbols).collect()
             }
-            Of::Exception => thrown_rows(&connection.request::<Thrown>(ExceptionInfoArguments { thread_id: thread.ok_or(DerangError::NoThread)? }).await?),
+            Of::Exception => thrown_rows(&connection.request::<Thrown>(ExceptionInfoArguments { thread_id: thread.ok_or_else(|| Reason::Absent.of("thread"))? }).await?),
             Of::Output => Vec::new(),
         })
     }
 
     pub(crate) async fn evaluate(&self, Evaluate { session: _, expression, context, frame, target, value, reference }: Evaluate) -> Result<Vec<Row>, DerangError> {
         let (program, index, stopped) = self.current(target)?;
-        let thread = stopped.ok_or(DerangError::Running)?;
+        let thread = stopped.ok_or_else(|| Reason::Running.of("evaluate"))?;
         let frame_id = program.frames(Some(thread), 0).await?.0.into_iter().nth(frame.unwrap_or_default()).map(|held| held.id);
         let (connection, console, mark) = (&program.connection, value.is_none() && context == Context::Repl, self.core.output.with_mut(|output| output.next));
         let (result, kind, reference, memory) = match (value, reference) {
@@ -1097,14 +1110,15 @@ impl Session {
     fn current(&self, target: Option<usize>) -> Result<(Program, usize, Option<i64>), DerangError> {
         let held = self.core.state.borrow();
         let stop = match &held.phase {
-            Phase::Failed(cause) => return Err(DerangError::Failed { source: Arc::clone(cause) }),
-            Phase::Exited { code } => return Err(DerangError::Ended { code: *code }),
-            Phase::Detached => return Err(DerangError::Released),
+            Phase::Failed(cause) => return Err(Reason::Ended.by("session failed", cause.clone())),
+            Phase::Exited { code: Some(code) } => return Err(Reason::Ended.of(format_args!("program exited, code {code}"))),
+            Phase::Exited { code: None } => return Err(Reason::Ended.of("program exited")),
+            Phase::Detached => return Err(Reason::Ended.of("session detached")),
             Phase::Stopped(stop) => Some(stop),
             Phase::Starting | Phase::Running => None,
         };
         let index = target.or_else(|| stop.map(|stop| stop.program)).unwrap_or_else(|| held.programs.len().saturating_sub(1));
-        let program = held.programs.get(index).cloned().ok_or(DerangError::NoTarget { target: index })?;
+        let program = held.programs.get(index).cloned().ok_or_else(|| Reason::Unknown.of(format_args!("program {index}")))?;
         Ok((program, index, stop.filter(|stop| stop.program == index).and_then(|stop| stop.event.thread_id)))
     }
 
@@ -1149,8 +1163,8 @@ impl Session {
         let frames = program.origins.get(&reference).cloned().unwrap_or_default();
         let frame_id = match frames.iter().copied().collect_vec() {
             [only] => only,
-            [] => return Err(DerangError::Expired { reference }),
-            [_, _, ..] => return Err(DerangError::Ambiguous { reference, frames: frames.len() }),
+            [] => return Err(Reason::Expired.of(format_args!("ref {reference}, read at an earlier stop"))),
+            [_, _, ..] => return Err(Reason::Unmatched.of(format_args!("ref {reference}, read under {} frames", frames.len()))),
         };
         self.scopes(index, program, frame_id).await.map(drop)
     }
@@ -1202,7 +1216,7 @@ async fn connect(core: &Arc<Core>) -> Result<usize, DerangError> {
     let spawned = |program: &Utf8PathBuf, arguments: &[String]| {
         let mut command = Command::new(program);
         command.args(arguments).current_dir(&core.adapter.environment.folder).env_clear().envs(&core.adapter.environment.variables).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let refused = |source| DerangError::Spawn { adapter: program.clone(), source };
+        let refused = |source: io::Error| Reason::Unreachable.by(format_args!("adapter {program}"), source);
         let mut child = rasm_process::grouped(command, QUIT).wrap(KillOnDrop).spawn().map_err(refused)?;
         let (stdin, stdout, stderr) = (child.stdin().take(), child.stdout().take(), child.stderr().take());
         core.state.send_modify(|held| held.adapter = child.id());
@@ -1237,7 +1251,7 @@ async fn connect(core: &Arc<Core>) -> Result<usize, DerangError> {
             let (_, stdout) = spawned(program, arguments)?;
             let mut printed = stream::try_unfold(BufReader::new(stdout).lines(), async |mut lines| lines.next_line().await.map(|line| line.map(|line| (line, lines)))).boxed();
             let parsed = |line: String| core::future::ready(line.strip_prefix("Debug server listening at ").map(str::parse::<SocketAddr>).transpose().map_err(io::Error::other));
-            let unannounced = |source| DerangError::Spawn { adapter: program.clone(), source };
+            let unannounced = |source: io::Error| Reason::Unreachable.by(format_args!("adapter {program}"), source);
             let found = time::timeout(HANDSHAKE, printed.by_ref().try_filter_map(parsed).try_next()).await.map_err(|elapsed| unannounced(io::Error::new(io::ErrorKind::TimedOut, elapsed)))?;
             let address = found.map_err(unannounced)?.ok_or_else(|| unannounced(io::ErrorKind::UnexpectedEof.into()))?;
             core.tracker.spawn(printed.try_for_each(|_| core::future::ready(Ok(()))).unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "adapter output unread")));
@@ -1249,12 +1263,12 @@ async fn connect(core: &Arc<Core>) -> Result<usize, DerangError> {
 }
 
 async fn dial(address: SocketAddr, tracker: &TaskTracker) -> Result<(Connection, Listening), DerangError> {
-    let (reader, writer) = TcpStream::connect(address).await.map_err(|source| DerangError::Connect { address, source })?.into_split();
+    let (reader, writer) = TcpStream::connect(address).await.map_err(|source| Reason::Unreachable.by(address, source))?.into_split();
     Ok(Connection::open(reader, writer, tracker))
 }
 
 async fn handshake(core: &Arc<Core>, index: usize, request: Request, configuration: Value) -> Result<(), DerangError> {
-    let Configured { kind, name: _, connect: _ } = serde_path_to_error::deserialize::<_, Configured>(&configuration).map_err(|source| DerangError::Configuration { source })?;
+    let Configured { kind, name: _, connect: _ } = serde_path_to_error::deserialize::<_, Configured>(&configuration).map_err(|source| Reason::Unreadable.by("adapter configuration", source))?;
     let opened = core.program(index)?;
     let initialize = InitializeRequestArguments {
         client_id: Some(NAME.to_owned()),
@@ -1287,7 +1301,10 @@ async fn handshake(core: &Arc<Core>, index: usize, request: Request, configurati
     let configured = async {
         let mut states = core.state.subscribe();
         let waited = time::timeout(HANDSHAKE, states.wait_for(|held| held.programs.get(index).is_some_and(|own| own.initialized))).await;
-        waited.map_err(|time::error::Elapsed { .. }| DerangError::Uninitialized { waited: HANDSHAKE })?.map(drop).map_err(|watch::error::RecvError { .. }| DapError::Closed { source: None })?;
+        waited
+            .map_err(|elapsed| Reason::Timeout.by(format_args!("initialized, {} s", HANDSHAKE.as_secs()), elapsed))?
+            .map(drop)
+            .map_err(|watch::error::RecvError { .. }| Reason::Died.of("adapter connection"))?;
         let ready = core.program(index)?;
         ready.known(registry.exceptions.as_deref().unwrap_or_default())?;
         apply(core, slice::from_ref(&ready), &registry, &registry.places()).await?;
@@ -1296,7 +1313,7 @@ async fn handshake(core: &Arc<Core>, index: usize, request: Request, configurati
         }
         Ok::<_, DerangError>(ready)
     };
-    let (mut started, mut configured) = (pin!(started.err_into::<DerangError>()), pin!(configured));
+    let (mut started, mut configured) = (pin!(started), pin!(configured));
     let ready = tokio::select! {
         answered = &mut started => {
             answered?;

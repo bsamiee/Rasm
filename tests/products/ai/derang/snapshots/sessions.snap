@@ -63,7 +63,7 @@ expression: transcript
     },
     "failed": true,
     "answer": [
-      "session: 1 unknown, sessions none",
+      "unknown: session 1, sessions none",
       "next: session {\"action\":\"list\"}"
     ]
   },
