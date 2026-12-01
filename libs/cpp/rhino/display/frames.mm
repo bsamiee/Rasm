@@ -1,5 +1,3 @@
-#include "rhino/display/frames.hpp"
-
 #import <Metal/MTLCommandQueue.h>
 #import <Metal/MTLDevice.h>
 #import <Metal/MTLPixelFormat.h>
@@ -18,6 +16,7 @@
 #include <vector>
 
 #include "rhino/display/display.h"
+#include "rhino/display/state.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/interop.hpp"
 #include "rhino/runtime/status.hpp"

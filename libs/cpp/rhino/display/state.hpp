@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <expected>
 #include <memory>
+#include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -11,9 +13,16 @@
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/status.hpp"
 
-namespace rasm::rhino::display {
-
 // --- [MODELS] --------------------------------------------------------------------------
+
+struct RasmRhinoPriorFrame {
+    CDisplayPipelineAttributes attributes;
+    std::optional<std::vector<ON_Light>> lights;
+    bool projection;
+    bool depth;
+};
+
+namespace rasm::rhino::display {
 
 struct Bitmap {
     std::vector<std::byte> pixels;
@@ -51,6 +60,17 @@ struct State {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> RasmRhinoFrame;
+
+auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<ON_Light>, Refusal>;
+
+auto push(CRhinoDisplayPipeline& pipeline, std::optional<const ON_Viewport&> projection, std::optional<std::span<const ON_Light>> lights, bool clears_depth)
+    -> std::expected<std::unique_ptr<RasmRhinoPriorFrame>, Refusal>;
+
+auto pop(CRhinoDisplayPipeline& pipeline, std::unique_ptr<RasmRhinoPriorFrame> prior) -> std::expected<void, Refusal>;
+
+auto restore(CRhinoDisplayPipeline& pipeline, std::unique_ptr<RasmRhinoPriorFrame> prior) -> void;
 
 auto paint(Svg& svg, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewportRectangle& destination) -> void;
 

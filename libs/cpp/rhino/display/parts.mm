@@ -20,7 +20,6 @@
 
 #include "rhino/display/drawing.h"
 #include "rhino/display/drawing.hpp"
-#include "rhino/display/frames.hpp"
 #include "rhino/display/state.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
