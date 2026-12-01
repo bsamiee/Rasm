@@ -299,7 +299,7 @@ auto enabler_of(const ON_UUID& id) -> Enabler& {
     return *made.release();
 }
 
-auto replaced(const CRhinoObject& owner, display::List& list, std::vector<input::Held> held) -> CRhinoObject* {
+auto replacement_of(const CRhinoObject& owner, display::List& list, std::vector<input::Held> held) -> CRhinoObject* {
     const std::vector<double> values = list.values | std::views::transform(&display::Value::current) | std::ranges::to<std::vector>();
     void* replacement = nullptr;
     const RasmRhinoStatus status = input::raise(list,
@@ -357,7 +357,7 @@ auto Enabler::TurnOnGrips(CRhinoObject* object) const -> void {
         return;
     }
     if (gripped) {
-        static_cast<void>(enable(*object, grips_of(gripped->display, gripped->list, m_grips_id, replaced)));
+        static_cast<void>(enable(*object, grips_of(gripped->display, gripped->list, m_grips_id, replacement_of)));
     } else {
         object->EnableGrips(true);
     }
@@ -409,7 +409,7 @@ extern "C" RasmRhinoStatus rasm_rhino_grips_enable(RasmRhinoSession* _Nonnull se
             return display->hosts.add([&](RasmRhinoHandle) {
                 const unsigned int document = found.DocumentRuntimeSerialNumber();
                 const ON_UUID id = found.ModelObjectId();
-                return enable(*writable_of(document, id), grips_of(display, list, grips->id(), replaced)).transform([&] -> std::unique_ptr<display::Host> {
+                return enable(*writable_of(document, id), grips_of(display, list, grips->id(), replacement_of)).transform([&] -> std::unique_ptr<display::Host> {
                     grips->grip({.display = display, .list = list, .document = document, .object = id});
                     return std::make_unique<ObjectGrips>(list, grips, document, id);
                 });

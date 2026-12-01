@@ -202,7 +202,7 @@ public:
 
     auto EnableGrips(bool enabled) -> void override;
 
-    [[nodiscard]] auto dropped(display::List& list, std::vector<input::Held> held) const -> CRhinoObject*;
+    [[nodiscard]] auto candidate(display::List& list, std::vector<input::Held> held) const -> CRhinoObject*;
 
 protected:
     // --- [DOCUMENT]
@@ -349,6 +349,6 @@ auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResi
 
 auto post(std::function<void()> work) -> void;
 
-auto removed(const std::shared_ptr<Residence>& residence) -> void;
+auto raise_removal(const std::shared_ptr<Residence>& residence) -> void;
 
 }

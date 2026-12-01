@@ -27,7 +27,7 @@ auto insert_phantom(CRhinoDoc& document, const std::shared_ptr<Residence>& resid
 
 auto DefinedPhantomObject::DeleteFromDocNotification() -> void {
     CRhinoPhantomObject::DeleteFromDocNotification();
-    post([residence = residence()] { removed(residence); });
+    post([residence = residence()] { raise_removal(residence); });
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

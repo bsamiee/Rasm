@@ -150,14 +150,14 @@ auto DefinedObject<Base>::EnableGrips(bool enabled) -> void {
         return;
     }
     std::unique_ptr<CRhinoObjectGrips> made = grips::grips_of(
-        residence_->display, residence_->list, residence_->grips, [this](const CRhinoObject&, display::List& list, std::vector<input::Held> held) { return dropped(list, std::move(held)); });
+        residence_->display, residence_->list, residence_->grips, [this](const CRhinoObject&, display::List& list, std::vector<input::Held> held) { return candidate(list, std::move(held)); });
     if (this->EnableCustomGrips(made.get())) {
         static_cast<void>(made.release());
     }
 }
 
 template <std::derived_from<CRhinoObject> Base>
-auto DefinedObject<Base>::dropped(display::List&, std::vector<input::Held> held) const -> CRhinoObject* {
+auto DefinedObject<Base>::candidate(display::List&, std::vector<input::Held> held) const -> CRhinoObject* {
     std::unique_ptr<ON_Object> copied{this->Duplicate()};
     if (copied == nullptr || !copied->IsKindOf(&identity_.get())) {
         return nullptr;
@@ -175,10 +175,10 @@ auto DefinedObject<Base>::AddToDocNotification() -> void {
         return;
     }
     const bool replaces = this->ModelObjectId() == landed->source;
-    for (input::Held& held : landed->held) {
-        if (replaces) {
-            static_cast<void>(input::drop(*shown->list, std::move(held)));
-        } else {
+    if (replaces) {
+        static_cast<void>(input::drop(*shown->list, landed->held, std::nullopt));
+    } else {
+        for (input::Held& held : landed->held) {
             input::cancel(*shown->list, std::move(held));
         }
     }
@@ -214,7 +214,7 @@ auto DefinedWidget::AddToDocNotification() -> void {
 
 auto DefinedWidget::DeleteFromDocNotification() -> void {
     CRhinoWidget::DeleteFromDocNotification();
-    post([residence = residence(), deleted = std::exchange(deleted_, false)] { deleted ? removed(residence) : recreate(residence); });
+    post([residence = residence(), deleted = std::exchange(deleted_, false)] { deleted ? raise_removal(residence) : recreate(residence); });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -256,7 +256,7 @@ auto post(std::function<void()> work) -> void {
     CFRunLoopWakeUp(main);
 }
 
-auto removed(const std::shared_ptr<Residence>& residence) -> void {
+auto raise_removal(const std::shared_ptr<Residence>& residence) -> void {
     if (const std::optional<grips::Shown> shown = grips::shown_of(residence->display, residence->list); shown && residence->hosted) {
         static_cast<void>(input::raise(*shown->list, event_of(RasmRhinoDisplayEventKindRemoved, *residence, ON_Xform::IdentityTransformation)));
     }
