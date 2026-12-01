@@ -105,21 +105,6 @@ struct ClosestSite {
     float4 Offset;
     float4 Site;
 };
-
-struct LatticeSamples {
-    int Dimensions;
-    uint Field;
-};
-
-struct CellEdges {
-    int Dimensions;
-    float Randomness;
-    uint Field;
-};
-
-struct ConstantSample {
-    float Value;
-};
 #endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -142,11 +127,6 @@ inline auto lattice_split(const float4 point) -> LatticePoint {
 
 inline auto lattice_at(const int4 cell, const float4 local) -> float4 { return float4(cell) + local; }
 
-inline auto noise_bound(const float magnitude, const int operations) -> float {
-    const float roundoff = float(operations) / 16777216.0f;
-    return metal::nextafter(metal::fma(magnitude, roundoff / (1.0f - roundoff), magnitude), INFINITY);
-}
-
 // --- [GRADIENTS]
 
 inline auto bit_flipped(const uint word, const uint bit, const float value) -> float { return (word & bit) != 0u ? -value : value; }
@@ -165,16 +145,6 @@ inline auto gradient_slope(const int rank, const uint word, const float4 offset)
 }
 
 inline auto lattice_scale(const int rank) -> float { return rank == 1 ? 0.25f : rank == 2 ? 0.6616f : rank == 3 ? 0.982f : 0.8344f; }
-
-inline auto gradient_bound(const int rank) -> float {
-    float peak = 0.0f;
-    for (uint top = 0u; top < 32u; ++top) {
-        for (int index = 0; index < lattice_count(rank, 2); ++index) {
-            peak = metal::max(peak, metal::abs(gradient_slope(rank, top << 27u, (2.0f * lattice_offset(index, rank, 0, 2) - 1.0f) * lattice_mask(rank))));
-        }
-    }
-    return noise_bound(lattice_scale(rank) * peak, rank + lattice_count(rank, 2) + 4);
-}
 
 inline constexpr auto gradient_repeat() -> float { return 100000.0f; }
 
@@ -282,33 +252,11 @@ inline auto sphere_radius(const int rank, const float4 point, const float random
     return NoiseSample{gap / 2.0f, lattice_at(lattice.Cell, closest.Site)};
 }
 
-inline auto cell_bound(const int rank, const float exponent, const float randomness, const float smoothness, const int span) -> float {
-    const bool smooth = smoothness != 0.0f;
-    const int count = lattice_count(rank, smooth ? 5 : 3);
-    float first = INFINITY;
-    float second = INFINITY;
-    float largest = -INFINITY;
-    for (int index = 0; index < count; ++index) {
-        const float4 offset = lattice_offset(index, rank, smooth ? -2 : -1, smooth ? 5 : 3);
-        const float distance = cell_length(metal::max(metal::abs(offset - lattice_mask(rank)), metal::abs(offset + randomness * lattice_mask(rank))), exponent);
-        second = distance < first ? first : metal::min(second, distance);
-        first = metal::min(first, distance);
-        largest = metal::max(largest, distance);
-    }
-    const float peak = smooth ? noise_bound(largest + smoothness / 2.0f * float(count) / 4.0f, 8 * count) : span == 1 ? first : second;
-    return peak / (float(span) * cell_length((0.5f + 0.5f * randomness) * lattice_mask(rank), exponent));
-}
-
 // --- [GABOR]
 
 inline constexpr auto gabor_impulses() -> uint { return 8u; }
 
 inline auto gabor_normalization(const int rank) -> float { return 6.0f * metal::sqrt(float(gabor_impulses()) * 0.5f * metal::exp2(-1.0f - float(rank) / 2.0f)); }
-
-inline auto gabor_bound(const int dimensions) -> float {
-    const int rank = metal::clamp(dimensions, 2, 3);
-    return float(gabor_impulses() * uint(lattice_count(rank, 3))) / gabor_normalization(rank);
-}
 
 inline auto gabor_orient(const int rank, const float angle, const float isotropy, const float4 draw) -> float4 {
     const float turn = angle + (draw.x - 0.5f) * M_PI_F * isotropy;
@@ -367,29 +315,18 @@ inline auto magic_sample(const float3 point, const int depth, const float distor
     return magic_centered(magic_turned(ninth, depth, 9, 1, float3(1.0f, -1.0f, 1.0f), -1.0f, false, distortion), distortion);
 }
 
-inline auto magic_range(const int depth, const float distortion) -> float2 {
-    const float3 centered = magic_centered(float3(depth == 0 ? 1.0f : metal::abs(distortion)), distortion);
-    const float first = (centered.x + centered.y + centered.z) / 3.0f;
-    return float2(metal::min(first, 1.0f - first), metal::max(first, 1.0f - first));
-}
-
 // --- [FRACTALS]
 
 inline auto octave_weight(const OctavesTerms octaves, const int octave) -> float { return metal::min(1.0f, octaves.Detail - float(octave - 1)); }
 
-inline auto octave_sample(const LatticeSamples samples, const float4 point) -> float { return gradient_noise(samples.Dimensions, point, samples.Field); }
-
-inline auto octave_sample(const ConstantSample sample, const float4) -> float { return sample.Value; }
-
-template <typename Samples>
-inline auto fbm_folded(const float4 point, const OctavesTerms octaves, const Samples samples) -> float {
+inline auto fbm(const int dimensions, const float4 point, const OctavesTerms octaves, const uint field) -> float {
     float sum = 0.0f;
     float total = 0.0f;
     float level = 0.0f;
     float amplitude = 1.0f;
     float4 scaled = point;
     for (int octave = 0; octave_weight(octaves, octave) > 0.0f; ++octave) {
-        sum += octave_sample(samples, scaled) * amplitude;
+        sum += gradient_noise(dimensions, scaled, field) * amplitude;
         total += amplitude;
         level = metal::mix(level, sum / total, octave_weight(octaves, octave));
         amplitude *= octaves.Roughness;
@@ -398,28 +335,26 @@ inline auto fbm_folded(const float4 point, const OctavesTerms octaves, const Sam
     return level;
 }
 
-template <typename Samples>
-inline auto product_folded(const float4 point, const OctavesTerms octaves, const float offset, const float lead, const Samples samples) -> float {
+inline auto product_folded(const int rank, const float4 point, const OctavesTerms octaves, const float offset, const float lead, const uint field) -> float {
     float value = 1.0f;
     float amplitude = 1.0f;
     float4 scaled = point;
     for (int octave = 0; octave_weight(octaves, octave) > 0.0f; ++octave) {
-        value *= (octave == 0 ? lead : 1.0f) + octave_weight(octaves, octave) * amplitude * (octave_sample(samples, scaled) + offset);
+        value *= (octave == 0 ? lead : 1.0f) + octave_weight(octaves, octave) * amplitude * (gradient_noise(rank, scaled, field) + offset);
         amplitude *= octaves.Roughness;
         scaled *= octaves.Lacunarity;
     }
     return value;
 }
 
-template <typename Samples>
-inline auto hybrid_folded(const float4 point, const OctavesTerms octaves, const float offset, const float gain, const Samples samples) -> float {
+inline auto hybrid_folded(const int rank, const float4 point, const OctavesTerms octaves, const float offset, const float gain, const uint field) -> float {
     float value = 0.0f;
     float weight = 1.0f;
     float amplitude = 1.0f;
     float4 scaled = point;
     for (int octave = 0; weight > 0.001f && octave_weight(octaves, octave) > 0.0f; ++octave) {
         const float held = metal::min(weight, 1.0f);
-        const float signal = (octave_sample(samples, scaled) + offset) * amplitude;
+        const float signal = (gradient_noise(rank, scaled, field) + offset) * amplitude;
         value += octave_weight(octaves, octave) * held * signal;
         weight = held * gain * signal;
         amplitude *= octaves.Roughness;
@@ -428,14 +363,13 @@ inline auto hybrid_folded(const float4 point, const OctavesTerms octaves, const 
     return value;
 }
 
-template <typename Samples>
-inline auto ridged_folded(const float4 point, const OctavesTerms octaves, const float offset, const float gain, const Samples samples) -> float {
+inline auto ridged_folded(const int rank, const float4 point, const OctavesTerms octaves, const float offset, const float gain, const uint field) -> float {
     float signal = 0.0f;
     float value = 0.0f;
     float amplitude = 1.0f;
     float4 scaled = point;
     for (int octave = 0; octave_weight(octaves, octave) >= 1.0f; ++octave) {
-        const float ridge = offset - metal::abs(octave_sample(samples, scaled));
+        const float ridge = offset - metal::abs(gradient_noise(rank, scaled, field));
         signal = ridge * ridge * (octave == 0 ? 1.0f : metal::clamp(signal * gain, 0.0f, 1.0f));
         value += signal * amplitude;
         amplitude *= octaves.Roughness;
@@ -444,36 +378,24 @@ inline auto ridged_folded(const float4 point, const OctavesTerms octaves, const 
     return value;
 }
 
-template <typename Samples>
-inline auto fractal_folded(const FractalCode fractal, const float4 point, const OctavesTerms octaves, const float offset, const float gain, const Samples samples) -> float {
+inline auto fractal_folded(const FractalCode fractal, const int rank, const float4 point, const OctavesTerms octaves, const float offset, const float gain, const uint field) -> float {
     switch (fractal) {
     case FractalCodeFbm:
-        return fbm_folded(point, octaves, samples);
+        return fbm(rank, point, octaves, field);
     case FractalCodeMultifractal:
-        return product_folded(point, octaves, offset, 1.0f, samples);
+        return product_folded(rank, point, octaves, offset, 1.0f, field);
     case FractalCodeHeteroTerrain:
-        return product_folded(point, octaves, offset, 0.0f, samples);
+        return product_folded(rank, point, octaves, offset, 0.0f, field);
     case FractalCodeHybridMultifractal:
-        return hybrid_folded(point, octaves, offset, gain, samples);
+        return hybrid_folded(rank, point, octaves, offset, gain, field);
     case FractalCodeRidgedMultifractal:
-        return ridged_folded(point, octaves, offset, gain, samples);
+        return ridged_folded(rank, point, octaves, offset, gain, field);
     }
 }
 
-inline auto fractal_bound(const FractalCode fractal, const int rank, const OctavesTerms octaves, const float offset, const float gain) -> float {
-    return fractal_folded(fractal, float4(0.0f), octaves, 0.0f, gain, ConstantSample{fractal == FractalCodeFbm ? gradient_bound(rank) : gradient_bound(rank) + metal::abs(offset)});
-}
-
-inline auto fbm(const int dimensions, const float4 point, const OctavesTerms octaves, const uint field) -> float { return fbm_folded(point, octaves, LatticeSamples{dimensions, field}); }
-
 // --- [VORONOI]
 
-inline auto edge_octave(const CellEdges edges, const float4 point) -> NoiseSample { return edge_distance(edges.Dimensions, point, edges.Randomness, edges.Field); }
-
-inline auto edge_octave(const ConstantSample sample, const float4) -> NoiseSample { return NoiseSample{sample.Value, float4(0.0f)}; }
-
-template <typename Samples>
-inline auto edge_folded(const float4 point, const OctavesTerms octaves, const float randomness, const Samples samples) -> NoiseSample {
+inline auto edge_folded(const int rank, const float4 point, const OctavesTerms octaves, const float randomness, const uint field) -> NoiseSample {
     const float limit = 0.5f + 0.5f * randomness;
     float scale = 1.0f;
     float bound = limit;
@@ -482,7 +404,7 @@ inline auto edge_folded(const float4 point, const OctavesTerms octaves, const fl
     float4 site = float4(0.0f);
     for (int octave = 0; amplitude > 0.0f && octave_weight(octaves, octave) > 0.0f; ++octave) {
         const float weight = amplitude * octave_weight(octaves, octave);
-        const NoiseSample edge = edge_octave(samples, point * scale);
+        const NoiseSample edge = edge_distance(rank, point * scale, randomness, field);
         bound = metal::mix(bound, limit / scale, weight);
         distance = metal::mix(distance, metal::min(distance, edge.Value / scale), weight);
         site = metal::mix(site, edge.Site / scale, weight);
@@ -524,24 +446,9 @@ voronoi_sample(const VoronoiFeatureCode feature, const int rank, const float4 po
     case VoronoiFeatureCodeF2:
         return cell_averaged(rank, point, octaves, exponent, randomness, 0.0f, 2, field);
     case VoronoiFeatureCodeDistanceToEdge:
-        return edge_folded(point, octaves, randomness, CellEdges{rank, randomness, field});
+        return edge_folded(rank, point, octaves, randomness, field);
     case VoronoiFeatureCodeNSphereRadius:
         return sphere_radius(rank, point, randomness, field);
-    }
-}
-
-inline auto voronoi_range(const VoronoiFeatureCode feature, const int rank, const OctavesTerms octaves, const float exponent, const float randomness, const float smoothness) -> float2 {
-    switch (feature) {
-    case VoronoiFeatureCodeF1:
-        return float2(0.0f, cell_bound(rank, exponent, randomness, smoothness, 1));
-    case VoronoiFeatureCodeF2:
-        return float2(0.0f, cell_bound(rank, exponent, randomness, 0.0f, 2));
-    case VoronoiFeatureCodeDistanceToEdge: {
-        const float bound = noise_bound(2.0f * float(rank), 3 * rank + 1);
-        return float2(edge_folded(float4(0.0f), octaves, randomness, ConstantSample{-bound}).Value, edge_folded(float4(0.0f), octaves, randomness, ConstantSample{bound}).Value);
-    }
-    case VoronoiFeatureCodeNSphereRadius:
-        return float2(0.0f, noise_bound(0.5f * metal::length(float4(1.0f + randomness, randomness, randomness, randomness) * lattice_mask(rank)), 2 * rank + 4));
     }
 }
 
@@ -581,12 +488,8 @@ inline auto basis_sample(const NoiseSourceTerms source, const float4 point, cons
     switch (source.Basis) {
     case NoiseBasisCodePerlin: {
         const FractalCode fractal = static_cast<FractalCode>(source.Variant);
-        const float folded = fractal_folded(fractal,
-                                            noise_distorted(source.Dimensions, point, source.Distortion, branch(field, 0u)),
-                                            source.Octaves,
-                                            source.First,
-                                            source.Second,
-                                            LatticeSamples{source.Dimensions, branch(field, 1u)});
+        const float folded =
+            fractal_folded(fractal, source.Dimensions, noise_distorted(source.Dimensions, point, source.Distortion, branch(field, 0u)), source.Octaves, source.First, source.Second, branch(field, 1u));
         return NoiseSample{fractal == FractalCodeFbm ? 0.5f + 0.5f * folded : folded, point};
     }
     case NoiseBasisCodeVoronoi:
@@ -615,24 +518,5 @@ inline auto basis_sample(const NoiseSourceTerms source, const float4 point, cons
 inline auto noise_sample(const NoiseSourceTerms source, const float4 point, const uint field) -> NoiseSample {
     return basis_sample(
         source, (point - float4(source.DriftX, source.DriftY, 0.0f, 0.0f)) / float4(source.ScaleX, source.ScaleY, source.ScaleX, 1.0f) + float4(0.0f, 0.0f, source.Evolution, 0.0f), field);
-}
-
-inline auto noise_range(const NoiseSourceTerms source) -> float2 {
-    switch (source.Basis) {
-    case NoiseBasisCodePerlin: {
-        const FractalCode fractal = static_cast<FractalCode>(source.Variant);
-        const float bound = fractal_bound(fractal, source.Dimensions, source.Octaves, source.First, source.Second);
-        return fractal == FractalCodeFbm ? float2(0.5f - 0.5f * bound, 0.5f + 0.5f * bound) : fractal == FractalCodeRidgedMultifractal ? float2(0.0f, bound) : float2(-bound, bound);
-    }
-    case NoiseBasisCodeVoronoi:
-        return voronoi_range(static_cast<VoronoiFeatureCode>(source.Variant), source.Dimensions, source.Octaves, source.First, source.Second, source.Third);
-    case NoiseBasisCodeGabor:
-        return float2(0.5f - 0.5f * gabor_bound(source.Dimensions), 0.5f + 0.5f * gabor_bound(source.Dimensions));
-    case NoiseBasisCodeMagic:
-        return magic_range(int(source.Variant), source.Distortion);
-    case NoiseBasisCodeWave:
-    case NoiseBasisCodeWhite:
-        return float2(0.0f, 1.0f);
-    }
 }
 #endif
