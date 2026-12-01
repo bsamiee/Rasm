@@ -22,11 +22,12 @@ public sealed partial class MapReading {
         PixelPass input, PixelExtent extent, Option<PixelFrame> map, Option<ShortSideLength> tile, ShortSideLength softness, Vector2 amount, float rotation, Vector3 luminance, float exposure,
         Sampling sampling, WrapMode wrap) =>
         from source in map.Match(Some: image => Fit(image, tile, extent), None: () => input)
+        let straight = new PixelPass.Positional(source, new PositionalOperation.Unpremultiply()).Opaque
         let reach = amount * extent.ShortSide
         let turn = float.SinCos(-rotation)
         let gain = new Matrix3x2(-reach.X * turn.Cos, -reach.X * turn.Sin, reach.Y * turn.Sin, -reach.Y * turn.Cos, 0f, 0f)
         let read = Switch(
-            (Source: source, Sigma: softness.Pixels(extent), Gain: gain, Luminance: luminance, Exposure: exposure, Sampling: sampling, Wrap: (wrap, wrap)),
+            (Source: straight, Sigma: softness.Pixels(extent), Gain: gain, Luminance: luminance, Exposure: exposure, Sampling: sampling, Wrap: (wrap, wrap)),
             gradient: static state => (CoordinateMap)new CoordinateMap.Gradient(
                 Relief(state.Source, state.Sigma, state.Luminance, state.Exposure), state.Gain * (float)(-double.Sqrt(double.Tau) * state.Sigma / 8d), None, state.Sampling, state.Wrap),
             luma: static state => new CoordinateMap.Offsets(new PixelPass.Point(Relief(state.Source, state.Sigma, state.Luminance, state.Exposure), Offset(state.Gain, 1f)), state.Sampling, state.Wrap),
@@ -44,11 +45,8 @@ public sealed partial class MapReading {
                 new ImageFilter.Gaussian(sigma, WrapMode.Clamp)),
         };
 
-    private static ColorTransform Offset(Matrix3x2 gain, float down) =>
-        ColorTransform.Of([
-            new ColorTransform.Range(Some((0f, -1f)), Some((1f, 1f)), Clamps: false),
-            new ColorTransform.Affine(new Matrix4x4(gain.M11, gain.M12, 0f, 0f, down * gain.M21, down * gain.M22, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f)),
-        ]);
+    private static ColorTransform.Affine Offset(Matrix3x2 gain, float down) =>
+        new(Matrix4x4.CreateScale(2f, 2f * down, 0f) * Matrix4x4.CreateTranslation(-1f, -down, 0f) * new Matrix4x4(gain));
 
     private static Fin<PixelPass> Fit(PixelFrame image, Option<ShortSideLength> tile, PixelExtent extent) =>
         tile.Match(
