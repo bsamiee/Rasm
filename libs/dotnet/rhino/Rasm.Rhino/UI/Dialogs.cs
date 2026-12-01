@@ -101,6 +101,9 @@ public static class HostDialogs {
          from chosen in Ask(() => (dialog.ShowSemiModal(doc, RhinoEtoApp.MainWindowForDocument(doc)), (dialog.Min, dialog.Max)))
          select chosen).Bracket();
 
+    public static IO<string> ShowEditBox(LocalizeStringPair title, LocalizeStringPair message, string text, bool multiline) =>
+        Ask(() => (Dialogs.ShowEditBox(title.Local, message.Local, text, multiline, out string edited), edited));
+
     public static IO<PlotWeight> ShowPrintWidths(LocalizeStringPair title, LocalizeStringPair message, PlotWeight selected) =>
         Ask(() => Conversions.Present(Dialogs.ShowPrintWidths(title.Local, message.Local, selected.ToHost())).Map(PlotWeight.FromHost));
 

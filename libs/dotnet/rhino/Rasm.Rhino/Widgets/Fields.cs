@@ -1,7 +1,9 @@
 using Rasm.Rhino.Display;
+using Rasm.Rhino.UI;
 using Rasm.Rhino.UI.Numeric;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.UI;
 using Wacton.Unicolour;
 
 namespace Rasm.Rhino.Widgets;
@@ -13,6 +15,8 @@ public static class Fields {
     // --- [PLACES]
 
     private static readonly Plane Screen = Plane.WorldXY;
+
+    private const double Inset = 8d;
 
     private static Place Middle(CellSize cell, Scalar from, Scalar to) => new((from + to) * 0.5d, cell.Height * 0.5d, 0d);
 
@@ -127,6 +131,16 @@ public static class Fields {
             var side => new Part(cell.Outline(0d, cell.Width), new Primitive.Image(image, Middle(cell, 0d, cell.Width), side, side)) { Role = WidgetRole.Button, Input = input },
         });
 
+    // --- [TEXT]
+
+    public static PanelField Note<T>(WidgetState<T> state, LocalizeStringPair caption, Func<T, string> get, Func<T, string, Fin<T>> set) =>
+        state.Run(value => HostDialogs.ShowEditBox(caption, caption, get(value), multiline: true).Bind(text => IO.lift(set(value, text)))) switch {
+            var edit => new PanelField.Drawn(cell =>
+                new Part(cell.Outline(0d, cell.Width), new Primitive.Label(get(state.Value), new Place(Inset, Inset, 0d)) { Horizontal = TextHorizontalAlignment.Left, Vertical = TextVerticalAlignment.Top }) {
+                    Role = WidgetRole.Field, Input = new PartInput.Press(edit),
+                }),
+        };
+
     // --- [COLORS]
 
     public static PanelField Swatch(Parameter<Unicolour> color) =>
@@ -151,8 +165,6 @@ public static class Fields {
                 .Fold(Widget.Empty, static (held, next) => held + next));
 
     // --- [PLOTS]
-
-    private const double Inset = 8d;
 
     private static readonly WidgetSheet Compact = new(HashMap(((WidgetRole.TickLabel, Option<uint>.None), new WidgetLook { FontSize = Some<Scalar>(9d) })));
 
