@@ -63,7 +63,9 @@ Rhino runs plug-ins on its bundled .NET under the hardened runtime, and each rou
 - Rhino holds no `get-task-allow`, so `lldb -p <pid>` and `dotnet-dump collect` fail `task_for_pid`, and netcoredbg attaches over debugger pipes
 - Rhino command `TestKeepDebuggable` sets `MRKeepDebuggableAfterUpdate`, and Rhino's next launch asks "Make This Rhino Debuggable?", where `Re-sign and Restart` quits Rhino and signs it ad hoc with `get-task-allow`
 - Rhino then reopens through `open -a <app> <launch arguments>`, which refuses arguments it reads as files ("The file /YES does not exist."), so a launch of its own follows
-- Ad hoc signatures fail the code requirement of Rhino's TCC grants (Accessibility, Screen Recording, Full Disk Access) and hold until a Rhino update
+- Ad hoc signatures fail the code requirement of Rhino's TCC grants, and the first ad hoc launch turns an allowed Full Disk Access grant to denied
+- Denied grants stay denied once McNeel's signature is back, so the owner decides on the re-sign before it runs and switches the grant on after it
+- Clones of `Contents/MacOS/Rhinoceros` and `Contents/_CodeSignature/CodeResources` made before the re-sign restore McNeel's signature with Rhino quit
 - `defaults delete com.mcneel.rhinoceros.9 MRKeepDebuggableAfterUpdate` follows the session
 
 `debugger` tools load through ToolSearch as `mcp__plugin_tool_debugger__<tool>`, and a plug-in session runs in order:
@@ -79,7 +81,9 @@ Plug-in sessions follow runtime rules:
 - Deterministic builds (`ContinuousIntegrationBuild`) write each top-level `SourceRoot` into the PDB as `/_/`, `/_1/`, `/_2/` in order, the repository root as `/_/`
 - Breakpoints bind in the first loaded module holding their line, so library code each plug-in copies stops in the first plug-in alone
 - `netcoredbg` reads no `sourceFileMap` and binds an absolute `file` to a document of that exact path alone, so a host path misses `/_/<path>`
-- Relative paths bind by suffix against each loaded document, and an attach session passes a `file` the host lacks to `netcoredbg` unchecked
+- Relative paths resolve once, to the shortest loaded document path ending in them, so an older copy of a library can hold a `verified` breakpoint
+- Attach sessions pass a `file` the host lacks to `netcoredbg` unchecked, and `/_/<path>` binds deterministic builds alone
+- `netcoredbg` reaches Rhino through pipes under `TMPDIR`, so an attach from a process without Rhino's `TMPDIR` fails `0x80131c08`
 - Debug builds stop at breakpoints with locals readable, loaded before the attach or after it, plug-ins Rhino loads at startup included
 - Release modules loading after attach run unoptimized and stop, while Release modules loaded before attach never stop, `verified` true included
 - `attach` ignores `justMyCode`, so Just My Code stays on and treats optimized code as foreign
