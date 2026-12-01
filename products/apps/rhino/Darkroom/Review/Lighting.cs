@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
+using Darkroom.Catalog;
 using MathNet.Numerics.Distributions;
 using MathNet.Numerics.Random;
 using Rasm.Imaging.Pixels;
@@ -27,7 +29,10 @@ internal sealed partial class Gel {
 
 internal sealed record Blob(Vector2 Center, float Sharpness, float Intensity, Vector3 Color);
 
-internal sealed record ReferenceScene {
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct ReferenceScene(Vector3 Tint, float Base, Vector2 Gradient, float Rim, float Vignette, float Stripes, uint Blobs);
+
+internal sealed record ReferenceLighting {
     public float Base { get; init; } = 0.08f;
     public Vector2 Gradient { get; init; }
     public Vector3 Tint { get; init; } = Vector3.One;
@@ -37,23 +42,13 @@ internal sealed record ReferenceScene {
     public float Stripes { get; init; }
     public int Dapples { get; init; }
 
-    public PixelFrame Rendered(PixelExtent size, int seed) {
+    public Fin<PixelPass> Pass(PixelExtent extent, int seed) {
         Xoshiro256StarStar random = new(seed, threadSafe: false);
-        Blob[] blobs = [.. Blobs, .. toSeq(Range(0, Dapples)).Map(_ => new Blob(
-            new Vector2(random.Uniform(-1d, 1d), random.Uniform(-1d, 1d)), random.Uniform(8d, 22d), random.Uniform(0.3d, 0.8d), Tint)).Strict()];
-        PixelFrame frame = new(System.Drawing.Point.Empty, size, size);
-        frame.Rows((line, _, row) => {
-            for (int column = 0; column < line.Length; column++) {
-                Vector2 point = new((((2f * column) + 1f) / size.Width) - 1f, 1f - (((2f * row) + 1f) / size.Height));
-                Vector3 light = (Base + float.Max(((point.X + 1f) * Gradient.X / 2f) + ((point.Y + 1f) * Gradient.Y / 2f), 0f)) * Tint;
-                foreach (Blob blob in blobs)
-                    light += float.Exp(-Vector2.DistanceSquared(point, blob.Center) * blob.Sharpness) * blob.Intensity * blob.Color;
-                float banded = Stripes > 0f && float.SinPi(point.Y * Stripes) <= 0f ? 0.45f : 1f;
-                Vector3 rimmed = (light * banded) + new Vector3(float.Pow(float.Clamp(point.Length() - 0.5f, 0f, 1f), 1.4f) * Rim);
-                line[column] = new Vector4(rimmed * (1f - (float.Min(point.LengthSquared(), 1f) * Vignette)), 1f);
-            }
-        });
-        return frame;
+        Seq<Blob> blobs = Blobs + toSeq(Range(0, Dapples)).Map(_ => new Blob(
+            new Vector2(random.Uniform(-1d, 1d), random.Uniform(-1d, 1d)), random.Uniform(8d, 22d), random.Uniform(0.3d, 0.8d), Tint)).Strict();
+        return KernelTables.Data([.. blobs.Bind(static blob => Seq(new Vector4(blob.Center, blob.Sharpness, blob.Intensity), new Vector4(blob.Color, 0f))), Vector4.Zero])
+            .Map(PixelPass (table) => new PixelPass.Kernel(
+                new PixelKernel<ReferenceScene>(new ReferenceScene(Tint, Base, Gradient, Rim, Vignette, Stripes, (uint)blobs.Count)), [table], extent));
     }
 }
 
@@ -167,7 +162,7 @@ internal sealed partial class ReferencePreset {
         Base = 0.06f, Blobs = [new(new(0.5f, 0f), 1f, 0.7f, Gel.Cyan.Color)], Stripes = 4f, Vignette = 0.3f,
     });
 
-    public ReferenceScene Scene { get; }
+    public ReferenceLighting Lighting { get; }
 }
 
 [SmartEnum<string>]
@@ -208,10 +203,10 @@ internal sealed partial class ReferenceDistribution {
         Vignette = random.Chance(0.3d) ? random.Uniform(0d, 0.2d) : 0f,
     });
 
-    public ReferenceScene Rolled(int seed) => Roll(new Xoshiro256StarStar(seed, threadSafe: false));
+    public ReferenceLighting Rolled(int seed) => Roll(new Xoshiro256StarStar(seed, threadSafe: false));
 
     [UseDelegateFromConstructor]
-    private partial ReferenceScene Roll(Random random);
+    private partial ReferenceLighting Roll(Random random);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

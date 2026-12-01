@@ -1,5 +1,6 @@
 using Darkroom.Catalog;
 using Darkroom.Chain;
+using Darkroom.Review;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Metal.Encoding;
@@ -28,6 +29,12 @@ internal sealed record LutChoice(int Size, float Low, float Span, Gamut Gamut, T
             LutSpace.Of(working, LogCurve.Allocation(Low, Low + Span, float.Exp2(Low))), Size,
             lattice => steps.Fold(lattice, static (input, step) => BlendingMode.Normal.Mixed(input, new PixelPass.Point(input, step.Color), step.Mix, []).IfNone(input)),
             working, new ColorEncoding(Gamut, Transfer), DarkroomPlugIn.Reported(None));
+}
+
+internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceDistribution> Distribution, int Seed) {
+    public static ReferenceChoice Default { get; } = new(ReferencePreset.Softbox, Distribution: None, Seed: 0);
+
+    public ReferenceLighting Lighting => Distribution.Map(distribution => distribution.Rolled(Seed)).IfNone(Preset.Lighting);
 }
 
 internal sealed record OutputEdit(OutputBook Book, int Current) {
@@ -72,6 +79,7 @@ internal static class Exports {
     public static Seq<PlugInCommand> Commands { get; } = [
         new CommandDefinition<CommandInput.Run>("DarkroomExportLut", new CommandInput.Run(static (doc, _, _) => Exported(doc, Lut))),
         new CommandDefinition<CommandInput.Run>("DarkroomExportStMap", new CommandInput.Run(static (doc, _, _) => Exported(doc, StMap))),
+        new CommandDefinition<CommandInput.Run>("DarkroomExportReference", new CommandInput.Run(static (doc, _, _) => Exported(doc, Reference))),
         new CommandDefinition<CommandInput.Run>("DarkroomOutput", new CommandInput.Run(static (doc, _, _) => Booked(doc))),
     ];
 
@@ -119,6 +127,21 @@ internal static class Exports {
             .ToFin(Fault.Of(DarkroomReason.Missing, nameof(Projection.Rectilinear))))
         from coordinates in PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.STMap(lens.Map(rendering), extent)), extent, DarkroomPlugIn.Reported(None))
         let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, coordinates, ExrChannels.Standard.Rgba)], OutputDepth.Float32, OutputTarget.Default.Codec, None, Multipart: false)
+        select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));
+
+    private static IO<ExportFile> Reference(RhinoDoc doc, PixelExtent extent, FileMetadata metadata) =>
+        from chosen in Getters.Stages<ReferenceChoice, ReferenceChoice>(ReferenceChoice.Default, (choice, kit) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<ReferenceChoice, ReferenceChoice>>("Reference") {
+            Accept = kit.Accept with { Nothing = Some(new NothingEntry<StageStep<ReferenceChoice, ReferenceChoice>>(None, kit.Done(choice))) },
+            Options = [
+                OptionSpecs.Of(OptionType.List(toSeq(ReferencePreset.Items), static preset => preset.Key), choice.Preset, preset => kit.Advance(choice with { Preset = preset, Distribution = None })),
+                OptionSpecs.Of(OptionType.List(Option<ReferenceDistribution>.None.Cons(toSeq(ReferenceDistribution.Items).Map(Some)), static distribution => distribution.Map(static held => held.Key).IfNone(LabelPair.OffOn.Off)),
+                    choice.Distribution, distribution => kit.Advance(choice with { Distribution = distribution })),
+                OptionSpecs.Of(OptionType.Integer(0, int.MaxValue), choice.Seed, seed => kit.Advance(choice with { Seed = seed })),
+            ],
+        }))
+        from pass in IO.lift(chosen.Lighting.Pass(extent, chosen.Seed))
+        from frame in PassEncoder.Rendered(pass, extent, DarkroomPlugIn.Reported(None))
+        let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, frame, ExrChannels.Standard.Rgb)], OutputDepth.Float32, OutputTarget.Default.Codec, Some(ChainScene.Working.Gamut), Multipart: false)
         select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));
 
     // --- [BOOK]

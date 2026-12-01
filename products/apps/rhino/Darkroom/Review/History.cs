@@ -22,7 +22,9 @@ internal sealed record Rendering(Rimage Image, PixelExtent Extent, Instant Saved
     public static ChainState Ungraded { get; } = new([], ValueSet.Empty);
 
     public IO<PixelFrame> Frame =>
-        Image.Channel(RenderWindow.StandardChannels.RGBA).Map(pixels => new PixelFrame(System.Drawing.Point.Empty, Extent, Extent, block => pixels.Span.CopyTo(block)));
+        from pixels in Image.Channel(RenderWindow.StandardChannels.RGBA)
+        from straight in new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, Extent, Extent, block => pixels.Span.CopyTo(block)))).Unassociated(Extent)
+        select straight;
 
     public IO<ChainState> RestoreChain(RhinoDoc doc) =>
         IO.lift(Image.Running.Exists(static id => id == typeof(DarkroomEffect).GUID) ? EffectList.State<DarkroomEffect, ChainState>(Image) : Ungraded)
