@@ -2,7 +2,6 @@
     // --- [WORKBENCH] -------------------------------------------------------------------
 
     "chat.disableAIFeatures": true,
-    "debug.focusWindowOnBreak": false,
     "git.autoRepositoryDetection": false,
     "problems.showCurrentInStatus": true,
 
