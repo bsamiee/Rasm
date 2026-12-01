@@ -122,5 +122,10 @@ internal static unsafe class Native {
 
     [SupportedOSPlatform("macos27.0")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    public static void Released(void* context) => Session.Run(IO.lift(() => GCHandle<object>.FromIntPtr((nint)context).Dispose()));
+    public static void Released(void* context) =>
+        Session.Run(IO.lift(() => {
+            using GCHandle<object> held = GCHandle<object>.FromIntPtr((nint)context);
+            if (held.Target is IDisposable owned)
+                owned.Dispose();
+        }));
 }
