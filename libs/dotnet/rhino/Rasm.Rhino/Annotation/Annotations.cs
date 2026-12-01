@@ -9,11 +9,6 @@ using Rhino.DocObjects;
 
 namespace Rasm.Rhino.Annotation;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public delegate IO<Seq<Seq<T>>> OutlineFactory<T>(TextEntity text, DimensionStyle style, bool makeSmallCaps, double smallCapsScale, double spacing)
-    where T : GeometryBase;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Annotations {
@@ -33,9 +28,8 @@ public static class Annotations {
         (from held in use(() => attributes.Match(Some: static given => given.Duplicate(), None: doc.CreateDefaultAttributes))
          from placed in IO.lift(() => { (held.Space, held.ViewportId) = (page.IsSome ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace, page.IfNone(Guid.Empty)); })
          from layer in Native.Find<Guid>(doc, (_, found) => NativeMethods.rasm_rhino_document_dimension_layer_read(doc.RuntimeSerialNumber, found))
-         from dimensions in IO.lift(layer.Traverse(dimension => Conversions.Required(doc.Layers.FindId(dimension), subject: dimension)).As())
-         from layered in IO.lift(() => dimensions.Iter(dimension => held.LayerIndex = dimension.Index))
-         from id in IO.lift(Conversions.Required(Conversions.Present(doc.Objects.Add(annotation, held))))
+         from layered in IO.lift(() => layer.Iter(dimension => held.LayerIndex = doc.Layers.FindId(dimension).Index))
+         from id in IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(annotation, held))))
          select id).Bracket();
 
     [SupportedOSPlatform("macos27.0")]
@@ -96,7 +90,7 @@ public static class Annotations {
          })
          select xform).Bracket();
 
-    public static IO<Seq<Seq<T>>> Outlines<T>(RhinoDoc doc, TextEntity text, Option<double> smallCapsScale, double spacing, Option<Transform> placement, OutlineFactory<T> create) where T : GeometryBase =>
+    public static IO<Seq<Seq<T>>> Outlines<T>(RhinoDoc doc, TextEntity text, Option<Transform> placement, Func<TextEntity, DimensionStyle, IO<Seq<Seq<T>>>> create) where T : GeometryBase =>
         (from copy in use(Products.Copied(text))
          from transformed in placement.Traverse(xform =>
              from placing in DimensionStyles.Effective(doc, copy, None)
@@ -105,7 +99,7 @@ public static class Annotations {
              select released).As()
          from style in DimensionStyles.Effective(doc, copy, None)
          from backward in IO.lift(() => { style.DrawForward = false; })
-         from created in create(copy, style, smallCapsScale.IsSome, smallCapsScale.IfNone(1d), spacing)
+         from created in create(copy, style)
          select created).Bracket();
 
     extension(AnnotationBase annotation) {

@@ -41,10 +41,9 @@ public static class Projections {
 
     private static IO<(int Linetype, double Width)> Styled(RhinoDoc doc, LineGroup lines, LineRole role) =>
         lines.Width(role.Weight) switch {
-            var width => (role.Type == LineType.Continuous
-                    ? IO.pure(-1)
-                    : Rows.Find(doc.Linetypes, new ComponentRef<Linetype>.ByName(Linetypes.Name(role.Type, width))).Map(static row => row.Index))
-                .Map(index => (Linetype: index, Width: width.Width.Millimeters.ToDouble())),
+            var width => (role.Type == LineType.Continuous ? (LinetypeRef)new LinetypeRef.Continuous() : new LinetypeRef.Row(Linetypes.Name(role.Type, width)))
+                .Resolve(doc)
+                .Map(index => (Linetype: index, Width: PlotWeight.Of(width).ToHost())),
         };
 
     private static IO<Curve> Placed(Curve source, Transform placement) =>
@@ -57,7 +56,7 @@ public static class Projections {
          from styled in IO.lift(() => style.Iter(stroke =>
              (held.LinetypeSource, held.LinetypeIndex, held.PlotWeightSource, held.PlotWeight) =
                  (ObjectLinetypeSource.LinetypeFromObject, stroke.Linetype, ObjectPlotWeightSource.PlotWeightFromObject, stroke.Width)))
-         from id in IO.lift(Conversions.Required(Conversions.Present(doc.Objects.Add(geometry, held))))
+         from id in IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(geometry, held))))
          select id).Bracket();
 
     // --- [SECTIONS]
@@ -66,12 +65,12 @@ public static class Projections {
         RhinoDoc doc, RhinoObject source, Option<ClippingPlaneObject> clipper, Seq<Curve> cuts, Transform placement, ObjectAttributes attributes, double tolerance) =>
         (from style in clipper.Traverse(held => Products.Of(() => source.Attributes.ComputedSectionStyle(doc, held.Attributes, computeColors: true, Guid.Empty))).As()
          let fill = from held in style
-                    from index in Conversions.Present(held.HatchIndex)
+                    from index in Conversions.Present(held.HatchIndex != RhinoMath.UnsetIntIndex, held.HatchIndex)
                     select (Index: index, Rotation: held.HatchRotationRadians, held.HatchScale)
          from added in fill.Traverse(hatching =>
              from placed in cuts.TraverseM(cut => Placed(cut, placement)).As()
-             from loops in Products.Many(() => Curve.JoinCurves(placed, tolerance))
-             from hatches in Products.Many(() => Hatch.Create(loops.Filter(static loop => loop.IsClosed), hatching.Index, hatching.Rotation, hatching.HatchScale, tolerance), required: false)
+             from loops in Products.Acquired(Products.Many(() => Curve.JoinCurves(placed, tolerance)))
+             from hatches in Products.Acquired(Products.Many(() => Hatch.Create(loops.Filter(static loop => loop.IsClosed), hatching.Index, hatching.Rotation, hatching.HatchScale, tolerance), required: false))
              from ids in hatches.TraverseM(hatch => Added(doc, hatch, attributes, None)).As()
              select ids).As()
          select added.ToSeq().Flatten()).Bracket();

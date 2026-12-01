@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
-using LanguageExt.ClassInstances;
+using QuikGraph;
+using QuikGraph.Algorithms;
 using Rasm.Drafting;
 using Rasm.Rhino.Document.Tables;
 using Rasm.Rhino.Document.Units;
@@ -11,24 +12,42 @@ namespace Rasm.Rhino.Annotation.Styles;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial record DimensionStyleSource {
-    public sealed record BuiltIn(string Name) : DimensionStyleSource;
-
-    public sealed record Row(ComponentRef<DimensionStyle> Address) : DimensionStyleSource;
-}
-
-public sealed record DimensionStyleSpec {
-    public Option<DimensionStyleSource> Source { get; init; }
-    public Option<Font> Font { get; init; }
-    public Option<StyleMetrics> Lettering { get; init; }
-    public HashMap<EqStringOrdinalIgnoreCase, string, string> UserStrings { get; init; }
-    public Seq<Step<DimensionStyle>> Edits { get; init; }
+public sealed record DimensionStyleSpec(string Name, Seq<RowEdit<DimensionStyle>> Edits) {
+    public Option<ComponentRef<DimensionStyle>> Source { get; init; }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DimensionStyles {
+
+    // --- [ROWS]
+
+    public static TableKind<DimensionStyle> Kind { get; } = TableKinds.DimensionStyles with {
+        Unchanged = Some<Func<DimensionStyle, DimensionStyle, bool>>(static (live, staged) => SameFont(live.Font, staged.Font) && StyleTables.Same(live, staged, static style => (
+            style.ParentId, style.DecimalSeparator, style.FitText, style.FitArrow, UserStrings.Of(style.GetUserStrings()),
+            Fields.Map(field => (
+                style.IsChild && style.IsFieldOverriden(field), GetDouble(style, field), GetInt(style, field), GetBool(style, field), GetString(style, field), GetGuid(style, field), GetColor(style, field).ToArgb()))
+            .Strict()))),
+    };
+
+    internal static IO<Seq<RowSpec<DimensionStyle>>> Ordered(RhinoDoc doc, Seq<DimensionStyleSpec> specs) =>
+        from edges in specs.TraverseM(spec => Source(doc, specs, spec)).As()
+        let dependents = edges.Somes().ToLookup(static edge => edge.Source)
+        select toSeq(specs.ToBidirectionalGraph(spec => dependents[spec], allowParallelEdges: false).SourceFirstBidirectionalTopologicalSort())
+            .Map(spec => new RowSpec<DimensionStyle>(spec.Name, spec.Source.Map(source => Copied(Rows.Find(doc.DimStyles, source))).ToSeq() + spec.Edits))
+            .Strict();
+
+    private static IO<Option<SEquatableEdge<DimensionStyleSpec>>> Source(RhinoDoc doc, Seq<DimensionStyleSpec> specs, DimensionStyleSpec dependent) =>
+        from name in dependent.Source.Traverse(source => source is ComponentRef<DimensionStyle>.ByName named ? IO.pure(named.Name) : Rows.Find(doc.DimStyles, source).Map(static row => row.Name)).As()
+        select from held in name
+               from dependency in specs.Find(spec => spec != dependent && Kind.Names.Equals(spec.Name, held))
+               select new SEquatableEdge<DimensionStyleSpec>(dependency, dependent);
+
+    private static RowEdit<DimensionStyle> Copied(IO<DimensionStyle> source) =>
+        Rows.Write<DimensionStyle>(style =>
+            (from found in source
+             from copied in IO.lift(() => style.CopyFrom(found))
+             select copied).Bracket());
 
     // --- [FIELDS]
 
@@ -43,22 +62,8 @@ public static class DimensionStyles {
         public Seq<DimensionStyle.Field> Overridden => Fields.Filter(annotation.IsPropertyOverridden).Strict();
     }
 
-    public static IO<bool> Unchanged(DimensionStyle live, DimensionStyle staged) =>
-        IO.lift(() =>
-            live.ParentId == staged.ParentId
-            && SameFont(live.Font, staged.Font)
-            && (live.DecimalSeparator, live.FitText, live.FitArrow) == (staged.DecimalSeparator, staged.FitText, staged.FitArrow)
-            && UserStrings.Of(live.GetUserStrings()) == UserStrings.Of(staged.GetUserStrings())
-            && Fields.ForAll(field =>
-                (!staged.IsChild || live.IsFieldOverriden(field) == staged.IsFieldOverriden(field))
-                && GetDouble(live, field).Equals(GetDouble(staged, field))
-                && (GetInt(live, field), GetBool(live, field), GetString(live, field), GetGuid(live, field))
-                    == (GetInt(staged, field), GetBool(staged, field), GetString(staged, field), GetGuid(staged, field))
-                && Conversions.Same(GetColor(live, field), GetColor(staged, field))));
-
     private static bool SameFont(Font left, Font right) =>
-        (left.PostScriptName, left.RichTextFontName, left.Weight, left.Style, left.Stretch, left.Underlined, left.Strikeout, left.PointSize)
-            == (right.PostScriptName, right.RichTextFontName, right.Weight, right.Style, right.Stretch, right.Underlined, right.Strikeout, right.PointSize);
+        StyleTables.Same(left, right, static font => (font.PostScriptName, font.RichTextFontName, font.Weight, font.Style, font.Stretch, font.Underlined, font.Strikeout, font.PointSize));
 
     [UnsafeAccessor(UnsafeAccessorKind.Method)]
     private static extern double GetDouble(DimensionStyle style, DimensionStyle.Field field);
@@ -95,50 +100,44 @@ public static class DimensionStyles {
 
     // --- [AUTHORING]
 
-    public static IO<Unit> Written(RhinoDoc doc, DimensionStyle staged, DimensionStyleSpec spec) =>
-        from copied in spec.Source.Traverse(source => Copied(doc, staged, source)).As()
-        from faced in IO.lift(() => spec.Font.Filter(wanted => !SameFont(staged.Font, wanted)).Iter(wanted => staged.Font = wanted))
-        from lettered in spec.Lettering.Traverse(metrics => Lettered(doc, staged, metrics)).As()
-        from strung in StyleTables.Strung(staged.GetUserStrings, staged.SetUserString, spec.UserStrings)
-        from edited in Edits.Apply(Stages.InPlace<DimensionStyle>(), staged, spec.Edits)
-        select unit;
+    public static string Name(SheetSize size, DrawingScale scale) => $"{size.Name} {scale}";
 
-    private static IO<Unit> Copied(RhinoDoc doc, DimensionStyle staged, DimensionStyleSource source) =>
-        source.Switch(
-            (Doc: doc, Staged: staged),
-            builtIn: static (state, builtIn) =>
-                (from styles in Products.Many(() => state.Doc.DimStyles.BuiltInStyles)
-                 from found in IO.lift(styles.Find(style => Rows.Names<DimensionStyle>().Equals(style.Name, builtIn.Name)).ToFin(Fault.Of(RhinoReason.Missing, builtIn.Name)))
-                 from copied in IO.lift(() => state.Staged.CopyFrom(found))
-                 select copied).Bracket(),
-            row: static (state, row) =>
-                from found in Rows.Find(state.Doc.DimStyles, row.Address)
-                from copied in IO.lift(() => state.Staged.CopyFrom(found))
-                select copied);
+    public static DimensionStyleSpec Standard(RhinoDoc doc, StyleMetrics metrics) =>
+        new(Name(metrics.Size, metrics.Scale), [Rows.Write<DimensionStyle>(static style => IO.lift(style.DeleteAllUserStrings)), SetLettering(doc, metrics)]);
 
-    private static IO<Unit> Lettered(RhinoDoc doc, DimensionStyle staged, StyleMetrics metrics) =>
-        (from advance in Advance(staged)
-         let modelPerPage = Quantities.As(metrics.Scale.ToModel(Quantities.From(1d, doc.PageUnits)), doc.ModelUnits)
-         from paper in use(() => LengthValue.Create(1d, doc.ModelUnitSystem, LengthValue.StringFormat.CleanProperFraction))
-         from model in use(() => LengthValue.Create(modelPerPage, doc.ModelUnitSystem, LengthValue.StringFormat.CleanProperFraction))
-         from scale in use(() => ScaleValue.Create(paper, model, ScaleValue.ScaleStringFormat.RatioFormat))
-         from written in IO.lift(() => {
-             double Page(Length length) => Quantities.As(length, doc.PageUnits);
-             (DimensionStyle.ArrowType arrow, double arrowLength) = (
-                 metrics.Convention.Terminator.Map(closedArrow: DimensionStyle.ArrowType.SolidTriangle, openArrow: DimensionStyle.ArrowType.OpenArrow, oblique: DimensionStyle.ArrowType.Tick, dot: DimensionStyle.ArrowType.Dot),
-                 Page(metrics.TerminatorLength));
-             (staged.UnitSystem, staged.DimensionScaleValue) = (doc.PageUnitSystem, scale);
-             (staged.TextHeight, staged.TextGap, staged.MaskOffset, staged.BaselineSpacing) =
-                 (Page(metrics.Height), Page(metrics.CharacterSpacing), Page(metrics.CharacterSpacing), Page(metrics.DimensionLineSpacing));
-             (staged.LineSpaceScale, staged.StackHeightScale) = ((metrics.BaselineSpacing / metrics.Height).ToDouble() / advance, (metrics.LowercaseHeight / metrics.Height).ToDouble());
-             (staged.ArrowType1, staged.ArrowType2, staged.ArrowLength, staged.LeaderArrowLength, staged.ClippingArrowLength) = (arrow, arrow, arrowLength, arrowLength, arrowLength);
-             (staged.ExtensionLineOffset, staged.ExtensionLineExtension, staged.LeaderLandingLength) =
-                 (Page(metrics.ExtensionGap), Page(metrics.ExtensionOvershoot), Page(metrics.ReferenceLineLength));
-             (staged.LengthResolution, staged.AlternateLengthResolution) = (
-                 Digits(staged.DimensionLengthDisplay, metrics.Resolution, staged.DimensionLengthDisplayUnit(doc.RuntimeSerialNumber)),
-                 Digits(staged.AlternateDimensionLengthDisplay, metrics.Resolution, staged.AlternateDimensionLengthDisplayUnit(doc.RuntimeSerialNumber)));
-         })
-         select written).Bracket();
+    public static RowEdit<DimensionStyle> SetFont(Font font) =>
+        Rows.Write<DimensionStyle>(style => IO.lift(() => SameFont(style.Font, font)).Bind(same => unless(same, IO.lift(() => { style.Font = font; })).As()));
+
+    public static RowEdit<DimensionStyle> SetBuiltIn(RhinoDoc doc, string name) =>
+        Copied(
+            from styles in Products.Acquired(Products.Many(() => doc.DimStyles.BuiltInStyles))
+            from found in IO.lift(styles.Find(row => Kind.Names.Equals(row.Name, name)).ToFin(Fault.Of(RhinoReason.Missing, name)))
+            select found);
+
+    public static RowEdit<DimensionStyle> SetLettering(RhinoDoc doc, StyleMetrics metrics) =>
+        Rows.Write<DimensionStyle>(staged =>
+            (from advance in Advance(staged)
+             let modelPerPage = Quantities.As(metrics.Scale.ToModel(Quantities.From(1d, doc.PageUnits)), doc.ModelUnits)
+             from paper in use(() => LengthValue.Create(1d, doc.ModelUnitSystem, LengthValue.StringFormat.CleanProperFraction))
+             from model in use(() => LengthValue.Create(modelPerPage, doc.ModelUnitSystem, LengthValue.StringFormat.CleanProperFraction))
+             from scale in use(() => ScaleValue.Create(paper, model, ScaleValue.ScaleStringFormat.RatioFormat))
+             from written in IO.lift(() => {
+                 double Page(Length length) => Quantities.As(length, doc.PageUnits);
+                 (DimensionStyle.ArrowType arrow, double arrowLength) = (
+                     metrics.Convention.Terminator.Map(closedArrow: DimensionStyle.ArrowType.SolidTriangle, openArrow: DimensionStyle.ArrowType.OpenArrow, oblique: DimensionStyle.ArrowType.Tick, dot: DimensionStyle.ArrowType.Dot),
+                     Page(metrics.TerminatorLength));
+                 (staged.UnitSystem, staged.DimensionScaleValue) = (doc.PageUnitSystem, scale);
+                 (staged.TextHeight, staged.TextGap, staged.MaskOffset, staged.BaselineSpacing) =
+                     (Page(metrics.Height), Page(metrics.CharacterSpacing), Page(metrics.CharacterSpacing), Page(metrics.DimensionLineSpacing));
+                 (staged.LineSpaceScale, staged.StackHeightScale) = ((metrics.BaselineSpacing / metrics.Height).ToDouble() / advance, (metrics.LowercaseHeight / metrics.Height).ToDouble());
+                 (staged.ArrowType1, staged.ArrowType2, staged.ArrowLength, staged.LeaderArrowLength, staged.ClippingArrowLength) = (arrow, arrow, arrowLength, arrowLength, arrowLength);
+                 (staged.ExtensionLineOffset, staged.ExtensionLineExtension, staged.LeaderLandingLength) =
+                     (Page(metrics.ExtensionGap), Page(metrics.ExtensionOvershoot), Page(metrics.ReferenceLineLength));
+                 (staged.LengthResolution, staged.AlternateLengthResolution) = (
+                     Digits(staged.DimensionLengthDisplay, metrics.Resolution, staged.DimensionLengthDisplayUnit(doc.RuntimeSerialNumber)),
+                     Digits(staged.AlternateDimensionLengthDisplay, metrics.Resolution, staged.AlternateDimensionLengthDisplayUnit(doc.RuntimeSerialNumber)));
+             })
+             select written).Bracket());
 
     private static int Digits(DimensionStyle.LengthDisplay display, Length resolution, UnitSystem system) =>
         Quantities.Precision(display is DimensionStyle.LengthDisplay.InchesFractional or DimensionStyle.LengthDisplay.FeetAndInches, resolution, LengthUnit.FromKnownUnitSystem(system));

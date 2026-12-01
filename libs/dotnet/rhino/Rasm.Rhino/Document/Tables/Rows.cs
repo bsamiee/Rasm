@@ -176,9 +176,6 @@ public static class Rows {
             .Bind(found => found.Filter(row => includeDeleted || !row.IsDeleted)
                 .ToFin(Fault.Of(RhinoReason.Missing, (address, table.ComponentType)))));
 
-    public static IO<int> Index<T>(RhinoDocCommonTable<T> table, Option<ComponentRef<T>> address) where T : ModelComponent =>
-        address.Traverse(row => Find(table, row)).As().Map(static found => Conversions.Unset(found.Map(static row => row.Index)));
-
     public static IEqualityComparer<string> Names<T>() where T : ModelComponent =>
         EqualityComparer<string>.Create(static (left, right) => NameKey<T>(left) == NameKey<T>(right), static name => NameKey<T>(name).GetHashCode());
 
