@@ -248,7 +248,7 @@ public sealed partial class LutFormat {
 
     private static Fin<ColorTransform> Splined(Seq<(float[] Inputs, float[] Outputs)> channels) {
         LinearSpline[] splines = [.. channels.Map(static held => LinearSpline.InterpolateSorted(System.Array.ConvertAll(held.Inputs, static value => (double)value), System.Array.ConvertAll(held.Outputs, static value => (double)value)))];
-        (Vector3 low, Vector3 high) = (new(channels[0].Inputs[0], channels[1].Inputs[0], channels[2].Inputs[0]), new(channels[0].Inputs[^1], channels[1].Inputs[^1], channels[2].Inputs[^1]));
+        (Vector3 low, Vector3 high) = (new Vector3(channels[0].Inputs[0], channels[1].Inputs[0], channels[2].Inputs[0]), new Vector3(channels[0].Inputs[^1], channels[1].Inputs[^1], channels[2].Inputs[^1]));
         float[] rows = GC.AllocateUninitializedArray<float>(3 * Codes);
         Span2D<float> entries = new(rows, Codes, 3);
         for (int entry = 0; entry < Codes; entry++)
