@@ -18,8 +18,8 @@ public sealed record AcesRendering {
 
     public Gamut Limit { get; }
     public Luminance Peak { get; }
-    public Matrix4x4 ReachToCone => Reach.ToCone;
-    public Matrix4x4 ReachFromCone => Reach.FromCone;
+    public static Matrix4x4 ReachToCone => Reach.ToCone;
+    public static Matrix4x4 ReachFromCone => Reach.FromCone;
     public Matrix4x4 LimitToCone { get; }
     public Matrix4x4 LimitFromCone { get; }
 

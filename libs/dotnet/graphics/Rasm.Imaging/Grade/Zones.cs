@@ -53,9 +53,6 @@ public abstract partial record ZoneCurve {
 public sealed record ToneZone(ZoneCurve Red, ZoneCurve Green, ZoneCurve Blue, ZoneCurve Master);
 
 public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, GradingRgbmsw Midtones, GradingRgbmsw Highlights, GradingRgbmsw Whites, float SContrast = 1f) {
-    private const double Accuracy = 1e-7;
-    private const int Iterations = 100;
-
     private static readonly ZoneCurve Kept = new ZoneCurve.Kept();
 
     public static GradingTone Neutral(GradingStyle style) => style.Tone;
@@ -116,7 +113,7 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
             _ => float.Max(2f - value, 0.01f) switch { var slope => Tail(Knots((x0, x0, 1f), [(x1, slope)]), x0, x1, slope) },
         };
 
-    private static ZoneCurve Tail(CurveKnots knots, float x0, float x1, float slope) {
+    private static ZoneCurve.Tailed Tail(CurveKnots knots, float x0, float x1, float slope) {
         (float xd, float gain) = (x0 + ((x1 - x0) * 0.99f), (1f + slope) * 0.5f);
         float a = 0.5f * ((1f / slope) - (1f / (1f + ((xd - x0) * (slope - 1f) / (x1 - x0))))) / (x1 - xd);
         float b = (1f / slope) - (2f * a * x1);
@@ -130,7 +127,7 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
             _ => float.Max(value, 0.01f) switch { var slope => ((1f + slope) * 0.5f) switch { var gain => new ZoneCurve.Inverse(Knots((x0, x1 - (gain * (x1 - x0)), slope), [(x1, 1f)]), x1, gain) } },
         };
 
-    private static ZoneCurve Contrasted(GradingStyle style, float contrast) {
+    private static ZoneCurve.Forward Contrasted(GradingStyle style, float contrast) {
         float slope = contrast > 1f ? 1f / (1.8125f - (0.8125f * float.Min(contrast, 1.99f))) : 0.28125f + (0.71875f * float.Max(contrast, 0.01f));
         ((float X1, float X2, float Slope) low, (float X1, float X2, float Slope) high) = (Upper(style.Pivot, (2f * style.Pivot) - style.Bottom, slope), Upper(style.Pivot, style.ContrastTop, slope));
         (float x1, float x2) = ((2f * style.Pivot) - low.X2, (2f * style.Pivot) - low.X1);
@@ -164,7 +161,7 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
         CubicSpline spline = Interpolant(knots);
         double Margin(double x) => spline.Interpolate(x) - t;
         (double lower, double upper) = (knots.X[0], knots.X[^1]);
-        return ZeroCrossingBracketing.Expand(Margin, ref lower, ref upper) && Brent.TryFindRoot(Margin, lower, upper, Accuracy, Iterations, out double root)
+        return ZeroCrossingBracketing.Expand(Margin, ref lower, ref upper) && Brent.TryFindRoot(Margin, lower, upper, accuracy: 1e-7, maxIterations: 100, out double root)
             ? (float)root
             : Fault.Of(ImagingReason.Range, (knots, t));
     }

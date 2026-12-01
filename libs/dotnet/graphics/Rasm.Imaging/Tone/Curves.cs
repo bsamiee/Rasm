@@ -1,5 +1,6 @@
 using System.Numerics;
 using Rasm.Imaging.Color;
+using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Tone;
@@ -14,17 +15,17 @@ public abstract partial record ToneCurveShape {
 
     public sealed record Segmented(Vector2 Toe, Vector2 Shoulder, float End, float Top, float Gamma, float White) : ToneCurveShape;
 
-    public sealed record Drago(float Bias, Level White, float Scale) : ToneCurveShape {
+    public sealed record Drago(float Bias, ToneLevel White, float Scale) : ToneCurveShape {
         public override Seq<FrameStatistic> Statistics => White.Statistics;
     }
 
     public sealed record Reinhard : ToneCurveShape;
 
-    public sealed record ReinhardExtended(Level White) : ToneCurveShape {
+    public sealed record ReinhardExtended(ToneLevel White) : ToneCurveShape {
         public override Seq<FrameStatistic> Statistics => White.Statistics;
     }
 
-    public sealed record Hable(float A, float B, float C, float D, float E, float F, Level White) : ToneCurveShape {
+    public sealed record Hable(float A, float B, float C, float D, float E, float F, ToneLevel White) : ToneCurveShape {
         public override Seq<FrameStatistic> Statistics => White.Statistics;
     }
 }
@@ -32,7 +33,7 @@ public abstract partial record ToneCurveShape {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ToneCurve {
-    public static ToneCurveShape Sigmoid(float contrast, float skew, float black, UnitsNet.Luminance peak) {
+    public static ToneCurveShape Sigmoid(float contrast, float skew, float black, Luminance peak) {
         const double gray = Metering.MiddleGray;
         double ceiling = peak.Nits.ToDouble() / DynamicRange.Standard.WhiteLuminance;
         double bend = double.Pow(5d, -skew);
@@ -55,6 +56,6 @@ public static class ToneCurve {
             (float)(white * (1d + (2d * overshoot))), (float)(1d + (0.5d * overshoot)), gamma, (float)white);
     }
 
-    public static ToneCurveShape Drago(float bias, Level white, UnitsNet.Luminance peak) =>
+    public static ToneCurveShape Drago(float bias, ToneLevel white, Luminance peak) =>
         new ToneCurveShape.Drago(bias, white, (float)(peak.Nits.ToDouble() / DynamicRange.Standard.WhiteLuminance));
 }

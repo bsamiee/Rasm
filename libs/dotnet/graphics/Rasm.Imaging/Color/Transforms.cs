@@ -126,12 +126,12 @@ public sealed partial class FrameStatistic {
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record Level {
+public abstract partial record ToneLevel {
     public virtual Seq<FrameStatistic> Statistics => [];
 
-    public sealed record Fixed(float Value) : Level;
+    public sealed record Fixed(float Value) : ToneLevel;
 
-    public sealed record Measured(FrameStatistic Statistic) : Level {
+    public sealed record Measured(FrameStatistic Statistic) : ToneLevel {
         public override Seq<FrameStatistic> Statistics => [Statistic];
     }
 }
