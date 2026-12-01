@@ -231,15 +231,14 @@ internal sealed unsafe class Shown<T>(
                 from installed in Lowered(next, held: true, refusal: None, _ => Defined)
                 from written in installed.Traverse(_ => binding.Edited(new Edit<T>.Changed(Applies: false, next))).As()
                 select installed.IsSome ? RasmRhinoStatus.Done : RasmRhinoStatus.Declined,
-            Fail: error => at.Refused == Some(error)
-                ? IO.pure(RasmRhinoStatus.Declined)
-                : Lowered(at.State, held: true, refusal: Some(error), _ => Defined).Map(static _ => RasmRhinoStatus.Declined))
+            Fail: error => Refusing(at, error, held: true))
         select answer;
 
     private IO<RasmRhinoStatus> Dropped(double[] values, void** replacement) =>
         from at in Current
-        let committed = at.Declared.Stepped(values).IfFail(at.State)
-        from installed in Lowered(committed, held: false, refusal: None, _ => Defined)
+        let next = at.Declared.Stepped(values).IfFail(at.State)
+        from installed in Lowered(next, held: false, refusal: None, _ => Defined)
+        from committed in installed.IsSome ? IO.pure(next) : Lowered(at.State, held: false, refusal: None, _ => Defined).Map(_ => at.State)
         from written in shell.Filter(_ => replacement is not null).Match(
             Some: construct => construct(committed).Map(made => {
                 *replacement = (void*)Interop.RhinoObjectConstPointer(made);
@@ -257,14 +256,19 @@ internal sealed unsafe class Shown<T>(
 
     private IO<RasmRhinoStatus> Committed(Func<Accepted, IO<T>> step) =>
         from at in Current
-        from stepped in step(at).Map(Some) | @catch(static error => error.IsExpected, static _ => IO.pure(Option<T>.None))
+        from stepped in step(at).Map(static next => FinSucc(next)) | @catch(static error => error.IsExpected, static error => IO.pure(FinFail<T>(error)))
         from answer in stepped.Match(
-            Some: next =>
+            Succ: next =>
                 from installed in Lowered(next, held: false, refusal: None, _ => Defined)
-                from written in binding.Edited(new Edit<T>.Changed(Applies: true, next))
-                select RasmRhinoStatus.Done,
-            None: static () => IO.pure(RasmRhinoStatus.Declined))
+                from written in installed.Traverse(_ => binding.Edited(new Edit<T>.Changed(Applies: true, next))).As()
+                select installed.IsSome ? RasmRhinoStatus.Done : RasmRhinoStatus.Declined,
+            Fail: error => Refusing(at, error, held: false))
         select answer;
+
+    private IO<RasmRhinoStatus> Refusing(Accepted at, Error error, bool held) =>
+        at.Refused == Some(error)
+            ? IO.pure(RasmRhinoStatus.Declined)
+            : Lowered(at.State, held, refusal: Some(error), _ => Defined).Map(static _ => RasmRhinoStatus.Declined);
 
     // --- [CHANGES]
 
