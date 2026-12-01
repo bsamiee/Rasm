@@ -70,14 +70,14 @@ public sealed record Hull {
 
 public static class Polyhedra {
     public static IO<(Mesh Mesh, Hull Hull)> Orbit(Tolerances tolerances, PointGroup symmetry, Seq<Point3d> seeds) =>
-        from points in IO.lift(() => Conversions.Rows(Point3d.CullDuplicates(from map in symmetry.Elements from seed in seeds select map * seed, tolerances.Absolute)))
+        Hulled(tolerances, IO.lift(() => Conversions.Rows(Point3d.CullDuplicates(from map in symmetry.Elements from seed in seeds select map * seed, tolerances.Absolute))));
+
+    public static IO<(Mesh Mesh, Hull Hull)> Polar(Tolerances tolerances, Hull hull, Point3d centre) =>
+        Hulled(tolerances, IO.lift(() => hull.Poles(centre, tolerances.Absolute)));
+
+    private static IO<(Mesh Mesh, Hull Hull)> Hulled(Tolerances tolerances, IO<Seq<Point3d>> read) =>
+        from points in read
         from made in MeshConstruction.Hull(tolerances, points, HullMethod.Quick)
         from hull in IO.lift(Hull.Validated(points, made.Facets))
         select (made.Hull, hull);
-
-    public static IO<(Mesh Mesh, Hull Hull)> Polar(Tolerances tolerances, Hull hull, Point3d centre) =>
-        from poles in IO.lift(() => hull.Poles(centre, tolerances.Absolute))
-        from made in MeshConstruction.Hull(tolerances, poles, HullMethod.Quick)
-        from polar in IO.lift(Hull.Validated(poles, made.Facets))
-        select (made.Hull, polar);
 }

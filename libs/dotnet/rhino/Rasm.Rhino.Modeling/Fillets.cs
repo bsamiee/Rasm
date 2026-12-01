@@ -15,130 +15,106 @@ public sealed partial class ArcDegree {
     public static readonly ArcDegree Quintic = new(
         5, static (engine, rail, tangent, inner, extend, fillets) => engine.NonRationalQuintic(rail, tangent, inner, extend, fillets), static (engine, rail, extend, fillets) => engine.NonRationalQuinticArcs(rail, extend, fillets));
 
-    public int Degree { get; }
+    internal int Degree { get; }
 
     [UseDelegateFromConstructor]
-    internal partial bool Emit(SurfaceFilletBase engine, int railDegree, double tangent, double inner, bool extend, List<Brep> fillets);
+    internal partial bool Shaped(SurfaceFilletBase engine, int railDegree, double tangent, double inner, bool extend, List<Brep> fillets);
 
     [UseDelegateFromConstructor]
     internal partial bool Arcs(SurfaceFilletBase engine, int railDegree, bool extend, List<Brep> fillets);
 }
 
 [Union(MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial record ArcSection {
-    public int Degree => Switch(rational: static _ => 2, nonRational: static section => section.Arc.Degree, nonRationalArcs: static section => section.Arc.Degree);
+public abstract partial record FilletSection {
+    public sealed record Lines : FilletSection;
 
-    public Seq<double> Sliders => Switch(rational: static _ => Seq<double>(), nonRational: static section => Seq(section.Tangent, section.Inner), nonRationalArcs: static _ => Seq<double>());
+    public sealed record G2 : FilletSection;
 
-    public sealed record Rational : ArcSection;
+    public sealed record Rational : FilletSection;
 
-    public sealed record NonRational(ArcDegree Arc, double Tangent, double Inner) : ArcSection;
+    public sealed record NonRational(ArcDegree Arc) : FilletSection {
+        public double Tangent { get; init; }
 
-    public sealed record NonRationalArcs(ArcDegree Arc) : ArcSection;
+        public double Inner { get; init; }
+    }
+
+    internal Option<(int Degree, Seq<double> Sliders)> Shape => Switch(
+        lines: static _ => Option<(int Degree, Seq<double> Sliders)>.None,
+        g2: static _ => Option<(int Degree, Seq<double> Sliders)>.None,
+        rational: static _ => Some((Degree: 2, Sliders: Seq<double>())),
+        nonRational: static section => Some((section.Arc.Degree, Sliders: Seq(section.Tangent, section.Inner))));
+
+    internal bool Emit(SurfaceFilletBase engine, FilletOptions options, List<Brep> fillets) =>
+        Switch(
+            (Engine: engine, options.RailDegree, options.Extend, Fillets: fillets),
+            lines: static (at, _) => at.Engine.Lines(at.RailDegree, at.Extend, at.Fillets),
+            g2: static (at, _) => at.Engine.G2ChordalQuintic(at.RailDegree, at.Extend, at.Fillets),
+            rational: static (at, _) => at.Engine.RationalArcs(at.RailDegree, at.Extend, at.Fillets),
+            nonRational: static (at, section) => section is { Tangent: 0d, Inner: 0d }
+                ? section.Arc.Arcs(at.Engine, at.RailDegree, at.Extend, at.Fillets)
+                : section.Arc.Shaped(at.Engine, at.RailDegree, section.Tangent, section.Inner, at.Extend, at.Fillets));
+
+    internal Brep.FilletSurfaceSettings Settings(double radius, double second, double tolerance, FilletOptions options) =>
+        Switch(
+            (Radius: radius, Second: second, Tolerance: tolerance, Trim: options.Split is FilletSurfaceSplitType.Trim, options.Extend),
+            lines: static (at, _) => Brep.FilletSurfaceSettings.CreateChamferSettings(at.Radius, at.Second, at.Tolerance, at.Trim, at.Extend),
+            g2: static (at, _) => Brep.FilletSurfaceSettings.CreateG2BlendSettings(at.Radius, at.Tolerance, at.Trim, at.Extend),
+            rational: static (at, _) => Brep.FilletSurfaceSettings.CreateRationalArcSettings(at.Radius, at.Tolerance, at.Trim, at.Extend),
+            nonRational: static (at, section) => Brep.FilletSurfaceSettings.CreateNonRationalSettings(at.Radius, at.Tolerance, section.Arc.Degree, section.Tangent, section.Inner, at.Trim, at.Extend));
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial record FilletSection {
-    public sealed record Arc(ArcSection Section) : FilletSection;
+[SmartEnum<int>]
+public sealed partial class CurveAlignment {
+    public static readonly CurveAlignment Ignore = new(0);
+    public static readonly CurveAlignment Match = new(1);
+    public static readonly CurveAlignment MatchToTolerance = new(2);
+}
 
-    public sealed record Lines() : FilletSection;
+public sealed record FilletOptions {
+    public int RailDegree { get; init; } = 3;
 
-    public sealed record G2() : FilletSection;
+    public bool Extend { get; init; }
 
-    internal bool Emit(SurfaceFilletBase engine, int railDegree, bool extend, List<Brep> fillets) =>
-        Switch(
-            (Engine: engine, RailDegree: railDegree, Extend: extend, Fillets: fillets),
-            arc: static (at, arc) => arc.Section.Switch(
-                at,
-                rational: static (at, _) => at.Engine.RationalArcs(at.RailDegree, at.Extend, at.Fillets),
-                nonRational: static (at, section) => section.Arc.Emit(at.Engine, at.RailDegree, section.Tangent, section.Inner, at.Extend, at.Fillets),
-                nonRationalArcs: static (at, section) => section.Arc.Arcs(at.Engine, at.RailDegree, at.Extend, at.Fillets)),
-            lines: static (at, _) => at.Engine.Lines(at.RailDegree, at.Extend, at.Fillets),
-            g2: static (at, _) => at.Engine.G2ChordalQuintic(at.RailDegree, at.Extend, at.Fillets));
+    public FilletSurfaceSplitType Split { get; init; }
 
-    internal Fin<Brep.FilletSurfaceSettings> Settings(double radius, double tolerance, bool trim, bool extend) =>
-        Switch(
-            (Radius: radius, Tolerance: tolerance, Trim: trim, Extend: extend),
-            arc: static (at, arc) => arc.Section.Switch(
-                at,
-                rational: static (at, _) => Fin.Succ(Brep.FilletSurfaceSettings.CreateRationalArcSettings(at.Radius, at.Tolerance, at.Trim, at.Extend)),
-                nonRational: static (at, section) =>
-                    Brep.FilletSurfaceSettings.CreateNonRationalSettings(at.Radius, at.Tolerance, section.Arc.Degree, section.Tangent, section.Inner, at.Trim, at.Extend),
-                nonRationalArcs: static (_, section) => Fault.Of(RhinoReason.Unsupported, section)),
-            lines: static (_, section) => Fault.Of(RhinoReason.Unsupported, section),
-            g2: static (at, _) => Brep.FilletSurfaceSettings.CreateG2BlendSettings(at.Radius, at.Tolerance, at.Trim, at.Extend));
+    public bool TangentChain { get; init; }
+
+    public int BezierSurfaces { get; init; }
+
+    public CurveAlignment Alignment { get; init; } = CurveAlignment.Ignore;
 }
 
 [Union(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record FilletContact {
-    public sealed record Faces(BrepFace A, Point2d UvA, BrepFace B, Point2d UvB, double Radius, bool AllowExtend) : FilletContact;
-    public sealed record Chamfer(BrepFace A, Point2d UvA, BrepFace B, Point2d UvB, double Radius0, double Radius1, bool AllowExtend) : FilletContact;
+    public sealed record Faces(BrepFace A, Point2d UvA, BrepFace B, Point2d UvB, double Radius) : FilletContact {
+        public Option<double> SecondRadius { get; init; }
+
+        public bool AllowExtend { get; init; }
+    }
+
     public sealed record Rail(BrepFace RailFace, Curve Rail3d, BrepFace Face, Point2d Uv) : FilletContact;
+
     public sealed record FaceCurve(BrepFace Face, Point2d Uv, Curve Rail3d, double T, double Radius) : FilletContact;
-
-    public IO<SurfaceFilletBase> Engine(Tolerances tolerances) =>
-        from engine in Products.Of<SurfaceFilletBase>(() => Switch(
-            tolerances.Absolute,
-            faces: static (tolerance, faces) => new FilletEngine(faces.A, faces.UvA, faces.B, faces.UvB, faces.Radius, faces.AllowExtend, tolerance),
-            chamfer: static (tolerance, chamfer) => new FilletEngine(chamfer.A, chamfer.UvA, chamfer.B, chamfer.UvB, chamfer.Radius0, chamfer.Radius1, chamfer.AllowExtend, tolerance),
-            rail: static (tolerance, rail) => new FilletEngine(rail.RailFace, rail.Rail3d, rail.Face, rail.Uv, tolerance),
-            faceCurve: static (tolerance, faceCurve) => new FilletEngine(faceCurve.Face, faceCurve.Uv, faceCurve.Rail3d, faceCurve.T, faceCurve.Radius, tolerance)))
-        from initialized in Products.Accepted(engine.IsInitialized)
-        select engine;
-
-    internal Fin<(bool Accepted, Brep.FilletSurfaceResults? Results)> Surface(FilletSection section, Tolerances tolerances, bool trim, bool extend, bool tangentChain) =>
-        Switch(
-            (Section: section, Tolerance: tolerances.Absolute, Trim: trim, Extend: extend, Chain: tangentChain),
-            faces: static (at, faces) => Chained(at.Section.Settings(faces.Radius, at.Tolerance, at.Trim, at.Extend), at.Chain).Map(settings =>
-                (Accepted: Brep.CreateFilletSurface(faces.A, faces.UvA, faces.B, faces.UvB, settings, out Brep.FilletSurfaceResults results), Results: (Brep.FilletSurfaceResults?)results)),
-            chamfer: static (at, chamfer) => Chained(at.Section is FilletSection.Lines
-                    ? Brep.FilletSurfaceSettings.CreateChamferSettings(chamfer.Radius0, chamfer.Radius1, at.Tolerance, at.Trim, at.Extend)
-                    : Fault.Of(RhinoReason.Unsupported, chamfer), at.Chain).Map(settings =>
-                (Accepted: Brep.CreateFilletSurface(chamfer.A, chamfer.UvA, chamfer.B, chamfer.UvB, settings, out Brep.FilletSurfaceResults results), Results: (Brep.FilletSurfaceResults?)results)),
-            rail: static (_, rail) => Fault.Of(RhinoReason.Unsupported, rail),
-            faceCurve: static (at, faceCurve) => Chained(at.Section.Settings(faceCurve.Radius, at.Tolerance, at.Trim, at.Extend), at.Chain).Map(settings =>
-                (Accepted: Brep.CreateFilletSurfaceCurve(faceCurve.Face, faceCurve.Uv, faceCurve.Rail3d, faceCurve.T, settings, out Brep.FilletSurfaceResults results), Results: (Brep.FilletSurfaceResults?)results)));
-
-    private static Fin<Brep.FilletSurfaceSettings> Chained(Fin<Brep.FilletSurfaceSettings> settings, bool tangentChain) =>
-        settings.Map(held => {
-            held.ContinueAcrossTangentFaces = tangentChain;
-            return held;
-        });
 }
 
-[Union(MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial record CurveAlignment {
-    public int AlignToCurve => Switch(ignore: static _ => 0, match: static _ => 1, matchToTolerance: static _ => 2);
+public sealed record FilletFit(Seq<double> Deviations, Seq<double> FaceAngles, double BezierAngle, double BezierCurvature);
 
-    public int BezierSurfaces => Switch(ignore: static alignment => alignment.Surfaces, match: static _ => 0, matchToTolerance: static _ => 0);
-
-    public sealed record Ignore(int Surfaces) : CurveAlignment;
-
-    public sealed record Match : CurveAlignment;
-
-    public sealed record MatchToTolerance : CurveAlignment;
-}
-
-public sealed record SurfaceToCurveFit(double CurveDeviation, double FaceDeviation, double FaceAngle, double BezierAngle, double BezierCurvature);
-
-public sealed record SurfaceToRailFit(double Deviation0, double Deviation1, double FaceAngle0, double FaceAngle1, double BezierAngle, double BezierCurvature);
-
-public sealed record FilletResult(Seq<Brep> Fillets, Seq<Brep> Trimmed0, Seq<Brep> Trimmed1);
+public sealed record FilletResult(Seq<Brep> Fillets, Seq<Brep> Trimmed0, Seq<Brep> Trimmed1, Option<FilletFit> Fit);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class FilletEngine : SurfaceFilletBase {
-    internal FilletEngine(BrepFace faceA, Point2d uvA, BrepFace faceB, Point2d uvB, double radius, bool allowExtend, double tolerance)
-        : base(faceA, uvA, faceB, uvB, radius, allowExtend, tolerance) { }
+    internal FilletEngine(FilletContact.Faces faces, double tolerance)
+        : base(faces.A, faces.UvA, faces.B, faces.UvB, faces.Radius, faces.AllowExtend, tolerance) { }
 
-    internal FilletEngine(BrepFace faceA, Point2d uvA, BrepFace faceB, Point2d uvB, double radius0, double radius1, bool allowExtend, double tolerance)
-        : base(faceA, uvA, faceB, uvB, radius0, radius1, allowExtend, tolerance) { }
+    internal FilletEngine(FilletContact.Faces faces, double second, double tolerance)
+        : base(faces.A, faces.UvA, faces.B, faces.UvB, faces.Radius, second, faces.AllowExtend, tolerance) { }
 
-    internal FilletEngine(BrepFace railFace, Curve rail, BrepFace face, Point2d uv, double tolerance)
-        : base(railFace, rail, face, uv, tolerance) { }
+    internal FilletEngine(FilletContact.Rail rail, double tolerance)
+        : base(rail.RailFace, rail.Rail3d, rail.Face, rail.Uv, tolerance) { }
 
-    internal FilletEngine(BrepFace face, Point2d uv, Curve rail, double t, double radius, double tolerance)
-        : base(face, uv, rail, t, radius, tolerance) { }
+    internal FilletEngine(FilletContact.FaceCurve curve, double tolerance)
+        : base(curve.Face, curve.Uv, curve.Rail3d, curve.T, curve.Radius, tolerance) { }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -164,51 +140,67 @@ public static class Fillets {
 
     // --- [SURFACES]
 
-    public static IO<FilletResult> Surface(Tolerances tolerances, FilletContact contact, FilletSection section, bool trim, bool extend, bool tangentChain) =>
-        from answered in IO.lift(() => contact.Surface(section, tolerances, trim, extend, tangentChain))
-        from result in Decoded(answered.Accepted, answered.Results?.Fillets, answered.Results?.OutBreps0, answered.Results?.OutBreps1)
+    public static IO<FilletResult> Surface(Tolerances tolerances, FilletContact contact, FilletSection section, FilletOptions options) =>
+        contact.Switch(
+            (Tolerance: tolerances.Absolute, Section: section, Options: options),
+            faces: static (at, faces) => at.Options.TangentChain || at.Options.Split is FilletSurfaceSplitType.Split
+                ? from chamfered in IO.lift(Fault.Unless(at.Section is FilletSection.Lines || faces.SecondRadius.IsNone, RhinoReason.Unsupported, at.Section))
+                  from filleted in Configured(at.Section.Settings(faces.Radius, faces.SecondRadius.IfNone(faces.Radius), at.Tolerance, at.Options), at.Options, settings =>
+                      (Brep.CreateFilletSurface(faces.A, faces.UvA, faces.B, faces.UvB, settings, out Brep.FilletSurfaceResults? results), results))
+                  select filleted
+                : Emitted(() => faces.SecondRadius.Match(Some: second => new FilletEngine(faces, second, at.Tolerance), None: () => new FilletEngine(faces, at.Tolerance)), at.Section, at.Options),
+            rail: static (at, rail) => Unchained(at.Options).Bind(_ => at.Section.Shape.Match(
+                Some: arc => Fitted(faceAngles: 2, (fillets, first, second) => (
+                    rail.Rail3d.FilletSurfaceToRail(rail.RailFace, rail.Face, rail.Uv.X, rail.Uv.Y, at.Options.RailDegree, arc.Degree, arc.Sliders, at.Options.BezierSurfaces, at.Options.Extend,
+                        at.Options.Split, at.Tolerance, fillets, first, second, out double[]? fit), fit)),
+                None: () => Emitted(() => new FilletEngine(rail, at.Tolerance), at.Section, at.Options))),
+            faceCurve: static (at, curve) => Unchained(at.Options).Bind(_ => (at.Section.Shape.Case, at.Options.Split) switch {
+                ((int degree, Seq<double> sliders), FilletSurfaceSplitType.Nothing) => Fitted(faceAngles: 1, (fillets, _, _) => (
+                    curve.Rail3d.FilletSurfaceToCurve(curve.Face, curve.T, curve.Uv.X, curve.Uv.Y, curve.Radius, at.Options.Alignment, at.Options.RailDegree, degree, sliders,
+                        at.Options.BezierSurfaces, at.Tolerance, fillets, out double[]? fit), fit)),
+                (null, FilletSurfaceSplitType.Nothing or FilletSurfaceSplitType.Trim) => Emitted(() => new FilletEngine(curve, at.Tolerance), at.Section, at.Options),
+                _ => from blended in IO.lift(Fault.Unless(at.Section is not FilletSection.Lines, RhinoReason.Unsupported, at.Section))
+                     from filleted in Configured(at.Section.Settings(curve.Radius, curve.Radius, at.Tolerance, at.Options), at.Options, settings =>
+                         (Brep.CreateFilletSurfaceCurve(curve.Face, curve.Uv, curve.Rail3d, curve.T, settings, out Brep.FilletSurfaceResults? results), results))
+                     select filleted,
+            }));
+
+    private static IO<Unit> Unchained(FilletOptions options) => IO.lift(Fault.Unless(!options.TangentChain, RhinoReason.Unsupported, options));
+
+    private static IO<FilletResult> Configured(Brep.FilletSurfaceSettings settings, FilletOptions options, Func<Brep.FilletSurfaceSettings, (bool Accepted, Brep.FilletSurfaceResults? Results)> host, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
+        from held in Products.Accepted(() => {
+            settings.ContinueAcrossTangentFaces = options.TangentChain;
+            return host(settings);
+        }, member, line)
+        let kept = options.Split is not FilletSurfaceSplitType.Nothing
+        from result in Decoded(held?.Fillets, kept ? held?.OutBreps0 : null, kept ? held?.OutBreps1 : null, None, member, line)
         select result;
 
-    public static IO<FilletResult> Engine(Tolerances tolerances, FilletContact contact, FilletSection section, int railDegree, bool extend, bool trim) =>
-        from engine in use(contact.Engine(tolerances))
-        from answered in IO.lift(() => (Fillets: new List<Brep>(), First: new List<Brep>(), Second: new List<Brep>()) switch {
-            var lists => (Accepted: section.Emit(engine, railDegree, extend, lists.Fillets) && (!trim || engine.TrimBreps(extend, lists.First, lists.Second)), Lists: lists),
-        })
-        from result in Decoded(answered.Accepted, answered.Lists.Fillets, answered.Lists.First, answered.Lists.Second)
+    private static IO<FilletResult> Emitted(Func<SurfaceFilletBase> make, FilletSection section, FilletOptions options, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
+        from unsplit in IO.lift(Fault.Unless(options.Split is not FilletSurfaceSplitType.Split, RhinoReason.Unsupported, options))
+        from engine in use(make)
+        from initialized in Products.Accepted(engine.IsInitialized, member, line)
+        from made in Products.Accepted(() => {
+            List<Brep> fillets = [], first = [], second = [];
+            return (section.Emit(engine, options, fillets) && (options.Split is FilletSurfaceSplitType.Nothing || engine.TrimBreps(options.Extend, first, second)), (Fillets: fillets, First: first, Second: second));
+        }, member, line)
+        from result in Decoded(made.Fillets, made.First, made.Second, None, member, line)
         select result;
 
-    // --- [RAILS]
+    private static IO<FilletResult> Fitted(int faceAngles, Func<List<Brep>, List<Brep>, List<Brep>, (bool Accepted, double[]? Fit)> host, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
+        from made in Products.Accepted(() => {
+            List<Brep> fillets = [], first = [], second = [];
+            (bool accepted, double[]? fit) = host(fillets, first, second);
+            return (accepted, (Fillets: fillets, First: first, Second: second, Fit: fit));
+        }, member, line)
+        let fit = Conversions.Rows(made.Fit)
+        from measured in IO.lift(Fault.Unless(fit.Count >= faceAngles + 4, RhinoReason.Missing, (member, line)))
+        from result in Decoded(made.Fillets, made.First, made.Second, Some(new FilletFit(fit.Take(2), fit.Skip(2).Take(faceAngles), fit[faceAngles + 2], fit[faceAngles + 3])), member, line)
+        select result;
 
-    public static IO<(Seq<Brep> Fillets, SurfaceToCurveFit Fit)> ToCurve(Tolerances tolerances, Curve curve, BrepFace face, double t, Point2d uv, double radius, CurveAlignment alignment, int railDegree, ArcSection section) =>
-        from fillets in IO.lift(static () => new List<Brep>())
-        from answered in IO.lift(() => (
-            Accepted: curve.FilletSurfaceToCurve(face, t, uv.X, uv.Y, radius, alignment.AlignToCurve, railDegree, section.Degree, section.Sliders, alignment.BezierSurfaces, tolerances.Absolute, fillets, out double[] fit),
-            Fit: fit))
-        from result in Decoded(answered.Accepted, fillets, first: null, second: null)
-        from fit in IO.lift(answered.Fit is [var curveDeviation, var faceDeviation, var faceAngle, var bezierAngle, var bezierCurvature, ..]
-            ? Fin.Succ(new SurfaceToCurveFit(curveDeviation, faceDeviation, faceAngle, bezierAngle, bezierCurvature))
-            : Fault.Of(RhinoReason.Missing, nameof(Curve.FilletSurfaceToCurve)))
-        select (result.Fillets, fit);
-
-    public static IO<(FilletResult Products, SurfaceToRailFit Fit)> ToRail(
-        Tolerances tolerances, Curve rail, BrepFace faceWithCurve, BrepFace secondFace, Point2d uv, int railDegree, ArcSection.NonRational section, int bezierSurfaces, bool extend, FilletSurfaceSplitType splitType) =>
-        from lists in IO.lift(static () => (Fillets: new List<Brep>(), First: new List<Brep>(), Second: new List<Brep>()))
-        from answered in IO.lift(() => (
-            Accepted: rail.FilletSurfaceToRail(faceWithCurve, secondFace, uv.X, uv.Y, railDegree, section.Degree, section.Sliders, bezierSurfaces, extend, splitType, tolerances.Absolute,
-                lists.Fillets, lists.First, lists.Second, out double[] fit),
-            Fit: fit))
-        from result in Decoded(answered.Accepted, lists.Fillets, lists.First, lists.Second)
-        from fit in IO.lift(answered.Fit is [var deviation0, var deviation1, var faceAngle0, var faceAngle1, var bezierAngle, var bezierCurvature, ..]
-            ? Fin.Succ(new SurfaceToRailFit(deviation0, deviation1, faceAngle0, faceAngle1, bezierAngle, bezierCurvature))
-            : Fault.Of(RhinoReason.Missing, nameof(Curve.FilletSurfaceToRail)))
-        select (result, fit);
-
-    // --- [DECODING]
-
-    private static IO<FilletResult> Decoded(bool accepted, IEnumerable<Brep>? fillets, IEnumerable<Brep>? first, IEnumerable<Brep>? second, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
+    private static IO<FilletResult> Decoded(IEnumerable<Brep>? fillets, IEnumerable<Brep>? first, IEnumerable<Brep>? second, Option<FilletFit> fit, string member, int line) =>
+        from made in Products.Many(() => fillets ?? [], required: false, member, line)
         from trimmed0 in Products.Many(() => first ?? [], required: false, member, line)
         from trimmed1 in Products.Many(() => second ?? [], required: false, member, line)
-        from made in Products.Many(() => fillets ?? [], required: false, member, line)
-        from verdict in Products.Accepted(() => accepted, member, line)
-        select new FilletResult(made, trimmed0, trimmed1);
+        select new FilletResult(made, trimmed0, trimmed1, fit);
 }

@@ -65,21 +65,22 @@ public static class Flattening {
             Conversions.Rows(squisher.GetAreaConstrainedTrianglesIndices()));
 
     public static IO<Seq<(GeometryBase Flat, Option<GeometryBase> Source)>> SquishBack(GeometryBase squished, Seq<GeometryBase> marks) =>
-        from slots in IO.lift(() => Conversions.Required(Squisher.SquishBack2dMarks(squished, marks)).Map(static back => toSeq(back).Map(static mark => Optional(mark)).Strict()))
-        from kept in Products.Each(slots.Somes().Map(static mark => Products.Of(() => mark)))
+        from back in IO.lift(() => Conversions.Required(Squisher.SquishBack2dMarks(squished, marks)))
+        from slots in Slots(back)
         select marks.Zip(slots);
 
     private static IO<(GeometryBase Flat, Seq<Option<GeometryBase>> Marks)> Marked(Func<List<GeometryBase>, GeometryBase?> squish, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
         from flatMarks in IO.lift(static () => new List<GeometryBase>())
         from flat in Products.Of(() => squish(flatMarks), member, line)
-        let slots = toSeq(flatMarks).Map(static mark => Optional(mark)).Strict()
-        from kept in Products.Each(slots.Somes().Map(static mark => Products.Of(() => mark)))
+        from slots in Slots(flatMarks)
         select (Flat: flat, Marks: slots);
+
+    private static IO<Seq<Option<GeometryBase>>> Slots(IEnumerable<GeometryBase?> marks) => Products.Each(toSeq(marks).Map(static mark => Products.Maybe(() => mark)));
 
     // --- [UNWRAPPING]
 
     public static IO<Seq<Mesh>> Unwrap(Seq<Mesh> meshes, MeshUnwrapMethod method, Option<Plane> symmetry) =>
-        from copies in Products.Each(meshes.Map(static mesh => Products.Of(mesh.DuplicateMesh)))
+        from copies in Products.Each(meshes.Map(static mesh => Products.Copied(mesh)))
         from unwrapped in (from unwrapper in use(() => new MeshUnwrapper(copies))
                            from configured in IO.lift(() => symmetry.Iter(plane => unwrapper.SymmetryPlane = plane))
                            from applied in Products.Accepted(() => unwrapper.Unwrap(method))

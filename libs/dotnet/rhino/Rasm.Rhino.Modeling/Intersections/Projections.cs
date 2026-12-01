@@ -12,7 +12,7 @@ public abstract partial record ProjectionTargets {
     public sealed record OnBreps(Seq<Brep> Breps, Vector3d Direction) : ProjectionTargets;
 
     public sealed record OnPlane(Plane Plane, Option<Vector3d> Along) : ProjectionTargets {
-        public Fin<Transform> Projection =>
+        internal Fin<Transform> Projection =>
             Along.Match(Some: along => Transform.ProjectAlong(Plane, along), None: () => Transform.PlanarProjection(Plane)) switch {
                 var xform => Fault.Unless(!xform.IsIdentity, RhinoReason.Invalid, Along).Map(_ => xform),
             };
@@ -45,7 +45,7 @@ public static class TargetProjections {
             onPlane: static (at, target) =>
                 from xform in IO.lift(() => target.Projection)
                 from projected in Products.Each(at.Curves.Map((curve, index) =>
-                    from copy in Products.Of(curve.DuplicateCurve)
+                    from copy in Products.Copied(curve)
                     from moved in Transformations.Transformed(copy, xform)
                     select (Curve: moved, Source: Some(index), Target: Option<int>.None)))
                 select projected);

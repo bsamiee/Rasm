@@ -12,7 +12,7 @@ public abstract partial record Decomposition {
         affine: static part => Transform.Translation(part.Translation) * part.Rotation * part.Orthogonal * Transform.Diagonal(part.Diagonal) * part.Orthogonal.Transpose(),
         singular: static part => Transform.Translation(part.Translation) * part.Linear);
 
-    public Option<(Vector3d Translation, Transform Rotation, double Orientation, Transform Stretch)> Polar => Switch(
+    private Option<(Vector3d Translation, Transform Rotation, double Orientation, Transform Stretch)> Polar => Switch(
         rigid: static part => double.CopySign(1d, part.Rotation.Determinant) switch {
             var sign => Some((part.Translation, Transform.Diagonal(sign, sign, sign) * part.Rotation, sign, Transform.Identity)),
         },

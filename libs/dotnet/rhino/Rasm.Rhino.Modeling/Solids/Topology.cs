@@ -42,17 +42,16 @@ public static class SolidTopology {
             picks: static (state, picks) => (
                 Accepted: Brep.ExtendBrepFacesToConnect(state.Face0, picks.Pick0, state.Face1, picks.Pick1, state.Tolerances.Absolute, state.Tolerances.Angle, out Brep extended0, out Brep extended1),
                 First: extended0, Second: extended1)))
-        from accepted in Products.Accepted(() => answered.Accepted, nameof(Brep.ExtendBrepFacesToConnect))
-        from first in Products.Of(() => answered.First, nameof(Brep.ExtendBrepFacesToConnect))
-        from second in Products.Of(() => answered.Second, nameof(Brep.ExtendBrepFacesToConnect))
+        from accepted in Products.Accepted(() => answered.Accepted)
+        from first in Products.Of(() => answered.First)
+        from second in Products.Of(() => answered.Second)
         select (first, second);
 
     // --- [SPLITS]
 
     public static IO<Seq<Grouped<Brep, ComponentIndex>>> SplitDisjointPieces(Brep brep) =>
-        from answered in Products.Many(() => (Brep.SplitDisjointPieces(brep, out List<int[]> map), map))
-        select answered.Values.Zip(toSeq(answered.Out), static (piece, faces) =>
-            new Grouped<Brep, ComponentIndex>(piece, toSeq(faces).Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).Strict())).Strict();
+        Booleans.Mapped(() => (Brep.SplitDisjointPieces(brep, out List<int[]>? faces), faces)).Map(static pieces => pieces.Map(static piece =>
+            new Grouped<Brep, ComponentIndex>(piece.Value, piece.From.Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).Strict())).Strict());
 
     public static IO<(Seq<Brep> Pieces, Option<bool> ToleranceWasRaised)> Split(Tolerances tolerances, Brep brep, BrepCut cut) =>
         cut.Switch(
@@ -63,22 +62,19 @@ public static class SolidTopology {
             byProjection: static (at, cutters) => Products.Many(() => (at.Brep.Split(cutters.Cutters, cutters.Normal, cutters.PlanView, at.Tolerance), Option<bool>.None), required: false));
 
     public static IO<(Seq<Brep> Kept, Seq<Brep> CutAway)> WireCut(Tolerances tolerances, Brep brep, WireCutter cutter, Vector3d direction, bool splitKinkyFaces) =>
-        from wired in IO.lift(() => cutter.Switch(
+        from cut in Products.Accepted(() => cutter.Switch(
             (Brep: brep, Direction: direction, Tolerance: tolerances.Absolute, SplitKinkyFaces: splitKinkyFaces),
             closed: static (at, closed) => (
-                Cut: at.Brep.WireCut(
+                at.Brep.WireCut(
                     closed.Curves, at.Direction, Conversions.Unset(closed.Depth.Map(static depth => depth.Depth)), closed.Depth.Exists(static depth => depth.BothSides),
                     at.Tolerance, at.SplitKinkyFaces, out Brep[] kept, out Brep[] cutAway),
-                Kept: kept,
-                CutAway: cutAway),
+                (Kept: kept, CutAway: cutAway)),
             open: static (at, open) => (
-                Cut: at.Brep.WireCut(
+                at.Brep.WireCut(
                     open.Curve, at.Direction, open.TrimDirection, Conversions.Unset(open.Depth.Map(static depth => depth.Depth)), Conversions.Unset(open.Depth.Map(static depth => depth.TrimDepth)),
                     open.BothSides, open.Depth.Exists(static depth => depth.TrimBothSides), at.Tolerance, at.SplitKinkyFaces, out Brep[] kept, out Brep[] cutAway),
-                Kept: kept,
-                CutAway: cutAway)))
-        from kept in Products.Many(() => wired.Kept, required: false, nameof(Brep.WireCut))
-        from cutAway in Products.Many(() => wired.CutAway, required: false, nameof(Brep.WireCut))
-        from accepted in IO.lift(Fault.Unless(wired.Cut, RhinoReason.Declined, wired.Cut))
+                (Kept: kept, CutAway: cutAway))))
+        from kept in Products.Many(() => cut.Kept, required: false)
+        from cutAway in Products.Many(() => cut.CutAway, required: false)
         select (Kept: kept, CutAway: cutAway);
 }

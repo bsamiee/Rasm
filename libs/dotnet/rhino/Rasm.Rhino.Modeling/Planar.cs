@@ -39,7 +39,7 @@ public sealed record PlanarGeometry {
 
 [Union(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record ConcaveCriterion {
-    public bool Valid => Switch(maximumEdgeLength: static criterion => double.IsFinite(criterion.Length) && criterion.Length >= 0d,
+    internal bool Valid => Switch(maximumEdgeLength: static criterion => double.IsFinite(criterion.Length) && criterion.Length >= 0d,
         maximumEdgeLengthRatio: static criterion => criterion.Ratio is >= 0d and <= 1d, alpha: static criterion => double.IsFinite(criterion.Radius) && criterion.Radius >= 0d);
 
     public sealed record MaximumEdgeLength(double Length) : ConcaveCriterion;

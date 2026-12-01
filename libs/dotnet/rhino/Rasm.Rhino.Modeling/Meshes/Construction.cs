@@ -37,17 +37,16 @@ public abstract partial record PatchOuter {
     public sealed record Perimeter(Surface Surface, bool Trimback, int Divisions) : PatchOuter;
 }
 
-[ComplexValueObject(SkipToString = true)]
-[ValidationError<Fault<RhinoReason>>]
-public sealed partial class PatchBoundary {
+public sealed record PatchBoundary {
+    private PatchBoundary(PatchOuter outer, Seq<Curve> holes) => (Outer, Holes) = (outer, holes);
+
     public PatchOuter Outer { get; }
+
     public Seq<Curve> Holes { get; }
 
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref PatchOuter outer, ref Seq<Curve> holes) =>
-        validationError = (Closed: outer.Switch(outline: static of => of.Boundary.IsClosed, perimeter: static _ => true), Open: holes.Count(static hole => !hole.IsClosed)) switch {
-            (Closed: true, Open: 0) => null,
-            var held => Fault.Of(RhinoReason.Invalid, held),
-        };
+    public static Fin<PatchBoundary> Validated(PatchOuter outer, Seq<Curve> holes) =>
+        (Fault.Unless(outer is not PatchOuter.Outline { Boundary.IsClosed: false }, RhinoReason.Invalid, outer), Products.Each(holes, static (hole, index) => Fault.Unless(hole.IsClosed, RhinoReason.Invalid, hole.IsClosed, index)))
+            .Apply((_, _) => new PatchBoundary(outer, holes)).As();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -57,27 +56,27 @@ public static class MeshConstruction {
     // --- [GENERATED]
 
     public static IO<Mesh> QuadRemesh(QuadSource source, QuadRemeshParameters parameters, Seq<Curve> guides, Option<IProgress<int>> progress) =>
-        from token in cancelToken
         from remeshed in source.Switch(
-            (Parameters: parameters, Guides: guides, Progress: progress.ValueUnsafe(), Token: token),
-            brep: static (state, brep) => Products.Of(() => Mesh.QuadRemeshBrep(brep, state.Parameters, state.Guides, state.Progress, state.Token)),
-            mesh: static (state, mesh) => Products.Of(() => mesh.QuadRemesh(Seq<int>(), state.Parameters, state.Guides, state.Progress, state.Token)),
+            (Parameters: parameters, Guides: guides, Progress: progress.ValueUnsafe()),
+            brep: static (state, brep) => IO.lift(env => Mesh.QuadRemeshBrep(brep, state.Parameters, state.Guides, state.Progress, env.Token)),
+            mesh: static (state, mesh) => IO.lift(env => mesh.QuadRemesh(Seq<int>(), state.Parameters, state.Guides, state.Progress, env.Token)),
             blocks: static (state, parts) =>
                 from joined in use(static () => new Mesh())
                 from appended in IO.lift(() => joined.Append(parts))
-                from remeshed in Products.Of(() => joined.QuadRemesh(parts.Scan(0, static (faces, part) => faces + part.Faces.Count), state.Parameters, state.Guides, state.Progress, state.Token))
-                select remeshed)
-        select remeshed;
+                from merged in IO.lift(env => joined.QuadRemesh(parts.Scan(0, static (faces, part) => faces + part.Faces.Count), state.Parameters, state.Guides, state.Progress, env.Token))
+                select merged)
+        from mesh in Products.Of(() => remeshed)
+        select mesh;
 
     public static IO<Mesh> ShrinkWrap(ShrinkWrapSource source, ShrinkWrapParameters parameters) =>
-        from token in cancelToken
-        from wrapped in Products.Of(() => source.Switch(
-            (Parameters: parameters, Token: token),
+        from wrapped in IO.lift(env => source.Switch(
+            (Parameters: parameters, env.Token),
             meshes: static (state, meshes) => Mesh.ShrinkWrap(meshes, state.Parameters, state.Token),
             cloud: static (state, cloud) => Mesh.ShrinkWrap(cloud, state.Parameters, state.Token),
             meshable: static (state, of) => Mesh.ShrinkWrap(of.Items, state.Parameters, of.Meshing, state.Token),
             mesh: static (state, mesh) => mesh.ShrinkWrap(state.Parameters, state.Token)))
-        select wrapped;
+        from mesh in Products.Of(() => wrapped)
+        select mesh;
 
     public static IO<(Mesh Hull, Seq<Seq<int>> Facets)> Hull(Tolerances tolerances, Seq<Point3d> points, HullMethod method) =>
         from answered in Products.Of(() => method.Build(points, tolerances))
@@ -92,8 +91,8 @@ public static class MeshConstruction {
     // --- [REBUILT]
 
     public static IO<Seq<Option<Mesh>>> CreateFromIterativeCleanup(Tolerances tolerances, Seq<Mesh> meshes) =>
-        from slots in IO.lift(() => toSeq(Mesh.CreateFromIterativeCleanup(meshes, tolerances.Absolute) ?? new Mesh?[meshes.Count]).Map(static mesh => Optional(mesh)).Strict())
-        from cleaned in Products.Many(() => slots.Somes(), required: false)
+        from cleaned in IO.lift(() => toSeq(Mesh.CreateFromIterativeCleanup(meshes, tolerances.Absolute) ?? new Mesh?[meshes.Count]))
+        from slots in Products.Each(cleaned.Map(static mesh => Products.Maybe(() => mesh)))
         select slots;
 
     public static IO<Mesh> CreateFromFilteredFaceList(Mesh mesh, Seq<int> faces) =>
@@ -102,12 +101,12 @@ public static class MeshConstruction {
         select filtered;
 
     public static IO<Mesh> Refine(Mesh mesh, Refinement refinement, int level, CreaseEdges nakedEdgeMode) =>
-        from token in cancelToken
-        from refined in refinement.Switch(
-            (Mesh: mesh, Settings: new RefinementSettings { Level = level, NakedEdgeMode = nakedEdgeMode, ContinueRequest = token }),
-            catmullClark: static (at, _) => Products.Of(() => Mesh.CreateRefinedCatmullClarkMesh(at.Mesh, at.Settings)),
-            loop: static (at, of) => Products.Of(() => Mesh.CreateRefinedLoopMesh(at.Mesh, of.Formula, at.Settings)))
-        select refined;
+        from refined in IO.lift(env => refinement.Switch(
+            (Mesh: mesh, Settings: new RefinementSettings { Level = level, NakedEdgeMode = nakedEdgeMode, ContinueRequest = env.Token }),
+            catmullClark: static (at, _) => Mesh.CreateRefinedCatmullClarkMesh(at.Mesh, at.Settings),
+            loop: static (at, of) => Mesh.CreateRefinedLoopMesh(at.Mesh, of.Formula, at.Settings)))
+        from product in Products.Of(() => refined)
+        select product;
 
     // --- [DERIVED]
 

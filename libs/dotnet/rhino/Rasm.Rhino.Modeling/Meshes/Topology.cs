@@ -6,8 +6,16 @@ namespace Rasm.Rhino.Modeling.Meshes;
 
 [Union(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record MeshSplit {
-    public sealed record ByMeshes(Seq<Mesh> Meshes, Func<MeshSplitOptions> Options) : MeshSplit;
-    public sealed record Self(Func<MeshSplitOptions> Options) : MeshSplit;
+    internal virtual Func<MeshSplitOptions> Configuration => static () => new MeshSplitOptions();
+
+    public sealed record ByMeshes(Seq<Mesh> Meshes, Func<MeshSplitOptions> Options) : MeshSplit {
+        internal override Func<MeshSplitOptions> Configuration => Options;
+    }
+
+    public sealed record Self(Func<MeshSplitOptions> Options) : MeshSplit {
+        internal override Func<MeshSplitOptions> Configuration => Options;
+    }
+
     public sealed record Non2Manifolds : MeshSplit;
     public sealed record ByProjectedPolylines(Seq<PolylineCurve> Curves) : MeshSplit;
     public sealed record ByPlane(Plane Plane) : MeshSplit;
@@ -47,41 +55,34 @@ public static class MeshTopology {
     // --- [SPLITS]
 
     public static IO<(Seq<Mesh> Meshes, Option<Seq<Point3d>> OpenCutEnds)> Split(Tolerances tolerances, Mesh mesh, MeshSplit method, Option<IProgress<double>> progress) =>
-        from token in cancelToken
-        from split in method.Switch(
-            (Mesh: mesh, Tolerances: tolerances, Progress: progress.ValueUnsafe(), Token: token),
-            byMeshes: static (state, of) =>
-                from options in Running(state.Tolerances, state.Progress, of.Options, state.Token)
-                from meshes in Products.Many(() => state.Mesh.Split(of.Meshes, options), required: false)
-                select (Meshes: meshes, OpenCutEnds: Optional(options.OpenCutEnds).Map(static ends => toSeq(ends))),
-            self: static (state, of) =>
-                from options in Running(state.Tolerances, state.Progress, of.Options, state.Token)
-                from meshes in Products.Many(() => Unsplit(state.Mesh.SelfSplit(options), state.Token), required: false)
-                select (Meshes: meshes, OpenCutEnds: Optional(options.OpenCutEnds).Map(static ends => toSeq(ends))),
-            non2Manifolds: static (state, _) => Products.Many(() => Unsplit(state.Mesh.SplitNon2Manifolds(textLog: null, state.Token, state.Progress), state.Token), required: false)
-                .Map(static meshes => (Meshes: meshes, OpenCutEnds: Option<Seq<Point3d>>.None)),
-            byProjectedPolylines: static (state, of) =>
-                Products.Many(() => Unsplit(state.Mesh.SplitWithProjectedPolylines(of.Curves, state.Tolerances.Absolute, textLog: null, state.Token, state.Progress), state.Token), required: false)
-                    .Map(static meshes => (Meshes: meshes, OpenCutEnds: Option<Seq<Point3d>>.None)),
-            byPlane: static (state, of) => Products.Many(() => Unsplit(state.Mesh.Split(of.Plane), state.Token), required: false)
-                .Map(static meshes => (Meshes: meshes, OpenCutEnds: Option<Seq<Point3d>>.None)),
-            disjoint: static (state, _) => Products.Many(state.Mesh.SplitDisjointPieces, required: false)
-                .Map(static meshes => (Meshes: meshes.Count is 1 ? Seq<Mesh>() : meshes, OpenCutEnds: Option<Seq<Point3d>>.None)),
-            atUnweldedEdges: static (state, _) => Products.Many(state.Mesh.ExplodeAtUnweldedEdges, required: false)
-                .Map(static meshes => (Meshes: meshes.Count is 1 ? Seq<Mesh>() : meshes, OpenCutEnds: Option<Seq<Point3d>>.None)))
-        select split;
+        from options in Configured(tolerances, method.Configuration, progress)
+        from cut in IO.lift(() => method.Switch(
+            (Mesh: mesh, Tolerances: tolerances, Options: options),
+            byMeshes: static (at, of) => at.Mesh.Split(of.Meshes, at.Options),
+            self: static (at, _) => at.Mesh.SelfSplit(at.Options) ?? [],
+            non2Manifolds: static (at, _) => at.Mesh.SplitNon2Manifolds(textLog: null, at.Options.CancellationToken, at.Options.ProgressReporter) ?? [],
+            byProjectedPolylines: static (at, of) =>
+                at.Mesh.SplitWithProjectedPolylines(of.Curves, at.Tolerances.Absolute, textLog: null, at.Options.CancellationToken, at.Options.ProgressReporter) ?? [],
+            byPlane: static (at, of) => at.Mesh.Split(of.Plane),
+            disjoint: static (at, _) => Divided(at.Mesh.SplitDisjointPieces()),
+            atUnweldedEdges: static (at, _) => Divided(at.Mesh.ExplodeAtUnweldedEdges())))
+        from meshes in Products.Many(() => cut, required: false)
+        select (Meshes: meshes, OpenCutEnds: Optional(options.OpenCutEnds).Map(static ends => toSeq(ends)));
 
-    private static IO<MeshSplitOptions> Running(Tolerances tolerances, IProgress<double>? progress, Func<MeshSplitOptions> options, CancellationToken token) =>
-        from fresh in IO.lift(options)
-        from running in IO.lift(() => (fresh.Tolerance, fresh.CancellationToken, fresh.ProgressReporter) = (tolerances.MeshIntersection, token, progress))
-        select fresh;
+    internal static IO<T> Configured<T>(Tolerances tolerances, Func<T> options, Option<IProgress<double>> progress) where T : MeshSplitOptions =>
+        IO.lift(env => {
+            T fresh = options();
+            (fresh.Tolerance, fresh.CancellationToken) = (tolerances.MeshIntersection, env.Token);
+            progress.Iter(reporter => fresh.ProgressReporter = reporter);
+            return fresh;
+        });
 
-    private static Mesh[]? Unsplit(Mesh[]? meshes, CancellationToken token) => meshes ?? (token.IsCancellationRequested ? null : []);
+    private static Mesh[] Divided(Mesh[] pieces) => pieces is [_] ? [] : pieces;
 
     // --- [EXTRACTION]
 
     public static IO<(Mesh Remaining, Option<Mesh> Extracted)> Extract(Mesh source, MeshExtraction extraction) =>
-        from copy in Products.Of(source.DuplicateMesh)
+        from copy in Products.Copied(source)
         from extracted in extraction.Switch(
             copy,
             nonManifoldEdges: static (held, of) => Products.Maybe(() => held.ExtractNonManifoldEdges(of.Selective)),
@@ -95,17 +96,14 @@ public static class MeshTopology {
     // --- [MATCHING]
 
     public static IO<Seq<Mesh>> MatchEdges(Seq<Mesh> inputMeshes, double distance, bool simpleSplits, bool rachet, bool average, bool join) =>
-        from copies in Products.Each(inputMeshes.Map(static mesh => Products.Of(mesh.DuplicateMesh)))
+        from copies in Products.Each(inputMeshes.Map(static mesh => Products.Copied(mesh)))
         from matched in Products.Many(() => Mesh.MatchEdges(copies, distance, simpleSplits, rachet, average, @join))
         select matched;
 
     // --- [MEASURES]
 
     public static IO<Seq<MeshThicknessMeasurement>> ComputeThickness(Seq<Mesh> meshes, double maximumThickness, Option<double> sharpAngle) =>
-        from token in cancelToken
-        from measured in IO.lift(Conversions.Required(sharpAngle.Match(
-                Some: angle => Mesh.ComputeThickness(meshes, maximumThickness, angle, token),
-                None: () => Mesh.ComputeThickness(meshes, maximumThickness, token)))
-            .Map(static rows => toSeq(rows)))
-        select measured;
+        IO.lift(env => toSeq(sharpAngle.Match(
+            Some: angle => Mesh.ComputeThickness(meshes, maximumThickness, angle, env.Token),
+            None: () => Mesh.ComputeThickness(meshes, maximumThickness, env.Token))));
 }

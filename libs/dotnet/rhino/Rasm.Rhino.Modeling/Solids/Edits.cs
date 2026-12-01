@@ -6,9 +6,9 @@ namespace Rasm.Rhino.Modeling.Solids;
 
 [Union(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record EdgeReplacement {
-    public BrepReplaceEdgeMethod Method => Switch(line: static _ => BrepReplaceEdgeMethod.Line, extendSideEdges: static _ => BrepReplaceEdgeMethod.ExtendSideEdges, along: static _ => BrepReplaceEdgeMethod.Curve);
+    private BrepReplaceEdgeMethod Method => Switch(line: static _ => BrepReplaceEdgeMethod.Line, extendSideEdges: static _ => BrepReplaceEdgeMethod.ExtendSideEdges, along: static _ => BrepReplaceEdgeMethod.Curve);
 
-    public Option<Curve> Guide => Switch(line: static _ => Option<Curve>.None, extendSideEdges: static _ => Option<Curve>.None, along: static replacement => Some(replacement.Path));
+    private Option<Curve> Guide => Switch(line: static _ => Option<Curve>.None, extendSideEdges: static _ => Option<Curve>.None, along: static replacement => Some(replacement.Path));
 
     public sealed record Line : EdgeReplacement;
 

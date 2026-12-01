@@ -18,9 +18,9 @@ public sealed partial class QuadSplit {
 
 [Union(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record FacePatch {
-    public Seq<ComponentIndex> Corners => Switch(vertexEdge: static patch => Seq(patch.Vertex), twoEdges: static _ => Seq<ComponentIndex>(), threeVertices: static patch => Seq(patch.A, patch.B, patch.C));
+    private Seq<ComponentIndex> Corners => Switch(vertexEdge: static patch => Seq(patch.Vertex), twoEdges: static _ => Seq<ComponentIndex>(), threeVertices: static patch => Seq(patch.A, patch.B, patch.C));
 
-    public Seq<int> Edges => Switch(vertexEdge: static patch => Seq(patch.Edge), twoEdges: static patch => Seq(patch.EdgeA, patch.EdgeB), threeVertices: static _ => Seq<int>());
+    private Seq<int> Edges => Switch(vertexEdge: static patch => Seq(patch.Edge), twoEdges: static patch => Seq(patch.EdgeA, patch.EdgeB), threeVertices: static _ => Seq<int>());
 
     public sealed record VertexEdge(ComponentIndex Vertex, int Edge) : FacePatch;
 
@@ -48,11 +48,12 @@ public static class MeshEdits {
 
     public static Step<Mesh> Reduce(Func<ReduceMeshParameters> parameters, bool threaded) =>
         Steps.Derived<Mesh>(mesh =>
-            from token in cancelToken
             from fresh in IO.lift(parameters)
-            from cancellable in IO.lift(() => fresh.CancelToken = token)
-            from reduced in Products.Accepted(() => mesh.Reduce(fresh, threaded))
-                .MapFail(error => Conversions.Present(fresh.Error).Match(Some: reason => error + Error.New(reason), None: () => error))
+            from reduced in IO.lift(env => {
+                fresh.CancelToken = env.Token;
+                return mesh.Reduce(fresh, threaded);
+            })
+            from accepted in IO.lift(reduced ? Fin.Succ(unit) : Fault.Of(RhinoReason.Declined, nameof(Mesh.Reduce), inner: Conversions.Present(fresh.Error).Map(static report => Error.New(report))))
             select mesh);
 
     // --- [COMPONENTS]
