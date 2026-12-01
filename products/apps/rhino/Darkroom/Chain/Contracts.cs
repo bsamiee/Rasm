@@ -5,6 +5,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Metal.Encoding;
+using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Render.Settings;
 using Rhino;
 using Rhino.Render;
@@ -100,6 +101,9 @@ internal static class GuideRoles {
     }
 
     // --- [REQUESTS]
+
+    public static IO<Unit> Following =>
+        Documents.PropertiesChanged.Attach(static args => ChainState.Read(args.Document).Bind(chain => Requested(args.Document, chain.Needs)));
 
     public static IO<Seq<GuideRole>> Filled(RhinoDoc doc, Seq<GuideRole> roles) =>
         Listed(doc).Map(listed => roles.Filter(role => !role.OnRequest || listed.Contains(RenderWindow.ChannelId(role.Channel))));
