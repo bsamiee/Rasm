@@ -41,7 +41,7 @@ class InterfaceMap extends Data.Class<{ readonly application: (typeof applicatio
             .flatMap(({ controls }) => Record.values(controls))
             .filter(({ retired }) => Option.isNone(retired))
             .flatMap(({ label }) => Option.toArray(label))
-            .filter(({ attribute }) => attribute !== 'recognized')
+            .filter(({ source }) => source !== 'recognized')
             .map(({ text }) => text);
         return Record.isEmptyRecord(held) ? Option.none() : Option.some({ build, containers: Record.keys(current), labels: Array.dedupe(labels) });
     });

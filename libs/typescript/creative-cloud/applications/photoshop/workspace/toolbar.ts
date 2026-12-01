@@ -7,7 +7,7 @@ import { canvas } from '#/workspace/canvas';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Leaf = Pick<InterfaceDescription['containers'][number]['controls'][number], 'kind' | 'role' | 'value' | 'selected'> & { readonly write: (to: unknown) => Option.Option<unknown> };
+type Leaf = Pick<InterfaceDescription['containers'][number]['controls'][number], 'kind' | 'value' | 'selected'> & { readonly write: (to: unknown) => Option.Option<unknown> };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,12 +20,11 @@ const Unit = Schema.Struct({ _unit: Schema.String, _value: Schema.Finite });
 
 const leaf = Match.type<unknown>().pipe(
     Match.withReturnType<Leaf>(),
-    Match.when(Match.boolean, (value) => ({ kind: 'toggle', role: typeof value, value: { _tag: 'bool', value }, write: Option.liftPredicate(Predicate.isBoolean) })),
-    Match.when(Match.number, (value) => ({ kind: 'number', role: typeof value, value: { _tag: 'real', value }, write: Option.liftPredicate(Predicate.isNumber) })),
-    Match.when(Match.string, (value) => ({ kind: 'text', role: typeof value, value: { _tag: 'text', value }, write: Option.liftPredicate(Predicate.isString) })),
+    Match.when(Match.boolean, (value) => ({ kind: 'toggle', value: { _tag: 'bool', value }, write: Option.liftPredicate(Predicate.isBoolean) })),
+    Match.when(Match.number, (value) => ({ kind: 'number', value: { _tag: 'real', value }, write: Option.liftPredicate(Predicate.isNumber) })),
+    Match.when(Match.string, (value) => ({ kind: 'text', value: { _tag: 'text', value }, write: Option.liftPredicate(Predicate.isString) })),
     Match.when(Schema.is(Unit), ({ _unit: role, _value: value }) => ({
         kind: 'measure',
-        role,
         value: { _tag: 'real', value },
         write: flow(
             Option.liftPredicate(Predicate.isNumber),
@@ -34,7 +33,6 @@ const leaf = Match.type<unknown>().pipe(
     })),
     Match.when(Schema.is(Enumerated), ({ _enum: role, _value: value }) => ({
         kind: 'choice',
-        role,
         value: { _tag: 'text', value },
         selected: 'attribute',
         write: flow(

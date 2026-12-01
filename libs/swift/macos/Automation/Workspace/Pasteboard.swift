@@ -85,7 +85,7 @@ extension Pasteboard {
         let own: Bool = written.map { (write: (server: ProcessInstance, changeCount: Int)) -> Bool in !write.server.hasExited && write.changeCount == current } ?? false
         let selected = { () throws(ApplicationFailure) -> String? in
             do throws(ApplicationFailure) {
-                return try AXUIElementCreateApplication(process).elements(kAXFocusedUIElementAttribute).first?.read([kAXSelectedTextAttribute]).element.text(kAXSelectedTextAttribute)
+                return try AXUIElementCreateApplication(process).elements(.focusedUIElement).first?.element().element.text(.selectedText)
             } catch  where error.reason.is(\.notOpen) {
                 return nil
             }

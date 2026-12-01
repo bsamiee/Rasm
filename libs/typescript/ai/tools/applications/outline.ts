@@ -28,7 +28,6 @@ const CUTS = ['text', 'options', 'rows', 'containers'] as const;
 const KEPT = { options: 6, words: 6, showing: 8 } as const;
 const WORDS = new Intl.Segmenter(undefined, { granularity: 'word' });
 const NAMING = /[\p{L}\p{N}]/u;
-const TITLE_BAR: ReadonlySet<string> = new Set(['AXCloseButton', 'AXMinimizeButton', 'AXZoomButton', 'AXFullScreenButton']);
 const SAY = { gone: 'not shown now', front: 'in front' } as const;
 const NOUNS = {
     window: { one: 'window', other: 'windows' },
@@ -96,7 +95,7 @@ const scroll = ({ vertical = 0, horizontal = 0, rows, showing }: NonNullable<Res
 const nest = (marks: Marks, within: Option.Option<Container>, children: readonly Element[], chosen?: string) => {
     const named = new Set([...Option.toArray(within).flatMap(({ title }) => Array.fromNullishOr(title)), ...children.flatMap((child) => (child._tag === 'control' && child.kind !== 'label' ? Array.fromNullishOr(child.label?.text) : []))]);
     const [bare, shown] = Array.partition(
-        children.filter((child) => !(child._tag === 'control' && ((child.subrole !== undefined && TITLE_BAR.has(child.subrole)) || (child.kind === 'label' && Predicate.isTagged(child.value, 'text') && named.has(child.value.value))))),
+        children.filter((child) => !(child._tag === 'control' && (Option.exists(within, ({ windowButtons = [] }) => windowButtons.includes(child.ref)) || (child.kind === 'label' && Predicate.isTagged(child.value, 'text') && named.has(child.value.value))))),
         (child) => (child._tag === 'control' && child.enabled === false && child.label === undefined && child.value === undefined && Array.isReadonlyArrayEmpty(child.children) ? Result.succeed(child) : Result.fail(child)),
     );
     const rows = shown.map(draw(marks, within, false, chosen));
@@ -151,7 +150,7 @@ const container = (marks: Marks, held: Container): Row => {
 const control = (marks: Marks, within: Option.Option<Container>, held: typeof Element.cases.control.Type, whole: boolean): Row => {
     const { read, changed } = marks;
     const [token, print] = [Address.refer(held.kind, held.ref), Address.formatFact(held.kind)];
-    const attribute = Predicate.hasProperty(held.label, 'attribute') ? held.label.attribute : undefined;
+    const source = held.label?.source;
     const text = Predicate.isTagged(held.value, 'text') ? held.value.value : undefined;
     const [cells, listed]: readonly [readonly Element[], readonly Element[]] = held.kind === 'row' ? [held.children, []] : [[], held.children];
     const below = nest(marks, within, listed, text);
@@ -161,20 +160,20 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
     );
     const inline = cells.flatMap((cell) => {
         const { head, value } = draw(marks, within)(cell);
-        const stated = cell._tag === 'control' && Predicate.hasProperty(cell.label, 'attribute') && cell.label.attribute === 'AXRoleDescription' ? Option.fromUndefinedOr(cell.value) : Option.none();
+        const stated = cell._tag === 'control' && cell.label?.source === 'roleDescription' ? Option.fromUndefinedOr(cell.value) : Option.none();
         return Option.match(stated, {
             onNone: () => [[head.join(' '), ...Array.fromNullishOr(value)].join(': ')],
             onSome: (fact) => (Predicate.isTagged(fact, 'text') && Option.contains(name, fact.value) ? [] : [[...(cell._tag === 'control' ? Array.fromNullishOr(cell.column) : []), ...Array.fromNullishOr(value)].join(': ')]),
         });
     });
     const joins = (stated: string) => {
-        const group = Option.filter(within, () => held.role === 'AXGroup' && held.value === undefined);
+        const group = Option.filter(within, () => held.group === true && held.value === undefined);
         const names = Option.toArray(group).flatMap((sat) => [...(members(read).get(sat.ref) ?? []).flatMap((each) => Option.toArray(each.name)), ...sat.text]);
         const parts = names.filter((part) => part.length < stated.length && stated.includes(part)).toSorted((left, right) => right.length - left.length);
         return parts.length > 1 && !NAMING.test(parts.reduce((rest, part) => rest.replaceAll(part, ' '), stated));
     };
     const naming = Option.exists(name, joins) ? ['group'] : Option.toArray(Option.map(name, Format.quoted));
-    const fact = Option.filter(Option.fromUndefinedOr(held.value), () => Array.isReadonlyArrayEmpty(inline) && attribute !== 'AXValue' && held.kind !== 'label');
+    const fact = Option.filter(Option.fromUndefinedOr(held.value), () => Array.isReadonlyArrayEmpty(inline) && source !== 'value' && held.kind !== 'label');
     const role = { default: Option.exists(within, (sat) => sat.default === held.ref), cancel: Option.exists(within, (sat) => sat.cancel === held.ref), focused: held.focused, changed: HashSet.has(changed, held.ref) };
     const kept = held.kind === 'multi' ? { cut: CUTS.indexOf('rows'), through: Tools.rows - 1 } : { cut: CUTS.indexOf('options'), through: listed.findIndex((child) => child._tag === 'option' && child.label === text) + KEPT.options };
     const rows = [
@@ -218,7 +217,7 @@ const control = (marks: Marks, within: Option.Option<Container>, held: typeof El
                 invalid: held.invalid,
                 required: held.required,
                 current: held.current,
-                help: help(held.help, attribute === 'AXRoleDescription' ? undefined : held.label?.text, whole),
+                help: help(held.help, source === 'roleDescription' ? undefined : held.label?.text, whole),
                 ...(whole
                     ? {
                           actions: UndefinedOr.map(held.actions, Report.format.list),

@@ -30,7 +30,6 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
         }
 
         let status: Status
-        let pendingEventAge: Duration?
         let active: Bool
         var windows: [Window]
         let usage: Result<ResourceUsage.Interval, Errno>?
@@ -207,9 +206,9 @@ extension InstanceState.Activity {
     static func statusItems(hostedIn windows: [pid_t: [InstanceState.Window]]) throws(ApplicationFailure) -> [pid_t: Int] {
         let counts: [[pid_t: Int]] = try statusBars(in: windows).map { bar throws(ApplicationFailure) -> [pid_t: Int] in
             do throws(ApplicationFailure) {
-                let shown: [AXUIElement] = try AXUIElementCreateApplication(bar.host).elements(kAXWindowsAttribute).filter { window in window.window == bar.number }
-                let items: [AXUIElement] = Array(try shown.map { window throws(ApplicationFailure) -> [AXUIElement] in try window.elements(kAXChildrenAttribute) }.joined())
-                let owners: [pid_t?] = try items.map { item throws(ApplicationFailure) -> pid_t? in try (item.elements(kAXChildrenAttribute).first ?? item).process }
+                let shown: [AXUIElement] = try AXUIElementCreateApplication(bar.host).elements(.windows).filter { window in window.window == bar.number }
+                let items: [AXUIElement] = Array(try shown.map { window throws(ApplicationFailure) -> [AXUIElement] in try window.elements(.children) }.joined())
+                let owners: [pid_t?] = try items.map { item throws(ApplicationFailure) -> pid_t? in try (item.elements(.children).first ?? item).process }
                 return Dictionary(owners.compactMap(\.self).map { owner in (owner, 1) }, uniquingKeysWith: +)
             } catch  where error.reason.is(\.notOpen) {
                 return [:]
@@ -244,15 +243,13 @@ extension InstanceState.Termination: Encodable {
 
 extension InstanceState.Activity: Encodable {
     private enum CodingKeys: CodingKey {
-        case active, status, pendingEventAge, usage, windows, statusItems
+        case active, status, usage, windows, statusItems
     }
 
     package func encode(to encoder: any Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(active, forKey: .active)
         try fields.encode(status, forKey: .status)
-        let age: Double? = pendingEventAge.map { (held: Duration) -> Double in held / .milliseconds(1) }
-        try fields.encodeIfPresent(age, forKey: .pendingEventAge)
         let used: EncodedResult<ResourceUsage.Interval>? = usage.map { read in EncodedResult(read) }
         try fields.encodeIfPresent(used, forKey: .usage)
         try fields.encode(asking + windows.filter { window in !window.asking }, forKey: .windows)

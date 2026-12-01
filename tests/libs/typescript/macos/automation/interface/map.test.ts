@@ -85,7 +85,7 @@ const newDocument = Effect.forEach(
                 { _tag: 'Documents', held: false },
                 { _tag: 'Modal', at: null },
             ],
-            controls: { [NEW]: { kind: 'item', role: 'AXMenuItem', label: { text: 'New Document…', attribute: 'AXTitle' }, shortcut: { key: 'n', modifiers: ['command'] }, positional: false } },
+            controls: { [NEW]: { kind: 'item', role: 'AXMenuItem', label: { text: 'New Document…' }, shortcut: { key: 'n', modifiers: ['command'] }, positional: false } },
             layout: {},
             values: {},
         },
@@ -108,8 +108,8 @@ const newDocument = Effect.forEach(
                 { _tag: 'Modal', at: DIALOG },
             ],
             controls: {
-                [UNITS]: { kind: 'choice', role: 'AXPopUpButton', label: { text: 'Units', attribute: 'AXTitle' }, options: ['Inches', 'Millimeters', 'Points'], positional: false },
-                [WIDTH]: { kind: 'measure', role: 'AXButton', label: { text: 'Width', attribute: 'AXTitleUIElement' }, help: 'Page width', positional: true, parent: DIALOG },
+                [UNITS]: { kind: 'choice', role: 'AXPopUpButton', label: { text: 'Units' }, options: ['Inches', 'Millimeters', 'Points'], positional: false },
+                [WIDTH]: { kind: 'measure', role: 'AXButton', label: { text: 'Width' }, help: 'Page width', positional: true, parent: DIALOG },
             },
             layout: {
                 [WIDTH]: [
@@ -163,14 +163,14 @@ const app = ({ conditions, reads, owner, draft }: Truth) => {
                 { _tag: 'Modal', at: null },
             ],
             controls: {
-                [TOGGLE]: { kind: 'toggle', role: 'AXCheckBox', label: { text: 'Facing Pages', attribute: 'AXTitle' }, positional: false },
-                [NOTE]: { kind: 'text', role: 'AXTextField', label: { text: 'Note', attribute: 'AXTitle' }, positional: false },
+                [TOGGLE]: { kind: 'toggle', role: 'AXCheckBox', label: { text: 'Facing Pages' }, positional: false },
+                [NOTE]: { kind: 'text', role: 'AXTextField', label: { text: 'Note' }, positional: false },
                 ...Record.fromIterableWith(
                     Array.filter(
                         Array.makeBy(conditions.length, (index) => index),
                         (index) => present(read, index),
                     ),
-                    (index) => [identified(index), { kind: 'action', role: 'AXButton', label: { text: label(index), attribute: 'AXDescription' }, positional: false }],
+                    (index) => [identified(index), { kind: 'action', role: 'AXButton', label: { text: label(index) }, positional: false }],
                 ),
             },
             layout: {},
@@ -193,9 +193,9 @@ const app = ({ conditions, reads, owner, draft }: Truth) => {
             { _tag: 'Modal', at: null },
         ],
         controls: {
-            [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent', attribute: 'AXTitle' }, ...(bit(read, 0) ? {} : { opens: SUBMENU }), positional: false },
-            [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close', attribute: 'AXTitle' }, shortcut: { key: 'w', modifiers: ['command'] }, separated: true, positional: false },
-            [CLOSE_ALL]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close All', attribute: 'AXTitle' }, shortcut: { key: 'w', modifiers: ['command', 'option'] }, alternate: CLOSE, positional: false },
+            [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' }, ...(bit(read, 0) ? {} : { opens: SUBMENU }), positional: false },
+            [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close' }, shortcut: { key: 'w', modifiers: ['command'] }, separated: true, positional: false },
+            [CLOSE_ALL]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close All' }, shortcut: { key: 'w', modifiers: ['command', 'option'] }, alternate: CLOSE, positional: false },
         },
         layout: {},
         values: {},
@@ -204,7 +204,7 @@ const app = ({ conditions, reads, owner, draft }: Truth) => {
         ...level(read, read),
         container: SUBMENU,
         opener: { container: MENU, control: RECENT },
-        controls: { '["AXMenuItem","Clear Menu"]': { kind: 'item', role: 'AXMenuItem', label: { text: 'Clear Menu', attribute: 'AXTitle' }, positional: false } },
+        controls: { '["AXMenuItem","Clear Menu"]': { kind: 'item', role: 'AXMenuItem', label: { text: 'Clear Menu' }, positional: false } },
     });
     const oracle = (index: number) => {
         const sightings = readings.filter((read) => present(read, index));
@@ -230,7 +230,6 @@ const toolbar = (current: string, [rectangle, pen]: readonly [{ readonly label: 
                     {
                         locator: [...TOOLBAR, ['choice', 'tool']],
                         kind: 'choice',
-                        role: 'tool',
                         value: { _tag: 'text', value: current },
                         options: [
                             { ...rectangle, locator: RECTANGLE },
@@ -319,7 +318,7 @@ describe(InterfaceMap, () => {
             }, last);
             const items = leveled.containers[MENU]?.controls ?? {};
             assert.deepStrictEqual(items[RECENT]?.opens, Option.some(SUBMENU), 'the item keeps its submenu link through reads that omit it');
-            assert.deepStrictEqual(items[RECENT]?.label, Option.some({ text: 'Recent', attribute: 'AXTitle' }), 'a label keeps the attribute it was read from');
+            assert.deepStrictEqual(items[RECENT]?.label, Option.some({ text: 'Recent' }), 'a label reads back as it was stored');
             assert.deepStrictEqual(items[CLOSE]?.separated, Option.some(true), 'a separator mark is stored');
             assert.deepStrictEqual(items[CLOSE_ALL]?.alternate, Option.some(CLOSE), 'an alternate names the item it shares a place with');
             assert.strictEqual(leveled.containers[MENU]?.container.tally.seen, new Set(world.readings.map(world.opener)).size, 'a menu level is seen once per opening');
@@ -406,7 +405,7 @@ describe(InterfaceMap, () => {
                 const sql = yield* SqlClient.SqlClient;
                 yield* sighted(observed);
                 const fresh = yield* recalled;
-                const rows = yield* sql`UPDATE containers SET body = replace(body, '"label":{"text":"Units","attribute":"AXTitle"}', '"label":"Units"') WHERE locator = ${DIALOG} RETURNING instr(body, '"label":"Units"') > 0 AS aged`;
+                const rows = yield* sql`UPDATE containers SET body = replace(body, '"label":{"text":"Units"}', '"label":"Units"') WHERE locator = ${DIALOG} RETURNING instr(body, '"label":"Units"') > 0 AS aged`;
                 return [fresh, rows] as const;
             }).pipe(Effect.provide(opened));
             const stale = yield* recalled.pipe(Effect.provide(Layer.fresh(opened)));
@@ -418,7 +417,7 @@ describe(InterfaceMap, () => {
                 Array.replicate({ bundle: 'com.adobe.InDesign', language: 'en', table: 'containers', locator: DIALOG }, 2),
                 'both opens before the rewrite log one line naming the dropped row by its table and key, the open after it none',
             );
-            assert.deepStrictEqual(rewritten.containers[DIALOG]?.controls[UNITS]?.label, Option.some({ text: 'Units', attribute: 'AXTitle' }), 'the dialog sighted again reads back with its label in the current shape');
+            assert.deepStrictEqual(rewritten.containers[DIALOG]?.controls[UNITS]?.label, Option.some({ text: 'Units' }), 'the dialog sighted again reads back with its label in the current shape');
         }, Effect.provide(services)),
     );
     it.effect(
@@ -480,9 +479,9 @@ describe(InterfaceMap, () => {
                 opener: { container: LAYOUT, control: NEW },
                 conditions: [],
                 controls: {
-                    [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent', attribute: 'AXTitle' }, positional: false },
-                    [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close', attribute: 'AXTitle' }, positional: false },
-                    [CLOSE_ALL]: { kind: 'item', role: 'AXMenuItem', label: { text: 'C1ose A11', attribute: 'recognized' }, positional: false },
+                    [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' }, positional: false },
+                    [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close' }, positional: false },
+                    [CLOSE_ALL]: { kind: 'item', role: 'AXMenuItem', label: { text: 'C1ose A11', source: 'recognized' }, positional: false },
                 },
                 layout: {},
                 values: {},
@@ -507,7 +506,7 @@ describe(InterfaceMap, () => {
             const observed = yield* newDocument;
             const [layout, dialog] = yield* Effect.all([Effect.fromOption(Array.get(observed, 0)), Effect.fromOption(Array.get(observed, 1))]);
             const [first, map] = InterfaceMap.empty.fold(dialog, OWNER);
-            const [relabelled] = map.fold({ ...dialog, at: DateTime.add(dialog.at, { seconds: 30 }), controls: Record.map(dialog.controls, (control, at) => (at === UNITS ? { ...control, label: Option.some({ text: 'Unit', attribute: 'AXTitle' }) } : control)) }, OWNER);
+            const [relabelled] = map.fold({ ...dialog, at: DateTime.add(dialog.at, { seconds: 30 }), controls: Record.map(dialog.controls, (control, at) => (at === UNITS ? { ...control, label: Option.some({ text: 'Unit' }) } : control)) }, OWNER);
             const [again] = map.fold({ ...dialog, at: DateTime.add(dialog.at, { seconds: 30 }) }, OWNER);
             const [window] = InterfaceMap.empty.fold(layout, OWNER);
             assert.deepStrictEqual(
@@ -545,10 +544,10 @@ describe(InterfaceMap, () => {
                 documents: [],
                 conditions: [],
                 controls: {
-                    [NEW]: { kind: 'item', role: 'AXMenuItem', label: { text: 'New Document…', attribute: 'AXTitle' }, positional: false },
-                    [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent', attribute: 'AXTitle' }, opens: SUBMENU, positional: false },
-                    [zoom]: { kind: 'choice', role: 'AXPopUpButton', label: { text: 'Zoom', attribute: 'AXTitle' }, positional: false },
-                    [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close', attribute: 'AXTitle' }, positional: false },
+                    [NEW]: { kind: 'item', role: 'AXMenuItem', label: { text: 'New Document…' }, positional: false },
+                    [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' }, opens: SUBMENU, positional: false },
+                    [zoom]: { kind: 'choice', role: 'AXPopUpButton', label: { text: 'Zoom' }, positional: false },
+                    [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close' }, positional: false },
                 },
                 layout: {},
                 values: {},

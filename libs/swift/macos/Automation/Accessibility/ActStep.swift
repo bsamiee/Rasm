@@ -17,9 +17,7 @@ package import System
 private let once = Input.Schedule(count: 1, every: nil, jitter: .zero)
 private let everyEdge: Set<Input.Edge> = Set(Input.Edge.allCases)
 private let downs: Set<CGEventType> = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-private let selections: [String: String] = [
-    kAXOutlineRole: kAXSelectedRowsAttribute, kAXTableRole: kAXSelectedRowsAttribute, kAXListRole: kAXSelectedChildrenAttribute, kAXBrowserRole: kAXSelectedChildrenAttribute,
-]
+private let selections: [NSAccessibility.Role: NSAccessibility.Attribute] = [.outline: .selectedRows, .table: .selectedRows, .list: .selectedChildren, .browser: .selectedChildren]
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -103,7 +101,7 @@ package struct ActStep: Decodable, Hashable, Sendable, CustomStringConvertible {
     }
 
     enum Action: Hashable, Sendable {
-        case press(ref: Int, action: String)
+        case press(ref: Int, action: NSAccessibility.Action)
         case set(ref: Int, value: Fact.Scalar)
         case select(ref: Int, range: TextRange)
         case replace(ref: Int, range: TextRange, text: String)
@@ -187,7 +185,7 @@ package struct ActStep: Decodable, Hashable, Sendable, CustomStringConvertible {
     fileprivate enum ReadBack {
         case posting
         case change
-        case value(attribute: String, before: Fact.Scalar?, after: Fact.Scalar)
+        case value(attribute: NSAccessibility.Attribute, before: Fact.Scalar?, after: Fact.Scalar)
         case position(before: [Double])
 
         init(contact: Input.Contact, edges: Set<Input.Edge>) {
@@ -204,7 +202,7 @@ package struct ActStep: Decodable, Hashable, Sendable, CustomStringConvertible {
         case proven(Delivery.Proof)
         case answered(ReadBack)
         case posting(route: InputRoute, inputs: [Input], readBack: ReadBack)
-        case opening(action: String)
+        case opening(action: NSAccessibility.Action)
     }
 
     private enum Tag: String, Decodable {
@@ -237,7 +235,7 @@ package struct ActStep: Decodable, Hashable, Sendable, CustomStringConvertible {
 
     func describe(placing: Bool) -> String {
         switch action {
-            case .press(_, let action): return "press of \(action)"
+            case .press(_, let action): return "press of \(action.rawValue)"
             case .set(_, let value): return "value \(value)"
             case .select(_, let range): return "selection of \(range)"
             case .replace(_, let range, let text): return "replacement of \(range) with \(text.debugDescription)"
@@ -337,7 +335,7 @@ extension ActStep {
                 rules = paced.rules + placed
             case .press:
                 let ref: Int = try fields.decode(Int.self, forKey: .at)
-                let named: String? = try fields.decodeIfPresent(String.self, forKey: .action)
+                let named: NSAccessibility.Action? = try fields.decodeIfPresent(String.self, forKey: .action).map(NSAccessibility.Action.init(rawValue:))
                 let (value, range): (Fact.Scalar?, TextRange?) = try (fields.decodeIfPresent(Fact.Scalar.self, forKey: .to), fields.decodeIfPresent(TextRange.self, forKey: .range))
                 action =
                     switch (value, range) {
@@ -345,10 +343,10 @@ extension ActStep {
                         case (.some, .some): throw DecodingError.dataCorruptedError(forKey: .to, in: fields, debugDescription: "A range is replaced by text alone")
                         case (.none, .some(let range)): .select(ref: ref, range: range)
                         case (.some(let value), .none): .set(ref: ref, value: value)
-                        case (.none, .none): .press(ref: ref, action: named ?? kAXPressAction)
+                        case (.none, .none): .press(ref: ref, action: named ?? .press)
                     }
                 from = try fields.decodeIfPresent(InputRoute.Kind.self, forKey: .from)
-                rules = [(named == kAXRaiseAction, .action, .takesFocus(kAXRaiseAction))]
+                rules = [(named == .raise, .action, .takesFocus(NSAccessibility.Action.raise.rawValue))]
             case .hold:
                 let modifiers: Set<Modifier> = try fields.decode(Set<Modifier>.self, forKey: .modifiers)
                 action = try .input(
@@ -416,9 +414,9 @@ extension ActStep {
         var under: AXUIElement? = entered ?? first
         var host: AXUIElement? = entered ?? first
         while let held = host {
-            let served: [AXUIElement] = try held.elements(kAXChildrenAttribute).filter { (child: AXUIElement) -> Bool in child.actualProcess != held.actualProcess }
+            let served: [AXUIElement] = try held.elements(.children).filter { (child: AXUIElement) -> Bool in child.actualProcess != held.actualProcess }
             let holding: [AXUIElement?] = try served.map { (child: AXUIElement) throws(ApplicationFailure) -> AXUIElement? in
-                try child.read([kAXFrameAttribute]).element.frame?.contains(point) == true ? child : nil
+                try child.element().element.frame?.contains(point) == true ? child : nil
             }
             let deeper: AXUIElement? = holding.compactMap(\.self).first.flatMap(within)
             under = deeper ?? under
@@ -428,7 +426,7 @@ extension ActStep {
         let presenting: CGWindowID? = first?.window
         let described: (bounds: CGRect, owner: pid_t)? = drawing.flatMap(windowDescription(of:))
         let named: Bool = numbers.isEmpty || [drawing, under?.window, presenting].contains { (window: CGWindowID?) -> Bool in window.map(numbers.contains) == true }
-        let frame: CGRect? = try under.flatMap { (under: AXUIElement) throws(ApplicationFailure) -> CGRect? in try under.read([kAXFrameAttribute]).element.frame }
+        let frame: CGRect? = try under.flatMap { (under: AXUIElement) throws(ApplicationFailure) -> CGRect? in try under.element().element.frame }
         if let drawing, let described, named { return (drawing, described.owner, under, presenting, frame) }
         let own: CGWindowID? = InstanceState.Window.all(.optionOnScreenOnly, of: process)[process, default: []].first { row in
             (numbers.isEmpty || numbers.contains(row.number)) && row.frame.contains(point)
@@ -447,18 +445,12 @@ extension ActStep {
     fileprivate func plan(on element: AXUIElement?, presented: Bool) throws(ApplicationFailure) -> Plan {
         guard let element else { throw ApplicationFailure(subject: action.ref.map { (ref: Int) -> String in "reference \(ref)" } ?? describe(placing: false), reason: .notOpen(nearest: [])) }
         let accessible: Bool = from.map { kind in kind == .accessibility } ?? true
-        let shown: [String] =
-            switch action {
-                case .set: [kAXValueAttribute, kAXSelectedAttribute, kAXValueIncrementAttribute]
-                case .select, .replace: [kAXValueAttribute, kAXSelectedAttribute]
-                case .press, .input: []
-            }
-        let stated: [String] = [kAXEnabledAttribute, kAXRoleAttribute, kAXSubroleAttribute, kAXFocusedAttribute, kAXWindowAttribute, kAXParentAttribute]
-        var read = try element.element(reading: stated + frameAttributes + shown)
+        var read = try element.element()
+        read.element.window = read.element.window ?? element.window
         let secure: Bool =
             switch action {
                 case .press: false
-                case .set, .select, .replace, .input: try read.element.text(kAXSubroleAttribute) == kAXSecureTextFieldSubrole ? !element.settable(kAXValueAttribute) : false
+                case .set, .select, .replace, .input: try read.element.subrole == .secureTextField ? !element.settable(.value) : false
             }
         guard !secure else { throw ApplicationFailure(subject: element.name, reason: .secureField) }
         let point: CGPoint? = read.element.activation ?? read.element.frame.map { (frame: CGRect) -> CGPoint in CGPoint(x: frame.midX, y: frame.midY) }
@@ -486,22 +478,22 @@ extension ActStep {
             }
         let unpressable: Bool =
             switch action {
-                case .press(_, kAXPressAction): accessible && !read.element.actions.contains(kAXPressAction) && read.element.role != kAXRowRole
+                case .press(_, NSAccessibility.Action.press): accessible && !read.element.actions.contains(.press) && read.element.role != .row
                 case .press, .set, .select, .replace, .input: false
             }
-        let held: [(item: AXUIElement, pressable: Bool)] = try (unpressable ? element.elements(kAXChildrenAttribute) : []).map {
+        let held: [(item: AXUIElement, pressable: Bool)] = try (unpressable ? element.elements(.children) : []).map {
             (child: AXUIElement) throws(ApplicationFailure) -> (item: AXUIElement, pressable: Bool) in
-            (child, try child.element(reading: [kAXRoleAttribute]).element.actions.contains(kAXPressAction))
+            (child, try child.element().element.actions.contains(.press))
         }
         let pressable: [AXUIElement] = held.compactMap { (entry: (item: AXUIElement, pressable: Bool)) -> AXUIElement? in entry.pressable ? entry.item : nil }
-        switch (action, read.element.facts[kAXEnabledAttribute]?.bool) {
+        switch (action, read.element.facts[.enabled]?.bool) {
             case (.press, false), (.set, false), (.select, false), (.replace, false): throw ApplicationFailure(subject: element.name, reason: .disabled)
             case (.press, _) where presented: return (read.element.window, .proven(.change), [])
             case (.press, _) where pressable.count == 1:
                 let inner: Plan = try plan(on: pressable[0], presented: presented)
                 guard case .opening(let opening) = inner.course else { return inner }
                 let answer = try InstanceObserver.press(pressable[0], action: opening)
-                guard answer == .success else { throw ApplicationFailure(answer, subject: opening, process: pressable[0].process, call: .action) }
+                guard answer == .success else { throw ApplicationFailure(answer, subject: opening.rawValue, process: pressable[0].process, call: .action) }
                 return (inner.window ?? read.element.window, .answered(.change), [])
             case (.press, _) where pressable.count > 1:
                 let candidates: [String] = pressable.map(\.name)
@@ -509,26 +501,26 @@ extension ActStep {
                     subject: element.name,
                     reason: .unmatched(Unmatched(subject: "press of its own, press one of its items by reference", query: nil, candidates: candidates)),
                 )
-            case (.press(_, kAXPressAction), _) where hosted: return try (read.element.window, click.get(), [])
+            case (.press(_, NSAccessibility.Action.press), _) where hosted: return try (read.element.window, click.get(), [])
             case (.press(_, let action), _)
-            where action == kAXShowMenuAction
-                || accessible && action == kAXPressAction && read.element.actions.contains(action) && read.element.role.map(pressOpened.contains) == true:
+            where action == .showMenu || accessible && action == .press && read.element.actions.contains(action) && read.element.role.map(pressOpened.contains) == true:
                 return (read.element.window, .opening(action: action), [])
-            case (.press(_, kAXPressAction), _) where accessible && read.element.role == kAXRowRole && !read.element.actions.contains(kAXPressAction):
+            case (.press(_, NSAccessibility.Action.press), _) where accessible && read.element.role == .row && !read.element.actions.contains(.press):
                 return try select(element, read: read, click: click)
-            case (.press(_, let action), _) where accessible || action != kAXPressAction:
-                let named: String? = read.element.actions.contains(action) ? action : read.element.descriptions.first { _, text in text == action }?.key
-                let answer: AXError = named.map { (named: String) -> AXError in AXUIElementPerformAction(element, named as CFString) } ?? .actionUnsupported
-                let pressing: String = action == kAXPressAction ? "the press" : action
+            case (.press(_, let action), _) where accessible || action != .press:
+                let named: NSAccessibility.Action? =
+                    read.element.actions.contains(action) ? action : read.element.descriptions.first { _, text in text == action.rawValue }?.key
+                let answer: AXError = named.map { (named: NSAccessibility.Action) -> AXError in AXUIElementPerformAction(element, named.rawValue as CFString) } ?? .actionUnsupported
+                let pressing: String = action == .press ? "the press" : action.rawValue
                 let refusal = ApplicationFailure(answer, subject: pressing, process: answering, call: .action)
-                switch (answer, action, click) {
+                switch (answer, action == .press, click) {
                     case (.success, _, _): return (read.element.window, .proven(.answer), [])
-                    case (.actionUnsupported, kAXPressAction, .success(let click)):
+                    case (.actionUnsupported, true, .success(let click)):
                         return (read.element.window, click, [Delivery.Attempt(route: .accessibility, failure: refusal)])
                     case (.actionUnsupported, _, _):
-                        let taken: [String] = read.element.actions.filter { (held: String) -> Bool in held != named }
-                        throw ApplicationFailure(subject: element.name, reason: .unmatched(Unmatched(subject: "action", query: action, candidates: taken)))
-                    case (.failure, kAXPressAction, .success(let click)):
+                        let taken: [String] = read.element.actions.filter { (held: NSAccessibility.Action) -> Bool in held != named }.map(\.rawValue)
+                        throw ApplicationFailure(subject: element.name, reason: .unmatched(Unmatched(subject: "action", query: action.rawValue, candidates: taken)))
+                    case (.failure, true, .success(let click)):
                         return (read.element.window, click, [Delivery.Attempt(route: .accessibility, failure: refusal)])
                     case (_, _, _): throw refusal
                 }
@@ -539,12 +531,10 @@ extension ActStep {
                 guard let position = unsafe AXValueCreate(.cgPoint, &origin), let extent = unsafe AXValueCreate(.cgSize, &size) else {
                     throw ApplicationFailure(subject: "making the frame value", reason: .refused)
                 }
-                let answer: AXError? = [(kAXSizeAttribute, extent), (kAXPositionAttribute, position), (kAXSizeAttribute, extent)].map { attribute, value in
-                    AXUIElementSetAttributeValue(element, attribute as CFString, value)
+                let writes: [(attribute: NSAccessibility.Attribute, value: AXValue)] = [(.size, extent), (.position, position), (.size, extent)]
+                let answer: AXError? = writes.map { attribute, value in AXUIElementSetAttributeValue(element, attribute.rawValue as CFString, value) }.first { answer in answer != .success }
+                let after: CGRect? = try element.fact(.position)?.point.flatMap { origin throws(ApplicationFailure) in try element.fact(.size)?.size.map { size in CGRect(origin: origin, size: size) }
                 }
-                .first { answer in answer != .success }
-                let placed: Element = try element.read([kAXPositionAttribute, kAXSizeAttribute]).element
-                let after: CGRect? = placed.facts[kAXPositionAttribute]?.point.flatMap { origin in placed.facts[kAXSizeAttribute]?.size.map { size in CGRect(origin: origin, size: size) } }
                 switch (answer, after == frame) {
                     case (.none, true): return (read.element.window, .proven(.value), [])
                     case (.none, false): throw ApplicationFailure(subject: "frame of \(element.name)", reason: .readBack(after.map(Fact.Scalar.rect)))
@@ -561,22 +551,22 @@ extension ActStep {
     }
 
     private func select(_ row: AXUIElement, read: Read, click: Result<Course, ApplicationFailure>) throws(ApplicationFailure) -> Plan {
-        var (ancestor, owner): (AXUIElement?, (element: AXUIElement, attribute: String)?) = (read.element.facts[kAXParentAttribute]?.element.map { id in read.handles[id] }, nil)
+        var (ancestor, owner): (AXUIElement?, (element: AXUIElement, attribute: NSAccessibility.Attribute)?) = (read.element.facts[.parent]?.element.map { id in read.handles[id] }, nil)
         while let current = ancestor, owner == nil {
-            let up = try current.read([kAXRoleAttribute, kAXParentAttribute])
+            let up = try current.element()
             (ancestor, owner) = (
-                up.element.facts[kAXParentAttribute]?.element.map { id in up.handles[id] }, up.element.role.flatMap { role in selections[role] }.map { attribute in (current, attribute) },
+                up.element.facts[.parent]?.element.map { id in up.handles[id] }, up.element.role.flatMap { role in selections[role] }.map { attribute in (current, attribute) },
             )
         }
         let written: AXError? = try owner.flatMap { owner throws(ApplicationFailure) in
-            try owner.element.settable(owner.attribute) ? AXUIElementSetAttributeValue(owner.element, owner.attribute as CFString, [row] as CFArray) : nil
+            try owner.element.settable(owner.attribute) ? AXUIElementSetAttributeValue(owner.element, owner.attribute.rawValue as CFString, [row] as CFArray) : nil
         }
         let selected: Bool = try owner.map { owner throws(ApplicationFailure) in try owner.element.elements(owner.attribute).contains { chosen in CFEqual(chosen, row) } } ?? false
         guard !(written == .success && selected) else { return (read.element.window, .proven(.value), []) }
         let subject = "selection of \(row.name)"
         let refusal: ApplicationFailure =
             switch (owner, written) {
-                case (.none, _): ApplicationFailure(subject: subject, reason: .unmatched(Unmatched(subject: "list", query: nil, candidates: selections.keys.sorted())))
+                case (.none, _): ApplicationFailure(subject: subject, reason: .unmatched(Unmatched(subject: "list", query: nil, candidates: selections.keys.map(\.rawValue).sorted())))
                 case (.some, .none): ApplicationFailure(subject: subject, reason: .refused)
                 case (.some, .some(.success)): ApplicationFailure(subject: subject, reason: .readBack(nil))
                 case (.some(let owner), .some(let answer)): ApplicationFailure(answer, subject: subject, process: owner.element.process, call: .action)
@@ -588,16 +578,16 @@ extension ActStep {
         var names: CFArray?
         let listed: AXError = unsafe AXUIElementCopyParameterizedAttributeNames(element, &names)
         guard [.success, .noValue, .attributeUnsupported, .notImplemented].contains(listed) else { throw element.failure(listed, reading: "the text search") }
-        let parameterized: [String] = names as? [String] ?? []
+        let parameterized: [NSAccessibility.ParameterizedAttribute] = (names as? [String] ?? []).map(NSAccessibility.ParameterizedAttribute.init(rawValue:))
         let unmatched = ApplicationFailure(subject: "text of \(element.name)", reason: .unmatched(Unmatched(subject: "text", query: "\(range)", candidates: [])))
-        if case .text(let sought) = range, parameterized.contains(kAXSelectTextWithCriteriaParameterizedAttribute) {
+        if case .text(let sought) = range, parameterized.contains(.selectTextWithCriteria) {
             let replacing: [String: Any] = text.map { (text: String) -> [String: Any] in [kAXSelectTextActivity: kAXSelectTextActivityFindAndReplace, kAXSelectTextReplacementString: text] } ?? [:]
             let criteria: [String: Any] = replacing.merging([kAXSelectTextSearchStrings: [sought]]) { (first: Any, _: Any) -> Any in first }
-            let chosen: CFTypeRef? = try element.parameterized(kAXSelectTextWithCriteriaParameterizedAttribute, criteria as CFDictionary)
+            let chosen: CFTypeRef? = try element.parameterized(.selectTextWithCriteria, criteria as CFDictionary)
             guard (chosen as? String).map({ (chosen: String) -> Bool in !chosen.isEmpty }) == true else { throw unmatched }
             return (read.element.window, .proven(.value), [])
         }
-        let value: String = read.element.text(kAXValueAttribute) ?? ""
+        let value: String = read.element.text(.value) ?? ""
         let span: NSRange? =
             switch range {
                 case .characters(let location, let length): location + length <= value.utf16.count ? NSRange(location: location, length: length) : nil
@@ -608,24 +598,25 @@ extension ActStep {
         guard let boxed: AXValue = unsafe AXValueCreate(.cfRange, &bounds) else {
             throw ApplicationFailure(subject: "making the selection range", reason: .refused)
         }
-        let window: AXUIElement? = read.element.facts[kAXWindowAttribute]?.element.map { id in read.handles[id] }
+        let window: AXUIElement? = read.element.facts[.window]?.element.map { id in read.handles[id] }
         let main: AXError =
             try window.map { window throws(ApplicationFailure) -> AXError in
-                try window.settable(kAXMainAttribute) ? AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue) : .success
+                try window.settable(.main) ? AXUIElementSetAttributeValue(window, NSAccessibility.Attribute.main.rawValue as CFString, kCFBooleanTrue) : .success
             } ?? .success
         let focused: AXError =
-            main != .success || read.element.facts[kAXFocusedAttribute]?.bool == true ? main : AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        let marked: Bool = parameterized.contains(kAXTextMarkerRangeForUIElementParameterizedAttribute)
-        let whole: CFTypeRef? = try marked ? element.parameterized(kAXTextMarkerRangeForUIElementParameterizedAttribute, element) : nil
+            main != .success || read.element.facts[.focused]?.bool == true
+            ? main : AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.focused.rawValue as CFString, kCFBooleanTrue)
+        let marked: Bool = parameterized.contains(.textMarkerRangeForUIElement)
+        let whole: CFTypeRef? = try marked ? element.parameterized(.textMarkerRangeForUIElement, element) : nil
         let start: AXTextMarker? = whole.flatMap { (whole: CFTypeRef) -> AXTextMarker? in
             CFGetTypeID(whole) == AXTextMarkerRangeGetTypeID() ? AXTextMarkerRangeCopyStartMarker(unsafe unsafeDowncast(whole, to: AXTextMarkerRange.self)) : nil
         }
         let base: Int? = try start.flatMap { (start: AXTextMarker) throws(ApplicationFailure) -> Int? in
-            (try element.parameterized(kAXIndexForTextMarkerParameterizedAttribute, start) as? NSNumber)?.intValue
+            (try element.parameterized(.indexForTextMarker, start) as? NSNumber)?.intValue
         }
         let offsets: [Int] = base.map { (base: Int) -> [Int] in [base + span.location, base + span.location + span.length] } ?? []
         let markers: [AXTextMarker] = try offsets.map { (index: Int) throws(ApplicationFailure) -> CFTypeRef? in
-            try element.parameterized(kAXTextMarkerForIndexParameterizedAttribute, index as NSNumber)
+            try element.parameterized(NSAccessibility.ParameterizedAttribute(rawValue: kAXTextMarkerForIndexParameterizedAttribute), index as NSNumber)
         }
         .compactMap { (marker: CFTypeRef?) -> AXTextMarker? in
             guard let marker, CFGetTypeID(marker) == AXTextMarkerGetTypeID() else { return nil }
@@ -634,26 +625,26 @@ extension ActStep {
         let marking: AXTextMarkerRange? = markers.count == 2 ? AXTextMarkerRangeCreate(nil, markers[0], markers[1]) : nil
         let selected: AXError =
             switch (focused, marked, marking) {
-                case (.success, false, _): AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, boxed)
-                case (.success, true, .some(let marking)): AXUIElementSetAttributeValue(element, kAXSelectedTextMarkerRangeAttribute as CFString, marking)
+                case (.success, false, _): AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedTextRange.rawValue as CFString, boxed)
+                case (.success, true, .some(let marking)): AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedTextMarkerRange.rawValue as CFString, marking)
                 case (.success, true, .none): .noValue
                 case (let refused, _, _): refused
             }
         var current: CFTypeRef?
-        let copied: AXError = unsafe marked ? AXUIElementCopyAttributeValue(element, kAXSelectedTextMarkerRangeAttribute as CFString, &current) : .attributeUnsupported
+        let copied: AXError = unsafe marked ? AXUIElementCopyAttributeValue(element, NSAccessibility.Attribute.selectedTextMarkerRange.rawValue as CFString, &current) : .attributeUnsupported
         let selection: AXTextMarkerRange? = current.flatMap { (current: CFTypeRef) -> AXTextMarkerRange? in
             copied == .success && CFGetTypeID(current) == AXTextMarkerRangeGetTypeID() ? unsafe unsafeDowncast(current, to: AXTextMarkerRange.self) : nil
         }
         let ends: [AXTextMarker] = selection.map { (selection: AXTextMarkerRange) -> [AXTextMarker] in [AXTextMarkerRangeCopyStartMarker(selection), AXTextMarkerRangeCopyEndMarker(selection)] } ?? []
         let indexes: [Int] = try ends.map { (marker: AXTextMarker) throws(ApplicationFailure) -> Int? in
-            (try element.parameterized(kAXIndexForTextMarkerParameterizedAttribute, marker) as? NSNumber)?.intValue
+            (try element.parameterized(.indexForTextMarker, marker) as? NSNumber)?.intValue
         }
         .compactMap(\.self)
         let shown: (location: Int, length: Int)? =
             switch (marked, base, indexes.count) {
                 case (true, .some(let origin), 2): (indexes[0] - origin, indexes[1] - indexes[0])
                 case (true, _, _): nil
-                case (false, _, _): try element.read([kAXSelectedTextRangeAttribute]).element.facts[kAXSelectedTextRangeAttribute]?.range
+                case (false, _, _): try element.fact(.selectedTextRange)?.range
             }
         guard selected == .success, shown?.location == span.location, shown?.length == span.length else {
             throw selected == .success
@@ -667,13 +658,13 @@ extension ActStep {
         let keyed: Course = .posting(
             route: .process(receiver: element.actualProcess),
             inputs: Self.typing(keys),
-            readBack: .value(attribute: kAXValueAttribute, before: .text(value), after: .text(expected)),
+            readBack: .value(attribute: .value, before: .text(value), after: .text(expected)),
         )
-        guard try window?.read([kAXDocumentAttribute]).element.text(kAXDocumentAttribute) == nil else {
+        guard try window?.element().element.text(.document) == nil else {
             return (read.element.window, keyed, [Delivery.Attempt(route: .accessibility, failure: ApplicationFailure(subject: "replacing the text outside the document's undo", reason: .refused))])
         }
-        let written: AXError = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString)
-        let after: String = try element.read([kAXValueAttribute]).element.text(kAXValueAttribute) ?? ""
+        let written: AXError = AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.selectedText.rawValue as CFString, text as CFString)
+        let after: String = try element.fact(.value)?.text ?? ""
         guard written != .success || after != expected else { return (read.element.window, .proven(.value), []) }
         return (
             read.element.window, keyed,
@@ -689,7 +680,7 @@ extension ActStep {
     }
 
     private static func scroll(_ aimed: AXUIElement?, at sample: Input.Sample?, of process: pid_t, by distance: SIMD2<Double>, scrolling: Scrolling) throws(ApplicationFailure) -> Scroll {
-        let bars: [String] = [kAXHorizontalScrollBarAttribute, kAXVerticalScrollBarAttribute]
+        let bars: [NSAccessibility.Attribute] = [.horizontalScrollBar, .verticalScrollBar]
         let reached: Reached? = try sample.flatMap { (sample: Input.Sample) throws(ApplicationFailure) -> Reached? in try Self.window(holding: sample, of: process) }
         let deep: AXUIElement? = reached.flatMap { (reached: Reached) -> AXUIElement? in reached.owner != process ? reached.element : nil }
         let under: AXUIElement? = deep ?? aimed ?? reached?.element
@@ -697,13 +688,13 @@ extension ActStep {
         let asked: [Int] = bars.indices.filter { (axis: Int) -> Bool in distance[axis] != 0 }
         var (next, area): (AXUIElement?, (read: Read, span: SIMD2<Double>?)?) = (under, nil)
         while let current = next, area == nil {
-            let up: Read = try current.read([kAXRoleAttribute, kAXParentAttribute, kAXFrameAttribute, contentSizeAttribute] + bars)
-            let span: SIMD2<Double>? = up.element.facts[contentSizeAttribute]?.size.flatMap { (content: CGSize) -> SIMD2<Double>? in
+            let up: Read = try current.element()
+            let span: SIMD2<Double>? = up.element.facts[.contentSize]?.size.flatMap { (content: CGSize) -> SIMD2<Double>? in
                 up.element.frame.map { (frame: CGRect) -> SIMD2<Double> in SIMD2(content.width - frame.width, content.height - frame.height) }
             }
             let exceeds: Bool = span.map { (span: SIMD2<Double>) -> Bool in asked.contains { (axis: Int) -> Bool in span[axis] > 0 } } ?? true
-            let parent: AXUIElement? = up.element.facts[kAXParentAttribute]?.element.map { (id: Int) -> AXUIElement in up.handles[id] }
-            (next, area) = (parent, up.element.role == kAXScrollAreaRole && exceeds ? (read: up, span: span) : nil)
+            let parent: AXUIElement? = up.element.facts[.parent]?.element.map { (id: Int) -> AXUIElement in up.handles[id] }
+            (next, area) = (parent, up.element.role == .scrollArea && exceeds ? (read: up, span: span) : nil)
         }
         guard let area else { return (window, reached?.host, [], nil, [], nil) }
         let host: CGWindowID? =
@@ -715,42 +706,39 @@ extension ActStep {
             }
         let showing = { () throws(ApplicationFailure) -> Delivery.Scrolled? in
             guard scrolling != .reading else { return nil }
-            let values: [Double?] = try bars.map { (attribute: String) throws(ApplicationFailure) -> Double? in
+            let values: [Double?] = try bars.map { (attribute: NSAccessibility.Attribute) throws(ApplicationFailure) -> Double? in
                 let bar: AXUIElement? = area.read.element.facts[attribute]?.element.map { (id: Int) -> AXUIElement in area.read.handles[id] }
-                return try bar?.read([kAXValueAttribute]).element.facts[kAXValueAttribute]?.number
+                return try bar?.fact(.value)?.number
             }
-            let holders: Set<String> = [kAXGroupRole, kAXScrollAreaRole, kAXSplitGroupRole, kAXLayoutAreaRole]
-            var (queue, cursor, list): ([AXUIElement], Int, (list: AXUIElement, rows: [AXUIElement])?) = (try area.read.handles[0].elements(kAXChildrenAttribute), 0, nil)
+            let holders: Set<NSAccessibility.Role> = [.group, .scrollArea, .splitGroup, .layoutArea]
+            var (queue, cursor, list): ([AXUIElement], Int, (rows: [AXUIElement], total: Int?)?) = (try area.read.handles[0].elements(.children), 0, nil)
             while list == nil, cursor < queue.count {
-                let held: Read = try queue[cursor].read([kAXRoleAttribute, kAXVisibleRowsAttribute, kAXChildrenAttribute])
-                let rows: [AXUIElement] = held.element.facts[kAXVisibleRowsAttribute]?.elements.map { (id: Int) -> AXUIElement in held.handles[id] } ?? []
-                let children: [AXUIElement] = held.element.facts[kAXChildrenAttribute]?.elements.map { (id: Int) -> AXUIElement in held.handles[id] } ?? []
+                let held: Read = try queue[cursor].element()
+                let rows: [AXUIElement] = held.element.facts[.visibleRows]?.elements.map { (id: Int) -> AXUIElement in held.handles[id] } ?? []
+                let children: [AXUIElement] = held.element.facts[.children]?.elements.map { (id: Int) -> AXUIElement in held.handles[id] } ?? []
                 (queue, cursor, list) = (
-                    queue + (rows.isEmpty && held.element.role.map(holders.contains) == true ? children : []), cursor + 1, rows.isEmpty ? nil : (list: queue[cursor], rows: rows),
+                    queue + (rows.isEmpty && held.element.role.map(holders.contains) == true ? children : []), cursor + 1,
+                    rows.isEmpty ? nil : (rows: rows, total: held.element.facts[.rows]?.list?.count),
                 )
             }
-            var total: CFIndex = 0
-            let counted: AXError =
-                list.map { (list: (list: AXUIElement, rows: [AXUIElement])) -> AXError in unsafe AXUIElementGetAttributeValueCount(list.list, kAXRowsAttribute as CFString, &total) } ?? .noValue
-            let labels: [String] = [kAXTitleAttribute, kAXDescriptionAttribute, userInputLabelsAttribute, kAXFilenameAttribute, kAXValueAttribute]
             let rows: [Delivery.Scrolled.Row] = try (list?.rows ?? []).map { (row: AXUIElement) throws(ApplicationFailure) -> Delivery.Scrolled.Row? in
-                let placed: Element = try row.read([kAXIndexAttribute, kAXFrameAttribute] + labels).element
-                let index: Int? = placed.facts[kAXIndexAttribute]?.number.map(Int.init)
+                let placed: Element = try row.element().element
+                let index: Int? = placed.facts[.index]?.number.map(Int.init)
                 guard let index, placed.frame.map({ (frame: CGRect) -> Bool in area.read.element.frame?.intersects(frame) ?? true }) ?? true else { return nil }
-                let cells: [AXUIElement] = try row.elements(kAXChildrenAttribute).map { (cell: AXUIElement) throws(ApplicationFailure) -> [AXUIElement] in
-                    [cell] + (try cell.elements(kAXChildrenAttribute))
+                let cells: [AXUIElement] = try row.elements(.children).map { (cell: AXUIElement) throws(ApplicationFailure) -> [AXUIElement] in
+                    [cell] + (try cell.elements(.children))
                 }
                 .flatMap(\.self)
-                let shown: [Element] = try cells.map { (cell: AXUIElement) throws(ApplicationFailure) -> Element in try cell.read(labels).element }
+                let shown: [Element] = try cells.map { (cell: AXUIElement) throws(ApplicationFailure) -> Element in try cell.element().element }
                 return Delivery.Scrolled.Row(index: index, label: placed.rowLabel(over: shown, in: [:])?.text)
             }
             .compactMap(\.self)
-            return Delivery.Scrolled(horizontal: values[0], vertical: values[1], rows: counted == .success ? total : nil, showing: rows)
+            return Delivery.Scrolled(horizontal: values[0], vertical: values[1], rows: list?.total, showing: rows)
         }
         let moving: [Int] = asked.filter { (axis: Int) -> Bool in area.span.map { (span: SIMD2<Double>) -> Bool in span[axis] > 0 } ?? true }
         let scrollers: [(axis: Int, bar: AXUIElement, before: Double)] = try moving.map { (axis: Int) throws(ApplicationFailure) -> (axis: Int, bar: AXUIElement, before: Double)? in
             guard let bar = area.read.element.facts[bars[axis]]?.element.map({ (id: Int) -> AXUIElement in area.read.handles[id] }) else { return nil }
-            return try bar.read([kAXValueAttribute]).element.facts[kAXValueAttribute]?.number.map { (before: Double) -> (axis: Int, bar: AXUIElement, before: Double) in (axis, bar, before) }
+            return try bar.fact(.value)?.number.map { (before: Double) -> (axis: Int, bar: AXUIElement, before: Double) in (axis, bar, before) }
         }
         .compactMap(\.self)
         let position: [Double] = scrollers.map(\.before)
@@ -760,11 +748,11 @@ extension ActStep {
         }
         let pending: [(bar: AXUIElement, before: Double, goal: Double)] = goals.filter { axis in axis.goal != axis.before }
         guard !pending.isEmpty else { return (window, host, position, .limit, [], try showing()) }
-        let settable: [Bool] = try (scrolling == .writing ? pending : []).map { axis throws(ApplicationFailure) -> Bool in try axis.bar.settable(kAXValueAttribute) }
+        let settable: [Bool] = try (scrolling == .writing ? pending : []).map { axis throws(ApplicationFailure) -> Bool in try axis.bar.settable(.value) }
         guard scrolling == .writing, settable.allSatisfy(\.self) else { return (window, host, position, nil, [], try scrolling == .reporting ? showing() : nil) }
         let moved: [Bool] = try pending.map { axis throws(ApplicationFailure) -> Bool in
-            let answer: AXError = AXUIElementSetAttributeValue(axis.bar, kAXValueAttribute as CFString, axis.goal as NSNumber)
-            let after: Double? = try answer == .success ? axis.bar.read([kAXValueAttribute]).element.facts[kAXValueAttribute]?.number : nil
+            let answer: AXError = AXUIElementSetAttributeValue(axis.bar, NSAccessibility.Attribute.value.rawValue as CFString, axis.goal as NSNumber)
+            let after: Double? = try answer == .success ? axis.bar.fact(.value)?.number : nil
             return after.map { (after: Double) -> Bool in after != axis.before } ?? false
         }
         guard moved.contains(true) else { throw ApplicationFailure(subject: "scroll bars of \(aimed?.name ?? "process \(process)")", reason: .readBack(nil)) }
@@ -784,18 +772,18 @@ extension ActStep {
         presented: Bool,
         accessible: Bool,
     ) throws(ApplicationFailure) -> Plan {
-        let attribute = read.element.role == kAXRowRole ? kAXSelectedAttribute : kAXValueAttribute
-        let current = { () throws(ApplicationFailure) -> Fact.Scalar? in try element.read([attribute]).element.facts[attribute]?.scalar }
+        let attribute: NSAccessibility.Attribute = read.element.role == .row ? .selected : .value
+        let current = { () throws(ApplicationFailure) -> Fact.Scalar? in try element.fact(attribute)?.scalar }
         let shown: Fact.Scalar? = read.element.facts[attribute]?.scalar
         let settable: Bool = try accessible ? element.settable(attribute) : false
         let menus: [AXUIElement] = try !accessible || settable || target.text == nil ? [] : element.menus()
-        let opening: String? =
-            switch (read.element.actions.contains(kAXShowMenuAction), read.element.role) {
-                case (true, _): kAXShowMenuAction
-                case (false, kAXPopUpButtonRole), (false, kAXComboBoxRole), (false, kAXMenuButtonRole): kAXPressAction
+        let opening: NSAccessibility.Action? =
+            switch (read.element.actions.contains(.showMenu), read.element.role ?? .unknown) {
+                case (true, _): .showMenu
+                case (false, .popUpButton), (false, .comboBox), (false, .menuButton): .press
                 case (false, _): nil
             }
-        let stepping: Double? = accessible && read.element.actions.contains(kAXIncrementAction) && read.element.actions.contains(kAXDecrementAction) ? target.number : nil
+        let stepping: Double? = accessible && read.element.actions.contains(.increment) && read.element.actions.contains(.decrement) ? target.number : nil
         let typed = { (tried: [Delivery.Attempt]) throws(ApplicationFailure) -> Plan in
             let characters: [(key: Key, modifiers: Set<Modifier>)] = (target.text ?? "").map { (character: Character) -> (key: Key, modifiers: Set<Modifier>) in (Key.character(character), []) }
             let entry: [(key: Key, modifiers: Set<Modifier>)] = [(Key.character("a"), Set([Modifier.command]))] + characters + [(Key.special(.return), Set<Modifier>())]
@@ -812,9 +800,9 @@ extension ActStep {
                 case (.date, _, _, .some(let date)): .date(date)
                 case (_, _, _, _): target
             }
-        let step: Double? = read.element.facts[kAXValueIncrementAttribute]?.number.flatMap { (step: Double) -> Double? in step > 0 ? step : nil }
+        let step: Double? = read.element.facts[.valueIncrement]?.number.flatMap { (step: Double) -> Double? in step > 0 ? step : nil }
         let toggled = { (tried: [Delivery.Attempt]) throws(ApplicationFailure) -> Plan in
-            let pressed: Plan = try ActStep(action: .press(ref: ref, action: kAXPressAction), from: from).plan(on: element, presented: presented)
+            let pressed: Plan = try ActStep(action: .press(ref: ref, action: .press), from: from).plan(on: element, presented: presented)
             let readBack: ReadBack = .value(attribute: attribute, before: shown, after: value)
             let course: Course =
                 switch pressed.course {
@@ -828,7 +816,7 @@ extension ActStep {
         switch (settable, target.text, accessible && (!menus.isEmpty || opening != nil), stepping) {
             case (true, _, _, _):
                 guard let boxed = value.accessibility else { throw ApplicationFailure(subject: "making the value \(value)", reason: .refused) }
-                let answer = AXUIElementSetAttributeValue(element, attribute as CFString, boxed)
+                let answer = AXUIElementSetAttributeValue(element, attribute.rawValue as CFString, boxed)
                 let after: Fact.Scalar? = try answer == .success ? current() : nil
                 let attempt = Delivery.Attempt(
                     route: .accessibility,
@@ -849,7 +837,7 @@ extension ActStep {
                 var held: Double? = shown?.number
                 var answer: AXError = .success
                 while let reached = held, reached != goal, answer == .success {
-                    answer = AXUIElementPerformAction(element, (reached < goal ? kAXIncrementAction : kAXDecrementAction) as CFString)
+                    answer = AXUIElementPerformAction(element, (reached < goal ? NSAccessibility.Action.increment : .decrement).rawValue as CFString)
                     let next = try answer == .success ? current()?.number ?? reached : reached
                     held = answer != .success || abs(goal - next) < abs(goal - reached) ? next : nil
                 }
@@ -868,55 +856,55 @@ extension ActStep {
         _ item: String,
         on element: AXUIElement,
         listing menus: [AXUIElement],
-        opening action: String?,
+        opening action: NSAccessibility.Action?,
         read: Read,
         click: Result<Course, ApplicationFailure>,
         presented: Bool,
     ) throws(ApplicationFailure) -> Plan {
         let labeled = { (entries: [AXUIElement]) throws(ApplicationFailure) -> [(element: AXUIElement, label: String?)] in
             try entries.map { entry throws(ApplicationFailure) in
-                let fields = try entry.read([kAXTitleAttribute, kAXDescriptionAttribute, kAXTitleUIElementAttribute, kAXValueAttribute])
+                let fields = try entry.element()
                 let label: String? =
-                    switch (fields.element.text(kAXTitleAttribute) ?? fields.element.text(kAXDescriptionAttribute), fields.element.facts[kAXTitleUIElementAttribute]?.element) {
+                    switch (fields.element.text(.title) ?? fields.element.text(.description), fields.element.facts[.titleUIElement]?.element) {
                         case (.some(let label), _): label
-                        case (.none, .some(let title)): try fields.handles[title].read([kAXValueAttribute]).element.text(kAXValueAttribute)
+                        case (.none, .some(let title)): try fields.handles[title].element().element.text(.value)
                         case (.none, .none): nil
                     }
-                return (entry, label ?? fields.element.text(kAXValueAttribute))
+                return (entry, label ?? fields.element.text(.value))
             }
         }
-        let items = { (menus: [AXUIElement]) throws(ApplicationFailure) in try labeled(menus.map { menu throws(ApplicationFailure) in try menu.elements(kAXChildrenAttribute) }.flatMap(\.self)) }
+        let items = { (menus: [AXUIElement]) throws(ApplicationFailure) in try labeled(menus.map { menu throws(ApplicationFailure) in try menu.elements(.children) }.flatMap(\.self)) }
         let unmatched = { (cancelling: [AXUIElement], candidates: [String]) -> ApplicationFailure in
             let cancelled: (menu: AXUIElement, answer: AXError)? = cancelling.map { (menu: AXUIElement) -> (menu: AXUIElement, answer: AXError) in
-                (menu, AXUIElementPerformAction(menu, kAXCancelAction as CFString))
+                (menu, AXUIElementPerformAction(menu, NSAccessibility.Action.cancel.rawValue as CFString))
             }
             .first { (held: (menu: AXUIElement, answer: AXError)) -> Bool in held.answer != .success }
             return cancelled.map { (held: (menu: AXUIElement, answer: AXError)) -> ApplicationFailure in
-                ApplicationFailure(held.answer, subject: "\(kAXCancelAction) on \(held.menu.name)", process: held.menu.process, call: .action)
+                ApplicationFailure(held.answer, subject: "\(NSAccessibility.Action.cancel.rawValue) on \(held.menu.name)", process: held.menu.process, call: .action)
             } ?? ApplicationFailure(subject: "items of \(element.name)", reason: .unmatched(Unmatched(subject: "item", query: item, candidates: candidates)))
         }
-        let before: Fact.Scalar? = read.element.facts[kAXValueAttribute]?.scalar
+        let before: Fact.Scalar? = read.element.facts[.value]?.scalar
         let listed = try items(menus)
-        let opening: String? = listed.isEmpty && !presented ? action : nil
-        if let opening, opening == kAXShowMenuAction || read.element.role.map(pressOpened.contains) == true { return (read.element.window, .opening(action: opening), []) }
+        let opening: NSAccessibility.Action? = listed.isEmpty && !presented ? action : nil
+        if let opening, opening == .showMenu || read.element.role.map(pressOpened.contains) == true { return (read.element.window, .opening(action: opening), []) }
         if let opening { try InstanceObserver.press(element, action: opening) }
         let opened = try opening == nil ? menus : element.menus()
         let shown = try opening == nil ? listed : items(opened)
         guard shown.isEmpty else {
             guard let match = shown.first(where: { entry in entry.label == item }) else { throw unmatched(opening == nil ? [] : opened, shown.compactMap(\.label)) }
-            let answer = AXUIElementPerformAction(match.element, kAXPressAction as CFString)
+            let answer = AXUIElementPerformAction(match.element, NSAccessibility.Action.press.rawValue as CFString)
             guard answer == .success else { throw ApplicationFailure(answer, subject: "press of \(match.element.name)", process: match.element.process, call: .action) }
-            let chosen: Course = read.element.role == kAXMenuButtonRole ? .proven(.answer) : .answered(.value(attribute: kAXValueAttribute, before: before, after: .text(item)))
+            let chosen: Course = read.element.role == .menuButton ? .proven(.answer) : .answered(.value(attribute: .value, before: before, after: .text(item)))
             return (read.element.window, chosen, [])
         }
-        let state = try element.read([kAXChildrenAttribute, kAXSelectedChildrenAttribute, kAXValueAttribute])
-        let owned = try labeled((state.element.facts[kAXChildrenAttribute]?.elements ?? []).map { id in state.handles[id] }).filter { entry in entry.label != nil }
-        let selected: [AXUIElement] = (state.element.facts[kAXSelectedChildrenAttribute]?.elements ?? []).map { id in state.handles[id] }
-        let from = owned.firstIndex { entry in selected.contains { chosen in CFEqual(chosen, entry.element) } } ?? owned.firstIndex { entry in entry.label == state.element.text(kAXValueAttribute) }
+        let state = try element.element()
+        let owned = try labeled((state.element.facts[.children]?.elements ?? []).map { id in state.handles[id] }).filter { entry in entry.label != nil }
+        let selected: [AXUIElement] = (state.element.facts[.selectedChildren]?.elements ?? []).map { id in state.handles[id] }
+        let from = owned.firstIndex { entry in selected.contains { chosen in CFEqual(chosen, entry.element) } } ?? owned.firstIndex { entry in entry.label == state.element.text(.value) }
         guard let goal = owned.firstIndex(where: { entry in entry.label == item }), let from else { throw unmatched(opening == nil ? [] : [element], owned.compactMap(\.label)) }
         let arrow: (key: Key, modifiers: Set<Modifier>) = (Key.special(goal > from ? .down : .up), Set<Modifier>())
         let moving: [(key: Key, modifiers: Set<Modifier>)] = Array(repeating: arrow, count: abs(goal - from)) + [(Key.special(.return), Set<Modifier>())]
-        let readBack: ReadBack = .value(attribute: kAXValueAttribute, before: state.element.facts[kAXValueAttribute]?.scalar, after: .text(item))
+        let readBack: ReadBack = .value(attribute: .value, before: state.element.facts[.value]?.scalar, after: .text(item))
         return try aim(Self.typing(moving), at: element, read: read, click: click, accessible: true, readBack: readBack)
     }
 
@@ -930,16 +918,16 @@ extension ActStep {
         tried: [Delivery.Attempt] = [],
     ) throws(ApplicationFailure) -> Plan {
         let keyed: Course = .posting(route: .process(receiver: element.actualProcess), inputs: typed, readBack: readBack)
-        guard read.element.facts[kAXFocusedAttribute]?.bool != true else { return (read.element.window, keyed, tried) }
-        let window: AXUIElement? = read.element.facts[kAXWindowAttribute]?.element.map { id in read.handles[id] }
+        guard read.element.facts[.focused]?.bool != true else { return (read.element.window, keyed, tried) }
+        let window: AXUIElement? = read.element.facts[.window]?.element.map { id in read.handles[id] }
         let main: AXError =
             try window.map { window throws(ApplicationFailure) -> AXError in
-                try (accessible ? window.settable(kAXMainAttribute) : false) ? AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue) : .success
+                try (accessible ? window.settable(.main) : false) ? AXUIElementSetAttributeValue(window, NSAccessibility.Attribute.main.rawValue as CFString, kCFBooleanTrue) : .success
             } ?? .success
-        let written: AXError = accessible && main == .success ? AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) : main
+        let written: AXError = accessible && main == .success ? AXUIElementSetAttributeValue(element, NSAccessibility.Attribute.focused.rawValue as CFString, kCFBooleanTrue) : main
         let application: AXUIElement? = written == .success && accessible ? element.process.map(AXUIElementCreateApplication) : nil
-        let holder: AXUIElement? = try application?.elements(kAXFocusedUIElementAttribute).first
-        let editor: AXUIElement? = try holder?.elements(kAXParentAttribute).first
+        let holder: AXUIElement? = try application?.elements(.focusedUIElement).first
+        let editor: AXUIElement? = try holder?.elements(.parent).first
         guard ![holder, editor].compactMap(\.self).contains(where: { held in CFEqual(held, element) }) else {
             return (read.element.window, keyed, tried)
         }
@@ -1019,7 +1007,7 @@ extension ActStep {
                 let pending: Result<Plan, ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> Plan in
                     try await watch.perform(on: ref) { element throws(ApplicationFailure) in try plan(on: element, presented: false) }
                 }
-                let (through, opening): (Int?, String?) =
+                let (through, opening): (Int?, NSAccessibility.Action?) =
                     switch pending {
                         case .success(let read): (read.course[case: \.opening].map { _ in ref }, read.course[case: \.opening])
                         case .failure(let failure) where failure.reason.is(\.notOpen): (ref, nil)
@@ -1062,7 +1050,7 @@ extension ActStep {
                 var climbing: AXUIElement? = aimed == nil ? landing?.element : nil
                 while let current = climbing, aimed == nil {
                     aimed = await watch.reference(of: current)
-                    climbing = aimed == nil ? try current.elements(kAXParentAttribute).first : nil
+                    climbing = aimed == nil ? try current.elements(.parent).first : nil
                 }
                 let shown: CGWindowID? = landing?.number
                 let keyed: Bool = contact.is(\.key) || contact == .modifiers
@@ -1071,7 +1059,7 @@ extension ActStep {
                     ? try await watch.perform(on: nil) { (_: AXUIElement?) throws(ApplicationFailure) -> (CGWindowID?, pid_t?) in
                         let application: AXUIElement = AXUIElementCreateApplication(process)
                         do throws(ApplicationFailure) {
-                            return try (application.elements(kAXFocusedWindowAttribute).first?.window, application.elements(kAXFocusedUIElementAttribute).first?.actualProcess)
+                            return try (application.elements(.focusedWindow).first?.window, application.elements(.focusedUIElement).first?.actualProcess)
                         } catch let failure where failure.reason.is(\.unanswered) || failure.reason.is(\.unansweredMayHaveRun) {
                             return (nil, nil)
                         }
@@ -1091,14 +1079,14 @@ extension ActStep {
                 var meaning: AXUIElement? = plain ? landing?.element : nil
                 var (meant, effect): (AXUIElement?, Delivery.Resolved.Effect) = (nil, .pressed)
                 while let current = meaning, meant == nil {
-                    let read: Read = try current.element(reading: [kAXRoleAttribute, kAXParentAttribute])
-                    let takes: Bool = read.element.actions.contains(kAXPressAction) || read.element.role == kAXRowRole
-                    effect = read.element.actions.contains(kAXPressAction) ? .pressed : .selected
-                    let parent: AXUIElement? = read.element.facts[kAXParentAttribute]?.element.map { (id: Int) -> AXUIElement in read.handles[id] }
-                    (meaning, meant) = (takes || read.element.role.map([kAXWindowRole, kAXApplicationRole].contains) == true ? nil : parent, takes ? current : nil)
+                    let read: Read = try current.element()
+                    let takes: Bool = read.element.actions.contains(.press) || read.element.role == .row
+                    effect = read.element.actions.contains(.press) ? .pressed : .selected
+                    let parent: AXUIElement? = read.element.facts[.parent]?.element.map { (id: Int) -> AXUIElement in read.handles[id] }
+                    (meaning, meant) = (takes || read.element.role.map([NSAccessibility.Role.window, .application].contains) == true ? nil : parent, takes ? current : nil)
                 }
                 let named: Int? = if let meant { await watch.reference(of: meant) } else { nil }
-                let pressed: Plan? = if let meant, let named { try ActStep(action: .press(ref: named, action: kAXPressAction), from: from).plan(on: meant, presented: false) } else { nil }
+                let pressed: Plan? = if let meant, let named { try ActStep(action: .press(ref: named, action: .press), from: from).plan(on: meant, presented: false) } else { nil }
                 let answered: Bool = pressed.map { (pressed: Plan) -> Bool in pressed.course.is(\.proven) || pressed.course.is(\.answered) } == true
                 resolution = answered ? named.map { (ref: Int) -> Delivery.Resolved in Delivery.Resolved(ref: ref, effect: effect) } : nil
                 planned =
@@ -1108,8 +1096,8 @@ extension ActStep {
                         (window, .posting(route: route, inputs: [input], readBack: readBack), tried)
                     }
         }
-        let reading = { (attribute: String) async throws(ApplicationFailure) -> Fact.Scalar? in
-            try await watch.perform(on: action.ref) { element throws(ApplicationFailure) in try element?.read([attribute]).element.facts[attribute]?.scalar }
+        let reading = { (attribute: NSAccessibility.Attribute) async throws(ApplicationFailure) -> Fact.Scalar? in
+            try await watch.perform(on: action.ref) { element throws(ApplicationFailure) in try element?.fact(attribute)?.scalar }
         }
         let owner: pid_t? = planned.window.flatMap { (number: CGWindowID) -> pid_t? in windowDescription(of: number)?.owner }
         let foreign: Bool = owner.map { (owner: pid_t) -> Bool in owner != process } == true
@@ -1159,7 +1147,7 @@ extension ActStep {
                             await watch.prove(after: started.duration(to: clock.now))
                             return (.value, nil, nil)
                         case (false, true): return (undrawn, nil, nil)
-                        case (false, false): throw ApplicationFailure(subject: "\(attribute) after \(describe(placing: false))", reason: .readBack(read))
+                        case (false, false): throw ApplicationFailure(subject: "\(attribute.rawValue) after \(describe(placing: false))", reason: .readBack(read))
                     }
                 case .position(let before):
                     let answer: Duration = await watch.answerTime
@@ -1222,7 +1210,7 @@ extension ActStep {
                 case .change: (barred ? nil : pictured, barred)
                 case .posting, .value, .position: (nil, false)
             }
-        let values: AsyncStream<Void>? = if case .position = readBack { watch.notices(of: kAXValueChangedNotification) } else { nil }
+        let values: AsyncStream<Void>? = if case .position = readBack { watch.notices(of: .valueChanged) } else { nil }
         let pressing: Bool = inputs.contains { (input: Input) -> Bool in input.contact.is(\.button) }
         var tried: [Delivery.Attempt] = planned.tried
         var thrown: ApplicationFailure?
@@ -1328,39 +1316,45 @@ extension ActStep {
         revealing: Bool,
     ) throws(ApplicationFailure) -> (sample: Input.Sample, window: CGWindowID?, tried: [Delivery.Attempt], scrolled: Delivery.Scrolled?) {
         guard let element else { throw ApplicationFailure(subject: "reference \(ref)", reason: .notOpen(nearest: [])) }
-        let bars: [String] = [kAXHorizontalScrollBarAttribute, kAXVerticalScrollBarAttribute]
-        let aimed: CGRect? = try element.read(frameAttributes).element.frame
-        var (next, scrolled): (AXUIElement?, Delivery.Scrolled?) = (try element.elements(kAXParentAttribute).first, nil)
+        let bars: [NSAccessibility.Attribute] = [.horizontalScrollBar, .verticalScrollBar]
+        let aimed: CGRect? = try element.element().element.frame
+        var (next, scrolled): (AXUIElement?, Delivery.Scrolled?) = (try element.elements(.parent).first, nil)
         while let current = next, let aimed, scrolled == nil {
-            let area: Read = try current.read([kAXRoleAttribute, kAXParentAttribute, kAXFrameAttribute, contentSizeAttribute] + bars)
-            let frame: CGRect? = area.element.role == kAXScrollAreaRole ? area.element.frame : nil
-            let content: CGSize? = area.element.facts[contentSizeAttribute]?.size
+            let area: Read = try current.element()
+            let frame: CGRect? = area.element.role == .scrollArea ? area.element.frame : nil
+            let content: CGSize? = area.element.facts[.contentSize]?.size
             let shown: Bool = frame.map { (frame: CGRect) -> Bool in frame.contains(CGPoint(x: aimed.midX, y: aimed.midY)) } ?? true
             let moved: [Double?] = try bars.indices.map { (axis: Int) throws(ApplicationFailure) -> Double? in
                 guard !shown, let frame, let content, let bar = area.element.facts[bars[axis]]?.element.map({ (id: Int) -> AXUIElement in area.handles[id] }) else { return nil }
                 let (start, size, extent, center): (Double, Double, Double, Double) =
                     axis == 0 ? (frame.minX, frame.width, content.width, aimed.midX) : (frame.minY, frame.height, content.height, aimed.midY)
-                guard extent > size, let value = try bar.read([kAXValueAttribute]).element.facts[kAXValueAttribute]?.number else { return nil }
+                guard extent > size, let value = try bar.fact(.value)?.number else { return nil }
                 let goal: Double = min(max((center - start + value * (extent - size) - size / 2) / (extent - size), 0), 1)
-                let answer: AXError = AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, goal as NSNumber)
-                return answer == .success ? try bar.read([kAXValueAttribute]).element.facts[kAXValueAttribute]?.number : nil
+                let answer: AXError = AXUIElementSetAttributeValue(bar, NSAccessibility.Attribute.value.rawValue as CFString, goal as NSNumber)
+                return answer == .success ? try bar.fact(.value)?.number : nil
             }
-            let parent: AXUIElement? = area.element.facts[kAXParentAttribute]?.element.map { (id: Int) -> AXUIElement in area.handles[id] }
+            let parent: AXUIElement? = area.element.facts[.parent]?.element.map { (id: Int) -> AXUIElement in area.handles[id] }
             (next, scrolled) = (
                 moved.contains { (value: Double?) -> Bool in value != nil } ? nil : parent,
                 moved.contains { (value: Double?) -> Bool in value != nil } ? Delivery.Scrolled(horizontal: moved[0], vertical: moved[1], rows: nil, showing: []) : nil,
             )
         }
-        let read = try element.element(reading: frameAttributes)
-        let revealed: AXError = revealing && read.element.actions.contains(kAXShowAlternateUIAction) ? AXUIElementPerformAction(element, kAXShowAlternateUIAction as CFString) : .success
+        let read = try element.element()
+        let revealed: AXError =
+            revealing && read.element.actions.contains(.showAlternateUI) ? AXUIElementPerformAction(element, NSAccessibility.Action.showAlternateUI.rawValue as CFString) : .success
         guard let point = read.element.activation ?? read.element.frame.map({ frame in CGPoint(x: frame.midX, y: frame.midY) }) else {
             throw ApplicationFailure(subject: "position of \(element.name)", reason: .absent)
         }
         let tried: [Delivery.Attempt] =
             revealed == .success
             ? []
-            : [Delivery.Attempt(route: .accessibility, failure: ApplicationFailure(revealed, subject: "\(kAXShowAlternateUIAction) on \(element.name)", process: element.process, call: .action))]
-        return (Input.Sample(at: SIMD2(point.x, point.y), pressure: nil, tilt: nil), read.element.window, tried, scrolled)
+            : [
+                Delivery.Attempt(
+                    route: .accessibility,
+                    failure: ApplicationFailure(revealed, subject: "\(NSAccessibility.Action.showAlternateUI.rawValue) on \(element.name)", process: element.process, call: .action),
+                )
+            ]
+        return (Input.Sample(at: SIMD2(point.x, point.y), pressure: nil, tilt: nil), read.element.window ?? element.window, tried, scrolled)
     }
 }
 
@@ -1377,10 +1371,10 @@ extension Fact.Scalar {
 
 extension AXUIElement {
     fileprivate func menus() throws(ApplicationFailure) -> [AXUIElement] {
-        try elements(kAXChildrenAttribute).map { child throws(ApplicationFailure) -> [AXUIElement] in
-            switch try child.read([kAXRoleAttribute]).element.role {
-                case .some(kAXMenuRole), .some(kAXListRole): [child]
-                case .some(kAXScrollAreaRole): try child.menus()
+        try elements(.children).map { child throws(ApplicationFailure) -> [AXUIElement] in
+            switch try child.element().element.role {
+                case .some(.menu), .some(.list): [child]
+                case .some(.scrollArea): try child.menus()
                 case .some, .none: []
             }
         }

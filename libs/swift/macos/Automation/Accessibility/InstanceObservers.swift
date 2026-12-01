@@ -198,8 +198,8 @@ package actor InstanceObservers {
             )
             guard answer == .success, let observer = created else { return .failure(ApplicationFailure(answer, subject: subject, process: host)) }
             let application: AXUIElement = AXUIElementCreateApplication(host)
-            let refused: AXError? = [kAXLayoutChangedNotification, kAXUIElementDestroyedNotification].map { notification in
-                unsafe AXObserverAddNotification(observer, application, notification as CFString, refcon.toOpaque())
+            let refused: AXError? = [NSAccessibility.Notification.layoutChanged, .uiElementDestroyed].map { notification in
+                unsafe AXObserverAddNotification(observer, application, notification.rawValue as CFString, refcon.toOpaque())
             }
             .first { registered in registered != .success }
             guard let refused else {
@@ -239,7 +239,6 @@ package actor InstanceObservers {
                         uniqueKeysWithValues: instances.map { (instance: Instance) -> (Instance, InstanceState) in
                             let activity = InstanceState.Activity(
                                 status: instance.application.isFinishedLaunching ? .responding : .launching,
-                                pendingEventAge: nil,
                                 active: instance.application.isActive,
                                 windows: windows[instance.process.pid, default: []],
                                 usage: nil,

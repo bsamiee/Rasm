@@ -10,12 +10,6 @@ const Report = Schema.Struct({
     url: Schema.URLFromString,
     kind: Schema.Literals(['crash', 'hang', 'diag', 'spin']),
     date: Schema.DateTimeUtcFromString,
-    pid: Schema.Int,
-    launched: Schema.optionalKey(Schema.DateTimeUtcFromString),
-    name: Schema.optionalKey(Schema.String),
-    executable: Schema.optionalKey(Schema.String),
-    coalition: Schema.optionalKey(Schema.String),
-    bundleIdentifier: Schema.optionalKey(Schema.String),
     event: Schema.optionalKey(Schema.String),
     exception: Schema.optionalKey(Schema.Struct({ type: Schema.String, signal: Schema.optionalKey(Schema.String), subtype: Schema.optionalKey(Schema.String), message: Schema.optionalKey(Schema.String), rawCodes: Schema.Finite.pipe(Schema.Array, Schema.optionalKey) })),
     termination: Schema.optionalKey(
@@ -28,9 +22,6 @@ const Report = Schema.Struct({
             details: Schema.String.pipe(Schema.Array, Schema.optionalKey),
         }),
     ),
-    applicationSpecificInformation: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
-    virtualMemoryRegionInfo: Schema.optionalKey(Schema.String),
-    faultingThread: Schema.Struct({ image: Schema.optionalKey(Schema.String), imageOffset: Schema.Finite, symbol: Schema.optionalKey(Schema.String), symbolLocation: Schema.optionalKey(Schema.Finite) }).pipe(Schema.Array, Schema.optionalKey),
 });
 const ended = {
     detail: Schema.Literals(['memory', 'codeSigning', 'decryption']).pipe(Schema.Array, Schema.optionalKey),
@@ -45,7 +36,6 @@ const State = Object.assign(
         Schema.TaggedStruct('running', {
             active: Schema.Boolean,
             status: Status,
-            pendingEventAge: Schema.optionalKey(Schema.DurationFromMillis),
             usage: Schema.optionalKey(ApplicationFailure.read(Schema.Struct({ cause: Schema.Literals(['running', 'runnable', 'paging', 'reading', 'writing', 'idle']), duration: Schema.DurationFromMillis, ...spent, end: Usage }))),
             windows: Schema.Array(
                 Schema.Struct({

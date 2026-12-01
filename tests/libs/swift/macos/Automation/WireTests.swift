@@ -1,4 +1,4 @@
-@unsafe @preconcurrency import ApplicationServices
+import AppKit
 import CoreGraphics
 import CustomDump
 import Encoding
@@ -115,8 +115,7 @@ struct WireTests {
     @Test
     func keysEachSiblingByTheFirstKeyNoSiblingLeftAtItsLevelShares() {
         let steps: [Locator.Step] = Locator.Step.distinguish([
-            (role: kAXButtonRole, keys: [.identifier(value: "save"), .label(value: "save"), .sole]), (role: kAXButtonRole, keys: [.label(value: "save"), .sole]),
-            (role: kAXButtonRole, keys: [.sole]),
+            (role: .button, keys: [.identifier(value: "save"), .label(value: "save"), .sole]), (role: .button, keys: [.label(value: "save"), .sole]), (role: .button, keys: [.sole]),
         ])
         expectNoDifference(steps.map(\.key), [.identifier(value: "save"), .label(value: "save"), .sole])
     }
@@ -124,7 +123,7 @@ struct WireTests {
     @Test
     func printsTwoDocumentsOfOneTypeAsThatTypeAloneWhileTheirStepsStayApart() throws {
         let urls: [URL] = ["A", "B"].map { name in URL(filePath: "/Users/Shared").appending(component: name).appendingPathExtension(for: .plainText) }
-        let locators: [Locator] = Locator.Step.distinguish(urls.map { url in (role: kAXWindowRole, keys: [.document(at: url), .sole]) }).map { step in Locator(steps: [step]) }
+        let locators: [Locator] = Locator.Step.distinguish(urls.map { url in (role: NSAccessibility.Role.window, keys: [.document(at: url), .sole]) }).map { step in Locator(steps: [step]) }
         #expect(locators[0] != locators[1])
         expectNoDifference(try locators.map { locator in try locator.text() }, Array(repeating: #"[{"key":{"document":{"type":"public.plain-text"}},"role":"AXWindow"}]"#, count: 2))
     }

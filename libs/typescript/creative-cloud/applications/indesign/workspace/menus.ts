@@ -32,7 +32,6 @@ const describe = Effect.fn('describe')(function* ({ within }: Parameters<Source[
                                 Array.map(({ constructorName, name, visible }): InterfaceDescription['containers'][number]['controls'][number] => ({
                                     locator: Array.append(panelRoot, [constructorName, name] as const),
                                     kind: 'toggle',
-                                    role: constructorName,
                                     label: { text: name },
                                     value: { _tag: 'bool', value: visible },
                                 })),
@@ -41,7 +40,7 @@ const describe = Effect.fn('describe')(function* ({ within }: Parameters<Source[
                         {
                             locator: menuRoot,
                             kind: 'menuBar',
-                            controls: Array.map(Array.dedupe(menuActions.everyItem().area), (area): InterfaceDescription['containers'][number]['controls'][number] => ({ locator: areaAt(area), kind: 'item', role: menuActions.constructorName, label: { text: area }, opens: levelAt(area) })),
+                            controls: Array.map(Array.dedupe(menuActions.everyItem().area), (area): InterfaceDescription['containers'][number]['controls'][number] => ({ locator: areaAt(area), kind: 'item', label: { text: area }, opens: levelAt(area) })),
                         },
                     ],
                 }),
@@ -65,7 +64,6 @@ const describe = Effect.fn('describe')(function* ({ within }: Parameters<Source[
                             (action): InterfaceDescription['containers'][number]['controls'][number] => ({
                                 locator: Array.append(areaAt(area), [action.constructorName, action.toSpecifier()] as const),
                                 kind: 'item',
-                                role: action.constructorName,
                                 label: { text: action.name },
                                 ...(Option.isSome(unavailable(action, 'enabled', false)) ? {} : { enabled: action.enabled, ...(action.checked ? { mark: '✓' } : {}) }),
                             }),

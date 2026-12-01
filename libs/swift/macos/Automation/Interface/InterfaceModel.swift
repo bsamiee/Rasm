@@ -9,8 +9,8 @@ import SPI
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let recognizedAttribute: String = "recognized"
-private let keyEquivalentAttribute: String = "keyEquivalent"
+private let recognizedAttribute = NSAccessibility.Attribute(rawValue: "recognized")
+private let keyEquivalentAttribute = NSAccessibility.Attribute(rawValue: "keyEquivalent")
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -92,44 +92,43 @@ struct Control: Encodable, Equatable, Sendable {
             }
         }
 
-        var defaultActions: Set<String> {
+        var defaultActions: Set<NSAccessibility.Action> {
             switch self {
-                case .action, .multi, .row, .region: [kAXPressAction, kAXPickAction, kAXConfirmAction]
-                case .text, .label: [kAXPressAction, kAXPickAction]
-                case .item: [kAXPressAction, kAXPickAction, kAXConfirmAction, kAXCancelAction]
-                case .toggle, .choice, .number, .measure, .color, .date: [kAXPressAction, kAXPickAction, kAXConfirmAction, kAXIncrementAction, kAXDecrementAction]
+                case .action, .multi, .row, .region: [.press, .pick, .confirm]
+                case .text, .label: [.press, .pick]
+                case .item: [.press, .pick, .confirm, .cancel]
+                case .toggle, .choice, .number, .measure, .color, .date: [.press, .pick, .confirm, .increment, .decrement]
             }
         }
 
-        private static let roles: [String: Self] = [
-            kAXMenuBarItemRole: .item, kAXMenuItemRole: .item, kAXCheckBoxRole: .toggle, kAXRadioButtonRole: .toggle, kAXDisclosureTriangleRole: .toggle, kAXTextFieldRole: .text,
-            kAXTextAreaRole: .text, kAXPopUpButtonRole: .choice, kAXComboBoxRole: .choice, kAXRadioGroupRole: .choice, kAXTabGroupRole: .choice, kAXTableRole: .multi,
-            kAXOutlineRole: .multi, kAXListRole: .multi, kAXBrowserRole: .multi, kAXGridRole: .multi, kAXRowRole: .row, kAXSliderRole: .number, kAXIncrementorRole: .number,
-            kAXValueIndicatorRole: .number, kAXLevelIndicatorRole: .number, kAXProgressIndicatorRole: .number, kAXBusyIndicatorRole: .number, kAXRelevanceIndicatorRole: .number,
-            kAXSplitterRole: .number, kAXColorWellRole: .color, kAXDateFieldRole: .date, kAXTimeFieldRole: .date, NSAccessibility.Role.dateTimeAreaRole.rawValue: .date,
-            kAXMenuButtonRole: .action,
+        private static let roles: [NSAccessibility.Role: Self] = [
+            .menuBarItem: .item, .menuItem: .item, .checkBox: .toggle, .radioButton: .toggle, .disclosureTriangle: .toggle, .textField: .text, .textArea: .text, .popUpButton: .choice,
+            .comboBox: .choice, .radioGroup: .choice, .tabGroup: .choice, .table: .multi, .outline: .multi, .list: .multi, .browser: .multi, .grid: .multi, .row: .row, .slider: .number,
+            .incrementor: .number, .valueIndicator: .number, .levelIndicator: .number, .progressIndicator: .number, .busyIndicator: .number, .relevanceIndicator: .number,
+            .splitter: .number, .colorWell: .color, NSAccessibility.Role(rawValue: kAXDateFieldRole): .date, NSAccessibility.Role(rawValue: kAXTimeFieldRole): .date,
+            .dateTimeAreaRole: .date, .menuButton: .action,
         ]
 
-        private static let subroles: [String: Self] = [kAXSwitchSubrole: .toggle, kAXToggleSubrole: .toggle, kAXSearchFieldSubrole: .text, kAXSecureTextFieldSubrole: .text]
+        private static let subroles: [NSAccessibility.Subrole: Self] = [.switch: .toggle, .toggle: .toggle, .searchField: .text, .secureTextField: .text]
 
         init?(_ element: Element, measured: Bool) {
-            let role: String = element.role ?? kAXUnknownRole
-            let value: Fact? = element.facts[kAXValueAttribute]
-            let bare: Bool = element.children.isEmpty && value == nil && element.label == nil && element.frame != nil && element.actions.allSatisfy { action in action == kAXShowMenuAction }
-            let subrole: Self? = element.text(kAXSubroleAttribute).flatMap { (name: String) -> Self? in Self.subroles[name] }
-            let worded: Bool = element.text(kAXValueAttribute)?.unicodeScalars.contains { scalar in !scalar.properties.isWhitespace && scalar.properties.generalCategory != .privateUse } == true
+            let role: NSAccessibility.Role = element.role ?? .unknown
+            let value: Fact? = element.facts[.value]
+            let bare: Bool = element.children.isEmpty && value == nil && element.label == nil && element.frame != nil && element.actions.allSatisfy { action in action == .showMenu }
+            let subrole: Self? = element.subrole.flatMap { (subrole: NSAccessibility.Subrole) -> Self? in Self.subroles[subrole] }
+            let worded: Bool = element.text(.value)?.unicodeScalars.contains { scalar in !scalar.properties.isWhitespace && scalar.properties.generalCategory != .privateUse } == true
             let kind: Self? =
                 switch (Self.roles[role], subrole) {
-                    case (.item, _) where role == kAXMenuItemRole && element.label == nil: nil
+                    case (.item, _) where role == .menuItem && element.label == nil: nil
                     case (.item, _): .item
-                    case (_, _) where measured && (role == kAXTextFieldRole || role == kAXButtonRole): .measure
+                    case (_, _) where measured && (role == .textField || role == .button): .measure
                     case (_, .some(let kind)), (.some(let kind), .none): kind
-                    case (.none, .none) where value?.number != nil && (role == kAXGroupRole || role == kAXUnknownRole): .number
+                    case (.none, .none) where value?.number != nil && (role == .group || role == .unknown): .number
                     case (.none, .none) where value?.date != nil: .date
-                    case (.none, .none) where element.actions.contains(kAXIncrementAction): .number
+                    case (.none, .none) where element.actions.contains(.increment): .number
                     case (.none, .none) where element.actions.contains(where: Self.action.defaultActions.contains): .action
-                    case (.none, .none) where role == kAXStaticTextRole && worded && element.frame?.isEmpty == false: .label
-                    case (.none, .none) where role == kAXUnknownRole && bare: .region
+                    case (.none, .none) where role == .staticText && worded && element.frame?.isEmpty == false: .label
+                    case (.none, .none) where role == .unknown && bare: .region
                     case (.none, .none): nil
                 }
             guard let kind else { return nil }
@@ -143,8 +142,14 @@ struct Control: Encodable, Equatable, Sendable {
     }
 
     struct Label: Encodable, Equatable, Sendable {
+        enum Source: String, Encodable, Sendable {
+            case value
+            case roleDescription
+            case recognized
+        }
+
         let text: String
-        let attribute: String
+        let source: Source?
     }
 
     struct Option: Encodable, Equatable, Sendable {
@@ -184,10 +189,10 @@ struct Control: Encodable, Equatable, Sendable {
         case ascending
         case descending
 
-        init?(_ direction: String?) {
+        init?(_ direction: NSAccessibility.SortDirectionValue?) {
             switch direction {
-                case .some(kAXAscendingSortDirectionValue): self = .ascending
-                case .some(kAXDescendingSortDirectionValue): self = .descending
+                case .some(NSAccessibility.SortDirectionValue.ascending): self = .ascending
+                case .some(NSAccessibility.SortDirectionValue.descending): self = .descending
                 case .some, .none: return nil
             }
         }
@@ -214,8 +219,9 @@ struct Control: Encodable, Equatable, Sendable {
     let ref: Int
     let locator: Locator
     let kind: Kind
-    let role: String
-    let subrole: String?
+    let role: NSAccessibility.Role
+    let subrole: NSAccessibility.Subrole?
+    let group: Bool?
     let label: Label?
     let labels: [String]?
     let section: String?
@@ -256,7 +262,7 @@ struct Control: Encodable, Equatable, Sendable {
     let current: Current?
 
     private enum CodingKeys: CodingKey {
-        case ref, locator, kind, role, subrole, label, labels, section, value, settable, enabled, focused, selected, help, frame, positional, range, mark, shortcut, keyEquivalent, opens, separated,
+        case ref, locator, kind, group, label, labels, section, value, settable, enabled, focused, selected, help, frame, positional, range, mark, shortcut, keyEquivalent, opens, separated,
             alternate, placeholder, level, index, expanded, actions, alternateUIVisible, disclosedBy, total, sort, column, scroll, selectedTextRanges, numberOfCharacters,
             insertionPointLineNumber, runs, invalid, required, current
     }
@@ -285,29 +291,28 @@ struct Container: Encodable, Equatable, Sendable {
             }
         }
 
-        private static let roles: [String: Self] = [
-            kAXMenuBarRole: .menuBar, kAXMenuRole: .menu, kAXSheetRole: .sheet, kAXPopoverRole: .popover, kAXDrawerRole: .drawer, kAXToolbarRole: .toolbar,
-            NSAccessibility.Role.webAreaRole.rawValue: .web, kAXLayoutAreaRole: .panel,
+        private static let roles: [NSAccessibility.Role: Self] = [
+            .menuBar: .menuBar, .menu: .menu, .sheet: .sheet, .popover: .popover, .drawer: .drawer, .toolbar: .toolbar, .webAreaRole: .web, .layoutArea: .panel,
         ]
 
-        private static let subroles: [String: Self] = [
-            kAXDialogSubrole: .dialog, kAXSystemDialogSubrole: .dialog, kAXApplicationDialogSubrole: .dialog, kAXApplicationAlertDialogSubrole: .dialog, kAXFloatingWindowSubrole: .panel,
-            kAXSystemFloatingWindowSubrole: .panel,
+        private static let subroles: [NSAccessibility.Subrole: Self] = [
+            .dialog: .dialog, .systemDialog: .dialog, NSAccessibility.Subrole(rawValue: kAXApplicationDialogSubrole): .dialog,
+            NSAccessibility.Subrole(rawValue: kAXApplicationAlertDialogSubrole): .dialog, .floatingWindow: .panel, .systemFloatingWindow: .panel,
         ]
 
         init?(_ element: Element, root: Bool, in hierarchy: Hierarchy) {
-            guard element.role != kAXApplicationRole else { return nil }
-            let byRole: Self? = element.role.flatMap { (role: String) -> Self? in Self.roles[role] }
-            let bySubrole: Self? = element.text(kAXSubroleAttribute).flatMap { (subrole: String) -> Self? in Self.subroles[subrole] }
+            guard element.role != .application else { return nil }
+            let byRole: Self? = element.role.flatMap { (role: NSAccessibility.Role) -> Self? in Self.roles[role] }
+            let bySubrole: Self? = element.subrole.flatMap { (subrole: NSAccessibility.Subrole) -> Self? in Self.subroles[subrole] }
             let stated: Self? = byRole ?? bySubrole
             let kind: Self? =
-                switch (stated, root, element.flag(kAXModalAttribute) == true) {
+                switch (stated, root, element.flag(.modal) == true) {
                     case (.menuBar, true, _): hierarchy.extras == element.id ? .statusItem : .menuBar
                     case (.menu, true, _), (.sheet, _, _), (.popover, _, _), (.drawer, _, _), (.toolbar, _, _), (.web, _, _): stated
                     case (_, true, true): hierarchy.regular ? .dialog : .prompt
                     case (.dialog, _, false), (.dialog, false, true): .dialog
                     case (.panel, true, _): .panel
-                    case (.panel, false, _) where element.role == kAXLayoutAreaRole && !element.children.isEmpty: .panel
+                    case (.panel, false, _) where element.role == .layoutArea && !element.children.isEmpty: .panel
                     case (_, true, _): .window
                     case (_, false, _): nil
                 }
@@ -337,13 +342,15 @@ struct Container: Encodable, Equatable, Sendable {
     let `default`: Int?
     let cancel: Int?
     let close: Int?
+    let windowButtons: [Int]?
     let text: [String]
     let truncated: Bool
     let unreadable: Bool
     var controls: [Control]
 
     private enum CodingKeys: CodingKey {
-        case ref, locator, kind, title, help, document, edited, fullScreen, loaded, loadingProgress, window, frame, layer, closed, modal, asking, focused, `default`, cancel, close, text, truncated
+        case ref, locator, kind, title, help, document, edited, fullScreen, loaded, loadingProgress, window, frame, layer, closed, modal, asking, focused, `default`, cancel, close, windowButtons,
+            text, truncated
         case unreadable
     }
 }
@@ -460,81 +467,69 @@ package struct InterfaceModel: Encodable, Sendable {
 
 extension Element {
     fileprivate var label: Control.Label? {
-        let attributes: [String] = [kAXTitleAttribute, kAXDescriptionAttribute, recognizedAttribute, userInputLabelsAttribute, kAXFilenameAttribute]
+        let attributes: [NSAccessibility.Attribute] = [.title, .description, recognizedAttribute, .userInputLabels, .filename]
         return attributes.lazy.compactMap { attribute in labelled(attribute) }.first
     }
 
-    fileprivate var inputLabels: [String] { facts[userInputLabelsAttribute]?.list?.compactMap(\.text).filter { text in !text.isEmpty } ?? [] }
+    fileprivate var inputLabels: [String] { facts[.userInputLabels]?.list?.compactMap(\.text).filter { text in !text.isEmpty } ?? [] }
 
-    var supplementary: (read: [String], counted: [String], settable: [String]) {
-        switch (Control.Kind(self, measured: false), role, text(kAXSubroleAttribute)) {
-            case (.number, _, _): ([kAXMinValueAttribute, kAXMaxValueAttribute, kAXValueIncrementAttribute, kAXValueWrapsAttribute], [], [])
-            case (.multi, _, _): ([kAXVisibleRowsAttribute, kAXVisibleChildrenAttribute, kAXHeaderAttribute, kAXVisibleColumnsAttribute], [kAXRowsAttribute], [])
-            case (.row, _, _):
-                ([kAXDisclosingAttribute, kAXDisclosureLevelAttribute, kAXIndexAttribute, kAXURLAttribute, kAXFilenameAttribute, kAXDisclosedByRowAttribute, kAXAlternateUIVisibleAttribute], [], [])
-            case (.text, _, _): ([kAXSelectedTextRangeAttribute, kAXSelectedTextRangesAttribute, kAXNumberOfCharactersAttribute, kAXInsertionPointLineNumberAttribute], [], [kAXValueAttribute])
-            case (.choice, kAXTabGroupRole, _): ([kAXTabsAttribute], [], [])
-            case (.item, kAXMenuItemRole, _): ([kAXMenuItemPrimaryUIElementAttribute], [], [])
-            case (_, kAXColumnRole, _): ([kAXHeaderAttribute, kAXIndexAttribute], [], [])
-            case (_, kAXCellRole, _): ([kAXColumnIndexRangeAttribute], [], [])
-            case (_, kAXScrollAreaRole, _): ([kAXVerticalScrollBarAttribute, kAXHorizontalScrollBarAttribute, contentSizeAttribute], [], [])
-            case (_, NSAccessibility.Role.webAreaRole.rawValue, _): ([kAXLoadedAttribute, kAXLoadingProgressAttribute], [], [])
-            case (_, _, kAXSortButtonSubrole): ([kAXSortDirectionAttribute], [], [])
-            case (_, _, kAXCloseButtonSubrole): ([kAXEditedAttribute], [], [])
-            case (_, _, _): ([], [], [])
-        }
-    }
-
-    fileprivate var optionText: String? { label?.text ?? text(kAXValueAttribute) }
+    fileprivate var optionText: String? { label?.text ?? text(.value) }
 
     fileprivate var statesSelection: Bool {
-        let subroles: [String] = [NSAccessibility.Subrole.segment.rawValue, NSAccessibility.Subrole.tabButtonSubrole.rawValue]
-        return role == kAXRadioButtonRole || text(kAXSubroleAttribute).map(subroles.contains) == true
+        let subroles: [NSAccessibility.Subrole] = [.segment, .tabButtonSubrole]
+        return role == .radioButton || subrole.map(subroles.contains) == true
     }
 
     var children: [Int] {
         switch role {
-            case kAXTableRole, kAXOutlineRole: facts[kAXVisibleRowsAttribute].map { rows in rows.elements + columns } ?? facts[kAXChildrenAttribute]?.elements ?? []
-            case kAXListRole: (facts[kAXVisibleChildrenAttribute] ?? facts[kAXChildrenAttribute])?.elements ?? []
-            case kAXColumnRole: []
-            default: facts[kAXChildrenAttribute]?.elements ?? []
+            case .some(.table), .some(.outline): facts[.visibleRows].map { rows in rows.elements + columns } ?? facts[.children]?.elements ?? []
+            case .some(.list): (facts[.visibleChildren] ?? facts[.children])?.elements ?? []
+            case .some(.column): []
+            case .some, .none: facts[.children]?.elements ?? []
         }
     }
 
-    var columns: [Int] { (facts[kAXHeaderAttribute]?.elements ?? []) + (facts[kAXVisibleColumnsAttribute]?.elements ?? []) }
+    var columns: [Int] { (facts[.header]?.elements ?? []) + (facts[.visibleColumns]?.elements ?? []) }
 
     func children(paging page: Hierarchy.Page?) -> [Int] { page.flatMap { (page: Hierarchy.Page) -> [Int]? in page.multi == id ? page.rows + columns : nil } ?? children }
 
     func rowLabel(over cells: [Self], in held: [Int: Self]) -> Control.Label? {
-        ([self] + cells).lazy.compactMap { (shown: Self) -> Control.Label? in shown.label ?? shown.caption(in: held) ?? shown.labelled(kAXValueAttribute) }.first
+        ([self] + cells).lazy.compactMap { (shown: Self) -> Control.Label? in shown.label ?? shown.caption(in: held) ?? shown.labelled(.value) }.first
     }
 
-    fileprivate func labelled(_ attribute: String) -> Control.Label? {
+    fileprivate func labelled(_ attribute: NSAccessibility.Attribute) -> Control.Label? {
         let stated: [Fact] = facts[attribute].map { fact in fact.list ?? [fact] } ?? []
-        return stated.lazy.compactMap(\.text).first { text in !text.isEmpty }.map { text in Control.Label(text: text, attribute: attribute) }
+        let source: Control.Label.Source? =
+            switch attribute {
+                case .value: .value
+                case .roleDescription: .roleDescription
+                case recognizedAttribute: .recognized
+                default: nil
+            }
+        return stated.lazy.compactMap(\.text).first { text in !text.isEmpty }.map { text in Control.Label(text: text, source: source) }
     }
 
     fileprivate func caption(in held: [Int: Element]) -> Control.Label? {
-        let titled: Element? = facts[kAXTitleUIElementAttribute]?.element.flatMap { title in held[title] }
-        return (titled?.text(kAXValueAttribute) ?? titled?.text(kAXTitleAttribute)).map { text in Control.Label(text: text, attribute: kAXTitleUIElementAttribute) }
+        let titled: Element? = facts[.titleUIElement]?.element.flatMap { title in held[title] }
+        return (titled?.text(.value) ?? titled?.text(.title)).map { text in Control.Label(text: text, source: nil) }
     }
 
-    func flag(_ attribute: String) -> Bool? { facts[attribute]?.bool ?? facts[attribute]?.integer.map { value in value != 0 } }
+    func flag(_ attribute: NSAccessibility.Attribute) -> Bool? { facts[attribute]?.bool ?? facts[attribute]?.integer.map { value in value != 0 } }
 
     fileprivate func tabs(in held: [Int: Element]) -> [Element] {
-        let stated: [Element] = (facts[kAXTabsAttribute]?.elements ?? []).compactMap { (tab: Int) -> Element? in held[tab] }
+        let stated: [Element] = (facts[.tabs]?.elements ?? []).compactMap { (tab: Int) -> Element? in held[tab] }
         let selecting: [Element] = children.compactMap { (child: Int) -> Element? in held[child] }.filter(\.statesSelection)
         return stated.isEmpty ? selecting : stated
     }
 
-    fileprivate func identify(by label: Control.Label?, redacting withheld: [(name: String, url: URL)]) -> (role: String, keys: [Locator.Step.Key]) {
-        let document: Locator.Step.Key? = text(kAXDocumentAttribute).flatMap(URL.init(string:)).map(Locator.Step.Key.document(at:))
+    fileprivate func identify(by label: Control.Label?, redacting withheld: [(name: String, url: URL)]) -> (role: NSAccessibility.Role, keys: [Locator.Step.Key]) {
+        let document: Locator.Step.Key? = text(.document).flatMap(URL.init(string:)).map(Locator.Step.Key.document(at:))
         let keys: [Locator.Step.Key?] = [
-            (text(kAXIdentifierAttribute) ?? text(kAXDOMIdentifierAttribute)).map(Locator.Step.Key.identifier),
+            (text(.identifier) ?? text(NSAccessibility.Attribute(rawValue: kAXDOMIdentifierAttribute))).map(Locator.Step.Key.identifier),
             document,
             document == nil ? label.flatMap { label in .label(folding: label.text) } : nil,
         ]
-        return (role: role ?? kAXUnknownRole, keys: keys.compactMap { key in key?.redacting(withheld) } + [.sole])
+        return (role: role ?? .unknown, keys: keys.compactMap { key in key?.redacting(withheld) } + [.sole])
     }
 }
 
@@ -549,40 +544,42 @@ extension InterfaceModel {
             let column: CGFloat? = recognized.map { (line: RecognizedLine) -> (shared: Int, edge: CGFloat) in
                 (shared: recognized.count(where: { (other: RecognizedLine) -> Bool in abs(other.frame.minX - line.frame.minX) < line.frame.height }), edge: line.frame.minX)
             }.max { first, second in (first.shared, second.edge) < (second.shared, first.edge) }?.edge
-            let lines: [(facts: [String: Fact], frame: CGRect, section: String?)] = recognized.reduce(
-                into: (section: String?.none, members: [(facts: [String: Fact], frame: CGRect, section: String?)]())
+            let lines: [(facts: [NSAccessibility.Attribute: Fact], frame: CGRect, section: String?)] = recognized.reduce(
+                into: (section: String?.none, members: [(facts: [NSAccessibility.Attribute: Fact], frame: CGRect, section: String?)]())
             ) { walk, line in
                 let heading: Bool = line.isTitle || column.map { edge in line.frame.minX < edge - line.frame.height } == true
                 if heading { walk.section = line.text }
-                let facts: [String: Fact?] = [
-                    kAXRoleAttribute: .text(value: heading ? kAXStaticTextRole : kAXMenuItemRole),
-                    (heading ? kAXValueAttribute : recognizedAttribute): .text(value: line.text),
-                    kAXEnabledAttribute: heading ? nil : Fact.bool(value: line.enabled),
+                let facts: [NSAccessibility.Attribute: Fact?] = [
+                    .role: .text(value: (heading ? NSAccessibility.Role.staticText : .menuItem).rawValue),
+                    (heading ? .value : recognizedAttribute): .text(value: line.text),
+                    .enabled: heading ? nil : Fact.bool(value: line.enabled),
                     keyEquivalentAttribute: heading ? nil : line.keyEquivalentTranscript.map(Fact.text(value:)),
                 ]
                 walk.members.append((facts: facts.compactMapValues(\.self), frame: line.frame, section: heading ? nil : walk.section))
             }.members
             let menu: Bool = flyouts.contains(row.number)
-            let members: [(facts: [String: Fact], frame: CGRect, section: String?)] = menu ? lines : [(facts: [:], frame: row.frame, section: nil)]
+            let members: [(facts: [NSAccessibility.Attribute: Fact], frame: CGRect, section: String?)] = menu ? lines : [(facts: [:], frame: row.frame, section: nil)]
             let sections: [Fact] = members.enumerated().compactMap { offset, member in
                 member.section.map { section in Fact.record(fields: [sectionObjectKey: .element(id: id - 1 - offset), sectionDescriptionKey: .text(value: section)]) }
             }
             let listed: [Fact] = members.indices.map { (index: Int) -> Fact in .element(id: id - 1 - index) }
-            let content: [String: Fact] = [kAXChildrenAttribute: .list(values: listed), sectionsAttribute: .list(values: sections)]
-            let window: [String: Fact?] = [
-                kAXRoleAttribute: .text(value: menu ? kAXMenuRole : kAXWindowRole), kAXTitleAttribute: row.title.map(Fact.text(value:)), kAXFrameAttribute: .rect(value: row.frame),
+            let content: [NSAccessibility.Attribute: Fact] = [.children: .list(values: listed), .sections: .list(values: sections)]
+            let window: [NSAccessibility.Attribute: Fact?] = [
+                .role: .text(value: (menu ? NSAccessibility.Role.menu : .window).rawValue), .title: row.title.map(Fact.text(value:)), .position: .point(value: row.frame.origin),
+                .size: .size(value: row.frame.size),
             ]
             let host: Element? = unreadable[row.number].flatMap { host in read[host] }
-            let framed: [String: Fact] = window.compactMapValues { (fact: Fact?) -> Fact? in fact }.merging(content) { (stated: Fact, _: Fact) -> Fact in stated }
+            let framed: [NSAccessibility.Attribute: Fact] = window.compactMapValues { (fact: Fact?) -> Fact? in fact }.merging(content) { (stated: Fact, _: Fact) -> Fact in stated }
             let synthetic = Element(id: id, facts: framed, actions: [], window: row.number)
             let head: Element =
                 host.map { (host: Element) -> Element in
-                    let facts: [String: Fact] = host.facts.merging(content) { (_: Fact, drawn: Fact) -> Fact in drawn }
-                    return Element(id: host.id, facts: facts, actions: host.actions, window: host.window, descriptions: host.descriptions, counts: host.counts, settable: host.settable)
+                    var hosted: Element = host
+                    hosted.facts.merge(content) { (_: Fact, drawn: Fact) -> Fact in drawn }
+                    return hosted
                 } ?? synthetic
             let shown: [Element] = members.enumerated().map { offset, member -> Element in
-                let facts: [String: Fact] = member.facts.merging([kAXFrameAttribute: .rect(value: member.frame)]) { (stated: Fact, _: Fact) -> Fact in stated }
-                return Element(id: id - 1 - offset, facts: facts, actions: [], window: row.number)
+                let placed: [NSAccessibility.Attribute: Fact] = [.position: .point(value: member.frame.origin), .size: .size(value: member.frame.size)]
+                return Element(id: id - 1 - offset, facts: member.facts.merging(placed) { (stated: Fact, _: Fact) -> Fact in stated }, actions: [], window: row.number)
             }
             return (head: head, members: shown, hosted: host != nil)
         }
@@ -591,7 +588,7 @@ extension InterfaceModel {
         let held: [Int: Element] = read.merging(drawnPairs) { (_: Element, drawn: Element) -> Element in drawn }
         let regionHeads: Set<Int> = Set(regions.map(\.head.id))
         let home: URL = .homeDirectory
-        let documents: OrderedSet<URL> = OrderedSet(hierarchy.documents + held.values.compactMap { (element: Element) -> URL? in element.text(kAXDocumentAttribute).flatMap(URL.init(string:)) })
+        let documents: OrderedSet<URL> = OrderedSet(hierarchy.documents + held.values.compactMap { (element: Element) -> URL? in element.text(.document).flatMap(URL.init(string:)) })
         let places: [(text: String, url: URL)] =
             documents.flatMap { (url: URL) -> [(text: String, url: URL)] in [(text: url.lastPathComponent, url: url), (text: url.deletingPathExtension().lastPathComponent, url: url)] }
             + [(text: home.lastPathComponent, url: home), (text: NSUserName(), url: home)]
@@ -610,7 +607,7 @@ extension InterfaceModel {
             walked.merge(children.map { child in (child, id) }) { first, _ in first }
             pending += children.reversed()
         }
-        let parents: [Int: Int] = held.compactMapValues { (element: Element) -> Int? in element.facts[kAXParentAttribute]?.element.flatMap { parent in held[parent]?.id } }
+        let parents: [Int: Int] = held.compactMapValues { (element: Element) -> Int? in element.facts[.parent]?.element.flatMap { parent in held[parent]?.id } }
             .merging(walked) { stated, _ in stated }
         let kinds: [Int: Container.Kind] = held.compactMapValues { (element: Element) -> Container.Kind? in Container.Kind(element, root: roots.contains(element.id), in: hierarchy) }
         let lineage: [Int: (owner: Int?, inner: [Int])] = held.mapValues { (element: Element) -> (owner: Int?, inner: [Int]) in
@@ -629,7 +626,7 @@ extension InterfaceModel {
         let siblings: [[Element]] = Array(Dictionary(grouping: containers.map(\.element)) { (element: Element) -> Int? in owners[element.id] }.values)
         let placed: [Int: Locator.Step] = Dictionary(
             uniqueKeysWithValues: siblings.flatMap { (group: [Element]) -> [(Int, Locator.Step)] in
-                let keyed: [(role: String, keys: [Locator.Step.Key])] = group.map { (sibling: Element) -> (role: String, keys: [Locator.Step.Key]) in
+                let keyed: [(role: NSAccessibility.Role, keys: [Locator.Step.Key])] = group.map { (sibling: Element) -> (role: NSAccessibility.Role, keys: [Locator.Step.Key]) in
                     sibling.identify(by: sibling.label, redacting: withheld)
                 }
                 return Array(zip(group.map(\.id), Locator.Step.distinguish(keyed)))
@@ -647,11 +644,11 @@ extension InterfaceModel {
             ZeroOrMore(.whitespace)
             CharacterClass(.digit, .whitespace, .anyOf(".,+-")).inverted
         }
-        let measured: Set<Int> = Set(hierarchy.elements.compactMap { element in element.text(kAXValueAttribute)?.prefixMatch(of: unit).map { _ in element.id } })
-        let titles: Set<Int> = Set(hierarchy.elements.compactMap { element in element.facts[kAXTitleUIElementAttribute]?.element.flatMap { title in title == parents[element.id] ? nil : title } })
+        let measured: Set<Int> = Set(hierarchy.elements.compactMap { element in element.text(.value)?.prefixMatch(of: unit).map { _ in element.id } })
+        let titles: Set<Int> = Set(hierarchy.elements.compactMap { element in element.facts[.titleUIElement]?.element.flatMap { title in title == parents[element.id] ? nil : title } })
         let truncated: Set<Int> = Set(hierarchy.truncated)
         let sections: [Int: String] = Dictionary(
-            held.values.flatMap { (element: Element) -> [Fact] in element.facts[sectionsAttribute]?.list ?? [] }.compactMap { (section: Fact) -> (Int, String)? in
+            held.values.flatMap { (element: Element) -> [Fact] in element.facts[.sections]?.list ?? [] }.compactMap { (section: Fact) -> (Int, String)? in
                 let fields: [String: Fact] = section.record ?? [:]
                 return fields[sectionObjectKey]?.element.flatMap { object in fields[sectionDescriptionKey]?.text.map { name in (object, name) } }
             }
@@ -661,41 +658,41 @@ extension InterfaceModel {
         let own: [Int: Control.Kind] = Dictionary(
             uniqueKeysWithValues: operable.compactMap { member in Control.Kind(member, measured: measured.contains(member.id)).map { kind in (member.id, kind) } }
         )
-        let items: [(Int, Control.Kind)] = operable.filter { member in member.role == kAXListRole && own[member.id] == .multi }
+        let items: [(Int, Control.Kind)] = operable.filter { member in member.role == .list && own[member.id] == .multi }
             .flatMap { (member: Element) -> [Int] in member.children(paging: hierarchy.page) }.map { item in (item, Control.Kind.row) }
         let classes: [Int: Control.Kind] = own.merging(items) { kind, _ in kind }
-        let marked: Set<Int> = Set(operable.filter { member in member.text(kAXValueAttribute) != nil && !measured.contains(member.id) }.map(\.id))
+        let marked: Set<Int> = Set(operable.filter { member in member.text(.value) != nil && !measured.contains(member.id) }.map(\.id))
         let tabs: [Int: Int] = Dictionary(
             operable.flatMap { (member: Element) -> [(Int, Int)] in
-                let listed: [Element] = member.role == kAXTabGroupRole ? member.tabs(in: held) : []
+                let listed: [Element] = member.role == .tabGroup ? member.tabs(in: held) : []
                 return listed.map { (tab: Element) -> (Int, Int) in (tab.id, member.id) }
             }
         ) { first, _ in first }
-        let columns: [Int: [Element]] = Dictionary(grouping: operable.filter { member in member.role == kAXColumnRole }) { column in parents[column.id] ?? column.id }
+        let columns: [Int: [Element]] = Dictionary(grouping: operable.filter { member in member.role == .column }) { column in parents[column.id] ?? column.id }
         let headers: [Int: [Int: String]] = columns.mapValues { (columns: [Element]) -> [Int: String] in
             Dictionary(
                 columns.compactMap { (column: Element) -> (Int, String)? in
-                    column.facts[kAXIndexAttribute]?.integer.flatMap { index in
-                        column.facts[kAXHeaderAttribute]?.element.flatMap { header in held[header]?.label }.map { label in (index, label.text) }
+                    column.facts[.index]?.integer.flatMap { index in
+                        column.facts[.header]?.element.flatMap { header in held[header]?.label }.map { label in (index, label.text) }
                     }
                 }
             ) { first, _ in first }
         }
         let headed: [Int: String] = Dictionary(
             uniqueKeysWithValues: operable.compactMap { (cell: Element) -> (Int, String)? in
-                guard cell.role == kAXCellRole, let index = cell.facts[kAXColumnIndexRangeAttribute]?.range?.location, let table = parents[cell.id].flatMap({ row in parents[row] }) else { return nil }
+                guard cell.role == .cell, let index = cell.facts[.columnIndexRange]?.range?.location, let table = parents[cell.id].flatMap({ row in parents[row] }) else { return nil }
                 return headers[table]?[index].map { header in (cell.id, header) }
             }
         )
         let placements: [(element: Element, parent: Int?, consumer: Int?, column: String?)] = operable.map { member in
             let inner: [Int] = lineage[member.id]?.inner ?? []
             let parent: Int? = zip([member.id] + inner, inner).lazy.compactMap { (below: Int, scope: Int) -> Int? in
-                classes[scope] == .row ? scope : held[below]?.role == kAXMenuRole ? walked[below].flatMap { (opener: Int) -> Int? in classes[opener] == nil ? nil : opener } : nil
+                classes[scope] == .row ? scope : held[below]?.role == .menu ? walked[below].flatMap { (opener: Int) -> Int? in classes[opener] == nil ? nil : opener } : nil
             }.first
             let consumer: Int? =
                 inner.first { (scope: Int) -> Bool in
-                    let role: String? = held[scope]?.role
-                    return classes[scope] == .choice && role != kAXTabGroupRole || role == kAXScrollBarRole || scope == parent && classes[member.id] == nil
+                    let role: NSAccessibility.Role? = held[scope]?.role
+                    return classes[scope] == .choice && role != .tabGroup || role == .scrollBar || scope == parent && classes[member.id] == nil
                 } ?? tabs[member.id]
             return (element: member, parent: parent, consumer: consumer, column: inner.lazy.compactMap { scope in headed[scope] }.first)
         }
@@ -710,9 +707,9 @@ extension InterfaceModel {
             consumed.contains(member.id) ? nil : classes[member.id].map { kind in (element: member, kind: kind) }
         }
         let taken: Set<Int> = consumed.union(classified.map(\.element.id))
-        let candidates: [Element] = classified.filter { entry in entry.element.statesSelection || entry.kind == .action && entry.element.role == kAXButtonRole }.map(\.element)
+        let candidates: [Element] = classified.filter { entry in entry.element.statesSelection || entry.kind == .action && entry.element.role == .button }.map(\.element)
         let sets: [[Element]] = Dictionary(grouping: candidates) { (element: Element) -> Int in parents[element.id] ?? element.id }.values.flatMap { (siblings: [Element]) -> [[Element]] in
-            Dictionary(grouping: siblings) { (sibling: Element) -> String? in sibling.role }.values.filter { (set: [Element]) -> Bool in
+            Dictionary(grouping: siblings) { (sibling: Element) -> NSAccessibility.Role? in sibling.role }.values.filter { (set: [Element]) -> Bool in
                 set.count > 1 && (set.first?.statesSelection == true || set.count(where: { (member: Element) -> Bool in marked.contains(member.id) }) == 1)
             }
         }
@@ -721,12 +718,12 @@ extension InterfaceModel {
         let entries: [(element: Element, kind: Control.Kind, set: [Element]?, label: Control.Label?)] = classified.compactMap { element, kind in
             guard !followers.contains(element.id) else { return nil }
             let caption: Control.Label? = element.caption(in: held)
-            let fallback: [String] =
+            let fallback: [NSAccessibility.Attribute] =
                 switch (kind, element.role) {
                     case (.row, _), (.label, _): []
-                    case (.multi, _), (.region, _): [kAXHelpAttribute]
-                    case (.action, kAXStaticTextRole): [kAXValueAttribute, kAXHelpAttribute]
-                    case (.action, _), (.toggle, _), (.choice, _), (.number, _), (.measure, _), (.text, _), (.color, _), (.date, _), (.item, _): [kAXHelpAttribute, kAXRoleDescriptionAttribute]
+                    case (.multi, _), (.region, _): [.help]
+                    case (.action, .some(.staticText)): [.value, .help]
+                    case (.action, _), (.toggle, _), (.choice, _), (.number, _), (.measure, _), (.text, _), (.color, _), (.date, _), (.item, _): [.help, .roleDescription]
                 }
             let cell: Control.Label? = element.rowLabel(over: beneath[element.id] ?? [], in: held)
             let named: Control.Label? = kind == .label ? nil : element.label ?? caption ?? fallback.lazy.compactMap(element.labelled).first
@@ -739,19 +736,19 @@ extension InterfaceModel {
         .flatMap { owner, group -> [(owner: Int, element: Element, kind: Control.Kind, set: [Element]?, label: Control.Label?, locator: Locator)] in
             let counts: [Locator.Step: Int] = Dictionary(
                 group.compactMap { entry -> (Locator.Step, Int)? in
-                    entry.label.flatMap { label in Locator.Step.Key.label(folding: label.text) }.map { key in (Locator.Step(role: entry.element.role ?? kAXUnknownRole, key: key), 1) }
+                    entry.label.flatMap { label in Locator.Step.Key.label(folding: label.text) }.map { key in (Locator.Step(role: (entry.element.role ?? .unknown).rawValue, key: key), 1) }
                 },
                 uniquingKeysWith: +,
             )
             let named: [(element: Element, kind: Control.Kind, set: [Element]?, label: Control.Label?)] = group.map { element, kind, set, label in
                 let key: Locator.Step.Key? = label.flatMap { label in .label(folding: label.text) }
-                let shared: Bool = key.map { key in counts[Locator.Step(role: element.role ?? kAXUnknownRole, key: key), default: 0] > 1 } == true
-                return (element: element, kind: kind, set: set, label: shared ? element.labelled(kAXHelpAttribute) ?? label : label)
+                let shared: Bool = key.map { key in counts[Locator.Step(role: (element.role ?? .unknown).rawValue, key: key), default: 0] > 1 } == true
+                return (element: element, kind: kind, set: set, label: shared ? element.labelled(.help) ?? label : label)
             }
             let steps: [Locator.Step] = Locator.Step.distinguish(
-                named.map { entry -> (role: String, keys: [Locator.Step.Key]) in
+                named.map { entry -> (role: NSAccessibility.Role, keys: [Locator.Step.Key]) in
                     let keys: [Locator.Step.Key] = [entry.label.flatMap { label in Locator.Step.Key.label(folding: label.text)?.redacting(withheld) }].compactMap(\.self) + [.members]
-                    return entry.set == nil ? entry.element.identify(by: entry.label, redacting: withheld) : (role: entry.element.role ?? kAXUnknownRole, keys: keys)
+                    return entry.set == nil ? entry.element.identify(by: entry.label, redacting: withheld) : (role: entry.element.role ?? .unknown, keys: keys)
                 }
             )
             return zip(named, steps).compactMap { entry, step in
@@ -762,7 +759,9 @@ extension InterfaceModel {
             scopes.map { scope in (scope.element.id, intern(scope.locator)) } + addressed.map { entry in (entry.element.id, intern(entry.locator)) }
         ) { first, _ in first }
         let separators: Set<Int> = Set(
-            operable.filter { (member: Element) -> Bool in member.role == kAXMenuItemRole && member.label == nil && member.children.isEmpty && member.flag(kAXEnabledAttribute) == false }.map(\.id)
+            operable.filter { (member: Element) -> Bool in
+                member.role == NSAccessibility.Role.menuItem && member.label == nil && member.children.isEmpty && member.flag(NSAccessibility.Attribute.enabled) == false
+            }.map(\.id)
         )
         let separated: Set<Int> = Set(
             Set(separators.compactMap { separator in parents[separator] }).compactMap { parent in held[parent]?.children }.flatMap { (siblings: [Int]) -> [Int] in
@@ -774,146 +773,149 @@ extension InterfaceModel {
             let menus: [Element] = element.children.compactMap { child in held[child] }
             let opened: (ref: Int, element: Int)? = zip(
                 menus,
-                Locator.Step.distinguish(menus.map { (menu: Element) -> (role: String, keys: [Locator.Step.Key]) in menu.identify(by: menu.label, redacting: withheld) }),
+                Locator.Step.distinguish(menus.map { (menu: Element) -> (role: NSAccessibility.Role, keys: [Locator.Step.Key]) in menu.identify(by: menu.label, redacting: withheld) }),
             )
-            .first { (menu: Element, _: Locator.Step) -> Bool in menu.role == kAXMenuRole }.map { (menu: Element, keyed: Locator.Step) -> (ref: Int, element: Int) in
+            .first { (menu: Element, _: Locator.Step) -> Bool in menu.role == .menu }.map { (menu: Element, keyed: Locator.Step) -> (ref: Int, element: Int) in
                 (ref: intern(locator.appending(keyed)), element: menu.id)
             }
             let opens: Int? = opened?.ref
-            let disclosable: Bool = beneath[element.id]?.contains { cell in cell.role == kAXDisclosureTriangleRole } == true
-            let role: String = element.role ?? kAXUnknownRole
-            let opensMenu: Bool = opens != nil || role == kAXPopUpButtonRole || role == kAXComboBoxRole || role == kAXMenuButtonRole
-            let controlsOther: Bool = element.facts[kAXLinkedUIElementsAttribute]?.elements.isEmpty == false
-            let expandable: Bool = opensMenu || controlsOther || kind == .row || role == kAXDisclosureTriangleRole
-            let disclosing: Bool? = kind == .row ? element.flag(kAXDisclosingAttribute).flatMap { (open: Bool) -> Bool? in open || disclosable ? open : nil } : nil
+            let disclosable: Bool = beneath[element.id]?.contains { cell in cell.role == .disclosureTriangle } == true
+            let role: NSAccessibility.Role = element.role ?? .unknown
+            let opensMenu: Bool = opens != nil || role == .popUpButton || role == .comboBox || role == .menuButton
+            let controlsOther: Bool = element.facts[.linkedUIElements]?.elements.isEmpty == false
+            let expandable: Bool = opensMenu || controlsOther || kind == .row || role == .disclosureTriangle
+            let disclosing: Bool? = kind == .row ? element.flag(.disclosing).flatMap { (open: Bool) -> Bool? in open || disclosable ? open : nil } : nil
             let listed: [Element] =
-                switch (set, element.role) {
+                switch (set, role) {
                     case (.some(let members), _): members
-                    case (.none, kAXTabGroupRole): element.tabs(in: held)
-                    case (.none, kAXRadioGroupRole): element.children.compactMap { child in held[child] }
-                    case (.none, kAXPopUpButtonRole), (.none, kAXComboBoxRole):
-                        (inside[element.id] ?? []).filter { option in option.children.isEmpty && option.role != kAXButtonRole && option.optionText != nil }
+                    case (.none, .tabGroup): element.tabs(in: held)
+                    case (.none, .radioGroup): element.children.compactMap { child in held[child] }
+                    case (.none, .popUpButton), (.none, .comboBox):
+                        (inside[element.id] ?? []).filter { option in option.children.isEmpty && option.role != .button && option.optionText != nil }
                     case (.none, _): []
                 }
             let optionRefs: [Int] = Locator.Step.distinguish(
-                listed.map { option in (role: option.role ?? kAXUnknownRole, keys: [option.optionText.flatMap(Locator.Step.Key.label(folding:))?.redacting(withheld)].compactMap(\.self)) }
+                listed.map { option in (role: option.role ?? .unknown, keys: [option.optionText.flatMap(Locator.Step.Key.label(folding:))?.redacting(withheld)].compactMap(\.self)) }
             ).map { step in intern(locator.appending(step)) }
-            let area: Element? = parents[element.id].flatMap { parent in held[parent] }.flatMap { parent in parent.role == kAXScrollAreaRole ? parent : nil }
+            let area: Element? = parents[element.id].flatMap { parent in held[parent] }.flatMap { parent in parent.role == .scrollArea ? parent : nil }
             let room: (content: CGSize, shown: CGSize)? = area.flatMap { (area: Element) -> (content: CGSize, shown: CGSize)? in
-                guard let content = area.facts[contentSizeAttribute]?.size, let shown = area.frame?.size else { return nil }
+                guard let content = area.facts[.contentSize]?.size, let shown = area.frame?.size else { return nil }
                 return (content, shown)
             }
-            let bars: [Double?] = [(kAXHorizontalScrollBarAttribute, \CGSize.width), (kAXVerticalScrollBarAttribute, \CGSize.height)].map {
-                (attribute: String, axis: KeyPath<CGSize, CGFloat>) -> Double? in
+            let bars: [Double?] = [(NSAccessibility.Attribute.horizontalScrollBar, \CGSize.width), (.verticalScrollBar, \CGSize.height)].map {
+                (attribute: NSAccessibility.Attribute, axis: KeyPath<CGSize, CGFloat>) -> Double? in
                 guard room.map({ (room: (content: CGSize, shown: CGSize)) -> Bool in room.content[keyPath: axis] > room.shown[keyPath: axis] }) != false else { return nil }
-                return area?.facts[attribute]?.element.flatMap { (bar: Int) -> Double? in held[bar]?.facts[kAXValueAttribute]?.number }
+                return area?.facts[attribute]?.element.flatMap { (bar: Int) -> Double? in held[bar]?.facts[.value]?.number }
             }
-            let universal: [String] = [kAXRaiseAction, NSAccessibility.Action.scrollToVisibleAction.rawValue]
-            let unstated: Set<String> = kind.defaultActions.union(opensMenu ? universal : universal + [kAXShowMenuAction])
-            let stated: [String] = element.actions.filter { (action: String) -> Bool in !unstated.contains(action) }
-            let actions: [String] = stated.map { (action: String) -> String in element.descriptions[action] ?? action }
-            let ranges: [Fact] = element.facts[kAXSelectedTextRangesAttribute]?.list ?? element.facts[kAXSelectedTextRangeAttribute].map { (range: Fact) -> [Fact] in [range] } ?? []
-            let characters: Int = element.facts[kAXNumberOfCharactersAttribute]?.integer ?? Int.max
+            let universal: [NSAccessibility.Action] = [.raise, .scrollToVisibleAction]
+            let unstated: Set<NSAccessibility.Action> = kind.defaultActions.union(opensMenu ? universal : universal + [.showMenu])
+            let stated: [NSAccessibility.Action] = element.actions.filter { (action: NSAccessibility.Action) -> Bool in !unstated.contains(action) }
+            let actions: [String] = stated.map { (action: NSAccessibility.Action) -> String in element.descriptions[action] ?? action.rawValue }
+            let ranges: [Fact] = element.facts[.selectedTextRanges]?.list ?? element.facts[.selectedTextRange].map { (range: Fact) -> [Fact] in [range] } ?? []
+            let characters: Int = element.facts[.numberOfCharacters]?.integer ?? Int.max
             let textRanges: [Control.TextRange] = ranges.compactMap { (fact: Fact) -> Control.TextRange? in
                 fact.range.flatMap { (range: (location: Int, length: Int)) -> Control.TextRange? in
                     let stated: Bool = range.location >= 0 && range.location != NSNotFound && range.length >= 0 && range.length <= characters - range.location
                     return stated ? Control.TextRange(location: range.location, length: range.length) : nil
                 }
             }
-            let rowCount: Int? = element.facts[kAXARIARowCountAttribute]?.integer.flatMap { (count: Int) -> Int? in count >= 0 ? count : nil }
+            let rowCount: Int? = element.facts[NSAccessibility.Attribute(rawValue: kAXARIARowCountAttribute)]?.integer.flatMap { (count: Int) -> Int? in count >= 0 ? count : nil }
             let options: [Control.Option] = zip(listed, optionRefs).compactMap { option, ref in
-                option.optionText.map { text in Control.Option(label: text, ref: ref, help: option.text(kAXHelpAttribute)) }
+                option.optionText.map { text in Control.Option(label: text, ref: ref, help: option.text(.help)) }
             }
             let selection: Element? = listed.first { (option: Element) -> Bool in
-                option.statesSelection ? option.facts[kAXValueAttribute]?.number == 1 || option.flag(kAXSelectedAttribute) == true : marked.contains(option.id)
+                option.statesSelection ? option.facts[.value]?.number == 1 || option.flag(.selected) == true : marked.contains(option.id)
             }
             let chosen: Element? =
-                switch (set, element.role) {
-                    case (.none, kAXTabGroupRole): element.facts[kAXValueAttribute]?.element.flatMap { tab in held[tab] } ?? selection
-                    case (.some, _), (.none, kAXRadioGroupRole): selection
+                switch (set, role) {
+                    case (.none, .tabGroup): element.facts[.value]?.element.flatMap { tab in held[tab] } ?? selection
+                    case (.some, _), (.none, .radioGroup): selection
                     case (.none, _): nil
                 }
-            let read: Fact? = element.facts[kAXValueAttribute].flatMap { fact in fact.elements.isEmpty ? fact : nil }
+            let read: Fact? = element.facts[.value].flatMap { fact in fact.elements.isEmpty ? fact : nil }
             let value: Fact? =
                 switch (kind, chosen) {
                     case (.choice, .some(let option)): option.optionText.map(Fact.text(value:))
-                    case (.text, _) where element.text(kAXSubroleAttribute) == kAXSecureTextFieldSubrole: nil
+                    case (.text, _) where element.subrole == .secureTextField: nil
                     case (.toggle, _), (.choice, _), (.number, _), (.measure, _), (.color, _), (.date, _), (.text, _), (.label, _): read
-                    case (.row, _), (.item, _): element.facts[kAXURLAttribute]
+                    case (.row, _), (.item, _): element.facts[.url]
                     case (.action, _), (.multi, _), (.region, _): nil
                 }
             let selected: Control.Evidence? =
                 switch (kind, set?.first?.statesSelection) {
                     case (.choice, false): .marked
                     case (.choice, _) where value != nil: .attribute
-                    case (.row, _) where element.flag(kAXSelectedAttribute) == true: .attribute
+                    case (.row, _) where element.flag(.selected) == true: .attribute
                     case (_, _): nil
                 }
             let range = Control.Range(
-                minimum: element.facts[kAXMinValueAttribute]?.number,
-                maximum: element.facts[kAXMaxValueAttribute]?.number,
-                step: element.facts[kAXValueIncrementAttribute]?.number,
-                wraps: element.flag(kAXValueWrapsAttribute),
+                minimum: element.facts[.minValue]?.number,
+                maximum: element.facts[.maxValue]?.number,
+                step: element.facts[.valueIncrement]?.number,
+                wraps: element.flag(NSAccessibility.Attribute(rawValue: kAXValueWrapsAttribute)),
             )
-            let mask = AXMenuItemModifiers(rawValue: UInt32(clamping: element.facts[kAXMenuItemCmdModifiersAttribute]?.integer ?? 0))
+            let mask = AXMenuItemModifiers(rawValue: UInt32(clamping: element.facts[NSAccessibility.Attribute(rawValue: kAXMenuItemCmdModifiersAttribute)]?.integer ?? 0))
             let key: Key? =
-                element.facts[kAXMenuItemCmdGlyphAttribute]?.integer.flatMap(Key.Special.init(glyph:)).map(Key.special)
-                ?? element.facts[kAXMenuItemCmdVirtualKeyAttribute]?.integer.flatMap { code in CGKeyCode(exactly: code) }.map(Key.code)
-                ?? element.text(kAXMenuItemCmdCharAttribute).flatMap(\.first).map(Key.character)
+                element.facts[NSAccessibility.Attribute(rawValue: kAXMenuItemCmdGlyphAttribute)]?.integer.flatMap(Key.Special.init(glyph:)).map(Key.special)
+                ?? element.facts[NSAccessibility.Attribute(rawValue: kAXMenuItemCmdVirtualKeyAttribute)]?.integer.flatMap { code in CGKeyCode(exactly: code) }.map(Key.code)
+                ?? element.text(NSAccessibility.Attribute(rawValue: kAXMenuItemCmdCharAttribute)).flatMap(\.first).map(Key.character)
             let modifiers: [Modifier] = (mask.contains(.noCommand) ? [] : [.command]) + masks.filter { pair in mask.contains(pair.mask) }.map(\.modifier)
             let frames: [CGRect] = (set ?? [element]).compactMap { (shown: Element) -> CGRect? in
                 let ancestors: [Int] = Array(Swift.sequence(first: shown.id) { (id: Int) -> Int? in parents[id] }.dropFirst().prefix(held.count))
-                let areas: [CGRect] = ancestors.compactMap { (id: Int) -> CGRect? in held[id].flatMap { (scope: Element) -> CGRect? in scope.role == kAXScrollAreaRole ? scope.frame : nil } }
+                let areas: [CGRect] = ancestors.compactMap { (id: Int) -> CGRect? in held[id].flatMap { (scope: Element) -> CGRect? in scope.role == .scrollArea ? scope.frame : nil } }
                 let visible: CGRect? = shown.frame.map { (frame: CGRect) -> CGRect in areas.reduce(frame) { (cut: CGRect, area: CGRect) -> CGRect in cut.intersection(area) } }
                 return visible.flatMap { (frame: CGRect) -> CGRect? in frame.isEmpty ? nil : frame }
             }
             let inputs: [String] = element.inputLabels.filter { text in text != label?.text }
-            let primary: Int? = element.facts[kAXMenuItemPrimaryUIElementAttribute]?.element.flatMap { (item: Int) -> Int? in item == element.id ? nil : refs[item] }
+            let primary: Int? = element.facts[NSAccessibility.Attribute(rawValue: kAXMenuItemPrimaryUIElementAttribute)]?.element.flatMap { (item: Int) -> Int? in
+                item == element.id ? nil : refs[item]
+            }
             let control = Control(
                 ref: intern(locator),
                 locator: locator,
                 kind: kind,
-                role: element.role ?? kAXUnknownRole,
-                subrole: element.text(kAXSubroleAttribute),
+                role: role,
+                subrole: element.subrole,
+                group: role == .group ? true : nil,
                 label: label,
                 labels: inputs.isEmpty ? nil : inputs,
                 section: Swift.sequence(first: element.id) { child in parents[child] }.prefix(held.count).prefix { scope in scope != parentOf[element.id] }.lazy.compactMap { scope in sections[scope] }
                     .first,
                 value: value,
-                settable: element.settable[kAXValueAttribute],
-                enabled: element.flag(kAXEnabledAttribute),
-                focused: element.flag(kAXFocusedAttribute) == true || hierarchy.focused == element.id ? true : nil,
+                settable: element.settable,
+                enabled: element.flag(.enabled),
+                focused: element.flag(.focused) == true || hierarchy.focused == element.id ? true : nil,
                 selected: selected,
-                help: set == nil ? element.text(kAXHelpAttribute) : nil,
+                help: set == nil ? element.text(.help) : nil,
                 frame: frames.first.map { first in frames.dropFirst().reduce(first) { union, frame in union.union(frame) } },
                 positional: locator.positional,
                 options: options.isEmpty ? nil : options,
                 range: range.minimum == nil && range.maximum == nil && range.step == nil && range.wraps == nil ? nil : range,
-                mark: kind == .item ? element.text(kAXMenuItemMarkCharAttribute) : nil,
+                mark: kind == .item ? element.text(NSAccessibility.Attribute(rawValue: kAXMenuItemMarkCharAttribute)) : nil,
                 shortcut: kind == .item ? key.map { key in Control.Shortcut(key: key, modifiers: modifiers) } : nil,
                 keyEquivalent: element.text(keyEquivalentAttribute),
                 opens: opens,
                 separated: separated.contains(element.id) ? true : nil,
                 alternate: primary,
-                placeholder: element.text(kAXPlaceholderValueAttribute),
-                level: kind == .row ? element.facts[kAXDisclosureLevelAttribute]?.integer : nil,
-                index: kind == .row ? element.facts[kAXIndexAttribute]?.integer : nil,
+                placeholder: element.text(.placeholderValue),
+                level: kind == .row ? element.facts[.disclosureLevel]?.integer : nil,
+                index: kind == .row ? element.facts[.index]?.integer : nil,
                 parent: parentOf[element.id].flatMap { parent in refs[parent] },
-                expanded: expandable ? element.flag(kAXExpandedAttribute) ?? disclosing : nil,
+                expanded: expandable ? element.flag(.expanded) ?? disclosing : nil,
                 actions: actions.isEmpty ? nil : actions,
-                alternateUIVisible: element.actions.contains(kAXShowAlternateUIAction) ? element.flag(kAXAlternateUIVisibleAttribute) : nil,
-                disclosedBy: element.facts[kAXDisclosedByRowAttribute]?.element.flatMap { row in refs[row] },
-                total: kind == .multi ? rowCount ?? element.counts[kAXRowsAttribute] : nil,
-                sort: Control.Sort(element.text(kAXSortDirectionAttribute)),
+                alternateUIVisible: element.actions.contains(.showAlternateUI) ? element.flag(.alternateUIVisible) : nil,
+                disclosedBy: element.facts[.disclosedByRow]?.element.flatMap { row in refs[row] },
+                total: kind == .multi ? rowCount ?? element.facts[.rows]?.list?.count : nil,
+                sort: Control.Sort(element.text(.sortDirection).map(NSAccessibility.SortDirectionValue.init(rawValue:))),
                 column: columned[element.id],
-                scroll: area.map { area in Control.Scroll(contentSize: area.facts[contentSizeAttribute]?.size, horizontalScrollBar: bars[0], verticalScrollBar: bars[1]) },
+                scroll: area.map { area in Control.Scroll(contentSize: area.facts[.contentSize]?.size, horizontalScrollBar: bars[0], verticalScrollBar: bars[1]) },
                 selectedTextRanges: textRanges.isEmpty ? nil : textRanges,
-                numberOfCharacters: element.facts[kAXNumberOfCharactersAttribute]?.integer,
-                insertionPointLineNumber: element.facts[kAXInsertionPointLineNumberAttribute]?.integer.flatMap { line in line == NSNotFound ? nil : line },
+                numberOfCharacters: element.facts[.numberOfCharacters]?.integer,
+                insertionPointLineNumber: element.facts[.insertionPointLineNumber]?.integer.flatMap { line in line == NSNotFound ? nil : line },
                 runs: hierarchy.runs[element.id],
-                invalid: element.text(kAXInvalidAttribute).flatMap(Control.Invalid.init(rawValue:)),
-                required: element.flag(NSAccessibility.Attribute.required.rawValue),
-                current: element.text(kAXARIACurrentAttribute).flatMap(Control.Current.init(rawValue:)),
+                invalid: element.text(NSAccessibility.Attribute(rawValue: kAXInvalidAttribute)).flatMap(Control.Invalid.init(rawValue:)),
+                required: element.flag(.required),
+                current: element.text(NSAccessibility.Attribute(rawValue: kAXARIACurrentAttribute)).flatMap(Control.Current.init(rawValue:)),
             )
             return (
                 owner: owner, control: control,
@@ -937,37 +939,41 @@ extension InterfaceModel {
             let window: CGWindowID? = owned ?? enclosing?.number
             let row: InstanceState.Window? = window.flatMap { number in windowRows[number] }
             let title: String? = element.label?.text
-            let modal: Bool = element.flag(kAXModalAttribute) == true
-            let shownText: [String] = inner.filter { (member: Element) -> Bool in member.role == kAXStaticTextRole && !titles.contains(member.id) && !taken.contains(member.id) }
+            let modal: Bool = element.flag(.modal) == true
+            let shownText: [String] = inner.filter { (member: Element) -> Bool in member.role == .staticText && !titles.contains(member.id) && !taken.contains(member.id) }
                 .compactMap { (member: Element) -> String? in
-                    member.text(kAXValueAttribute).flatMap { (line: String) -> String? in
+                    member.text(.value).flatMap { (line: String) -> String? in
                         line == title || line.unicodeScalars.allSatisfy { scalar in scalar.properties.isWhitespace || scalar.properties.generalCategory == .privateUse } ? nil : line
                     }
                 }
             let cut: Bool = truncated.contains(element.id) || inner.contains { (member: Element) -> Bool in truncated.contains(member.id) }
-            let edited: Bool? = element.facts[kAXCloseButtonAttribute]?.element.flatMap { (button: Int) -> Bool? in held[button]?.flag(kAXEditedAttribute) }
+            let edited: Bool? = element.facts[.closeButton]?.element.flatMap { (button: Int) -> Bool? in held[button]?.flag(.edited) }
+            let buttons: [Int] = [NSAccessibility.Attribute.closeButton, .minimizeButton, .zoomButton, .fullScreenButton].compactMap { (attribute: NSAccessibility.Attribute) -> Int? in
+                element.facts[attribute]?.element.flatMap { button in refs[button] }
+            }
             return Container(
                 ref: intern(locator),
                 locator: locator,
                 kind: kind,
                 title: title,
-                help: element.text(kAXHelpAttribute),
-                document: element.text(kAXDocumentAttribute).flatMap(URL.init(string:)),
+                help: element.text(.help),
+                document: element.text(.document).flatMap(URL.init(string:)),
                 edited: edited,
-                fullScreen: element.flag(fullScreenAttribute),
-                loaded: element.flag(kAXLoadedAttribute),
-                loadingProgress: element.facts[kAXLoadingProgressAttribute]?.number,
+                fullScreen: element.flag(.fullScreen),
+                loaded: element.flag(NSAccessibility.Attribute(rawValue: kAXLoadedAttribute)),
+                loadingProgress: element.facts[NSAccessibility.Attribute(rawValue: kAXLoadingProgressAttribute)]?.number,
                 window: window,
                 frame: frame,
                 layer: row?.layer,
                 closed: closed,
                 modal: modal,
                 asking: modal || kind.asking(modal: modal) || row?.remote != nil,
-                focused: element.flag(kAXFocusedAttribute) ?? element.flag(kAXMainAttribute),
+                focused: element.flag(.focused) ?? element.flag(.main),
                 parent: owners[element.id].flatMap { owner in refs[owner] },
-                default: element.facts[kAXDefaultButtonAttribute]?.element.flatMap { button in refs[button] },
-                cancel: element.facts[kAXCancelButtonAttribute]?.element.flatMap { button in refs[button] },
-                close: element.facts[kAXCloseButtonAttribute]?.element.flatMap { button in refs[button] },
+                default: element.facts[.defaultButton]?.element.flatMap { button in refs[button] },
+                cancel: element.facts[.cancelButton]?.element.flatMap { button in refs[button] },
+                close: element.facts[.closeButton]?.element.flatMap { button in refs[button] },
+                windowButtons: buttons.isEmpty ? nil : buttons,
                 text: shownText,
                 truncated: cut,
                 unreadable: regionHeads.contains(element.id),

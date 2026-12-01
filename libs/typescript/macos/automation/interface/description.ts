@@ -52,7 +52,6 @@ const Locator = Schema.Struct({ key: Schema.Struct({ identifier: Schema.Struct({
 const Control = Element.cases.control.mapFields((fields) => ({
     ...Struct.omit(fields, ['_tag', 'ref', 'positional', 'alternate', 'disclosedBy', 'children']),
     locator: Locator,
-    label: Schema.optionalKey(Schema.Struct({ text: Schema.String })),
     opens: Schema.optionalKey(Locator),
     options: Element.cases.option.mapFields((stated) => ({ ...Struct.omit(stated, ['_tag', 'ref', 'children']), locator: Locator })).pipe(Schema.Array, Schema.optionalKey),
 }));
@@ -94,13 +93,12 @@ class InterfaceDescription extends Schema.Class<InterfaceDescription, { readonly
             const choice = Control.make({
                 locator: CHOICE,
                 kind: 'choice',
-                role: 'tool',
                 label: { text: 'tool' },
                 value: { _tag: 'text', value: Option.isSome(tools) ? tool.label : tool.id },
                 selected: 'attribute',
                 ...Option.getOrUndefined(Option.map(tools, (each) => ({ options: Array.map(each, ({ id, ...facts }) => ({ ...facts, ...(id === tool.id ? Struct.omit(tool, ['id']) : {}), locator: toolAt(id) })) }))),
             });
-            const region = Option.map(Option.flatten(viewed), ({ frame }) => Control.make({ locator: CANVAS, kind: 'region', role: 'canvas', label: { text: 'canvas' }, frame }));
+            const region = Option.map(Option.flatten(viewed), ({ frame }) => Control.make({ locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame }));
             return InterfaceDescription.make({ containers: [{ locator: TOOLBAR, kind: 'toolbar', controls: [choice, ...settings, ...Option.toArray(region)] }], pointer: now.pointer });
         });
         const take = (id: string) => Effect.flatMap(Effect.andThen(select(id), current), (taken) => (taken.id === id ? Effect.void : Unmatched.of({ subject: 'tool the host took', query: Option.some(id), candidates: [taken.id, taken.label] })));

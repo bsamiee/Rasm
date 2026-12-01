@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import OrderedCollections
@@ -8,7 +9,6 @@ struct Observation: Encodable, Sendable {
     struct Shape: Encodable, Equatable, Sendable {
         let kind: Control.Kind
         let role: String
-        let subrole: String?
         let label: Control.Label?
         let labels: [String]?
         let section: String?
@@ -26,8 +26,7 @@ struct Observation: Encodable, Sendable {
 
         init(_ control: Control, locator: (Int) -> Locator) {
             kind = control.kind
-            role = control.role
-            subrole = control.subrole
+            role = control.role.rawValue
             label = control.label
             labels = control.labels
             section = control.section

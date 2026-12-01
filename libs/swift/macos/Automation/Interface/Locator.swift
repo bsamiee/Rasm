@@ -1,3 +1,4 @@
+import AppKit
 import CasePaths
 import Encoding
 import Foundation
@@ -48,17 +49,17 @@ package struct Locator: Codable, Hashable, Sendable {
             }
         }
 
-        static func distinguish(_ siblings: [(role: String, keys: [Key])]) -> [Self] {
+        static func distinguish(_ siblings: [(role: NSAccessibility.Role, keys: [Key])]) -> [Self] {
             let keyed: [Int: Self] = Key.allCasePaths.reduce(into: [:]) { keyed, level in
                 let open: [(index: Int, step: Self)] = siblings.indices.compactMap { (index: Int) -> (index: Int, step: Self)? in
                     guard keyed[index] == nil, let key = siblings[index].keys.first(where: { (key: Key) -> Bool in key.is(level) }) else { return nil }
-                    return (index: index, step: Self(role: siblings[index].role, key: key))
+                    return (index: index, step: Self(role: siblings[index].role.rawValue, key: key))
                 }
                 let counts: [Self: Int] = Dictionary(open.map { entry in (entry.step, 1) }, uniquingKeysWith: +)
                 for entry in open where counts[entry.step] == 1 { keyed[entry.index] = entry.step }
             }
-            return siblings.indices.reduce(into: (steps: [Self](), reference: Self?.none, offsets: [String: Int]())) { walk, index in
-                let role: String = siblings[index].role
+            return siblings.indices.reduce(into: (steps: [Self](), reference: Self?.none, offsets: [NSAccessibility.Role: Int]())) { walk, index in
+                let role: NSAccessibility.Role = siblings[index].role
                 switch keyed[index] {
                     case .some(let step):
                         walk.steps.append(step)
@@ -66,7 +67,7 @@ package struct Locator: Codable, Hashable, Sendable {
                         walk.offsets = [:]
                     case .none:
                         walk.offsets[role, default: 0] += 1
-                        walk.steps.append(Self(role: role, key: .offset(from: walk.reference, by: walk.offsets[role, default: 0])))
+                        walk.steps.append(Self(role: role.rawValue, key: .offset(from: walk.reference, by: walk.offsets[role, default: 0])))
                 }
             }.steps
         }

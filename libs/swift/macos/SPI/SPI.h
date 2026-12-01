@@ -37,7 +37,6 @@ typedef struct SLSEventRecord SLSEventRecord;
 #define kAXSelectTextActivityFindAndReplace CFSTR("AXSelectTextActivityFindAndReplace")
 #define kAXSelectTextReplacementString CFSTR("AXSelectTextReplacementString")
 #define kAXSelectTextSearchStrings CFSTR("AXSelectTextSearchStrings")
-#define kAXFrameAttribute CFSTR("AXFrame")
 #define kAXManualAccessibilityAttribute CFSTR("AXManualAccessibility")
 #define kNSApplicationProcessSerialNumberHighKey CFSTR("NSApplicationProcessSerialNumberHigh")
 #define kNSApplicationProcessSerialNumberLowKey CFSTR("NSApplicationProcessSerialNumberLow")

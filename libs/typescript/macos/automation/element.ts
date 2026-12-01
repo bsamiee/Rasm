@@ -63,8 +63,7 @@ class Shortcut extends Schema.Opaque<Shortcut>()(
     }),
 ) {}
 const stated = {
-    subrole: Schema.String,
-    label: Schema.Struct({ text: Schema.String, attribute: Schema.Literals(['AXTitle', 'AXDescription', 'recognized', 'AXUserInputLabels', 'AXFilename', 'AXTitleUIElement', 'AXValue', 'AXHelp', 'AXRoleDescription']) }),
+    label: Schema.Struct({ text: Schema.String, source: Schema.optionalKey(Schema.Literals(['value', 'roleDescription', 'recognized'])) }),
     labels: Schema.Array(Schema.String),
     section: Schema.String,
     help: Schema.String,
@@ -78,10 +77,9 @@ const control = {
     ref: Ref,
     locator: Locator,
     kind: Schema.Literals(['action', 'toggle', 'choice', 'multi', 'row', 'number', 'measure', 'text', 'color', 'date', 'item', 'region', 'label']),
-    role: Schema.String,
     positional: Schema.Boolean,
+    group: Schema.optionalKey(Schema.Boolean),
     ...Struct.map(stated, Schema.optionalKey),
-    label: Schema.optionalKey(Schema.Union([stated.label, Schema.Struct({ text: Schema.String })])),
     value: Schema.optionalKey(Fact),
     enabled: Schema.optionalKey(Schema.Boolean),
     focused: Schema.optionalKey(Schema.Boolean),
@@ -130,6 +128,7 @@ const container = {
     default: Schema.optionalKey(Ref),
     cancel: Schema.optionalKey(Ref),
     close: Schema.optionalKey(Ref),
+    windowButtons: Ref.pipe(Schema.Array, Schema.optionalKey),
     text: Schema.Array(Schema.String),
     truncated: Schema.Boolean,
     unreadable: Schema.Boolean,
@@ -152,7 +151,8 @@ const Condition = Schema.TaggedUnion({
 });
 const Opener = Schema.Struct({ container: Locator, control: Locator });
 const Shape = Schema.Struct({
-    ...Struct.pick(control, ['kind', 'role', 'positional']),
+    ...Struct.pick(control, ['kind', 'positional']),
+    role: Schema.String,
     ...Struct.map(stated, Struct.lambda<OptionFromOptionalKeyLambda>(Schema.OptionFromOptionalKey)),
     options: Schema.String.pipe(Schema.Array, Schema.OptionFromOptionalKey),
     opens: Schema.OptionFromOptionalKey(Locator),
