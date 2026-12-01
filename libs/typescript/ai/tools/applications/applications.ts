@@ -44,7 +44,7 @@ const describeInstance = (row: Pick<Entry, 'url'>, target: Option.Option<Target>
 ];
 const list = Effect.fnUntraced(function* ({ documents = [], installed = false }: Pick<Tool.Parameters<typeof Tools.applications>, 'documents' | 'installed'>) {
     const [{ entries: offered }, server, handle] = yield* Effect.all([Installed, AutomationClient, Handle]);
-    const [entries, instances, target, listings] = yield* Effect.all([SubscriptionRef.get(offered), SubscriptionRef.get(server.running), handle.get(Target), Effect.forEach(documents, (document) => server.installationsOpening({ document }), { concurrency: 'unbounded' })]);
+    const [entries, instances, target, listings] = yield* Effect.all([offered, SubscriptionRef.get(server.running), handle.get(Target), Effect.forEach(documents, (document) => server.installationsOpening({ document }), { concurrency: 'unbounded' })]);
     const [bundles, runs] = [Entry.byBundle(entries), Entry.instancesOf(instances, target)];
     const repeated = Record.filter(Array.groupBy(entries, Struct.get('name')), (alike) => alike.length > 1);
     const name = (row: Entry) => Format.quoted(Record.has(repeated, row.name) ? `${row.name} at ${Format.path(row.url)}` : row.name);
@@ -214,7 +214,7 @@ const close = Effect.fnUntraced(function* (application: string | undefined, { wa
 
 const Applications = {
     run: Effect.fnUntraced(function* ({ action = 'list', application, ...given }: Tool.Parameters<typeof Tools.applications>) {
-        const [{ attached }, entries] = yield* Effect.all([Handle.use((handle) => handle.get(Target)), Installed.use(({ entries: listed }) => SubscriptionRef.get(listed))]);
+        const [{ attached }, entries] = yield* Effect.all([Handle.use((handle) => handle.get(Target)), Installed.use(Struct.get('entries'))]);
         const [named = application] = Record.keys(Record.filter(Entry.byBundle(entries), (row, bundle) => HashSet.has(attached, bundle) && application !== undefined && Array.containsWith(Unmatched.named)([row.name, row.identifier, ...row.aliases], application)));
         return yield* { open: () => open(named, given), close: () => close(named, given), list: () => UndefinedOr.match(named, { onDefined: describe, onUndefined: () => list(given) }) }[action]();
     }),

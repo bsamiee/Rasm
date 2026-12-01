@@ -100,7 +100,7 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
                     }),
                 ),
             );
-            const [restored, rows, entries] = yield* Effect.all([Stream.runHead(served.states(Key)), SubscriptionRef.get(server.running), SubscriptionRef.get(installed.entries)]);
+            const [restored, rows, entries] = yield* Effect.all([Stream.runHead(served.states(Key)), SubscriptionRef.get(server.running), installed.entries]);
             const running = Instance.running(rows);
             const gone = Option.getOrElse(restored, Array.empty<State>)
                 .flatMap(({ held, seen }) => [...Option.toArray(held).map(({ instance, bundle }) => [instance, bundle] as const), ...seen])
@@ -248,7 +248,7 @@ const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
 });
 const current = Effect.gen(function* () {
     const [installed, { running }, handle] = yield* Effect.all([Installed, AutomationClient, Handle]);
-    const [target, rows, entries] = yield* Effect.all([handle.get(Key), SubscriptionRef.get(running), SubscriptionRef.get(installed.entries)]);
+    const [target, rows, entries] = yield* Effect.all([handle.get(Key), SubscriptionRef.get(running), installed.entries]);
     const listed = Entry.byBundle(entries);
     const { held, named } = target;
     const found = Option.flatMap(held, ({ bundle, instance }) => Option.zipWith(Record.get(listed, bundle), Record.get(Instance.running(rows), instance), (row, seen) => ({ row, seen })));
@@ -283,7 +283,7 @@ const current = Effect.gen(function* () {
     return { row: aimed.row, live };
 });
 const blocking = (name: string, find: (rows: readonly Instance[]) => Option.Option<Instance>) => Effect.map(AutomationClient, ({ running }) => SubscriptionRef.changes(running).pipe(Stream.map(find), Stream.filterMap(reportStanding(name))));
-const ends = Effect.flatMap(Effect.all([Handle.use((handle) => handle.get(Key)), Installed.use(({ entries }) => SubscriptionRef.get(entries))]), ([{ held }, entries]) =>
+const ends = Effect.flatMap(Effect.all([Handle.use((handle) => handle.get(Key)), Installed.use(Struct.get('entries'))]), ([{ held }, entries]) =>
     Option.match(
         Option.flatMap(held, ({ bundle, instance }) => Option.map(Record.get(Entry.byBundle(entries), bundle), ({ name }) => ({ name, instance }))),
         { onNone: () => Effect.succeed(Stream.never), onSome: ({ name, instance }) => blocking(name, (rows) => Record.get(Instance.byInstance(rows), instance)) },

@@ -957,6 +957,9 @@ importers:
 
   libs/typescript/creative-cloud/applications/aftereffects:
     dependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.1.7(effect@4.1.7(patch_hash=f0fd39554e4f4ef6541062d62989fbd33b7bc70fb6dda6d09038bc222fcbbac3))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model

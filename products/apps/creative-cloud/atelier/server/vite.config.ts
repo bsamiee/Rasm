@@ -2,7 +2,6 @@ import { findPackageJSON } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
-import { documents } from '@rasm/aftereffects/scripting/declarations.node';
 import { checks } from '@rasm/vite/checks';
 import { singleExecutable } from '@rasm/vite/single-executable';
 import { Array, Effect, FileSystem, Struct } from 'effect';
@@ -22,7 +21,7 @@ const listFiles = (fs: FileSystem.FileSystem, root: string, pattern: string) =>
 export default Effect.fnUntraced(
     function* () {
         const directory = import.meta.dirname;
-        const [context, fs] = yield* Effect.all([Effect.context<Effect.Services<typeof documents>>(), FileSystem.FileSystem]);
+        const fs = yield* FileSystem.FileSystem;
         const compiler = Effect.map(Effect.fromNullishOr(findPackageJSON(`@typescript/typescript-${process.platform}-${process.arch}`, import.meta.resolve('@typescript/native/package.json'))), (found) => join(dirname(found), 'lib'));
         const assets = Effect.gen(function* () {
             const [vendors, root] = yield* Effect.all([
@@ -30,13 +29,9 @@ export default Effect.fnUntraced(
                 compiler,
             ]);
             const [declared, libraries] = yield* Effect.all([Effect.forEach(vendors, (manifest) => listFiles(fs, dirname(manifest), '**/{*.d.ts,package.json}')), listFiles(fs, root, '**/*.d.ts')]);
-            const [read, rows] = yield* Effect.all([
-                Effect.forEach([...Array.map(Array.flatten(declared), (file) => [relative(directory, file), file] as const), ...Array.map(libraries, (file) => [join('typescript', relative(root, file)), file] as const)], ([fileName, file]) =>
-                    fs.readFile(file).pipe(Effect.bindTo('source'), Effect.map(Struct.assign({ fileName }))),
-                ),
-                documents,
-            ]);
-            return [...read, { fileName: 'aftereffects.jsonl', source: rows }];
+            return yield* Effect.forEach([...Array.map(Array.flatten(declared), (file) => [relative(directory, file), file] as const), ...Array.map(libraries, (file) => [join('typescript', relative(root, file)), file] as const)], ([fileName, file]) =>
+                fs.readFile(file).pipe(Effect.bindTo('source'), Effect.map(Struct.assign({ fileName }))),
+            );
         });
         const declarations = {
             name: 'declarations',
@@ -45,9 +40,9 @@ export default Effect.fnUntraced(
                 return Effect.flatMap(
                     assets,
                     Effect.forEach((asset) => Effect.sync(() => this.emitFile({ type: 'asset', ...asset })), { discard: true }),
-                ).pipe(Effect.runPromiseWith(context));
+                ).pipe(Effect.runPromise);
             },
-            writeBundle: ({ dir = directory }) => Effect.runPromiseWith(context)(Effect.flatMap(compiler, (root) => fs.copyFile(join(root, 'tsc.original'), join(dir, 'tsc')))),
+            writeBundle: ({ dir = directory }) => Effect.runPromise(Effect.flatMap(compiler, (root) => fs.copyFile(join(root, 'tsc.original'), join(dir, 'tsc')))),
         } satisfies Plugin;
         return {
             build: { rolldownOptions: { output: { codeSplitting: false } } },

@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { isSea } from 'node:sea';
 import { readDocuments } from '@rasm/aftereffects/scripting/declarations.node';
+import { readReference } from '@rasm/aftereffects/scripting/reference.node' with { type: 'macro' };
 import type { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
 import { readCoreOmv, readOmv } from '@rasm/extendscript/node';
 import { readInstalledOmv } from '@rasm/illustrator/scripting/declarations.node';
@@ -17,9 +18,9 @@ import { source as photoshop } from '@rasm/photoshop/scripting/declarations.node
 import { source as premierepro } from '@rasm/premierepro/scripting/declarations.node';
 import { Unmatched } from '@rasm/search/unmatched';
 import { UXP_HOSTS } from '@rasm/uxp/manifest';
-import { Array, Cause, Context, Duration, Effect, Exit, FileSystem, Layer, Option, Path, Record, Schema, Scope, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Exit, FileSystem, Layer, Option, Path, Record, Schema, Scope, Stream, Struct, UndefinedOr } from 'effect';
 import { McpSchema } from 'effect/ai';
-import { Applications } from '#/applications';
+import { Products } from '#/applications';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,6 +35,7 @@ const CHECKED = {
     premierepro: { product: UXP_HOSTS.premierepro.product, ...premierepro, types: [...UXP_TYPES, ...premierepro.types], preamble: "declare function require(id: 'premierepro'): import('@adobe/premierepro').premierepro;\ndeclare function resolve(specifier: string): unknown;" },
     indesign: { product: UXP_HOSTS.ID.product, ...indesign, types: [...UXP_TYPES, ...indesign.types], preamble: "declare function require(id: 'indesign'): typeof import('indesign');" },
 } as const;
+const AFTEREFFECTS = await readReference();
 const PRODUCTS = Record.fromIterableWith(Record.toEntries(CHECKED), ([host, { product }]) => [product, host] as const);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -44,7 +46,7 @@ const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffe
 
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
-        const [{ installed: rows }, server, { folder: stored }, files, posix, scope] = yield* Effect.all([Applications, Handles, Folders, FileSystem.FileSystem, Path.Path, Effect.scope]);
+        const [{ entries: rows }, server, { folder: stored }, files, posix, scope] = yield* Effect.all([Products, Handles, Folders, FileSystem.FileSystem, Path.Path, Effect.scope]);
         const shared = Effect.provideContext(readCoreOmv(stored('ExtendScript', DECLARATIONS)), yield* Effect.context<Effect.Services<ReturnType<typeof readCoreOmv>>>());
         const opened = yield* Effect.cached(Scope.provide(readTypeScript(Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea), join(import.meta.dirname, 'node_modules')), scope));
         const compiled = yield* Effect.all(Record.map(CHECKED, (row) => Effect.cached(Effect.flatMap(opened, (open) => open(Struct.omit(row, ['product']))))));
@@ -62,12 +64,12 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
         );
         const mediaencoder = Effect.gen(function* () {
             const { url } = yield* Effect.fromOption(
-                Array.findFirst(yield* SubscriptionRef.get(rows), (row) => row.product === UXP_HOSTS.ame.product),
+                Array.findFirst(yield* rows, (row) => row.product === UXP_HOSTS.ame.product),
                 () => new Cause.NoSuchElementError(`No installed application with product code ${UXP_HOSTS.ame.product}`),
             );
             return yield* readInstalledManifest(url).pipe(Effect.provideService(FileSystem.FileSystem, files), Effect.provideService(Path.Path, posix));
         });
-        const catalogs = { illustrator, ...(yield* Effect.all({ mediaencoder: Effect.cached(mediaencoder), aftereffects: files.stream(join(import.meta.dirname, 'aftereffects.jsonl')).pipe(readDocuments, Effect.cached) })) };
+        const catalogs = { illustrator, ...(yield* Effect.all({ mediaencoder: Effect.cached(mediaencoder), aftereffects: Effect.cached(readDocuments(AFTEREFFECTS)) })) };
         const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<typeof catalogs.illustrator>, Effect.Error<(typeof catalogs)[keyof typeof catalogs]>>> = { ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))), ...catalogs };
         const refuse = Effect.fnUntraced(function* (row: InstalledProduct, line: (at: number) => Option.Option<number>, host: keyof typeof CHECKED, listed: Array.NonEmptyReadonlyArray<Finding>) {
             const { index } = yield* resolved[host];

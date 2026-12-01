@@ -21,6 +21,7 @@
     "exports": {
         "./scripting/application": "./scripting/application.ts",
         "./scripting/declarations.node": "./scripting/declarations.node.ts",
+        "./scripting/reference.node": "./scripting/reference.node.ts",
         "./export/frame": "./export/frame.ts",
         "./workspace/toolbar": "./workspace/toolbar.ts",
         "./package.json": "./package.json"
@@ -32,6 +33,7 @@
         "exports": {
             "./scripting/application": "./dist/scripting/application.js",
             "./scripting/declarations.node": "./dist/scripting/declarations.node.js",
+            "./scripting/reference.node": "./dist/scripting/reference.node.js",
             "./export/frame": "./dist/export/frame.js",
             "./workspace/toolbar": "./dist/workspace/toolbar.js",
             "./package.json": "./package.json"
@@ -39,6 +41,7 @@
         "access": "public"
     },
     "dependencies": {
+        "@effect/platform-node": "catalog:",
         "@rasm/object-model": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/search": "workspace:*",

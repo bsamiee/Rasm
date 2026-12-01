@@ -19,7 +19,7 @@ import { UxpPackage } from '@rasm/uxp/packaging';
 import { Evaluation } from '@rasm/uxp/requests';
 import { Array, Cache, Data, Duration, Effect, Exit, type FileSystem, Match, Option, Order, type Path, Predicate, pipe, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import type { RpcGroup } from 'effect/rpc';
-import { Applications } from '#/applications';
+import { Products } from '#/applications';
 import { Declarations } from '#/declarations';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -55,7 +55,7 @@ const reline = (line: (at: number) => Option.Option<number>) => (error: HostErro
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnType<typeof Link.listen<RpcGroup.Rpcs<typeof Evaluation.Rpcs>>>>, 'peers' | 'changes' | 'call'>, identifier: string) {
-    const [server, applications, declarations, platform] = yield* Effect.all([AutomationClient, Applications, Declarations, Effect.context<FileSystem.FileSystem | Path.Path>()]);
+    const [server, products, declarations, platform] = yield* Effect.all([AutomationClient, Products, Declarations, Effect.context<FileSystem.FileSystem | Path.Path>()]);
     const dictionaries = yield* Cache.makeWith(({ url }: InstalledProduct) => server.dictionary({ url }), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
     const route = Effect.fnUntraced(function* (application: InstalledProduct) {
         const app = Array.findFirst(Struct.keys(UXP_HOSTS), (key) => UXP_HOSTS[key].pluginsInfo && UXP_HOSTS[key].product === application.product);
@@ -86,7 +86,7 @@ const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnTy
     });
     return {
         run: Effect.fnUntraced(function* ({ row, live }: Effect.Success<typeof Target.current>, code: string) {
-            const [application, peers, { returnEarly }] = yield* Effect.all([applications.find(row), links.peers, ToolCall]);
+            const [application, peers, { returnEarly }] = yield* Effect.all([products.find(row.url.href), links.peers, ToolCall]);
             const serving = Predicate.and(Link.runsIn(application), Link.serves(Evaluation.Rpcs));
             const found = yield* peers.some(serving) ? Effect.succeed(Route.Linked()) : route(application);
             const { program, engine, offset } = Match.value(found).pipe(
