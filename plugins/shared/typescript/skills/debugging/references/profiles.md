@@ -27,7 +27,7 @@ Each line prints self time in milliseconds and the function with its line.
 ## [03]-[HEAP]
 
 1. `node --heap-prof --heap-prof-dir=<dir> <entry>` writes the allocations of a whole run
-2. `evaluate` `{"expression": "process.getBuiltinModule('node:v8').writeHeapSnapshot('<dir>/<name>.heapsnapshot')", "target": 1}` writes one snapshot of live objects, pausing the program while it writes
+2. `evaluate` `{"expression": "process.getBuiltinModule('node:v8').writeHeapSnapshot('<dir>/<name>.heapsnapshot')"}` writes one snapshot of live objects, pausing the program while it writes
 3. `chrome-devtools compare_heapsnapshots <before> <after>` ranks classes by growth between snapshots taken before and after a repeated action
 4. `chrome-devtools compare_heapsnapshots <before> <after> --classIndex <index>` lists the grown class's new objects by `@<id>`
 5. `chrome-devtools get_heapsnapshot_retaining_paths <after> <id> --maxDepth 6` prints what holds one of them, then `chrome-devtools stop` ends its daemon
@@ -35,6 +35,6 @@ Each line prints self time in milliseconds and the function with its line.
 ## [04]-[HANDLES]
 
 Processes that never exit name what holds them:
-1. `evaluate` `{"expression": "process.getActiveResourcesInfo().join()", "target": 1}` lists live resource types
+1. `evaluate` `{"expression": "process.getActiveResourcesInfo().join()"}` lists live resource types
 2. `process.report.getReport().libuv` lists each handle with `type`, `is_active`, and address
 3. `vitest run <file> --detectAsyncLeaks` reports async resources each test file leaves open

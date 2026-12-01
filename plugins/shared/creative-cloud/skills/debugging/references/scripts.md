@@ -16,7 +16,7 @@ node -e 'const c = require(process.argv[1]); const f = process.argv[2]; console.
 
 3. `node -e 'console.log(JSON.stringify(require(process.argv[1]).GetInstalledApplications()))' "<package>/dist/core/ESDCore.js" 2>/dev/null` lists each installed host's `specifier` (`<app>-<version>`) and name, launching none
 
-Stops run through server `debugger` once it serves language `extendscript`, a Debug Adapter Protocol adapter over `<package>/dist/core`:
+Stops run through server `debugger` language `extendscript`, a Debug Adapter Protocol adapter over `<package>/dist/core`:
 - `session` `launch` with `program` and `settings` `{"specifier": "<specifier>"}` runs a `.jsx` file as written, or a `.js` or `.ts` file lowered to ES3 with its map
 - Lowered programs keep their own lines in breakpoints, frames, and the thrown line
 - `session` `attach` with `settings` `{"specifier": "<specifier>"}` holds breakpoints for scripts the host runs later, keyed by the file path the engine names each script by

@@ -89,8 +89,6 @@ Readings at a stop:
 - `EXC_BREAKPOINT` in `FDebug::CheckVerifyFailedImpl2` or `UE::Assert::Private::EnsureFailed` -> failed `check` or `ensure`, which no exception filter catches, with the failing expression in the caller frame
 - Stop in `UE::Assert::Private::ProcessLowLevelFatalError` -> fatal error, stopped before `FDebug::ProcessFatalError` hands it to the crash handler
 - Frame under `UObject::ProcessEvent` or `FFrame::Step` -> script called this code, and `references/blueprint.md` reads its script stack
-- `This script interpreter does not support importing modules` under `initCommands` -> the session's `lldb-dap` is an LLDB built without Python, as LLVM's macOS release archives are, while Xcode's (`xcrun --find lldb-dap`) loads the formatters
-- Engine types read raw with no formatter: `(char16_t*)<string>.Data.AllocatorInstance.Data` of an `FString`, `ArrayNum` and `AllocatorInstance.Data` of a `TArray`
 - `FName` summary with an error, or a `UObject` with no name -> defects of the stock formatter, while `FString`, `TArray`, `TMap`, and `TSet` format cleanly:
     - Wide names: it evaluates `sizeof(TCHAR))`, with an unbalanced parenthesis
     - Numbered names: it subtracts an integer from an `SBValue`

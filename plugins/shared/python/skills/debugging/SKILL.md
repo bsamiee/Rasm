@@ -14,9 +14,7 @@ Launches run debugpy's adapter and their program under one interpreter, first ma
 2. Environment `uv sync --script` builds for a file holding `# /// script` metadata
 3. Interpreter `uv python find` prints in `cwd`, else in the program's folder
 
-Chosen interpreters import `debugpy`, and `pytest` for test launches: projects list both in their development group (`uv add --dev debugpy pytest`), scripts list `debugpy` in their `dependencies`. `uv python find` prefers a `VIRTUAL_ENV` set in the server's environment over a project's `.venv`, so first stops take `evaluate` `{"expression": "__import__('sys').executable"}`:
-- `<project>/.venv/bin/python` -> go on
-- Another path -> `session` `{"action": "detach"}`, then launch again with `python` `<project>/.venv/bin/python`
+Chosen interpreters import `debugpy`, and `pytest` for test launches: projects list both in their development group (`uv add --dev debugpy pytest`), scripts list `debugpy` in their `dependencies`.
 
 Launch readings:
 - `session not started` with `No module named 'debugpy'` -> add `debugpy` to the named interpreter's environment
@@ -100,37 +98,17 @@ debugpy declares exception filters below, set by `exceptions` of a launch or att
 
 ## [06]-[ATTACH]
 
-`session` attaches debugpy by `address` alone and refuses a Python `pid`, so a running process opens a port first:
-1. Process started under `<python> -m debugpy --listen 127.0.0.1:<port> <script>`, or calling `debugpy.listen` -> step 4
-2. `ps -o command= -p <pid>` names `<target>`, the process's interpreter, Python 3.14 or later
-3. Command below prints `('127.0.0.1', <port>)`
-4. `session` `{"action": "attach", "language": "python", "address": "127.0.0.1:<port>", "exceptions": ["uncaught", "userUnhandled"]}`, with `breakpoints`
-5. `resume` `{"action": "wait"}`, then reads
-6. `session` `{"action": "detach"}` leaves the process running, its port open for later attaches
+Running processes of Python 3.14 or later attach by `pid`, as the server starts debugpy inside them:
+1. `session` `{"action": "attach", "language": "python", "pid": <pid>, "exceptions": ["uncaught", "userUnhandled"]}`, with `breakpoints`
+2. `resume` `{"action": "wait"}`, then reads
+3. `session` `{"action": "detach"}` leaves the process running, its port open for later attaches
 
-```bash
-printf '%s\n' "__import__('debugpy').listen(('127.0.0.1', 0))" q | sudo -n <target> -m pdb -p <pid>
-```
-
-Readings of step 3:
-- `No module named 'debugpy'` -> run the form below, `<python>` holding debugpy for the process's minor
-- `insufficient permissions` without `sudo -n` -> run under `sudo -n`, as macOS refuses an ordinary account
-- `insufficient permissions` under `sudo -n` -> process runs with `-X disable-remote-debug` or `PYTHON_DISABLE_REMOTE_DEBUG`: restart it under `debugpy --listen`
-- `Can't send commands from a Python 3.14 process to a Python 3.15 process` -> name `<target>` of the process's own minor
-- `unrecognized arguments: -p`, or a target older than 3.14 -> restart the process under `debugpy --listen`
-- `debugpy.listen() has already been called` -> process holds the port an earlier `listen` printed, so attach there
-- Nothing printed yet -> process sits in a C call and answers at its next bytecode
-
-```bash
-site=$(<python> -c 'import debugpy, pathlib; print(pathlib.Path(debugpy.__file__).parent.parent)')
-printf '%s\n' "__import__('sys').path.append('$site')" "__import__('debugpy').listen(('127.0.0.1', 0))" q |
-    sudo -n <target> -m pdb -p <pid>
-```
+Processes started under `<python> -m debugpy --listen 127.0.0.1:<port> <script>` attach by `address` `127.0.0.1:<port>`, and so do processes older than 3.14 or run with `-X disable-remote-debug`, restarted under `debugpy --listen`.
 
 Attach facts:
-- `printf 'p <name>\nw\nq\n' | sudo -n <target> -m pdb -p <pid>` reads one frame with no port, and `q` leaves the process running
+- `printf 'p <name>\nw\nq\n' | sudo -n <target> -m pdb -p <pid>`, `<target>` the interpreter `ps -o command= -p <pid>` names, reads one frame with no port, and `q` leaves the process running
 - `import` statements in that `pdb` call bind names in the stopped frame, `__import__` expressions bind none
-- Attaches by `address` run with `justMyCode` off
+- Attaches run with `justMyCode` off
 - Files of another tree (container, remote host) map through `settings` `{"pathMappings": [{"localRoot": "<here>", "remoteRoot": "<there>"}]}`
 
 ## [07]-[HANGS]

@@ -144,7 +144,7 @@ Readings that redirect a session:
 
 Proofs repeat the trigger in the same process:
 1. Breakpoint at the corrected line shows the corrected value, and registered state or output shows the result
-2. Background runs prove through the shell's exit status, as the session reads `detached` once Blender exits
+2. Background runs end `state: exited, code 0`
 
 Cleanup leaves Blender as found:
 - Endpoint and its adapter live until Blender exits, and a normal exit removes `<pid>.port` and `<pid>.stacks`

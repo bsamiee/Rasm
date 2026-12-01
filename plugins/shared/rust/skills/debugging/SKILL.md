@@ -118,7 +118,7 @@ Locals print through rustc's formatters: `size=<n>` for collections, `strong=<n>
 - Breakpoint conditions and logpoint `{<expression>}` holes take simple expressions, and logpoint text arrives as `[console]` output
 - `resume {"action": "step_out"}` answers the returned value as `local [return value]`
 
-Console commands run under `"context": "repl"` as LLDB commands (`frame variable <path>`, `memory read`, `image lookup`), and `?<expression>` evaluates one. Command text arrives as `output: [console]` lines beside an empty `result`, and lines a slow command prints arrive with the next answer or through `read {"of": "output", "since": <n>}`.
+Console commands run under `"context": "repl"` as LLDB commands (`frame variable <path>`, `memory read`, `image lookup`), and `?<expression>` evaluates one, each answering the text it prints as `result`.
 
 ## [06]-[BREAKPOINTS]
 
@@ -142,7 +142,6 @@ Async code runs as futures a runtime polls:
 
 ## [08]-[BRANCHES]
 
-- `missing: codelldb` -> install CodeLLDB's adapter on the PATH of the project environment `cwd` gives
 - Formatter line names another toolchain, or `Could not find LLDB data formatters` -> launch again under the program's toolchain
     - `"settings": {"_adapterSettings": {"scriptConfig": {"lang": {"rust": {"toolchain": "<toolchain>"}}}}}`
 - Std frames read `external, no source` -> another `rustc` built the program, `strings <program> | rg -o -m1 '/rustc/[0-9a-f]{40}'` names its hash

@@ -41,7 +41,6 @@ Facts read before a session, in order:
 
     - Major at or above libc++'s -> container summaries hold, an older libc++ included
     - Major below libc++'s -> `std::vector` reads `size=error:` or `size=0` with no error, so put a newer `lldb-dap` on the project's PATH
-    - Answer `missing: lldb-dap on the PATH` -> same, as `xcrun --find lldb-dap` names an Xcode copy no PATH holds
 
 ## [02]-[ROUTES]
 
@@ -87,7 +86,6 @@ CTest holds each case's program, arguments, folder, and environment, and that pr
     - Program ends with no stop -> line holds no code, or objects changed, moved, or deleted after the link (`[06]`)
 
 Launch facts:
-- Stale refusals compare the program with files of line breakpoints alone, so a header edited behind a `functions` stop passes unchecked
 - Catch2 runs one case named as an argument (`<program> --list-tests` lists names), GoogleTest one `--gtest_filter=<suite>.<case>`
 - Catch2 `CHECK` and `REQUIRE` lines bind 2 locations, so a step from the first stops on the same line, and `step_in` enters Catch2's own code first
 - Calls under test take a stop inside them, by `functions` `[{"name": "<function>"}]` or a line of their body, in place of a step from an assertion

@@ -56,33 +56,29 @@ Answers name programs by number:
 - Program 0 is js-debug's own session, and the Node process, its worker threads, and followed processes are `child <n>` rows in start order
 - `children: true` follows processes the program forks or spawns (test workers, plug-in workers, executors), and worker threads follow without it
 - Stops name their `program <n>`, and `read`, `evaluate`, and `resume` reach the stopped program
-- `evaluate` while nothing is stopped takes `target: 1`, as program 0 answers no evaluation and the call waits until cancelled
 - `cwd` defaults to the program's folder, so a runner or CLI that reads its configuration from the project root takes `cwd`
 - `.ts` entries run where `node <entry>.ts` runs, and other TypeScript runs from its built `.js` with breakpoints in the `.ts` sources
 
 ## [04]-[ATTACH]
 
-Attach by `pid` dials `localhost:9229` and sends no signal, so a running process takes an inspector first:
-1. `ps -o command= -p <pid>` shows an `--inspect=<host>:<port>` it started with, else `kill -USR1 <pid>` opens one at `127.0.0.1:9229` or the port its `--inspect-port` names
-2. `curl -s http://127.0.0.1:<port>/json/list | jq -c '.[] | {type, title, url, webSocketDebuggerUrl}'` lists the target, an empty answer meaning no inspector listens
-3. `session` `{"action": "attach", "language": "javascript", "address": "127.0.0.1:<port>", "breakpoints": [...], "wait_seconds": 3}` answers `running` with row `child 1` once js-debug attached
-4. Request or action that reaches the line, then `resume` `{"action": "wait"}`
-5. `session` `{"action": "detach"}` answers `program: left running`, and the next request the process answers proves it
+Running processes attach by `pid`:
+1. `session` `{"action": "attach", "language": "javascript", "pid": <pid>, "breakpoints": [...], "wait_seconds": 3}` answers `running` with row `child 1` once js-debug attached
+2. Request or action that reaches the line, then `resume` `{"action": "wait"}`
+3. `session` `{"action": "detach"}` answers `program: left running`, and the next request the process answers proves it
 
 Attach facts:
 - Requests sent before row `child 1` appears run past every breakpoint
 - Breakpoint rows of an attached process read `pending` until the line first runs
-- `kill -USR1` opens nothing under `--disable-sigusr1` or while another process holds the port, so the process restarts under `--inspect=127.0.0.1:<port>`
+- Processes under `--disable-sigusr1`, or beside another process holding their inspector port, open no inspector on attach, so they restart under `--inspect=127.0.0.1:<port>` and attach by `address`
 - Code that runs at startup starts under `--inspect-wait=127.0.0.1:<port>`, which holds the process until a client attaches, and the attach binds `breakpoints` before its first line
 - `websocket` `<webSocketDebuggerUrl>` attaches one target of the port's `/json/list`
-- Single executables open an inspector on `kill -USR1 <pid>`, or at start through `NODE_OPTIONS=--inspect=127.0.0.1:<port>`
+- Single executables attach by `pid`, or start under `NODE_OPTIONS=--inspect=127.0.0.1:<port>`
 - Frames of an executable's embedded entry read `<node_internals>/<main>`, `<main>` naming `main` of its build configuration, and no breakpoint binds there
 - Embedded entries stop at a `debugger` statement rebuilt into them, and probe `<main>:<line>` reads their values
 
 ## [05]-[STOPS]
 
 js-debug declares conditions, hit counts, and logpoints, and refuses function breakpoints (`refused: function-breakpoints undeclared`):
-- Rows read `bound` beside js-debug's message `Unbound breakpoint`, which program 0 answers for every line, so the state word and `stopped <n> times` decide
 - Exception filters are `all` and `uncaught`, none armed by default: `exceptions: ["uncaught"]` stops on an uncaught throw or rejection, `["all"]` on every throw
 - Top-level throws of an ES module stop under `uncaught` as `Paused on promise rejection` inside `node:internal/modules/esm`, and under `all` at the throw
 - Snapshot locals hold the innermost block scope, and `read` `{"of": "scopes"}` lists function, closure, module, and global scopes by ref
@@ -127,6 +123,4 @@ node inspect --probe <file>:<line> --expr '<expression>' --max-hit 1 --json --pi
 - Stop shows values from before an edit -> built output older than its source runs: rebuild, then launch again
 - Output `either --process-timeout or --inspect-publish-uid can be used, not both` -> `--process-timeout` in the run's `NODE_OPTIONS` or arguments refuses every inspector, so the debug run drops it
 - Evaluation of an outer variable answers `ReferenceError: <name> is not defined` -> V8 keeps only variables a closure reads, so `evaluate` takes `frame` of the declaring function
-- Adapter output `Could not connect to debug target at http://localhost:9229` -> no inspector listens there, step 1 of `[04]`
 - `missing: node` or `missing: dapDebugServer.js` -> `[02]`
-- `stop: unread, <cause>` -> `read` `{"of": "frames"}` reads the stop's frames alone

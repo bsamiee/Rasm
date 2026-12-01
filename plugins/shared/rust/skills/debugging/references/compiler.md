@@ -12,10 +12,8 @@ Build scripts run as programs Cargo starts, and proc macros and lint libraries r
 Launch that program with its arguments, `env` holding the line's variables, and `cwd` the workspace root its relative paths read from:
 
 ```text
-session {"action": "launch", "language": "rust", "program": "<program of the line>", "args": ["<argument>"], "env": {"<variable>": "<value>"}, "cwd": "<workspace root>", "functions": [{"name": "<macro crate>::<fn>"}]}
+session {"action": "launch", "language": "rust", "program": "<program of the line>", "args": ["<argument>"], "env": {"<variable>": "<value>"}, "cwd": "<workspace root>", "breakpoints": [{"file": "<macro source>", "statement": "<line text>"}]}
 ```
-
-Launch answers `stale build` for a line breakpoint in a file newer than the launched program, and `rustc` predates every source. Proc macro sessions take function breakpoints at launch and add line breakpoints through `breakpoints` after the first stop.
 
 ## [02]-[LINT_LIBRARIES]
 

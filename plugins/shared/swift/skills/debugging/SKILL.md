@@ -65,15 +65,11 @@ Executables launch with their breakpoints, bound before the program runs:
 - Answers open with `state: stopped, breakpoint, breakpoint <n>.<m>`, then frames, then the top frame's locals
 - Rows `frames <a>-<b>: external, no source` hold runtime and SDK frames, and the first numbered frame with a path is program code
 - `exceptions` takes the filters Swift sessions declare: `swift_throw`, `swift_catch`, `objc_throw`, `objc_catch`, `cpp_throw`, `cpp_catch`
-- Output line `Process <pid> exited with status = <code>` holds the exit code
 - Answer `stale build: <source> newer than <program>` -> a breakpoint file changed after the build, so build again
 
 ## [04]-[TESTS]
 
-Test bundles run inside a toolchain binary older than any source, so the server refuses line breakpoints given at launch as stale. Sessions start stopped and take breakpoints after:
-1. `session` launch with `program` and `args` from the table and `stop_on_entry` `true`: answer `stopped, exception, signal SIGSTOP` at `_dyld_start`
-2. `breakpoints` `{"add": [{"file": "<source>", "statement": "<line text>"}]}`: answer `pending` until the bundle loads
-3. `resume` `{"action": "continue"}`: answer `stopped, breakpoint` inside the test
+Test bundles launch with their breakpoints as executables do, `program` and `args` from the table:
 
 | [INDEX] | [RUNS]                  | [PROGRAM] | [ARGS]                                                                                |
 | :-----: | :---------------------- | :-------- | :------------------------------------------------------------------------------------ |
@@ -94,7 +90,6 @@ PLATFORM="$(xcrun --show-sdk-platform-path)"
 - `--filter` matches the ids `swift test list` prints (`<Target>.<Suite>/<test>()`)
 - `$HELPER` launches take `env` `DYLD_FRAMEWORK_PATH` `$PLATFORM/Developer/Library/Frameworks` and `DYLD_LIBRARY_PATH` `$PLATFORM/Developer/usr/lib`
 - Either variable missing -> stop `Fatal error: Failed to open test bundle` naming `XCTest.framework`
-- Bundles take no stale check, so build them before each launch
 
 Failure stops, as `functions` on the launch or through `breakpoints`:
 - `failureBreakpoint` stops on each failed Swift Testing expectation and `_XCTFailureBreakpoint` on each XCTest failure, above the test's frame
