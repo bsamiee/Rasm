@@ -68,15 +68,27 @@ class Conduit final : public CRhinoDisplayConduit, public Host {
 public:
     // --- [LIFETIME]
 
-    Conduit(std::weak_ptr<State> state, RasmRhinoHandle list, std::optional<Lighting> lighting, std::optional<const CRhinoViewport&> viewport, std::optional<unsigned int> document, bool extends)
+    Conduit(std::weak_ptr<State> state,
+            RasmRhinoHandle list,
+            std::optional<Lighting> lighting,
+            std::optional<const CRhinoViewport&> viewport,
+            std::optional<unsigned int> document,
+            ON::active_space space,
+            bool exclusive,
+            bool extends)
         : CRhinoDisplayConduit{std::ranges::fold_left(stages, lighting ? CSupportChannels::SC_SETUPLIGHTING : 0U, [](UINT channels, const Stage& stage) { return channels | stage.channel; })},
           state_{std::move(state)},
           lighting_{std::move(lighting)},
           list_{list},
+          space_{space},
           extends_{extends} {
         if (viewport) {
+            if (exclusive) {
+                BindExclusive(viewport->VP(), false);
+            } else {
+                Bind(*viewport);
+            }
             EnableConstantBinding(false);
-            Bind(*viewport);
         }
         if (document) {
             Enable(*document);
@@ -91,12 +103,16 @@ private:
     std::weak_ptr<State> state_;
     std::optional<Lighting> lighting_;
     RasmRhinoHandle list_;
+    ON::active_space space_;
     bool extends_;
 
 public:
     // --- [HOST]
 
-    auto shows(const CRhinoViewport& viewport) const -> bool override { return IsEnabled(viewport.DocumentRuntimeSerialNumber()) && IsBound(viewport); }
+    auto shows(const CRhinoViewport& viewport) const -> bool override {
+        return IsEnabled(viewport.DocumentRuntimeSerialNumber()) && IsBound(viewport)
+               && (space_ == ON::active_space::no_space || space_ == CRhinoViewport::ActiveSpaceFromViewType(viewport.View().m_view_type));
+    }
 
     auto extends(const CRhinoViewport& viewport) const -> bool override { return extends_ && shows(viewport); }
 
@@ -104,11 +120,13 @@ public:
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
         const auto stage = std::ranges::find(stages, channel, &Stage::channel);
-        if (channel == CSupportChannels::SC_SETUPLIGHTING && lighting_ && m_pChannelAttrs != nullptr) {
+        const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
+        const bool shown = viewport != nullptr && shows(*viewport);
+        if (shown && channel == CSupportChannels::SC_SETUPLIGHTING && lighting_ && m_pChannelAttrs != nullptr) {
             m_pChannelAttrs->m_eLightingScheme = lighting_->scheme;
             m_pChannelAttrs->m_Lights = lighting_->lights;
         }
-        if (const std::shared_ptr<State> state = state_.lock(); state != nullptr && stage != stages.end()) {
+        if (const std::shared_ptr<State> state = state_.lock(); shown && state != nullptr && stage != stages.end()) {
             if (const auto found = state->lists.find(list_)) {
                 const std::shared_ptr<List> list = found->get();
                 draw(*list, *state, pipeline, {.port = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list->rows.parts.size())}, .inputs = 0U, .depth = stage->depth});
@@ -142,7 +160,9 @@ public:
         if (state != nullptr && viewport != nullptr && m_pChannelAttrs != nullptr && join != joins.end()) {
             m_pChannelAttrs->m_BoundingBox.Union(
                 std::ranges::fold_left(state->lists.entries() | std::views::transform([](const auto& entry) -> List& { return *entry.value.get(); }) | std::views::filter([&](const List& list) {
-                                           return std::ranges::any_of(list.hosts, [&](const std::unique_ptr<Host>& host) { return std::invoke(join->shows, *host, *viewport); });
+                                           return std::ranges::any_of(list.hosts, [&](RasmRhinoHandle host) {
+                                               return state->hosts.find(host).transform([&](const std::unique_ptr<Host>& held) { return std::invoke(join->shows, *held, *viewport); }).value_or(false);
+                                           });
                                        }),
                                        ON_BoundingBox::EmptyBoundingBox,
                                        [viewport](ON_BoundingBox joined, List& list) {
@@ -201,17 +221,23 @@ auto lighting_of(const RasmRhinoConduit& face) -> std::expected<std::optional<Li
                                         enumerator_of<LS_NONE, LS_DEFAULT_LIGHTING, LS_SCENE_LIGHTING, LS_CUSTOM_LIGHTING, LS_AMBIENT_OCCLUSION>(static_cast<ELightingScheme>(face.lighting)));
 }
 
+auto space_of(RasmRhinoActiveSpace face) -> std::expected<ON::active_space, Refusal> {
+    return require(face >= 0 && static_cast<int>(ON::ActiveSpace(face)) == face, Refusal::Invalid).transform([face] { return ON::ActiveSpace(face); });
+}
+
 auto conduit_of(const std::shared_ptr<State>& state, RasmRhinoHandle list, const RasmRhinoConduit& face) -> std::expected<std::unique_ptr<Host>, Refusal> {
     const ON_UUID viewport = std::bit_cast<ON_UUID>(face.viewport);
     return build_from(
-        [&state, list, extends = face.extents != 0U](std::optional<const CRhinoViewport&> bound, std::optional<unsigned int> document, std::optional<Lighting> lighting) -> std::unique_ptr<Host> {
-            return std::make_unique<Conduit>(state, list, std::move(lighting), bound, document, extends);
+        [&state, list, exclusive = face.exclusive != 0U, extends = face.extents != 0U](
+            std::optional<const CRhinoViewport&> bound, std::optional<unsigned int> document, std::optional<Lighting> lighting, ON::active_space space) -> std::unique_ptr<Host> {
+            return std::make_unique<Conduit>(state, list, std::move(lighting), bound, document, space, exclusive, extends);
         },
         ON_UuidIsNil(viewport) ? std::expected<std::optional<const CRhinoViewport&>, Refusal>{std::nullopt}
                                : present(CRhinoViewport::FromViewportId(viewport), Refusal::Missing).transform([](const CRhinoViewport& found) { return std::optional<const CRhinoViewport&>{found}; }),
         face.document == CRhinoDoc::NullRuntimeSerialNumber ? std::expected<std::optional<unsigned int>, Refusal>{std::nullopt}
                                                             : document_of(face.document).transform([](const CRhinoDoc& document) { return std::optional{document.RuntimeSerialNumber()}; }),
-        lighting_of(face));
+        lighting_of(face),
+        space_of(face.space));
 }
 
 }
@@ -220,10 +246,17 @@ auto extents_of(const std::shared_ptr<State>& state) -> std::unique_ptr<CRhinoDi
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_display_conduit_add(RasmRhinoSession* _Nonnull session, RasmRhinoHandle list, const RasmRhinoConduit* _Nonnull conduit) noexcept {
-    return status_of(session->display->lists.find(list).and_then([session, list, conduit](std::shared_ptr<List>& held) {
-        return conduit_of(session->display, list, *conduit).transform([&held](std::unique_ptr<Host> host) { held->hosts.push_back(std::move(host)); });
-    }));
+extern "C" RasmRhinoStatus rasm_rhino_display_conduit_add(RasmRhinoSession* _Nonnull session, RasmRhinoHandle list, const RasmRhinoConduit* _Nonnull conduit, RasmRhinoHandle* _Nonnull host) noexcept {
+    const std::shared_ptr<State>& state = session->display;
+    return status_of(state->lists.find(list).and_then([&state, list, conduit](const std::shared_ptr<List>& held) {
+        return conduit_of(state, list, *conduit)
+            .and_then([&state](std::unique_ptr<Host> made) { return state->hosts.add([&made](RasmRhinoHandle) { return std::move(made); }); })
+            .transform([&held](RasmRhinoHandle added) {
+                held->hosts.push_back(added);
+                return added;
+            });
+    }),
+                     *host);
 }
 
 }

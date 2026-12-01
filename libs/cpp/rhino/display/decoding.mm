@@ -53,7 +53,7 @@ constexpr std::uint32_t hsva = 4U;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Depth {
+struct Stack {
     std::size_t current;
     std::size_t deepest;
 };
@@ -586,19 +586,19 @@ auto operand_of(const Rows& rows, const RasmRhinoOperation& operation) -> std::e
     return operand ? checked(*operand) : std::unexpected{Refusal::Invalid};
 }
 
-auto advance(Depth depth, Operand operand) -> std::expected<Depth, Refusal> {
-    return operand != Operand::Binary ? std::expected<Depth, Refusal>{Depth{.current = depth.current + 1U, .deepest = std::max(depth.deepest, depth.current + 1U)}}
-           : depth.current < pair     ? std::unexpected{Refusal::Invalid}
-                                      : std::expected<Depth, Refusal>{Depth{.current = depth.current - 1U, .deepest = depth.deepest}};
+auto advance(Stack stack, Operand operand) -> std::expected<Stack, Refusal> {
+    return operand != Operand::Binary ? std::expected<Stack, Refusal>{Stack{.current = stack.current + 1U, .deepest = std::max(stack.deepest, stack.current + 1U)}}
+           : stack.current < pair     ? std::unexpected{Refusal::Invalid}
+                                      : std::expected<Stack, Refusal>{Stack{.current = stack.current - 1U, .deepest = stack.deepest}};
 }
 
 auto depth_of(const Rows& rows, const RasmRhinoScalar& scalar) -> std::expected<std::size_t, Refusal> {
-    const auto step = [&rows](std::expected<Depth, Refusal> depth, const RasmRhinoOperation& operation) {
-        return depth.and_then([&rows, &operation](Depth held) { return operand_of(rows, operation).and_then(std::bind_front(advance, held)); });
+    const auto step = [&rows](std::expected<Stack, Refusal> stack, const RasmRhinoOperation& operation) {
+        return stack.and_then([&rows, &operation](Stack held) { return operand_of(rows, operation).and_then(std::bind_front(advance, held)); });
     };
     return within(rows.operations.size(), scalar.program)
-        .and_then([&rows, &scalar, &step] { return std::ranges::fold_left(rows_in(rows.operations, scalar.program), std::expected<Depth, Refusal>{Depth{.current = 0U, .deepest = 0U}}, step); })
-        .and_then([&scalar](Depth depth) { return require(depth.current == std::min<std::size_t>(scalar.program.count, 1U), Refusal::Invalid).transform([depth] { return depth.deepest; }); });
+        .and_then([&rows, &scalar, &step] { return std::ranges::fold_left(rows_in(rows.operations, scalar.program), std::expected<Stack, Refusal>{Stack{.current = 0U, .deepest = 0U}}, step); })
+        .and_then([&scalar](Stack stack) { return require(stack.current == std::min<std::size_t>(scalar.program.count, 1U), Refusal::Invalid).transform([stack] { return stack.deepest; }); });
 }
 
 auto scalars_of(const RasmRhinoPlace& place) { return std::array{place.x, place.y, place.z}; }
@@ -902,6 +902,25 @@ auto values_of(std::span<const Value> live, std::span<const double> values, cons
                                         : std::views::zip(std::views::indices(values.size()), live, values) | std::views::transform(defined) | std::ranges::to<std::vector>();
 }
 
+// --- [ENDINGS]
+
+auto host_taken(State& state, RasmRhinoHandle handle) -> std::expected<std::shared_ptr<void>, Refusal> {
+    return state.hosts.find(handle).transform([](std::unique_ptr<Host>& held) { return std::shared_ptr<void>{std::move(held)}; }).and_then([&state, handle](std::shared_ptr<void> taken) {
+        return state.hosts.remove(handle).transform([&taken] { return std::move(taken); });
+    });
+}
+
+auto list_taken(State& state, RasmRhinoHandle handle) -> std::expected<std::shared_ptr<void>, Refusal> {
+    return state.lists.find(handle).transform([](const std::shared_ptr<List>& held) { return held; }).and_then([&state, handle](std::shared_ptr<List> taken) {
+        return state.lists.remove(handle).transform([&state, &taken] {
+            for (const RasmRhinoHandle host : taken->hosts) {
+                static_cast<void>(host_taken(state, host).transform(&ProtectedRegion::end));
+            }
+            return std::shared_ptr<void>{std::move(taken)};
+        });
+    });
+}
+
 }
 
 auto decode(const RasmRhinoDisplayList& face, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
@@ -925,14 +944,6 @@ auto define(List& list, Rows rows, Clock::time_point now) -> void {
     list.values = values_of(list.values, rows.values, held.transform([&list](std::uint32_t part) { return written(list.rows, list.rows.parts[part].input); }), now);
     list.changes.resize(rows.parts.size(), Change{.at = {}, .from = RasmRhinoStyleStateIdle, .to = RasmRhinoStyleStateIdle});
     list.built.resize(rows.primitives.size());
-    for (Evaluation& evaluation : list.evaluations) {
-        evaluation.results.clear();
-        evaluation.stamps.clear();
-        evaluation.stack.assign(rows.stack, 0.0);
-        evaluation.placements.resize(rows.parts.size());
-        evaluation.marks.resize(rows.primitives.size());
-        evaluation.candidates.clear();
-    }
     std::erase_if(list.images, [&rows](const auto& entry) {
         const auto& [key, image] = entry;
         const auto text = rows.strings.find(key);
@@ -946,9 +957,8 @@ auto define(List& list, Rows rows, Clock::time_point now) -> void {
 }
 
 auto release(State& state, RasmRhinoHandle handle) -> std::expected<void, Refusal> {
-    return state.lists.find(handle).transform([](const std::shared_ptr<List>& found) { return found; }).and_then([&state, handle](std::shared_ptr<List> ended) {
-        return state.lists.remove(handle).transform([&ended] { ProtectedRegion::end(std::move(ended)); });
-    });
+    const std::expected<std::shared_ptr<void>, Refusal> list = list_taken(state, handle);
+    return (list || list.error() != Refusal::Mismatched ? list : host_taken(state, handle)).transform(&ProtectedRegion::end);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

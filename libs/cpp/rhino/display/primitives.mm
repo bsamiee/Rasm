@@ -715,10 +715,8 @@ auto build_path(const List& list, Evaluation& evaluation, std::uint32_t part, co
 auto build_ruler(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPrimitive& row) -> Built {
     const RasmRhinoRuler& ruler = row.data.ruler;
     const RasmRhinoRail& rail = list.rows.rails[ruler.rail];
-    const ON_Curve* const shape = ON_Curve::Cast(list.rows.geometries[rail.geometry].get());
-    std::unique_ptr<ON_Curve> curve = rail.places.count >= 6U ? curve_of(list, evaluation, part, rail.places, rail.degree, 0U)
-                                      : shape == nullptr      ? nullptr
-                                                              : std::unique_ptr<ON_Curve>{shape->DuplicateCurve()};
+    std::unique_ptr<ON_Curve> curve = rail.places.count != 0U ? curve_of(list, evaluation, part, rail.places, rail.degree, 0U)
+                                                              : std::unique_ptr<ON_Curve>{ON_Curve::Cast(list.rows.geometries[rail.geometry].get())->DuplicateCurve()};
     const std::array<double, 2> values{evaluate(list, evaluation, part, ruler.drawn_from), evaluate(list, evaluation, part, ruler.drawn_to)};
     std::array<ON_3dPoint, 2> ends{};
     std::array<ON_3dVector, 2> tangents{};
@@ -832,9 +830,9 @@ auto draw_tips(CRhinoDisplayPipeline& pipeline, const Stroke& stroke, const std:
     }
 }
 
-auto draw_lines(CRhinoDisplayPipeline& pipeline, const Marks& marks, ON_Color color, float width) -> void {
-    if (CRhinoDisplayEngine* const engine = pipeline.Engine(); engine != nullptr && !marks.lines.empty() && visible(color)) {
-        engine->DrawLinesNoClip(static_cast<int>(marks.lines.size()), marks.lines.data(), color, width);
+auto draw_lines(CRhinoDisplayPipeline& pipeline, std::span<const ON_Line> lines, ON_Color color, float width) -> void {
+    if (CRhinoDisplayEngine* const engine = pipeline.Engine(); engine != nullptr && !lines.empty() && visible(color)) {
+        engine->DrawLinesNoClip(static_cast<int>(lines.size()), lines.data(), color, width);
     }
 }
 
@@ -851,10 +849,12 @@ auto draw_built(List& list, Evaluation& evaluation, std::uint32_t primitive, con
     }
     if (dashed || list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler) {
         const Marks& marks = marks_of(list, evaluation, primitive, look, pipeline);
-        if (spread > 0.0F) {
-            draw_lines(pipeline, marks, halo, width + spread);
+        for (const std::span<const ON_Line> lines : std::array<std::span<const ON_Line>, 2>{marks.lines, dashed ? std::span<const ON_Line>{marks.dashes} : std::span<const ON_Line>{}}) {
+            if (spread > 0.0F) {
+                draw_lines(pipeline, lines, halo, width + spread);
+            }
+            draw_lines(pipeline, lines, faded(look.stroke, look.opacity), width);
         }
-        draw_lines(pipeline, marks, faded(look.stroke, look.opacity), width);
     }
     for (Stroke& stroke : built.strokes) {
         const ON_Color color = faded(stroke.color.IsUnset() ? look.stroke : look.ink, look.opacity);
@@ -948,18 +948,18 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
         draw_built(list, evaluation, primitive, look, pipeline);
         return {};
     case RasmRhinoPrimitiveKindLabel:
-        return std::ranges::fold_left(evaluation.candidates | std::views::filter([primitive](const Candidate& held) { return held.primitive == primitive && held.accepted; }),
-                                      std::expected<void, Refusal>{},
-                                      [&](std::expected<void, Refusal> held, const Candidate& candidate) {
-                                          const ON_4fRect box{
-                                              static_cast<float>(candidate.min.x), static_cast<float>(candidate.min.y), static_cast<float>(candidate.max.x), static_cast<float>(candidate.max.y)};
-                                          fill(pipeline, box, look);
-                                          if (list.interaction.focused == part) {
-                                              outline(pipeline, box, look);
-                                          }
-                                          const std::expected<void, Refusal> written = write(pipeline, built.runs[candidate.run], candidate.at, candidate.angle, look);
-                                          return held ? written : held;
-                                      });
+        return std::ranges::fold_left(
+            evaluation.candidates | std::views::filter([primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.accepted; }),
+            std::expected<void, Refusal>{},
+            [&](std::expected<void, Refusal> held, const Candidate& candidate) {
+                const ON_4fRect box{static_cast<float>(candidate.min.x), static_cast<float>(candidate.min.y), static_cast<float>(candidate.max.x), static_cast<float>(candidate.max.y)};
+                fill(pipeline, box, look);
+                if (list.interaction.focused == part) {
+                    outline(pipeline, box, look);
+                }
+                const std::expected<void, Refusal> written = write(pipeline, built.runs[candidate.run], candidate.at, candidate.angle, look);
+                return held ? written : held;
+            });
     case RasmRhinoPrimitiveKindImage:
         return screen_box(pipeline, place_of(list, evaluation, part, row.data.image.at), row.data.image.size).and_then([&](const ON_4fRect& box) {
             return blit(list, state, primitive, pipeline, box);
@@ -1057,7 +1057,7 @@ auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primiti
         return scaled(traced);
     case RasmRhinoPrimitiveKindLabel:
         return std::ranges::fold_left(
-            evaluation.candidates | std::views::filter([primitive](const Candidate& held) { return held.primitive == primitive && held.accepted; }),
+            evaluation.candidates | std::views::filter([primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.accepted; }),
             std::optional<double>{},
             [&](std::optional<double> nearest, const Candidate& candidate) {
                 return nearer(nearest,
