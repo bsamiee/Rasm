@@ -33,7 +33,7 @@ list(JOIN words "^" digest)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${faces})
 set_source_files_properties(runtime/library.mm PROPERTIES COMPILE_DEFINITIONS "RASM_RHINO_FACE_DIGEST=(${digest})")
 target_compile_definitions(rasm-rhino INTERFACE "RASM_RHINO_FACE_DIGEST=(${digest})")
-target_link_libraries(rasm-rhino PRIVATE rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenNURBS rhino_sdk_cpp::RhMaterialEditor)
+target_link_libraries(rasm-rhino PRIVATE rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenNURBS rhino_sdk_cpp::RhMaterialEditor "$<LINK_LIBRARY:FRAMEWORK,AppKit>")
 
 # --- [INSTALL] --------------------------------------------------------------------------
 
