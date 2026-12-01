@@ -25,6 +25,8 @@ internal sealed partial class Keystone {
     public static Fin<Keystone> Validated(double width, double projection) =>
         TryCreate(width, projection, out Keystone? keystone, out Fault<ArchReason>? fault) ? keystone : fault;
 
+    public static Keystone Flush { get; } = Create(1d, 0d);
+
     public Fin<Keystone> Scaled(double scale) => Validated(Width, Projection * scale);
 
     static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref double width, ref double projection) =>
@@ -46,7 +48,7 @@ internal sealed partial class ArchBody {
     public static Fin<ArchBody> Validated(double ring, double depth, int voussoirs, Option<Keystone> keystone) =>
         TryCreate(ring, depth, voussoirs, keystone, out ArchBody? body, out Fault<ArchReason>? fault) ? body : fault;
 
-    public Fin<ArchBody> Turned(int notches) => Validated(Ring, Depth, int.Max(1, Voussoirs + (Keystone.IsSome ? 2 * notches : notches)), Keystone);
+    public Seq<double> Rings => Seq(Ring, Ring + Keystone.Map(static keystone => keystone.Projection).IfNone(0d));
 
     public Fin<ArchBody> Scaled(double ring, double depth) =>
         from keystone in Keystone.Traverse(held => held.Scaled(ring)).As()
@@ -77,13 +79,15 @@ internal sealed record ArchState(ArchChoice Choice, ArchSpan Span, double Rise, 
             var nearest => Fault.Unless(nearest == rise, ArchReason.RiseOutside, (rise, nearest)).Map(_ => this with { Rise = rise }),
         };
 
-    private double Nearest(double rise, double margin) {
+    public Interval Reach(double margin) {
         double length = Span.Baseline.Length;
         Interval ratios = Choice.Construction.Ratios;
         (double least, double most) = (ratios.T0 * length, ratios.T1 * length);
         double inset = double.Min(margin, (most - least) / 2d);
-        return double.CopySign(double.Max(least + inset, double.Min(most - inset, double.Abs(rise))), rise);
+        return new Interval(least + inset, most - inset);
     }
+
+    private double Nearest(double rise, double margin) => Reach(margin) switch { var reach => double.CopySign(double.Clamp(double.Abs(rise), reach.T0, reach.T1), rise) };
 
     // --- [LINES]
 
@@ -93,6 +97,9 @@ internal sealed record ArchState(ArchChoice Choice, ArchSpan Span, double Rise, 
 
     public Intrados Intrados(Tolerances tolerances) =>
         Choice.Construction.Drawn(double.Abs(Nearest(Rise, tolerances.Absolute)) / Span.Baseline.Length);
+
+    public Fin<ArchState> Fitted(Tolerances tolerances) =>
+        Form == ArchForm.Body ? Intrados(tolerances).Fits(Span.Baseline.Length, Body.Rings).Map(_ => this) : this;
 
     // --- [TRANSFORMS]
 

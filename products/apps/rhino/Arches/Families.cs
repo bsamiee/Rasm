@@ -237,11 +237,6 @@ internal sealed partial class ArchChoice {
     public static Fin<ArchChoice> Validated(Arch arch, ArchCrown crown, int lobes) =>
         TryCreate(arch, crown, lobes, out ArchChoice? choice, out Fault<ArchReason>? fault) ? choice : fault;
 
-    public ArchChoice Turned(int notches) {
-        Seq<int> counts = toSeq(Arch.Lobes);
-        return new(Arch, Crown, counts[int.Clamp(counts.TakeWhile(count => count != Lobes).Count + notches, 0, counts.Count - 1)]);
-    }
-
     static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref Arch arch, ref ArchCrown crown, ref int lobes) {
         (ArchCrown shape, int count) = (crown, lobes);
         validationError = !toSeq(arch.Crowns).Exists(held => held == shape) ? Fault.Of(ArchReason.CrownOutside, (arch, shape))

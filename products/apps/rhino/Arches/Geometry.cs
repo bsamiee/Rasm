@@ -54,6 +54,8 @@ internal abstract partial record Intrados {
 
     public abstract IO<Haunch> Haunch(Tolerances tolerances, ArchFrame frame, Seq<double> rings);
 
+    public abstract Fin<Unit> Fits(double length, Seq<double> rings);
+
     public sealed record Struck(Seq<ArchArc> Arcs, Seq<ArchArc> Enclosure) : Intrados {
         public override IO<Curve> Whole(Tolerances tolerances, ArchFrame frame) =>
             Line(tolerances, frame, ArchArc.Merged(Arcs + Arcs.Rev().Map(static arc => new ArchArc(ArchArc.Mirror(arc.Center), ArchArc.Mirror(arc.End), arc.Sweep))));
@@ -61,9 +63,13 @@ internal abstract partial record Intrados {
         public override IO<Haunch> Haunch(Tolerances tolerances, ArchFrame frame, Seq<double> rings) =>
             from soffit in Line(tolerances, frame, Arcs)
             from enclosure in Line(tolerances, frame, Enclosure)
-            from lines in IO.lift(() => Products.Each(rings, (ring, _) => ArchArc.Offset(Enclosure, ring / frame.Length)))
+            from lines in IO.lift(() => Offsets(frame.Length, rings))
             from extrados in Products.Each(lines.Map(line => Line(tolerances, frame, line)))
             select new Haunch(soffit, enclosure, extrados);
+
+        public override Fin<Unit> Fits(double length, Seq<double> rings) => Offsets(length, rings).Map(static _ => unit);
+
+        private Fin<Seq<Seq<ArchArc>>> Offsets(double length, Seq<double> rings) => Products.Each(rings, (ring, _) => ArchArc.Offset(Enclosure, ring / length));
 
         private static IO<Curve> Line(Tolerances tolerances, ArchFrame frame, Seq<ArchArc> arcs) =>
             from segments in Products.Many(() => arcs.Map(frame.Drawn))
@@ -79,6 +85,8 @@ internal abstract partial record Intrados {
             from half in Products.Of(() => whole.Trim(whole.Domain.T0, whole.Domain.Mid))
             from extrados in Products.Each(rings.Map(ring => Offset(tolerances, frame, half, ring)))
             select new Haunch(half, half, extrados);
+
+        public override Fin<Unit> Fits(double length, Seq<double> rings) => unit;
 
         private static IO<Curve> Offset(Tolerances tolerances, ArchFrame frame, Curve half, double ring) =>
             from pieces in Products.Many(() => half.Offset(frame.At(new(-1d, 1d)), frame.Plane.Normal, ring, tolerances.Absolute, CurveOffsetCornerStyle.None))
@@ -114,11 +122,10 @@ internal static class ArchGeometry {
     public static IO<Curve> Profile(Tolerances tolerances, ArchState arch) => arch.Intrados(tolerances).Whole(tolerances, arch.Frame);
 
     public static IO<Brep> Body(Tolerances tolerances, ArchState arch) =>
-        from rings in IO.pure(Seq(arch.Body.Ring, arch.Body.Ring + arch.Body.Keystone.Map(static keystone => keystone.Projection).IfNone(0d)))
-        from haunch in arch.Intrados(tolerances).Haunch(tolerances, arch.Frame, rings)
+        from haunch in arch.Intrados(tolerances).Haunch(tolerances, arch.Frame, arch.Body.Rings)
         from beds in IO.lift(() => Beds(arch, haunch.Enclosure))
         from soffits in Pieces(tolerances, haunch.Soffit, beds, 0d)
-        from backs in Products.Each(haunch.Extrados.Zip(rings).Map(line => Pieces(tolerances, line.First, beds, line.Second)))
+        from backs in Products.Each(haunch.Extrados.Zip(arch.Body.Rings).Map(line => Pieces(tolerances, line.First, beds, line.Second)))
         let sides = arch.Body.Voussoirs / 2
         from left in Products.Each(soffits.Zip(backs[0]).Take(sides).Map(pair => Voussoir(tolerances, pair.First, pair.Second)))
         from right in Products.Each(left.Map(outline => Mirrored(arch.Frame.Plane, outline)))
