@@ -524,7 +524,7 @@ auto curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, Rasm
 
 auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, Source source, Built& built) -> void;
 
-auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, Source source, const Look& look, CRhinoDisplayPipeline& pipeline) -> std::expected<void, Refusal>;
+auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, Source source, const Look& look, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void;
 
@@ -563,7 +563,7 @@ auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at,
 
 auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Candidate& candidate, const Look& look, bool focused) -> void;
 
-auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle) -> std::expected<void, Refusal>;
+auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle) -> void;
 
 // --- [CONDUITS]
 

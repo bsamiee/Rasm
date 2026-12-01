@@ -990,7 +990,7 @@ auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, So
     }
 }
 
-auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, Source source, const Look& look, CRhinoDisplayPipeline& pipeline) -> std::expected<void, Refusal> {
+auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, Source source, const Look& look, CRhinoDisplayPipeline& pipeline) -> void {
     const std::uint32_t part = list.rows.owners[primitive];
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
     Built& built = source == Source::Initial ? evaluation.ghost[primitive] : evaluation.built[primitive];
@@ -1010,36 +1010,37 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
                       })) {
             __builtin_verbose_trap("rasm-rhino", "a decoded display list holds geometry no drawn class casts");
         }
-        return {};
+        return;
     case RasmRhinoPrimitiveKindPoint: {
         const std::array<ON_3dPoint, 1> point{place_of(list, evaluation, part, row.data.point, source)};
         draw(pipeline, point, look);
-        return {};
+        return;
     }
     case RasmRhinoPrimitiveKindSector:
     case RasmRhinoPrimitiveKindPath:
     case RasmRhinoPrimitiveKindRuler:
     case RasmRhinoPrimitiveKindShape:
         draw_built(list, evaluation, primitive, built, look, pipeline);
-        return {};
+        return;
     case RasmRhinoPrimitiveKindLabel: {
         const auto accepted = [primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.verdict == Verdict::Accepted; };
         for (const Candidate& candidate : evaluation.candidates | std::views::filter(accepted)) {
             label(pipeline, built.runs[candidate.run], candidate, look, list.interaction.focused == part);
         }
-        return {};
+        return;
     }
     case RasmRhinoPrimitiveKindImage:
-        return present(pipeline.Engine(), Refusal::Declined).and_then([&](const CRhinoDisplayEngine& engine) {
-            const ON_3dPoint at = engine.WorldToScreen(true) * place_of(list, evaluation, part, row.data.image.at, Source::Current);
+        if (const CRhinoDisplayEngine* const engine = pipeline.Engine(); engine != nullptr) {
+            const ON_3dPoint at = engine->WorldToScreen(true) * place_of(list, evaluation, part, row.data.image.at, Source::Current);
             const double half_width = 0.5 * evaluate(list, evaluation, part, row.data.image.width) * look.dpi;
             const double half_height = 0.5 * evaluate(list, evaluation, part, row.data.image.height) * look.dpi;
-            return blit(list,
-                        state,
-                        primitive,
-                        pipeline,
-                        ON_4fRect{static_cast<float>(at.x - half_width), static_cast<float>(at.y - half_height), static_cast<float>(at.x + half_width), static_cast<float>(at.y + half_height)});
-        });
+            blit(list,
+                 state,
+                 primitive,
+                 pipeline,
+                 ON_4fRect{static_cast<float>(at.x - half_width), static_cast<float>(at.y - half_height), static_cast<float>(at.x + half_width), static_cast<float>(at.y + half_height)});
+        }
+        return;
     case RasmRhinoPrimitiveKindObject: {
         const CRhinoDoc* const document = pipeline.GeometrySource();
         if (const std::optional<const CRhinoObject&> object = object_of(document == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*document}, row.data.object)) {
@@ -1047,7 +1048,7 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
             const ON_Color stroke = faded(look.stroke, look.opacity);
             pipeline.DrawObject(&*object, &placed, visible(stroke) ? stroke : ON_Color::UnsetColor);
         }
-        return {};
+        return;
     }
     }
     __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");

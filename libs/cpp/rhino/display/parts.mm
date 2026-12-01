@@ -1170,7 +1170,7 @@ auto draw_primitives(
         };
         const PushedTransform pushed{pipeline, transform};
         for (const std::uint32_t primitive : indices_of(list.rows.parts[index].primitives) | std::views::filter(drawn)) {
-            static_cast<void>(draw(list, state, evaluation, primitive, source, look, pipeline));
+            draw(list, state, evaluation, primitive, source, look, pipeline);
         }
     }
 }

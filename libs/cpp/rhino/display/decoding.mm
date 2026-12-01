@@ -390,7 +390,7 @@ auto check_rows(Rows rows) -> std::expected<Rows, Refusal> {
         .transform([&rows] { return std::move(rows); });
 }
 
-auto check_shadow(const Pool<Image>& images, const RasmRhinoStyle& style) -> std::expected<void, Refusal> {
+auto check_image(const Pool<Image>& images, const RasmRhinoStyle& style) -> std::expected<void, Refusal> {
     return style.shadow.image.pool == 0U ? std::expected<void, Refusal>{} : images.find(style.shadow.image).and_then([](const Image& image) {
         return image.visit(Overloaded{
             [](const Bitmap&) { return std::expected<void, Refusal>{}; },
@@ -399,11 +399,19 @@ auto check_shadow(const Pool<Image>& images, const RasmRhinoStyle& style) -> std
     });
 }
 
-auto check_shadows(const Pool<Image>& images, Rows rows) -> std::expected<Rows, Refusal> {
-    return std::ranges::fold_left(rows.styles,
-                                  std::expected<void, Refusal>{},
-                                  [&images](std::expected<void, Refusal> checked, const RasmRhinoStyle& style) { return checked.and_then([&images, &style] { return check_shadow(images, style); }); })
-        .transform([&rows] { return std::move(rows); });
+auto check_image(const Pool<Image>& images, const RasmRhinoPrimitive& primitive) -> std::expected<void, Refusal> {
+    return primitive.kind != RasmRhinoPrimitiveKindImage || primitive.data.image.svg.count != 0U ? std::expected<void, Refusal>{}
+                                                                                                 : images.find(primitive.data.image.image).transform([](const Image&) {});
+}
+
+template <typename Row>
+auto each_image(const Pool<Image>& images, const std::vector<Row>& pool) -> std::expected<void, Refusal> {
+    return std::ranges::fold_left(
+        pool, std::expected<void, Refusal>{}, [&images](std::expected<void, Refusal> checked, const Row& row) { return checked.and_then([&images, &row] { return check_image(images, row); }); });
+}
+
+auto check_images(const Pool<Image>& images, Rows rows) -> std::expected<Rows, Refusal> {
+    return all(each_image(images, rows.styles), each_image(images, rows.primitives)).transform([&rows] { return std::move(rows); });
 }
 
 // --- [POOLS]
@@ -1056,7 +1064,7 @@ auto decode(const Pool<Image>& images, const RasmRhinoDisplayList& face, std::op
         .and_then([&face, prior](Rows rows) { return adopt_geometries(std::move(rows), face, prior); })
         .and_then([&face](Rows rows) { return decode_text(std::move(rows), face); })
         .and_then(check_rows)
-        .and_then([&images](Rows rows) { return check_shadows(images, std::move(rows)); })
+        .and_then([&images](Rows rows) { return check_images(images, std::move(rows)); })
         .and_then(own_primitives)
         .and_then(measure_programs)
         .and_then(check_panel_styles)

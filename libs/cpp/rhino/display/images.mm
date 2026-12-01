@@ -66,8 +66,6 @@ auto raster_of(Svg& svg, unsigned int viewport, const RasmRhinoViewportRectangle
     return std::cref(*svg.rasters.emplace_back(Raster{.viewport = viewport, .frame = frame, .dib = std::move(dib)}).dib);
 }
 
-}
-
 auto draw(Svg& svg, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewportRectangle& destination) -> std::expected<void, Refusal> {
     return require(destination.width > 0 && destination.height > 0, Refusal::Invalid).and_then([&] {
         return present(pipeline.GetRhinoVP(), Refusal::Declined)
@@ -97,6 +95,39 @@ auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewport
             },
             [&](Svg& svg) { return draw(svg, pipeline, destination); },
         });
+    });
+}
+
+}
+
+auto paint(Svg& svg, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewportRectangle& destination) -> void {
+    const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
+    if (viewport == nullptr || destination.width <= 0 || destination.height <= 0) {
+        return;
+    }
+    if (const std::expected<std::reference_wrapper<const CRhinoDib>, Refusal> dib = raster_of(svg, viewport->RuntimeSerialNumber(), destination)) {
+        pipeline.DrawBitmap(dib->get(), destination.left, destination.top, destination.width, destination.height);
+    }
+}
+
+auto paint(Image& image, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewportRectangle& destination) -> void {
+    image.visit(Overloaded{
+        [&](Bitmap& bitmap) {
+            if (CRhinoDisplayEngine* const engine = pipeline.Engine(); engine != nullptr && destination.width > 0 && destination.height > 0) {
+                engine->DrawBitmap(bitmap.pixels.data(),
+                                   bitmap.width,
+                                   bitmap.height,
+                                   CRhinoDisplayEngine::PixelFormat::BGRA8,
+                                   destination.left,
+                                   destination.top,
+                                   destination.width,
+                                   destination.height,
+                                   bitmap.row_stride,
+                                   false,
+                                   &bitmap.cache);
+            }
+        },
+        [&](Svg& svg) { paint(svg, pipeline, destination); },
     });
 }
 
