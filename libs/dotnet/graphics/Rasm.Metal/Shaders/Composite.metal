@@ -1,4 +1,5 @@
 #include <Blend.h>
+#include <Hash.h>
 #include <ShaderTypes.h>
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -108,7 +109,8 @@ auto weight(const device CompositedTerms& terms, const float4 backdrop, const ui
     const float4 under = backdrop.read(position);
     const bool covered = position.x < layer.get_width() && position.y < layer.get_height();
     const float4 over = covered ? layer.read(position) : float4(0.0f);
-    const float amount = covered ? terms.Opacity * weight(terms, under, position) : 0.0f;
+    const float coverage = covered ? terms.Opacity * weight(terms, under, position) : 0.0f;
+    const float amount = terms.Mode != BlendingModeCodeDissolve ? coverage : uniforms(int4(int2(position), 0, 0), 0u).x < coverage * over.a ? 1.0f / over.a : 0.0f;
     const float2 factors = shares(terms.Alpha, amount * over.a, under.a);
     const float3 middle = terms.Mode == BlendingModeCodeNormal ? over.rgb : over.a * blend(terms.Mode, unassociated(under).rgb, unassociated(over).rgb);
     output.write(float4(amount * factors.x * ((1.0f - under.a) * over.rgb + under.a * middle) + factors.y * under.rgb, metal::min(factors.x * amount * over.a + factors.y * under.a, 1.0f)), position);

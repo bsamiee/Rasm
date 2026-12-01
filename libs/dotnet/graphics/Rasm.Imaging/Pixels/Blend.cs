@@ -48,6 +48,13 @@ public sealed partial class BlendingMode {
     public static readonly BlendingMode Subtract = new("subtract", "fsub"u8);
     public static readonly BlendingMode Divide = new("divide", "fdiv"u8);
     public static readonly BlendingMode LinearLight = new("linear-light", "lLit"u8);
+    public static readonly BlendingMode Dissolve = new("dissolve", "diss"u8);
+    public static readonly BlendingMode LinearBurn = new("linear-burn", "lbrn"u8);
+    public static readonly BlendingMode DarkerColor = new("darker-color", "dkCl"u8);
+    public static readonly BlendingMode LighterColor = new("lighter-color", "lgCl"u8);
+    public static readonly BlendingMode VividLight = new("vivid-light", "vLit"u8);
+    public static readonly BlendingMode PinLight = new("pin-light", "pLit"u8);
+    public static readonly BlendingMode HardMix = new("hard-mix", "hMix"u8);
 
     private BlendingMode(string key, ReadOnlySpan<byte> blendModeKey) : this(key, BinaryPrimitives.ReadUInt32BigEndian(blendModeKey)) { }
 

@@ -25,6 +25,13 @@ typedef enum BlendingModeCode {
     BlendingModeCodeSubtract,
     BlendingModeCodeDivide,
     BlendingModeCodeLinearLight,
+    BlendingModeCodeDissolve,
+    BlendingModeCodeLinearBurn,
+    BlendingModeCodeDarkerColor,
+    BlendingModeCodeLighterColor,
+    BlendingModeCodeVividLight,
+    BlendingModeCodePinLight,
+    BlendingModeCodeHardMix,
 } BlendingModeCode;
 
 typedef enum PixelAlphaCompositionModeCode {
@@ -170,6 +177,20 @@ inline auto blend(const BlendingModeCode mode, const float3 backdrop, const floa
         return metal::select(backdrop / source, backdrop, source == 0.0f);
     case BlendingModeCodeLinearLight:
         return backdrop + 2.0f * source - 1.0f;
+    case BlendingModeCodeDissolve:
+        return source;
+    case BlendingModeCodeLinearBurn:
+        return backdrop + source - 1.0f;
+    case BlendingModeCodeDarkerColor:
+        return metal::dot(source, float3(1.0f)) < metal::dot(backdrop, float3(1.0f)) ? source : backdrop;
+    case BlendingModeCodeLighterColor:
+        return metal::dot(source, float3(1.0f)) > metal::dot(backdrop, float3(1.0f)) ? source : backdrop;
+    case BlendingModeCodeVividLight:
+        return metal::select(color_dodge(backdrop, 2.0f * source - 1.0f), color_burn(backdrop, 2.0f * source), source <= 0.5f);
+    case BlendingModeCodePinLight:
+        return metal::select(metal::max(backdrop, 2.0f * source - 1.0f), metal::min(backdrop, 2.0f * source), source <= 0.5f);
+    case BlendingModeCodeHardMix:
+        return metal::step(float3(1.0f), backdrop + source);
     }
 }
 

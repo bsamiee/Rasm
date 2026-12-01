@@ -51,7 +51,9 @@ public static class Codes {
                 lighten: BlendingModeCode.Lighten, colorDodge: BlendingModeCode.ColorDodge, colorBurn: BlendingModeCode.ColorBurn, hardLight: BlendingModeCode.HardLight,
                 softLight: BlendingModeCode.SoftLight, difference: BlendingModeCode.Difference, exclusion: BlendingModeCode.Exclusion, hue: BlendingModeCode.Hue,
                 saturation: BlendingModeCode.Saturation, color: BlendingModeCode.Color, luminosity: BlendingModeCode.Luminosity, add: BlendingModeCode.Add,
-                subtract: BlendingModeCode.Subtract, divide: BlendingModeCode.Divide, linearLight: BlendingModeCode.LinearLight);
+                subtract: BlendingModeCode.Subtract, divide: BlendingModeCode.Divide, linearLight: BlendingModeCode.LinearLight, dissolve: BlendingModeCode.Dissolve,
+                linearBurn: BlendingModeCode.LinearBurn, darkerColor: BlendingModeCode.DarkerColor, lighterColor: BlendingModeCode.LighterColor, vividLight: BlendingModeCode.VividLight,
+                pinLight: BlendingModeCode.PinLight, hardMix: BlendingModeCode.HardMix);
     }
 
     extension(ChannelSource item) {
