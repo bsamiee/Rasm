@@ -60,9 +60,9 @@ constexpr auto channels = std::to_array<Channel>({
 });
 
 constexpr Correspondence color_formats{
-    Row{CRhinoDisplayEngine::EDynamicRange::DR_STANDARD, MTLPixelFormatRGBA8Unorm},
-    Row{CRhinoDisplayEngine::EDynamicRange::DR_MEDIUM, MTLPixelFormatRGBA16Float},
-    Row{CRhinoDisplayEngine::EDynamicRange::DR_HIGH, MTLPixelFormatRGBA32Float},
+    Row{.face = CRhinoDisplayEngine::EDynamicRange::DR_STANDARD, .sdk = MTLPixelFormatRGBA8Unorm},
+    Row{.face = CRhinoDisplayEngine::EDynamicRange::DR_MEDIUM, .sdk = MTLPixelFormatRGBA16Float},
+    Row{.face = CRhinoDisplayEngine::EDynamicRange::DR_HIGH, .sdk = MTLPixelFormatRGBA32Float},
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -104,8 +104,8 @@ auto pass_of(CRhinoDisplayPipeline& pipeline, id<MTLCommandQueue> queue, const R
 }
 
 auto lights_of(const CRhinoDisplayEngine& engine) -> std::vector<ON_Light> {
-    return std::views::indices(engine.LightCount()) | std::views::transform([&engine](int index) { return engine.GetLight(index); })
-           | std::views::filter([](const ON_Light* light) { return light != nullptr; }) | std::views::transform([](const ON_Light* light) { return *light; }) | std::ranges::to<std::vector>();
+    return std::views::indices(engine.LightCount()) | std::views::filter([&engine](int index) { return engine.GetLight(index) != nullptr; })
+           | std::views::transform([&engine](int index) { return *engine.GetLight(index); }) | std::ranges::to<std::vector>();
 }
 
 auto replace_lights(CRhinoDisplayEngine& engine, std::span<const ON_Light> lights) -> void {
@@ -113,6 +113,16 @@ auto replace_lights(CRhinoDisplayEngine& engine, std::span<const ON_Light> light
     for (const ON_Light& light : lights) {
         engine.AddLight(light);
     }
+}
+
+auto prior_of(const CRhinoDisplayEngine& engine, const CDisplayPipelineAttributes& attributes, bool projected, std::optional<std::span<const ON_Light>> lights, bool clears_depth)
+    -> std::unique_ptr<RasmRhinoPriorFrame> {
+    return std::make_unique<RasmRhinoPriorFrame>(RasmRhinoPriorFrame{
+        .attributes = attributes,
+        .lights = lights.transform([&engine](std::span<const ON_Light>) { return lights_of(engine); }),
+        .projection = projected,
+        .depth = clears_depth,
+    });
 }
 
 auto enter(CRhinoDisplayPipeline& pipeline, CRhinoDisplayEngine& engine, std::optional<const ON_Viewport&> projection, std::optional<std::span<const ON_Light>> lights, bool clears_depth) -> void {
@@ -164,12 +174,7 @@ auto push(CRhinoDisplayPipeline& pipeline, std::optional<const ON_Viewport&> pro
         return present(pipeline.m_pDisplayAttrs, Refusal::Declined)
             .and_then([&](const CDisplayPipelineAttributes& attributes) {
                 return require(!clears_depth || (pipeline.CanSaveDepthBuffer() && pipeline.SaveDepthBuffer()), Refusal::Unsupported).transform([&] {
-                    return std::make_unique<RasmRhinoPriorFrame>(RasmRhinoPriorFrame{
-                        .attributes = attributes,
-                        .lights = lights.transform([&engine](std::span<const ON_Light>) { return lights_of(engine); }),
-                        .projection = projection.has_value(),
-                        .depth = clears_depth,
-                    });
+                    return prior_of(engine, attributes, projection.has_value(), lights, clears_depth);
                 });
             })
             .transform([&](std::unique_ptr<RasmRhinoPriorFrame> prior) {
