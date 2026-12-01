@@ -1,0 +1,104 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "tree": {
+            "type": "string",
+            "description": "Folder holding the presets file, relative to the workspace root, where cmake and cpack run"
+        },
+        "configure": {
+            "type": "string",
+            "description": "Configure preset writing the tree, run first where its binary folder holds no CMakeCache.txt"
+        },
+        "build": {
+            "type": "string",
+            "description": "Build preset cmake --build runs under, the binary folder alone where absent"
+        },
+        "folder": {
+            "type": "string",
+            "description": "Binary folder the configure preset writes, relative to the workspace root"
+        },
+        "targets": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Targets cmake --build builds",
+            "items": [
+                {
+                    "type": "string"
+                }
+            ],
+            "additionalItems": {
+                "type": "string"
+            }
+        },
+        "outputs": {
+            "type": "array",
+            "description": "Artifacts the targets write, which the target's outputs name through {options.outputs.<n>}",
+            "items": {
+                "type": "string"
+            }
+        },
+        "package": {
+            "type": "object",
+            "properties": {
+                "preset": {
+                    "type": "string",
+                    "description": "Package preset cpack runs under"
+                },
+                "config": {
+                    "type": "string",
+                    "description": "CPackConfig.cmake of the project, relative to the workspace root, whose folder holds the staging tree"
+                },
+                "archives": {
+                    "type": "string",
+                    "description": "Folder the archives go to, relative to the workspace root, emptied before cpack runs"
+                }
+            },
+            "required": ["preset", "config", "archives"],
+            "additionalProperties": true,
+            "description": "Packs the built project with cpack"
+        },
+        "fixes": {
+            "type": "object",
+            "properties": {
+                "variables": {
+                    "type": "array",
+                    "minItems": 1,
+                    "description": "CMAKE_<LANG>_CLANG_TIDY cache variables of the tree, each holding the clang-tidy command its language compiles under",
+                    "items": [
+                        {
+                            "type": "string"
+                        }
+                    ],
+                    "additionalItems": {
+                        "type": "string"
+                    }
+                },
+                "style": {
+                    "type": "string",
+                    "description": "Style clang-apply-replacements formats changed lines in, its file default where absent"
+                }
+            },
+            "required": ["variables"],
+            "additionalProperties": true,
+            "description": "Builds the targets in a tree of their own under clang-tidy-fixes of the binary folder, its launchers taking findings as warnings and exporting fixes through CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR, then applies the fixes with clang-apply-replacements --format"
+        },
+        "__unparsed__": {
+            "type": "array",
+            "description": "Words after -- of the run, appended after the configured arguments",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "required": ["tree", "configure", "folder", "targets"],
+    "additionalProperties": true,
+    "title": "Cmake",
+    "description": "Builds targets of a CMake tree with cmake --build, configuring the tree first where its binary folder holds no CMakeCache.txt, then packs the project with cpack under a package preset, or builds them in a tree of its own under clang-tidy-fixes with clang-tidy fixes exported and applies those fixes with clang-apply-replacements, words after -- reaching the last command"
+}

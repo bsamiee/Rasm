@@ -1,64 +1,64 @@
-import { posix } from 'node:path';
-import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, type RawProjectGraphDependency } from '@nx/devkit';
+import { join, posix } from 'node:path';
+import { arch, env, platform } from 'node:process';
+import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { anchored, inferring, linking, LISTED, manifested } from '@rasm/nx/inference';
+import { type Anchor, anchored, caching, inferring, linking, manifested } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, Function, Record, Struct } from 'effect';
-import { memberProject, Options } from '#/targets';
-import { MANIFEST, PRESETS, REGISTRY, readTree } from '#/workspace';
+import { Array, Effect, FileSystem, Function, Record } from 'effect';
+import plugin from '#/package.json' with { type: 'json' };
+import { edges, grouped, memberProject, Options } from '#/targets';
+import { type Entry, evaluated, findVersion, MANIFEST, PRESETS } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const inferTree = (context: CreateNodesContext, settings: Options, listed: ReadonlySet<string>) => {
-    const anchor = anchored(context.workspaceRoot);
-    return Effect.fnUntraced(
-        function* (file: string) {
-            const tree = yield* readTree(context.workspaceRoot, file, listed);
-            const projects = yield* Effect.forEach(
-                Array.isReadonlyArrayNonEmpty(tree.workflows) ? tree.members.filter((member) => member.compiled || member.registries.length > 0) : [],
-                (member) =>
-                    Effect.zipWith(
-                        Array.match(
-                            tree.workflows.filter(({ disabled }) => disabled.isDisjointFrom(member.requires)),
-                            {
-                                onEmpty: () => new Cause.UnknownError(member.requires, `${file} lists no workflow preset whose configure preset leaves ${LISTED.format(member.requires)} enabled, which ${member.name} requires`),
-                                onNonEmpty: Effect.succeed,
-                            },
-                        ),
-                        manifested(context.workspaceRoot, member.root),
-                        (workflows, declared) => memberProject(tree, member, settings, workflows, declared, context, anchor),
-                    ),
-                { concurrency: 'unbounded' },
-            );
-            return {
-                file,
-                projects: Record.fromIterableBy(projects, Struct.get('root')),
-                links: tree.members.flatMap(({ root, links }) => links.map((held): RawProjectGraphDependency => ({ source: root, target: held.root, type: DependencyType.static, sourceFile: held.file }))),
-            };
-        },
-        (effect, file) => Effect.mapError(effect, (error): [string, Error] => [file, error]),
-    );
-};
+const treeProjects = Effect.fnUntraced(function* (entry: Entry, settings: Options, context: CreateNodesContext, anchor: Anchor) {
+    const fs = yield* FileSystem.FileSystem;
+    const projects = yield* Effect.forEach(grouped(entry), (rows) => {
+        const { root } = Array.headNonEmpty(rows).member;
+        const versioned = rows.some(({ member, configuration }) => member.packed && configuration.package !== undefined) ? Effect.flatMap(fs.readFileString(join(context.workspaceRoot, root, MANIFEST)), (text) => Effect.isSuccess(findVersion(text, posix.join(root, MANIFEST)))) : Effect.succeed(false);
+        return Effect.zipWith(manifested(context.workspaceRoot, root), versioned, (declared, released) => memberProject(entry, rows, settings, declared, released, context, anchor));
+    });
+    return Record.fromIterableWith(Array.getSomes(projects), (project) => [project.root, project] as const);
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { link, createDependencies } = linking();
+const disabled = env['NX_CMAKE_DISABLE'] === 'true';
 
-const createNodes: CreateNodes = [
+const { link, createDependencies: linked } = linking();
+
+const inferred: CreateNodes = [
     `**/${PRESETS}`,
     inferring(Options, run, function* (matched, settings, context) {
-        const listed = new Set(yield* Effect.promise(() => globWithWorkspaceContext(context.workspaceRoot, [`**/${PRESETS}`, `**/${MANIFEST}`, '**/*.cmake', `**/${REGISTRY.manifest}`, `**/${REGISTRY.configuration}`])));
-        const [trees, failures] = yield* Effect.partition(
-            matched.filter((file) => listed.has(posix.join(posix.dirname(file), MANIFEST))),
-            inferTree(context, settings, listed),
-            { concurrency: 'unbounded' },
-        );
-        const results = trees.map(({ file, projects }) => [file, { projects }] as const);
-        yield* link(context.workspaceRoot, Function.constant(trees.flatMap(Struct.get('links'))));
+        const { workspaceRoot } = context;
+        const fs = yield* FileSystem.FileSystem;
+        const anchor = anchored(workspaceRoot);
+        const trees = yield* Effect.filter(matched, (file) => fs.exists(join(workspaceRoot, posix.dirname(file), MANIFEST)), { concurrency: 'unbounded' });
+        const pass = yield* caching<Entry>({
+            name: 'cmake.hash',
+            modules: [import.meta.resolve('#/workspace')],
+            depth: 2,
+            extra: ({ globbed, variables }) =>
+                Effect.map(Array.match(globbed, { onEmpty: () => Effect.succeed(Array.empty<string>()), onNonEmpty: (globs) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [...globs])) }), (listed) => [
+                    platform,
+                    arch,
+                    ...['CMAKE_SYSTEM_ENVIRONMENT_ID', ...variables].map((name) => `${name}=${env[name] ?? ''}`),
+                    ...listed,
+                ]),
+        });
+        const [entries, failures] = yield* Effect.partition(trees, (file) => Effect.mapBoth(pass.recall(file, evaluated(workspaceRoot, file)), { onFailure: (error): [string, Error] => [file, error], onSuccess: (entry) => ({ file, entry }) }), { concurrency: 'unbounded' });
+        const results = yield* Effect.forEach(entries, ({ file, entry }) => Effect.map(treeProjects(entry, settings, context, anchor), (projects) => [file, { projects }] as const));
+        yield* link(workspaceRoot, Function.constant(entries.flatMap(({ entry }) => edges(entry))));
         return yield* Array.match(failures, { onEmpty: () => Effect.succeed(results), onNonEmpty: (errors) => Effect.fail(new AggregateCreateNodesError(errors, results)) });
     }),
 ];
 
+const name = disabled ? `${plugin.name} [disabled]` : plugin.name;
+
+const createNodes = disabled ? undefined : inferred;
+
+const createDependencies = disabled ? undefined : linked;
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { createDependencies, createNodes };
+export { createDependencies, createNodes, name };
