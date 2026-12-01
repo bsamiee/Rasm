@@ -1,0 +1,9 @@
+{
+    "generators": {
+        "package-schemes": {
+            "factory": "./dist/generators/package-schemes/generator#generate",
+            "schema": "./generators/package-schemes/schema.json",
+            "description": "Writes the build entries of each shared scheme building SwiftPM package targets alone, one per library and executable target swift package dump-package lists in declaration order, and the test targets of its default test plan, each test target of those packages no other plan of the scheme lists; runs through nx sync and before each task naming it"
+        }
+    }
+}

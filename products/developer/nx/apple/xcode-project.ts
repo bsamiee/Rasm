@@ -5,7 +5,7 @@ import { inside, type Verbs } from '@rasm/nx/inference';
 import { Array, Glob, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { Run } from '#/executors/run/executor';
 import { pruneExclusions, RESOLVED } from '#/swift-package';
-import { APPCAST, ATTACH, EXECUTORS, INPUTS, NOTARY, type Options, type Part, PLUGIN, sequenced, templated } from '#/targets';
+import { APPCAST, ATTACH, EXECUTORS, GENERATORS, INPUTS, NOTARY, type Options, type Part, PLUGIN, sequenced, templated } from '#/targets';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -102,6 +102,7 @@ done)
         ...(Predicate.isTupleOf(launches, 1) && { defaultConfiguration: launches[0].toLowerCase() }),
     });
     const purged = Option.filter(located, () => built === container.path);
+    const synced = schemes.some(({ containers }) => containers.every((at) => Option.isSome(packaged(at)))) && { syncGenerators: [GENERATORS['package-schemes']] };
     const work: Verbs = {
         ...(schemes.length > 0 && {
             build: {
@@ -112,7 +113,7 @@ done)
                         description: 'Builds each shared scheme with xcodebuild build for the architecture of this Mac, as app builds do, so a package scheme reuses the modules app builds compiled, pack--ditto archiving the schemes with installed products',
                         help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } },
                     },
-                    { cache: true, parallelism: false, ...(!listing && { dependsOn: ['^build--*'] }), inputs: read, ...modes(builds, Option.none(), configured) },
+                    { cache: true, parallelism: false, ...synced, ...(!listing && { dependsOn: ['^build--*'] }), inputs: read, ...modes(builds, Option.none(), configured) },
                 ),
             },
             check: { xcodebuild: { dependsOn: ['build--xcodebuild'], inputs: read, metadata: { technologies: ['xcode'], description: 'Type-checks each shared scheme with xcodebuild build', help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } } } },
@@ -162,6 +163,7 @@ done)
                     {
                         cache: true,
                         parallelism: false,
+                        ...synced,
                         dependsOn: ['build--xcodebuild'],
                         inputs: read,
                         ...Option.getOrUndefined(Option.map(bundled(primary), (named) => ({ options: { results: named([]) }, outputs: primary.map((_, index) => `{options.results.${index}}`) }))),

@@ -6,7 +6,7 @@ import { aggregated, anchored, caching, inferring, inside, joined, linking, mani
 import { run, spawned } from '@rasm/nx/runtime';
 import { Array, Cause, Config, Effect, FileSystem, Glob, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import which from 'which';
-import { Described, ENTITLEMENTS, Exclusions, INFO, MANIFEST, PACKAGED, type Package, packageEdges, packageParts, RESOLVED, Shipped, sources } from '#/swift-package';
+import { Declared, Described, ENTITLEMENTS, INFO, MANIFEST, PACKAGED, type Package, packageEdges, packageParts, RESOLVED, Shipped, sources, swift } from '#/swift-package';
 import { analyzer, BUILDER, CORE, Options, type Part, templated } from '#/targets';
 import { Analyzed, xcodeParts } from '#/xcode-project';
 
@@ -85,17 +85,16 @@ const analyze = Effect.fnUntraced(function* (workspaceRoot: string, options: Opt
                 Effect.flatMap(Schema.decodeEffect(Shipped)),
                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({ files: [] })),
             );
-            const swift = (...argv: readonly string[]) => spawned(['swift', ...argv, '--package-path', swiftPackage.root, '--experimental-skip-acquiring-lock'], { cwd: workspaceRoot });
-            const shown = (...argv: readonly string[]) => Effect.map(swift(...argv), (at) => relative(workspaceRoot, at.trim()));
-            const { exclusions, ...bins } = yield* Effect.all(
+            const shown = (...argv: readonly string[]) => Effect.map(swift(workspaceRoot, swiftPackage.root)(...argv), (at) => relative(workspaceRoot, at.trim()));
+            const { declared, ...bins } = yield* Effect.all(
                 {
                     debug: shown('build', '--show-bin-path'),
                     release: shown('build', '--configuration', 'release', '--show-bin-path'),
-                    exclusions: swift('package', 'dump-package').pipe(Effect.flatMap(Schema.decodeEffect(Exclusions)), Effect.map(Struct.get('targets'))),
+                    declared: Effect.map(Declared.read(workspaceRoot, swiftPackage.root), Struct.get('targets')),
                 },
                 { concurrency: 'unbounded' },
             );
-            return { ...swiftPackage, bins, plists, entitled, exclusions, shipped } satisfies Package;
+            return { ...swiftPackage, bins, plists, entitled, declared, shipped } satisfies Package;
         }),
     );
     const described = new Map(packages.map((swiftPackage) => [resolve(workspaceRoot, swiftPackage.root), swiftPackage] as const));
@@ -197,7 +196,7 @@ const createNodes: CreateNodes = [
     FILES,
     inferring(Options, run, function* (matched, settings, { workspaceRoot }) {
         const files = process.platform === HOST ? [...matched, ...(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [MANIFESTS])))].toSorted() : [];
-        const [developer, swift, compiled] = yield* Effect.all(
+        const [developer, driver, compiled] = yield* Effect.all(
             [
                 process.platform === HOST
                     ? Effect.option(Effect.firstSuccessOf([Config.String('DEVELOPER_DIR'), FileSystem.FileSystem.use((fs) => fs.readLink('/var/db/xcode_select_link')), Effect.map(spawned(['xcode-select', '--print-path'], { cwd: workspaceRoot }), (at) => at.trim())]))
@@ -213,7 +212,7 @@ const createNodes: CreateNodes = [
             ...Option.toArray(xcconfig),
             ...Option.toArray(developer),
             ...Option.toArray(Option.flatMapNullishOr(developer, (path) => hashFile(join(path, '..', 'version.plist')))),
-            ...[...Option.toArray(swift), ...compiled.pipe(Result.getSuccess, Option.toArray)].flatMap((file) => [file, ...Array.fromNullishOr(hashFile(file))]),
+            ...[...Option.toArray(driver), ...compiled.pipe(Result.getSuccess, Option.toArray)].flatMap((file) => [file, ...Array.fromNullishOr(hashFile(file))]),
             ...Option.toArray(yield* Config.option(Config.String('TOOLCHAINS'))),
             ...files.filter((file) => basename(file) === MANIFEST).flatMap((file) => Array.fromNullishOr(hashFile(join(workspaceRoot, dirname(file), PACKAGED)))),
         ];

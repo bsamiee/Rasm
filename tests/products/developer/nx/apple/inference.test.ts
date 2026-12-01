@@ -10,6 +10,7 @@ import { it as nx, outputs, targetOptions, taskGraph, unaggregated, unportable, 
 import { Array, Effect, Option, Predicate, Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
+import { collectEnabledTaskSyncGeneratorsFromTaskGraph } from 'nx/src/utils/sync-generators';
 import { assert, describe, expect, vi } from 'vitest';
 
 vi.mock(import('@nx/devkit/internal'), async (actual) => {
@@ -312,7 +313,8 @@ describe('a package a workspace scheme lists', () => {
         const scheme = 'Fixture.xcworkspace/xcshareddata/xcschemes/Fixture-Package.xcscheme';
         const planned = XCODE[scheme].replace(/<Testables>[\s\S]*<\/Testables>/u, '<TestPlans>\n            <TestPlanReference reference="container:Fixture.xctestplan" default="YES"/>\n            <TestPlanReference reference="container:Performance.xctestplan"/>\n        </TestPlans>');
         const graph = await modular(workspace, { [scheme]: planned, 'Fixture.xctestplan': PLAN, 'Performance.xctestplan': PLAN }).graph({ createNodes, createDependencies }, { outputPath: 'dist' });
-        const [asan, tsan] = await Promise.all(['asan', 'tsan'].map((configuration) => targetOptions(Run, graph, 'Fixture-Package', 'test--xcodebuild', configuration)));
+        const sanitized = (configuration: string) => targetOptions(Run, graph, 'Fixture-Package', 'test--xcodebuild', configuration);
+        const [asan, tsan] = await Promise.all([sanitized('asan'), sanitized('tsan')]);
         const targets = graph.nodes['Fixture-Package']?.data.targets;
         const [run = []] = invoked('test');
 
@@ -321,6 +323,16 @@ describe('a package a workspace scheme lists', () => {
             asan: { runs: [[...run, '-testPlan', 'Fixture', '-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES']], results: ['dist/Fixture-Package-Fixture-asan.xcresult'] },
             tsan: { runs: [[...run, '-testPlan', 'Fixture', '-enableThreadSanitizer', 'YES']], results: ['dist/Fixture-Package-Fixture-tsan.xcresult'] },
             plans: ['performance'],
+        });
+    });
+
+    it('runs the sync generator writing the scheme from SwiftPM before the build and test of the scheme, and before no task of an application scheme', ({ fixture: { root, graph } }) => {
+        const synced = (project: string, target: string) => [...collectEnabledTaskSyncGeneratorsFromTaskGraph(taskGraph(graph, [project], [target]), graph, readNxJson(root))];
+
+        expect({ build: synced('Fixture-Package', 'build'), test: synced('Fixture-Package', 'test'), application: synced('Viewer', 'build') }).toStrictEqual({
+            build: ['@rasm/nx-apple:package-schemes'],
+            test: ['@rasm/nx-apple:package-schemes'],
+            application: [],
         });
     });
 

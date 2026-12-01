@@ -12,7 +12,9 @@
         "dist/**/*.js",
         "dist/**/*.d.ts",
         "executors.json",
-        "executors/*/schema.json"
+        "executors/*/schema.json",
+        "generators.json",
+        "generators/*/schema.json"
     ],
     "type": "module",
     "imports": {
@@ -23,7 +25,9 @@
         ".": "./plugin.ts",
         "./release/version-actions": "./version-actions.ts",
         "./executors.json": "./executors.json",
+        "./generators.json": "./generators.json",
         "./executors/*": "./executors/*/executor.ts",
+        "./generators/*": "./generators/*/generator.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -35,7 +39,9 @@
             ".": "./dist/plugin.js",
             "./release/version-actions": "./dist/version-actions.js",
             "./executors.json": "./executors.json",
+            "./generators.json": "./generators.json",
             "./executors/*": "./dist/executors/*/executor.js",
+            "./generators/*": "./dist/generators/*/generator.js",
             "./package.json": "./package.json"
         },
         "access": "public"
@@ -61,5 +67,6 @@
     "engines": {
         "node": ">=27"
     },
-    "executors": "./executors.json"
+    "executors": "./executors.json",
+    "generators": "./generators.json"
 }

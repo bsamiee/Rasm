@@ -6,6 +6,7 @@ import { executors, inside, PLATFORM, type Verbs } from '@rasm/nx/inference';
 import { type Array, Cause, Effect, FileSystem, Schema } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
 import type { Run } from '#/executors/run/executor';
+import generated from '#/generators.json' with { type: 'json' };
 import plugin from '#/package.json' with { type: 'json' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -24,6 +25,7 @@ interface Part {
 
 const PLUGIN = plugin.name;
 const EXECUTORS = executors(PLUGIN, collection.executors);
+const GENERATORS = executors(PLUGIN, generated.generators);
 const CORE = `${PLUGIN}-${platform}-${arch}`;
 const BUILDER = 'mise deps install nx-apple';
 const NOTARY = { key: 'ASC_API_KEY_P8', keyId: 'ASC_API_KEY_ID', issuer: 'ASC_API_ISSUER_ID' } as const;
@@ -60,4 +62,4 @@ const sequenced = (runs: Run['runs'], metadata: NonNullable<TargetConfiguration[
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { APPCAST, ATTACH, analyzer, BUILDER, CORE, EXECUTORS, INPUTS, NOTARY, Options, type Part, PLUGIN, SIGNED, SWIFTPM, sequenced, templated };
+export { APPCAST, ATTACH, analyzer, BUILDER, CORE, EXECUTORS, GENERATORS, INPUTS, NOTARY, Options, type Part, PLUGIN, SIGNED, SWIFTPM, sequenced, templated };

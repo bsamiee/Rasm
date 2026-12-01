@@ -123,7 +123,7 @@ Roots split, nest, or hold more where a host or tool decides:
 - Projects reach ImageSharp through `Rasm.Imaging`, as ImageSharp fails unsigned Release builds and `.config/licenses/sixlabors.lic` signs it alone
 - Swift modules, app code included, are root `Package.swift` targets, and Xcode app targets hold bundle, icon, and signing over their app module
 - Xcode app projects build through `.config/Rasm.xcworkspace`, as projects built apart each clone every package and compile it again
-- Root `Package.swift` builds and tests in that workspace through shared scheme `Rasm-Package`, which lists every module, in place of SwiftPM
+- Root `Package.swift` builds and tests in that workspace through shared scheme `Rasm-Package` in place of SwiftPM, and Nx syncs its target lists
 - Scheme `Rasm-Package` tests through default plan `.config/Rasm-Package.xctestplan`, and `-c performance` runs `.config/Performance.xctestplan`
 - Xcode test targets run their default plan under xcodebuild's address and undefined-behavior sanitizers with `-c asan`, its thread sanitizer with `-c tsan`
 - Nx project `Rasm-Package` at `.config/Rasm.xcworkspace` holds the root package's Swift and Xcode targets, and root project `rasm` holds none

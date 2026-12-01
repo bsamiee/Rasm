@@ -1,0 +1,8 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "version": 2,
+    "title": "PackageSchemes",
+    "description": "Writes the build entries of each shared scheme building SwiftPM package targets alone and the test targets of its default test plan from swift package dump-package",
+    "type": "object",
+    "properties": {}
+}

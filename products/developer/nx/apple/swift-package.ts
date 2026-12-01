@@ -1,6 +1,7 @@
 import { join, relative } from 'node:path';
 import { DependencyType, type RawProjectGraphDependency } from '@nx/devkit';
 import { inside, type Verbs } from '@rasm/nx/inference';
+import { spawned } from '@rasm/nx/runtime';
 import { Array, Effect, Glob, Graph, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { ATTACH, EXECUTORS, INPUTS, type Options, type Part, PLUGIN, sequenced, SWIFTPM } from '#/targets';
 
@@ -11,7 +12,7 @@ interface Package {
     readonly root: string;
     readonly plists: Readonly<Record<string, string>>;
     readonly entitled: Readonly<Record<string, string>>;
-    readonly exclusions: (typeof Exclusions.Type)['targets'];
+    readonly declared: Declared['targets'];
     readonly bins: Readonly<Record<'debug' | 'release', string>>;
     readonly shipped: readonly string[];
     readonly manifest: Described;
@@ -36,18 +37,27 @@ class Described extends Schema.Struct({
     targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String, path: Schema.String, target_dependencies: Listed, product_dependencies: Listed, resources: Schema.Array(Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) })),
     products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Record(Schema.String, Schema.Unknown) })),
 }).pipe(Schema.fromJsonString, Schema.Opaque<Described>()) {}
-const Exclusions = Schema.fromJsonString(Schema.Struct({ targets: Schema.Array(Schema.Struct({ name: Schema.String, exclude: Listed })) })).annotate({
-    description: 'The targets of swift package dump-package with the exclude rows of each, the files and folders inside a target folder SwiftPM never compiles, which swift package describe omits',
-});
+class Declared extends Schema.Struct({ targets: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String, exclude: Listed })) })
+    .annotate({
+        description: 'The targets of swift package dump-package in the order the manifest declares them, with the type and exclude rows of each, the files and folders inside a target folder SwiftPM never compiles, where swift package describe omits the rows and orders targets by name',
+    })
+    .pipe(Schema.fromJsonString, Schema.Opaque<Declared>()) {
+    static readonly read = (workspaceRoot: string, root: string) => Effect.flatMap(swift(workspaceRoot, root)('package', 'dump-package'), Schema.decodeEffect(Declared));
+}
 const Shipped = Schema.fromJsonString(Schema.Struct({ files: Listed })).annotate({ description: 'The files row of the package.json beside a Package.swift, the paths npm publishes, a release product among them making release the default configuration of its build' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const swift =
+    (workspaceRoot: string, root: string) =>
+    (...argv: readonly string[]) =>
+        spawned(['swift', ...argv, '--package-path', root, '--experimental-skip-acquiring-lock'], { cwd: workspaceRoot });
+
 const locals = (manifest: Described, described: ReadonlyMap<string, Package>) => manifest.dependencies.flatMap(({ path }) => Array.fromNullishOr(UndefinedOr.map(path, (at) => described.get(at))));
 
-const sources = ({ root, manifest, exclusions }: Package, described: ReadonlyMap<string, Package>, products: Option.Option<readonly string[]>): readonly string[] => {
+const sources = ({ root, manifest, declared }: Package, described: ReadonlyMap<string, Package>, products: Option.Option<readonly string[]>): readonly string[] => {
     const indexed = new Map(manifest.targets.map(({ name }, index) => [name, index] as const));
-    const excluded = new Map(exclusions.map(({ name, exclude }) => [name, exclude] as const));
+    const excluded = new Map(declared.map(({ name, exclude }) => [name, exclude] as const));
     const graph = Graph.fromSnapshot({
         type: 'directed',
         nodes: manifest.targets.map((data, index) => ({ index, data })),
@@ -219,4 +229,4 @@ const packageEdges = (local: Package, described: ReadonlyMap<string, Package>, o
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Described, ENTITLEMENTS, Exclusions, INFO, MANIFEST, PACKAGED, type Package, packageEdges, packageParts, pruneExclusions, RESOLVED, Shipped, sources };
+export { Declared, Described, ENTITLEMENTS, INFO, MANIFEST, PACKAGED, type Package, packageEdges, packageParts, pruneExclusions, RESOLVED, Shipped, sources, swift, Tests };
