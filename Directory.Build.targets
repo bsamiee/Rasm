@@ -61,8 +61,8 @@
 
     <ItemGroup Label="Rhino Host" Condition="'$(RhinoHost)' != ''">
         <PackageReference Update="Grasshopper2;RhinoCommon" ExcludeAssets="runtime" PrivateAssets="all" />
-        <SupportedPlatform Remove="@(SupportedPlatform)" />
-        <SupportedPlatform Include="macOS;Windows" />
+        <_NonRhinoPlatform Include="@(SupportedPlatform)" Exclude="macOS;Windows" />
+        <SupportedPlatform Remove="@(_NonRhinoPlatform)" />
         <Using Include="Rhino.Geometry" />
         <Using Include="Rhino.Geometry.Interval" Alias="Interval" />
     </ItemGroup>
@@ -86,6 +86,23 @@
         <DownloadFile SourceUrl="%(FetchedResource.Identity)" DestinationFolder="$(IntermediateOutputPath)" DestinationFileName="%(FetchedResource.Sha256)" Retries="3" Condition="!Exists('$(_FetchedStore)%(FetchedResource.Sha256)')" />
         <VerifyFileHash File="$(IntermediateOutputPath)%(FetchedResource.Sha256)" Hash="%(FetchedResource.Sha256)" Condition="!Exists('$(_FetchedStore)%(FetchedResource.Sha256)')" />
         <Move SourceFiles="$(IntermediateOutputPath)%(FetchedResource.Sha256)" DestinationFiles="$(_FetchedStore)%(FetchedResource.Sha256)" Condition="!Exists('$(_FetchedStore)%(FetchedResource.Sha256)')" />
+    </Target>
+
+    <Target Name="GetSupportedPlatforms" Returns="@(SupportedPlatform)" />
+
+    <Target Name="RemoveUnsupportedProjectReferences" BeforeTargets="AssignProjectConfiguration" Condition="'@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false'))' != ''">
+        <MSBuild Projects="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false'))" Targets="GetSupportedPlatforms" BuildInParallel="$(BuildInParallel)" RemoveProperties="TargetFramework;RuntimeIdentifier">
+            <Output TaskParameter="TargetOutputs" ItemName="_ReferencedPlatform" />
+        </MSBuild>
+        <ItemGroup>
+            <_HostPlatform Include="@(_ReferencedPlatform)" Condition="$([MSBuild]::IsOSPlatform('%(Identity)'))" />
+        </ItemGroup>
+        <PropertyGroup>
+            <_HostedReferences>;@(_HostPlatform->'%(MSBuildSourceProjectFile)');</_HostedReferences>
+        </PropertyGroup>
+        <ItemGroup>
+            <ProjectReference Remove="@(ProjectReference)" Condition="'%(ProjectReference.ReferenceOutputAssembly)' == 'false' and !$(_HostedReferences.Contains(';%(ProjectReference.FullPath);'))" />
+        </ItemGroup>
     </Target>
 
     <Target Name="GetNativeAssets" DependsOnTargets="ResolveReferencedNativeAssets" Returns="@(_HostNativeAsset);@(_ReferencedNativeAsset)">

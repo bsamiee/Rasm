@@ -22,6 +22,10 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Rhino Plug-In">
+        <SupportedPlatform Remove="Windows" />
+    </ItemGroup>
+
     <ItemGroup Label="Rhino">
         <PackageReference Include="RhinoCommon" />
     </ItemGroup>

@@ -33,6 +33,14 @@ const Timeout = Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_
 
 const external = ({ id, version }: Node['packages'][number]) => `nuget:${id}@${version}`;
 
+const limited = (node: Node): Option.Option<readonly NodeJS.Platform[]> => {
+    const mapped = Array.getSomes(node.platforms.map((identifier) => Record.get(PLATFORMS, identifier.toLowerCase())));
+    const supported = Array.dedupe(mapped);
+    return Option.liftPredicate(supported, () => mapped.length > 0 && mapped.length === node.platforms.length && supported.length < Array.dedupe(Record.values(PLATFORMS)).length);
+};
+
+const hosted = (node: Node) => Option.match(limited(node), { onNone: Function.constTrue, onSome: (supported) => supported.includes(platform) });
+
 const published = (workspaceRoot: string) => `${line(['dotnet', 'publish', relative(workspaceRoot, SOURCE), '--output', relative(workspaceRoot, dirname(ANALYZER))])} builds it`;
 
 const ready = Effect.fnUntraced(function* (workspaceRoot: string, matched: readonly string[]) {
@@ -73,7 +81,16 @@ const analyzed = Effect.fnUntraced(function* (workspaceRoot: string, matched: re
         Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${CommandLine.display(argv)} printed a report this plugin cannot read, as ${relative(workspaceRoot, ANALYZER)} predates the plugin, ${published(workspaceRoot)}`)),
     );
     const known = new Set(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, Array.dedupe(report.nodes.flatMap(({ inputs, loaded }) => [...inputs, ...loaded])))));
-    return { ...report, nodes: report.nodes.map((node) => ({ ...node, inputs: node.inputs.filter((input) => known.has(input)), loaded: node.loaded.filter((input) => known.has(input)) })) };
+    const placed = Record.fromIterableWith(report.nodes, (node) => [dirname(node.file), node] as const);
+    return {
+        ...report,
+        nodes: report.nodes.map((node) => ({
+            ...node,
+            inputs: node.inputs.filter((input) => known.has(input)),
+            loaded: node.loaded.filter((input) => known.has(input)),
+            references: node.references.filter((reference) => reference.linked || Option.match(Record.get(placed, reference.root), { onNone: Function.constTrue, onSome: hosted })),
+        })),
+    };
 });
 
 const related = ({ nodes }: Report): readonly RawProjectGraphDependency[] =>
@@ -109,16 +126,13 @@ const projected = (nodes: readonly Node[], manifests: readonly Stated[], anchor:
     const carried = (node: Node) => reached(unreleased, node).flatMap(({ releases }) => Array.fromNullishOr(releases));
     return Array.zip(nodes, manifests).map(([node, manifest]): [string, CreateNodesResult] => {
         const closure = reached(referenced, node);
-        const mapped = Array.getSomes(node.platforms.map((identifier) => Record.get(PLATFORMS, identifier.toLowerCase())));
-        const supported = Array.dedupe(mapped);
-        const limited = mapped.length > 0 && mapped.length === node.platforms.length && supported.length < Array.dedupe(Record.values(PLATFORMS)).length;
-        const tags = [...(releasable(node) ? ['release'] : []), ...(limited ? supported.map((held) => `os:${held}`) : []), ...node.tags];
+        const tags = [...(releasable(node) ? ['release'] : []), ...Option.match(limited(node), { onNone: () => [], onSome: (supported) => supported.map((held) => `os:${held}`) }), ...node.tags];
         const listed = Option.liftPredicate(relative(anchor.workspaceRoot, listing(node)), () => node.external.length > 0);
         const project = {
             root: dirname(node.file),
             name: node.name,
             metadata: { technologies: ['dotnet', node.language] },
-            targets: aggregated(targets({ ...node, inputs: Array.dedupe(closure.flatMap(({ inputs }) => inputs)), test: node.test && (!limited || supported.includes(platform)) }, solution(closure), listed), manifest, 'dotnet', anchor, publishing(node)),
+            targets: aggregated(targets({ ...node, inputs: Array.dedupe(closure.flatMap(({ inputs }) => inputs)), test: node.test && hosted(node) }, solution(closure), listed), manifest, 'dotnet', anchor, publishing(node)),
             ...(releasable(node) && { release: { version: { versionActions: `${plugin.name}/release/version-actions`, versionActionsOptions: { manifest: basename(node.file), releases: Array.dedupeWith(carried(node), Equivalence.mapInput(Equivalence.String, Struct.get('unshipped'))) } } } }),
             ...(tags.length > 0 && { tags }),
             ...(node.implicit.length > 0 && { implicitDependencies: [...node.implicit] }),
