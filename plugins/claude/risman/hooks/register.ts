@@ -4,7 +4,7 @@ import { HandlesApi } from '@rasm/mcp/handles';
 import type { On, ToolMcpServer } from 'claude-code';
 import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Function, HashMap, HashSet, Layer, Option, Record, Ref, Result, Schema, Stream, Struct, SynchronizedRef } from 'effect';
 import { HttpStatus } from 'effect/http';
-import { HttpApiClient, HttpApiError } from 'effect/http-api';
+import { HttpApiClient } from 'effect/http-api';
 import { Host, NetAddress } from 'effect/net';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -46,7 +46,6 @@ class Bindings extends Context.Service<
             const send = (name: keyof typeof endpoints, url: string) => engine.fetch(url, { method: endpoints[name].method });
             const show = (handle: string, rows: Record.ReadonlyRecord<string, string>) => Effect.catchCause(engine.deliver(Delivery.Band({ group: handle, rows })), Effect.logWarning);
             const [origins, bound, held, polls] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, string>>({}), Ref.make<Record.ReadonlyRecord<string, boolean>>({}), SynchronizedRef.make(HashMap.empty<Binding, Follower>()), FiberMap.make<string>()]);
-            const forget = (follower: Follower) => SynchronizedRef.update(held, (known) => (Option.exists(HashMap.get(known, follower.binding), (kept) => kept === follower) ? HashMap.remove(known, follower.binding) : known));
             const deliver = Effect.fnUntraced(function* (follower: Follower, revision: number, polled: typeof HandlesApi.Polled.Type) {
                 const rows = Record.fromIterableWith(polled.rows.items, ({ key, text }) => [follower.urls.press({ params: { handle: follower.handle, key } }), text]);
                 yield* Effect.when(show(follower.handle, rows), Effect.succeed(polled.rows.revision !== revision));
@@ -70,13 +69,8 @@ class Bindings extends Context.Service<
                 );
                 const query = { after: yield* Ref.get(follower.after), rows: revision, idle, wait: Duration.toSeconds(HTTP_FETCH_LIMIT) / 2 };
                 const polled = yield* send('poll', follower.urls.poll({ params: { handle: follower.handle }, query })).pipe(
-                    Effect.filterOrFail(
-                        ({ status }) => status !== HttpStatus.fromLiteral('NotFound'),
-                        () => HttpApiError.NotFound.make(),
-                    ),
                     Effect.flatMap(Schema.decodeUnknownEffect(Answered)),
                     Effect.tapError(() => show(follower.handle, {})),
-                    Effect.tapErrorTag('NotFound', () => forget(follower)),
                     Effect.map(({ text }) => Option.some(text)),
                     Effect.raceFirst(turned),
                 );
