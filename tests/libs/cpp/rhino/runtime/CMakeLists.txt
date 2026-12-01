@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 4.5)
 
-if(CMAKE_DISABLE_FIND_PACKAGE_Catch2)
+if(TARGET rasm-rhino OR CMAKE_CXX_STANDARD LESS 26)
     return()
 endif()
 
@@ -8,8 +8,7 @@ project(rasm-rhino-runtime-tests LANGUAGES CXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-find_package(Catch2 REQUIRED)
-include(Catch)
+find_package(magic_enum CONFIG REQUIRED)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -26,3 +25,4 @@ target_sources(
                 "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/runtime.h"
                 "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/status.hpp"
 )
+target_link_libraries(rasm-rhino-runtime INTERFACE magic_enum::magic_enum)

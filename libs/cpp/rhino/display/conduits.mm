@@ -217,7 +217,7 @@ auto lighting_of(const RasmRhinoConduit& conduit) -> std::expected<std::optional
                                                return std::optional<Lighting>{Lighting{.lights = std::move(held), .scheme = scheme}};
                                            },
                                            light_list_of(*static_cast<const ON_SimpleArray<ON_Geometry*>*>(conduit.lights)),
-                                           enumerator_of<LS_NONE, LS_DEFAULT_LIGHTING, LS_SCENE_LIGHTING, LS_CUSTOM_LIGHTING, LS_AMBIENT_OCCLUSION>(static_cast<ELightingScheme>(conduit.lighting)));
+                                           enumerator_of(static_cast<ELightingScheme>(conduit.lighting)));
 }
 
 auto space_of(RasmRhinoActiveSpace active_space) -> std::expected<ON::active_space, Refusal> {
@@ -239,7 +239,7 @@ auto conduit_of(const std::shared_ptr<State>& state, RasmRhinoHandle list, const
                                                                : document_of(conduit.document).transform([](const CRhinoDoc& document) { return std::optional{document.RuntimeSerialNumber()}; }),
         lighting_of(conduit),
         space_of(conduit.space),
-        flag_set_of<RasmRhinoConduitFlagBitsExclusive, RasmRhinoConduitFlagBitsExtents>(conduit.flags));
+        flag_set_of<RasmRhinoConduitFlagBits>(conduit.flags));
 }
 
 }

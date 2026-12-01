@@ -42,7 +42,7 @@ tests/libs/cpp/
 `vcpkg.json` is the one manifest of every package:
 - `builtin-baseline` pins each port's version, and target `upgrade--vcpkg` moves it with `vcpkg x-update-baseline`
 - Features are catalog rows, each holding its port (`highway` under `hwy`) and a description of its role
-- Family presets select their rows through `VCPKG_MANIFEST_FEATURES`, `llvm` taking `catch2` and `xcode` taking `openimagedenoise` for `Rasm.Metal`
+- Family presets select their rows through `VCPKG_MANIFEST_FEATURES`, `llvm` taking `catch2` and `magic-enum`, `xcode` taking `boost-scope` and `magic-enum` for `rasm-rhino` and `openimagedenoise` for `Rasm.Metal`
 - Features install their port in the families selecting them alone, so a row costs no build elsewhere
 - `dependencies` stays empty, as vcpkg builds a port there on every configure of every family
 - `HWY_DYNAMIC_DISPATCH` indexes its target table in the calling unit, so a dispatch call sits inside its package's `unsafe_buffer_usage` region
@@ -149,6 +149,7 @@ Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, an
 - `runtime/handles.hpp` holds `Pool`
 - `runtime/callbacks.hpp` holds `Registration` and `ask`, which calls through the copy `registration_of` takes from a pool, so a removal during a call leaves the context it reads
 - `runtime/decoding.hpp` holds the forms of elements, aggregates, enumerations, flag sets, and scalars, `build_from` refusing with the first refused part
+- `enumerator_of` and `flag_set_of` accept the enumerators and flag bits magic_enum reflects from an enumeration's declaration, and a mask of no bit, which no `FlagBits` enumeration names
 - `runtime/interop.hpp` holds the document and object lookups, `identity_of` (a document object's `RasmRhinoObject`), and the geometry decoders
 - `runtime/retirement.hpp` holds `ProtectedRegion`, and an object retired through it ends on the main queue once no region is in progress
 - `runtime` opens namespace `rasm::rhino`, and every other concept `rasm::rhino::<concept>`, which resolves `runtime` unqualified
@@ -268,7 +269,7 @@ Every finding fails its run, and `.config/.clang-tidy` states each check, option
 - `add_mach_o_tests` reads a built dylib through `otool`, `lipo`, `nm`, and `codesign`, and tests what its toolchain and link options state
 - Dylib facts are install name, deployment target, no `LC_RPATH`, architectures, `_rasm_*` exports, library paths, the family's libc++, and an ad hoc signature
 - `add_consumer_test` builds a member with the suite, installs it into a prefix a setup fixture empties, and builds and tests a consumer project against that prefix
-- `tests/libs/cpp/rhino/runtime` finds Catch2 in `llvm` and registers no test
+- `tests/libs/cpp/rhino/runtime` returns where `rasm-rhino` is a target, as `xcode` verifies those headers in its private set, or where `CMAKE_CXX_STANDARD` is below 26, and registers no test
 - Suite `runtime` lists the `runtime` headers naming no SDK type in a file set `lint` compiles, and its Nx tasks hash them with no edge, as `lint` holds no `rasm-rhino`
 - `tests/libs/cpp/rhino/package` installs `rasm-rhino`, builds a C consumer of every interface header, and tests the dylib's facts in `xcode`
 - `nx test <suite> -c <workflow>` runs a suite's tests under sanitizer workflow `asan`, `tsan`, or `fuzz`

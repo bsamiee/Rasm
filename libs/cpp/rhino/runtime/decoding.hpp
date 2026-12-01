@@ -1,5 +1,8 @@
 #pragma once
 
+#include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -18,9 +21,6 @@
 namespace rasm::rhino {
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-template <auto First, auto... Rest>
-concept Enumerators = std::is_enum_v<decltype(First)> && (std::same_as<decltype(First), decltype(Rest)> && ...);
 
 template <typename Value>
 concept Outcome = requires { typename Value::value_type; } && std::same_as<Value, std::expected<typename Value::value_type, Refusal>>;
@@ -108,18 +108,18 @@ auto build_from(Build build, std::expected<Values, Refusal>... parts) -> Built {
 
 // --- [ENUMERATIONS]
 
-template <auto First, auto... Rest>
-    requires Enumerators<First, Rest...>
-constexpr auto enumerator_of(decltype(First) value) noexcept -> std::expected<decltype(First), Refusal> {
-    return ((value == First) || ... || (value == Rest)) ? std::expected<decltype(First), Refusal>{value} : std::unexpected{Refusal::Invalid};
+template <typename Enumeration>
+    requires std::is_enum_v<Enumeration>
+constexpr auto enumerator_of(Enumeration value) noexcept -> std::expected<Enumeration, Refusal> {
+    return magic_enum::enum_contains(value) ? std::expected<Enumeration, Refusal>{value} : std::unexpected{Refusal::Invalid};
 }
 
 // --- [FLAG_SETS]
 
-template <auto First, auto... Rest>
-    requires Enumerators<First, Rest...>
-constexpr auto flag_set_of(std::underlying_type_t<decltype(First)> mask) noexcept -> std::expected<std::underlying_type_t<decltype(First)>, Refusal> {
-    return (mask & ~(std::to_underlying(First) | ... | std::to_underlying(Rest))) == 0U ? std::expected<std::underlying_type_t<decltype(First)>, Refusal>{mask} : std::unexpected{Refusal::Invalid};
+template <typename Flags>
+    requires std::is_enum_v<Flags>
+constexpr auto flag_set_of(std::type_identity_t<std::underlying_type_t<Flags>> mask) noexcept -> std::expected<std::underlying_type_t<Flags>, Refusal> {
+    return mask == std::underlying_type_t<Flags>{} || magic_enum::enum_flags_contains<Flags>(mask) ? std::expected<std::underlying_type_t<Flags>, Refusal>{mask} : std::unexpected{Refusal::Invalid};
 }
 
 template <typename Flags>

@@ -10,6 +10,12 @@
   },
   "builtin-baseline": "5c8b3700af43c3ea5f3f8ddc864ad5dd5b9f372e",
   "features": {
+    "boost-scope": {
+      "description": "Scope guards running a release on every exit of a scope, which no family's standard library holds",
+      "dependencies": [
+        "boost-scope"
+      ]
+    },
     "catch2": {
       "description": "Test cases, generators, matchers, and benchmarks of the C++ suites",
       "dependencies": [
@@ -20,6 +26,12 @@
       "description": "SIMD lanes with run-time dispatch, as no family's standard library holds std::simd",
       "dependencies": [
         "highway"
+      ]
+    },
+    "magic-enum": {
+      "description": "Enumerators and flag bits of each enumeration, read from its declaration",
+      "dependencies": [
+        "magic-enum"
       ]
     },
     "openimagedenoise": {

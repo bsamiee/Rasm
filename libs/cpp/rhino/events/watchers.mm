@@ -742,7 +742,7 @@ State::~State() {
 }
 
 auto State::watch(RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, const ON_UUID& subject, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal> {
-    return flag_set_of<RasmRhinoHeadlessFlagBitsDocuments, RasmRhinoHeadlessFlagBitsApplication>(headless).and_then([this, kind, &subject, callbacks](RasmRhinoHeadlessFlags flags) {
+    return flag_set_of<RasmRhinoHeadlessFlagBits>(headless).and_then([this, kind, &subject, callbacks](RasmRhinoHeadlessFlags flags) {
         const Watch watch{.product = product_, .kind = kind, .headless = flags};
         return take(*idle, watch).and_then([this, &watch, &subject, callbacks](Watcher& watcher) { return subscribe(watch, watcher, subject, callbacks); });
     });

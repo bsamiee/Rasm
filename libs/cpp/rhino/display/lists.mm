@@ -100,9 +100,7 @@ auto from_unsigned(Integer value) -> std::expected<std::invoke_result_t<decltype
 }
 
 auto check(const Rows& rows, const RasmRhinoComponent& component) -> std::expected<void, Refusal> {
-    return all(either(rows.scalars.size(), component.rest, 1U),
-               within(rows.formats.size(), component.format),
-               flag_set_of<RasmRhinoComponentFlagBitsLogarithmic, RasmRhinoComponentFlagBitsAdaptive, RasmRhinoComponentFlagBitsLocked>(component.flags));
+    return all(either(rows.scalars.size(), component.rest, 1U), within(rows.formats.size(), component.format), flag_set_of<RasmRhinoComponentFlagBits>(component.flags));
 }
 
 auto check(const Rows&, const RasmRhinoPiece& piece) -> std::expected<void, Refusal> { return all(positive(piece.radix)); }
@@ -110,7 +108,7 @@ auto check(const Rows&, const RasmRhinoPiece& piece) -> std::expected<void, Refu
 auto check(const Rows& rows, const RasmRhinoFormat& format) -> std::expected<void, Refusal> {
     return all(within(rows.texts.size(), format.items),
                within(rows.pieces.size(), format.pieces),
-               enumerator_of<RasmRhinoFormatKindLength, RasmRhinoFormatKindAngle, RasmRhinoFormatKindNumber, RasmRhinoFormatKindSplit, RasmRhinoFormatKindItem>(format.kind),
+               enumerator_of(format.kind),
                from_unsigned<&ON_DimStyle::AngleFormatFromUnsigned>(format.angle),
                require(format.dimension >= 0 && std::cmp_less_equal(format.dimension, coordinates), Refusal::Invalid));
 }
@@ -140,25 +138,22 @@ auto check(const Rows& rows, const RasmRhinoStateStyle& surface) -> std::expecte
 }
 
 auto check(const Rows& rows, const RasmRhinoStyle& style) -> std::expected<void, Refusal> {
-    return std::ranges::fold_left(
-        style.states,
-        all(check(rows, style.preview), within(rows.fonts.size(), style.font), point_styles.decode(style.point_style), flag_set_of<RasmRhinoStyleFlagBitsUppercase>(style.flags)),
-        [&rows](std::expected<void, Refusal> checked, const RasmRhinoStateStyle& surface) { return checked.and_then([&rows, &surface] { return check(rows, surface); }); });
+    return std::ranges::fold_left(style.states,
+                                  all(check(rows, style.preview), within(rows.fonts.size(), style.font), point_styles.decode(style.point_style), flag_set_of<RasmRhinoStyleFlagBits>(style.flags)),
+                                  [&rows](std::expected<void, Refusal> checked, const RasmRhinoStateStyle& surface) { return checked.and_then([&rows, &surface] { return check(rows, surface); }); });
 }
 
 auto check(const Rows& rows, const RasmRhinoGradient& gradient) -> std::expected<void, Refusal> {
-    return all(within(rows.stops.size(), gradient.stops),
-               enumerator_of<ON_GradientType::None, ON_GradientType::Linear, ON_GradientType::Radial, ON_GradientType::LinearDisabled, ON_GradientType::RadialDisabled>(
-                   static_cast<ON_GradientType>(gradient.type)));
+    return all(within(rows.stops.size(), gradient.stops), enumerator_of(static_cast<ON_GradientType>(gradient.type)));
 }
 
 auto check(const Rows& rows, const RasmRhinoReadoutRun& run) -> std::expected<void, Refusal> {
-    return enumerator_of<RasmRhinoReadoutKindText, RasmRhinoReadoutKindValue, RasmRhinoReadoutKindDisplacement>(run.kind).and_then(
+    return enumerator_of(run.kind).and_then(
         [&rows, &run](RasmRhinoReadoutKind kind) { return kind == RasmRhinoReadoutKindValue ? within(rows.formats.size(), run.format) : std::expected<void, Refusal>{}; });
 }
 
 auto check(const Rows& rows, const RasmRhinoRail& rail) -> std::expected<void, Refusal> {
-    return all(within(rows.scalars.size(), rail.places, coordinates), flag_set_of<RasmRhinoRailFlagBitsByLength, RasmRhinoRailFlagBitsLogarithmic>(rail.flags)).and_then([&rows, &rail] {
+    return all(within(rows.scalars.size(), rail.places, coordinates), flag_set_of<RasmRhinoRailFlagBits>(rail.flags)).and_then([&rows, &rail] {
         return rail.places.count != 0U
                    ? require(rail.places.count >= pair * coordinates && rail.degree >= 1, Refusal::Invalid)
                    : within(rows.geometries.size(), rail.geometry).and_then([&rows, &rail] { return cast<ON_Curve>(*rows.geometries[rail.geometry]).transform([](const ON_Curve&) {}); });
@@ -166,35 +161,24 @@ auto check(const Rows& rows, const RasmRhinoRail& rail) -> std::expected<void, R
 }
 
 auto check(const Rows& rows, const RasmRhinoMotion& motion) -> std::expected<void, Refusal> {
-    return all(
-        within(rows.scalars.size(), motion.spans, pair),
-        within(rows.components.size(), motion.components),
-        require(motion.spans.count == 0U || motion.spans.count == pair * motion.components.count, Refusal::Invalid),
-        require(motion.axes < (1U << coordinates), Refusal::Invalid),
-        plane_of(motion.plane),
-        flag_set_of<RasmRhinoMotionFlagBitsFollowsTangent>(motion.flags),
-        enumerator_of<RasmRhinoMotionKindTranslate, RasmRhinoMotionKindRotate, RasmRhinoMotionKindScale, RasmRhinoMotionKindAlong>(motion.kind).and_then([&rows, &motion](RasmRhinoMotionKind kind) {
-            return kind == RasmRhinoMotionKindAlong ? within(rows.rails.size(), motion.rail) : require(std::cmp_less_equal(std::popcount(motion.axes), motion.components.count), Refusal::Invalid);
-        }));
+    return all(within(rows.scalars.size(), motion.spans, pair),
+               within(rows.components.size(), motion.components),
+               require(motion.spans.count == 0U || motion.spans.count == pair * motion.components.count, Refusal::Invalid),
+               require(motion.axes < (1U << coordinates), Refusal::Invalid),
+               plane_of(motion.plane),
+               flag_set_of<RasmRhinoMotionFlagBits>(motion.flags),
+               enumerator_of(motion.kind).and_then([&rows, &motion](RasmRhinoMotionKind kind) {
+                   return kind == RasmRhinoMotionKindAlong ? within(rows.rails.size(), motion.rail)
+                                                           : require(std::cmp_less_equal(std::popcount(motion.axes), motion.components.count), Refusal::Invalid);
+               }));
 }
 
 auto check(const Rows& rows, const RasmRhinoJoin& join) -> std::expected<void, Refusal> { return within(rows.components.size(), join.component); }
 
 auto check(const Rows& rows, const RasmRhinoConstraint& constraint) -> std::expected<void, Refusal> {
-    return enumerator_of<RasmRhinoConstraintKindNone,
-                         RasmRhinoConstraintKindLine,
-                         RasmRhinoConstraintKindArc,
-                         RasmRhinoConstraintKindCircle,
-                         RasmRhinoConstraintKindPlane,
-                         RasmRhinoConstraintKindSphere,
-                         RasmRhinoConstraintKindCylinder,
-                         RasmRhinoConstraintKindGeometry,
-                         RasmRhinoConstraintKindConstructionPlane,
-                         RasmRhinoConstraintKindTargetPlane,
-                         RasmRhinoConstraintKindVirtualPlane>(constraint.kind)
-        .and_then([&rows, &constraint](RasmRhinoConstraintKind kind) {
-            return kind == RasmRhinoConstraintKindGeometry ? within(rows.geometries.size(), constraint.data.geometry) : std::expected<void, Refusal>{};
-        });
+    return enumerator_of(constraint.kind).and_then([&rows, &constraint](RasmRhinoConstraintKind kind) {
+        return kind == RasmRhinoConstraintKindGeometry ? within(rows.geometries.size(), constraint.data.geometry) : std::expected<void, Refusal>{};
+    });
 }
 
 auto check(const Rows& rows, const RasmRhinoDrag& drag) -> std::expected<void, Refusal> {
@@ -210,15 +194,7 @@ auto check(const Rows& rows, const RasmRhinoDrag& drag) -> std::expected<void, R
                within(scalars, drag.construction_points, coordinates),
                within(rows.objects.size(), drag.previews),
                either(rows.components.size(), drag.pressure, 1U),
-               flag_set_of<RasmRhinoDragFlagBitsObjectSnap,
-                           RasmRhinoDragFlagBitsOrtho,
-                           RasmRhinoDragFlagBitsTrackingLine,
-                           RasmRhinoDragFlagBitsFrom,
-                           RasmRhinoDragFlagBitsTab,
-                           RasmRhinoDragFlagBitsCurveMarks,
-                           RasmRhinoDragFlagBitsThroughBase,
-                           RasmRhinoDragFlagBitsProjectsSnaps,
-                           RasmRhinoDragFlagBitsOffObject>(drag.flags));
+               flag_set_of<RasmRhinoDragFlagBits>(drag.flags));
 }
 
 auto check(const Rows& rows, const RasmRhinoInput& input) -> std::expected<void, Refusal> {
@@ -249,7 +225,7 @@ auto check(const Rows& rows, const RasmRhinoPath& path) -> std::expected<void, R
         either(scalars, path.spans, pair * pair),
         from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(path.start_arrow),
         from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(path.end_arrow),
-        flag_set_of<RasmRhinoPathFlagBitsInterpolated, RasmRhinoPathFlagBitsClosed>(path.flags),
+        flag_set_of<RasmRhinoPathFlagBits>(path.flags),
         require(path.degree >= 1 && (sampled ? path.places.count == 0U && path.samples.count >= pair && path.spans.count == pair * pair : path.places.count >= pair * coordinates), Refusal::Invalid));
 }
 
@@ -259,20 +235,14 @@ auto check(const Rows& rows, const RasmRhinoRuler& ruler) -> std::expected<void,
                within(rows.rails.size(), ruler.rail),
                check_style(rows, ruler.label_style),
                positive(static_cast<double>(ruler.spacing)),
-               flag_set_of<RasmRhinoRulerFlagBitsLabels,
-                           RasmRhinoRulerFlagBitsLeft,
-                           RasmRhinoRulerFlagBitsRight,
-                           RasmRhinoRulerFlagBitsFacesNormal,
-                           RasmRhinoRulerFlagBitsFacesPlane,
-                           RasmRhinoRulerFlagBitsAlignedLabels,
-                           RasmRhinoRulerFlagBitsSnaps>(ruler.flags));
+               flag_set_of<RasmRhinoRulerFlagBits>(ruler.flags));
 }
 
 auto check(const RasmRhinoShape& shape) -> std::expected<void, Refusal> {
     const RasmRhinoSweep& sweep = shape.sweep;
     const auto lines = [](std::int32_t count) { return count >= 0 && count != 1; };
-    return all(enumerator_of<RasmRhinoShapeKindBox, RasmRhinoShapeKindPlane, RasmRhinoShapeKindEllipsoid, RasmRhinoShapeKindCylinder>(shape.kind),
-               flag_set_of<RasmRhinoShapeFlagBitsCapped, RasmRhinoShapeFlagBitsNormalForward, RasmRhinoShapeFlagBitsNormalBackward>(shape.flags),
+    return all(enumerator_of(shape.kind),
+               flag_set_of<RasmRhinoShapeFlagBits>(shape.flags),
                require(lines(sweep.latitudes) && lines(sweep.longitudes) && sweep.latitude_highlight >= 0 && sweep.longitude_highlight >= 0, Refusal::Invalid));
 }
 
@@ -321,8 +291,8 @@ auto check(const Rows& rows, const RasmRhinoPart& part) -> std::expected<void, R
                check_style(rows, part.style),
                check_style(rows, part.readout_style),
                plane_of(part.frame),
-               flag_set_of<RasmRhinoPartFlagBitsDisabled>(part.flags),
-               enumerator_of<RasmRhinoFrameKindModel, RasmRhinoFrameKindSized, RasmRhinoFrameKindFacing, RasmRhinoFrameKindScreen>(part.frame_kind))
+               flag_set_of<RasmRhinoPartFlagBits>(part.flags),
+               enumerator_of(part.frame_kind))
         .and_then(
             [&rows, &part] { return part.projection.count == 0U ? std::expected<void, Refusal>{} : cast<ON_Viewport>(*rows.geometries[part.projection.first]).transform([](const ON_Viewport&) {}); });
 }
@@ -344,19 +314,17 @@ auto check(const Rows& rows, const RasmRhinoCell& cell) -> std::expected<void, R
 
 auto check(const Rows& rows, const RasmRhinoPanel& panel) -> std::expected<void, Refusal> {
     return all(either(rows.scalars.size(), panel.tracked, coordinates),
-               flag_set_of<RasmRhinoPanelFlagBitsFillsWidth, RasmRhinoPanelFlagBitsAtPointer>(panel.flags),
+               flag_set_of<RasmRhinoPanelFlagBits>(panel.flags),
                require(panel.dismissed.count <= 1U, Refusal::Invalid),
                check_style(rows, panel.style),
-               enumerator_of<ControlHorizontalAlignment::Left, ControlHorizontalAlignment::Center, ControlHorizontalAlignment::Right, ControlHorizontalAlignment::Stretch>(
-                   static_cast<ControlHorizontalAlignment>(panel.horizontal)),
-               enumerator_of<ControlVerticalAlignment::Top, ControlVerticalAlignment::Center, ControlVerticalAlignment::Bottom, ControlVerticalAlignment::Stretch>(
-                   static_cast<ControlVerticalAlignment>(panel.vertical)));
+               enumerator_of(static_cast<ControlHorizontalAlignment>(panel.horizontal)),
+               enumerator_of(static_cast<ControlVerticalAlignment>(panel.vertical)));
 }
 
 auto check(const Rows& rows) -> std::expected<void, Refusal> {
     return all(require(rows.values.size() == rows.components.size() && std::ranges::all_of(rows.values, [](double value) { return std::isfinite(value); }), Refusal::Invalid),
                require(rows.alternate == 0U || rows.styles.size() == pair * std::size_t{rows.alternate}, Refusal::Invalid),
-               flag_set_of<RasmRhinoPresenceFlagBitsHidden, RasmRhinoPresenceFlagBitsDisabled, RasmRhinoPresenceFlagBitsFollows, RasmRhinoPresenceFlagBitsDark>(rows.presence),
+               flag_set_of<RasmRhinoPresenceFlagBits>(rows.presence),
                either(rows.components.size(), rows.frame, plane_components),
                require(std::isfinite(rows.refresh) && rows.refresh >= 0.0, Refusal::Invalid),
                positive(rows.scale));
