@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <mdspan>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -818,10 +819,10 @@ auto draw_lines(CRhinoDisplayPipeline& pipeline, std::span<const ON_Line> lines,
     }
 }
 
-auto draw_built(Built& built, const Look& look, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw_built(const List& list, Evaluation& evaluation, std::uint32_t primitive, Built& built, const Look& look, CRhinoDisplayPipeline& pipeline) -> void {
     const auto dpi = static_cast<float>(look.dpi);
     const float width = static_cast<float>(look.width) * dpi;
-    const float spread = 2.0F * static_cast<float>(look.halo_width) * dpi;
+    const float spread = 2.0F * look.halo_width * dpi;
     const ON_Color fill = faded(look.fill, look.opacity);
     const ON_Color halo = faded(look.halo, look.opacity);
     const bool dashed = look.dash_on > 0.0F;
@@ -912,9 +913,11 @@ auto snap_curve(const CRhinoObject& object, const CRhinoSnapContext& context, co
 // --- [PRIMITIVES]
 
 auto places_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places, Source source) -> ON_3dPointArray {
+    const std::span<const RasmRhinoScalar> scalars = slice(list.rows.scalars, places);
+    const std::mdspan<const RasmRhinoScalar, std::extents<std::size_t, std::dynamic_extent, 3>> coordinates{scalars.data(), scalars.size() / 3U};
     ON_3dPointArray points;
-    assign_range(points, slice(list.rows.scalars, places) | std::views::chunk(3U), [&](std::span<const RasmRhinoScalar> coordinates) {
-        return place_of(list, evaluation, part, RasmRhinoPlace{.x = coordinates[0], .y = coordinates[1], .z = coordinates[2]}, source);
+    assign_range(points, std::views::iota(0UZ, coordinates.extent(0)), [&](std::size_t at) {
+        return place_of(list, evaluation, part, RasmRhinoPlace{.x = coordinates[at, 0], .y = coordinates[at, 1], .z = coordinates[at, 2]}, source);
     });
     return points;
 }
@@ -938,7 +941,7 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
     Built& built = source == Source::Initial ? evaluation.ghost[primitive] : evaluation.built[primitive];
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
-        draw_built(built, look, pipeline);
+        draw_built(list, evaluation, primitive, built, look, pipeline);
         dispatch(*list.rows.geometries[row.data.geometry.geometry],
                  false,
                  DrawVisit{.pipeline = pipeline,
@@ -958,7 +961,7 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
     case RasmRhinoPrimitiveKindPath:
     case RasmRhinoPrimitiveKindRuler:
     case RasmRhinoPrimitiveKindShape:
-        draw_built(built, look, pipeline);
+        draw_built(list, evaluation, primitive, built, look, pipeline);
         return {};
     case RasmRhinoPrimitiveKindLabel:
         return std::ranges::fold_left(
@@ -980,8 +983,8 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
                         ON_4fRect{static_cast<float>(at.x - half_width), static_cast<float>(at.y - half_height), static_cast<float>(at.x + half_width), static_cast<float>(at.y + half_height)});
         });
     case RasmRhinoPrimitiveKindObject: {
-        const CRhinoDoc* const source = pipeline.GeometrySource();
-        if (const std::optional<const CRhinoObject&> object = object_of(source == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*source}, row.data.object)) {
+        const CRhinoDoc* const document = pipeline.GeometrySource();
+        if (const std::optional<const CRhinoObject&> object = object_of(document == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*document}, row.data.object)) {
             const ON_Xform placed = pipeline.ModelTransform();
             const ON_Color stroke = faded(look.stroke, look.opacity);
             pipeline.DrawObject(&*object, &placed, visible(stroke) ? stroke : ON_Color::UnsetColor);
@@ -998,7 +1001,7 @@ auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, c
     const float diameter = static_cast<float>(look.extent) * dpi;
     const float width = static_cast<float>(look.width) * dpi;
     const float inner = static_cast<float>(look.inner) * dpi;
-    const float spread = 2.0F * static_cast<float>(look.halo_width) * dpi;
+    const float spread = 2.0F * look.halo_width * dpi;
     const ON_Color halo = faded(look.halo, look.opacity);
     const ON_Color stroke = faded(look.stroke, look.opacity);
     const ON_Color fill = faded(look.fill, look.opacity);
