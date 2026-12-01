@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Rhino;
 using Rhino.Runtime;
 
@@ -106,6 +108,24 @@ public static class Subscriptions {
             from watcher in use(static () => new EventWatcher(includeHeadlessDocuments: true))
             from added in IO.lift(() => add(watcher, (_, args) => Session.Start(IO.pure(args).Bind(deliver), label)))
             select unit);
+
+    [SupportedOSPlatform("macos27.0")]
+    internal static HostEvent<RasmRhinoEvent> Watched(RasmRhinoEventKind kind, RasmRhinoHeadlessFlagBits headless = default, [CallerArgumentExpression(nameof(kind))] string label = "") =>
+        Registered(kind, headless, Guid.Empty, label);
+
+    [SupportedOSPlatform("macos27.0")]
+    internal static HostEvent<RasmRhinoEvent> Watched(RasmRhinoEventKind kind, Guid session, [CallerArgumentExpression(nameof(kind))] string label = "") =>
+        Registered(kind, default, session, label);
+
+    [SupportedOSPlatform("macos27.0")]
+    private static unsafe HostEvent<RasmRhinoEvent> Registered(RasmRhinoEventKind kind, RasmRhinoHeadlessFlagBits headless, Guid subject, string label) =>
+        new(label, deliver => Native.Register(label, deliver, (session, context, handle) => NativeMethods.rasm_rhino_events_watcher_register(
+            session, kind, headless, subject, new RasmRhinoEventWatcherCallbacks { on = &Raised, released = &Native.Released, context = context }, handle)).Map(static _ => unit));
+
+    [SupportedOSPlatform("macos27.0")]
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe RasmRhinoStatus Raised(void* context, RasmRhinoEvent* raised) =>
+        Native.Dispatch<Func<RasmRhinoEvent, IO<Unit>>>(context, deliver => deliver(*raised).Map(static _ => RasmRhinoStatus.Done));
 
     private static IO<Unit> Attached<THandler>(Action<THandler> add, Action<THandler> remove, THandler handler) where THandler : Delegate =>
         use(() => {
