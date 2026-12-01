@@ -59,7 +59,7 @@ Toolchain files set standard library, hardening, and sanitizer flags through `CM
 - On Linux, `unreal` runs clang and libc++ of the engine SDK `Linux_SDK.json` names, under `-nostdinc++`, linking that SDK's `libc++.a` and `libc++abi.a`
 - `unreal` compiles `-fno-rtti`, `-fvisibility-ms-compat`, and `-fvisibility-inlines-hidden`, and `-fno-exceptions` on Linux, as Unreal Build Tool compiles modules
 - `.config/cmake/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family
-- Hardening defines libc++ modes on macOS and Linux and `_MSVC_STL_HARDENING` on Windows, where `llvm` compiles against the MSVC STL
+- Hardening defines a libc++ mode on every host and `_MSVC_STL_HARDENING` on Windows alone, where `llvm` compiles against the MSVC STL
 - `_FORTIFY_SOURCE=3` joins Linux builds outside `Debug` alone, and `-Wl,-dead_strip_dylibs` drops each Apple framework a binary binds no symbol of
 - Members name no `-stdlib`, `_LIBCPP_*`, or `-fsanitize` flag, as a flag one target adds misses `try_compile` and the ports it links
 
