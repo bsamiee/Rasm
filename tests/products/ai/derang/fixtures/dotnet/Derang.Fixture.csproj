@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Description>Debuggee of the derang suite, counting past a stated list on a timer or, paced, on each line of standard input</Description>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Application">
+        <OutputType>Exe</OutputType>
+    </PropertyGroup>
+</Project>

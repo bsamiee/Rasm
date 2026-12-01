@@ -54,6 +54,12 @@
         </Project>
     </Folder>
     <Folder Name="/tests/products/" />
+    <Folder Name="/tests/products/ai/" />
+    <Folder Name="/tests/products/ai/derang/" />
+    <Folder Name="/tests/products/ai/derang/fixtures/" />
+    <Folder Name="/tests/products/ai/derang/fixtures/dotnet/">
+        <Project Path="tests/products/ai/derang/fixtures/dotnet/Derang.Fixture.csproj" />
+    </Folder>
     <Folder Name="/tests/products/developer/" />
     <Folder Name="/tests/products/developer/nx/" />
     <Folder Name="/tests/products/developer/nx/dotnet/">

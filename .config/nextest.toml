@@ -8,6 +8,9 @@ dir = ".artifacts/cargo/nextest"
 [test-groups.mcp-conformance]
 max-threads = 4
 
+[test-groups.derang-dotnet]
+max-threads = 1
+
 # --- [PROFILE] --------------------------------------------------------------------------
 
 # --- [DEFAULT]
@@ -27,3 +30,7 @@ test-group   = "mcp-conformance"
 [[profile.default.overrides]]
 filter       = "package(rasm-lints-tests)"
 slow-timeout = { period = "120s", terminate-after = 4 }
+
+[[profile.default.overrides]]
+filter     = "package(derang-tests) and test(/dotnet/)"
+test-group = "derang-dotnet"                            # Both .NET cases build one fixture project into one build folder

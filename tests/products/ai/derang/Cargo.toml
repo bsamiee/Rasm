@@ -1,0 +1,74 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "derang-tests"
+edition.workspace = true
+description       = "Debugger suite: the debugger row of the tool plugin started through built mcp-muxer and derang binaries, driving one fixture program per language"
+
+[package.metadata.cargo-shear]
+ignored = ["derang", "mcp-muxer"] # Artifact dependencies the suite reads through `CARGO_BIN_FILE_DERANG` and `CARGO_BIN_FILE_MCP_MUXER`, no source names them
+
+[package.metadata.nx]
+implicitDependencies = ["Derang.Fixture"] # The .NET fixture the suite builds at test time, whose sources hash into its tasks
+tags                 = ["os:darwin"]
+
+[package.metadata.nx.targets.test--nextest]
+inputs = [
+    "...",
+    "{workspaceRoot}/plugins/shared/tool/.mcp.json",
+    "{workspaceRoot}/.config/mise*.toml",
+    "{workspaceRoot}/.config/mise*.lock",
+    "{workspaceRoot}/.config/mise/locks/**/*",
+    { runtime = "mise --version" },
+    { runtime = "xcodebuild -version" },
+    { runtime = "darwin-version --json" },
+]
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
+
+[[test]]
+name = "derang"
+path = "main.rs"
+
+[[bin]]
+name = "derang-fixture"
+path = "fixtures/rust/main.rs"
+test = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+tokio               = { workspace = true }
+sysinfo             = { workspace = true }
+serde               = { workspace = true }
+serde_json          = { workspace = true }
+serde_path_to_error = { workspace = true }
+camino              = { workspace = true }
+clap                = { workspace = true }
+thiserror           = { workspace = true }
+fs-err              = { workspace = true, features = ["tokio"] }
+tempfile            = { workspace = true }
+regex               = { workspace = true }
+url                 = { workspace = true }
+insta               = { workspace = true }
+strum               = { workspace = true }
+rmcp                = { workspace = true, features = ["client", "transport-child-process"] }
+
+[dev-dependencies]
+futures      = { workspace = true }
+uuid         = { workspace = true }
+rstest       = { workspace = true }
+rasm-testing = { workspace = true }
+derang       = { workspace = true }
+mcp-muxer    = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

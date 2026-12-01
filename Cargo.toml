@@ -4,8 +4,8 @@
 
 [workspace]
 resolver = "3"
-exclude  = [".cache"]                                                                                                                                                                        # Crates tools unpack under the repository cache folder (uv sdist builds) stay outside this workspace
-members  = ["libs/rust/*/*", "products/ai/derang", "products/ai/muxer", "tests/libs/rust/*/*", "tests/products/ai/muxer", "tests/tools/dylint", "tests/tools/dylint/stable", "tools/dylint"]
+exclude  = [".cache"]                                                                                                                                                                                                    # Crates tools unpack under the repository cache folder (uv sdist builds) stay outside this workspace
+members  = ["libs/rust/*/*", "products/ai/derang", "products/ai/muxer", "tests/libs/rust/*/*", "tests/products/ai/derang", "tests/products/ai/muxer", "tests/tools/dylint", "tests/tools/dylint/stable", "tools/dylint"]
 
 # --- [IDENTITY]
 
@@ -734,6 +734,7 @@ rasm-lints-auxiliary    = { path = "tests/tools/dylint/auxiliary" }
 rasm-testing            = { path = "tests/support/rust" }
 rasm-mcp-tests          = { path = "tests/libs/rust/services/mcp", artifact = "bin", lib = true }
 mcp-muxer               = { path = "products/ai/muxer", artifact = "bin" }
+derang                  = { path = "products/ai/derang", artifact = "bin" }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -21,6 +21,10 @@ dev  = [
     "ty",                    # Type checker of every project
     "vulture",               # Private functions, classes, methods, and attributes nothing reads
 
+    # --- [DEBUGGING]
+
+    "debugpy",               # Debug server a workspace program starts through `debugpy.listen`, the address a debugger attaches to
+
     # --- [STUBS]
 
     "brotli-stubs",
@@ -395,7 +399,7 @@ required-environments = [
 
 # --- [BUILDS]
 
-extra-build-dependencies = { pyroscope-io = ["cmake"] }                                                                                                     # `pyroscope-io` build.rs runs cmake its sdist leaves undeclared
+extra-build-dependencies = { pyroscope-io = ["cmake"] }                                                                                                                     # `pyroscope-io` build.rs runs cmake its sdist leaves undeclared
 extra-build-variables    = { pdal = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCLUDES_LLVM23" }, pyroscope-io = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCLUDES_LLVM23" } } # libc++ 23 drops headers these sdists name types from unincluded, and its switch keeping them reaches `<langinfo.h>`, whose `ERA` macro breaks `pyicu`
 
 [tool.uv.workspace]
@@ -650,6 +654,7 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 "tests/tools/refurb/test_defaults.py"                 = ["exec-builtin", "suspicious-eval-usage"] # The oracle runs each case module and each reported call with and without its keyword, comparing what the call returns and prints
 "tests/tools/refurb/test_python_versions.py"          = ["suspicious-eval-usage"]                 # The oracle evaluates each flagged expression and the rewrite its finding proposes over drawn rows
 "tests/libs/python/runtime/telemetry/test_process.py" = ["banned-api", "import-private-name"]     # Cases log through third-party stdlib loggers and read the logger class the scope restores, and opentelemetry-sdk holds its log exporters in private `_logs` alone
+"tests/products/ai/derang/fixtures/python/app.py"     = ["debugger"]                              # Paced runs listen through debugpy, the program the debugger suite attaches to by address
 
 # --- [LIBRARIES]
 

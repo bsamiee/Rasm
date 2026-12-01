@@ -5,6 +5,6 @@
         "outDir": ".artifacts/tsc",
         "types": ["node"]
     },
-    "include": ["vitest.config.ts", ".config/stylelint.config.ts", "eslint.config.ts", "plugins/shared/*/skills/*/scripts/*.ts"],
+    "include": ["vitest.config.ts", ".config/stylelint.config.ts", "eslint.config.ts", "plugins/shared/*/skills/*/scripts/*.ts", "tests/products/ai/derang/fixtures/javascript/*.ts"],
     "references": [{ "path": "./tests/support/typescript" }]
 }
