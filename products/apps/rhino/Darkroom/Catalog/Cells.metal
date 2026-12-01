@@ -108,10 +108,11 @@ cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], 
 
 [[kernel]] void
 glyph_ranks(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> means [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
-    const float ink = means.read(position).a;
+    const uint columns = means.get_width();
+    const float ink = means.read(uint2(position.x % columns, position.x / columns)).a;
     uint rank = 0u;
-    for (uint other = 0u; other < means.get_width(); ++other) {
-        const float held = means.read(uint2(other, 0u)).a;
+    for (uint other = 0u; other < output.get_width(); ++other) {
+        const float held = means.read(uint2(other % columns, other / columns)).a;
         rank += held < ink || (held == ink && other < position.x) ? 1u : 0u;
     }
     output.write(float4(float(position.x), 0.0f, 0.0f, 1.0f), uint2(rank, 0u));
@@ -119,7 +120,7 @@ glyph_ranks(metal::texture2d<float, metal::access::write> output [[texture(0)]],
 
 [[kernel]] void glyph_tiles(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                             metal::texture2d<float, metal::access::read> input [[texture(1)]],
-                            metal::texture2d<float, metal::access::read> strip [[texture(2)]],
+                            metal::texture2d<float, metal::access::read> atlas [[texture(2)]],
                             metal::texture2d<float, metal::access::read> means [[texture(3)]],
                             metal::texture2d<float, metal::access::read> ranks [[texture(4)]],
                             metal::texture2d<float, metal::access::read> colors [[texture(5)]],
@@ -133,8 +134,9 @@ glyph_ranks(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const float3 mean = cell_color(means.read(cell));
     const float level = metal::saturate(metal::saturate(metal::dot(float3(terms.Luminance), mean)) + terms.Jitter * (gray.x - 0.5f));
     const uint glyph = uint(ranks.read(uint2(metal::min(uint(level * float(ranks.get_width())), ranks.get_width() - 1u), 0u)).x);
-    const uint side = strip.get_height();
+    const uint side = atlas.get_width() / terms.Columns;
     const uint2 within = scaled % pixels * side / pixels;
     const float3 text = glyph_tint(terms.Coloring, colors.read(uint2(0u, 0u)).rgb, mean, gray.y, uniforms(int4(int2(cell), 0, 0), branch(field, 1u)).xyz, terms.Saturation);
-    output.write(associated(float4(metal::mix(colors.read(uint2(1u, 0u)).rgb, text, strip.read(uint2(glyph * side + within.x, within.y)).a), input.read(position).a)), position);
+    output.write(associated(float4(metal::mix(colors.read(uint2(1u, 0u)).rgb, text, atlas.read(uint2(glyph % terms.Columns, glyph / terms.Columns) * side + within).a), input.read(position).a)),
+                 position);
 }

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Numerics;
 using Darkroom.Chain;
 using Rasm.Imaging;
@@ -119,20 +118,19 @@ internal sealed record GlyphCells(
 
     public static Fin<Option<PixelPass>> Pass(GlyphCells state, PixelPass input, PassContext context) =>
         from glyphs in ProceduralField.Glyphs.Validated(state.Characters, state.Font, state.Size.Pixels(context.Extent))
-        let count = new StringInfo(glyphs.Characters).LengthInTextElements
-        let tile = int.Max(1, (int)double.Ceiling(glyphs.Cell))
-        from strip in PixelExtent.Validated(count * tile, tile)
-        from row in PixelExtent.Validated(count, 1)
+        let rows = (glyphs.Elements.Count + glyphs.Columns - 1) / glyphs.Columns
+        from grid in PixelExtent.Validated(glyphs.Columns * glyphs.Side, rows * glyphs.Side)
+        from row in PixelExtent.Validated(glyphs.Elements.Count, 1)
         from colors in RampLight.Table(RampLight.Lights([state.Text, state.Background], context.Working), context)
         from means in CellGrid.Fit(context.Extent, glyphs.Cell, glyphs.Cell).Means(input)
-        let atlas = new PixelPass.Generated(strip, glyphs)
-        from inked in new CellGrid(count, 1L).Means(atlas)
+        let atlas = new PixelPass.Generated(grid, glyphs)
+        from inked in new CellGrid(glyphs.Columns, rows).Means(atlas)
         let ranks = new PixelPass.Kernel(new PixelKernel<GlyphRanks>(default), [inked], row)
         select state.Mode.Mixed(
             input,
             new PixelPass.Kernel(
                 new PixelKernel<GlyphTiles>(new GlyphTiles {
-                    Luminance = context.Working.Luminance, Coloring = state.Coloring.Code, Saturation = state.Saturation, Jitter = state.Jitter,
+                    Luminance = context.Working.Luminance, Coloring = state.Coloring.Code, Saturation = state.Saturation, Jitter = state.Jitter, Columns = (uint)glyphs.Columns,
                     Seed = new HashSeed(state.Seed, state.Hold.Period(state.Timing.At(context)), 5u).Terms,
                 }),
                 [input, atlas, means, ranks, colors], context.Extent),

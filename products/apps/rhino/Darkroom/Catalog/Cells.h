@@ -42,5 +42,6 @@ typedef struct GlyphTiles {
     GlyphColoringCode Coloring;
     float Saturation;
     float Jitter;
+    uint32_t Columns;
     SeedTerms Seed;
 } GlyphTiles;

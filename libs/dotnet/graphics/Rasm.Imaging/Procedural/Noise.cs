@@ -149,11 +149,14 @@ public abstract partial record ProceduralField {
     public sealed record Surface(GlassSurface Glass, float Scale, float Held, HashSeed Seed) : ProceduralField;
 
     public sealed record Glyphs : ProceduralField {
-        private Glyphs(string characters, GlyphFont font, double cell) => (Characters, Font, Cell) = (characters, font, cell);
+        private Glyphs(string characters, Seq<string> elements, GlyphFont font, double cell) => (Characters, Elements, Font, Cell) = (characters, elements, font, cell);
 
         public string Characters { get; }
+        public Seq<string> Elements { get; }
         public GlyphFont Font { get; }
         public double Cell { get; }
+        public int Side => int.Max(1, (int)double.Ceiling(Cell));
+        public int Columns => (int)double.Ceiling(double.Sqrt(Elements.Count));
 
         public static Fin<Glyphs> Validated(string characters, GlyphFont font, double cell) {
             StringInfo text = new(characters);
@@ -162,7 +165,7 @@ public abstract partial record ProceduralField {
                     !glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count
                     && glyphs.ForAll(static glyph => char.GetUnicodeCategory(glyph, 0) is not (UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)),
                     ImagingReason.Range, characters)
-                .Map(_ => new Glyphs(characters, font, cell));
+                .Map(_ => new Glyphs(characters, glyphs, font, cell));
         }
     }
 
