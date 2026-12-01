@@ -14,7 +14,7 @@ public sealed class WidgetState<T> {
 
     // --- [STATE]
 
-    private readonly Func<Measure, Action<T, Span<double>>, Func<T, ReadOnlySpan<double>, Fin<T>>, uint> declare;
+    private readonly Func<string, Measure, Action<T, Span<double>>, Func<T, ReadOnlySpan<double>, Fin<T>>, uint> declare;
     private readonly Func<Func<T, EditArgument, IO<T>>, StateEdit> edit;
     private readonly Func<bool> held;
 
@@ -23,7 +23,7 @@ public sealed class WidgetState<T> {
         UnitsAndTolerances tolerances,
         Func<bool> held,
         Option<Error> refused,
-        Func<Measure, Action<T, Span<double>>, Func<T, ReadOnlySpan<double>, Fin<T>>, uint> declare,
+        Func<string, Measure, Action<T, Span<double>>, Func<T, ReadOnlySpan<double>, Fin<T>>, uint> declare,
         Func<Func<T, EditArgument, IO<T>>, StateEdit> edit) =>
         (Value, Tolerances, this.held, Refused, this.declare, this.edit) = (value, tolerances, held, refused, declare, edit);
 
@@ -38,7 +38,7 @@ public sealed class WidgetState<T> {
     // --- [DECLARATIONS]
 
     public Parameter<A> Parameter<A>(string caption, Measure<A> measure, Func<T, A> get, Func<T, A, Fin<T>> set) =>
-        new(measure, declare(measure, (state, values) => measure.Write(get(state), values), (state, values) => set(state, measure.Read(values))), caption);
+        new(measure, declare(caption, measure, (state, values) => measure.Write(get(state), values), (state, values) => set(state, measure.Read(values))), caption);
 
     public StateEdit Press(Func<T, Fin<T>> set) => edit((state, _) => IO.lift(set(state)));
 
@@ -65,6 +65,6 @@ public sealed class WidgetState<T> {
 
     private WidgetState<A> Zoomed<A>(A value, Func<T, A> get, Func<T, A, Fin<T>> set) =>
         new(value, Tolerances, held, Refused,
-            (measure, read, change) => declare(measure, (state, values) => read(get(state), values), (state, values) => change(get(state), values).Bind(part => set(state, part))),
+            (caption, measure, read, change) => declare(caption, measure, (state, values) => read(get(state), values), (state, values) => change(get(state), values).Bind(part => set(state, part))),
             run => edit((state, given) => run(get(state), given).Bind(part => IO.lift(set(state, part)))));
 }
