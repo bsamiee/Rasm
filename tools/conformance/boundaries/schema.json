@@ -3,6 +3,28 @@
     "$id": "boundaries",
     "title": "boundaries rule configuration",
     "type": "object",
-    "properties": {},
+    "properties": {
+        "layers": {
+            "description": "Rows keyed by workspace folder, each holding the folders its projects depend on, the deepest folder a key or a row names that holds a project setting its layer, and a project whose layer has no row depending on any project",
+            "type": "object",
+            "additionalProperties": {
+                "type": "object",
+                "properties": {
+                    "dependsOn": {
+                        "description": "Folders whose projects the projects of this folder depend on",
+                        "type": "array",
+                        "items": { "type": "string" }
+                    },
+                    "scoped": {
+                        "description": "Lets each project also depend on the projects of its outermost project in this folder",
+                        "type": "boolean"
+                    }
+                },
+                "required": ["dependsOn"],
+                "additionalProperties": false
+            }
+        }
+    },
+    "required": ["layers"],
     "additionalProperties": false
 }
