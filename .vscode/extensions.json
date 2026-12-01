@@ -2,7 +2,6 @@
     // --- [RECOMMENDATIONS] -------------------------------------------------------------
 
     "recommendations": [
-        "adobe.extendscript-debug",
         "astral-sh.ty",
         "charliermarsh.ruff",
         "ctcuff.font-preview",
