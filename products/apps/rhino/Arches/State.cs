@@ -73,7 +73,7 @@ internal sealed record ArchState(ArchChoice Choice, ArchSpan Span, double Rise, 
     public Interval Reach(double margin) {
         double length = Span.Baseline.Length;
         Interval ratios = Choice.Construction.Ratios;
-        (double least, double most) = (ratios.T0 * length, ratios.T1 * length);
+        (double least, double most) = (ratios.T0 * length, double.Min(ratios.T1 * length, double.MaxValue));
         double inset = double.Min(margin, (most - least) / 2d);
         return new Interval(least + inset, most - inset);
     }

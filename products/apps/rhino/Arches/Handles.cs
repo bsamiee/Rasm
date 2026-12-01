@@ -26,7 +26,7 @@ internal static class ArchHandles {
             static (held, at) => ArchSpan.Validated(at, held.Span.End, held.Span.Normal).Map(span => held with { Span = span }));
         Parameter<Point3d> end = fitted.Parameter("End", Measures.Point, static held => held.Span.End,
             static (held, at) => ArchSpan.Validated(held.Span.Start, at, held.Span.Normal).Map(span => held with { Span = span }));
-        Parameter<double> rise = fitted.Parameter("Rise", Measures.Length(arch.Value.Reach(tolerances.Absolute) switch { var reach => Lengths(resolution, reach.T0, double.Min(reach.T1, double.MaxValue)) }),
+        Parameter<double> rise = fitted.Parameter("Rise", Measures.Length(arch.Value.Reach(tolerances.Absolute) switch { var reach => Lengths(resolution, reach.T0, reach.T1) }),
             static held => double.Abs(held.Rise), (held, value) => held.Risen(tolerances, double.CopySign(value, held.Rise)));
         Parameter<ArchForm> form = fitted.Parameter("Form", Measures.Choice(toSeq(ArchForm.Items), static held => held.Key), static held => held.Form, static (held, chosen) => held with { Form = chosen });
         Option<Parameter<ArchCrown>> crown = toSeq(kind.Crowns) switch {
