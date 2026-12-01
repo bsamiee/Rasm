@@ -90,7 +90,7 @@ public sealed partial class VoronoiNoise {
         ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness) {
         bool spaced = randomness is not -1f;
         bool averaged = spaced && exponent > 0f;
-        validationError = float.IsFinite(randomness) && smoothness >= 0f && float.IsFinite(smoothness) && !float.IsNaN(exponent) && feature.Map(f1: averaged, f2: averaged, distanceToEdge: spaced, nSphereRadius: true)
+        validationError = float.IsFinite(randomness) && smoothness >= 0f && float.IsFinite(smoothness) && float.IsFinite(exponent) && feature.Map(f1: averaged, f2: averaged, distanceToEdge: spaced, nSphereRadius: true)
                 ? null
                 : Fault.Of(ImagingReason.Degenerate, (feature, octaves, exponent, randomness, smoothness));
     }
