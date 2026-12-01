@@ -54,7 +54,7 @@
         <Configuration>Release</Configuration>
     </PropertyGroup>
 
-    <PropertyGroup Label="Configurations" Condition="'$(RhinoHost)' != '' and $([MSBuild]::IsOSPlatform(`OSX`))">
+    <PropertyGroup Label="Configurations" Condition="'$(RhinoHost)' == 'true' and $([MSBuild]::IsOSPlatform(`OSX`))">
         <Configurations>Debug;Release;xcode-asan</Configurations> <!-- Nx passes a configuration by name to the CMake preset building the native library, so one name instruments the library and every project that loads it -->
         <NativePreset Condition="'$(Configuration)' == 'xcode-asan'">xcode-asan</NativePreset>
         <DebugSymbols Condition="'$(Configuration)' == 'xcode-asan'">true</DebugSymbols>
@@ -96,5 +96,5 @@
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Import Project="libs/dotnet/rhino/Rasm.Rhino/buildTransitive/Rasm.Rhino.props" Condition="'$(RhinoHost)' != ''" />
+    <Import Project="libs/dotnet/rhino/Rasm.Rhino/buildTransitive/Rasm.Rhino.props" Condition="'$(RhinoHost)' == 'true'" />
 </Project>

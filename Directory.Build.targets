@@ -21,7 +21,7 @@
         <_FetchedStore>$([MSBuild]::NormalizeDirectory('$(RepositoryRoot)', '.cache', 'dotnet', 'fetched'))</_FetchedStore>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rhino Platform References" Condition="'$(RhinoHost)' != ''">
+    <PropertyGroup Label="Rhino Platform References" Condition="'$(RhinoHost)' == 'true'">
         <_RhinoReferenceFramework>net$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 2))</_RhinoReferenceFramework>
     </PropertyGroup>
 
@@ -71,7 +71,7 @@
         <EmbeddedResource Include="@(FetchedResource->'$(_FetchedStore)%(Sha256)')" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino Host" Condition="'$(RhinoHost)' != ''">
+    <ItemGroup Label="Rhino Host" Condition="'$(RhinoHost)' == 'true'">
         <PackageReference Update="Grasshopper2;Microsoft.Win32.SystemEvents;RhinoCommon" ExcludeAssets="runtime" PrivateAssets="all" />
         <_NonRhinoPlatform Include="@(SupportedPlatform)" Exclude="macOS;Windows" />
         <SupportedPlatform Remove="@(_NonRhinoPlatform)" />
@@ -79,7 +79,7 @@
         <Using Include="Rhino.Geometry.Interval" Alias="Interval" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino Platform References" Condition="'$(RhinoHost)' != ''">
+    <ItemGroup Label="Rhino Platform References" Condition="'$(RhinoHost)' == 'true'">
         <PackageReference Include="System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="all" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0;Microsoft.WindowsDesktop.App.Ref" />
         <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(_RhinoReferenceFramework)/Microsoft.macOS.dll" Private="false" />
@@ -155,5 +155,5 @@
 
     <Import Project="products/developer/roslyn/Rasm.Analyzers/build/Rasm.Analyzers.props" Condition="'$(IsRoslynComponent)' != 'true' and '$(RunAnalyzers)' != 'false'" />
     <Import Project="libs/dotnet/graphics/Rasm.Metal/buildTransitive/Rasm.Metal.targets" Condition="'$(EmbedMetalLibrary)' == 'true'" />
-    <Import Project="libs/dotnet/rhino/Rasm.Rhino/buildTransitive/Rasm.Rhino.targets" Condition="'$(RhinoHost)' != ''" />
+    <Import Project="libs/dotnet/rhino/Rasm.Rhino/buildTransitive/Rasm.Rhino.targets" Condition="'$(RhinoHost)' == 'true'" />
 </Project>
