@@ -1,14 +1,13 @@
 import { hash } from 'node:crypto';
 import { constants, openAsBlob } from 'node:fs';
 import { basename, dirname, posix } from 'node:path';
-import { arch, env, platform } from 'node:process';
+import { arch, platform } from 'node:process';
 import { patch } from '@decimalturn/toml-patch';
 import type { ExecutorContext } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { expand, locateVendorInputs, PRESETS, Vendor } from '@rasm/nx/cmake-presets';
 import { below, line, PLATFORM } from '@rasm/nx/inference';
 import { installed, packaged } from '@rasm/nx/release';
-import { spawned, toml } from '@rasm/nx/runtime';
+import { type Folder, located as resolved, spawned, toml } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
 import { Array, Cause, Config, Duration, Effect, FileSystem, Function, Glob, Option, Path, Predicate, pipe, Record, Result, Schedule, Schema, SemVer, Stream, Struct, UndefinedOr } from 'effect';
@@ -47,7 +46,7 @@ interface Found {
     readonly text: string;
     readonly names: readonly string[];
     readonly os: readonly string[];
-    readonly workspace: string;
+    readonly sdks: readonly string[];
 }
 
 interface Host {
@@ -100,7 +99,6 @@ const Listed = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.Str
 const Yak = Schema.Struct({ name: Schema.String, version: Schema.String, authors: Schema.Array(Schema.String), description: Schema.String });
 const Pushed = Schema.Struct({ distributions: Schema.Array(Schema.Struct({ filename: Schema.String })) });
 const Release = Schema.Struct({ major: Schema.FiniteFromString, minor: Schema.FiniteFromString });
-const Presets = Schema.fromJsonString(Schema.Struct({ vendor: Schema.optionalKey(Vendor) }));
 const Stub = Schema.fromJsonString(Schema.Struct({ main_library: Schema.Struct({ install_names: Schema.Array(Schema.Struct({ name: Schema.String })) }) }));
 const Chrome = Schema.fromJsonString(Schema.Struct({ manifest_version: Schema.Literal(3), version: Schema.String, key: Schema.optionalKey(Schema.Uint8ArrayFromBase64) }));
 const Claude = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }));
@@ -145,17 +143,8 @@ const stubbed = Effect.fnUntraced(function* (version: string) {
     return { version, release: Option.flatMap(header, (text) => versioned(text, NATIVE.release)), names: libraries.flatMap(({ main_library }) => main_library.install_names.map(Struct.get('name'))) };
 });
 
-const required = Effect.fnUntraced(function* (workspace: string, files: readonly string[]) {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const { vendor } = yield* Effect.flatMap(
-        Effect.catchReason(fs.readFileString(path.join(workspace, PRESETS)), 'PlatformError', 'NotFound', () => Effect.succeed('{}')),
-        Schema.decodeEffect(Presets),
-    );
-    const environment = yield* Effect.sync(() => Record.filter(env, Predicate.isString));
-    const versions = Record.values(locateVendorInputs(vendor, '.', workspace))
-        .flat()
-        .map((stated) => path.resolve(workspace, expand({}, environment)(stated)));
-    const sdks = (yield* Effect.forEach(versions, stubbed)).filter(({ names }) => Array.isReadonlyArrayNonEmpty(names));
+const required = Effect.fnUntraced(function* (headers: readonly string[], files: readonly string[]) {
+    const sdks = (yield* Effect.forEach(headers, stubbed)).filter(({ names }) => Array.isReadonlyArrayNonEmpty(names));
     const linked = Array.isReadonlyArrayNonEmpty(sdks) && Array.isReadonlyArrayNonEmpty(files) ? yield* Effect.map(spawned(['otool', '-L', ...files]), (printed) => new Set(printed.matchAll(NATIVE.linked).flatMap(({ groups }) => Array.fromNullishOr(groups?.['name'])))) : new Set<string>();
     return yield* Option.match(
         Array.findFirst(sdks, ({ names }) => names.some((name) => linked.has(name))),
@@ -245,7 +234,7 @@ const extracted = Effect.fnUntraced(function* (file: string) {
     );
 });
 
-const stated = (host: Host, at: string, text: string, file: string, names: readonly string[], placed: Pick<Found, 'os' | 'workspace'>) =>
+const stated = (host: Host, at: string, text: string, file: string, names: readonly string[], placed: Pick<Found, 'os' | 'sdks'>) =>
     Effect.map(
         host.read(text, file),
         Option.match({
@@ -254,11 +243,11 @@ const stated = (host: Host, at: string, text: string, file: string, names: reado
         }),
     );
 
-const located = Effect.fnUntraced(function* (context: ExecutorContext) {
+const located = Effect.fnUntraced(function* (context: ExecutorContext, sdks: readonly (typeof Folder.Type)[]) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const { project, target, outputs, files: listed } = yield* packaged(context);
     const node = yield* Effect.fromNullishOr(context.projectGraph.nodes[project]);
-    const placed = { workspace: context.root, os: Array.filterMap(node.data.tags ?? [], (tag) => Result.map(Schema.decodeUnknownResult(OsTag)(tag), ([, system]) => system)) };
+    const placed = { sdks: Array.getSomes(yield* Effect.forEach(sdks, resolved)), os: Array.filterMap(node.data.tags ?? [], (tag) => Result.map(Schema.decodeUnknownResult(OsTag)(tag), ([, system]) => system)) };
     const files = listed.map((file) => path.join(context.root, file));
     const rows = HOSTS.filter(({ technology }) => node.data.metadata?.technologies?.includes(technology) === true);
     const sources = Array.isReadonlyArrayNonEmpty(outputs)
@@ -349,7 +338,7 @@ const HOSTS: readonly Host[] = [
             executor: 'package',
             command: 'yak build',
             help: 'yak build --help',
-            pack: Effect.fnUntraced(function* ({ at, os, names, workspace }, file, words) {
+            pack: Effect.fnUntraced(function* ({ at, os, names, sdks }, file, words) {
                 const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
                 const stage = yield* fs.makeTempDirectoryScoped();
                 const flags = pipe(
@@ -359,7 +348,7 @@ const HOSTS: readonly Host[] = [
                     Array.flatMap((named) => ['--platform', named]),
                 );
                 const wanted = yield* required(
-                    workspace,
+                    sdks,
                     names.map((name) => path.join(at, name)),
                 );
                 yield* fs.copy(at, stage);
@@ -381,11 +370,11 @@ const HOSTS: readonly Host[] = [
                     Effect.flatMap(HttpClientResponse.matchStatus({ 404: () => Effect.succeed<typeof Pushed.Type>({ distributions: [] }), orElse: (response) => Effect.flatMap(HttpClientResponse.filterStatusOk(response), HttpClientResponse.schemaBodyJson(Pushed)) })),
                     Effect.map(({ distributions }) => distributions.some(({ filename }) => filename.toLowerCase() === basename(at).toLowerCase())),
                 ),
-            push: Effect.fnUntraced(function* ({ at, workspace }, store, token, words) {
-                const wanted = yield* required(workspace, yield* extracted(at));
+            push: Effect.fnUntraced(function* ({ at, sdks }, store, token, words) {
+                const wanted = yield* required(sdks, yield* extracted(at));
                 yield* Option.match(older(basename(at), wanted), {
                     onNone: () => Effect.void,
-                    onSome: (release) => new Cause.UnknownError(release, `${at} carries a distribution tag older than ${tagged(release)}, the Rhino release of the C++ SDK its native libraries link, so earlier releases would install a package they cannot load; pack it again where the SDK ${PRESETS} names is installed`),
+                    onSome: (release) => new Cause.UnknownError(release, `${at} carries a distribution tag older than ${tagged(release)}, the Rhino release of the C++ SDK its native libraries link, so earlier releases would install a package they cannot load; pack it again where that SDK is installed`),
                 });
                 yield* spawned(['yak', 'push', at, '--source', store, ...words], { env: { [CREDENTIALS.yak]: token } });
                 return Option.none<string>();

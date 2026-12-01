@@ -43,7 +43,7 @@
                 "required": ["project", "target"],
                 "additionalProperties": true
             },
-            "description": "Packages installed into folders of a .uplugin before each BuildPlugin run, each target reading the engine root from UNREAL_ENGINE_ROOT and taking its install folder under --prefix, absent installing none"
+            "description": "Packages installed into folders of a .uplugin before each BuildPlugin run, each target run through nx run with UNREAL_ENGINE_ROOT naming the engine, CMAKE_SYSTEM_ENVIRONMENT_ID extended by its Build.version, and its install folder under --prefix, absent installing none"
         },
         "users": {
             "type": "array",

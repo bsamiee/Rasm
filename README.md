@@ -225,8 +225,8 @@ Workspace commands run from the root:
 
 Suites sit in `tests/` except where their tool fixes the place:
 - Suites stay inside a nested tool root that stops discovery at its root (SwiftPM analyzer) or a plugin folder published whole
-- Projects needing no host run on every platform, and tags `os:<platform>` and `host:<host>` mark projects a toolchain, framework, or host limits
-- C++ projects take one Nx configuration per CMake workflow preset (`nx test <project> -c asan`), and the first serving preset is the default
+- Projects needing no host run on every platform, and tags `os:<platform>` and `host:<host>` mark projects a toolchain, framework, or host limits, C++ aside
+- C++ projects take an Nx configuration per available workflow preset holding them (`nx test <project> -c asan`), and default to the first holding their tests, else the first
 
 Rhino suites boot Rhino once per test process, one run per machine, as concurrent processes opening views on one Cloud Zoo license each raise a prompt:
 - Local runs on a machine with Rhino open views, or none under `nx test <project> -c headless`, in a scratch profile seeded with license files

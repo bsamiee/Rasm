@@ -1,12 +1,18 @@
 import { credentialed, Dry, forwarded, released } from '@rasm/nx/release';
-import { dried, executor, Words } from '@rasm/nx/runtime';
+import { dried, executor, Folder, Words } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Option, Schema, Struct } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import { located } from '#/host-packages';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Publish = Dry.mapFields(Struct.assign({ credential: Schema.String.annotate({ description: "Environment variable holding the store's credential, where it is unset or empty the run publishes nothing, names the variable, and succeeds" }), __unparsed__: Words })).annotate({
+const Publish = Dry.mapFields(
+    Struct.assign({
+        credential: Schema.String.annotate({ description: "Environment variable holding the store's credential, where it is unset or empty the run publishes nothing, names the variable, and succeeds" }),
+        nativeSdks: Schema.Array(Folder).pipe(Schema.optionalKey).annotate({ description: "Version header of each native SDK the package's native libraries can link, a .yak tagged older than the Rhino release of the SDK it links refused", default: [] }),
+        __unparsed__: Words,
+    }),
+).annotate({
     title: 'Release publish',
     hidden: true,
     description:
@@ -15,8 +21,8 @@ const Publish = Dry.mapFields(Struct.assign({ credential: Schema.String.annotate
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const execute = executor(Publish, function* ({ credential, dryRun, __unparsed__: words = [] }, context) {
-    const [dry, token, { project, target, outputs, packages }] = yield* Effect.all([dried(dryRun), credentialed(credential), located(context)]);
+const execute = executor(Publish, function* ({ credential, dryRun, nativeSdks = [], __unparsed__: words = [] }, context) {
+    const [dry, token, { project, target, outputs, packages }] = yield* Effect.all([dried(dryRun), credentialed(credential), located(context, nativeSdks)]);
     const stored = packages.flatMap((found) => Array.fromNullishOr(found.host.publish).map((store) => ({ found, ...store })));
     const pushed = Effect.fnUntraced(function* ({ found, store, command, held: listed, push }: (typeof stored)[number]) {
         const kept = Option.isSome(token) && (yield* listed(found, store, token.value));

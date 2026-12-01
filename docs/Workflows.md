@@ -44,7 +44,7 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Rows `Rust check` and `Rust test` run Linux projects tagged `technology:rust`, target `check` apart from `test,build`, as both builds share no compile unit
 - Row `Rust Windows check` runs `check--clippy` of Rust projects no other OS tag limits on a Windows runner, so every `cfg(windows)` branch compiles
 - Plugin `@rasm/nx-cargo` tags each crate `technology:rust` and root project `rasm` none, as crate names share no prefix
-- Plugin `@rasm/nx-cmake` tags each C++ project `technology:cmake`, and rows `macOS` and `Windows` add the tagged projects no OS tag limits
+- Plugin `@rasm/nx-cmake` tags each building C++ project `technology:cmake` and none by OS, and rows `macOS` and `Windows` add each tagged project their graph holds
 - Row `Linux` runs `test--ctest` once more per sanitizer workflow its `sanitizers` field lists, on the machine holding the toolchain and ports
 - Row `Browser` runs `host:browser` projects over `check,test,build,pack`
 - Row `macOS` runs `os:darwin` projects on `xcode-27` under Xcode `latest-stable` over `check,test,build,pack--dotnet`, Rhino, Unreal, and Claude Code projects aside, so .NET packs place native assets as releases do
@@ -75,7 +75,6 @@ Composite actions and the mise environments jobs load:
 - Action `tools` replaces a restored mise with its newest release, as an older mise refuses a newer lock format
 - Mise caches hold one entry per platform keyed by its locks, saved by one row each, and rows loading `ci-llvm` install its tools over it
 - Job containers install mise tools in the runner's tool cache, outside the checkout
-- CMake checks uninitialized variables in each file inside the source tree, vcpkg's toolchain file included where mise installs it there
 - Windows jobs keep mise tools in `<workspace drive>/mise`, as `cmd.exe` finds no command past 8191 `PATH` characters and `C:` writes slower
 - Action `tools` sets `RUSTUP_INIT_SKIP_PATH_CHECK`, as macOS runner images hold a Homebrew rustup that `rustup-init` reports as an installed Rust before mise installs its own
 - Hosted Linux rows load mise environment `ci-linux` with a second environment per row, and macOS, Windows, and Unreal jobs load `ci`, row `Windows` with `ci-llvm`
@@ -108,6 +107,7 @@ Actions caches and cargo state of each workflow:
 - Analyzer entries save from pushes to `main` on rows setting `save` that restored no exact entry
 - Analyzer caches save a new entry where the mise file holding the analyzer row changed, as mise rebuilds where restored state names another command
 - GitHub-hosted jobs cache no pnpm store, as restoring its archive takes longer than the downloads a warm store saves
+- Jobs with C++ projects in their graph restore vcpkg binary archives, as graph creation configures each preset and builds ports no archive holds
 - Past the 10 GB repository limit GitHub evicts caches by oldest last access
 - Rust rows keep cargo state in bucket `cargo` through `runs-on/cache`, as a state per row and lock would evict the mise entries every row restores
 - Cargo state holds the cargo build folder, Dylint outputs and drivers, and the registry and git database of the mise cargo home
@@ -150,7 +150,7 @@ Workflow `Release` credentials and jobs:
 - Job `version` assigns each other tagged project with an `attach` target by the tasks its `attach` reaches in the task graph
 - Tasks of a `host:browser` project send it to job `browser`, as its renders take the Linux runner image of CI row `Browser`
 - Projects tagged `technology:cmake` go to job `cmake`, judged by their own tag alone, as the tasks an attach reaches tag a dependent project too, and the rest go to job `deliver`
-- Job `version` lists the platforms those projects build on, and job `cmake` attaches on a runner of each, as CPack names an archive by system and processor
+- Job `cmake` attaches them on a runner per platform, as CPack names an archive by system and processor, and `nx run-many` skips a project a graph lacks
 - Jobs run only where job `version` lists a project for them or, for `deliver`, where the run publishes, and a preview or a release with no tag delivers nothing
 - Jobs `deliver`, `browser`, `cmake`, and `unreal` check out the release commit, and a failure after pushed tags re-runs that job alone
 - `import-codesign-certs` imports one p12 per call, and the Developer ID import reuses the Apple Development import's keychain where both run

@@ -1,0 +1,9 @@
+{
+    "executors": {
+        "cmake": {
+            "implementation": "./dist/executors/cmake/executor#execute",
+            "schema": "./executors/cmake/schema.json",
+            "description": "Builds targets of a CMake tree with cmake --build, configuring the tree first where its binary folder holds no CMakeCache.txt, then packs the project with cpack under a package preset, or builds them in a tree of its own under clang-tidy-fixes with clang-tidy fixes exported and applies those fixes with clang-apply-replacements, words after -- reaching the last command"
+        }
+    }
+}

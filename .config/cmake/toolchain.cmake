@@ -12,6 +12,7 @@ if(CMAKE_HOST_APPLE)
     if(NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
         block(SCOPE_FOR VARIABLES PROPAGATE CMAKE_OSX_DEPLOYMENT_TARGET)
             file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/../xcode.xcconfig" deployment REGEX "^MACOSX_DEPLOYMENT_TARGET *=")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../xcode.xcconfig")
             if(NOT deployment MATCHES "^MACOSX_DEPLOYMENT_TARGET *= *([^ \t/]+)")
                 message(FATAL_ERROR "${CMAKE_CURRENT_LIST_DIR}/../xcode.xcconfig states no MACOSX_DEPLOYMENT_TARGET, the macOS release every C++ target deploys to")
             endif()
@@ -44,5 +45,7 @@ foreach(
     IN
     ITEMS FLAGS FLAGS_DEBUG FLAGS_RELEASE FLAGS_RELWITHDEBINFO FLAGS_MINSIZEREL STANDARD_LIBRARIES
 )
-    set(CMAKE_OBJCXX_${variable}_INIT "${CMAKE_CXX_${variable}_INIT}")
+    if(DEFINED CMAKE_CXX_${variable}_INIT)
+        set(CMAKE_OBJCXX_${variable}_INIT "${CMAKE_CXX_${variable}_INIT}")
+    endif()
 endforeach()

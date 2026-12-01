@@ -1,6 +1,5 @@
 {
     "version": 13,
-    "vendor": { "rasm.dev/nx-cmake": { "inputs": { "rhino_sdk_cpp": ["$env{RHINO_SDK_CPP_ROOT}/Version.h"], "OpenImageDenoise": ["${sourceDir}/.config/cmake/ports/oidn/portfile.cmake", "${sourceDir}/.config/cmake/ports/oidn/vcpkg.json"] } } },
     "configurePresets": [
         {
             "name": "tree",
@@ -9,7 +8,8 @@
             "binaryDir": "${sourceDir}/.artifacts/cmake/${presetName}",
             "installDir": "${sourceDir}/.artifacts/cmake/${presetName}/prefix",
             "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-            "errors": { "author": true },
+            "warnings": { "author": true, "deprecated": true, "experimental": true, "installAbsoluteDestination": true, "nonTargetDirective": true, "policy": true, "strict": true },
+            "errors": { "author": true, "deprecated": true, "experimental": true, "installAbsoluteDestination": true, "nonTargetDirective": true, "policy": true, "strict": true },
             "cacheVariables": {
                 "CMAKE_C_STANDARD": "17",
                 "CMAKE_CXX_STANDARD": "26",
@@ -17,7 +17,7 @@
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": true,
                 "CMAKE_DISABLE_FIND_PACKAGE_OpenImageDenoise": true,
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
-                "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=${sourceDir}/.cache/vcpkg/buildtrees;--x-packages-root=${sourceDir}/.cache/vcpkg/packages"
+                "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=${sourceDir}/.cache/vcpkg/${presetName}/buildtrees;--x-packages-root=${sourceDir}/.cache/vcpkg/${presetName}/packages"
             }
         },
         {
@@ -47,7 +47,13 @@
         {
             "name": "unreal",
             "inherits": "tree",
-            "condition": { "type": "inList", "string": "${hostSystemName}", "list": ["Darwin", "Linux"] },
+            "condition": {
+                "type": "allOf",
+                "conditions": [
+                    { "type": "inList", "string": "${hostSystemName}", "list": ["Darwin", "Linux"] },
+                    { "type": "notEquals", "lhs": "$env{UNREAL_ENGINE_ROOT}", "rhs": "" }
+                ]
+            },
             "binaryDir": "${sourceDir}/.artifacts/cmake/${presetName}$env{UNREAL_ENGINE_ROOT}",
             "installDir": "${sourceDir}/.artifacts/cmake/${presetName}$env{UNREAL_ENGINE_ROOT}/prefix",
             "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_STANDARD": "20", "CMAKE_DISABLE_FIND_PACKAGE_Catch2": true, "VCPKG_TARGET_TRIPLET": "unreal", "VCPKG_HOST_TRIPLET": "unreal", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/unreal.cmake" }

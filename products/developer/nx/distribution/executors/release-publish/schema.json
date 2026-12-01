@@ -11,6 +11,36 @@
             "type": "string",
             "description": "Environment variable holding the store's credential, where it is unset or empty the run publishes nothing, names the variable, and succeeds"
         },
+        "nativeSdks": {
+            "type": "array",
+            "description": "Version header of each native SDK the package's native libraries can link, a .yak tagged older than the Rhino release of the SDK it links refused",
+            "default": [],
+            "items": {
+                "type": "object",
+                "properties": {
+                    "variable": {
+                        "type": "string",
+                        "description": "Environment variable naming the folder"
+                    },
+                    "home": {
+                        "type": "array",
+                        "description": "Path segments under the user's home folder the tool reads where the variable is unset, an unset variable without them naming no folder",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "segments": {
+                        "type": "array",
+                        "description": "Path segments under the folder",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "required": ["variable"],
+                "additionalProperties": true
+            }
+        },
         "__unparsed__": {
             "type": "array",
             "description": "Words after -- of the run, appended after the configured arguments",

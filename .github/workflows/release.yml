@@ -49,7 +49,6 @@ jobs:
             browser: ${{ steps.released.outputs.browser }}
             unreal: ${{ steps.released.outputs.unreal }}
             cmake: ${{ steps.released.outputs.cmake }}
-            platforms: ${{ steps.released.outputs.platforms }}
             engines: ${{ steps.images.outputs.engines }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,8 +83,7 @@ jobs:
                       reduce ($tagged[] | select($attach[.] or IN("host:unreal"; $nodes[.].data.tags[]?))) as $project ({projects: $tagged, deliver: [], browser: [], unreal: [], cmake: []};
                           [$nodes[$project].data.tags[]?, ([$attach[$project].id // empty] | reach[] | $nodes[$tasks[.].target.project].data.tags[]?)] as $reached
                           | .[if IN("host:unreal"; $reached[]) then "unreal" elif IN("host:browser"; $reached[]) then "browser" elif IN("technology:cmake"; $nodes[$project].data.tags[]?) then "cmake" else "deliver" end] += [$project])
-                      | [.cmake[] | [$nodes[.].data.tags[]? | select(startswith("os:")) | ltrimstr("os:")] | if . == [] then "darwin", "linux", "win32" else .[] end] as $platforms
-                      | map_values(join(",")) + {platforms: ($platforms | unique | tojson), commit: $commit, publishers: ([$tagged[] | $nodes[.].data.targets["nx-release-publish"].metadata.technologies[]?] | unique | tojson)}
+                      | map_values(join(",")) + {commit: $commit, publishers: ([$tagged[] | $nodes[.].data.targets["nx-release-publish"].metadata.technologies[]?] | unique | tojson)}
                       | to_entries[] | "\(.key)=\(.value)"' >> "${GITHUB_OUTPUT}"
             - id: images
               uses: $/.github/actions/images
@@ -188,7 +186,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                platform: ${{ fromJSON(needs.version.outputs.platforms) }}
+                platform: [darwin, linux, win32]
         runs-on: ${{ case(matrix.platform == 'darwin', 'xcode-27', matrix.platform == 'win32', 'windows-2025', 'ubuntu-26.04') }}
         timeout-minutes: 120
         permissions:
@@ -199,10 +197,9 @@ jobs:
             - uses: $/.github/actions/tools
               with:
                   mise-env: ${{ case(matrix.platform == 'darwin', 'ci', matrix.platform == 'win32', 'ci,ci-llvm', 'ci-linux,ci-llvm') }}
-            - run: nx run-many --targets=attach --configuration=release --projects="${PROJECTS}" --exclude="tag:os:*,!tag:os:${PLATFORM}"
+            - run: nx run-many --targets=attach --configuration=release --projects="${PROJECTS}"
               env:
                   PROJECTS: ${{ needs.version.outputs.cmake }}
-                  PLATFORM: ${{ matrix.platform }}
 
     unreal:
         name: Unreal Engine ${{ matrix.engine }}
