@@ -109,18 +109,9 @@ auto class_of(const ON_UUID& product, const ON_ClassId& base) -> const ON_ClassI
 // --- [EVENTS]
 
 auto event_of(RasmRhinoDisplayEventKind kind, const ObjectBinding& binding, const ON_Xform& xform) -> RasmRhinoDisplayEvent {
-    return {
-        .values = nullptr,
-        .text = nullptr,
-        .replacement = nullptr,
-        .value_count = 0U,
-        .text_count = 0U,
-        .xform = std::bit_cast<RasmRhinoXform>(xform),
-        .point = std::bit_cast<RasmRhinoPoint>(ON_3dPoint::Origin),
-        .object = {.document = binding.document, .id = std::bit_cast<RasmRhinoUuid>(binding.object)},
-        .edit = 0U,
-        .kind = kind,
-    };
+    RasmRhinoDisplayEvent event = input::event_of(kind, {.document = binding.document, .id = std::bit_cast<RasmRhinoUuid>(binding.object)}, ON_3dPoint::Origin, 0U);
+    event.xform = std::bit_cast<RasmRhinoXform>(xform);
+    return event;
 }
 
 auto notify_end(const std::shared_ptr<ObjectBinding>& binding, RasmRhinoDisplayEventKind kind) -> void {
