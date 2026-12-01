@@ -55,6 +55,10 @@ public static class Handles {
                        + component.Range.Rest.Map(rest =>
                            new Part(Stop(grip, motion, component, rest)) { Role = WidgetRole.Tick, Group = Some(grip), Motions = outer, Shown = Some(Engaged(grip)) }
                            + new Part(Origin) { Role = WidgetRole.Modified, Group = Some(grip), Frame = grip.Frame, Motions = grip.Motions, Shown = Some(1d - motion.By[0].Is(rest)) })
+                           .IfNone(Widget.Empty)
+                       + component.Soft.Map(soft =>
+                           new Part(Span(grip, motion, component, (soft.Min, motion.By[0]))) { Role = WidgetRole.Guide, Group = Some(grip), Motions = outer, Shown = Some(motion.By[0] < soft.Min) }
+                           + new Part(Span(grip, motion, component, (motion.By[0], soft.Max))) { Role = WidgetRole.Guide, Group = Some(grip), Motions = outer, Shown = Some(motion.By[0] > soft.Max) })
                            .IfNone(Widget.Empty),
                }
             : Widget.Empty;
