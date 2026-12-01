@@ -30,12 +30,12 @@ typedef enum RasmRhinoEventKind {
     RasmRhinoEventKindBeforePostReadViewUpdate,
 } RasmRhinoEventKind;
 
-typedef enum RasmRhinoHeadless {
-    RasmRhinoHeadlessNone,
-    RasmRhinoHeadlessDocuments,
-    RasmRhinoHeadlessApplication,
-    RasmRhinoHeadlessDocumentsAndApplication,
-} RasmRhinoHeadless;
+typedef enum RasmRhinoHeadlessFlagBits {
+    RasmRhinoHeadlessFlagBitsDocuments = 1U << 0U,
+    RasmRhinoHeadlessFlagBitsApplication = 1U << 1U,
+} RasmRhinoHeadlessFlagBits;
+
+typedef uint32_t RasmRhinoHeadlessFlags;
 
 typedef enum RasmRhinoMeshType {
     RasmRhinoMeshTypeDefault,
@@ -66,18 +66,18 @@ typedef enum RasmRhinoAliasEvent {
 } RasmRhinoAliasEvent;
 
 typedef enum RasmRhinoRenderingInfo {
-    RasmRhinoRenderingInfoDithering,
-    RasmRhinoRenderingInfoCustomReflectiveEnvironment,
-    RasmRhinoRenderingInfoRhinoSettings,
-    RasmRhinoRenderingInfoRenderChannels,
-    RasmRhinoRenderingInfoSafeFrame,
-    RasmRhinoRenderingInfoGroundPlane,
-    RasmRhinoRenderingInfoSkylight,
-    RasmRhinoRenderingInfoSun,
-    RasmRhinoRenderingInfoBackgroundEnvironment,
-    RasmRhinoRenderingInfoCustomSkylightEnvironment,
-    RasmRhinoRenderingInfoGammaLinearWorkflow,
-    RasmRhinoRenderingInfoPostEffects,
+    RasmRhinoRenderingInfoDithering = 2,
+    RasmRhinoRenderingInfoCustomReflectiveEnvironment = 7,
+    RasmRhinoRenderingInfoRhinoSettings = 8,
+    RasmRhinoRenderingInfoRenderChannels = 9,
+    RasmRhinoRenderingInfoSafeFrame = 10,
+    RasmRhinoRenderingInfoGroundPlane = 11,
+    RasmRhinoRenderingInfoSkylight = 12,
+    RasmRhinoRenderingInfoSun = 13,
+    RasmRhinoRenderingInfoBackgroundEnvironment = 14,
+    RasmRhinoRenderingInfoCustomSkylightEnvironment = 15,
+    RasmRhinoRenderingInfoGammaLinearWorkflow = 16,
+    RasmRhinoRenderingInfoPostEffects = 17,
 } RasmRhinoRenderingInfo;
 
 typedef enum RasmRhinoRenderResult {
@@ -101,19 +101,14 @@ typedef struct RasmRhinoEventWatcherHandle {
     RasmRhinoHandle handle;
 } RasmRhinoEventWatcherHandle;
 
-typedef struct RasmRhinoContinuousMainLoopHandle {
-    RasmRhinoHandle handle;
-} RasmRhinoContinuousMainLoopHandle;
-
 typedef struct RasmRhinoUpdateObjectMesh {
     RasmRhinoObject object;
     RasmRhinoMeshType mesh_type;
 } RasmRhinoUpdateObjectMesh;
 
 typedef struct RasmRhinoDeleteLayerCheck {
-    int32_t* _Nonnull layer_index_list;
+    const int32_t* _Nullable layer_index_list;
     size_t count;
-    RasmRhinoLayerDeletion* _Nonnull answer;
     uint32_t document;
     RasmRhinoPrompt prompt;
 } RasmRhinoDeleteLayerCheck;
@@ -167,9 +162,15 @@ typedef union RasmRhinoEventInput {
     RasmRhinoPostReadViewUpdate post_read_view_update;
 } RasmRhinoEventInput;
 
+typedef struct RasmRhinoEventAnswer {
+    int32_t* _Nullable layer_index_list;
+    RasmRhinoLayerDeletion layer_deletion;
+} RasmRhinoEventAnswer;
+
 typedef struct RasmRhinoEvent {
-    RasmRhinoEventKind kind;
     RasmRhinoEventInput input;
+    RasmRhinoEventAnswer* _Nonnull answer;
+    RasmRhinoEventKind kind;
 } RasmRhinoEvent;
 
 typedef struct RasmRhinoEventWatcherCallbacks {
@@ -181,13 +182,13 @@ typedef struct RasmRhinoEventWatcherCallbacks {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_events_watcher_register(
-    RasmRhinoSession* _Nonnull session, RasmRhinoEventKind kind, RasmRhinoHeadless headless, RasmRhinoEventWatcherCallbacks callbacks, RasmRhinoEventWatcherHandle* _Nonnull watcher);
+    RasmRhinoSession* _Nonnull session, RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, RasmRhinoEventWatcherCallbacks callbacks, RasmRhinoEventWatcherHandle* _Nonnull watcher);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_events_watcher_unregister(RasmRhinoSession* _Nonnull session, RasmRhinoEventWatcherHandle watcher);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_events_continuous_main_loop_enable(RasmRhinoSession* _Nonnull session, RasmRhinoContinuousMainLoopHandle* _Nonnull loop);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_events_continuous_main_loop_enable(void);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_events_continuous_main_loop_disable(RasmRhinoSession* _Nonnull session, RasmRhinoContinuousMainLoopHandle loop);
+__attribute__((nothrow)) void rasm_rhino_events_continuous_main_loop_disable(void);
 
 #ifdef __cplusplus
 }
