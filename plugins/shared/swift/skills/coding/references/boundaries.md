@@ -2,7 +2,7 @@
 
 ## [01]-[CODABLE]
 
-Wire records are synthesized `Codable`, and a field's type holds its wire rule. Enums a producer extends are `Lenient<Known>` fields, one shared enum of a known case and a raw value no case names, and a tuple switch reads the known cases beside the unknown one:
+Wire records are synthesized `Codable`, and a field's type holds its wire rule. Enums a producer extends are `Lenient<Known>` fields, an enum of a known case or the raw value no case names, and a tuple switch reads the known cases beside the unknown one:
 
 ```swift
 struct Limit: Decodable, Sendable {
@@ -73,7 +73,7 @@ extension ScriptValue: Decodable {
 - Nested values decode through `decode(Self.self, forKey:)` on the same decoder, one parse at every depth
 - Hand `init(from:)` also states a fact synthesis loses: `contains(.result)` tells `"result": null` from a missing key, and a cross-field rule throws `dataCorrupted` in the same initializer
 - `Result` fields encode whole through one wrapper writing the success or the typed failure, where a success-only `encodeIfPresent` drops the failure
-- Shared protocols `CaseTagged` and `CaseLabeled` write a case as `{"_tag": "<case>", <fields>}` and as its label, where synthesis keys the payload by case and nests an unlabeled one under `_0`
+- Protocols `CaseTagged` and `CaseLabeled` write a case as `{"_tag": "<case>", <fields>}` and as its label, where synthesis keys the payload by case and nests an unlabeled one under `_0`
 
 ## [02]-[FILES]
 

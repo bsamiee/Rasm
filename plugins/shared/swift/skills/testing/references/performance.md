@@ -1,6 +1,6 @@
 # [PERFORMANCE]
 
-Performance cases measure on the owner's Mac through XCTest metrics, and hosted runs check cost through counts that hold on every machine.
+Performance cases measure on one Mac through XCTest metrics, and hosted runs check cost through counts that hold on every machine.
 
 ## [01]-[CASES]
 
@@ -72,7 +72,7 @@ Baselines record one Mac's accepted averages, and Xcode writes them from a test 
 
 Hosted runners measure other machines, so performance targets stay out of every hosted run and its cached result:
 - Schemes reference a performance plan, holding each `<Module>PerformanceTests` target, beside the default plan
-- CI runs the default plan alone, and `xcodebuild test -testPlan <plan>` measures the performance plan on the owner's Mac on every run, uncached
+- CI runs the default plan alone, and `xcodebuild test -testPlan <plan>` measures the performance plan on a local Mac, outside any task cache
 - Test targets join a plan by name, so a target absent from both plans never runs
 
 Other forms of leaving cases out fail one of those conditions:

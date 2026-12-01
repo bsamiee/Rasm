@@ -57,14 +57,14 @@ Function types state each effect of a call on the function that performs it:
 Functions are total when every input they accept reaches a declared outcome. Narrow input to a validated type or widen outcome to an `Optional` or typed throw:
 - Failable `init?` constructs a value whose only failure is absence, `init(_:) throws(E)` constructs one whose failure has a reason
 - Narrower input types delete a throwing path: a setter taking an enum of the four scalar cases it writes in place of `JSONValue` drops its `malformed` reason
-- Higher-order functions are generic over their closure's error, taking `(T) throws(E) -> U` and throwing `E` themselves (`withTimeout(_:expired:clock:_:)` over a task group)
+- Higher-order functions are generic over their closure's error, taking `(T) throws(E) -> U` and throwing `E` themselves (`Task.withTimeout(_:expired:clock:_:)`)
 - Closure literals that throw state `throws(E)`, an unannotated one infers `any Error`, and one that never throws binds `E` to `Never`
 
 `map`, `filter`, `count(where:)`, `Optional.map`, and `Optional.flatMap` keep `E`. Rethrowing members (`reduce`, `compactMap`, `first(where:)`, `contains(where:)`, `allSatisfy`, `sorted(by:)`) widen `E` to `any Error`. Typed steps run through a typed member, and the rethrowing member takes the non-throwing remainder.
 
 ### [01.2]-[PURITY]
 
-Current instant, user locale, host settings, and random source (`inout some RandomNumberGenerator`) enter as arguments, and a function that waits or measures takes `some Clock<Duration>`. Boundaries read the host once and pass values: a boundary reads `NSEvent.doubleClickInterval` and key repeat timing, and a pure function turns them into a replayable event course with jitter from a seeded generator.
+Current instant, user locale, host settings, and random source (`inout some RandomNumberGenerator`) enter as arguments, and a function that waits or measures takes `some Clock<Duration>`. Boundaries read the host once and pass values: a pure function turns `NSEvent.doubleClickInterval` and key repeat timing into a replayable event course, with jitter from a seeded generator.
 
 ## [02]-[EXPRESSIONS]
 

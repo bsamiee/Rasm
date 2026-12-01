@@ -4,7 +4,7 @@ Covers macOS privacy grants (TCC) that library code checks and suites read the a
 
 ## [01]-[SERVICES]
 
-Each `kTCCService` service takes one check and one request call:
+Services library code checks take one check call and one request call each:
 
 | [INDEX] | [SERVICE]       | [CHECK]                            | [REQUEST]                                          |
 | :-----: | :-------------- | :--------------------------------- | :------------------------------------------------- |
@@ -32,4 +32,4 @@ Missing grants fail an act with the module error, its reason naming the grant an
 replayd alerts on screen captures that bypass the system picker, ScreenCaptureKit captures included, and the alert takes focus:
 - Approvals sit in `~/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist`, one dictionary per client
 - Dictionaries hold `kScreenCaptureApprovalLastAlerted` and `kScreenCapturePrivacyHintDate`, and dates at `4000-01-01` hold off the alert
-- Install steps write a row for each installed app's bundle id, then send `HUP` to a running replayd
+- Install steps holding off the alert write a row per installed app's bundle id, then send `HUP` to a running replayd

@@ -55,7 +55,7 @@ Rules a consumer stores, prints, compares, or hands to another engine are values
 |  [03]   | Query a host engine runs     | `NSPredicate`, `NSCompoundPredicate`  | `NSMetadataQuery.predicate`, `log --predicate`, refusals        |
 |  [04]   | Test of one call             | `(T) -> Bool`                         | `first(where:)`, a member's `where:` parameter                  |
 
-Searches read the caller's predicate as a tree, removes always-true clauses before `NSMetadataQuery` runs it, and evaluates the whole predicate over running applications:
+Searches over installed applications read the caller's predicate as a tree, remove always-true clauses before `NSMetadataQuery` runs it, and evaluate the whole predicate over running applications:
 
 ```swift
 private static func metadataForm(of predicate: NSPredicate) -> NSPredicate? {
@@ -84,7 +84,7 @@ Libraries own their host calls and take as parameters what an application decide
 |  [01]   | Transport        | `@escaping @Sendable` function values                        | `serve(reading:writing:)`                |
 |  [02]   | Policy           | Rule value, or a `@Sendable` factory of a non-`Sendable` one | `matching: @Sendable () -> NSPredicate`  |
 |  [03]   | Error type       | Generic `Failure` over a protocol of constructors            | `withLocks<Value, Failure: LockFailure>` |
-|  [04]   | Package step     | Conformance to the package's own protocol                    | `<Reporter>: AccessReporter`             |
+|  [04]   | Package step     | Conformance to the package's own protocol                    | `UnrecognizedSettings: AccessReporter`   |
 
 `ConfigReader(providers:accessReporter:)` takes the reporter collecting unrecognized settings at the seam `AccessLogger` and `FileAccessLogger` use. Use `generics.md` for an error type a generic library builds through requirements of the caller's error type.
 
