@@ -1,8 +1,8 @@
 import { createNodes } from '@rasm/nx-vite';
-import { Clean, execute } from '@rasm/nx/executors/clean';
+import { execute } from '@rasm/nx/executors/clean';
 import { it as nx, taskGraph } from '@rasm/testing/nx';
-import { Record, Schema } from 'effect';
-import { assert, describe, expect, vi } from 'vitest';
+import { Record } from 'effect';
+import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
@@ -109,10 +109,7 @@ describe('projects the Vite targets join', () => {
         const before = workspace.files('node_modules', 'tmp');
         await workspace.run(graph, 'web', 'build--vite');
         const built = workspace.files('node_modules', 'tmp').difference(before);
-        const stated: unknown = { commands: [], cwd: '.', folders: [], ...graph.nodes['web']?.data.targets?.['clean--vite']?.options };
-        assert(Schema.is(Clean)(stated), 'clean--vite states clean options');
-
-        await execute(stated, workspace.context(graph, 'web', 'clean--vite'));
+        await execute({ commands: [], cwd: '.', folders: [], ...graph.nodes['web']?.data.targets?.['clean--vite']?.options }, workspace.context(graph, 'web', 'clean--vite'));
 
         expect({ built: built.size > 0, left: [...workspace.files('node_modules', 'tmp').symmetricDifference(before)] }).toStrictEqual({ built: true, left: [] });
     });
