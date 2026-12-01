@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -59,7 +60,7 @@ public sealed record PixelKernel<TParameters> : PixelKernel where TParameters : 
     public override Assembly Library => typeof(TParameters).Assembly;
     public override ReadOnlyMemory<byte> Parameters { get; }
 
-    public bool Equals(PixelKernel<TParameters>? other) => other is not null && Parameters.Span.SequenceEqual(other.Parameters.Span);
+    public bool Equals([NotNullWhen(true)] PixelKernel<TParameters>? other) => other is not null && Parameters.Span.SequenceEqual(other.Parameters.Span);
 
     public override int GetHashCode() {
         HashCode hash = new();
