@@ -100,6 +100,18 @@ public static class Fields {
             },
         });
 
+    public static Widget Radial(Parameter choice, Place at, Scalar radius, Scalar shown) =>
+        (Items: Choices(choice), Inner: radius * 0.37d) switch {
+            var (items, inner) => (Math.Tau / items.Count) switch {
+                var sweep => Grouped(items.Map((item, index) =>
+                    new Part(
+                        new Primitive.Sector(Screen, inner, radius, (index - 0.5d) * sweep, (index + 0.5d) * sweep),
+                        new Primitive.Label(item.Label, Place.Polar(Screen, (inner + radius) * 0.5d, index * sweep))) {
+                        Role = WidgetRole.Segment, Frame = new PartFrame.Facing(at), Input = new PartInput.Choose(choice, item.Value), Shown = Some(shown),
+                    })),
+            },
+        };
+
     private static Seq<(double Value, Reading Label)> Choices(Parameter choice) =>
         choice.Measure.Components[0] switch {
             { Format: ValueFormat.Item { Labels: var labels } } => labels.Map(static (label, index) => ((double)index, (Reading)label)),
