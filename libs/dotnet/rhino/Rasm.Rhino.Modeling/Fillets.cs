@@ -181,7 +181,9 @@ public static class Fillets {
         from engine in use(make)
         from initialized in Products.Accepted(engine.IsInitialized, member, line)
         from made in Products.Accepted(() => {
-            List<Brep> fillets = [], first = [], second = [];
+            List<Brep> fillets = [];
+            List<Brep> first = [];
+            List<Brep> second = [];
             return (section.Emit(engine, options, fillets) && (options.Split is FilletSurfaceSplitType.Nothing || engine.TrimBreps(options.Extend, first, second)), (Fillets: fillets, First: first, Second: second));
         }, member, line)
         from result in Decoded(made.Fillets, made.First, made.Second, None, member, line)
@@ -189,7 +191,9 @@ public static class Fillets {
 
     private static IO<FilletResult> Fitted(int faceAngles, Func<List<Brep>, List<Brep>, List<Brep>, (bool Accepted, double[]? Fit)> host, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
         from made in Products.Accepted(() => {
-            List<Brep> fillets = [], first = [], second = [];
+            List<Brep> fillets = [];
+            List<Brep> first = [];
+            List<Brep> second = [];
             (bool accepted, double[]? fit) = host(fillets, first, second);
             return (accepted, (Fillets: fillets, First: first, Second: second, Fit: fit));
         }, member, line)
