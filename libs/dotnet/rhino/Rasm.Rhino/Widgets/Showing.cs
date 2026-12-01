@@ -326,50 +326,20 @@ internal sealed unsafe class Shown<T>(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[SupportedOSPlatform("macos27.0")]
-internal static unsafe class Hosts {
-    public static IO<RasmRhinoHandle> Attached(ShownWidget shown, WidgetHost host) =>
-        host.Switch(
-            shown,
-            overlay: static (list, held) => Native.Acquire(list, (session, attached) => {
-                RasmRhinoOverlay row = new() {
-                    viewport = held.Viewport.IfNone(Guid.Empty),
-                    owner = held.Owner.IfNone(Guid.Empty),
-                    document = held.Document.Map(static doc => doc.RuntimeSerialNumber).IfNone(0u),
-                };
-                return NativeMethods.rasm_rhino_ui_object_add(session, list.Handle, &row, attached);
-            }),
-            resident: static (list, held) => Resident(list, held.Document, held.Associated, held.Follows, &NativeMethods.rasm_rhino_widgets_object_add),
-            phantom: static (list, held) => Resident(list, held.Document, held.Associated, held.Follows, &NativeMethods.rasm_rhino_widgets_phantom_object_add));
-
-    public static IO<RasmRhinoHandle> Grips(ShownWidget shown, RhinoObject owner) =>
-        Native.Acquire(shown, (session, attached) =>
-            NativeMethods.rasm_rhino_grips_enable(session, shown.Handle, new RasmRhinoObject { document = owner.Document.RuntimeSerialNumber, id = owner.Id }, attached));
-
-    private static IO<RasmRhinoHandle> Resident(
-        ShownWidget shown,
-        RhinoDoc document,
-        Seq<Guid> associated,
-        bool follows,
-        delegate*<RasmRhinoSession*, RasmRhinoHandle, RasmRhinoResident*, RasmRhinoHandle*, RasmRhinoStatus> add) =>
-        Native.Acquire(shown, (session, attached) => {
-            fixed (Guid* ids = associated.ToArray()) {
-                RasmRhinoResident row = new() { associated = ids, associated_count = (nuint)associated.Count, document = document.RuntimeSerialNumber, follows = Convert.ToByte(follows) };
-                return add(session, shown.Handle, &row, attached);
-            }
-        });
-}
-
-public static class Widgets {
+public static unsafe class Hosts {
 
     // --- [SHOWING]
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<ShownWidget> Show<T>(WidgetBinding<T> binding, Func<WidgetState<T>, Widget> definition, WidgetHost host) where T : notnull =>
-        Hosted(binding, fresh => definition(fresh.State), host, shown => Hosts.Attached(shown, host), None).Map(static held => held.Widget);
+        Hosted(binding, fresh => definition(fresh.State), host, shown => Attached(shown, host), None).Map(static held => held.Widget);
 
     [SupportedOSPlatform("macos27.0")]
-    public static unsafe IO<T> Edit<T>(RhinoDoc doc, T initial, Func<WidgetState<T>, Widget> definition) where T : notnull =>
+    public static IO<Unit> Focus(RhinoDoc doc) =>
+        Native.Call<Unit>(doc, (session, _) => NativeMethods.rasm_rhino_ui_object_focus(session, doc.RuntimeSerialNumber));
+
+    [SupportedOSPlatform("macos27.0")]
+    public static IO<T> Edit<T>(RhinoDoc doc, T initial, Func<WidgetState<T>, Widget> definition) where T : notnull =>
         (from held in atomIO(initial)
          from shown in Show(
              new WidgetBinding<T>(held.ValueIO, edit => edit.Held.Traverse(value => writeIO(held, value)).As().Map(static _ => unit)),
@@ -414,6 +384,49 @@ public static class Widgets {
                     .Documents(static args => args.DocumentSerialNumber).In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit)))
             .Attach(_ => shown.Detached);
 
+    // --- [ATTACHING]
+
+    [SupportedOSPlatform("macos27.0")]
+    private static IO<RasmRhinoHandle> Attached(ShownWidget shown, WidgetHost host) =>
+        host.Switch(
+            shown,
+            overlay: static (list, held) => Native.Acquire(list, (session, attached) => {
+                RasmRhinoOverlay row = new() {
+                    viewport = held.Viewport.IfNone(Guid.Empty),
+                    owner = held.Owner.IfNone(Guid.Empty),
+                    document = held.Document.Map(static doc => doc.RuntimeSerialNumber).IfNone(0u),
+                };
+                return NativeMethods.rasm_rhino_ui_object_add(session, list.Handle, &row, attached);
+            }),
+            resident: static (list, held) => Resident(list, held.Document, held.Associated, held.Follows, held.Frame, &NativeMethods.rasm_rhino_widgets_object_add),
+            phantom: static (list, held) => Resident(list, held.Document, held.Associated, held.Follows, None, &NativeMethods.rasm_rhino_widgets_phantom_object_add));
+
+    [SupportedOSPlatform("macos27.0")]
+    private static IO<RasmRhinoHandle> Grips(ShownWidget shown, RhinoObject owner) =>
+        Native.Acquire(shown, (session, attached) =>
+            NativeMethods.rasm_rhino_grips_enable(session, shown.Handle, new RasmRhinoObject { document = owner.Document.RuntimeSerialNumber, id = owner.Id }, attached));
+
+    [SupportedOSPlatform("macos27.0")]
+    private static IO<RasmRhinoHandle> Resident(
+        ShownWidget shown,
+        RhinoDoc document,
+        Seq<Guid> associated,
+        bool follows,
+        Option<Parameter<Plane>> frame,
+        delegate*<RasmRhinoSession*, RasmRhinoHandle, RasmRhinoResident*, RasmRhinoHandle*, RasmRhinoStatus> add) =>
+        Native.Acquire(shown, (session, attached) => {
+            fixed (Guid* ids = associated.ToArray()) {
+                RasmRhinoResident row = new() {
+                    associated = ids,
+                    associated_count = (nuint)associated.Count,
+                    frame = frame.Map(static held => new RasmRhinoRange { first = held.First, count = (uint)held.Measure.Components.Count }).IfNone(default(RasmRhinoRange)),
+                    document = document.RuntimeSerialNumber,
+                    follows = Convert.ToByte(follows),
+                };
+                return add(session, shown.Handle, &row, attached);
+            }
+        });
+
     // --- [FOLLOWING]
 
     [SupportedOSPlatform("macos27.0")]
@@ -455,7 +468,7 @@ public static class Widgets {
             },
             fresh => definition(fresh.State) with { Panels = [] },
             new WidgetHost.Overlay { Document = Some(doc) },
-            shown => Hosts.Grips(shown, owner),
+            shown => Grips(shown, owner),
             Some<Func<T, IO<RhinoObject>>>(state => objects.Construct(doc, state)));
 
     [SupportedOSPlatform("macos27.0")]
@@ -471,7 +484,7 @@ public static class Widgets {
                     static selection => selection.Map(static held => held.State),
                     static (selection, states) => selection.Zip(states).Map(static pair => (pair.Item1.Id, pair.Item2)))) with { Parts = [] },
                 host,
-                shown => Hosts.Attached(shown, host),
+                shown => Attached(shown, host),
                 None),
         };
 

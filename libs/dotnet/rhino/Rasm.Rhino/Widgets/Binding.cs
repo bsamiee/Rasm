@@ -36,6 +36,7 @@ public abstract partial record WidgetHost {
     public sealed record Resident(RhinoDoc Document, string Singular, string Plural) : WidgetHost {
         public Seq<Guid> Associated { get; init; }
         public bool Follows { get; init; }
+        public Option<Parameter<Plane>> Frame { get; init; }
     }
 
     public sealed record Phantom(RhinoDoc Document, string Singular, string Plural) : WidgetHost {
