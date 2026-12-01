@@ -38,7 +38,10 @@ internal sealed class OperationKey(GraphOperation operation) : NSObject {
     public override nuint GetNativeHash() => (nuint)(uint)operation.GetHashCode();
 }
 
-internal sealed record Margins(int Left, int Top, int Right, int Bottom);
+internal sealed record Margins(int Left, int Top, int Right, int Bottom) {
+    internal int[] Before => [0, Top, Left, 0];
+    internal int[] After => [0, Bottom, Right, 0];
+}
 
 internal sealed record Padding(PixelExtent Input, PixelExtent Padded, Margins Margins, WrapMode Border) : GraphOperation {
     internal override Seq<TensorImage> Feeds => [new TensorImage(Input, 4)];
@@ -143,8 +146,8 @@ internal static class Tensors {
 
         internal MPSGraphTensor Pad(MPSGraphTensor image, PixelExtent extent, Margins margins, WrapMode border) =>
             border.Switch((Graph: graph, Image: image, Extent: extent, Margins: margins),
-                black: static state => state.Graph.Pad(state.Image, MPSGraphPaddingMode.Constant, [0, state.Margins.Top, state.Margins.Left, 0], [0, state.Margins.Bottom, state.Margins.Right, 0], 0d, name: null),
-                clamp: static state => state.Graph.Gather(state.Image, state.Extent, state.Margins, static (at, size) => int.Clamp(at, 0, size - 1)),
+                black: static state => state.Graph.Pad(state.Image, MPSGraphPaddingMode.Constant, state.Margins.Before, state.Margins.After, 0d, name: null),
+                clamp: static state => state.Graph.Pad(state.Image, MPSGraphPaddingMode.ClampToEdge, state.Margins.Before, state.Margins.After, 0d, name: null),
                 periodic: static state => state.Graph.Gather(state.Image, state.Extent, state.Margins, static (at, size) => Cycled(at, size)),
                 mirror: static state => state.Graph.Gather(state.Image, state.Extent, state.Margins, static (at, size) => Cycled(at, 2 * size) switch { var turn => int.Min(turn, (2 * size) - 1 - turn) }));
 

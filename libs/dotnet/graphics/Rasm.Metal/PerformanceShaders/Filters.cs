@@ -391,7 +391,7 @@ internal static class Filters {
          from seeds in target.Scope.Scratch(target.Extent, 1)
          from distances in target.Scope.Scratch(target.Extent, 1)
          from marked in target.Scope.Dispatch(new EdgeSeeds { Threshold = lines.Threshold }, seeds, [target.Source])
-         from measured in target.Scope.Encode(new MPSImageEuclideanDistanceTransform(target.Scope.Device), seeds, distances)
+         from measured in target.Scope.Encode(new MPSImageEuclideanDistanceTransform(target.Scope.Device) { SearchLimitRadius = lines.Width / 2f }, seeds, distances)
          from drawn in target.Dispatch(Terms.Of(new LinesTerms { Width = lines.Width, Floor = lines.Floor }).Called(Calls.Named(lines)), [distances, line, under])
          select drawn).Bracket();
 
