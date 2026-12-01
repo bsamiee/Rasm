@@ -346,11 +346,11 @@ public sealed class CommandScope {
     // --- [TEXTURES]
 
     private IMTLTexture Kept(UInt128 digest, IMTLTexture texture) {
-        used = used.Kept(digest, texture);
+        used = used.Kept(TextureKey.Pass(digest), texture);
         return texture;
     }
 
-    private IO<IMTLTexture> Content((Type Kind, UInt128 Digest) key, IO<IMTLTexture> made) =>
+    private IO<IMTLTexture> Content(TextureKey key, IO<IMTLTexture> made) =>
         encoder.Textures.Content(key).Match(Some: static texture => IO.pure(texture), None: () => made).Bind(texture => IO.lift(() => {
             used = used.Kept(key, texture);
             return texture;
@@ -358,10 +358,10 @@ public sealed class CommandScope {
 
     private IO<IMTLTexture> Uploaded(ImageSource source) =>
         source.Switch<IO<IMTLTexture>>(
-            frame: held => Content((typeof(ImageSource.Frame), Textures.Digest(held.Data)), IO.lift(() => encoder.Textures.Uploaded(held.Data))),
+            frame: held => Content(new TextureKey(typeof(ImageSource.Frame), Textures.Digest(held.Data)), IO.lift(() => encoder.Textures.Uploaded(held.Data))),
             file: file =>
                 from written in IO.lift(() => File.GetLastWriteTimeUtc(file.Path))
-                from texture in Content((typeof(ImageSource.File), Textures.Digest(file, written)), Decoded(file).Bind(decoded => IO.lift(encoder.Textures.Uploaded(decoded))))
+                from texture in Content(new TextureKey(typeof(ImageSource.File), Textures.Digest(file, written)), Decoded(file).Bind(decoded => IO.lift(encoder.Textures.Uploaded(decoded))))
                 select texture);
 
     private IO<PixelFrame> Decoded(ImageSource.File file) =>
@@ -373,9 +373,9 @@ public sealed class CommandScope {
     private IO<MPSImage> Handle(Table source) =>
         source.Switch(
             pass: held => Image(held.Source),
-            texels: texels => Content((typeof(Table.Texels), Textures.Digest(texels)), IO.lift(() => encoder.Textures.Uploaded(texels))).Map(static texture => new MPSImage(texture, 4)),
-            lattice: lattice => Content((typeof(Table.Lattice), Textures.Digest(lattice)), IO.lift(() => encoder.Textures.Uploaded(lattice))).Map(static texture => new MPSImage(texture, 4)),
-            curve: curve => Content((typeof(Table.Curve), Textures.Digest(curve)), IO.lift(() => encoder.Textures.Uploaded(curve))).Map(static texture => new MPSImage(texture, 4)));
+            texels: texels => Content(new TextureKey(typeof(Table.Texels), Textures.Digest(texels)), IO.lift(() => encoder.Textures.Uploaded(texels))).Map(static texture => new MPSImage(texture, 4)),
+            lattice: lattice => Content(new TextureKey(typeof(Table.Lattice), Textures.Digest(lattice)), IO.lift(() => encoder.Textures.Uploaded(lattice))).Map(static texture => new MPSImage(texture, 4)),
+            curve: curve => Content(new TextureKey(typeof(Table.Curve), Textures.Digest(curve)), IO.lift(() => encoder.Textures.Uploaded(curve))).Map(static texture => new MPSImage(texture, 4)));
 
     // --- [ENCODING]
 

@@ -12,13 +12,17 @@ namespace Rasm.Imaging.Metal.Encoding;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record Retained(HashMap<UInt128, IMTLTexture> Passes, HashMap<(Type Kind, UInt128 Digest), IMTLTexture> Contents) {
-    internal static Retained Empty { get; } = new([], []);
-
-    internal Retained Kept(UInt128 pass, IMTLTexture texture) => this with { Passes = Passes.AddOrUpdate(pass, texture) };
-
-    internal Retained Kept((Type Kind, UInt128 Digest) key, IMTLTexture texture) => this with { Contents = Contents.AddOrUpdate(key, texture) };
+internal readonly record struct TextureKey(Type Kind, UInt128 Digest) {
+    internal static TextureKey Pass(UInt128 digest) => new(typeof(Node), digest);
 }
+
+internal sealed record Retained(HashMap<TextureKey, IMTLTexture> Textures) {
+    internal static Retained Empty { get; } = new([]);
+
+    internal Retained Kept(TextureKey key, IMTLTexture texture) => new(Textures.AddOrUpdate(key, texture));
+}
+
+internal sealed record CacheEntry(IMTLTexture Texture, long Use);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -26,15 +30,26 @@ public sealed class Textures(IMTLDevice device) {
     private const int MaximumExtent = 16_384;
     private const MTLTextureUsage Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget;
 
-    private readonly Atom<Retained> retained = Atom(Retained.Empty);
+    private readonly Atom<HashMap<TextureKey, CacheEntry>> retained = Atom(HashMap<TextureKey, CacheEntry>());
+    private long uses;
 
     // --- [CACHE]
 
-    internal Option<IMTLTexture> Constant(UInt128 digest) => retained.Value.Passes.Find(digest);
+    internal Option<IMTLTexture> Constant(UInt128 digest) => Content(TextureKey.Pass(digest));
 
-    internal Option<IMTLTexture> Content((Type Kind, UInt128 Digest) key) => retained.Value.Contents.Find(key);
+    internal Option<IMTLTexture> Content(TextureKey key) => retained.Value.Find(key).Map(static entry => entry.Texture);
 
-    internal Unit Retain(Retained used) => ignore(retained.Swap(_ => (ulong)device.CurrentAllocatedSize > device.RecommendedMaxWorkingSetSize ? Retained.Empty : used));
+    internal Unit Retain(Retained used) {
+        long use = Interlocked.Increment(ref uses);
+        long excess = (long)device.CurrentAllocatedSize - (long)device.RecommendedMaxWorkingSetSize;
+        return ignore(retained.Swap(held => Trimmed(toSeq(used.Textures.AsIterable()).Fold(held, (entries, texture) => entries.AddOrUpdate(texture.Key, new CacheEntry(texture.Value, use))), use, excess)));
+    }
+
+    private static HashMap<TextureKey, CacheEntry> Trimmed(HashMap<TextureKey, CacheEntry> entries, long use, long excess) =>
+        excess <= 0L ? entries
+            : toSeq(entries.AsIterable().AsEnumerable().Where(entry => entry.Value.Use < use).OrderBy(static entry => entry.Value.Use))
+                .Fold((Entries: entries, Excess: excess), static (state, entry) => state.Excess <= 0L ? state : (state.Entries.Remove(entry.Key), state.Excess - (long)entry.Value.Texture.AllocatedSize))
+                .Entries;
 
     // --- [ALLOCATION]
 

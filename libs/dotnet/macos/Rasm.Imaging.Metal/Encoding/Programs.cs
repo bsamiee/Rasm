@@ -371,11 +371,8 @@ public static class Calls {
         new Table.Texels([.. values.Span.ToArray().Cast<float>().Select(static value => new Vector4(value, 0f, 0f, 0f))], values.Width);
 
     private static PixelPass Colors(ColorRamp ramp) =>
-        Ramps.GetValue(ramp, static held => PixelExtent.Validated(held.Samples.Length, 1).Map(PixelPass (extent) => new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, extent, extent, block => {
-            Span<Vector4> opaque = MemoryMarshal.Cast<float, Vector4>(block);
-            for (int x = 0; x < opaque.Length; x++)
-                opaque[x] = new Vector4(held.Samples[x].AsVector3(), 1f);
-        })))).ThrowIfFail());
+        Ramps.GetValue(ramp, static held =>
+            PixelFrame.Row([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).Map(PixelPass (frame) => new PixelPass.Data(new ImageSource.Frame(frame))).ThrowIfFail());
 
     private static Table Zones(Seq<ToneZone> zones) =>
         Rows(zones.Bind(static zone => Seq(zone.Red, zone.Green, zone.Blue, zone.Master)).Map(static curve => curve.Switch(
@@ -506,7 +503,7 @@ public static class Calls {
                     .Count(KernelCodes.Ordinal(WaveProfile.Items, wave.Profile)).Scalar((float)wave.Phase.Radians.ToDouble()).Scalar(wave.DetailScale),
                 white: static (written, white) => written.Signed(white.Dimensions.Key));
 
-        private Terms Thresholds(ThresholdMap thresholds) =>
+        internal Terms Thresholds(ThresholdMap thresholds) =>
             thresholds.Switch(terms,
                 rounding: static (written, _) => written,
                 ordered: static (written, ordered) => written.Count((uint)ordered.Thresholds.Width).Count((uint)ordered.Thresholds.Height).Texture(Texels(ordered.Thresholds)),
