@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Parameters;
+using Path = Grasshopper2.Data.Path;
 using WidgetAddress = (int Twig, int Item);
 
 namespace Rasm.Grasshopper.Widgets;
