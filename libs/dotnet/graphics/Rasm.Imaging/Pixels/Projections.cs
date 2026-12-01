@@ -51,17 +51,6 @@ public sealed partial class FrameQuad {
 
 public sealed record PanoramaView(Angle Heading, Angle Elevation, Angle Roll) {
     public Quaternion Rotation => Quaternion.CreateFromYawPitchRoll(-(float)Heading.Radians, (float)Elevation.Radians, (float)Roll.Radians);
-
-    public static Option<PanoramaView> Facing(Vector3 left, Vector3 right) =>
-        from normal in Vector3.AllWhereAllBitsSet(Vector3.IsFinite(left) & Vector3.IsFinite(right)) && Vector3.Cross(left, right) is var cross && cross != Vector3.Zero ? Some(cross) : None
-        let forward = Vector3.Normalize(left) + Vector3.Normalize(right)
-        let across = Vector3.Cross(normal, forward)
-        let heading = double.Atan2(forward.X, -forward.Z)
-        let elevation = double.Atan2(forward.Y, double.Hypot(forward.X, forward.Z))
-        let yaw = double.SinCos(heading)
-        let pitch = double.SinCos(elevation)
-        select new PanoramaView(Angle.FromRadians(heading), Angle.FromRadians(elevation),
-            Angle.FromRadians(double.Atan2((-across.X * yaw.Sin * pitch.Sin) + (across.Y * pitch.Cos) + (across.Z * yaw.Cos * pitch.Sin), (across.X * yaw.Cos) + (across.Z * yaw.Sin))));
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
