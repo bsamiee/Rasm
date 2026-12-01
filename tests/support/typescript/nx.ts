@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempDisposableSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { constants } from 'node:http2';
+import { url } from 'node:inspector';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { chdir, cwd, env, execPath } from 'node:process';
@@ -72,7 +73,7 @@ function bounded(file: string, args: readonly string[], options: SpawnSyncOption
     const { timeout, result } = Option.getOrThrowWith(Option.fromUndefinedOr(TestRunner.getCurrentTest<RunnerTestCase | undefined>()), () => new Cause.NoSuchElementError(`${file} spawns outside a test, whose timeout bounds the child`));
     const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
     const left = Math.max(1, (result?.startTime ?? now) + timeout - now);
-    return [file, file === execPath ? [`--process-timeout=${Math.max(1, left - Duration.toMillis(REPORTING))}ms`, ...args] : args, { ...options, timeout: left }];
+    return [file, file === execPath && url() === undefined ? [`--process-timeout=${Math.max(1, left - Duration.toMillis(REPORTING))}ms`, ...args] : args, { ...options, timeout: left }];
 }
 
 const refusing = (tool: string) => {
