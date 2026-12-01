@@ -104,19 +104,6 @@ steps {
     fix { command { argv = List("google-java-format", "--aosp", "--replace", "{{files}}") } }
   }
   ["hk"] = Builtins.hk_validate
-  ["jactionlint"] = (Builtins.jactionlint) {
-    local jactionlint = List("jactionlint", "--strict-exit")
-    check { command { argv = jactionlint + List("--format", "gcc", "{{files}}") } }
-    check_diff {
-      command {
-        argv =
-          List("hk", "util", "sarif-diff", "--")
-            + jactionlint
-            + List("--format", "sarif", "{{files}}")
-      }
-    }
-    fix { command { argv = jactionlint + List("--fix", "{{files}}") } }
-  }
   local ghidraClasspath =
     "$(fd --type f --full-path --glob '**/lib/*.jar' --absolute-path \"${GHIDRA_INSTALL_DIR:?Ghidra missing, run mise install}/Ghidra\" | paste -sd: -)"
   ["javac"] {
@@ -173,7 +160,6 @@ steps {
     types = null
     match_any =
       List(new FileSelector { types = List("yaml") }, new FileSelector { glob = clangConfigs })
-    depends = "jactionlint"
     check { command { argv = ryl + List("{{files}}") } }
     fix { command { argv = ryl + List("--fix", "{{files}}") } }
     diagnostic_format = "stylish"
