@@ -46,11 +46,12 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Plugin `@rasm/nx-cargo` tags each crate `technology:rust` and root project `rasm` none, as crate names share no prefix
 - Plugin `@rasm/nx-cmake` tags each C++ project `technology:cmake`, and rows `C++ asan`, `C++ tsan`, and `C++ fuzz` run `test` of those on Linux in the workflow preset each is named for
 - Rows `C++ macOS` and `C++ Windows` run `check,test,build` of C++ projects no OS tag limits, and row `Linux` runs their default workflow
+- Row `C++ macOS asan` runs `test -c xcode-asan` of C++ projects macOS builds, and row `macOS` tests the facts of each built dylib
 - Row `Browser` runs `host:browser` projects over `check,test,build,pack`
 - Row `macOS` runs `os:darwin` projects on `xcode-27` under Xcode `latest-stable` over `check,test,build,pack--dotnet`, Rhino, Unreal, and Claude Code projects aside, so .NET packs place native assets as releases do
 - Row `Windows` runs `check,test -c headless` over `os:win32` projects, Rust crates and Claude Code projects aside
 - Linux rows delete the Android SDK, system .NET, GHC, and CodeQL, as mise supplies .NET and a row's tools outgrow the free disk
-- Rows loading `ci-llvm` delete them in action `tools` before its installs, and other Linux rows in the background
+- Rows loading `ci-llvm` delete them in action `tools` before its installs, as LLVM unpacks to about 12 GB, and other Linux rows in the background
 - Rows pull public test images with no Docker Hub sign-in, as Docker Hub applies no rate limit to GitHub-hosted runners
 - Jobs leave out `host:claude-code` projects, as no runner holds the engine declarations their programs list
 - Rows `Linux` and `macOS` run `nx sync:check` and `nx conformance:check`, as CI task runs skip sync, no Nx task runs conformance, and Apple projects enter the macOS graph alone
@@ -73,21 +74,20 @@ Composite actions and the mise environments jobs load:
 - Workflows name composite actions and reusable workflows by `$/` paths, read from the archive of the commit a run started from
 - Runners fail a job before its first step where a tracked symlink of the archive names an untracked file
 - Action `tools` replaces a restored mise with its newest release, as an older mise refuses a newer lock format
-- Mise caches hold one entry per platform keyed by its locks, saved by one row each, and rows `Linux` and `Windows` install `ci-llvm` tools over it
+- Mise caches hold one entry per platform keyed by its locks, saved by one row each, and rows loading `ci-llvm` install its tools over it
 - Job containers install mise tools in the runner's tool cache, outside the checkout
 - CMake checks uninitialized variables in each file inside the source tree, vcpkg's toolchain file included where mise installs it there
 - Windows jobs keep mise tools in `<workspace drive>/mise`, as `cmd.exe` finds no command past 8191 `PATH` characters and `C:` writes slower
 - Action `tools` sets `RUSTUP_INIT_SKIP_PATH_CHECK`, as macOS runner images hold a Homebrew rustup that `rustup-init` reports as an installed Rust before mise installs its own
-- Hosted Linux rows load mise environment `ci-linux` with a second environment per row, and macOS, Windows, and Unreal jobs load `ci`, row `Windows` with `ci-llvm`
+- Hosted Linux rows load mise environment `ci-linux` with a second environment per row, and macOS, Windows, and Unreal jobs load `ci`, rows `Windows` and `C++ Windows` with `ci-llvm`
 - Environment `ci` sets `enable_tools` to the tools its jobs' steps, Nx tasks, and graph creation run, and skips Python environments and Playwright browsers
 - Environment `ci-linux` sets `disable_tools` to the tools no Linux job runs, as the full Linux set outgrows the free disk, and a new tool row joins Linux jobs by itself
 - Environment `ci-linux` skips the Blender and darkroom environments, as Nx Python targets sync their own environments through `uv run`
 - Mise environments replace each other's arrays, so Linux jobs take an environment of their own in place of rows added to `ci`
-- Environment `ci-llvm` states alias `llvm`, which `enable_tools` of `ci` names, so rows `Windows` install the base LLVM row
-- Rows `Linux` install a second LLVM row under that alias, as `disable_tools` of `ci-linux` names the base row alone
+- Environment `ci-llvm` states alias `llvm`, which `enable_tools` of `ci` names, so Windows rows install the base LLVM row
+- Linux rows loading `ci-llvm` install a second LLVM row under that alias, as `disable_tools` of `ci-linux` names the base row alone
 - Second LLVM row takes its values from the base row and its version from `mise.lock`, so `mise lock --check` fails once their versions differ
 - Row `Windows` loads LLVM for the resource directory Rasm.Rhino's binding generation reads
-- Row `Linux` frees disk before its tools install, as LLVM unpacks to about 12 GB, and other rows free it in the background
 - Environment `ci-no-uv` disables mise's uv dependency provider on rows whose tasks read no root Python environment
 - Environments state a `[tools]` row only with a lock of their own file, as a locked install fails on a row its lock lacks
 

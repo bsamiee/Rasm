@@ -63,6 +63,7 @@
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/xcode.cmake"
             }
         },
+        { "name": "xcode-asan", "inherits": "xcode", "cacheVariables": { "RASM_SANITIZERS": "address;undefined" } },
         { "name": "xcode-lint", "inherits": ["xcode", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } }
     ],
     "buildPresets": [
@@ -74,6 +75,7 @@
         { "name": "lint", "configurePreset": "lint" },
         { "name": "unreal", "configurePreset": "unreal" },
         { "name": "xcode", "configurePreset": "xcode" },
+        { "name": "xcode-asan", "configurePreset": "xcode-asan" },
         { "name": "xcode-lint", "configurePreset": "xcode-lint" }
     ],
     "testPresets": [
@@ -94,7 +96,8 @@
         { "name": "tsan", "inherits": "suite", "configurePreset": "tsan", "environment": { "TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1:$penv{TSAN_OPTIONS}" } },
         { "name": "fuzz", "inherits": ["report", "sanitizers"], "configurePreset": "fuzz", "filter": { "include": { "label": "fuzz" } } },
         { "name": "bench", "inherits": "report", "configurePreset": "release", "output": { "verbosity": "verbose" }, "filter": { "include": { "label": "benchmark" } } },
-        { "name": "xcode", "inherits": "suite", "configurePreset": "xcode" }
+        { "name": "xcode", "inherits": "suite", "configurePreset": "xcode" },
+        { "name": "xcode-asan", "inherits": ["suite", "sanitizers"], "configurePreset": "xcode-asan" }
     ],
     "packagePresets": [
         { "name": "release", "configurePreset": "release", "generators": ["TXZ"] },
@@ -169,6 +172,14 @@
                 { "type": "configure", "name": "xcode" },
                 { "type": "build", "name": "xcode" },
                 { "type": "test", "name": "xcode" }
+            ]
+        },
+        {
+            "name": "xcode-asan",
+            "steps": [
+                { "type": "configure", "name": "xcode-asan" },
+                { "type": "build", "name": "xcode-asan" },
+                { "type": "test", "name": "xcode-asan" }
             ]
         },
         {

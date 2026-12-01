@@ -49,7 +49,8 @@ Families are configure presets of `CMakePresets.json` whose vcpkg triplet `.conf
 |  [06]   | `lint`       | `llvm`   | `Debug`          | `clang-tidy` launchers, header-set checks     |
 |  [07]   | `unreal`     | `unreal` | `Release`        | C++20, a build folder per engine root         |
 |  [08]   | `xcode`      | `xcode`  | `RelWithDebInfo` | Package `rhino_sdk_cpp`, consumer tests       |
-|  [09]   | `xcode-lint` | `xcode`  | `Debug`          | `rhino_sdk_cpp`, launchers, header-set checks |
+|  [09]   | `xcode-asan` | `xcode`  | `RelWithDebInfo` | `rhino_sdk_cpp`, `address;undefined`          |
+|  [10]   | `xcode-lint` | `xcode`  | `Debug`          | `rhino_sdk_cpp`, launchers, header-set checks |
 
 Each family builds what its toolchain serves:
 - `llvm` builds portable packages, suites, fuzz targets, and named modules
@@ -189,12 +190,14 @@ Every finding fails its run, and `.config/.clang-tidy` states each check, option
 - `add_reject_tests` compiles each case expecting a refusal, reading its object's command from `compile_commands.json` in `reject.cmake` under `cmake -P`
 - `add_fuzz_test` links a harness against libFuzzer under `fuzz` alone, running it over its corpus for `RUNS` inputs
 - Other workflows compile a harness's sources as an object library, which `lint` reads
+- `add_mach_o_tests` reads a built dylib through `otool`, `lipo`, `nm`, and `codesign`, and tests what its toolchain and link options state
+- Dylib facts are install name, deployment target, no `LC_RPATH`, architectures, `_rasm_*` exports, library paths, the family's libc++, and an ad hoc signature
 - `add_consumer_test` builds a member with the suite, installs it into a prefix a setup fixture empties, and builds and tests a consumer project against that prefix
 - `tests/libs/cpp/rhino/runtime` tests `runtime/handles.hpp` and `runtime/decoding.hpp` through Catch2 cases, reject cases, and a `Pool` model fuzz harness in the `llvm` family
 - Suite `runtime` lists the package headers it compiles in a file set, whose paths draw its Nx edge to `rasm-rhino`
-- `tests/libs/cpp/rhino/package` installs `rasm-rhino` and builds a C consumer of every face header in `xcode`
-- `nx test <project> -c <workflow>` runs a package's suites under sanitizer workflow `asan`, `tsan`, or `fuzz`
-- Hidden test preset `sanitizers` sets the runtime options of `asan` and `fuzz`, and test preset `tsan` sets its own
+- `tests/libs/cpp/rhino/package` installs `rasm-rhino`, builds a C consumer of every face header, and tests the dylib's facts in `xcode`, facts aside in `xcode-asan`
+- `nx test <project> -c <workflow>` runs a package's suites under sanitizer workflow `asan`, `tsan`, `fuzz`, or `xcode-asan`
+- Hidden test preset `sanitizers` sets the runtime options of `asan`, `fuzz`, and `xcode-asan`, and test preset `tsan` sets its own
 
 ## [09]-[DEBUGGING]
 
@@ -206,6 +209,6 @@ Native stops run through the `debugger` MCP server (`mcp-debugger`, language `cp
 
 ## [10]-[CI]
 
-Workflow `ci.yml` builds C++ projects in row `Linux`, rows `C++ asan`, `C++ tsan`, `C++ fuzz`, `C++ macOS`, and `C++ Windows`, and row `macOS` for projects of `os:darwin`:
+Workflow `ci.yml` builds C++ projects in row `Linux`, rows `C++ asan`, `C++ tsan`, `C++ fuzz`, `C++ macOS`, `C++ macOS asan`, and `C++ Windows`, and row `macOS` for projects of `os:darwin`:
 - Action `.github/actions/tools` installs the Metal toolchain of the selected Xcode on macOS rows where the repository tracks a `.metal` file
 - Use `docs/Workflows.md` for the targets, runners, mise environments, and uploaded logs of each row, and for job `cmake` of `release.yml`

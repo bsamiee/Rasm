@@ -120,6 +120,12 @@ jobs:
                       mise: ci
                       targets: check,test,build
                       exclude: &portable '*,!tag:technology:cmake,tag:os:*'
+                    - name: C++ macOS asan
+                      runner: xcode-27
+                      mise: ci
+                      targets: test
+                      configuration: xcode-asan
+                      exclude: '*,!tag:technology:cmake,tag:os:*,!tag:os:darwin'
                     - name: C++ Windows
                       runner: windows-2025
                       mise: ci,ci-llvm
