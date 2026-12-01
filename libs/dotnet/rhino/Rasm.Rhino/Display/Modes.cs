@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using System.Text;
 using Rasm.Rhino.Document;
 using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Document.Tables;
@@ -16,13 +17,26 @@ namespace Rasm.Rhino.Display;
 
 public sealed record DisplayModeDefinition(string Name, Guid Base) {
     public Seq<Action<DisplayModeDescription>> Edits { get; init; }
-    public Seq<ModeKey> Keys { get; init; }
+    public HashMap<ModeKey, ModeValue> Keys { get; init; }
 }
 
 public sealed record DisplayModeSpec(IO<Seq<DisplayModeDefinition>> Modes) {
     public HashMap<string, DisplayModeDefinition> Successors { get; init; }
     public Seq<HostEvent<Unit>> Refreshed { get; init; }
 }
+
+[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+internal sealed partial class ModeChange {
+    public static readonly ModeChange Kept = new(imports: false, records: false);
+    public static readonly ModeChange Recorded = new(imports: false, records: true);
+    public static readonly ModeChange Imported = new(imports: true, records: true);
+
+    public bool Imports { get; }
+
+    public bool Records { get; }
+}
+
+internal sealed record ModePlan(Guid Id, ModeTable Table, ModeTable Owned, ModeChange Change);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,119 +58,110 @@ public static class DisplayModes {
 
     // --- [RECONCILIATION]
 
-    private const string Order = "Order";
-    private const string DerivedFrom = "DerivedFrom";
-
     public static IO<Seq<Guid>> Reconcile(DisplayModeSpec spec) =>
         from owner in IO.lift(static () => Session.PlugIn.Id)
         from package in IO.lift(FolderPath.Installed(Session.Assembly))
-        from declared in spec.Modes
-        let rows = declared.Map(mode => (Id: Id(owner, mode), Mode: mode)).Strict()
-        from present in Products.Many(static () => DisplayModeDescription.GetDisplayModes()).Bind(static modes => modes.TraverseM(static mode => use(IO.pure(mode))).As()).Map(static modes => modes.Map(static mode => (mode.Id, mode.EnglishName)).Strict()).Bracket()
-        let ids = toHashSet(rows.Map(static row => row.Id))
-        let retired = present.Filter(mode => mode.Id == Uuid.NewNameBased(owner, mode.EnglishName) && !ids.Contains(mode.Id))
-            .Map(mode => (mode.Id, Successor: spec.Successors.Find(mode.EnglishName).Map(successor => Id(owner, successor)))).Strict()
-        from bases in Products.Each(rows.Map(static row => row.Mode.Base).Distinct().Map(static id => Keys(id).Map(table => (Id: id, Table: table))))
-        let tables = toHashMap(bases)
-        from intended in Products.Each(rows.Map(row => Intended(row.Mode, tables[row.Mode.Base], package).Map(planned => (row.Id, row.Mode, planned.Table, planned.Owned))))
-        from stale in Products.Each(intended.Map(row => Stale(row.Id, row.Owned, row.Mode.Keys, present.Exists(mode => mode.Id == row.Id), package)
-            .Map(changed => (row.Id, row.Table, row.Owned, Changed: changed))))
-        let imports = stale.Filter(static row => row.Changed == Some(value: true))
-        from moved in (from imported in Products.Each(imports.Map(static row => Imported(row.Id, row.Table)))
-                       from recorded in Products.Each(stale.Filter(static row => row.Changed.IsSome).Map(static row => Record(row.Id, toSeq(row.Owned.Keys))))
-                       from left in Retired(rows.Map(static row => row.Id), retired)
-                       select left).Finally(IO.lift(DisplayModeDescription.SaveDisplayModes))
-        from raised in IO.lift(() => Raise(imports.Map(static row => row.Id) + moved))
-        select imports.Map(static row => row.Id);
+        from modes in spec.Modes
+        from present in Products.Acquired(Products.Many(static () => DisplayModeDescription.GetDisplayModes()))
+            .Map(static held => toHashMap(held.Map(static mode => (mode.Id, mode.EnglishName)))).Bracket()
+        from bases in Products.Each(modes.Map(static mode => mode.Base).Distinct().Map(static id => Keys(id).Map(table => (id, table))))
+        let sources = toHashMap(bases)
+        from plans in Products.Each(modes.Map(mode => Planned(Id(owner, mode), mode, sources[mode.Base], package, present)))
+        let declared = plans.Map(static plan => plan.Id).Strict()
+        let imported = plans.Filter(static plan => plan.Change.Imports).Map(static plan => plan.Id).Strict()
+        let candidates = toSeq<(Guid Id, string Name)>(present).Filter(mode => mode.Id == Uuid.NewNameBased(owner, mode.Name) && !declared.Exists(id => id == mode.Id))
+            .Map(mode => (mode.Id, Successor: spec.Successors.Find(mode.Name).Map(successor => Id(owner, successor)))).Strict()
+        from retired in (from moved in Products.Each(plans.Filter(static plan => plan.Change.Imports).Map(static plan => Imported(plan.Id, plan.Table)))
+                         from recorded in Products.Each(plans.Filter(static plan => plan.Change.Records).Map(static plan => Record(plan.Id, plan.Owned)))
+                         from gone in Retired(declared, candidates)
+                         select gone).Finally(IO.lift(DisplayModeDescription.SaveDisplayModes))
+        from raised in IO.lift(() => Raise(imported + retired))
+        select imported;
 
-    public static IO<Unit> Update(Seq<Guid> ids, Seq<Action<DisplayModeDescription>> edits, Seq<ModeKey> keys) =>
-        from formatted in IO.lift(() => Ini.Merged(keys).Traverse(static key => key.Value.Formatted(None).Map(text => ((key.Section, key.Key), text))).As())
+    public static IO<Unit> Update(Seq<Guid> ids, Seq<Action<DisplayModeDescription>> edits, HashMap<ModeKey, ModeValue> keys) =>
+        from formatted in IO.lift(() => ModeTable.Of(keys, None))
         from patched in Products.Each(ids.Map(id =>
-            from table in Keys(id)
-            from touched in Touched(id, edits, table)
-            from recorded in Recorded(id).Read
-            let owned = touched.AddOrUpdateRange(toHashMap(formatted).AsIterable())
-            from written in when(!owned.IsEmpty, Imported(id, table.AddOrUpdateRange(owned.AsIterable())).Map(unit)).As()
-            from marked in Record(id, recorded.ToSeq().Bind(static text => toSeq(Ini.Table(text).Keys)) + toSeq(owned.Keys))
+            from before in Keys(id)
+            from table in edits.IsEmpty ? IO.pure(before) : Edited(id, edits)
+            from recorded in Recorded(id)
+            let written = table.Since(before).With(formatted)
+            from imported in unless(formatted.Rows.IsEmpty, Imported(id, table.With(formatted))).As()
+            from marked in Record(id, recorded.IfNone(ModeTable.Empty).With(written))
             select unit))
+        from reassigned in unless(formatted.Rows.IsEmpty, Reassigned(toHashMap(ids.Map(static id => (id, id))))).As()
         from saved in IO.lift(DisplayModeDescription.SaveDisplayModes)
         from raised in IO.lift(() => Raise(ids))
         select unit;
 
-    private static IO<(HashMap<(Option<string> Section, string Key), string> Table, HashMap<(Option<string> Section, string Key), string> Owned)> Intended(
-        DisplayModeDefinition mode, HashMap<(Option<string> Section, string Key), string> source, FolderPath package) =>
-        from formatted in IO.lift(() => Ini.Merged(
-                Seq(new ModeKey(None, "Name", new ModeValue.Text(mode.Name)), new ModeKey(None, Order, new ModeValue.Whole(0)), new ModeKey(None, "AddToMenu", new ModeValue.Flag(Value: true)))
-                + Conversions.Present(source.Find((None, Order)).Bind(Ini.Integral).Exists(static order => order < 0), new ModeKey(None, DerivedFrom, new ModeValue.Id(mode.Base))).ToSeq()
-                + mode.Keys)
-            .Traverse(key => key.Value.Formatted(Some(package)).Map(text => ((key.Section, key.Key), text))).As())
-        from touched in Touched(mode.Base, mode.Edits, source)
-        let owned = touched.AddOrUpdateRange(toHashMap(formatted).AsIterable())
-        select (source.AddOrUpdateRange(owned.AsIterable()), owned.Filter(static (key, _) => !Volatile(key)));
+    private static IO<ModePlan> Planned(Guid id, DisplayModeDefinition mode, ModeTable source, FolderPath package, HashMap<Guid, string> present) =>
+        from wanted in IO.lift(() => HashMap<ModeKey, ModeValue>(
+                (ModeKey.EnglishName, new ModeValue.Text(mode.Name)), (ModeKey.Order, new ModeValue.Whole(0)), (ModeKey.AddToMenu, new ModeValue.Flag(Value: true)))
+            .AddOrUpdateRange(Conversions.Present(
+                source.Rows.Find(ModeKey.Order).Bind(ModeValue.Integral).Exists(static order => order < 0), (ModeKey.DerivedFrom, (ModeValue)new ModeValue.Id(mode.Base))).ToSeq())
+            .AddOrUpdateRange(mode.Keys.AsIterable()))
+        from formatted in IO.lift(ModeTable.Of(wanted, package))
+        from touched in Touched(mode, source)
+        from live in present.ContainsKey(id) ? Keys(id).Map(static table => Some(table)) : IO.pure(Option<ModeTable>.None)
+        from recorded in Recorded(id)
+        let written = touched.With(formatted)
+        select new ModePlan(id, source.With(written), written.Owned, live.Match(
+            Some: held => held.Holds(written.Owned, wanted, package) ? ModeChange.Recorded : recorded.Exists(held.Covers) ? ModeChange.Imported : ModeChange.Kept,
+            None: static () => ModeChange.Imported));
 
-    private static IO<HashMap<(Option<string> Section, string Key), string>> Touched(Guid source, Seq<Action<DisplayModeDescription>> edits, HashMap<(Option<string> Section, string Key), string> before) =>
-        edits.IsEmpty
-            ? IO.pure(HashMap<(Option<string> Section, string Key), string>())
-            : With(source, staged =>
-                from edited in IO.lift(() => edits.Iter(edit => edit(staged)))
-                from after in Exported(staged)
-                select after.Filter((key, text) => !Volatile(key) && key != (None, "Name") && before.Find(key) != Some(text)));
+    private static IO<ModeTable> Touched(DisplayModeDefinition mode, ModeTable source) =>
+        mode.Edits.IsEmpty
+            ? IO.pure(ModeTable.Empty)
+            : use(IO.lift(() => Conversions.Required(Conversions.Present(DisplayModeDescription.CopyDisplayMode(mode.Base, Guid.NewGuid().ToString())))),
+                    static copy => IO.lift(() => ignore(DisplayModeDescription.DeleteDisplayMode(copy))))
+                .Bind(copy => Edited(copy, mode.Edits)).Map(edited => edited.Since(source)).Bracket();
 
-    private static IO<Option<bool>> Stale(Guid id, HashMap<(Option<string> Section, string Key), string> owned, Seq<ModeKey> keys, bool present, FolderPath package) =>
-        present
-            ? from live in Keys(id)
-              from recorded in Recorded(id).Read
-              let differs = owned.Exists((key, text) => !live.Find(key).Exists(held => keys.Find(declared => (declared.Section, declared.Key) == key).Match(
-                  Some: declared => declared.Value.Holds(held, Some(package)),
-                  None: () => string.Equals(held, text, StringComparison.Ordinal))))
-              select Conversions.Present(!differs || Unedited(recorded, live), differs)
-            : IO.pure(Some(value: true));
+    private static IO<ModeTable> Edited(Guid id, Seq<Action<DisplayModeDescription>> edits) =>
+        from updated in With(id, staged => IO.lift(() => {
+            edits.Iter(edit => edit(staged));
+            DisplayModeDescription.UpdateDisplayMode(staged, bSave: false);
+        }))
+        from edited in Keys(id)
+        select edited;
 
-    private static Preference<Option<string>> Recorded(Guid id) =>
-        Preferences.Setting(new SettingsNode(new SettingsRoot.PlugInNode(Session.PlugIn.Id)).Child(nameof(DisplayModes)), id.ToString("D"), hidden: true);
-
-    private static IO<Unit> Record(Guid id, Seq<(Option<string> Section, string Key)> owned) =>
-        Keys(id).Bind(live => Recorded(id).Write(Ini.Rendered(id, toHashMap(owned.Distinct().Filter(static key => !Volatile(key)).Choose(key => live.Find(key).Map(text => (key, text)))))));
-
-    private static bool Unedited(Option<string> recorded, HashMap<(Option<string> Section, string Key), string> live) =>
-        recorded.Map(Ini.Table).Exists(held => !held.IsEmpty && held.ForAll((key, text) => live.Find(key) == Some(text)));
-
-    private static bool Volatile((Option<string> Section, string Key) key) => key.Section.IsNone && key.Key is Order or DerivedFrom;
-
-    private static IO<Guid> Imported(Guid id, HashMap<(Option<string> Section, string Key), string> table) =>
+    private static IO<Unit> Imported(Guid id, ModeTable table) =>
         from deleted in IO.lift(() => ignore(DisplayModeDescription.DeleteDisplayMode(id)))
         from imported in Scoped(file =>
-            from written in IO.lift(() => Ini.Write(file, id, table))
+            from written in IO.lift(() => File.WriteAllText(file, table.Rendered(id), Encoding.UTF8))
             from read in IO.lift(Conversions.Required(Conversions.Present(DisplayModeDescription.ImportFromFile(file, interactive: false))))
-            select read)
+            select unit)
         select imported;
 
-    private static IO<Seq<Guid>> Retired(Seq<Guid> written, Seq<(Guid Id, Option<Guid> Successor)> candidates) =>
-        from owned in Products.Each(candidates.Map(static mode =>
+    private static IO<Seq<Guid>> Retired(Seq<Guid> declared, Seq<(Guid Id, Option<Guid> Successor)> candidates) =>
+        from unedited in Products.Each(candidates.Map(static mode =>
             from live in Keys(mode.Id)
-            from recorded in Recorded(mode.Id).Read
-            select Conversions.Present(Unedited(recorded, live), mode)))
-        let retired = owned.Somes()
-        from moves in Products.Each(retired.Map(static mode => mode.Successor.Match(
-            Some: successor => IO.pure((mode.Id, successor)),
-            None: Keys(mode.Id).Bind(table => IO.lift(Conversions.Required(table.Find((None, DerivedFrom)).Bind(parseGuid)).Map(source => (mode.Id, source)))))))
-        from moved in Reassigned(toHashMap(written.Map(static id => (id, id))).AddOrUpdateRange(moves))
+            from recorded in Recorded(mode.Id)
+            select Conversions.Present(recorded.Exists(live.Covers), (mode.Id, Successor: mode.Successor || live.Rows.Find(ModeKey.DerivedFrom).Bind(parseGuid)))))
+        let retired = unedited.Somes()
+        from moves in IO.lift(retired.Traverse(static mode => Conversions.Required(mode.Successor).Map(target => (mode.Id, target))).As())
+        from moved in Reassigned(toHashMap(declared.Map(static id => (id, id))).AddOrUpdateRange(moves))
         from deleted in Products.Each(retired.Map(static mode =>
             from removed in Products.Accepted(() => DisplayModeDescription.DeleteDisplayMode(mode.Id))
             from forgotten in SettingsNode.Options.Child("DisplayAttributesManager").Delete(mode.Id.ToString("D"))
-            from unrecorded in Recorded(mode.Id).Write(None)
+            from unrecorded in Stored(mode.Id).Write(None)
             select unit))
-        select retired.Map(static mode => mode.Id);
+        select retired.Map(static mode => mode.Id).Strict();
+
+    // --- [RECORDS]
+
+    private static Preference<Option<string>> Stored(Guid id) =>
+        Preferences.Setting(new SettingsNode(new SettingsRoot.PlugInNode(Session.PlugIn.Id)).Child(nameof(DisplayModes)), id.ToString("D"), hidden: true);
+
+    private static IO<Option<ModeTable>> Recorded(Guid id) => Stored(id).Read.Map(static text => text.Map(ModeTable.Parse));
+
+    private static IO<Unit> Record(Guid id, ModeTable owned) => Keys(id).Bind(live => Stored(id).Write(live.Restricted(owned).Owned.Rendered(id)));
 
     // --- [FILES]
 
-    public static IO<HashMap<(Option<string> Section, string Key), string>> Keys(Guid id) => With(id, Exported);
-
-    private static IO<HashMap<(Option<string> Section, string Key), string>> Exported(DisplayModeDescription mode) =>
-        Scoped(file =>
+    public static IO<ModeTable> Keys(Guid id) =>
+        With(id, static mode => Scoped(file =>
             from exported in Products.Accepted(() => DisplayModeDescription.ExportToFile(mode, file))
-            from table in IO.lift(() => Ini.Read(file))
-            select table);
+            from table in IO.lift(() => ModeTable.Parse(File.ReadAllText(file)))
+            select table));
 
     private static IO<T> Scoped<T>(Func<OutputPath, IO<T>> body) =>
         IO.lift(static () => Directory.CreateTempSubdirectory(nameof(DisplayModes))).Bind(folder =>

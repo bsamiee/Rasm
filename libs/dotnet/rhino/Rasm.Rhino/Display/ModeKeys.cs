@@ -1,8 +1,6 @@
 using System.Drawing;
 using System.Globalization;
-using System.Text;
 using System.Text.RegularExpressions;
-using IniParser;
 using IniParser.Model;
 using IniParser.Model.Configuration;
 using IniParser.Parser;
@@ -24,6 +22,31 @@ public sealed partial class TechnicalLine {
     internal string Prefix { get; }
 
     internal int Bit { get; }
+}
+
+public sealed record TechnicalStyle(TechnicalLine Line, Option<Color> Fixed, int Thickness);
+
+public sealed record ModeKey(Option<string> Section, string Name) {
+
+    // --- [MODES]
+
+    internal static readonly ModeKey EnglishName = new(None, nameof(Name));
+    internal static readonly ModeKey Order = new(None, nameof(Order));
+    internal static readonly ModeKey DerivedFrom = new(None, nameof(DerivedFrom));
+    internal static readonly ModeKey AddToMenu = new(None, nameof(AddToMenu));
+
+    // --- [TECHNICAL]
+
+    public static HashMap<ModeKey, ModeValue> Technical(Seq<TechnicalStyle> styles) =>
+        HashMap<ModeKey, ModeValue>(
+                (Drawn("TechnicalMask"), new ModeValue.Whole(Mask(styles))),
+                (Drawn("TechnicalUsageMask"), new ModeValue.Whole(Mask(styles.Filter(static style => style.Fixed.IsSome)))))
+            .AddOrUpdateRange(styles.Bind(static style => style.Fixed.Map(color => (Drawn($"{style.Line.Prefix}Color"), (ModeValue)new ModeValue.Colour(color))).ToSeq()
+                .Add((Drawn($"{style.Line.Prefix}Thickness"), new ModeValue.Whole(style.Thickness)))));
+
+    private static ModeKey Drawn(string name) => new(@"Objects\Technical", name);
+
+    private static int Mask(Seq<TechnicalStyle> styles) => styles.Fold(0, static (mask, style) => mask | style.Line.Bit);
 }
 
 [Union]
@@ -53,6 +76,7 @@ public abstract partial record ModeValue {
 
     private const string Yes = "y";
     private const string No = "n";
+    private const string NoColor = "-1";
 
     internal Fin<string> Formatted(Option<FolderPath> package) =>
         Switch(
@@ -60,7 +84,7 @@ public abstract partial record ModeValue {
             flag: static (_, flag) => flag.Value ? Yes : No,
             whole: static (_, whole) => whole.Value.ToString(CultureInfo.InvariantCulture),
             real: static (_, real) => real.Value.ToString(CultureInfo.InvariantCulture),
-            colour: static (_, colour) => colour.Value.IsEmpty ? "-1" : $"{colour.Value.R},{colour.Value.G},{colour.Value.B}",
+            colour: static (_, colour) => colour.Value.IsEmpty ? NoColor : $"{colour.Value.R},{colour.Value.G},{colour.Value.B}",
             id: static (_, id) => id.Value.ToString("D"),
             vector: static (_, vector) => string.Create(CultureInfo.InvariantCulture, $"{vector.Value.X},{vector.Value.Y},{vector.Value.Z}"),
             text: static (_, text) => text.Value,
@@ -76,34 +100,29 @@ public abstract partial record ModeValue {
             host,
             flag: static (text, _) => string.Equals(text, Yes, StringComparison.OrdinalIgnoreCase) ? new Flag(Value: true)
                 : string.Equals(text, No, StringComparison.OrdinalIgnoreCase) ? new Flag(Value: false) : None,
-            whole: static (text, _) => Ini.Integral(text).Map(static value => (ModeValue)new Whole(value)),
-            real: static (text, _) => Ini.Number(text).Map(static value => (ModeValue)new Real((float)value)),
-            colour: static (text, _) => text is "-1"
+            whole: static (text, _) => Integral(text).Map(static value => (ModeValue)new Whole(value)),
+            real: static (text, _) => Number(text).Map(static value => (ModeValue)new Real((float)value)),
+            colour: static (text, _) => text is NoColor
                 ? new Colour(Color.Empty)
-                : Ini.Numbers(text).Filter(static parts => parts.Count is 3).Map(static parts => (ModeValue)new Colour(Color.FromArgb((int)parts[0], (int)parts[1], (int)parts[2]))),
+                : Triple(text).Map(static parts => (ModeValue)new Colour(Color.FromArgb((int)parts.X, (int)parts.Y, (int)parts.Z))),
             id: static (text, _) => parseGuid(text).Map(static id => (ModeValue)new Id(id)),
-            vector: static (text, _) => Ini.Numbers(text).Filter(static parts => parts.Count is 3).Map(static parts => (ModeValue)new Vector(new Vector3d(parts[0], parts[1], parts[2]))),
+            vector: static (text, _) => Triple(text).Map(static parts => (ModeValue)new Vector(parts)),
             text: static (text, _) => new Text(text),
             packaged: static (text, _) => new Packaged(text));
+
+    internal static Option<int> Integral(string text) =>
+        Number(text).Filter(static value => double.IsInteger(value) && value is >= int.MinValue and <= int.MaxValue).Map(static value => (int)value);
+
+    private static Option<double> Number(string text) =>
+        double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : None;
+
+    private static Option<Vector3d> Triple(string text) =>
+        text.Split(',') is [var first, var second, var third]
+            ? (from x in Number(first) from y in Number(second) from z in Number(third) select new Vector3d(x, y, z))
+            : None;
 }
 
-public sealed record ModeKey(Option<string> Section, string Key, ModeValue Value) {
-
-    // --- [TECHNICAL]
-
-    private const string TechnicalSection = @"Objects\Technical";
-
-    public static Seq<ModeKey> Technical(Seq<(TechnicalLine Line, Option<Color> Fixed, int Thickness)> lines) =>
-        Seq(
-            new ModeKey(TechnicalSection, "TechnicalMask", new ModeValue.Whole(lines.Fold(0, static (mask, line) => mask | line.Line.Bit))),
-            new ModeKey(TechnicalSection, "TechnicalUsageMask", new ModeValue.Whole(lines.Filter(static line => line.Fixed.IsSome).Fold(0, static (mask, line) => mask | line.Line.Bit))))
-        + lines.Bind(static line => line.Fixed.Map(color => new ModeKey(TechnicalSection, $"{line.Line.Prefix}Color", new ModeValue.Colour(color))).ToSeq()
-            .Add(new ModeKey(TechnicalSection, $"{line.Line.Prefix}Thickness", new ModeValue.Whole(line.Thickness))));
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static partial class Ini {
+public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     // --- [TEXT]
 
@@ -123,46 +142,47 @@ internal static partial class Ini {
     [GeneratedRegex("^=$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex EmptyTextures { get; }
 
-    internal static HashMap<(Option<string> Section, string Key), string> Read(OutputPath file) =>
-        Table(new FileIniDataParser(new IniDataParser(Configuration)).ReadFile(file, Encoding.UTF8));
+    internal static ModeTable Parse(string text) =>
+        new IniDataParser(Configuration).Parse(text) switch {
+            var data => new(HashMap<ModeKey, string>().AddOrUpdateRange(
+                data.Global.Select(static row => (new ModeKey(None, row.KeyName), row.Value))
+                    .Concat(from section in data.Sections
+                            let relative = section.SectionName.Split('\\', 3) is [_, _, var name] ? Some(name) : Option<string>.None
+                            from row in section.Keys
+                            select (new ModeKey(relative, row.KeyName), row.Value)))),
+        };
 
-    internal static Unit Write(OutputPath file, Guid id, HashMap<(Option<string> Section, string Key), string> table) {
-        new FileIniDataParser(new IniDataParser(Configuration)).WriteFile(file, Data(id, table), Encoding.UTF8);
-        return unit;
-    }
-
-    internal static HashMap<(Option<string> Section, string Key), string> Table(string text) => Table(new IniDataParser(Configuration).Parse(text));
-
-    internal static string Rendered(Guid id, HashMap<(Option<string> Section, string Key), string> table) => Data(id, table).ToString();
-
-    internal static Seq<ModeKey> Merged(Seq<ModeKey> keys) =>
-        toSeq(HashMap<(Option<string> Section, string Key), ModeKey>().AddOrUpdateRange(keys.Map(static key => ((key.Section, key.Key), key))).Values).Strict();
-
-    private static HashMap<(Option<string> Section, string Key), string> Table(IniData data) =>
-        HashMap<(Option<string> Section, string Key), string>().AddOrUpdateRange(
-            data.Global.Select(static key => ((Option<string>.None, key.KeyName), key.Value))
-                .Concat(from section in data.Sections
-                        let relative = section.SectionName.Split('\\', 3) is [_, _, var name] ? Some(name) : Option<string>.None
-                        from key in section.Keys
-                        select ((relative, key.KeyName), key.Value)));
-
-    private static IniData Data(Guid id, HashMap<(Option<string> Section, string Key), string> table) {
+    internal string Rendered(Guid id) {
         IniData data = new() { Configuration = Configuration };
-        toSeq(Enumerable.OrderBy(
-                table.AsIterable().Select(row => (Name: row.Key.Section.Match(Some: section => $@"DisplayMode\{id:D}\{section}", None: () => $@"DisplayMode\{id:D}"), row.Key.Key, row.Value)),
-                static row => row.Name, StringComparer.Ordinal))
-            .Iter(row => data[row.Name][row.Key] = row.Value);
-        return data;
+        toSeq(toSeq<(ModeKey Key, string Value)>(Rows)
+                .Map(row => (Section: string.Join('\\', ["DisplayMode", id.ToString("D"), .. row.Key.Section.ToSeq()]), row.Key.Name, row.Value))
+                .OrderBy(static row => row.Section, StringComparer.Ordinal).ThenBy(static row => row.Name, StringComparer.Ordinal))
+            .Iter(row => data[row.Section][row.Name] = row.Value);
+        return data.ToString();
     }
 
-    // --- [NUMBERS]
+    // --- [MERGES]
 
-    internal static Option<int> Integral(string text) =>
-        Number(text).Filter(static value => double.IsInteger(value) && value is >= int.MinValue and <= int.MaxValue).Map(static value => (int)value);
+    internal static ModeTable Empty { get; } = new(HashMap<ModeKey, string>());
 
-    internal static Option<double> Number(string text) =>
-        double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : None;
+    internal static Fin<ModeTable> Of(HashMap<ModeKey, ModeValue> keys, Option<FolderPath> package) =>
+        toSeq<(ModeKey Key, ModeValue Value)>(keys).Traverse(row => row.Value.Formatted(package).Map(text => (row.Key, text))).As()
+            .Map(static rows => new ModeTable(toHashMap(rows)));
 
-    internal static Option<Seq<double>> Numbers(string text) =>
-        toSeq(text.Split(',')).Traverse(static part => Number(part)).As();
+    internal ModeTable With(ModeTable over) => new(Rows.AddOrUpdateRange(over.Rows.AsIterable()));
+
+    internal ModeTable Restricted(ModeTable keys) => new(Rows.Filter((key, _) => keys.Rows.ContainsKey(key)));
+
+    // --- [OWNERSHIP]
+
+    internal ModeTable Owned => new(Rows.Filter(static (key, _) => key != ModeKey.Order && key != ModeKey.DerivedFrom));
+
+    internal ModeTable Since(ModeTable before) => new(Owned.Rows.Filter((key, text) => key != ModeKey.EnglishName && before.Rows.Find(key) != Some(text)));
+
+    internal bool Covers(ModeTable recorded) => !recorded.Rows.IsEmpty && recorded.Rows.ForAll((key, text) => Rows.Find(key) == Some(text));
+
+    internal bool Holds(ModeTable owned, HashMap<ModeKey, ModeValue> declared, FolderPath package) =>
+        owned.Rows.ForAll((key, text) => Rows.Find(key).Exists(held => declared.Find(key).Match(
+            Some: value => value.Holds(held, package),
+            None: () => string.Equals(held, text, StringComparison.Ordinal))));
 }
