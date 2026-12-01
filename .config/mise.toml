@@ -206,7 +206,7 @@ yq                        = "latest"
 
 "aqua:owenlamont/ryl"          = "latest"
 editorconfig-checker           = "latest"
-"github:BlankSpruce/gersemi"   = "latest"
+"github:BlankSpruce/gersemi"   = { depends = ["sd"], postinstall = { run = '''{% if os() != "windows" %}sd 'gersemi/[^/]+/gersemi/' "gersemi/$MISE_TOOL_VERSION/gersemi/" "$MISE_CONFIG_ROOT/.config/gersemi.yaml"{% endif %}''', when = "always" }, version = "latest" }
 "github:Boshen/cargo-shear"    = "latest"
 "github:fonttools/fontspector" = { version = "latest", version_prefix = "fontspector-v" }
 "github:pmd/pmd"               = { version = "latest", version_prefix = "pmd_releases/", version_regex = '^pmd_releases/\d+\.\d+\.\d+(-rc\d+)?$' }
