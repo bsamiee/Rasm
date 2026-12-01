@@ -1,7 +1,22 @@
 <Project>
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
     <PropertyGroup Label="Rhino Host">
         <RhinoHost>true</RhinoHost>
     </PropertyGroup>
 
     <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+    <PropertyGroup Label="Target Framework">
+        <TargetFramework />
+        <TargetFrameworks>$(RepoTargetFramework);$(RepoTargetFramework)-windows</TargetFrameworks>
+        <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Configurations">
+        <Configurations>Interface;Headless</Configurations>
+        <Configuration>Interface</Configuration>
+        <RhinoMode>Interface</RhinoMode>
+        <RhinoMode Condition="'$(Configuration)' == 'Headless'">Headless</RhinoMode>
+    </PropertyGroup>
 </Project>
