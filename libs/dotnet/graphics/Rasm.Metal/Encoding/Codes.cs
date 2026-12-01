@@ -108,7 +108,7 @@ public static class Codes {
     }
 
     extension(ZoneCurve value) {
-        internal ZoneCurveCode Code => value.Map(kept: ZoneCurveCode.Kept, forward: ZoneCurveCode.Forward, inverse: ZoneCurveCode.Inverse, tailed: ZoneCurveCode.Tailed);
+        internal ZoneCurveCode Code => value.Map(identity: ZoneCurveCode.Identity, forward: ZoneCurveCode.Forward, inverse: ZoneCurveCode.Inverse, tailed: ZoneCurveCode.Tailed);
     }
 
     extension(LowerSegment value) {

@@ -531,7 +531,7 @@ public static class Calls {
 
     private static Table.Texels Zones(Seq<ToneZone> zones) =>
         Rows(zones.Bind(static zone => Seq(zone.Red, zone.Green, zone.Blue, zone.Master)).Map(static curve => curve.Switch(
-            kept: static kept => Seq(new Vector4((float)kept.Code, 0f, 0f, 0f), Vector4.Zero) + Knots(None),
+            identity: static curve => Seq(new Vector4((float)curve.Code, 0f, 0f, 0f), Vector4.Zero) + Knots(None),
             forward: static forward => Seq(new Vector4((float)forward.Code, 0f, 0f, 0f), Vector4.Zero) + Knots(Some(forward.Knots)),
             inverse: static inverse => Seq(new Vector4((float)inverse.Code, inverse.Anchor, inverse.Gain, 0f), Vector4.Zero) + Knots(Some(inverse.Knots)),
             tailed: static tailed => Seq(new Vector4((float)tailed.Code, tailed.Below.Anchor, tailed.Below.Gain, 0f), new Vector4(tailed.Start, tailed.Quadratic, tailed.Linear, tailed.Constant))

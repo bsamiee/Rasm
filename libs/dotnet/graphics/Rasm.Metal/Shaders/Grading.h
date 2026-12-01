@@ -13,7 +13,7 @@ typedef enum GradingStyleCode {
 } GradingStyleCode;
 
 typedef enum ZoneCurveCode {
-    ZoneCurveCodeKept,
+    ZoneCurveCodeIdentity,
     ZoneCurveCodeForward,
     ZoneCurveCodeInverse,
     ZoneCurveCodeTailed,
@@ -239,7 +239,7 @@ inline auto zone_curve(const TableTexture zones, const uint row, const float t) 
     const float4 tail = zones.read(uint2(1u, row));
     const uint count = uint(zones.read(uint2(2u, row)).x);
     switch (static_cast<ZoneCurveCode>(uint(header.x))) {
-    case ZoneCurveCodeKept:
+    case ZoneCurveCodeIdentity:
         return t;
     case ZoneCurveCodeForward:
         return zone_forward(zones, row, count, t);
