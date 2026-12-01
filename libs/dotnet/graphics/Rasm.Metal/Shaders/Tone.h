@@ -255,7 +255,7 @@ inline auto film_transmitted(const device FilmTerms& terms, const float3 stimulu
 
 inline auto film_applied(const float3 color, const device FilmTerms& terms) -> float3 {
     constexpr float unlifted = 1e-4f;
-    const float4x4 extension = transform(terms.Extension);
+    const metal::float4x4 extension = transform(terms.Extension);
     const float3 weights = float3(terms.Weights) / (terms.Weights.x + terms.Weights.y + terms.Weights.z);
     const float3 backlight = (extension * float4(float3(terms.Backlight), 1.0f)).xyz * metal::exp2(terms.PrintExposure);
     const float3 cap = film_transmitted(terms, backlight * metal::exp2(-terms.NegativeDensity), terms.PrintDensity);

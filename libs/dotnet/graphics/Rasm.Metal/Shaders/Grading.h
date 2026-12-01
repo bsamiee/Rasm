@@ -226,8 +226,8 @@ inline auto zone_inverse(const TableTexture zones, const uint row, const uint co
     const float3 near = zone_knot(zones, row, left);
     const float3 far = zone_knot(zones, row, right);
     const float curvature = left == right ? 0.0f : 0.5f * (far.z - near.z) / (far.x - near.x);
-    const float constant = near.y - t;
-    return near.x + -2.0f * constant / (near.z + metal::sqrt(near.z * near.z - 4.0f * curvature * constant));
+    const float intercept = near.y - t;
+    return near.x + -2.0f * intercept / (near.z + metal::sqrt(near.z * near.z - 4.0f * curvature * intercept));
 }
 
 inline auto zone_gained(const TableTexture zones, const uint row, const uint count, const float4 header, const float t) -> float {

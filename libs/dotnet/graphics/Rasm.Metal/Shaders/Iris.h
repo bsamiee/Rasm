@@ -33,11 +33,11 @@ inline auto iris_boundary(const IrisTerms iris, const float angle) -> float {
     const float sector = 2.0f * M_PI_F / blades;
     const float turned = angle - iris.Rotation - M_PI_F / blades;
     const float folded = turned - sector * metal::rint(turned / sector);
-    const float half = metal::sinpi(1.0f / blades);
-    const float root = metal::sqrt(1.0f - iris.Roundness * iris.Roundness * half * half);
+    const float half_chord = metal::sinpi(1.0f / blades);
+    const float root = metal::sqrt(1.0f - iris.Roundness * iris.Roundness * half_chord * half_chord);
     const float delta = root - iris.Roundness * metal::cospi(1.0f / blades);
     const float across = metal::sin(folded);
-    return iris.Circumradius * (2.0f * metal::cospi(1.0f / blades) * root - iris.Roundness * (1.0f - 2.0f * half * half))
+    return iris.Circumradius * (2.0f * metal::cospi(1.0f / blades) * root - iris.Roundness * (1.0f - 2.0f * half_chord * half_chord))
            / (delta * metal::cos(folded) + metal::sqrt(1.0f - delta * delta * across * across));
 }
 
@@ -97,13 +97,13 @@ inline auto iris_section(const IrisTerms iris, const float radius, const float r
 
 inline auto iris_sections(const IrisTerms iris, const float radius, const float ramp, const float4 box, const float low, const float high, const TableTexture rule) -> float {
     const float middle = (low + high) / 2.0f;
-    const float half = (high - low) / 2.0f;
+    const float half_width = (high - low) / 2.0f;
     float sum = 0.0f;
     for (uint node = 0; node < rule.get_width(); ++node) {
         const float4 point = rule.read(uint2(node, 0));
-        sum += point.y * iris_section(iris, radius, ramp, box, middle + half * point.x);
+        sum += point.y * iris_section(iris, radius, ramp, box, middle + half_width * point.x);
     }
-    return sum * half;
+    return sum * half_width;
 }
 
 inline auto iris_turn(const float angle) -> float { return angle - 2.0f * M_PI_F * metal::floor(angle / (2.0f * M_PI_F)); }

@@ -99,22 +99,22 @@ inline auto marked(const Read depth, const Read prior, const uint first, const u
 
 inline auto sinc(const float x) -> float { return x == 0.0f ? 1.0f : metal::sinpi(x) / (M_PI_F * x); }
 
-inline auto energy(const Read half, const int grid, const float2 point) -> float {
+inline auto energy(const Read spectrum, const int grid, const float2 point) -> float {
     const float2 base = metal::floor(point);
     const float2 share = point - base;
     const auto texel = [=](const int2 offset) -> float {
         const int2 at = ((int2(base) + offset) % grid + grid) % grid;
-        return at.x <= grid / 2 ? half.read(uint2(at)).r : half.read(uint2(grid - at.x, (grid - at.y) % grid)).r;
+        return at.x <= grid / 2 ? spectrum.read(uint2(at)).r : spectrum.read(uint2(grid - at.x, (grid - at.y) % grid)).r;
     };
     return metal::mix(metal::mix(texel(int2(0, 0)), texel(int2(1, 0)), share.x), metal::mix(texel(int2(0, 1)), texel(int2(1, 1)), share.x), share.y);
 }
 
-inline auto diffracted(const Read half, const device DiffractionLines& terms, const uint row, const int2 point) -> float {
+inline auto diffracted(const Read spectrum, const device DiffractionLines& terms, const uint row, const int2 point) -> float {
     const float wavelength = terms.Matching.read(uint2(row, 0)).w;
     const float scale = 550.0f * 1.22f * terms.Circumradius / terms.Airy / wavelength;
     const float2 offset = float2(point - (int2(terms.Block.Width, terms.Block.Height) - 1) / 2);
     const float2 window = float2(sinc(scale / float(terms.Grid) * offset.x), sinc(scale / float(terms.Grid) * offset.y));
-    return energy(half, terms.Grid, float(terms.Grid / 2) + scale * offset) * metal::pow(window.x * window.y, 2.0f);
+    return energy(spectrum, terms.Grid, float(terms.Grid / 2) + scale * offset) * metal::pow(window.x * window.y, 2.0f);
 }
 
 inline auto spencer(const float degrees) -> float {
@@ -265,11 +265,11 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
     metal::array<float4, 8> squares;
     const float envelope = (overlap + metal::cospi(1.5f / float(sums.size()))) / metal::pow(metal::sinpi(1.5f / float(sums.size())), 2.0f);
     const float4 tensor = structure.read(position);
-    const float half = (tensor.x + tensor.z) / 2.0f;
+    const float mean = (tensor.x + tensor.z) / 2.0f;
     const float root = metal::length(float2(tensor.x - tensor.z, 2.0f * tensor.y)) / 2.0f;
     const float angle = metal::atan2(-2.0f * tensor.y, tensor.z - tensor.x) / 2.0f;
     const float2 axis = float2(metal::cos(angle), metal::sin(angle));
-    const float stretch = 1.0f + terms.Eccentricity * (half > 0.0f ? root / half : 0.0f);
+    const float stretch = 1.0f + terms.Eccentricity * (mean > 0.0f ? root / mean : 0.0f);
     const float2 scale = float2(terms.Radius * stretch, terms.Radius / stretch);
     const int2 reach = int2(metal::ceil(float2(metal::length(scale * axis), metal::length(scale * axis.yx))));
     const float4 center = float4(source.read(position).rgb, 1.0f);
@@ -469,7 +469,7 @@ outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claim
 }
 
 [[kernel]] void diffraction_lines(Write output [[texture(0)]],
-                                  Read half [[texture(1)]],
+                                  Read spectrum [[texture(1)]],
                                   const device DiffractionLines& terms [[buffer(0)]],
                                   constant GridOrigin& origin [[buffer(1)]],
                                   const uint2 within [[thread_position_in_grid]]) {
@@ -477,14 +477,14 @@ outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claim
     float sum = 0.0f;
     for (int down = int(position.y); down < terms.Block.Height; down += int(output.get_height())) {
         for (int across = 0; across < terms.Block.Width; ++across) {
-            sum += diffracted(half, terms, position.x, int2(across, down));
+            sum += diffracted(spectrum, terms, position.x, int2(across, down));
         }
     }
     output.write(float4(sum), position);
 }
 
 [[kernel]] void diffraction(Write output [[texture(0)]],
-                            Read half [[texture(1)]],
+                            Read spectrum [[texture(1)]],
                             Read sums [[texture(2)]],
                             const device DiffractionLines& terms [[buffer(0)]],
                             constant GridOrigin& origin [[buffer(1)]],
@@ -494,7 +494,7 @@ outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claim
     const int2 size = int2(terms.Block.Width, terms.Block.Height);
     float3 sum = float3(0.0f);
     for (uint row = 0; metal::all(at < size) && row < terms.Matching.get_width(); ++row) {
-        sum += terms.Matching.read(uint2(row, 0)).rgb * diffracted(half, terms, row, at) / sums.read(uint2(row, 0)).r;
+        sum += terms.Matching.read(uint2(row, 0)).rgb * diffracted(spectrum, terms, row, at) / sums.read(uint2(row, 0)).r;
     }
     output.write(float4(sum, metal::all(at == (size - 1) / 2) ? 1.0f : 0.0f), position);
 }

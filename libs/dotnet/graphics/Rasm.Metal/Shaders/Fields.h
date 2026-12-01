@@ -114,20 +114,22 @@ inline auto interpolated(const float from, const float to, const float amount) -
 
 inline auto field_empty() -> FieldSample { return FieldSample{INFINITY, 0.0f}; }
 
-inline auto field_ellipse(const float2 point, const float2 half, const float exponent) -> FieldSample { return FieldSample{superellipse(point, half, exponent), 2.0f * metal::min(half.x, half.y)}; }
-
-inline auto field_box(const float2 point, const float2 half, const float roundness) -> FieldSample {
-    const float small = metal::min(half.x, half.y);
-    return FieldSample{rounded_box(point, half, roundness * small), 2.0f * small};
+inline auto field_ellipse(const float2 point, const float2 extent, const float exponent) -> FieldSample {
+    return FieldSample{superellipse(point, extent, exponent), 2.0f * metal::min(extent.x, extent.y)};
 }
 
-inline auto field_polygon(const float2 point, const float2 half, const float sides, const float inset, const float roundness) -> FieldSample {
+inline auto field_box(const float2 point, const float2 extent, const float roundness) -> FieldSample {
+    const float small = metal::min(extent.x, extent.y);
+    return FieldSample{rounded_box(point, extent, roundness * small), 2.0f * small};
+}
+
+inline auto field_polygon(const float2 point, const float2 extent, const float sides, const float inset, const float roundness) -> FieldSample {
     const float span = M_PI_F / sides;
-    const float radius = roundness * half.x;
+    const float radius = roundness * extent.x;
     float cosine = 0.0f;
     const float sine = metal::sincos(span, cosine);
     const float depth = cosine * (1.0f - inset);
-    const float reach = half.x - radius;
+    const float reach = extent.x - radius;
     const float2 outer = float2(0.0f, reach);
     const float2 inner = float2(reach * depth * sine, reach * depth * cosine);
     const float angle = metal::atan2(point.x, point.y);
@@ -135,23 +137,23 @@ inline auto field_polygon(const float2 point, const float2 half, const float sid
     float turned_cosine = 0.0f;
     const float turned_sine = metal::sincos(metal::abs(angle - period * metal::rint(angle / period)), turned_cosine);
     const float2 folded = metal::length(point) * float2(turned_sine, turned_cosine);
-    return FieldSample{metal::copysign(metal::length(segment_offset(folded, outer, inner)), segment_side(folded, outer, inner)) - radius, half.x * (1.0f + depth)};
+    return FieldSample{metal::copysign(metal::length(segment_offset(folded, outer, inner)), segment_side(folded, outer, inner)) - radius, extent.x * (1.0f + depth)};
 }
 
-inline auto field_ring(const float2 point, const float2 half, const float exponent, const float inset) -> FieldSample {
-    const float band = inset * metal::min(half.x, half.y);
-    return FieldSample{metal::abs(superellipse(point, half, exponent) + band * 0.5f) - band * 0.5f, band};
+inline auto field_ring(const float2 point, const float2 extent, const float exponent, const float inset) -> FieldSample {
+    const float band = inset * metal::min(extent.x, extent.y);
+    return FieldSample{metal::abs(superellipse(point, extent, exponent) + band * 0.5f) - band * 0.5f, band};
 }
 
-inline auto field_cross(const float2 point, const float2 half, const float inset, const float roundness) -> FieldSample {
-    const float arm = (1.0f - inset) * metal::min(half.x, half.y);
-    return FieldSample{metal::min(rounded_box(point, float2(half.x, arm), roundness * arm), rounded_box(point, float2(arm, half.y), roundness * arm)), 2.0f * arm};
+inline auto field_cross(const float2 point, const float2 extent, const float inset, const float roundness) -> FieldSample {
+    const float arm = (1.0f - inset) * metal::min(extent.x, extent.y);
+    return FieldSample{metal::min(rounded_box(point, float2(extent.x, arm), roundness * arm), rounded_box(point, float2(arm, extent.y), roundness * arm)), 2.0f * arm};
 }
 
-inline auto field_heart(const float2 point, const float2 half) -> FieldSample {
+inline auto field_heart(const float2 point, const float2 extent) -> FieldSample {
     const float2 center = float2(0.25f, 0.75f);
     const float radius = M_SQRT2_F * 0.25f;
-    const float scale = half.x / (center.x + radius);
+    const float scale = extent.x / (center.x + radius);
     const float middle = (center.y + radius) * 0.5f;
     const float2 q = float2(metal::abs(point.x), point.y + middle * scale) / scale;
     const float lobe = scale * (metal::distance(q, center) - radius);
@@ -159,15 +161,15 @@ inline auto field_heart(const float2 point, const float2 half) -> FieldSample {
     return FieldSample{q.x + q.y > 1.0f ? lobe : point_end, 2.0f * radius * scale};
 }
 
-inline auto field_triangle(const float2 point, const float2 half, const float apex, const float roundness) -> FieldSample {
-    const float2 a = -half;
-    const float2 b = float2(half.x, -half.y);
-    const float2 c = float2(apex * half.x, half.y);
+inline auto field_triangle(const float2 point, const float2 extent, const float apex, const float roundness) -> FieldSample {
+    const float2 a = -extent;
+    const float2 b = float2(extent.x, -extent.y);
+    const float2 c = float2(apex * extent.x, extent.y);
     const float opposite = metal::distance(b, c);
     const float across = metal::distance(c, a);
     const float under = metal::distance(a, b);
     const float perimeter = opposite + across + under;
-    const float twice_area = 4.0f * half.x * half.y;
+    const float twice_area = 4.0f * extent.x * extent.y;
     const float2 incenter = (opposite * a + across * b + under * c) / perimeter;
     const float2 p = metal::mix(incenter, a, 1.0f - roundness);
     const float2 q = metal::mix(incenter, b, 1.0f - roundness);

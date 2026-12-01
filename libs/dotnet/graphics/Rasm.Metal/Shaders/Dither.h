@@ -85,8 +85,9 @@ inline auto triangular(const float3 draw, const float3 code, const float max_cod
 
 inline auto palette_spread(const TableTexture entries) -> float {
     const float colors = float(entries.get_width() * entries.get_height());
-    const float root = metal::round(metal::cbrt(colors));
-    return metal::floor(255.0f / metal::max(1.0f, (root * root * root == colors ? root : metal::cbrt(colors)) - 1.0f)) / 255.0f;
+    const float side = metal::powr(colors, 1.0f / 3.0f);
+    const float root = metal::round(side);
+    return metal::floor(255.0f / metal::max(1.0f, (root * root * root == colors ? root : side) - 1.0f)) / 255.0f;
 }
 
 inline auto nearest_entry(const TableTexture entries, const float3 color) -> float3 {
