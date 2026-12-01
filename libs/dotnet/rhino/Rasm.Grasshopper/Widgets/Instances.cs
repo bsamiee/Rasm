@@ -99,9 +99,9 @@ internal sealed record KnobState(HashMap<KnobAt, double> Values, string Text) : 
     private static HashMap<KnobAt, double> Read(GrasshopperIO.IReader reader) =>
         (reader.Integer32Array(nameof(KnobAt.Display)), reader.Integer32Array(nameof(KnobAt.Twig)), reader.Integer32Array(nameof(KnobAt.Item)),
                 reader.Integer32Array(nameof(KnobAt.Position)), reader.Integer32Array(nameof(KnobAt.Component))) switch {
-            var (displays, twigs, items, positions, components) => toHashMap(toSeq(reader.Number64Array(nameof(Values)))
-                .Map((value, at) => (new KnobAt(displays[at], twigs[at], items[at], positions[at], components[at]), value))),
-        };
+                    var (displays, twigs, items, positions, components) => toHashMap(toSeq(reader.Number64Array(nameof(Values)))
+                        .Map((value, at) => (new KnobAt(displays[at], twigs[at], items[at], positions[at], components[at]), value))),
+                };
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
