@@ -9,13 +9,13 @@ namespace Rasm.Rhino.Tests;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed unsafe class NativeMethodsTests {
+public sealed class NativeMethodsTests {
 
     // --- [CALLS]
 
     private static Task<T> CallAsync<T>(Func<T> call) => RhinoHost.RunAsync(IO.lift(call).OnUiThread());
 
-    private static RasmRhinoStatus Opened(uint abi, Guid product, out nint session) {
+    private static unsafe RasmRhinoStatus Opened(uint abi, Guid product, out nint session) {
         RasmRhinoSession* opened = null;
         RasmRhinoStatus status = NativeMethods.rasm_rhino_open(abi, product, &opened);
         session = (nint)opened;
@@ -27,33 +27,37 @@ public sealed unsafe class NativeMethodsTests {
         try {
             return status is RasmRhinoStatus.Done ? body(session) : throw new InvalidOperationException($"{status} opening a session");
         } finally {
-            if (status is RasmRhinoStatus.Done)
-                NativeMethods.rasm_rhino_close((RasmRhinoSession*)session);
+            Closed(session);
         }
     });
 
-    private static RasmRhinoHandle Added(nint session) {
+    private static unsafe void Closed(nint session) {
+        if (session is not 0)
+            NativeMethods.rasm_rhino_close((RasmRhinoSession*)session);
+    }
+
+    private static unsafe RasmRhinoHandle Added(nint session) {
         RasmRhinoCacheHandle cache = default;
         RasmRhinoStatus status = NativeMethods.rasm_rhino_display_cache_handle_add((RasmRhinoSession*)session, &cache);
         return status is RasmRhinoStatus.Done ? cache.handle : throw new InvalidOperationException($"{status} adding a cache handle");
     }
 
-    private static RasmRhinoStatus Reset(nint session, RasmRhinoHandle handle) => NativeMethods.rasm_rhino_display_cache_handle_reset((RasmRhinoSession*)session, new() { handle = handle });
+    private static unsafe RasmRhinoStatus Reset(nint session, RasmRhinoHandle handle) => NativeMethods.rasm_rhino_display_cache_handle_reset((RasmRhinoSession*)session, new() { handle = handle });
 
-    private static RasmRhinoStatus Removed(nint session, RasmRhinoHandle handle) => NativeMethods.rasm_rhino_display_cache_handle_remove((RasmRhinoSession*)session, new() { handle = handle });
+    private static unsafe RasmRhinoStatus Removed(nint session, RasmRhinoHandle handle) => NativeMethods.rasm_rhino_display_cache_handle_remove((RasmRhinoSession*)session, new() { handle = handle });
 
-    private static (RasmRhinoStatus Status, Guid Layer) DimensionLayer(uint document) {
+    private static unsafe (RasmRhinoStatus Status, Guid Layer) DimensionLayer(uint document) {
         Guid layer = Guid.Empty;
         RasmRhinoStatus status = NativeMethods.rasm_rhino_document_dimension_layer_read(document, &layer);
         return (status, layer);
     }
 
-    private static RasmRhinoStatus SetDimensionLayer(uint document, Guid? layer) {
+    private static unsafe RasmRhinoStatus SetDimensionLayer(uint document, Guid? layer) {
         Guid id = layer.GetValueOrDefault();
         return NativeMethods.rasm_rhino_document_dimension_layer_set(document, layer.HasValue ? &id : null);
     }
 
-    private static (RasmRhinoStatus Status, Guid Material) DisplayMaterial(uint document, Guid id, Guid viewport) {
+    private static unsafe (RasmRhinoStatus Status, Guid Material) DisplayMaterial(uint document, Guid id, Guid viewport) {
         Guid material = Guid.Empty;
         RasmRhinoStatus status = NativeMethods.rasm_rhino_document_display_material_read(new() { document = document, id = id }, viewport, &material);
         return (status, material);
@@ -61,7 +65,7 @@ public sealed unsafe class NativeMethodsTests {
 
     private static RasmRhinoStatus RemoveDisplayMaterial(uint document, Guid id, Guid viewport) => NativeMethods.rasm_rhino_document_display_material_remove(new() { document = document, id = id }, viewport);
 
-    private static (RasmRhinoStatus Status, GeometryBase? Made) Adopted(Func<nint, RasmRhinoStatus> make) {
+    private static unsafe (RasmRhinoStatus Status, GeometryBase? Made) Adopted(Func<nint, RasmRhinoStatus> make) {
         void* made = null;
         RasmRhinoStatus status = make((nint)(&made));
         return (status, made is null ? null : Interop.CreateFromNativePointer((nint)made));
@@ -94,9 +98,8 @@ public sealed unsafe class NativeMethodsTests {
     public async Task OpenAtTheBoundVersionAnswersDoneWithASessionAndCloseReleasesIt() {
         (RasmRhinoStatus status, bool open) = await CallAsync(static () => {
             RasmRhinoStatus status = Opened(NativeMethods.RASM_RHINO_ABI, Guid.NewGuid(), out nint session);
-            if (status is RasmRhinoStatus.Done)
-                NativeMethods.rasm_rhino_close((RasmRhinoSession*)session);
-            return (status, session != 0);
+            Closed(session);
+            return (status, session is not 0);
         });
         Assert.Equal((RasmRhinoStatus.Done, true), (status, open));
     }
@@ -120,9 +123,9 @@ public sealed unsafe class NativeMethodsTests {
         Guid product = Guid.NewGuid();
         (RasmRhinoStatus First, RasmRhinoStatus Second) statuses = await CallAsync(() => {
             RasmRhinoStatus first = Opened(NativeMethods.RASM_RHINO_ABI, product, out nint opened);
-            NativeMethods.rasm_rhino_close((RasmRhinoSession*)opened);
+            Closed(opened);
             RasmRhinoStatus second = Opened(NativeMethods.RASM_RHINO_ABI, product, out nint reopened);
-            NativeMethods.rasm_rhino_close((RasmRhinoSession*)reopened);
+            Closed(reopened);
             return (first, second);
         });
         Assert.Equal((RasmRhinoStatus.Done, RasmRhinoStatus.Done), statuses);
@@ -142,16 +145,16 @@ public sealed unsafe class NativeMethodsTests {
     }
 
     [Fact]
-    public async Task ReusedSlotCarriesANewGenerationAndTheOldHandleStaysMissing() {
-        ((uint Index, uint Generation) first, (uint Index, uint Generation) second, RasmRhinoStatus old, RasmRhinoStatus current) = await WithSessionAsync(static session => {
+    public async Task SlotReusedAfterARemovalTakesANewGenerationAndTheRemovedHandleStaysMissing() {
+        ((uint Index, uint Generation) first, (uint Index, uint Generation) second, RasmRhinoStatus removed, RasmRhinoStatus stale, RasmRhinoStatus live) = await WithSessionAsync(static session => {
             RasmRhinoHandle first = Added(session);
             RasmRhinoStatus removed = Removed(session, first);
             RasmRhinoHandle second = Added(session);
-            return ((first.index, first.generation), (second.index, second.generation), Reset(session, first) is RasmRhinoStatus.Missing ? removed : RasmRhinoStatus.Invalid, Reset(session, second));
+            return ((first.index, first.generation), (second.index, second.generation), removed, Reset(session, first), Reset(session, second));
         });
         Assert.Equal(first.Index, second.Index);
-        Assert.NotEqual(first.Generation, second.Generation);
-        Assert.Equal((RasmRhinoStatus.Done, RasmRhinoStatus.Done), (old, current));
+        Assert.True(second.Generation > first.Generation, $"generation {first.Generation} then {second.Generation}");
+        Assert.Equal((RasmRhinoStatus.Done, RasmRhinoStatus.Missing, RasmRhinoStatus.Done), (removed, stale, live));
     }
 
     [Theory]
@@ -174,8 +177,7 @@ public sealed unsafe class NativeMethodsTests {
             RasmRhinoHandle handle = Added(own);
             RasmRhinoStatus opened = Opened(NativeMethods.RASM_RHINO_ABI, product, out nint foreign);
             RasmRhinoStatus read = opened is RasmRhinoStatus.Done ? Reset(foreign, handle) : opened;
-            if (opened is RasmRhinoStatus.Done)
-                NativeMethods.rasm_rhino_close((RasmRhinoSession*)foreign);
+            Closed(foreign);
             return read;
         });
         Assert.Equal(RasmRhinoStatus.Missing, status);
@@ -274,18 +276,20 @@ public sealed unsafe class NativeMethodsTests {
     [InlineData("00000000-0000-0000-0000-000000000000")]
     [InlineData("8f1c2a5e-7a70-4c3c-9b5f-0d1e2a3b4c5d")]
     public async Task RenderSessionNotRunningAnswersMissing(string session) {
-        RasmRhinoStatus status = await CallAsync(() => {
-            uint document = 0;
-            return NativeMethods.rasm_rhino_render_session_document_read(new Guid(session), &document);
-        });
+        RasmRhinoStatus status = await CallAsync(() => RenderSessionDocument(new Guid(session)));
         Assert.Equal(RasmRhinoStatus.Missing, status);
+    }
+
+    private static unsafe RasmRhinoStatus RenderSessionDocument(Guid session) {
+        uint document = 0;
+        return NativeMethods.rasm_rhino_render_session_document_read(session, &document);
     }
 
     // --- [MODELING]
 
     private static readonly RasmRhinoRadiusSplineData[] Entries = [new() { t = 0, distance = 1.5 }, new() { t = 0.5, distance = 2.5 }, new() { t = 2, distance = 1.75 }];
 
-    private static (RasmRhinoStatus Status, GeometryBase? Made) Spline(RasmRhinoRadiusSplineData[] entries, bool counted, RasmRhinoCurveForm form) =>
+    private static unsafe (RasmRhinoStatus Status, GeometryBase? Made) Spline(RasmRhinoRadiusSplineData[] entries, bool counted, RasmRhinoCurveForm form) =>
         Adopted(spline => {
             fixed (RasmRhinoRadiusSplineData* held = entries)
                 return NativeMethods.rasm_rhino_modeling_radius_spline_make(new Interval(0, 2), held, counted ? (nuint)entries.Length : 3, form, (void**)spline);
@@ -322,16 +326,19 @@ public sealed unsafe class NativeMethodsTests {
         Assert.Equal(RasmRhinoStatus.Invalid, status);
     }
 
-    private static RasmRhinoStatus Straightened(double tolerance) {
+    private static unsafe (RasmRhinoStatus Status, GeometryBase? Made) Straightened(GeometryBase source, double tolerance) =>
+        Adopted(straightened => NativeMethods.rasm_rhino_modeling_surface_straighten((void*)Interop.NativeGeometryConstPointer(source), tolerance, (void**)straightened));
+
+    private static RasmRhinoStatus StraightenedPlane(double tolerance) {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3));
-        return Adopted(straightened => NativeMethods.rasm_rhino_modeling_surface_straighten((void*)Interop.NativeGeometryConstPointer(surface), tolerance, (void**)straightened)).Status;
+        return Straightened(surface, tolerance).Status;
     }
 
     [Theory]
     [InlineData(0.0)]
     [InlineData(-0.5)]
     public async Task SurfaceStraightenAnswersOutsideForAToleranceThatIsNotPositive(double tolerance) {
-        RasmRhinoStatus status = await CallAsync(() => Straightened(tolerance));
+        RasmRhinoStatus status = await CallAsync(() => StraightenedPlane(tolerance));
         Assert.Equal(RasmRhinoStatus.Outside, status);
     }
 
@@ -339,7 +346,7 @@ public sealed unsafe class NativeMethodsTests {
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     public async Task SurfaceStraightenAnswersInvalidForAToleranceThatIsNotFinite(double tolerance) {
-        RasmRhinoStatus status = await CallAsync(() => Straightened(tolerance));
+        RasmRhinoStatus status = await CallAsync(() => StraightenedPlane(tolerance));
         Assert.Equal(RasmRhinoStatus.Invalid, status);
     }
 
@@ -347,7 +354,7 @@ public sealed unsafe class NativeMethodsTests {
     public async Task SurfaceStraightenOfAPlaneSurfaceIsAValidSurfaceOverTheSameDomains() {
         (RasmRhinoStatus status, bool valid, Interval u, Interval v) = await CallAsync(static () => {
             using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3));
-            (RasmRhinoStatus status, GeometryBase? made) = Adopted(straightened => NativeMethods.rasm_rhino_modeling_surface_straighten((void*)Interop.NativeGeometryConstPointer(surface), 0.001, (void**)straightened));
+            (RasmRhinoStatus status, GeometryBase? made) = Straightened(surface, tolerance: 0.001);
             using Surface? straightened = made as Surface;
             return (status, straightened?.IsValid is true, straightened?.Domain(0) ?? Interval.Unset, straightened?.Domain(1) ?? Interval.Unset);
         });
@@ -358,7 +365,7 @@ public sealed unsafe class NativeMethodsTests {
     public async Task SurfaceStraightenRefusesGeometryThatIsNoSurfaceAsMismatched() {
         RasmRhinoStatus status = await CallAsync(static () => {
             using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
-            return Adopted(straightened => NativeMethods.rasm_rhino_modeling_surface_straighten((void*)Interop.NativeGeometryConstPointer(line), 0.001, (void**)straightened)).Status;
+            return Straightened(line, tolerance: 0.001).Status;
         });
         Assert.Equal(RasmRhinoStatus.Mismatched, status);
     }
