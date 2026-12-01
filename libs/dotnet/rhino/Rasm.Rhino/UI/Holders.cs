@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Eto.Forms;
 using NodaTime.Text;
 using Rasm.Rhino.Persistence;
@@ -152,6 +153,7 @@ internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSecti
     }
 }
 
+[Guid("A4920CCB-6B82-4959-8244-D45AF497E98E")]
 internal sealed class SectionHolder : EtoCollapsibleSectionHolder2 {
 
     // --- [STATE]

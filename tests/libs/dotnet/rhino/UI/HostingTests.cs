@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Eto.Forms;
 using Rasm.Rhino.Document;
 using Rasm.Rhino.Persistence;
@@ -9,6 +10,7 @@ namespace Rasm.Rhino.Tests.UI;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+[Guid("8834DD43-252B-496A-B9A2-41826959FF19")]
 public sealed class ProbePanel(RhinoDoc document) : DefinedPanel<ProbePanel>(document), IDefined<View.Panel> {
     private static readonly Atom<int> Built = Atom(0);
 

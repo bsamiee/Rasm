@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Globalization;
 using Eto.Forms;
 using Rasm.Rhino.Document;
 using Rasm.Rhino.Persistence;
@@ -77,7 +76,7 @@ public abstract partial record Placement {
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record View {
-    public required Type Identity { get; init; }
+    public required Type Identity { get; init => field = Conversions.Identified(value).ThrowIfFail(); }
     public required string Caption { get; init; }
     public Option<IconResource> Icon { get; init; }
     public Option<HelpTopic> Help { get; init; }
@@ -184,9 +183,8 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<View> Rows) {
                 .Attach(static args => IO.lift(() => Current.Listed<View.ContentSection>().Iter(row => args.ExpandableContentUI.AddSection(new DefinedContentSection(row))))),
             Subscriptions.On<NotificationEventArgs>(static h => Application.Instance.NotificationActivated += h, static h => Application.Instance.NotificationActivated -= h)
                 .Attach(static args => IO.lift(() =>
-                        from id in Conversions.Present(Guid.TryParse(args.UserData, CultureInfo.InvariantCulture, out Guid parsed), parsed)
-                        from view in Current.Rows.Bind(Tree).Find(held => held.Identity.GUID == id)
-                        from panel in Optional(view as View.Panel)
+                        from id in parseGuid(args.UserData)
+                        from panel in Current.Listed<View.Panel>().Find(held => held.Identity.GUID == id)
                         select panel)
                     .Bind(static found => found.Traverse(static panel => HostPanels.Show(panel, Panels.FloatPanelMode.Show)).As()).Map(unit)),
             Toolbars.Registered(catalog.Definition.Toolbars))).Map(unit)).As()
