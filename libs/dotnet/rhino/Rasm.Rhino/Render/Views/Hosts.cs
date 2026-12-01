@@ -1,12 +1,9 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using Rasm.Rhino.Commands;
 using Rasm.Rhino.Persistence;
 using Rasm.Rhino.UI;
 using Rasm.Rhino.UI.Rows;
-using Rasm.Rhino.UI.Styling;
 using Rhino;
-using Rhino.Commands;
 using Rhino.Render;
 using Rhino.UI;
 using Rhino.UI.Controls;
@@ -27,6 +24,11 @@ public abstract class DefinedRenderView<TSelf, TView> : Eto.Forms.Panel where TS
     public void OnVisibilityChanged(bool visible) => Hosted.Shown(visible);
 
     public void Destroy() => Dispose();
+
+    protected override void Dispose(bool disposing) {
+        if (disposing) Hosted.Frame.Dispose();
+        base.Dispose(disposing);
+    }
 }
 
 public abstract class DefinedTab<TSelf> : DefinedRenderView<TSelf, View.Tab> where TSelf : DefinedTab<TSelf>, IDefined<View.Tab> {
@@ -50,13 +52,13 @@ public abstract class DefinedPane<TSelf> : DefinedRenderView<TSelf, View.Pane>, 
     public string HelpUrl => HostedView.HelpUrl(TSelf.Definition);
 
     public IO<Option<RenderWindow>> Window =>
-        IO.lift(() => Optional(ContentViews.FindExistingPanelData(owner: null, Session.PlugIn.Id, typeof(TSelf).GUID))
-            .Bind(data => Conversions.Present(ContentViews.SidePaneUiIdFromPanelObject(data, this)))
+        IO.lift(() => Optional(RenderPanelInstances.FindExistingPanelData(owner: null, Session.PlugIn.Id, typeof(TSelf).GUID))
+            .Bind(data => Conversions.Present(RenderPanelInstances.SidePaneUiIdFromPanelObject(data, this)))
             .Bind(static id => Optional(RenderWindow.FromSessionId(id))));
 
     public static IO<Option<TSelf>> FromRenderSessionId(Guid renderSessionId) =>
         IO.lift(() => Optional(RenderPanels.FromRenderSessionId(Session.PlugIn, typeof(TSelf), renderSessionId))
-            .Bind(static instance => Optional(ContentViews.PanelObject(instance) as TSelf)));
+            .Bind(static instance => Optional(RenderPanelInstances.PanelObject(instance) as TSelf)));
 }
 
 internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsibleSection {
@@ -110,7 +112,7 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class ContentViews {
+internal static class RenderPanelInstances {
 
     // --- [PANELS]
 
@@ -123,21 +125,4 @@ public static class ContentViews {
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_PanelObject")]
     internal static extern object PanelObject([UnsafeAccessorType("Rhino.UI.PanelInstance, RhinoCommon")] object instance);
-
-    // --- [MENUS]
-
-    public static IO<Unit> AddMenuItem(Seq<ContentMenuRow> rows) =>
-        Products.Each(rows.Map(static (row, order) =>
-                from icon in Icons.DrawingIcon(row.Icon, IconSlot.Small)
-                from added in IO.lift(() => RenderContentMenu.AddMenuItem(
-                    Session.PlugIn.Id,
-                    LocalText.Of(row.Caption).Local,
-                    order,
-                    row.Separator,
-                    row.TopLevel,
-                    icon,
-                    collection => Session.Run(Results.Of(IO.lift(() => Conversions.Rows(collection)).Bind(row.Run)), Result.Failure),
-                    (collection, context) => Session.Run(IO.lift(() => row.Contexts.Contains(context) && Conversions.Rows(collection) is { IsEmpty: false } selected && selected.ForAll(row.Scope.Covers)), failed: false)))
-                select added))
-            .Map(unit);
 }
