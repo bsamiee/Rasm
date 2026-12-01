@@ -192,9 +192,13 @@ auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const
 
 auto press(const std::shared_ptr<display::List>& list, std::span<const std::uint32_t> components, std::uint32_t document) -> std::expected<Held, Refusal>;
 
-auto move(display::List& list, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal>;
+auto move(display::List& list, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> void;
 
-auto move(display::List& list, Held& held, std::uint32_t component, double value, display::Clock::time_point now) -> std::expected<ON_Xform, Refusal>;
+auto moved(display::List& list, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal>;
+
+auto move(display::List& list, Held& held, std::uint32_t component, double value, display::Clock::time_point now) -> void;
+
+auto moved(display::List& list, Held& held, std::uint32_t component, double value, display::Clock::time_point now) -> std::expected<ON_Xform, Refusal>;
 
 auto stepped(const display::List& list, std::uint32_t component, double value, double steps) -> double;
 

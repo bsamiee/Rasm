@@ -356,7 +356,7 @@ public:
         if (!dragging_) {
             return ON_Xform::IdentityTransformation;
         }
-        const std::expected<ON_Xform, Refusal> placed = move(*list_, *held_, viewport, typed_in(pointer));
+        const std::expected<ON_Xform, Refusal> placed = input::moved(*list_, *held_, viewport, typed_in(pointer));
         return placed ? std::optional{*placed} : std::nullopt;
     }
 
@@ -364,7 +364,7 @@ public:
 
     auto drawn(CRhinoDisplayPipeline& pipeline, const ON_3dPoint&, display::Clock::time_point now) -> void override {
         if (drawing_) {
-            display::draw(*list_, drawing_->get(), pipeline, display::Selection{.port = std::nullopt, .inputs = std::nullopt, .parts = parts_of(*list_), .depth = display::Depth::Every});
+            display::draw(*list_, drawing_->get(), pipeline, display::Selection{.port = std::nullopt, .inputs = std::nullopt, .parts = parts_of(*list_), .depth = display::Depth::Every}, now);
         }
         if (held_ && held_->capture) {
             captured(pipeline, *held_, *held_->capture, now);
@@ -490,12 +490,13 @@ public:
     }
 
     auto DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void override {
-        display::Evaluation& evaluation = display::evaluation_of(list_, pipeline, display::Clock::now());
+        const display::Clock::time_point now = display::Clock::now();
+        display::Evaluation& evaluation = display::evaluation_of(list_, pipeline, now);
         if (const CRhinoObject* const object = receiver_ ? receiver_->Object() : nullptr) {
             pipeline.DrawObject(object, nullptr, display::style_look_of(list_, evaluation, input().candidate_style, RasmRhinoStyleStateHover).stroke);
         }
         pipeline.PushModelTransform(pipeline.ModelTransform() * ON_Xform::TranslationTransformation(point - evaluation.placements[part_].origin));
-        display::draw(list_, state_, pipeline, display::Selection{.port = std::nullopt, .inputs = std::nullopt, .parts = {.first = part_, .count = 1U}, .depth = display::Depth::Every});
+        display::draw(list_, state_, pipeline, display::Selection{.port = std::nullopt, .inputs = std::nullopt, .parts = {.first = part_, .count = 1U}, .depth = display::Depth::Every}, now);
         pipeline.PopModelTransform();
         CRhinoGetPoint::DynamicDraw(pipeline, point);
     }
@@ -581,7 +582,7 @@ auto changed_by(Gesture& gesture,
         return false;
     }
     for (const std::uint32_t component : std::views::iota(components.first, components.first + components.count)) {
-        static_cast<void>(move(*list, *gesture.held, component, std::invoke(next, list->values[component].current), now));
+        move(*list, *gesture.held, component, std::invoke(next, list->values[component].current), now);
     }
     if (ended_with(event, NSEventPhaseEnded)) {
         std::array dropped{*std::exchange(gesture.held, std::nullopt)};
@@ -944,7 +945,7 @@ auto enclose(const std::shared_ptr<display::List>& list, std::uint32_t part, con
         double depth = 0.0;
         double distance = 0.0;
         const bool inside = context->PickPoint(at, &depth, &distance);
-        static_cast<void>(move(*list, *pressed, join.component, chosen(selecting, display::equal(list->values[join.component].current, 1.0), inside) ? 1.0 : 0.0, now));
+        move(*list, *pressed, join.component, chosen(selecting, display::equal(list->values[join.component].current, 1.0), inside) ? 1.0 : 0.0, now);
     }
     std::array dropped{*std::move(pressed)};
     drop(*list, dropped, now);
@@ -955,7 +956,7 @@ auto entered(const std::shared_ptr<display::List>& list, double number, std::uin
     const std::optional<std::uint32_t> component = fallback_of(*list).and_then([&list](std::uint32_t part) { return step_of(*list, part); });
     const std::array<std::uint32_t, 1> components{component.value_or(0U)};
     std::expected<Held, Refusal> pressed = component ? press(list, components, document) : std::unexpected{Refusal::Declined};
-    if (pressed && move(*list, *pressed, *component, input::typed(format_of(*list, *component), number), now)) {
+    if (pressed && moved(*list, *pressed, *component, input::typed(format_of(*list, *component), number), now)) {
         std::array dropped{*std::move(pressed)};
         drop(*list, dropped, now);
     } else if (pressed) {

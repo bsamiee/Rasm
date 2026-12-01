@@ -33,7 +33,29 @@ namespace {
 
 constexpr auto pressed_events = std::to_array<NSEventType>({NSEventTypeLeftMouseDown, NSEventTypeLeftMouseDragged, NSEventTypeLeftMouseUp});
 
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
+
+class Enabler final : public CRhinoGripsEnabler {
+public:
+    Enabler(const ON_UUID& id, State& owner)
+        : state{owner} {
+        m_grips_id = id;
+    }
+
+    Enabler(const Enabler&) = delete("Rhino's grips enabler list holds it by address");
+    Enabler(Enabler&&) = delete("Rhino's grips enabler list holds it by address");
+    auto operator=(const Enabler&) -> Enabler& = delete("Rhino's grips enabler list holds it by address");
+    auto operator=(Enabler&&) -> Enabler& = delete("Rhino's grips enabler list holds it by address");
+    ~Enabler() override = default;
+
+    auto TurnOnGrips(CRhinoObject* object) const -> void override;
+
+    std::optional<State&> state;
+};
+
+namespace {
 
 class DefinedGrips;
 
@@ -136,7 +158,8 @@ public:
             display::draw(list,
                           *shown->state,
                           settings.m_dp,
-                          {.port = std::nullopt, .inputs = inputs_, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .depth = display::Depth::Every});
+                          {.port = std::nullopt, .inputs = inputs_, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .depth = display::Depth::Every},
+                          display::Clock::now());
         }
     }
 
@@ -198,7 +221,7 @@ private:
             carry();
             for (const DefinedGrip& grip : moved) {
                 if (const auto held = std::ranges::find(held_, std::optional{grip.part()}, &input::Held::part); held != held_.end()) {
-                    static_cast<void>(input::move(list, *held, *viewport, grips::pointer_of(*viewport, grip.GripLocation(), getter(), now)));
+                    input::move(list, *held, *viewport, grips::pointer_of(*viewport, grip.GripLocation(), getter(), now));
                 }
             }
         }
@@ -229,15 +252,6 @@ private:
             }
         }
     }
-};
-
-class Enabler final : public CRhinoGripsEnabler {
-public:
-    explicit Enabler(const ON_UUID& id) { m_grips_id = id; }
-
-    auto TurnOnGrips(CRhinoObject* object) const -> void override;
-
-    std::optional<State&> state;
 };
 
 class ObjectGrips final : public display::Host {
@@ -278,15 +292,9 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto enabler_of(const ON_UUID& id) -> Enabler& {
-    if (CRhinoGripsEnabler* const found = RhinoApp().FindGripsEnabler(id); found != nullptr) {
-        return static_cast<Enabler&>(*found);
-    }
-    auto made = std::make_unique<Enabler>(id);
-    if (!RhinoApp().RegisterGripsEnabler(made.get())) {
-        __builtin_verbose_trap("rasm-rhino", "Rhino refused a grips enabler whose id it reported free");
-    }
-    return *made.release();
+auto registered(const ON_UUID& id, State& state) -> std::optional<Enabler&> {
+    auto made = std::make_unique<Enabler>(id, state);
+    return RhinoApp().RegisterGripsEnabler(made.get()) ? std::optional<Enabler&>{*made.release()} : std::nullopt;
 }
 
 auto replacement_of(const CRhinoObject&, display::List& list, std::vector<input::Held> held, display::Clock::time_point now) -> std::unique_ptr<CRhinoObject> {
@@ -294,8 +302,18 @@ auto replacement_of(const CRhinoObject&, display::List& list, std::vector<input:
     return input::drop(list, held, std::optional<void*&>{replacement}, now) == RasmRhinoStatusDone ? std::unique_ptr<CRhinoObject>{static_cast<CRhinoObject*>(replacement)} : nullptr;
 }
 
-auto enable(const CRhinoObject& owner, std::unique_ptr<CRhinoObjectGrips> grips) -> std::expected<void, Refusal> {
-    return const_cast<CRhinoObject&>(owner).EnableCustomGrips(grips.get()) ? (static_cast<void>(grips.release()), std::expected<void, Refusal>{}) : std::unexpected{Refusal::Declined};
+auto enable(const CRhinoObject& owner, std::unique_ptr<CRhinoObjectGrips> grips) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, Refusal> {
+    return const_cast<CRhinoObject&>(owner).EnableCustomGrips(grips.get()) ? std::expected<std::reference_wrapper<CRhinoObjectGrips>, Refusal>{*grips.release()} : std::unexpected{Refusal::Declined};
+}
+
+auto host_of(const std::shared_ptr<display::State>& display, const std::shared_ptr<State>& grips, RasmRhinoHandle list, const CRhinoObject& found, display::Clock::time_point now)
+    -> std::expected<std::unique_ptr<display::Host>, Refusal> {
+    const unsigned int document = found.DocumentRuntimeSerialNumber();
+    const ON_UUID id = found.ModelObjectId();
+    return enable(found, grips_of(display, list, grips->id(), std::nullopt, replacement_of, now)).transform([&](CRhinoObjectGrips&) -> std::unique_ptr<display::Host> {
+        grips->grip({.display = display, .list = list, .document = document, .object = id});
+        return std::make_unique<ObjectGrips>(list, grips, document, id);
+    });
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -324,6 +342,10 @@ DefinedGrip::DefinedGrip(DefinedGrips& owner, int index, std::uint32_t part, con
     place(at);
 }
 
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
 auto Enabler::TurnOnGrips(CRhinoObject* object) const -> void {
     const std::optional<const Gripped&> gripped = object == nullptr || !state ? std::nullopt : state->find(*object);
     if (object != nullptr && !(gripped && enable(*object, grips_of(gripped->display, gripped->list, m_grips_id, std::nullopt, replacement_of, display::Clock::now())))) {
@@ -331,18 +353,12 @@ auto Enabler::TurnOnGrips(CRhinoObject* object) const -> void {
     }
 }
 
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 State::State(const ON_UUID& product)
-    : id_{product} {
-    enabler_of(id_).state.emplace(*this);
-}
+    : id_{product}, enabler_{registered(product, *this)} {}
 
 State::~State() {
-    if (Enabler& enabler = enabler_of(id_); enabler.state && &*enabler.state == this) {
-        enabler.state.reset();
+    if (enabler_) {
+        enabler_->state.reset();
     }
 }
 
@@ -394,16 +410,7 @@ extern "C" RasmRhinoStatus rasm_rhino_grips_enable(RasmRhinoSession* _Nonnull se
     const std::shared_ptr<display::State>& display = session->display;
     const std::shared_ptr<State>& grips = session->grips;
     return status_of(display->lists.find(list).and_then([&](const std::shared_ptr<display::List>&) {
-        return object_of(object).and_then([&](const CRhinoObject& found) {
-            return display->hosts.add([&](RasmRhinoHandle) {
-                const unsigned int document = found.DocumentRuntimeSerialNumber();
-                const ON_UUID id = found.ModelObjectId();
-                return enable(found, grips_of(display, list, grips->id(), std::nullopt, replacement_of, now)).transform([&] -> std::unique_ptr<display::Host> {
-                    grips->grip({.display = display, .list = list, .document = document, .object = id});
-                    return std::make_unique<ObjectGrips>(list, grips, document, id);
-                });
-            });
-        });
+        return object_of(object).and_then([&](const CRhinoObject& found) { return display->hosts.add([&](RasmRhinoHandle) { return host_of(display, grips, list, found, now); }); });
     }),
                      *host);
 }

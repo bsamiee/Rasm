@@ -171,7 +171,7 @@ auto outer_of(const display::List& list, display::Evaluation& evaluation, std::u
 // --- [CONSTRAINTS]
 
 template <typename Shape>
-auto moved(Shape shape, const ON_Xform& outer) -> std::expected<Constraint, Refusal> {
+auto transformed(Shape shape, const ON_Xform& outer) -> std::expected<Constraint, Refusal> {
     return shape.Transform(outer) ? std::expected<Constraint, Refusal>{std::move(shape)} : std::unexpected{Refusal::Invalid};
 }
 
@@ -180,11 +180,11 @@ auto carried(Constraint constraint, const ON_Xform& outer) -> std::expected<Cons
                               : std::move(constraint)
                                     .visit<std::expected<Constraint, Refusal>>(Overloaded{
                                         [](std::monostate held) { return Constraint{held}; },
-                                        [&outer](ON_Line line) { return moved(line, outer); },
-                                        [&outer](ON_Arc arc) { return moved(arc, outer); },
-                                        [&outer](ON_Circle circle) { return moved(circle, outer); },
-                                        [&outer](ON_Plane plane) { return moved(plane, outer); },
-                                        [&outer](ON_Sphere sphere) { return moved(sphere, outer); },
+                                        [&outer](ON_Line line) { return transformed(line, outer); },
+                                        [&outer](ON_Arc arc) { return transformed(arc, outer); },
+                                        [&outer](ON_Circle circle) { return transformed(circle, outer); },
+                                        [&outer](ON_Plane plane) { return transformed(plane, outer); },
+                                        [&outer](ON_Sphere sphere) { return transformed(sphere, outer); },
                                         [&outer](ON_Cylinder cylinder) -> std::expected<Constraint, Refusal> {
                                             const double stretch = (outer * cylinder.circle.plane.zaxis).Length();
                                             cylinder.height[0] *= stretch;
@@ -881,7 +881,7 @@ auto joined(display::List& list, display::Evaluation& evaluation, const Held& he
 
 auto settle(
     display::List& list, display::Evaluation& evaluation, Held& held, std::uint32_t primary, std::vector<double> requested, std::vector<double> settled, std::optional<Capture> capture, bool clamped)
-    -> ON_Xform {
+    -> void {
     const display::Rows& rows = list.rows;
     const std::vector<double> initials = values_of(list, &display::Value::initial);
     const std::vector<double> before = values_of(list, &display::Value::current);
@@ -903,13 +903,18 @@ auto settle(
     held.capture = std::move(capture);
     held.clamped = clamped;
     held.lowering.mark();
+}
+
+auto shift_of(const display::List& list, display::Evaluation& evaluation, const Held& held) -> ON_Xform {
     return held.part
-        .transform(
-            [&](std::uint32_t part) { return ON_Xform{placement_of(list, evaluation, part, values_of(list, &display::Value::current)) * placement_of(list, evaluation, part, initials).Inverse()}; })
+        .transform([&](std::uint32_t part) {
+            return ON_Xform{placement_of(list, evaluation, part, values_of(list, &display::Value::current))
+                            * placement_of(list, evaluation, part, values_of(list, &display::Value::initial)).Inverse()};
+        })
         .value_or(ON_Xform::IdentityTransformation);
 }
 
-auto pointed(display::List& list, display::Evaluation& evaluation, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> ON_Xform {
+auto pointed(display::List& list, display::Evaluation& evaluation, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> void {
     const display::Rows& rows = list.rows;
     const std::uint32_t part = *held.part;
     const RasmRhinoPart& row = rows.parts[part];
@@ -962,7 +967,24 @@ auto pointed(display::List& list, display::Evaluation& evaluation, Held& held, c
         settled[pressure.first] = value_at(rows.components[pressure.first], std::clamp(*pointer.pressure, 0.0, 1.0));
         asked[pressure.first] = settled[pressure.first];
     }
-    return settle(list, evaluation, held, primary, std::move(asked), std::move(settled), std::move(capture), clamped);
+    settle(list, evaluation, held, primary, std::move(asked), std::move(settled), std::move(capture), clamped);
+}
+
+auto reached(display::List& list, const Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<std::reference_wrapper<display::Evaluation>, Refusal> {
+    return require(drag_of(list.rows, held.part).has_value(), Refusal::Declined).and_then([&] { return evaluated(list, viewport, pointer.at); });
+}
+
+auto holding(const display::Rows& rows, const Held& held, std::uint32_t component) -> std::expected<void, Refusal> {
+    return require(std::ranges::binary_search(held.components, component) && !locked(rows, component), Refusal::Declined);
+}
+
+auto assign(display::List& list, display::Evaluation& evaluation, Held& held, std::uint32_t component, double value) -> void {
+    const ON_Interval limit = limit_of(list, evaluation, held.part, component);
+    std::vector<double> requested = values_of(list, &display::Value::current);
+    std::vector<double> settled = requested;
+    requested[component] = value;
+    settled[component] = std::clamp(value, limit.Min(), limit.Max());
+    settle(list, evaluation, held, component, std::move(requested), std::move(settled), std::nullopt, !limit.Includes(value));
 }
 
 // --- [TEXT]
@@ -1128,21 +1150,30 @@ auto press(const std::shared_ptr<display::List>& list, std::span<const std::uint
         });
 }
 
-auto move(display::List& list, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal> {
-    return require(drag_of(list.rows, held.part).has_value(), Refusal::Declined).and_then([&] {
-        return evaluated(list, viewport, pointer.at).transform([&](display::Evaluation& evaluation) { return pointed(list, evaluation, held, viewport, pointer); });
+auto move(display::List& list, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> void {
+    if (const std::expected<std::reference_wrapper<display::Evaluation>, Refusal> evaluation = reached(list, held, viewport, pointer)) {
+        pointed(list, *evaluation, held, viewport, pointer);
+    }
+}
+
+auto moved(display::List& list, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal> {
+    return reached(list, held, viewport, pointer).transform([&](display::Evaluation& evaluation) {
+        pointed(list, evaluation, held, viewport, pointer);
+        return shift_of(list, evaluation, held);
     });
 }
 
-auto move(display::List& list, Held& held, std::uint32_t component, double value, display::Clock::time_point now) -> std::expected<ON_Xform, Refusal> {
-    return require(std::ranges::binary_search(held.components, component) && !locked(list.rows, component), Refusal::Declined).transform([&] {
+auto move(display::List& list, Held& held, std::uint32_t component, double value, display::Clock::time_point now) -> void {
+    if (holding(list.rows, held, component)) {
+        assign(list, display::viewless(list, now), held, component, value);
+    }
+}
+
+auto moved(display::List& list, Held& held, std::uint32_t component, double value, display::Clock::time_point now) -> std::expected<ON_Xform, Refusal> {
+    return holding(list.rows, held, component).transform([&] {
         display::Evaluation& evaluation = display::viewless(list, now);
-        const ON_Interval limit = limit_of(list, evaluation, held.part, component);
-        std::vector<double> requested = values_of(list, &display::Value::current);
-        std::vector<double> settled = requested;
-        requested[component] = value;
-        settled[component] = std::clamp(value, limit.Min(), limit.Max());
-        return settle(list, evaluation, held, component, std::move(requested), std::move(settled), std::nullopt, !limit.Includes(value));
+        assign(list, evaluation, held, component, value);
+        return shift_of(list, evaluation, held);
     });
 }
 

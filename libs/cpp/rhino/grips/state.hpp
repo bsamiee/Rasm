@@ -32,6 +32,8 @@ struct Gripped {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+class Enabler;
+
 class State {
 public:
     explicit State(const ON_UUID& product);
@@ -51,6 +53,7 @@ public:
 
 private:
     ON_UUID id_;
+    std::optional<Enabler&> enabler_;
     std::vector<Gripped> gripped_;
 };
 
