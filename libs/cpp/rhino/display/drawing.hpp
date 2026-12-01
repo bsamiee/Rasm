@@ -305,7 +305,13 @@ constexpr auto equal(double left, double right) noexcept [[clang::nonallocating]
 
 constexpr auto key_of(RasmRhinoRange range) noexcept -> std::uint64_t { return range.count == 0U ? std::uint64_t{0} : (std::uint64_t{range.first} << 32U) | range.count; }
 
-inline auto text_of(const Rows& rows [[clang::lifetimebound]], RasmRhinoRange range) -> const ON_wString& { return rows.strings.find(key_of(range))->second; }
+inline auto text_of(const Rows& rows [[clang::lifetimebound]], RasmRhinoRange range) -> const ON_wString& {
+    const auto found = rows.strings.find(key_of(range));
+    if (found == rows.strings.end()) {
+        __builtin_verbose_trap("rasm-rhino", "a display list read a text range its decode did not intern");
+    }
+    return found->second;
+}
 
 // --- [LOOKS]
 

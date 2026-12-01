@@ -67,6 +67,14 @@ typedef enum RasmRhinoOperationKind {
     RasmRhinoOperationKindArctangent,
 } RasmRhinoOperationKind;
 
+typedef enum RasmRhinoComponentFlagBits {
+    RasmRhinoComponentFlagBitsLogarithmic = 1U << 0U,
+    RasmRhinoComponentFlagBitsAdaptive = 1U << 1U,
+    RasmRhinoComponentFlagBitsLocked = 1U << 2U,
+} RasmRhinoComponentFlagBits;
+
+typedef uint32_t RasmRhinoComponentFlags;
+
 typedef enum RasmRhinoFormatKind {
     RasmRhinoFormatKindLength,
     RasmRhinoFormatKindAngle,
@@ -83,6 +91,13 @@ typedef enum RasmRhinoMotionKind {
     RasmRhinoMotionKindScale,
     RasmRhinoMotionKindAlong,
 } RasmRhinoMotionKind;
+
+typedef enum RasmRhinoRailFlagBits {
+    RasmRhinoRailFlagBitsByLength = 1U << 0U,
+    RasmRhinoRailFlagBitsLogarithmic = 1U << 1U,
+} RasmRhinoRailFlagBits;
+
+typedef uint32_t RasmRhinoRailFlags;
 
 typedef enum RasmRhinoConstraintKind {
     RasmRhinoConstraintKindNone,
@@ -131,8 +146,11 @@ typedef enum RasmRhinoStyleState {
     RasmRhinoStyleStateFocused,
     RasmRhinoStyleStateDisabled,
     RasmRhinoStyleStateFaulted,
-    RasmRhinoStyleStateCount,
 } RasmRhinoStyleState;
+
+enum {
+    RasmRhinoStyleStateCount = 7,
+};
 
 // --- [PRIMITIVES]
 
@@ -197,6 +215,13 @@ typedef enum RasmRhinoFrameKind {
     RasmRhinoFrameKindScreen,
 } RasmRhinoFrameKind;
 
+typedef enum RasmRhinoPanelFlagBits {
+    RasmRhinoPanelFlagBitsFillsWidth = 1U << 0U,
+    RasmRhinoPanelFlagBitsAtPointer = 1U << 1U,
+} RasmRhinoPanelFlagBits;
+
+typedef uint32_t RasmRhinoPanelFlags;
+
 typedef enum RasmRhinoCellKind {
     RasmRhinoCellKindRow,
     RasmRhinoCellKindDrawn,
@@ -211,9 +236,17 @@ typedef enum RasmRhinoPresenceFlagBits {
     RasmRhinoPresenceFlagBitsDisabled = 1U << 1U,
     RasmRhinoPresenceFlagBitsFollows = 1U << 2U,
     RasmRhinoPresenceFlagBitsKeepsUndo = 1U << 3U,
+    RasmRhinoPresenceFlagBitsDark = 1U << 4U,
 } RasmRhinoPresenceFlagBits;
 
 typedef uint32_t RasmRhinoPresenceFlags;
+
+typedef enum RasmRhinoConduitFlagBits {
+    RasmRhinoConduitFlagBitsExclusive = 1U << 0U,
+    RasmRhinoConduitFlagBitsExtents = 1U << 1U,
+} RasmRhinoConduitFlagBits;
+
+typedef uint32_t RasmRhinoConduitFlags;
 
 typedef enum RasmRhinoDisplayEventKind {
     RasmRhinoDisplayEventKindMoved,
@@ -271,9 +304,7 @@ typedef struct RasmRhinoComponent {
     double origin;
     RasmRhinoRange rest;
     uint32_t format;
-    uint8_t logarithmic;
-    uint8_t adaptive;
-    uint8_t locked;
+    RasmRhinoComponentFlags flags;
 } RasmRhinoComponent;
 
 // --- [DRAGS]
@@ -284,8 +315,7 @@ typedef struct RasmRhinoRail {
     RasmRhinoRange places;
     uint32_t geometry;
     int32_t degree;
-    uint8_t by_length;
-    uint8_t logarithmic;
+    RasmRhinoRailFlags flags;
 } RasmRhinoRail;
 
 typedef struct RasmRhinoMotion {
@@ -590,8 +620,7 @@ typedef struct RasmRhinoPanel {
     float inset_y;
     RasmRhinoControlHorizontalAlignment horizontal;
     RasmRhinoControlVerticalAlignment vertical;
-    uint8_t fills_width;
-    uint8_t at_pointer;
+    RasmRhinoPanelFlags flags;
 } RasmRhinoPanel;
 
 typedef struct RasmRhinoKeyEdit {
@@ -659,7 +688,6 @@ typedef struct RasmRhinoDisplayList {
     RasmRhinoRange plural;
     RasmRhinoPresenceFlags presence;
     uint32_t alternate;
-    uint8_t dark;
 } RasmRhinoDisplayList;
 
 typedef struct RasmRhinoConduit {
@@ -668,8 +696,7 @@ typedef struct RasmRhinoConduit {
     uint32_t document;
     RasmRhinoLightingSchema lighting;
     RasmRhinoActiveSpace space;
-    uint8_t exclusive;
-    uint8_t extents;
+    RasmRhinoConduitFlags flags;
 } RasmRhinoConduit;
 
 typedef struct RasmRhinoDisplayEvent {
@@ -706,7 +733,7 @@ rasm_rhino_display_list_values_set(RasmRhinoSession* _Nonnull session, RasmRhino
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_bounds_read(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, RasmRhinoBoundingBox* _Nonnull bounds);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_drag(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, uint32_t document, uint8_t* _Nonnull accepted);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_drag(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, uint32_t document);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_draw(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, void* _Nonnull pipeline);
 

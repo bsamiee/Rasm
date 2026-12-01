@@ -228,16 +228,18 @@ auto space_of(RasmRhinoActiveSpace face) -> std::expected<ON::active_space, Refu
 auto conduit_of(const std::shared_ptr<State>& state, RasmRhinoHandle list, const RasmRhinoConduit& face) -> std::expected<std::unique_ptr<Host>, Refusal> {
     const ON_UUID viewport = std::bit_cast<ON_UUID>(face.viewport);
     return build_from(
-        [&state, list, exclusive = face.exclusive != 0U, extends = face.extents != 0U](
-            std::optional<const CRhinoViewport&> bound, std::optional<unsigned int> document, std::optional<Lighting> lighting, ON::active_space space) -> std::unique_ptr<Host> {
-            return std::make_unique<Conduit>(state, list, std::move(lighting), bound, document, space, exclusive, extends);
+        [&state, list](std::optional<const CRhinoViewport&> bound, std::optional<unsigned int> document, std::optional<Lighting> lighting, ON::active_space space, RasmRhinoConduitFlags flags)
+            -> std::unique_ptr<Host> {
+            return std::make_unique<Conduit>(
+                state, list, std::move(lighting), bound, document, space, has_flag(flags, RasmRhinoConduitFlagBitsExclusive), has_flag(flags, RasmRhinoConduitFlagBitsExtents));
         },
         ON_UuidIsNil(viewport) ? std::expected<std::optional<const CRhinoViewport&>, Refusal>{std::nullopt}
                                : present(CRhinoViewport::FromViewportId(viewport), Refusal::Missing).transform([](const CRhinoViewport& found) { return std::optional<const CRhinoViewport&>{found}; }),
         face.document == CRhinoDoc::NullRuntimeSerialNumber ? std::expected<std::optional<unsigned int>, Refusal>{std::nullopt}
                                                             : document_of(face.document).transform([](const CRhinoDoc& document) { return std::optional{document.RuntimeSerialNumber()}; }),
         lighting_of(face),
-        space_of(face.space));
+        space_of(face.space),
+        flag_set_of<RasmRhinoConduitFlagBitsExclusive, RasmRhinoConduitFlagBitsExtents>(face.flags));
 }
 
 }

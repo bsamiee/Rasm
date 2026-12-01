@@ -51,6 +51,8 @@ constexpr std::uint32_t pair = 2U;
 
 constexpr std::uint32_t hsva = 4U;
 
+static_assert(RasmRhinoStyleStateCount == RasmRhinoStyleStateFaulted + 1);
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Stack {
@@ -116,7 +118,9 @@ auto check(const RasmRhinoTransition& transition) -> std::expected<void, Refusal
 }
 
 auto check(const Rows& rows, const RasmRhinoComponent& component) -> std::expected<void, Refusal> {
-    return all(either(rows.scalars.size(), component.rest, 1U), within(rows.formats.size(), component.format));
+    return all(either(rows.scalars.size(), component.rest, 1U),
+               within(rows.formats.size(), component.format),
+               flag_set_of<RasmRhinoComponentFlagBitsLogarithmic, RasmRhinoComponentFlagBitsAdaptive, RasmRhinoComponentFlagBitsLocked>(component.flags));
 }
 
 auto check(const Rows& rows, const RasmRhinoFormat& format) -> std::expected<void, Refusal> {
@@ -160,7 +164,7 @@ auto check(const Rows& rows, const RasmRhinoReadingRun& reading) -> std::expecte
 }
 
 auto check(const Rows& rows, const RasmRhinoRail& rail) -> std::expected<void, Refusal> {
-    return within(rows.scalars.size(), rail.places, coordinates).and_then([&rows, &rail] {
+    return all(within(rows.scalars.size(), rail.places, coordinates), flag_set_of<RasmRhinoRailFlagBitsByLength, RasmRhinoRailFlagBitsLogarithmic>(rail.flags)).and_then([&rows, &rail] {
         return rail.places.count != 0U
                    ? require(rail.places.count >= pair * coordinates && rail.degree >= 1, Refusal::Invalid)
                    : within(rows.geometries.size(), rail.geometry).and_then([&rows, &rail] { return cast<ON_Curve>(*rows.geometries[rail.geometry]).transform([](const ON_Curve&) {}); });
@@ -342,6 +346,7 @@ auto check(const Rows& rows, const RasmRhinoCell& cell) -> std::expected<void, R
 
 auto check(const Rows& rows, const RasmRhinoPanel& panel) -> std::expected<void, Refusal> {
     return all(either(rows.scalars.size(), panel.tracked, coordinates),
+               flag_set_of<RasmRhinoPanelFlagBitsFillsWidth, RasmRhinoPanelFlagBitsAtPointer>(panel.flags),
                require(panel.dismissed.count <= 1U, Refusal::Invalid),
                styled(rows, panel.style),
                enumerator_of<ControlHorizontalAlignment::Left, ControlHorizontalAlignment::Center, ControlHorizontalAlignment::Right, ControlHorizontalAlignment::Stretch>(
@@ -353,7 +358,8 @@ auto check(const Rows& rows, const RasmRhinoPanel& panel) -> std::expected<void,
 auto check(const Rows& rows) -> std::expected<void, Refusal> {
     return all(require(rows.values.size() == rows.components.size(), Refusal::Invalid),
                require(rows.alternate == 0U || rows.styles.size() == pair * std::size_t{rows.alternate}, Refusal::Invalid),
-               flag_set_of<RasmRhinoPresenceFlagBitsHidden, RasmRhinoPresenceFlagBitsDisabled, RasmRhinoPresenceFlagBitsFollows, RasmRhinoPresenceFlagBitsKeepsUndo>(rows.presence),
+               flag_set_of<RasmRhinoPresenceFlagBitsHidden, RasmRhinoPresenceFlagBitsDisabled, RasmRhinoPresenceFlagBitsFollows, RasmRhinoPresenceFlagBitsKeepsUndo, RasmRhinoPresenceFlagBitsDark>(
+                   rows.presence),
                require(std::isfinite(rows.refresh) && rows.refresh >= 0.0, Refusal::Invalid),
                positive(rows.scale));
 }
@@ -425,7 +431,7 @@ auto copy_pools(const RasmRhinoDisplayList& face) -> std::expected<Rows, Refusal
             rows.plural = face.plural;
             rows.presence = face.presence;
             rows.alternate = face.alternate;
-            rows.dark = face.dark != 0U;
+            rows.dark = has_flag(face.presence, RasmRhinoPresenceFlagBitsDark);
             return std::move(rows);
         });
 }
@@ -584,7 +590,7 @@ auto operand_of(const Rows& rows, const RasmRhinoOperation& operation) -> std::e
         case Operand::State:
             return names(rows.parts.size(), classified);
         }
-        std::unreachable();
+        __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
     };
     const std::optional<Operand> operand = operand_of(operation.kind);
     return operand ? checked(*operand) : std::unexpected{Refusal::Invalid};
@@ -647,7 +653,7 @@ auto scalars_of(const RasmRhinoPrimitive& primitive) -> std::vector<RasmRhinoSca
     case RasmRhinoPrimitiveKindImage:
         return {std::from_range, scalars_of(data.image.at)};
     }
-    std::unreachable();
+    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
 }
 
 auto scalars_of(const RasmRhinoPart& part) {
@@ -759,7 +765,7 @@ auto pooled(const Rows& rows, const RasmRhinoPrimitive& primitive) -> std::vecto
         return held;
     }
     }
-    std::unreachable();
+    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
 }
 
 auto reach(const Rows& rows, const RasmRhinoPrimitive& primitive) -> std::vector<RasmRhinoScalar> {
@@ -889,7 +895,7 @@ auto written(const Rows& rows, const RasmRhinoInput& input) -> std::vector<std::
         return sorted(std::move(held));
     }
     }
-    std::unreachable();
+    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
 }
 
 auto keeps(const Rows& live, const Rows& next, std::uint32_t part) -> bool {

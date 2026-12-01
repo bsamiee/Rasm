@@ -196,14 +196,14 @@ auto rail_curve_of(const List& list, Evaluation& evaluation, std::uint32_t part,
 }
 
 auto track_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRail& rail, double from, double to) -> std::optional<Track> {
-    const bool logarithmic = rail.logarithmic != 0U;
+    const bool logarithmic = has_flag(rail.flags, RasmRhinoRailFlagBitsLogarithmic);
     return rail_curve_of(list, evaluation, part, rail).transform([&](RailCurve curve) {
         const bool closed = curve_in(curve).IsClosed();
         return Track{
             .curve = std::move(curve),
             .scale = logarithmic ? ON_Interval{std::log(from), std::log(to)} : ON_Interval{from, to},
             .start = from,
-            .by_length = rail.by_length != 0U,
+            .by_length = has_flag(rail.flags, RasmRhinoRailFlagBitsByLength),
             .logarithmic = logarithmic,
             .closed = closed,
         };
