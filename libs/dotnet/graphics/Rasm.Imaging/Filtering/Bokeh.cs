@@ -30,10 +30,10 @@ public sealed partial class Iris {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Bokeh {
-    public static Option<PixelPass> Depth(PixelPass input, Iris iris, double fringe, Camera camera, double cap) =>
+    public static Option<PixelPass> Depth(PixelPass input, PixelPass depth, Iris iris, double fringe, Camera camera, double cap) =>
         camera.Focus.IsSome && camera.Lens is Projection.Rectilinear
             ? Some<PixelPass>(new PixelPass.Filtered(input,
-                new ImageFilter.BokehGather(iris, fringe, new PixelPass.Positional(new PixelPass.Guide(GuideRole.Depth), new PositionalOperation.BokehDepth(camera, cap)), cap / 3d)))
+                new ImageFilter.BokehGather(iris, fringe, new PixelPass.Positional(depth, new PositionalOperation.BokehDepth(camera, cap)), cap / 3d)))
             : None;
 
     public static PixelPass Focal(PixelPass input, Iris iris, double fringe, PixelExtent extent, DistanceField region, Matrix3x2 frame, float feather, int power, float cap) =>
