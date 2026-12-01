@@ -30,7 +30,7 @@ auto match_perspective(std::uint32_t serial, const std::vector<ON_3dPoint>& worl
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" RasmRhinoStatus
-rasm_rhino_display_perspective_match(uint32_t view, const RasmRhinoPoint* _Nullable world, const RasmRhinoScreenPoint* _Nullable screen, size_t count, void* _Nonnull viewport) noexcept {
+rasm_rhino_display_perspective_match(uint32_t view, const RasmRhinoPoint* _Nullable world, const RasmRhinoScreenPoint* _Nullable screen, size_t count, void* viewport) noexcept {
     return status_of(build_from(std::bind_front(match_perspective, view), elements_of(world, count).and_then(points_of), elements_of(screen, count)).transform([viewport](const ON_Viewport& matched) {
         *static_cast<ON_Viewport*>(viewport) = matched;
     }));

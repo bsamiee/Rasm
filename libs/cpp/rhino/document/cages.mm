@@ -193,9 +193,9 @@ auto capture_joining(const RasmRhinoObject& target, const ON_SimpleArray<ON_UUID
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_document_cage_set(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* _Nonnull id) noexcept { return status_of(set_cage(object, cage), *id); }
+extern "C" RasmRhinoStatus rasm_rhino_document_cage_set(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* id) noexcept { return status_of(set_cage(object, cage), *id); }
 
-extern "C" RasmRhinoStatus rasm_rhino_document_cage_read(const void* _Nonnull geometry, RasmRhinoCage* _Nonnull cage, void* _Nonnull points, void* _Nonnull weights) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_document_cage_read(const void* geometry, RasmRhinoCage* cage, void* points, void* weights) noexcept {
     return status_of(nurbs_cage_of(*static_cast<const ON_Geometry*>(geometry)).and_then(form_of).transform([cage, points, weights](CageForm form) noexcept {
         *cage = form.definition;
         static_cast<ON_SimpleArray<ON_3dPoint>&>(*static_cast<ON_3dPointArray*>(points)) = std::move(form.points);
@@ -207,7 +207,7 @@ extern "C" RasmRhinoStatus rasm_rhino_document_morph_control_create(RasmRhinoCag
     return status_of(elements_of(localizers, count).and_then([&cage](std::span<const RasmRhinoLocalizer> rows) { return create_morph_control(cage, rows); }), *control);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_document_captives_capture(RasmRhinoObject object, const void* _Nonnull joining, void* _Nonnull captives, RasmRhinoUuid* _Nonnull control) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_document_captives_capture(RasmRhinoObject object, const void* joining, void* captives, RasmRhinoUuid* control) noexcept {
     return status_of(capture_joining(object, *static_cast<const ON_SimpleArray<ON_UUID>*>(joining)).transform([captives](const CRhinoMorphControl& found) {
         ON_SimpleArray<const CRhinoObject*> captive_objects;
         RhinoGetCaptiveObjects(&found, captive_objects);

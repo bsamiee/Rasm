@@ -771,12 +771,8 @@ auto State::subscribe(const Watch& watch, Watcher& watcher, const ON_UUID& subje
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_events_watcher_register(RasmRhinoSession* _Nonnull session,
-                                                              RasmRhinoEventKind kind,
-                                                              RasmRhinoHeadlessFlags headless,
-                                                              RasmRhinoUuid subject,
-                                                              RasmRhinoEventWatcherCallbacks callbacks,
-                                                              RasmRhinoHandle* _Nonnull handle) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_events_watcher_register(
+    RasmRhinoSession* session, RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, RasmRhinoUuid subject, RasmRhinoEventWatcherCallbacks callbacks, RasmRhinoHandle* handle) noexcept {
     return status_of(session->events->watch(kind, headless, std::bit_cast<ON_UUID>(subject), callbacks), *handle);
 }
 

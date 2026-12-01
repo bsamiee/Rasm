@@ -62,9 +62,9 @@ extern "C" RasmRhinoStatus rasm_rhino_open(uint64_t interface_digest, RasmRhinoU
     return status_of(open_session(interface_digest, std::bit_cast<ON_UUID>(product)), *session);
 }
 
-extern "C" void rasm_rhino_close(RasmRhinoSession* _Nonnull session) noexcept { ProtectedRegion::end(std::unique_ptr<RasmRhinoSession>{session}); }
+extern "C" void rasm_rhino_close(RasmRhinoSession* session) noexcept { ProtectedRegion::end(std::unique_ptr<RasmRhinoSession>{session}); }
 
-extern "C" RasmRhinoStatus rasm_rhino_release(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_release(RasmRhinoSession* session, RasmRhinoHandle handle) noexcept {
     return std::ranges::fold_left(
         endings, RasmRhinoStatusMismatched, [session, handle](RasmRhinoStatus answer, Ending ending) { return answer == RasmRhinoStatusMismatched ? ending(*session, handle) : answer; });
 }

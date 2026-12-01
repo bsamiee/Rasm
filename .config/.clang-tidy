@@ -330,7 +330,7 @@ CustomChecks:
       Diagnostic:
           - BindName: binding
             Message: 'Symbol bound by name at run time, name it in code'
-    # Definitions of an interface header sit in units, so headers alone are read
+    # Definitions of an interface header sit in units, so headers alone are read, and nullability a `clang assume_nonnull` region infers wraps its pointer in an attributed type location as a written qualifier does
     - Name: c-export
       Query: |-
           let declared anyOf(hasParent(parmVarDecl()), hasParent(fieldDecl()), hasParent(functionTypeLoc()))
@@ -343,7 +343,7 @@ CustomChecks:
           - BindName: type
             Message: '`bool`, character, or `long` type in a C declaration, write a fixed-width integer type'
           - BindName: pointer
-            Message: 'Pointer without `_Nonnull` or `_Nullable` in a C declaration, qualify each pointer level'
+            Message: 'Pointer without nullability in a C declaration, declare it in a `clang assume_nonnull` region and qualify each level of a multi-level pointer'
     # Clang attaches a loop pragma to its loop as a statement attribute, and `musttail` marks a `return` of a call
     - Name: attribute-ban
       Query: |-

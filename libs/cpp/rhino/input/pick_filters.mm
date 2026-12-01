@@ -69,7 +69,7 @@ auto Retirement::operator()(DefinedPickFilter* filter) const noexcept -> void {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_input_pick_filter_register(RasmRhinoSession* _Nonnull session, RasmRhinoPickFilterCallbacks callbacks, RasmRhinoHandle* _Nonnull filter) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_input_pick_filter_register(RasmRhinoSession* session, RasmRhinoPickFilterCallbacks callbacks, RasmRhinoHandle* filter) noexcept {
     return status_of(
         session->input->pick_filters.add([callbacks](RasmRhinoHandle) { return std::unique_ptr<DefinedPickFilter, Retirement>{std::make_unique<DefinedPickFilter>(callbacks).release()}; }), *filter);
 }

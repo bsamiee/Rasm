@@ -1110,8 +1110,7 @@ auto release(State& state, RasmRhinoHandle handle) -> std::expected<void, Refusa
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus
-rasm_rhino_display_list_add(RasmRhinoSession* _Nonnull session, const RasmRhinoDisplayList* _Nonnull list, RasmRhinoDisplayCallbacks callbacks, RasmRhinoHandle* _Nonnull handle) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_display_list_add(RasmRhinoSession* session, const RasmRhinoDisplayList* list, RasmRhinoDisplayCallbacks callbacks, RasmRhinoHandle* handle) noexcept {
     const std::shared_ptr<State>& state = session->display;
     return status_of(decode(state->images, *list, std::nullopt)
                          .and_then([&state, callbacks](Rows rows) {
@@ -1142,7 +1141,7 @@ rasm_rhino_display_list_add(RasmRhinoSession* _Nonnull session, const RasmRhinoD
                      *handle);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_display_list_define(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, const RasmRhinoDisplayList* _Nonnull list) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_display_list_define(RasmRhinoSession* session, RasmRhinoHandle handle, const RasmRhinoDisplayList* list) noexcept {
     const State& state = *session->display;
     return status_of(state.lists.find(handle).and_then([&state, list](const std::shared_ptr<List>& found) {
         List& target = *found;

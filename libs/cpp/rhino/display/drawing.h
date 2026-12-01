@@ -5,9 +5,7 @@
 
 #include "rhino/runtime/runtime.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+RASM_RHINO_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -762,34 +760,26 @@ typedef struct RasmRhinoDisplayEvent {
 } RasmRhinoDisplayEvent;
 
 typedef struct RasmRhinoDisplayCallbacks {
-    RasmRhinoStatus (*_Nonnull on)(void* _Nonnull context, const RasmRhinoDisplayEvent* _Nonnull event);
-    void (*_Nonnull released)(void* _Nonnull context);
-    void* _Nonnull context;
+    RasmRhinoStatus (*on)(void* context, const RasmRhinoDisplayEvent* event);
+    void (*released)(void* context);
+    void* context;
 } RasmRhinoDisplayCallbacks;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_add(RasmRhinoSession* _Nonnull session,
-                                                                     const RasmRhinoDisplayList* _Nonnull list,
-                                                                     RasmRhinoDisplayCallbacks callbacks,
-                                                                     RasmRhinoHandle* _Nonnull handle);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_add(RasmRhinoSession* session, const RasmRhinoDisplayList* list, RasmRhinoDisplayCallbacks callbacks, RasmRhinoHandle* handle);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_define(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, const RasmRhinoDisplayList* _Nonnull list);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_define(RasmRhinoSession* session, RasmRhinoHandle handle, const RasmRhinoDisplayList* list);
 
 __attribute__((nothrow)) RasmRhinoStatus
-rasm_rhino_display_list_values_set(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, uint32_t first, const double* _Nullable values, size_t count, RasmRhinoTransition transition);
+rasm_rhino_display_list_values_set(RasmRhinoSession* session, RasmRhinoHandle handle, uint32_t first, const double* _Nullable values, size_t count, RasmRhinoTransition transition);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_bounds_read(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, RasmRhinoBoundingBox* _Nonnull bounds);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_bounds_read(RasmRhinoSession* session, RasmRhinoHandle handle, RasmRhinoBoundingBox* bounds);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_drag(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, uint32_t document);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_drag(RasmRhinoSession* session, RasmRhinoHandle handle, uint32_t document);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_draw(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, void* _Nonnull pipeline);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_draw(RasmRhinoSession* session, RasmRhinoHandle handle, void* pipeline);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_conduit_add(RasmRhinoSession* _Nonnull session,
-                                                                        RasmRhinoHandle list,
-                                                                        const RasmRhinoConduit* _Nonnull conduit,
-                                                                        RasmRhinoHandle* _Nonnull host);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_conduit_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoConduit* conduit, RasmRhinoHandle* host);
 
-#ifdef __cplusplus
-}
-#endif
+RASM_RHINO_END

@@ -23,11 +23,11 @@ auto linearize(const ON_NurbsSurface& surface, double tolerance) {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_modeling_surface_straighten(const void* _Nonnull surface, double tolerance, void* _Nullable* _Nonnull straightened) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_modeling_surface_straighten(const void* surface, double tolerance, void* _Nullable* _Nonnull straightened) noexcept {
     return status_of(build_from(straighten, cast<ON_Surface>(*static_cast<const ON_Geometry*>(surface)), positive(tolerance)), *straightened);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_modeling_surface_linearize(const void* _Nonnull surface, double tolerance, void* _Nullable* _Nonnull linear) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_modeling_surface_linearize(const void* surface, double tolerance, void* _Nullable* _Nonnull linear) noexcept {
     return status_of(build_from(linearize, cast<ON_NurbsSurface>(*static_cast<const ON_Geometry*>(surface)), positive(tolerance)), *linear);
 }
 

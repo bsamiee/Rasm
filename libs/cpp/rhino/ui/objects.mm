@@ -1015,7 +1015,7 @@ auto announce(const ON_wString& text) -> void {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_ui_object_add(RasmRhinoSession* _Nonnull session, RasmRhinoHandle list, const RasmRhinoOverlay* _Nonnull overlay, RasmRhinoHandle* _Nonnull host) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_ui_object_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoOverlay* overlay, RasmRhinoHandle* host) noexcept {
     const display::Clock::time_point now = display::Clock::now();
     const std::shared_ptr<display::State>& state = session->display;
     const auto added = state->lists.find(list).and_then([overlay](const std::shared_ptr<display::List>&) { return binding_of(*overlay); }).and_then([&](const Binding& binding) {
@@ -1031,7 +1031,7 @@ extern "C" RasmRhinoStatus rasm_rhino_ui_object_add(RasmRhinoSession* _Nonnull s
     return status_of(added, *host);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_ui_object_focus(RasmRhinoSession* _Nonnull session, uint32_t document) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_ui_object_focus(RasmRhinoSession* session, uint32_t document) noexcept {
     const ProtectedRegion region;
     const display::Clock::time_point now = display::Clock::now();
     return status_of(document_of(document).and_then([session, now](CRhinoDoc& found) -> std::expected<void, Refusal> {

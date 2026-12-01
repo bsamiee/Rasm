@@ -5,9 +5,7 @@
 
 #include "rhino/runtime/runtime.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+RASM_RHINO_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -65,22 +63,20 @@ typedef struct RasmRhinoPriorFrame RasmRhinoPriorFrame;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_frame_read(void* _Nonnull pipeline, double tolerance, RasmRhinoFrame* _Nonnull frame);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_frame_read(void* pipeline, double tolerance, RasmRhinoFrame* frame);
 
 __attribute__((nothrow)) RasmRhinoStatus
-rasm_rhino_display_frame_push(void* _Nonnull pipeline, const void* _Nullable projection, const void* _Nullable lights, uint8_t clears_depth, RasmRhinoPriorFrame* _Nullable* _Nonnull prior);
+rasm_rhino_display_frame_push(void* pipeline, const void* _Nullable projection, const void* _Nullable lights, uint8_t clears_depth, RasmRhinoPriorFrame* _Nullable* _Nonnull prior);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_frame_pop(void* _Nonnull pipeline, RasmRhinoPriorFrame* _Nonnull prior);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_frame_pop(void* pipeline, RasmRhinoPriorFrame* prior);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_bitmap_image_define(RasmRhinoSession* _Nonnull session, RasmRhinoBitmap bitmap, RasmRhinoHandle* _Nonnull image);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_bitmap_image_define(RasmRhinoSession* session, RasmRhinoBitmap bitmap, RasmRhinoHandle* image);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_svg_image_define(RasmRhinoSession* _Nonnull session, const void* _Nonnull svg, RasmRhinoHandle* _Nonnull image);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_svg_image_define(RasmRhinoSession* session, const void* svg, RasmRhinoHandle* image);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_image_draw(RasmRhinoSession* _Nonnull session, void* _Nonnull pipeline, RasmRhinoHandle image, RasmRhinoViewportRectangle destination);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_image_draw(RasmRhinoSession* session, void* pipeline, RasmRhinoHandle image, RasmRhinoViewportRectangle destination);
 
 __attribute__((nothrow)) RasmRhinoStatus
-rasm_rhino_display_perspective_match(uint32_t view, const RasmRhinoPoint* _Nullable world, const RasmRhinoScreenPoint* _Nullable screen, size_t count, void* _Nonnull viewport);
+rasm_rhino_display_perspective_match(uint32_t view, const RasmRhinoPoint* _Nullable world, const RasmRhinoScreenPoint* _Nullable screen, size_t count, void* viewport);
 
-#ifdef __cplusplus
-}
-#endif
+RASM_RHINO_END

@@ -5,9 +5,7 @@
 
 #include "rhino/runtime/runtime.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+RASM_RHINO_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -130,16 +128,14 @@ typedef struct RasmRhinoEvent {
 } RasmRhinoEvent;
 
 typedef struct RasmRhinoEventWatcherCallbacks {
-    RasmRhinoStatus (*_Nonnull on)(void* _Nonnull context, const RasmRhinoEvent* _Nonnull event);
-    void (*_Nonnull released)(void* _Nonnull context);
-    void* _Nonnull context;
+    RasmRhinoStatus (*on)(void* context, const RasmRhinoEvent* event);
+    void (*released)(void* context);
+    void* context;
 } RasmRhinoEventWatcherCallbacks;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_events_watcher_register(
-    RasmRhinoSession* _Nonnull session, RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, RasmRhinoUuid subject, RasmRhinoEventWatcherCallbacks callbacks, RasmRhinoHandle* _Nonnull handle);
+    RasmRhinoSession* session, RasmRhinoEventKind kind, RasmRhinoHeadlessFlags headless, RasmRhinoUuid subject, RasmRhinoEventWatcherCallbacks callbacks, RasmRhinoHandle* handle);
 
-#ifdef __cplusplus
-}
-#endif
+RASM_RHINO_END

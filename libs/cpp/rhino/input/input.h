@@ -4,9 +4,7 @@
 
 #include "rhino/runtime/runtime.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+RASM_RHINO_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,7 +24,7 @@ typedef uint32_t RasmRhinoPickFlags;
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct RasmRhinoPickFilterEvent {
-    uint32_t* _Nonnull accepted;
+    uint32_t* accepted;
     uint32_t object;
     RasmRhinoObjectType object_type;
     uint32_t view;
@@ -36,15 +34,13 @@ typedef struct RasmRhinoPickFilterEvent {
 } RasmRhinoPickFilterEvent;
 
 typedef struct RasmRhinoPickFilterCallbacks {
-    RasmRhinoStatus (*_Nonnull on)(void* _Nonnull context, const RasmRhinoPickFilterEvent* _Nonnull event);
-    void (*_Nonnull released)(void* _Nonnull context);
-    void* _Nonnull context;
+    RasmRhinoStatus (*on)(void* context, const RasmRhinoPickFilterEvent* event);
+    void (*released)(void* context);
+    void* context;
 } RasmRhinoPickFilterCallbacks;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_pick_filter_register(RasmRhinoSession* _Nonnull session, RasmRhinoPickFilterCallbacks callbacks, RasmRhinoHandle* _Nonnull filter);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_pick_filter_register(RasmRhinoSession* session, RasmRhinoPickFilterCallbacks callbacks, RasmRhinoHandle* filter);
 
-#ifdef __cplusplus
-}
-#endif
+RASM_RHINO_END

@@ -26,7 +26,7 @@ auto remove_display_material(const CRhinoObject& object) -> std::expected<void, 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_document_display_materials_read(RasmRhinoObject object, void* _Nonnull viewports, void* _Nonnull materials) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_document_display_materials_read(RasmRhinoObject object, void* viewports, void* materials) noexcept {
     return status_of(object_of(object).transform([viewports, materials](const CRhinoObject& found) {
         const ON_SimpleArray<ON_DisplayMaterialRef>& refs = found.Attributes().m_dmref;
         assign_range(*static_cast<ON_SimpleArray<ON_UUID>*>(viewports), refs, &ON_DisplayMaterialRef::m_viewport_id);

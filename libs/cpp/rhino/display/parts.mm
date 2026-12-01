@@ -1636,7 +1636,7 @@ auto span_of(List& list, const CRhinoViewport& viewport, std::optional<ON_4iRect
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" RasmRhinoStatus
-rasm_rhino_display_list_values_set(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, uint32_t first, const double* _Nullable values, size_t count, RasmRhinoTransition transition) noexcept {
+rasm_rhino_display_list_values_set(RasmRhinoSession* session, RasmRhinoHandle handle, uint32_t first, const double* _Nullable values, size_t count, RasmRhinoTransition transition) noexcept {
     const Clock::time_point now = Clock::now();
     return status_of(session->display->lists.find(handle).and_then([&](std::shared_ptr<List>& held_list) {
         return elements_of(values, count).and_then([&](std::span<const double> given) {
@@ -1645,13 +1645,13 @@ rasm_rhino_display_list_values_set(RasmRhinoSession* _Nonnull session, RasmRhino
     }));
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_display_list_bounds_read(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, RasmRhinoBoundingBox* _Nonnull bounds) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_display_list_bounds_read(RasmRhinoSession* session, RasmRhinoHandle handle, RasmRhinoBoundingBox* bounds) noexcept {
     const Clock::time_point now = Clock::now();
     return status_of(session->display->lists.find(handle).transform([now](std::shared_ptr<List>& held_list) { return std::bit_cast<RasmRhinoBoundingBox>(bounds_of(*held_list, std::nullopt, now)); }),
                      *bounds);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_display_list_draw(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, void* _Nonnull pipeline) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_display_list_draw(RasmRhinoSession* session, RasmRhinoHandle handle, void* pipeline) noexcept {
     const Clock::time_point now = Clock::now();
     return status_of(session->display->lists.find(handle).transform([&](std::shared_ptr<List>& held_list) {
         draw(*held_list,

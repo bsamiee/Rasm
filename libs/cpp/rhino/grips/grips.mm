@@ -403,7 +403,7 @@ auto grips_of(std::weak_ptr<display::State> display, RasmRhinoHandle list, const
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_grips_enable(RasmRhinoSession* _Nonnull session, RasmRhinoHandle list, RasmRhinoObject object, RasmRhinoHandle* _Nonnull host) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_grips_enable(RasmRhinoSession* session, RasmRhinoHandle list, RasmRhinoObject object, RasmRhinoHandle* host) noexcept {
     const display::Clock::time_point now = display::Clock::now();
     const std::shared_ptr<display::State>& display = session->display;
     const std::shared_ptr<State>& grips = session->grips;

@@ -5,9 +5,7 @@
 
 #include "rhino/runtime/runtime.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+RASM_RHINO_BEGIN
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,16 +18,8 @@ typedef struct RasmRhinoObjectHost {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_widgets_object_add(RasmRhinoSession* _Nonnull session,
-                                                                       RasmRhinoHandle list,
-                                                                       const RasmRhinoObjectHost* _Nonnull object_host,
-                                                                       RasmRhinoHandle* _Nonnull host);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_widgets_object_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoObjectHost* object_host, RasmRhinoHandle* host);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_widgets_phantom_object_add(RasmRhinoSession* _Nonnull session,
-                                                                               RasmRhinoHandle list,
-                                                                               const RasmRhinoObjectHost* _Nonnull object_host,
-                                                                               RasmRhinoHandle* _Nonnull host);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_widgets_phantom_object_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoObjectHost* object_host, RasmRhinoHandle* host);
 
-#ifdef __cplusplus
-}
-#endif
+RASM_RHINO_END

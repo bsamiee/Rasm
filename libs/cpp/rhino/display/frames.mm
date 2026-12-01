@@ -207,12 +207,12 @@ auto restore(CRhinoDisplayPipeline& pipeline, std::unique_ptr<RasmRhinoPriorFram
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_display_frame_read(void* _Nonnull pipeline, double tolerance, RasmRhinoFrame* _Nonnull frame) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_display_frame_read(void* pipeline, double tolerance, RasmRhinoFrame* frame) noexcept {
     return status_of(positive(tolerance).transform([pipeline](double held) { return frame_of(*static_cast<CRhinoDisplayPipeline*>(pipeline), held); }), *frame);
 }
 
 extern "C" RasmRhinoStatus
-rasm_rhino_display_frame_push(void* _Nonnull pipeline, const void* _Nullable projection, const void* _Nullable lights, uint8_t clears_depth, RasmRhinoPriorFrame* _Nullable* _Nonnull prior) noexcept {
+rasm_rhino_display_frame_push(void* pipeline, const void* _Nullable projection, const void* _Nullable lights, uint8_t clears_depth, RasmRhinoPriorFrame* _Nullable* _Nonnull prior) noexcept {
     const auto listed = lights == nullptr
                             ? std::expected<std::optional<std::vector<ON_Light>>, Refusal>{std::nullopt}
                             : light_list_of(*static_cast<const ON_SimpleArray<ON_Geometry*>*>(lights)).transform([](std::vector<ON_Light> list) { return std::optional{std::move(list)}; });
@@ -225,7 +225,7 @@ rasm_rhino_display_frame_push(void* _Nonnull pipeline, const void* _Nullable pro
                      *prior);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_display_frame_pop(void* _Nonnull pipeline, RasmRhinoPriorFrame* _Nonnull prior) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_display_frame_pop(void* pipeline, RasmRhinoPriorFrame* prior) noexcept {
     return status_of(pop(*static_cast<CRhinoDisplayPipeline*>(pipeline), std::unique_ptr<RasmRhinoPriorFrame>{prior}));
 }
 

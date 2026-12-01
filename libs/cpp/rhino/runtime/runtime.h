@@ -4,8 +4,18 @@
 #include <stdint.h>
 
 #ifdef __cplusplus
-extern "C" {
+#define RASM_RHINO_BEGIN                                                                                                                                                                               \
+    extern "C" {                                                                                                                                                                                       \
+    _Pragma("clang assume_nonnull begin")
+#define RASM_RHINO_END                                                                                                                                                                                 \
+    _Pragma("clang assume_nonnull end")                                                                                                                                                                \
+    }
+#else
+#define RASM_RHINO_BEGIN _Pragma("clang assume_nonnull begin")
+#define RASM_RHINO_END _Pragma("clang assume_nonnull end")
 #endif
+
+RASM_RHINO_BEGIN
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -123,10 +133,8 @@ typedef struct RasmRhinoSession RasmRhinoSession;
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_open(uint64_t interface_digest, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session);
 
-__attribute__((nothrow)) void rasm_rhino_close(RasmRhinoSession* _Nonnull session);
+__attribute__((nothrow)) void rasm_rhino_close(RasmRhinoSession* session);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_release(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_release(RasmRhinoSession* session, RasmRhinoHandle handle);
 
-#ifdef __cplusplus
-}
-#endif
+RASM_RHINO_END

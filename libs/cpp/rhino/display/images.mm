@@ -101,15 +101,15 @@ auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewport
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_display_bitmap_image_define(RasmRhinoSession* _Nonnull session, RasmRhinoBitmap bitmap, RasmRhinoHandle* _Nonnull image) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_display_bitmap_image_define(RasmRhinoSession* session, RasmRhinoBitmap bitmap, RasmRhinoHandle* image) noexcept {
     return status_of(session->display->images.add([&bitmap](RasmRhinoHandle) { return bitmap_of(bitmap); }), *image);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_display_svg_image_define(RasmRhinoSession* _Nonnull session, const void* _Nonnull svg, RasmRhinoHandle* _Nonnull image) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_display_svg_image_define(RasmRhinoSession* session, const void* svg, RasmRhinoHandle* image) noexcept {
     return status_of(session->display->images.add([svg](RasmRhinoHandle) { return svg_of(*static_cast<const ON_wString*>(svg)); }), *image);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_display_image_draw(RasmRhinoSession* _Nonnull session, void* _Nonnull pipeline, RasmRhinoHandle image, RasmRhinoViewportRectangle destination) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_display_image_draw(RasmRhinoSession* session, void* pipeline, RasmRhinoHandle image, RasmRhinoViewportRectangle destination) noexcept {
     return status_of(session->display->images.find(image).and_then([pipeline, &destination](Image& found) { return draw(found, *static_cast<CRhinoDisplayPipeline*>(pipeline), destination); }));
 }
 

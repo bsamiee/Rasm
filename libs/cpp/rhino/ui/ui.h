@@ -4,9 +4,7 @@
 
 #include "rhino/runtime/runtime.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+RASM_RHINO_BEGIN
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -18,10 +16,8 @@ typedef struct RasmRhinoOverlay {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_ui_object_add(RasmRhinoSession* _Nonnull session, RasmRhinoHandle list, const RasmRhinoOverlay* _Nonnull overlay, RasmRhinoHandle* _Nonnull host);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_ui_object_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoOverlay* overlay, RasmRhinoHandle* host);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_ui_object_focus(RasmRhinoSession* _Nonnull session, uint32_t document);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_ui_object_focus(RasmRhinoSession* session, uint32_t document);
 
-#ifdef __cplusplus
-}
-#endif
+RASM_RHINO_END

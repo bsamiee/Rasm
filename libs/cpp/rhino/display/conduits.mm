@@ -248,7 +248,7 @@ auto extents_of(const std::shared_ptr<State>& state) -> std::unique_ptr<CRhinoDi
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_display_conduit_add(RasmRhinoSession* _Nonnull session, RasmRhinoHandle list, const RasmRhinoConduit* _Nonnull conduit, RasmRhinoHandle* _Nonnull host) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_display_conduit_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoConduit* conduit, RasmRhinoHandle* host) noexcept {
     const std::shared_ptr<State>& state = session->display;
     return status_of(state->lists.find(list).and_then(
                          [&state, list, conduit](const std::shared_ptr<List>&) { return state->hosts.add([&state, list, conduit](RasmRhinoHandle) { return conduit_of(state, list, *conduit); }); }),

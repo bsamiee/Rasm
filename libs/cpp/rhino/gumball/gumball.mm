@@ -561,7 +561,7 @@ auto drag_gumball(CRhinoDoc& document, const CRhinoGumballAppearance& appearance
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" RasmRhinoStatus
-rasm_rhino_gumball_frame_read(uint32_t document, const RasmRhinoUuid* _Nullable objects, size_t object_count, const RasmRhinoPlane* _Nullable plane, RasmRhinoGumballFrame* _Nonnull frame) noexcept {
+rasm_rhino_gumball_frame_read(uint32_t document, const RasmRhinoUuid* _Nullable objects, size_t object_count, const RasmRhinoPlane* _Nullable plane, RasmRhinoGumballFrame* frame) noexcept {
     return status_of(document_of(document).and_then([objects, object_count, plane](CRhinoDoc& held) {
         return build_from([](std::span<const RasmRhinoUuid> ids, std::optional<ON_Plane> stated) { return std::pair{ids, stated}; },
                           elements_of(objects, object_count),
@@ -574,8 +574,8 @@ rasm_rhino_gumball_frame_read(uint32_t document, const RasmRhinoUuid* _Nullable 
                      *frame);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_gumball_drag(
-    uint32_t document, const RasmRhinoGumballAppearance* _Nonnull appearance, const RasmRhinoUuid* _Nullable objects, size_t object_count, RasmRhinoGumballDrag* _Nonnull drag) noexcept {
+extern "C" RasmRhinoStatus
+rasm_rhino_gumball_drag(uint32_t document, const RasmRhinoGumballAppearance* appearance, const RasmRhinoUuid* _Nullable objects, size_t object_count, RasmRhinoGumballDrag* drag) noexcept {
     return status_of(document_of(document).and_then([appearance, objects, object_count, drag](CRhinoDoc& held) {
         return build_from([](CRhinoGumballAppearance stated, CRhinoGumballFrame start, std::span<const RasmRhinoUuid> ids) { return std::tuple{std::move(stated), std::move(start), ids}; },
                           appearance_of(*appearance),

@@ -33,9 +33,7 @@ auto set_dimension_layer(CRhinoDoc& document, const ON_UUID& layer) -> std::expe
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_document_dimension_layer_read(uint32_t document, RasmRhinoUuid* _Nonnull layer) noexcept {
-    return status_of(document_of(document).transform(dimension_layer_of), *layer);
-}
+extern "C" RasmRhinoStatus rasm_rhino_document_dimension_layer_read(uint32_t document, RasmRhinoUuid* layer) noexcept { return status_of(document_of(document).transform(dimension_layer_of), *layer); }
 
 extern "C" RasmRhinoStatus rasm_rhino_document_dimension_layer_set(uint32_t document, RasmRhinoUuid layer) noexcept {
     return status_of(document_of(document).and_then([&layer](CRhinoDoc& found) { return set_dimension_layer(found, std::bit_cast<ON_UUID>(layer)); }));

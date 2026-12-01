@@ -370,8 +370,7 @@ auto notify_end(const std::shared_ptr<ObjectBinding>& binding, RasmRhinoDisplayE
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus
-rasm_rhino_widgets_object_add(RasmRhinoSession* _Nonnull session, RasmRhinoHandle list, const RasmRhinoObjectHost* _Nonnull object_host, RasmRhinoHandle* _Nonnull host) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_widgets_object_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoObjectHost* object_host, RasmRhinoHandle* host) noexcept {
     return status_of(attach(*session, list, *object_host, insert_widget), *host);
 }
 

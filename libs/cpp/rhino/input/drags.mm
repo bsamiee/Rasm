@@ -1032,7 +1032,7 @@ auto drag(display::State& state, const std::shared_ptr<display::List>& list, std
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_display_list_drag(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, uint32_t document) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_display_list_drag(RasmRhinoSession* session, RasmRhinoHandle handle, uint32_t document) noexcept {
     if (!::RhinoIsMainThread()) {
         return RasmRhinoStatusDeclined;
     }

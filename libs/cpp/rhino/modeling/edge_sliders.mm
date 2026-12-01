@@ -105,7 +105,7 @@ auto slide_edges(RasmRhinoEdgeSlider& slider, bool across, bool absolute, double
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_modeling_edge_slider_create(const void* _Nonnull geometry,
+extern "C" RasmRhinoStatus rasm_rhino_modeling_edge_slider_create(const void* geometry,
                                                                   const int32_t* _Nullable edges,
                                                                   size_t edge_count,
                                                                   const int32_t* _Nullable vertices,
@@ -118,15 +118,14 @@ extern "C" RasmRhinoStatus rasm_rhino_modeling_edge_slider_create(const void* _N
         *slider);
 }
 
-extern "C" void rasm_rhino_modeling_edge_slider_destroy(RasmRhinoEdgeSlider* _Nonnull slider) noexcept { const std::unique_ptr<RasmRhinoEdgeSlider> adopted{slider}; }
+extern "C" void rasm_rhino_modeling_edge_slider_destroy(RasmRhinoEdgeSlider* slider) noexcept { const std::unique_ptr<RasmRhinoEdgeSlider> adopted{slider}; }
 
-extern "C" RasmRhinoStatus
-rasm_rhino_modeling_edge_slider_pick_read(const RasmRhinoEdgeSlider* _Nonnull slider, RasmRhinoPoint point, uint8_t across, RasmRhinoEdgeSliderPick* _Nonnull pick) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_modeling_edge_slider_pick_read(const RasmRhinoEdgeSlider* slider, RasmRhinoPoint point, uint8_t across, RasmRhinoEdgeSliderPick* pick) noexcept {
     return status_of(point_of(point).and_then([slider, across](const ON_3dPoint& at) { return read_pick(*slider, at, across != 0U); }), *pick);
 }
 
 extern "C" RasmRhinoStatus
-rasm_rhino_modeling_edge_slider_slide(RasmRhinoEdgeSlider* _Nonnull slider, uint8_t across, uint8_t absolute, double amount, double smoothness, void* _Nullable* _Nonnull slid) noexcept {
+rasm_rhino_modeling_edge_slider_slide(RasmRhinoEdgeSlider* slider, uint8_t across, uint8_t absolute, double amount, double smoothness, void* _Nullable* _Nonnull slid) noexcept {
     return status_of(build_from(std::bind_front(slide_edges, std::ref(*slider), across != 0U, absolute != 0U), number_of(amount), number_of(smoothness)), *slid);
 }
 

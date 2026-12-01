@@ -176,7 +176,11 @@ Interface headers of the package take one form per decision:
 |  [12]   | Threads                     | Rhino's main thread, where C# runs each call and `rasm_rhino_open` alone succeeds     |
 |  [13]   | Version                     | Digest of every interface header, compared by `rasm_rhino_open`                       |
 |  [14]   | SDK booleans                | `uint8_t`, nonzero for true, as C states no `bool` width a binding reads              |
+|  [15]   | Pointers                    | Nonnull between `RASM_RHINO_BEGIN` and `RASM_RHINO_END`, `_Nullable` written          |
+|  [16]   | Exceptions                  | `__attribute__((nothrow))` on each entry, definitions `noexcept`                      |
 
+- `RASM_RHINO_BEGIN` and `RASM_RHINO_END` of `runtime/runtime.h` open `extern "C"` in C++ and a `clang assume_nonnull` region, which skips multi-level pointers, so each level of one stays written
+- `nothrow` stays on each entry, as `#pragma clang attribute` attaches it to the declaration and leaves the function type without the exception specification a `noexcept` definition must match
 - `RasmRhinoStatus` holds `Done`, `Declined`, `Missing`, `Invalid`, `OutOfRange`, `Mismatched`, and `Unsupported`, and `Refusal` and C#'s `RhinoReason` hold every one but `Done` by its name
 - `Declined` states that Rhino refused the operation, or that a handler leaves its event to Rhino's own handling
 - `RasmRhinoSession` owns every concept's state

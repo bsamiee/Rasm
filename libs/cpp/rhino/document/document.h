@@ -5,9 +5,7 @@
 
 #include "rhino/runtime/runtime.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+RASM_RHINO_BEGIN
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,22 +41,20 @@ typedef struct RasmRhinoLocalizer {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_display_materials_read(RasmRhinoObject object, void* _Nonnull viewports, void* _Nonnull materials);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_display_materials_read(RasmRhinoObject object, void* viewports, void* materials);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_display_material_remove(RasmRhinoObject object);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_dimension_layer_read(uint32_t document, RasmRhinoUuid* _Nonnull layer);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_dimension_layer_read(uint32_t document, RasmRhinoUuid* layer);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_dimension_layer_set(uint32_t document, RasmRhinoUuid layer);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_set(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* _Nonnull id);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_set(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* id);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_read(const void* _Nonnull geometry, RasmRhinoCage* _Nonnull cage, void* _Nonnull points, void* _Nonnull weights);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_read(const void* geometry, RasmRhinoCage* cage, void* points, void* weights);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_morph_control_create(RasmRhinoCage cage, const RasmRhinoLocalizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_captives_capture(RasmRhinoObject object, const void* _Nonnull joining, void* _Nonnull captives, RasmRhinoUuid* _Nonnull control);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_captives_capture(RasmRhinoObject object, const void* joining, void* captives, RasmRhinoUuid* control);
 
-#ifdef __cplusplus
-}
-#endif
+RASM_RHINO_END
