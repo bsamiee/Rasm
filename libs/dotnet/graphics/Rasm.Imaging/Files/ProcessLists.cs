@@ -418,8 +418,10 @@ public sealed partial class LutFormat {
             sequence: static (ctf, sequence) => sequence.Steps.TraverseM(step => Nodes(step, ctf)).As().Map(static nodes => nodes.Flatten()));
 
     private static bool Interchanged(GamutCompression compression) =>
-        Vector3.GreaterThanOrEqualAll(compression.Limit, new Vector3(LeastLimit)) && Vector3.LessThanOrEqualAll(compression.Limit, new Vector3((float)Half.MaxValue))
-        && Vector3.LessThanOrEqualAll(compression.Threshold, new Vector3(MostThreshold)) && compression.Power >= 1f && compression.Power <= (float)Half.MaxValue;
+        Vector3.AllWhereAllBitsSet(
+            Vector3.GreaterThanOrEqual(compression.Limit, new Vector3(LeastLimit)) & Vector3.LessThanOrEqual(compression.Limit, new Vector3((float)Half.MaxValue))
+            & Vector3.LessThanOrEqual(compression.Threshold, new Vector3(MostThreshold)))
+        && compression.Power >= 1f && compression.Power <= (float)Half.MaxValue;
 
     private static XElement[] CorrectionNodes(XNamespace space, ColorTransform.Cdl cdl) => [
         new(space + SopNode, new XElement(space + nameof(cdl.Slope), Spaced(cdl.Slope)), new XElement(space + nameof(cdl.Offset), Spaced(cdl.Offset)), new XElement(space + nameof(cdl.Power), Spaced(cdl.Power))),

@@ -272,6 +272,6 @@ public static class Luts {
 
     internal static Fin<Unit> Checked(ReadOnlySpan<float> samples, Vector3 domainMinimum, Vector3 domainMaximum) =>
         (Fault.Unless(TensorPrimitives.IsFiniteAll(samples), ImagingReason.Range, samples.Length),
-         Fault.Unless(Vector3.LessThanAll(domainMinimum, domainMaximum) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(domainMaximum - domainMinimum)), ImagingReason.Degenerate, (domainMinimum, domainMaximum)))
+         Fault.Unless(Vector3.AllWhereAllBitsSet(Vector3.LessThan(domainMinimum, domainMaximum) & Vector3.IsFinite(domainMaximum - domainMinimum)), ImagingReason.Degenerate, (domainMinimum, domainMaximum)))
             .Apply(static (_, _) => unit).As();
 }
