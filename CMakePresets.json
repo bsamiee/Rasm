@@ -1,6 +1,6 @@
 {
     "version": 13,
-    "vendor": { "rasm.dev/nx-cmake": { "inputs": { "rhino_sdk_cpp": ["$env{RHINO_SDK_CPP_ROOT}/Version.h"] } } },
+    "vendor": { "rasm.dev/nx-cmake": { "inputs": { "rhino_sdk_cpp": ["$env{RHINO_SDK_CPP_ROOT}/Version.h"], "OpenImageDenoise": ["${sourceDir}/.config/cmake/ports/oidn/portfile.cmake", "${sourceDir}/.config/cmake/ports/oidn/vcpkg.json"] } } },
     "configurePresets": [
         {
             "name": "tree",
@@ -15,6 +15,7 @@
                 "CMAKE_CXX_STANDARD": "26",
                 "CMAKE_CXX_SCAN_FOR_MODULES": false,
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": true,
+                "CMAKE_DISABLE_FIND_PACKAGE_OpenImageDenoise": true,
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
                 "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=${sourceDir}/.cache/vcpkg/buildtrees;--x-packages-root=${sourceDir}/.cache/vcpkg/packages"
             }
@@ -58,6 +59,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": false,
+                "CMAKE_DISABLE_FIND_PACKAGE_OpenImageDenoise": false,
                 "CMAKE_DISABLE_FIND_PACKAGE_Catch2": true,
                 "VCPKG_TARGET_TRIPLET": "xcode",
                 "VCPKG_HOST_TRIPLET": "xcode",

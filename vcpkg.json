@@ -1,6 +1,9 @@
 {
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
   "vcpkg-configuration": {
+    "overlay-ports": [
+      ".config/cmake/ports"
+    ],
     "overlay-triplets": [
       ".config/cmake/triplets"
     ]
@@ -17,6 +20,12 @@
       "description": "SIMD lanes with run-time dispatch, as no family's standard library holds std::simd",
       "dependencies": [
         "highway"
+      ]
+    },
+    "openimagedenoise": {
+      "description": "Ray tracing denoise on a Metal device, as Apple ships no single-frame denoiser of that operation",
+      "dependencies": [
+        "oidn"
       ]
     },
     "stdexec": {
