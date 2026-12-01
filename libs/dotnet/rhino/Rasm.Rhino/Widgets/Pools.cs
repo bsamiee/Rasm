@@ -717,7 +717,10 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
     }
 
     private static Option<uint> Digest(GeometryBase geometry) =>
-        geometry is Curve or Surface or Brep or Mesh or SubD or Hatch or TextDot or NurbsCage or InstanceReferenceGeometry ? Some(geometry.DataCRC(0u)) : None;
+        geometry.DataCRC(0u) switch {
+            var crc when crc != 0u || geometry.DataCRC(1u) != 1u => Some(crc),
+            _ => None,
+        };
 
     // --- [CROSSING]
 
