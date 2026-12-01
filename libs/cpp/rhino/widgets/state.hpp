@@ -23,9 +23,9 @@ namespace rasm::rhino::widgets {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-inline constexpr std::uint32_t body_inputs = ~(1U << static_cast<std::uint32_t>(RasmRhinoInputKindHold));
+inline constexpr std::uint32_t body_inputs = ~input::held_inputs;
 
-inline constexpr std::uint32_t entered_inputs = (1U << static_cast<std::uint32_t>(RasmRhinoInputKindHold)) | (1U << static_cast<std::uint32_t>(RasmRhinoInputKindChoose));
+inline constexpr std::uint32_t entered_inputs = input::held_inputs | (1U << std::to_underlying(RasmRhinoInputKindChoose));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -55,26 +55,26 @@ struct Dropped {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class State {
+class State : public std::enable_shared_from_this<State> {
 public:
     explicit State(const ON_UUID& product);
     State(const State&) = delete("objects of the document read the names this state interns by address");
     State(State&&) = delete("objects of the document read the names this state interns by address");
     auto operator=(const State&) -> State& = delete("objects of the document read the names this state interns by address");
     auto operator=(State&&) -> State& = delete("objects of the document read the names this state interns by address");
-    ~State();
+    ~State() = default;
 
-    [[nodiscard]] auto widget() const noexcept -> const ON_ClassId& { return widget_; }
+    auto widget() const noexcept -> const ON_ClassId& { return widget_; }
 
-    [[nodiscard]] auto geometry() const noexcept -> const ON_ClassId& { return geometry_; }
+    auto geometry() const noexcept -> const ON_ClassId& { return geometry_; }
 
-    [[nodiscard]] auto phantom() const noexcept -> const ON_ClassId& { return phantom_; }
+    auto phantom() const noexcept -> const ON_ClassId& { return phantom_; }
 
-    [[nodiscard]] auto intern(const ON_wString& name) [[clang::lifetimebound]] -> const wchar_t*;
+    auto intern(const ON_wString& name) [[clang::lifetimebound]] -> const ON_wString&;
 
-    [[nodiscard]] auto edit(std::shared_ptr<Residence> residence, std::uint32_t part) -> ON_wString;
+    auto edit(std::shared_ptr<Residence> residence, std::uint32_t part) -> ON_wString;
 
-    [[nodiscard]] auto take() noexcept -> std::optional<Pending> { return std::exchange(pending_, std::nullopt); }
+    auto take() noexcept -> std::optional<Pending> { return std::exchange(pending_, std::nullopt); }
 
 private:
     ON_UUID product_;
@@ -82,6 +82,7 @@ private:
     std::reference_wrapper<const ON_ClassId> geometry_;
     std::reference_wrapper<const ON_ClassId> phantom_;
     std::deque<ON_wString> names_;
+    std::optional<ON_wString> command_;
     std::optional<Pending> pending_;
 };
 
@@ -139,7 +140,7 @@ public:
         const std::optional<grips::Shown> shown = this->shown();
         const std::shared_ptr<State> widgets = residence_->widgets.lock();
         const RasmRhinoRange name = shown ? (plural ? shown->list->rows.plural : shown->list->rows.singular) : RasmRhinoRange{};
-        return widgets != nullptr && name.count != 0U ? widgets->intern(display::text_of(shown->list->rows, name)) : L"";
+        return widgets != nullptr && name.count != 0U ? static_cast<const wchar_t*>(widgets->intern(display::text_of(shown->list->rows, name))) : L"";
     }
 
     // --- [DISPLAY]
@@ -228,12 +229,10 @@ public:
 
     auto EnableGrips(bool enabled) -> void override;
 
-    [[nodiscard]] auto candidate(display::List& list, std::vector<input::Held> held) const -> CRhinoObject*;
-
 protected:
     // --- [DOCUMENT]
 
-    auto AddToDocNotification() -> void override;
+    auto land(display::Clock::time_point now) -> void;
 
     // --- [RESIDENCE]
 
@@ -241,11 +240,11 @@ protected:
         return shown().has_value() && Base::InternalVirtual_IsSelectable(selection, grips, locking, visibility);
     }
 
-    [[nodiscard]] auto shown() const -> std::optional<grips::Shown> { return grips::shown_of(residence_->display, residence_->list); }
+    auto shown() const -> std::optional<grips::Shown> { return grips::shown_of(residence_->display, residence_->list); }
 
-    [[nodiscard]] auto residence() const noexcept -> const std::shared_ptr<Residence>& { return residence_; }
+    auto residence() const noexcept -> const std::shared_ptr<Residence>& { return residence_; }
 
-    [[nodiscard]] auto identity() const noexcept -> const ON_ClassId& { return identity_; }
+    auto identity() const noexcept -> const ON_ClassId& { return identity_; }
 
 private:
     std::shared_ptr<Residence> residence_;
@@ -256,20 +255,24 @@ private:
         return ((inputs >> static_cast<std::uint32_t>(list.rows.parts[part].input.kind)) & 1U) != 0U;
     }
 
-    [[nodiscard]] auto inputs_of() const -> std::uint32_t { return this->m_grips != nullptr && this->m_grips->IsCustom(residence_->grips) ? body_inputs : ~0U; }
+    auto inputs_of() const -> std::uint32_t { return this->m_grips != nullptr && this->m_grips->IsCustom(residence_->grips) ? body_inputs : ~0U; }
 
-    [[nodiscard]] auto selection_of(const display::List& list) const -> display::Selection {
+    auto selection_of(const display::List& list) const -> display::Selection {
         return {.port = std::nullopt, .inputs = inputs_of(), .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .depth = display::Depth::Every};
     }
+
+    auto candidate(std::vector<input::Held> held) const -> std::unique_ptr<CRhinoObject>;
 };
+
+extern template class DefinedObject<CRhinoWidget>;
+extern template class DefinedObject<CRhinoPhantomObject>;
 
 class DefinedWidgetGeometry final : public CRhinoWidgetGeometry {
 public:
     explicit DefinedWidgetGeometry(const ON_ClassId& identity) noexcept
         : identity_{identity} {}
 
-    DefinedWidgetGeometry(const DefinedWidgetGeometry& other)
-        : CRhinoWidgetGeometry{other}, identity_{other.identity_} {}
+    DefinedWidgetGeometry(const DefinedWidgetGeometry& other) = default;
 
     DefinedWidgetGeometry(DefinedWidgetGeometry&&) = delete("Rhino duplicates widget geometry through Internal_DeepCopy alone");
     auto operator=(const DefinedWidgetGeometry&) -> DefinedWidgetGeometry& = delete("widget geometry copies through Internal_DeepCopy alone");
@@ -359,21 +362,21 @@ public:
     auto operator=(DefinedPhantomObject&&) -> DefinedPhantomObject& = delete("phantoms copy through CopyFrom, which tests the class identity first");
     ~DefinedPhantomObject() override = default;
 
-protected:
+    // --- [DOCUMENT]
+
+    auto AddToDocNotification() -> void override;
+
     auto DeleteFromDocNotification() -> void override;
 
 private:
     auto Internal_DeepCopy() const -> ON_Object* override { return std::make_unique<DefinedPhantomObject>(*this).release(); }
 };
 
-extern template class DefinedObject<CRhinoWidget>;
-extern template class DefinedObject<CRhinoPhantomObject>;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-using Insert = auto (*)(CRhinoDoc& document, const std::shared_ptr<Residence>& residence, const State& widgets) -> std::expected<ON_UUID, Refusal>;
+using Insert = auto(CRhinoDoc& document, const std::shared_ptr<Residence>& residence, const State& widgets) -> std::expected<ON_UUID, Refusal>;
 
-auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResident& resident, Insert insert) -> std::expected<RasmRhinoHandle, Refusal>;
+auto attach(RasmRhinoSession& session, RasmRhinoHandle list, const RasmRhinoResident& resident, Insert& insert) -> std::expected<RasmRhinoHandle, Refusal>;
 
 auto post(std::function<void()> work) -> void;
 

@@ -2,6 +2,7 @@
 #include <memory>
 
 #include "rhino/display/drawing.h"
+#include "rhino/display/drawing.hpp"
 #include "rhino/runtime/runtime.h"
 #include "rhino/runtime/session.hpp"
 #include "rhino/runtime/status.hpp"
@@ -25,6 +26,11 @@ auto insert_phantom(CRhinoDoc& document, const std::shared_ptr<Residence>& resid
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
+
+auto DefinedPhantomObject::AddToDocNotification() -> void {
+    CRhinoPhantomObject::AddToDocNotification();
+    land(display::Clock::now());
+}
 
 auto DefinedPhantomObject::DeleteFromDocNotification() -> void {
     CRhinoPhantomObject::DeleteFromDocNotification();
