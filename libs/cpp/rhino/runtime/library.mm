@@ -25,7 +25,7 @@ auto open_session(std::uint64_t face_digest, const ON_UUID& product) -> std::exp
            : ON_UuidIsNil(product) ? std::unexpected{Refusal::Invalid}
                                    : std::expected<std::unique_ptr<RasmRhinoSession>, Refusal>{std::make_unique<RasmRhinoSession>(RasmRhinoSession{
                                          .widgets = std::make_shared<widgets::State>(product),
-                                         .input = std::make_shared<input::State>(),
+                                         .input = std::make_unique<input::State>(),
                                          .ui = std::make_shared<ui::State>(),
                                          .events = std::make_unique<events::State>(product),
                                          .display = std::make_unique<display::State>(),

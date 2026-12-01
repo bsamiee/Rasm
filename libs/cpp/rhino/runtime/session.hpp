@@ -38,7 +38,7 @@ class State;
 
 struct RasmRhinoSession {
     std::shared_ptr<rasm::rhino::widgets::State> widgets;
-    std::shared_ptr<rasm::rhino::input::State> input;
+    std::unique_ptr<rasm::rhino::input::State> input;
     std::shared_ptr<rasm::rhino::ui::State> ui;
     std::unique_ptr<rasm::rhino::events::State> events;
     std::unique_ptr<rasm::rhino::display::State> display;
