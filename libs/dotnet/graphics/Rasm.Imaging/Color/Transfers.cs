@@ -55,7 +55,7 @@ public abstract partial record Transfer : IConvertible<string> {
         Named.TryGetValue(value, out Transfer? named) ? named
             : value.Split(':') switch {
                 [GammaForm, .. { Length: 1 or 2 } levels] => toSeq(levels).Traverse(Number<float>).As().Bind(static read => Gamma.Of(read[0], read.Tail.Head.IfNone(0f))).Map(static Transfer (gamma) => gamma),
-                [PqForm, .. { Length: 1 or 2 } levels] => from range in Display(levels) from displayed in Displayed(range) select (Transfer)new Pq(displayed),
+                [PqForm, .. { Length: 1 or 2 } levels] => from range in Display(levels) from pq in Pq.Of(range) select (Transfer)pq,
                 [HlgForm, .. { Length: 1 or 2 } levels] => from range in Display(levels) from hlg in Hlg.Of(range) select (Transfer)hlg,
                 _ => Fault.Of(ImagingReason.UnknownFormat, value),
             };
@@ -100,13 +100,15 @@ public abstract partial record Transfer : IConvertible<string> {
     }
 
     public sealed record Pq : Transfer {
-        internal Pq(DynamicRange range) => Luminance = (range.WhiteLuminance, range.MaxLuminance);
+        private Pq(DynamicRange range) => Luminance = (range.WhiteLuminance, range.MaxLuminance);
 
         public static Pq High { get; } = new(DynamicRange.High);
+
+        public static Fin<Pq> Of(DynamicRange range) => Displayed(range).Map(static displayed => new Pq(displayed));
     }
 
     public sealed record Hlg : Transfer {
-        internal Hlg(DynamicRange range) => Luminance = (range.WhiteLuminance, range.MaxLuminance);
+        private Hlg(DynamicRange range) => Luminance = (range.WhiteLuminance, range.MaxLuminance);
 
         public static Hlg High { get; } = new(DynamicRange.High);
 

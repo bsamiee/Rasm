@@ -25,7 +25,7 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
         Encoding.Transfer is Transfer.Pq signal && (source > Peak || black is not 0f) ? new ColorTransform.Eetf(source, Peak, black, kneeOffset, signal) : None;
 }
 
-public sealed partial record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Steps, Option<ColorEncoding> Signal) {
+public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Steps, Option<ColorEncoding> Signal) {
 
     // --- [FORMATION]
 
@@ -62,6 +62,10 @@ public sealed partial record ViewTransform(ColorEncoding Scene, Seq<ColorTransfo
     // --- [CURVES]
 
     public static ViewTransform PbrNeutral { get; } = Of(new(Gamut.StandardRgb, new Transfer.Linear()), new ColorTransform.PbrNeutral());
+
+    public static Fin<ViewTransform> Aces(DisplayDevice device) =>
+        AcesRendering.Of(device).Map(rendering => new ViewTransform(
+            new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), [new ColorTransform.Aces(rendering)], Some(new ColorEncoding(device.LimitingGamut, new Transfer.Linear()))));
 
     public static Fin<ViewTransform> Curve(Gamut basis, ToneCurveShape shape, float preserveHue = 1f, float purity = 0f, Vector3 inset = default, Vector3 rotation = default) =>
         (basis.Inset(inset, rotation), basis.Inset(purity * inset, rotation)).Apply((rendering, recovery) => new ColorEncoding(basis, new Transfer.Linear()) switch {

@@ -25,6 +25,9 @@ public sealed partial record Gamut : IConvertible<string> {
     private Gamut(RgbConfiguration rgb) {
         Configuration = new(rgb);
         ToXyz = Columns(Configuration, ColourSpace.RgbLinear, Configuration, ColourSpace.Xyz);
+        Luminance = new Configuration(rgb, new XyzConfiguration(rgb.WhitePoint)) switch {
+            var own => Columns(own, ColourSpace.RgbLinear, own, ColourSpace.Xyz) switch { var native => new Vector3(native.M12, native.M22, native.M32) },
+        };
         primaries = Vector256.Create<float>([.. Coordinates(rgb.ChromaticityR, rgb.ChromaticityG, rgb.ChromaticityB, rgb.WhitePoint).Map(static coordinate => (float)coordinate)]);
     }
 
@@ -35,7 +38,7 @@ public sealed partial record Gamut : IConvertible<string> {
     public Configuration Configuration { get; }
     public RgbConfiguration Rgb => Configuration.Rgb;
     public Matrix4x4 ToXyz { get; }
-    public Vector3 Luminance => new(ToXyz.M12, ToXyz.M22, ToXyz.M32);
+    public Vector3 Luminance { get; }
 
     public bool Equals([NotNullWhen(true)] Gamut? other) => other is not null && primaries == other.primaries;
 

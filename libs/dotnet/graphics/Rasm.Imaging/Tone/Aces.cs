@@ -23,9 +23,3 @@ public sealed record AcesRendering {
 
     private static Fin<Gamut> Cone(Gamut gamut) => Gamut.Of(new(0.8336d, 0.1735d), new(2.3854d, -1.4659d), new(0.087d, -0.125d), gamut.Rgb.WhitePoint);
 }
-
-public sealed partial record ViewTransform {
-    public static Fin<ViewTransform> Aces(DisplayDevice device) =>
-        AcesRendering.Of(device).Map(rendering => new ViewTransform(
-            new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), [new ColorTransform.Aces(rendering)], Some(new ColorEncoding(device.LimitingGamut, new Transfer.Linear()))));
-}
