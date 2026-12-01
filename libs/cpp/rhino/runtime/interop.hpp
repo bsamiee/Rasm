@@ -27,8 +27,8 @@ namespace rasm::rhino {
 template <typename Unit, typename Code>
 using Conversion = auto(int, const Unit*, int, Code*, int, unsigned int*, unsigned int, ON__UINT32, const Unit**) -> int;
 
-template <typename Face, typename Sdk>
-concept SameLayout = sizeof(Face) == sizeof(Sdk) && alignof(Face) == alignof(Sdk) && std::is_trivially_copyable_v<Face>;
+template <typename Interface, typename Sdk>
+concept SameLayout = sizeof(Interface) == sizeof(Sdk) && alignof(Interface) == alignof(Sdk) && std::is_trivially_copyable_v<Interface>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -123,29 +123,29 @@ auto modify(std::unique_ptr<Geometry> geometry, Modify modification) -> std::exp
     return geometry != nullptr && std::invoke(modification, *geometry) ? std::expected<std::unique_ptr<ON_Geometry>, Refusal>{std::move(geometry)} : std::unexpected{Refusal::Declined};
 }
 
-inline auto point_of(const RasmRhinoPoint& face) -> std::expected<ON_3dPoint, Refusal> { return check(std::bit_cast<ON_3dPoint>(face)); }
+inline auto point_of(const RasmRhinoPoint& point) -> std::expected<ON_3dPoint, Refusal> { return check(std::bit_cast<ON_3dPoint>(point)); }
 
 inline auto points_of(std::span<const RasmRhinoPoint> points) -> std::expected<std::vector<ON_3dPoint>, Refusal> { return decode_each(points, point_of); }
 
-inline auto plane_of(const RasmRhinoPlane& face) -> std::expected<ON_Plane, Refusal> {
-    ON_Plane plane;
-    plane.origin = std::bit_cast<ON_3dPoint>(face.origin);
-    plane.xaxis = std::bit_cast<ON_3dVector>(face.xaxis);
-    plane.yaxis = std::bit_cast<ON_3dVector>(face.yaxis);
-    plane.zaxis = std::bit_cast<ON_3dVector>(face.zaxis);
-    return plane.UpdateEquation() && plane.IsValid() ? std::expected<ON_Plane, Refusal>{plane} : std::unexpected{Refusal::Invalid};
+inline auto plane_of(const RasmRhinoPlane& plane) -> std::expected<ON_Plane, Refusal> {
+    ON_Plane decoded;
+    decoded.origin = std::bit_cast<ON_3dPoint>(plane.origin);
+    decoded.xaxis = std::bit_cast<ON_3dVector>(plane.xaxis);
+    decoded.yaxis = std::bit_cast<ON_3dVector>(plane.yaxis);
+    decoded.zaxis = std::bit_cast<ON_3dVector>(plane.zaxis);
+    return decoded.UpdateEquation() && decoded.IsValid() ? std::expected<ON_Plane, Refusal>{decoded} : std::unexpected{Refusal::Invalid};
 }
 
-inline auto line_of(const RasmRhinoLine& face) -> std::expected<ON_Line, Refusal> { return check(ON_Line{std::bit_cast<ON_3dPoint>(face.from), std::bit_cast<ON_3dPoint>(face.to)}); }
+inline auto line_of(const RasmRhinoLine& line) -> std::expected<ON_Line, Refusal> { return check(ON_Line{std::bit_cast<ON_3dPoint>(line.from), std::bit_cast<ON_3dPoint>(line.to)}); }
 
-template <typename Shape, typename Face>
-    requires requires(Shape& shape, const Face& face) {
-        plane_of(face.plane);
+template <typename Shape, typename Radial>
+    requires requires(Shape& shape, const Radial& radial) {
+        plane_of(radial.plane);
         shape.plane = ON_Plane{};
-        shape.radius = face.radius;
+        shape.radius = radial.radius;
     }
-auto radial_of(const Face& face) -> std::expected<Shape, Refusal> {
-    return plane_of(face.plane).and_then([radius = face.radius](const ON_Plane& plane) {
+auto radial_of(const Radial& radial) -> std::expected<Shape, Refusal> {
+    return plane_of(radial.plane).and_then([radius = radial.radius](const ON_Plane& plane) {
         Shape shape;
         shape.plane = plane;
         shape.radius = radius;
@@ -153,26 +153,26 @@ auto radial_of(const Face& face) -> std::expected<Shape, Refusal> {
     });
 }
 
-inline auto circle_of(const RasmRhinoCircle& face) -> std::expected<ON_Circle, Refusal> { return radial_of<ON_Circle>(face); }
+inline auto circle_of(const RasmRhinoCircle& circle) -> std::expected<ON_Circle, Refusal> { return radial_of<ON_Circle>(circle); }
 
-inline auto arc_of(const RasmRhinoArc& face) -> std::expected<ON_Arc, Refusal> {
-    return radial_of<ON_Circle>(face).and_then([angle = std::bit_cast<ON_Interval>(face.angle)](const ON_Circle& circle) { return check(ON_Arc{circle, angle}); });
+inline auto arc_of(const RasmRhinoArc& arc) -> std::expected<ON_Arc, Refusal> {
+    return radial_of<ON_Circle>(arc).and_then([angle = std::bit_cast<ON_Interval>(arc.angle)](const ON_Circle& circle) { return check(ON_Arc{circle, angle}); });
 }
 
-inline auto sphere_of(const RasmRhinoSphere& face) -> std::expected<ON_Sphere, Refusal> { return radial_of<ON_Sphere>(face); }
+inline auto sphere_of(const RasmRhinoSphere& sphere) -> std::expected<ON_Sphere, Refusal> { return radial_of<ON_Sphere>(sphere); }
 
-inline auto cylinder_of(const RasmRhinoCylinder& face) -> std::expected<ON_Cylinder, Refusal> {
-    return circle_of(face.circle).and_then([&face](const ON_Circle& circle) {
-        ON_Cylinder cylinder;
-        cylinder.circle = circle;
-        cylinder.height[0] = face.height1;
-        cylinder.height[1] = face.height2;
-        return check(cylinder);
+inline auto cylinder_of(const RasmRhinoCylinder& cylinder) -> std::expected<ON_Cylinder, Refusal> {
+    return circle_of(cylinder.circle).and_then([&cylinder](const ON_Circle& circle) {
+        ON_Cylinder decoded;
+        decoded.circle = circle;
+        decoded.height[0] = cylinder.height1;
+        decoded.height[1] = cylinder.height2;
+        return check(decoded);
     });
 }
 
-inline auto color_of(RasmRhinoColor face) -> ON_Color {
-    const auto channel = [argb = face.argb](std::uint32_t shift) { return static_cast<int>((argb >> shift) & 0xFFU); };
+inline auto color_of(RasmRhinoColor color) -> ON_Color {
+    const auto channel = [argb = color.argb](std::uint32_t shift) { return static_cast<int>((argb >> shift) & 0xFFU); };
     return ON_Color{channel(16U), channel(8U), channel(0U), 255 - channel(24U)};
 }
 

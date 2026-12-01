@@ -87,28 +87,28 @@ public sealed record GumballAppearance {
     ];
 
     private static readonly Seq<(RasmRhinoGumballFieldFlagBits Bit, Func<GumballAppearance, RasmRhinoGumballAppearance, Option<RasmRhinoGumballAppearance>> Write)> Fields = [
-        (RasmRhinoGumballFieldFlagBits.CutAxis, static (appearance, face) => appearance.CutAxes.Map(axes => face with { cut_axis = (sbyte)axes.Mask })),
-        (RasmRhinoGumballFieldFlagBits.ExtendAxis, static (appearance, face) => appearance.ExtendAxis.Map(axis => face with { extend_axis = (sbyte)axis })),
-        (RasmRhinoGumballFieldFlagBits.FreeTranslate, static (appearance, face) => appearance.FreeTranslate.Map(mode => face with { free_translate = mode })),
-        (RasmRhinoGumballFieldFlagBits.XAxisColor, static (appearance, face) => appearance.XAxisColor.Map(color => face with { x_axis_color = Argb(color) })),
-        (RasmRhinoGumballFieldFlagBits.YAxisColor, static (appearance, face) => appearance.YAxisColor.Map(color => face with { y_axis_color = Argb(color) })),
-        (RasmRhinoGumballFieldFlagBits.ZAxisColor, static (appearance, face) => appearance.ZAxisColor.Map(color => face with { z_axis_color = Argb(color) })),
-        (RasmRhinoGumballFieldFlagBits.MenuBallColor, static (appearance, face) => appearance.MenuBallColor.Map(color => face with { menu_ball_color = Argb(color) })),
-        (RasmRhinoGumballFieldFlagBits.Radius, static (appearance, face) => appearance.Radius.Map(size => face with { radius = size })),
-        (RasmRhinoGumballFieldFlagBits.TipLength, static (appearance, face) => appearance.TipLength.Map(size => face with { tip_length = size })),
-        (RasmRhinoGumballFieldFlagBits.TipWidth, static (appearance, face) => appearance.TipWidth.Map(size => face with { tip_width = size })),
-        (RasmRhinoGumballFieldFlagBits.ScaleHandleSize, static (appearance, face) => appearance.ScaleHandleSize.Map(size => face with { scale_handle_size = size })),
-        (RasmRhinoGumballFieldFlagBits.PlaneLocation, static (appearance, face) => appearance.PlaneLocation.Map(size => face with { plane_location = size })),
-        (RasmRhinoGumballFieldFlagBits.PlaneSize, static (appearance, face) => appearance.PlaneSize.Map(size => face with { plane_size = size })),
-        (RasmRhinoGumballFieldFlagBits.AxisThickness, static (appearance, face) => appearance.AxisThickness.Map(size => face with { axis_thickness = size })),
-        (RasmRhinoGumballFieldFlagBits.ArcThickness, static (appearance, face) => appearance.ArcThickness.Map(size => face with { arc_thickness = size })),
-        (RasmRhinoGumballFieldFlagBits.MenuBallLocation, static (appearance, face) => appearance.MenuBallLocation.Map(size => face with { menu_ball_location = size })),
-        (RasmRhinoGumballFieldFlagBits.MenuBallSize, static (appearance, face) => appearance.MenuBallSize.Map(size => face with { menu_ball_size = size })),
-        (RasmRhinoGumballFieldFlagBits.PlaneVisibilityAngle, static (appearance, face) => appearance.PlaneVisibilityAngle.Map(degrees => face with { plane_visibility_angle = degrees })),
-        (RasmRhinoGumballFieldFlagBits.ExtrudeBallSize, static (appearance, face) => appearance.ExtrudeBallSize.Map(size => face with { extrude_ball_size = size })),
+        (RasmRhinoGumballFieldFlagBits.CutAxis, static (appearance, lowered) => appearance.CutAxes.Map(axes => lowered with { cut_axis = (sbyte)axes.Mask })),
+        (RasmRhinoGumballFieldFlagBits.ExtendAxis, static (appearance, lowered) => appearance.ExtendAxis.Map(axis => lowered with { extend_axis = (sbyte)axis })),
+        (RasmRhinoGumballFieldFlagBits.FreeTranslate, static (appearance, lowered) => appearance.FreeTranslate.Map(mode => lowered with { free_translate = mode })),
+        (RasmRhinoGumballFieldFlagBits.XAxisColor, static (appearance, lowered) => appearance.XAxisColor.Map(color => lowered with { x_axis_color = Argb(color) })),
+        (RasmRhinoGumballFieldFlagBits.YAxisColor, static (appearance, lowered) => appearance.YAxisColor.Map(color => lowered with { y_axis_color = Argb(color) })),
+        (RasmRhinoGumballFieldFlagBits.ZAxisColor, static (appearance, lowered) => appearance.ZAxisColor.Map(color => lowered with { z_axis_color = Argb(color) })),
+        (RasmRhinoGumballFieldFlagBits.MenuBallColor, static (appearance, lowered) => appearance.MenuBallColor.Map(color => lowered with { menu_ball_color = Argb(color) })),
+        (RasmRhinoGumballFieldFlagBits.Radius, static (appearance, lowered) => appearance.Radius.Map(size => lowered with { radius = size })),
+        (RasmRhinoGumballFieldFlagBits.TipLength, static (appearance, lowered) => appearance.TipLength.Map(size => lowered with { tip_length = size })),
+        (RasmRhinoGumballFieldFlagBits.TipWidth, static (appearance, lowered) => appearance.TipWidth.Map(size => lowered with { tip_width = size })),
+        (RasmRhinoGumballFieldFlagBits.ScaleHandleSize, static (appearance, lowered) => appearance.ScaleHandleSize.Map(size => lowered with { scale_handle_size = size })),
+        (RasmRhinoGumballFieldFlagBits.PlaneLocation, static (appearance, lowered) => appearance.PlaneLocation.Map(size => lowered with { plane_location = size })),
+        (RasmRhinoGumballFieldFlagBits.PlaneSize, static (appearance, lowered) => appearance.PlaneSize.Map(size => lowered with { plane_size = size })),
+        (RasmRhinoGumballFieldFlagBits.AxisThickness, static (appearance, lowered) => appearance.AxisThickness.Map(size => lowered with { axis_thickness = size })),
+        (RasmRhinoGumballFieldFlagBits.ArcThickness, static (appearance, lowered) => appearance.ArcThickness.Map(size => lowered with { arc_thickness = size })),
+        (RasmRhinoGumballFieldFlagBits.MenuBallLocation, static (appearance, lowered) => appearance.MenuBallLocation.Map(size => lowered with { menu_ball_location = size })),
+        (RasmRhinoGumballFieldFlagBits.MenuBallSize, static (appearance, lowered) => appearance.MenuBallSize.Map(size => lowered with { menu_ball_size = size })),
+        (RasmRhinoGumballFieldFlagBits.PlaneVisibilityAngle, static (appearance, lowered) => appearance.PlaneVisibilityAngle.Map(degrees => lowered with { plane_visibility_angle = degrees })),
+        (RasmRhinoGumballFieldFlagBits.ExtrudeBallSize, static (appearance, lowered) => appearance.ExtrudeBallSize.Map(size => lowered with { extrude_ball_size = size })),
     ];
 
-    internal RasmRhinoGumballAppearance Face =>
+    internal RasmRhinoGumballAppearance Lowered =>
         Fields.Fold(
             new RasmRhinoGumballAppearance { shown = Stated(this, enabled: true), hidden = Stated(this, enabled: false) },
             (held, row) => row.Write(this, held).Map(written => written with { stated = written.stated | row.Bit }).IfNone(held));
@@ -305,7 +305,7 @@ public static class Gizmos {
     [SupportedOSPlatform("macos27.0")]
     public static unsafe IO<(Transform Moved, GumballFrame Frame, GumballMode Mode)> Gumball(RhinoDoc doc, GumballFrame frame, Seq<Guid> objects, GumballAppearance appearance) =>
         Native.Call<RasmRhinoGumballDrag>((doc.RuntimeSerialNumber, objects), (_, drag) => {
-            RasmRhinoGumballAppearance lowered = appearance.Face;
+            RasmRhinoGumballAppearance lowered = appearance.Lowered;
             Guid[] ids = [.. objects];
             *drag = new RasmRhinoGumballDrag { frame = Lowered(frame) };
             fixed (Guid* id = ids)
@@ -335,5 +335,5 @@ public static class Gizmos {
     private static RasmRhinoGumballFrame Lowered(GumballFrame frame) =>
         new() { plane = frame.Plane, scale_grip_distance = frame.ScaleGripDistance, scale_mode = frame.ScaleMode };
 
-    private static GumballFrame Raised(RasmRhinoGumballFrame face) => new() { Plane = face.plane, ScaleGripDistance = face.scale_grip_distance, ScaleMode = face.scale_mode };
+    private static GumballFrame Raised(RasmRhinoGumballFrame frame) => new() { Plane = frame.plane, ScaleGripDistance = frame.scale_grip_distance, ScaleMode = frame.scale_mode };
 }

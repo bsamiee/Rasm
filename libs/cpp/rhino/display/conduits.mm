@@ -208,38 +208,38 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto lighting_of(const RasmRhinoConduit& face) -> std::expected<std::optional<Lighting>, Refusal> {
-    return face.lights == nullptr ? std::expected<std::optional<Lighting>, Refusal>{std::nullopt}
-                                  : build_from(
-                                        [](const std::vector<ON_Light>& lights, ELightingScheme scheme) {
-                                            ON_ObjectArray<ON_Light> held{lights.size()};
-                                            held.Append(static_cast<int>(lights.size()), lights.data());
-                                            return std::optional<Lighting>{Lighting{.lights = std::move(held), .scheme = scheme}};
-                                        },
-                                        light_list_of(*static_cast<const ON_SimpleArray<ON_Geometry*>*>(face.lights)),
-                                        enumerator_of<LS_NONE, LS_DEFAULT_LIGHTING, LS_SCENE_LIGHTING, LS_CUSTOM_LIGHTING, LS_AMBIENT_OCCLUSION>(static_cast<ELightingScheme>(face.lighting)));
+auto lighting_of(const RasmRhinoConduit& conduit) -> std::expected<std::optional<Lighting>, Refusal> {
+    return conduit.lights == nullptr ? std::expected<std::optional<Lighting>, Refusal>{std::nullopt}
+                                     : build_from(
+                                           [](const std::vector<ON_Light>& lights, ELightingScheme scheme) {
+                                               ON_ObjectArray<ON_Light> held{lights.size()};
+                                               held.Append(static_cast<int>(lights.size()), lights.data());
+                                               return std::optional<Lighting>{Lighting{.lights = std::move(held), .scheme = scheme}};
+                                           },
+                                           light_list_of(*static_cast<const ON_SimpleArray<ON_Geometry*>*>(conduit.lights)),
+                                           enumerator_of<LS_NONE, LS_DEFAULT_LIGHTING, LS_SCENE_LIGHTING, LS_CUSTOM_LIGHTING, LS_AMBIENT_OCCLUSION>(static_cast<ELightingScheme>(conduit.lighting)));
 }
 
-auto space_of(RasmRhinoActiveSpace face) -> std::expected<ON::active_space, Refusal> {
-    const ON::active_space space = ON::ActiveSpace(face);
-    return std::cmp_equal(std::to_underlying(space), face) ? std::expected<ON::active_space, Refusal>{space} : std::unexpected{Refusal::Invalid};
+auto space_of(RasmRhinoActiveSpace active_space) -> std::expected<ON::active_space, Refusal> {
+    const ON::active_space space = ON::ActiveSpace(active_space);
+    return std::cmp_equal(std::to_underlying(space), active_space) ? std::expected<ON::active_space, Refusal>{space} : std::unexpected{Refusal::Invalid};
 }
 
-auto conduit_of(const std::shared_ptr<State>& state, RasmRhinoHandle list, const RasmRhinoConduit& face) -> std::expected<std::unique_ptr<Host>, Refusal> {
-    const auto viewport = std::bit_cast<ON_UUID>(face.viewport);
+auto conduit_of(const std::shared_ptr<State>& state, RasmRhinoHandle list, const RasmRhinoConduit& conduit) -> std::expected<std::unique_ptr<Host>, Refusal> {
+    const auto viewport = std::bit_cast<ON_UUID>(conduit.viewport);
     return build_from(
         [&state, list](std::optional<const CRhinoViewport&> bound, std::optional<unsigned int> document, std::optional<Lighting> lighting, ON::active_space space, RasmRhinoConduitFlags flags)
             -> std::unique_ptr<Host> {
             return std::make_unique<Conduit>(
                 state, list, std::move(lighting), bound, document, space, has_flag(flags, RasmRhinoConduitFlagBitsExclusive), has_flag(flags, RasmRhinoConduitFlagBitsExtents));
         },
-        ON_UuidIsNil(viewport) ? require(!has_flag(face.flags, RasmRhinoConduitFlagBitsExclusive), Refusal::Invalid).transform([] { return std::optional<const CRhinoViewport&>{}; })
+        ON_UuidIsNil(viewport) ? require(!has_flag(conduit.flags, RasmRhinoConduitFlagBitsExclusive), Refusal::Invalid).transform([] { return std::optional<const CRhinoViewport&>{}; })
                                : present(CRhinoViewport::FromViewportId(viewport), Refusal::Missing).transform([](const CRhinoViewport& found) { return std::optional<const CRhinoViewport&>{found}; }),
-        face.document == CRhinoDoc::NullRuntimeSerialNumber ? std::expected<std::optional<unsigned int>, Refusal>{std::nullopt}
-                                                            : document_of(face.document).transform([](const CRhinoDoc& document) { return std::optional{document.RuntimeSerialNumber()}; }),
-        lighting_of(face),
-        space_of(face.space),
-        flag_set_of<RasmRhinoConduitFlagBitsExclusive, RasmRhinoConduitFlagBitsExtents>(face.flags));
+        conduit.document == CRhinoDoc::NullRuntimeSerialNumber ? std::expected<std::optional<unsigned int>, Refusal>{std::nullopt}
+                                                               : document_of(conduit.document).transform([](const CRhinoDoc& document) { return std::optional{document.RuntimeSerialNumber()}; }),
+        lighting_of(conduit),
+        space_of(conduit.space),
+        flag_set_of<RasmRhinoConduitFlagBitsExclusive, RasmRhinoConduitFlagBitsExtents>(conduit.flags));
 }
 
 }

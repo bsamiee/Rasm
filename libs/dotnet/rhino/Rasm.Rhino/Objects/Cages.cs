@@ -23,7 +23,7 @@ public abstract partial record LocalizerShape {
 }
 
 public sealed record CageLocalizer(LocalizerShape Shape, double SupportDistance, double FalloffDistance) {
-    internal RasmRhinoLocalizer Face =>
+    internal RasmRhinoLocalizer Lowered =>
         Shape.Switch<(RasmRhinoLocalizerKind Kind, RasmRhinoLocalizerShape Shape)>(
             control: static _ => (RasmRhinoLocalizerKind.Control, default),
             sphere: static sphere => (RasmRhinoLocalizerKind.Sphere, new RasmRhinoLocalizerShape { center = sphere.Center }),
@@ -57,9 +57,9 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
 
     [SupportedOSPlatform("macos27.0")]
     public unsafe IO<Guid> Set(RhinoDoc doc, Option<Guid> replaced) =>
-        from face in IO.lift(Lower)
+        from lowered in IO.lift(Lower)
         from id in Native.Call<Guid>((doc.RuntimeSerialNumber, replaced), (_, placed) =>
-            NativeMethods.rasm_rhino_document_cage_set(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = Conversions.Unset(replaced) }, face, placed))
+            NativeMethods.rasm_rhino_document_cage_set(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = Conversions.Unset(replaced) }, lowered, placed))
         select id;
 
     [SupportedOSPlatform("macos27.0")]
@@ -75,24 +75,24 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
 
     [SupportedOSPlatform("macos27.0")]
     public unsafe IO<MorphControl> ToMorphControl(Seq<CageLocalizer> localizers) =>
-        from face in IO.lift(Lower)
+        from lowered in IO.lift(Lower)
         from control in Native.Made<MorphControl>(this, (_, made) => {
-            RasmRhinoLocalizer[] rows = [.. localizers.Map(static localizer => localizer.Face)];
+            RasmRhinoLocalizer[] rows = [.. localizers.Map(static localizer => localizer.Lowered)];
             fixed (RasmRhinoLocalizer* first = rows)
-                return NativeMethods.rasm_rhino_document_morph_control_create(face, first, (nuint)rows.Length, (void**)made);
+                return NativeMethods.rasm_rhino_document_morph_control_create(lowered, first, (nuint)rows.Length, (void**)made);
         })
         select control;
 
-    // --- [FACE]
+    // --- [LOWERING]
 
-    internal static CageDefinition Raised(RasmRhinoCage face) =>
-        new(toSeq(((ReadOnlySpan<Point3d>)face.box_corners).ToArray()), new(face.order[0], face.cv_count[0]), new(face.order[1], face.cv_count[1]), new(face.order[2], face.cv_count[2]));
+    internal static CageDefinition Raised(RasmRhinoCage cage) =>
+        new(toSeq(((ReadOnlySpan<Point3d>)cage.box_corners).ToArray()), new(cage.order[0], cage.cv_count[0]), new(cage.order[1], cage.cv_count[1]), new(cage.order[2], cage.cv_count[2]));
 
     private Fin<RasmRhinoCage> Lower() {
-        RasmRhinoCage face = default;
-        (face.order[0], face.order[1], face.order[2]) = (R.Order, S.Order, T.Order);
-        (face.cv_count[0], face.cv_count[1], face.cv_count[2]) = (R.PointCount, S.PointCount, T.PointCount);
-        return Corners.AsSpan().TryCopyTo(face.box_corners) && Corners.Count == ((ReadOnlySpan<Point3d>)face.box_corners).Length ? face : Fault.Of(RhinoReason.Invalid, Corners.Count);
+        RasmRhinoCage cage = default;
+        (cage.order[0], cage.order[1], cage.order[2]) = (R.Order, S.Order, T.Order);
+        (cage.cv_count[0], cage.cv_count[1], cage.cv_count[2]) = (R.PointCount, S.PointCount, T.PointCount);
+        return Corners.AsSpan().TryCopyTo(cage.box_corners) && Corners.Count == ((ReadOnlySpan<Point3d>)cage.box_corners).Length ? cage : Fault.Of(RhinoReason.Invalid, Corners.Count);
     }
 }
 
@@ -101,12 +101,12 @@ public sealed record CageState(CageDefinition Definition, Seq<ControlPoint> Poin
     public static unsafe IO<CageState> Read(GeometryBase cage) =>
         (from points in use(static () => new SimpleArrayPoint3d())
          from weights in use(static () => new SimpleArrayDouble())
-         from face in Native.Call<RasmRhinoCage>(cage.ObjectType, (_, read) => {
+         from definition in Native.Call<RasmRhinoCage>(cage.ObjectType, (_, read) => {
              RasmRhinoStatus status = NativeMethods.rasm_rhino_document_cage_read((void*)Interop.NativeGeometryConstPointer(cage), read, (void*)points.NonConstPointer(), (void*)weights.NonConstPointer());
              GC.KeepAlive(cage);
              return status;
          })
          select new CageState(
-             CageDefinition.Raised(face),
+             CageDefinition.Raised(definition),
              toSeq(points.ToArray().Zip(weights.ToArray(), static (location, weight) => new ControlPoint(location, weight))).Strict())).Bracket();
 }

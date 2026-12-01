@@ -40,15 +40,15 @@ struct Channel {
 // --- [TABLES] --------------------------------------------------------------------------
 
 constexpr auto queries = std::to_array<Row<RasmRhinoFrameFlagBits, Query>>({
-    {.face = RasmRhinoFrameFlagBitsObjectsShouldDrawWires, .sdk = &CRhinoDisplayPipeline::ObjectsShouldDrawWires},
-    {.face = RasmRhinoFrameFlagBitsObjectsShouldDrawShadedMeshes, .sdk = &CRhinoDisplayPipeline::ObjectsShouldDrawShadedMeshes},
-    {.face = RasmRhinoFrameFlagBitsObjectsShouldDrawSilhouetteHighlights, .sdk = &CRhinoDisplayPipeline::ObjectsShouldDrawSilhouetteHightlights},
-    {.face = RasmRhinoFrameFlagBitsInHiddenLinePass, .sdk = &CRhinoDisplayPipeline::InHiddenLinePass},
-    {.face = RasmRhinoFrameFlagBitsSilhouetteAttrIsOn, .sdk = &CRhinoDisplayPipeline::SilhouetteAttrIsOn},
-    {.face = RasmRhinoFrameFlagBitsTechPreProcessingObjects, .sdk = &CRhinoDisplayPipeline::TechPreProcessingObjects},
-    {.face = RasmRhinoFrameFlagBitsTechPreProcessingVisibleMeshes, .sdk = &CRhinoDisplayPipeline::TechPreProcessingVisibleMeshes},
-    {.face = RasmRhinoFrameFlagBitsTechDrawingHiddenLines, .sdk = &CRhinoDisplayPipeline::TechDrawingHiddenLines},
-    {.face = RasmRhinoFrameFlagBitsTechDrawingNonTechObjects, .sdk = &CRhinoDisplayPipeline::TechDrawingNonTechObjects},
+    {.encoded = RasmRhinoFrameFlagBitsObjectsShouldDrawWires, .decoded = &CRhinoDisplayPipeline::ObjectsShouldDrawWires},
+    {.encoded = RasmRhinoFrameFlagBitsObjectsShouldDrawShadedMeshes, .decoded = &CRhinoDisplayPipeline::ObjectsShouldDrawShadedMeshes},
+    {.encoded = RasmRhinoFrameFlagBitsObjectsShouldDrawSilhouetteHighlights, .decoded = &CRhinoDisplayPipeline::ObjectsShouldDrawSilhouetteHightlights},
+    {.encoded = RasmRhinoFrameFlagBitsInHiddenLinePass, .decoded = &CRhinoDisplayPipeline::InHiddenLinePass},
+    {.encoded = RasmRhinoFrameFlagBitsSilhouetteAttrIsOn, .decoded = &CRhinoDisplayPipeline::SilhouetteAttrIsOn},
+    {.encoded = RasmRhinoFrameFlagBitsTechPreProcessingObjects, .decoded = &CRhinoDisplayPipeline::TechPreProcessingObjects},
+    {.encoded = RasmRhinoFrameFlagBitsTechPreProcessingVisibleMeshes, .decoded = &CRhinoDisplayPipeline::TechPreProcessingVisibleMeshes},
+    {.encoded = RasmRhinoFrameFlagBitsTechDrawingHiddenLines, .decoded = &CRhinoDisplayPipeline::TechDrawingHiddenLines},
+    {.encoded = RasmRhinoFrameFlagBitsTechDrawingNonTechObjects, .decoded = &CRhinoDisplayPipeline::TechDrawingNonTechObjects},
 });
 
 constexpr auto channels = std::to_array<Channel>({
@@ -59,9 +59,9 @@ constexpr auto channels = std::to_array<Channel>({
 });
 
 constexpr Correspondence color_formats{
-    Row{.face = CRhinoDisplayEngine::EDynamicRange::DR_STANDARD, .sdk = MTLPixelFormatRGBA8Unorm},
-    Row{.face = CRhinoDisplayEngine::EDynamicRange::DR_MEDIUM, .sdk = MTLPixelFormatRGBA16Float},
-    Row{.face = CRhinoDisplayEngine::EDynamicRange::DR_HIGH, .sdk = MTLPixelFormatRGBA32Float},
+    Row{.encoded = CRhinoDisplayEngine::EDynamicRange::DR_STANDARD, .decoded = MTLPixelFormatRGBA8Unorm},
+    Row{.encoded = CRhinoDisplayEngine::EDynamicRange::DR_MEDIUM, .decoded = MTLPixelFormatRGBA16Float},
+    Row{.encoded = CRhinoDisplayEngine::EDynamicRange::DR_HIGH, .decoded = MTLPixelFormatRGBA32Float},
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -151,7 +151,7 @@ auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> RasmRhinoFra
                            queries,
                            flag_of(thickness.has_value(), RasmRhinoFrameFlagBitsThickDisplayActive)
                                | flag_of(pipeline.IsDisplayPrecisionErrorGreaterThan(tolerance), RasmRhinoFrameFlagBitsDisplayPrecisionErrorGreater),
-                           [&pipeline](RasmRhinoFrameFlags flags, const Row<RasmRhinoFrameFlagBits, Query>& query) { return flags | flag_of(std::invoke(query.sdk, pipeline), query.face); }),
+                           [&pipeline](RasmRhinoFrameFlags flags, const Row<RasmRhinoFrameFlagBits, Query>& query) { return flags | flag_of(std::invoke(query.decoded, pipeline), query.encoded); }),
                    });
 }
 

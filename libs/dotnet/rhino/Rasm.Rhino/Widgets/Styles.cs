@@ -105,7 +105,7 @@ public sealed partial class WidgetStyleState {
     public static readonly WidgetStyleState Disabled = new(RasmRhinoStyleState.Disabled);
     public static readonly WidgetStyleState Faulted = new(RasmRhinoStyleState.Faulted);
 
-    internal RasmRhinoStyleState Face { get; }
+    internal RasmRhinoStyleState Lowered { get; }
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -472,7 +472,7 @@ internal static class Styles {
         internal Fin<RasmRhinoStyle> Style(WidgetStyle style, StyleEnvironment environment, Unicolour on) =>
             (style with { States = HashMap<WidgetStyleState, WidgetStyle>() }) switch {
                 var idle => (
-                    (State: RasmRhinoStyleState.Idle, Style: idle).Cons(toSeq(WidgetStyleState.Items).Map(state => (State: state.Face, Style: idle.Combine(style.States.Find(state).IfNone(WidgetStyle.Empty)))))
+                    (State: RasmRhinoStyleState.Idle, Style: idle).Cons(toSeq(WidgetStyleState.Items).Map(state => (State: state.Lowered, Style: idle.Combine(style.States.Find(state).IfNone(WidgetStyle.Empty)))))
                         .Traverse(entered => list.Surface(idle, entered.Style, entered.State, environment, on).Map(surface => (entered.State, Surface: surface)))
                         .As(),
                     list.Paint(style.Preview, None, environment, on, Floor(environment, 4.5d), opaque: false))

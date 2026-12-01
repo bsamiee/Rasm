@@ -79,7 +79,7 @@ public sealed partial class AliasChange {
     public static readonly AliasChange Sorted = new(RasmRhinoAliasEvent.Sorted);
     public static readonly AliasChange Current = new(RasmRhinoAliasEvent.Current);
 
-    internal RasmRhinoAliasEvent Face { get; }
+    internal RasmRhinoAliasEvent Lowered { get; }
 }
 
 [SmartEnum]
@@ -97,7 +97,7 @@ public sealed partial class RenderSetting {
     public static readonly RenderSetting GammaLinearWorkflow = new(RasmRhinoRenderingInfo.GammaLinearWorkflow);
     public static readonly RenderSetting PostEffects = new(RasmRhinoRenderingInfo.PostEffects);
 
-    internal RasmRhinoRenderingInfo Face { get; }
+    internal RasmRhinoRenderingInfo Lowered { get; }
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -408,7 +408,7 @@ public static class Subscriptions {
             .On(RasmRhinoEventKind.ModelessUserInterfaceDocChanged, static raised => Some(new ApplicationEvent.ModelessDocumentChanged(raised.Document)))
             .On(RasmRhinoEventKind.TargetDocChanged, static raised => Some(new ApplicationEvent.TargetDocumentChanged(raised.Document)))
             .On(RasmRhinoEventKind.AliasTable, static raised =>
-                from change in toSeq(AliasChange.Items).Find(item => item.Face == (RasmRhinoAliasEvent)raised.value)
+                from change in toSeq(AliasChange.Items).Find(item => item.Lowered == (RasmRhinoAliasEvent)raised.value)
                 select new ApplicationEvent.AliasesChanged(change, raised.index, raised.Texts is [var name, var macro] ? Some(new CommandAlias(name, macro, raised.flag is not 0)) : None));
 
     [SupportedOSPlatform("macos27.0")]
@@ -439,7 +439,7 @@ public static class Subscriptions {
         new EventFamily<RenderingEvent>(nameof(Rendering), None, [])
             .On(RasmRhinoEventKind.RenderingSettingsChanged, static raised =>
                 from document in raised.Document
-                from setting in toSeq(RenderSetting.Items).Find(item => item.Face == (RasmRhinoRenderingInfo)raised.value)
+                from setting in toSeq(RenderSetting.Items).Find(item => item.Lowered == (RasmRhinoRenderingInfo)raised.value)
                 select new RenderingEvent.SettingsChanged(document, setting))
             .On(RasmRhinoEventKind.PostEffectSettingsChanged, static raised => from document in raised.Document select new RenderingEvent.PostEffectSettingsChanged(document))
             .On(RasmRhinoEventKind.RhinoSettingsChanged, static raised => from document in raised.Document select new RenderingEvent.RhinoSettingsChanged(document))

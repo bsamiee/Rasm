@@ -339,17 +339,17 @@ auto normal_of(const RasmRhinoShape& shape) noexcept -> CRhinoWidgetGeometry::eD
     return normals[has_flag(shape.flags, RasmRhinoShapeFlagBitsNormalForward) ? 1U : 0U][has_flag(shape.flags, RasmRhinoShapeFlagBitsNormalBackward) ? 1U : 0U];
 }
 
-auto sweep_of(const RasmRhinoSweep& face) -> std::optional<CRhinoWidgetGeometry::CSweep> {
-    if (std::bit_cast<std::array<std::uint64_t, 6>>(face) == std::array<std::uint64_t, 6>{}) {
+auto sweep_of(const RasmRhinoSweep& sweep) -> std::optional<CRhinoWidgetGeometry::CSweep> {
+    if (std::bit_cast<std::array<std::uint64_t, 6>>(sweep) == std::array<std::uint64_t, 6>{}) {
         return std::nullopt;
     }
-    CRhinoWidgetGeometry::CSweep sweep;
-    sweep.angles = {.dHorzSweepSta = face.horizontal.t0, .dHorzSweepEnd = face.horizontal.t1, .dVertSweepSta = face.vertical.t0, .dVertSweepEnd = face.vertical.t1};
-    sweep.iNumLat = face.latitudes;
-    sweep.iNumLon = face.longitudes;
-    sweep.iHighlightLatMod = face.latitude_highlight;
-    sweep.iHighlightLonMod = face.longitude_highlight;
-    return sweep;
+    CRhinoWidgetGeometry::CSweep decoded;
+    decoded.angles = {.dHorzSweepSta = sweep.horizontal.t0, .dHorzSweepEnd = sweep.horizontal.t1, .dVertSweepSta = sweep.vertical.t0, .dVertSweepEnd = sweep.vertical.t1};
+    decoded.iNumLat = sweep.latitudes;
+    decoded.iNumLon = sweep.longitudes;
+    decoded.iHighlightLatMod = sweep.latitude_highlight;
+    decoded.iHighlightLonMod = sweep.longitude_highlight;
+    return decoded;
 }
 
 auto record_shape(const RasmRhinoShape& shape) -> std::vector<Stroke> {

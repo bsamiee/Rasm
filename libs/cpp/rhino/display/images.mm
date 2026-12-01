@@ -22,15 +22,15 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto bitmap_of(const RasmRhinoBitmap& face) -> std::expected<Image, Refusal> {
-    return elements_of(face.pixels, face.length).and_then([&face](std::span<const std::uint8_t> pixels) -> std::expected<Image, Refusal> {
-        const std::size_t rows = face.height > 0 ? static_cast<std::size_t>(face.height) : 0U;
+auto bitmap_of(const RasmRhinoBitmap& bitmap) -> std::expected<Image, Refusal> {
+    return elements_of(bitmap.pixels, bitmap.length).and_then([&bitmap](std::span<const std::uint8_t> pixels) -> std::expected<Image, Refusal> {
+        const std::size_t rows = bitmap.height > 0 ? static_cast<std::size_t>(bitmap.height) : 0U;
         const std::size_t stride = rows == 0U ? 0U : pixels.size() / rows;
-        const bool laid = face.width > 0 && rows != 0U && pixels.size() == stride * rows && stride % 4U == 0U && stride >= static_cast<std::size_t>(face.width) * 4U && std::in_range<int>(stride);
+        const bool laid = bitmap.width > 0 && rows != 0U && pixels.size() == stride * rows && stride % 4U == 0U && stride >= static_cast<std::size_t>(bitmap.width) * 4U && std::in_range<int>(stride);
         return laid ? std::expected<Image, Refusal>{Bitmap{
                           .pixels = std::as_bytes(pixels) | std::ranges::to<std::vector>(),
-                          .width = face.width,
-                          .height = face.height,
+                          .width = bitmap.width,
+                          .height = bitmap.height,
                           .row_stride = static_cast<int>(stride),
                           .cache = {},
                           .slices = {},

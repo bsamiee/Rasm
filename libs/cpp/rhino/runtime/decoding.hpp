@@ -35,29 +35,29 @@ struct Overloaded : Cases... {
     using Cases::operator()...;
 };
 
-template <typename Face, typename Sdk>
+template <typename Encoded, typename Decoded>
 struct Row {
-    Face face;
-    Sdk sdk;
+    Encoded encoded;
+    Decoded decoded;
 };
 
-template <typename Face, typename Sdk, std::size_t Count>
+template <typename Encoded, typename Decoded, std::size_t Count>
 struct Correspondence {
-    std::array<Row<Face, Sdk>, Count> rows;
+    std::array<Row<Encoded, Decoded>, Count> rows;
 
-    constexpr auto decode(Face value) const noexcept -> std::expected<Sdk, Refusal> {
-        const auto found = std::ranges::find(rows, value, &Row<Face, Sdk>::face);
-        return found == rows.end() ? std::unexpected{Refusal::Invalid} : std::expected<Sdk, Refusal>{found->sdk};
+    constexpr auto decode(Encoded value) const noexcept -> std::expected<Decoded, Refusal> {
+        const auto found = std::ranges::find(rows, value, &Row<Encoded, Decoded>::encoded);
+        return found == rows.end() ? std::unexpected{Refusal::Invalid} : std::expected<Decoded, Refusal>{found->decoded};
     }
 
-    constexpr auto encode(Sdk value) const noexcept -> std::optional<Face> {
-        const auto found = std::ranges::find(rows, value, &Row<Face, Sdk>::sdk);
-        return found == rows.end() ? std::nullopt : std::optional{found->face};
+    constexpr auto encode(Decoded value) const noexcept -> std::optional<Encoded> {
+        const auto found = std::ranges::find(rows, value, &Row<Encoded, Decoded>::decoded);
+        return found == rows.end() ? std::nullopt : std::optional{found->encoded};
     }
 };
 
-template <typename Face, typename Sdk, std::same_as<Row<Face, Sdk>>... Rest>
-Correspondence(Row<Face, Sdk>, Rest...) -> Correspondence<Face, Sdk, 1 + sizeof...(Rest)>;
+template <typename Encoded, typename Decoded, std::same_as<Row<Encoded, Decoded>>... Rest>
+Correspondence(Row<Encoded, Decoded>, Rest...) -> Correspondence<Encoded, Decoded, 1 + sizeof...(Rest)>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

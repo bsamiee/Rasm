@@ -59,40 +59,40 @@ extern const ON_UUID file_macro_modified_event __asm__("_RHINO_UI_FILE_MACRO_MOD
 namespace {
 
 constexpr auto alias_events = Correspondence{
-    Row{.face = RasmRhinoAliasEventAdded, .sdk = CRhinoEventWatcher::alias_added},
-    Row{.face = RasmRhinoAliasEventDeleted, .sdk = CRhinoEventWatcher::alias_deleted},
-    Row{.face = RasmRhinoAliasEventUndeleted, .sdk = CRhinoEventWatcher::alias_undeleted},
-    Row{.face = RasmRhinoAliasEventModified, .sdk = CRhinoEventWatcher::alias_modified},
-    Row{.face = RasmRhinoAliasEventSorted, .sdk = CRhinoEventWatcher::alias_sorted},
-    Row{.face = RasmRhinoAliasEventCurrent, .sdk = CRhinoEventWatcher::alias_current},
+    Row{.encoded = RasmRhinoAliasEventAdded, .decoded = CRhinoEventWatcher::alias_added},
+    Row{.encoded = RasmRhinoAliasEventDeleted, .decoded = CRhinoEventWatcher::alias_deleted},
+    Row{.encoded = RasmRhinoAliasEventUndeleted, .decoded = CRhinoEventWatcher::alias_undeleted},
+    Row{.encoded = RasmRhinoAliasEventModified, .decoded = CRhinoEventWatcher::alias_modified},
+    Row{.encoded = RasmRhinoAliasEventSorted, .decoded = CRhinoEventWatcher::alias_sorted},
+    Row{.encoded = RasmRhinoAliasEventCurrent, .decoded = CRhinoEventWatcher::alias_current},
 };
 
 constexpr auto rendering_infos = Correspondence{
-    Row{.face = RasmRhinoRenderingInfoDithering, .sdk = CRhRdkEventWatcher::ri_dithering},
-    Row{.face = RasmRhinoRenderingInfoCustomReflectiveEnvironment, .sdk = CRhRdkEventWatcher::ri_custom_reflective_env},
-    Row{.face = RasmRhinoRenderingInfoRhinoSettings, .sdk = CRhRdkEventWatcher::ri_rhino_settings},
-    Row{.face = RasmRhinoRenderingInfoRenderChannels, .sdk = CRhRdkEventWatcher::ri_render_channels},
-    Row{.face = RasmRhinoRenderingInfoSafeFrame, .sdk = CRhRdkEventWatcher::ri_safe_frame},
-    Row{.face = RasmRhinoRenderingInfoGroundPlane, .sdk = CRhRdkEventWatcher::ri_ground_plane},
-    Row{.face = RasmRhinoRenderingInfoSkylight, .sdk = CRhRdkEventWatcher::ri_skylight},
-    Row{.face = RasmRhinoRenderingInfoSun, .sdk = CRhRdkEventWatcher::ri_sun},
-    Row{.face = RasmRhinoRenderingInfoBackgroundEnvironment, .sdk = CRhRdkEventWatcher::ri_background_env},
-    Row{.face = RasmRhinoRenderingInfoCustomSkylightEnvironment, .sdk = CRhRdkEventWatcher::ri_custom_skylight_env},
-    Row{.face = RasmRhinoRenderingInfoGammaLinearWorkflow, .sdk = CRhRdkEventWatcher::ri_gamma_linear_workflow},
-    Row{.face = RasmRhinoRenderingInfoPostEffects, .sdk = CRhRdkEventWatcher::ri_post_effects},
+    Row{.encoded = RasmRhinoRenderingInfoDithering, .decoded = CRhRdkEventWatcher::ri_dithering},
+    Row{.encoded = RasmRhinoRenderingInfoCustomReflectiveEnvironment, .decoded = CRhRdkEventWatcher::ri_custom_reflective_env},
+    Row{.encoded = RasmRhinoRenderingInfoRhinoSettings, .decoded = CRhRdkEventWatcher::ri_rhino_settings},
+    Row{.encoded = RasmRhinoRenderingInfoRenderChannels, .decoded = CRhRdkEventWatcher::ri_render_channels},
+    Row{.encoded = RasmRhinoRenderingInfoSafeFrame, .decoded = CRhRdkEventWatcher::ri_safe_frame},
+    Row{.encoded = RasmRhinoRenderingInfoGroundPlane, .decoded = CRhRdkEventWatcher::ri_ground_plane},
+    Row{.encoded = RasmRhinoRenderingInfoSkylight, .decoded = CRhRdkEventWatcher::ri_skylight},
+    Row{.encoded = RasmRhinoRenderingInfoSun, .decoded = CRhRdkEventWatcher::ri_sun},
+    Row{.encoded = RasmRhinoRenderingInfoBackgroundEnvironment, .decoded = CRhRdkEventWatcher::ri_background_env},
+    Row{.encoded = RasmRhinoRenderingInfoCustomSkylightEnvironment, .decoded = CRhRdkEventWatcher::ri_custom_skylight_env},
+    Row{.encoded = RasmRhinoRenderingInfoGammaLinearWorkflow, .decoded = CRhRdkEventWatcher::ri_gamma_linear_workflow},
+    Row{.encoded = RasmRhinoRenderingInfoPostEffects, .decoded = CRhRdkEventWatcher::ri_post_effects},
 };
 
 constexpr auto render_mesh_changes = Correspondence{
-    Row{.face = RasmRhinoRenderMeshChangeSingleObject, .sdk = CRhRdkEventWatcher::eCRMChanged::kSingleObject},
-    Row{.face = RasmRhinoRenderMeshChangeWholeDocument, .sdk = CRhRdkEventWatcher::eCRMChanged::kWholeDocument},
-    Row{.face = RasmRhinoRenderMeshChangeDocumentRenderMeshes, .sdk = CRhRdkEventWatcher::eCRMChanged::kDocumentRenderMeshes},
+    Row{.encoded = RasmRhinoRenderMeshChangeSingleObject, .decoded = CRhRdkEventWatcher::eCRMChanged::kSingleObject},
+    Row{.encoded = RasmRhinoRenderMeshChangeWholeDocument, .decoded = CRhRdkEventWatcher::eCRMChanged::kWholeDocument},
+    Row{.encoded = RasmRhinoRenderMeshChangeDocumentRenderMeshes, .decoded = CRhRdkEventWatcher::eCRMChanged::kDocumentRenderMeshes},
 };
 
 constexpr auto content_kinds = Correspondence{
-    Row{.face = RasmRhinoContentKindUnset, .sdk = CRhRdkContent::Kinds::Unset},
-    Row{.face = RasmRhinoContentKindMaterial, .sdk = CRhRdkContent::Kinds::Material},
-    Row{.face = RasmRhinoContentKindEnvironment, .sdk = CRhRdkContent::Kinds::Environment},
-    Row{.face = RasmRhinoContentKindTexture, .sdk = CRhRdkContent::Kinds::Texture},
+    Row{.encoded = RasmRhinoContentKindUnset, .decoded = CRhRdkContent::Kinds::Unset},
+    Row{.encoded = RasmRhinoContentKindMaterial, .decoded = CRhRdkContent::Kinds::Material},
+    Row{.encoded = RasmRhinoContentKindEnvironment, .decoded = CRhRdkContent::Kinds::Environment},
+    Row{.encoded = RasmRhinoContentKindTexture, .decoded = CRhRdkContent::Kinds::Texture},
 };
 
 constexpr auto registration_in = [](const Pool<Subscription>& subscriptions, RasmRhinoHandle handle) { return registration_of(subscriptions, handle, &Subscription::registration); };
@@ -108,7 +108,7 @@ constexpr auto objects = [](const CRhinoObject* const* list, int count) {
 namespace {
 
 struct Event {
-    // --- [FACE]
+    // --- [ENCODING]
 
     std::vector<std::uint32_t> numbers{};
     std::vector<RasmRhinoUuid> ids{};
@@ -122,7 +122,7 @@ struct Event {
     std::int32_t index{};
     bool flag{};
 
-    auto face(std::span<std::int32_t> layers) const -> RasmRhinoEvent {
+    auto encode(std::span<std::int32_t> layers) const -> RasmRhinoEvent {
         return {
             .ids = ids.data(),
             .numbers = numbers.data(),
@@ -232,10 +232,10 @@ struct Event {
 
     static auto of(const CRhRdkDocument& rdk_document) -> Event { return {.document = rdk_document.RhinoDocSerial()}; }
 
-    template <typename Face>
-        requires std::is_enum_v<Face>
-    static auto of(const CRhRdkDocument& rdk_document, Face face) -> Event {
-        return {.document = rdk_document.RhinoDocSerial(), .value = static_cast<std::uint32_t>(face)};
+    template <typename Enumerator>
+        requires std::is_enum_v<Enumerator>
+    static auto of(const CRhRdkDocument& rdk_document, Enumerator enumerator) -> Event {
+        return {.document = rdk_document.RhinoDocSerial(), .value = static_cast<std::uint32_t>(enumerator)};
     }
 
     static auto of(const CRhRdkDocument& rdk_document, RasmRhinoRenderMeshChange change, const CRhinoObject& object) -> Event {
@@ -359,11 +359,11 @@ protected:
 
     template <typename... Arguments>
     auto answer(std::span<std::int32_t> layers, const Arguments&... arguments) const -> RasmRhinoStatus {
-        return ask(subscriptions_, registration_in, handle_, Event::of(arguments...).face(layers));
+        return ask(subscriptions_, registration_in, handle_, Event::of(arguments...).encode(layers));
     }
 
 private:
-    auto announce(const Event& event) const -> void { tell(subscriptions_, registration_in, handle_, event.face({})); }
+    auto announce(const Event& event) const -> void { tell(subscriptions_, registration_in, handle_, event.encode({})); }
 
     auto post(std::uint64_t posted, const std::shared_ptr<const Event>& event) const -> void {
         auto* const main = CFRunLoopGetMain();

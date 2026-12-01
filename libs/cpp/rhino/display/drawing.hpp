@@ -83,27 +83,27 @@ private:
 inline constexpr std::uint32_t plane_components = 9U;
 
 inline constexpr Correspondence point_styles{
-    Row{.face = RasmRhinoPointStyle{0}, .sdk = RPS_SQUARE},
-    Row{.face = RasmRhinoPointStyle{1}, .sdk = RPS_CONTROL_POINT},
-    Row{.face = RasmRhinoPointStyle{2}, .sdk = RPS_ACTIVE_POINT},
-    Row{.face = RasmRhinoPointStyle{3}, .sdk = RPS_X},
-    Row{.face = RasmRhinoPointStyle{4}, .sdk = RPS_CIRCLE},
-    Row{.face = RasmRhinoPointStyle{5}, .sdk = RPS_ROUND_CONTROL_POINT},
-    Row{.face = RasmRhinoPointStyle{6}, .sdk = RPS_ROUND_ACTIVE_POINT},
-    Row{.face = RasmRhinoPointStyle{7}, .sdk = RPS_TRIANGLE},
-    Row{.face = RasmRhinoPointStyle{8}, .sdk = RPS_HEART},
-    Row{.face = RasmRhinoPointStyle{9}, .sdk = RPS_CHEVRON},
-    Row{.face = RasmRhinoPointStyle{10}, .sdk = RPS_CLOVER},
-    Row{.face = RasmRhinoPointStyle{11}, .sdk = RPS_TAG},
-    Row{.face = RasmRhinoPointStyle{12}, .sdk = RPS_ASTERISK},
-    Row{.face = RasmRhinoPointStyle{13}, .sdk = RPS_PIN},
-    Row{.face = RasmRhinoPointStyle{14}, .sdk = RPS_ARROW_TAIL_OFF_POINT},
-    Row{.face = RasmRhinoPointStyle{15}, .sdk = RPS_ARROW_TIP_OFF_POINT},
-    Row{.face = RasmRhinoPointStyle{16}, .sdk = RPS_DIAMOND},
-    Row{.face = RasmRhinoPointStyle{17}, .sdk = RPS_DIAMOND_CONTROL_POINT},
-    Row{.face = RasmRhinoPointStyle{50}, .sdk = RPS_VARIABLE_DOT},
-    Row{.face = RasmRhinoPointStyle{51}, .sdk = RPS_ROUND_DOT},
-    Row{.face = RasmRhinoPointStyle{1000}, .sdk = RPS_SQUARE},
+    Row{.encoded = RasmRhinoPointStyle{0}, .decoded = RPS_SQUARE},
+    Row{.encoded = RasmRhinoPointStyle{1}, .decoded = RPS_CONTROL_POINT},
+    Row{.encoded = RasmRhinoPointStyle{2}, .decoded = RPS_ACTIVE_POINT},
+    Row{.encoded = RasmRhinoPointStyle{3}, .decoded = RPS_X},
+    Row{.encoded = RasmRhinoPointStyle{4}, .decoded = RPS_CIRCLE},
+    Row{.encoded = RasmRhinoPointStyle{5}, .decoded = RPS_ROUND_CONTROL_POINT},
+    Row{.encoded = RasmRhinoPointStyle{6}, .decoded = RPS_ROUND_ACTIVE_POINT},
+    Row{.encoded = RasmRhinoPointStyle{7}, .decoded = RPS_TRIANGLE},
+    Row{.encoded = RasmRhinoPointStyle{8}, .decoded = RPS_HEART},
+    Row{.encoded = RasmRhinoPointStyle{9}, .decoded = RPS_CHEVRON},
+    Row{.encoded = RasmRhinoPointStyle{10}, .decoded = RPS_CLOVER},
+    Row{.encoded = RasmRhinoPointStyle{11}, .decoded = RPS_TAG},
+    Row{.encoded = RasmRhinoPointStyle{12}, .decoded = RPS_ASTERISK},
+    Row{.encoded = RasmRhinoPointStyle{13}, .decoded = RPS_PIN},
+    Row{.encoded = RasmRhinoPointStyle{14}, .decoded = RPS_ARROW_TAIL_OFF_POINT},
+    Row{.encoded = RasmRhinoPointStyle{15}, .decoded = RPS_ARROW_TIP_OFF_POINT},
+    Row{.encoded = RasmRhinoPointStyle{16}, .decoded = RPS_DIAMOND},
+    Row{.encoded = RasmRhinoPointStyle{17}, .decoded = RPS_DIAMOND_CONTROL_POINT},
+    Row{.encoded = RasmRhinoPointStyle{50}, .decoded = RPS_VARIABLE_DOT},
+    Row{.encoded = RasmRhinoPointStyle{51}, .decoded = RPS_ROUND_DOT},
+    Row{.encoded = RasmRhinoPointStyle{1000}, .decoded = RPS_SQUARE},
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -369,10 +369,10 @@ constexpr auto equal(double left, double right) noexcept [[clang::nonallocating]
     return gap <= ON_ZERO_TOLERANCE || gap <= (std::fabs(left) + std::fabs(right)) * ON_RELATIVE_TOLERANCE;
 }
 
-template <typename Face>
-    requires std::is_trivially_copyable_v<Face> && (sizeof(Face) % sizeof(std::uint64_t) == 0U)
-constexpr auto identical(const Face& left, const Face& right) noexcept -> bool {
-    using Words = std::array<std::uint64_t, sizeof(Face) / sizeof(std::uint64_t)>;
+template <typename Value>
+    requires std::is_trivially_copyable_v<Value> && (sizeof(Value) % sizeof(std::uint64_t) == 0U)
+constexpr auto identical(const Value& left, const Value& right) noexcept -> bool {
+    using Words = std::array<std::uint64_t, sizeof(Value) / sizeof(std::uint64_t)>;
     return std::bit_cast<Words>(left) == std::bit_cast<Words>(right);
 }
 
@@ -401,12 +401,12 @@ constexpr auto slice(const std::vector<Row>& pool [[clang::lifetimebound]], Rasm
     return std::span{pool}.subspan(range.first, range.count);
 }
 
-inline auto frame_of(const RasmRhinoPlane& face) -> ON_Plane {
-    std::expected<ON_Plane, Refusal> plane = plane_of(face);
-    if (!plane) {
+inline auto frame_of(const RasmRhinoPlane& plane) -> ON_Plane {
+    std::expected<ON_Plane, Refusal> decoded = plane_of(plane);
+    if (!decoded) {
         verbose_abort("decoded plane refused by plane_of");
     }
-    return *std::move(plane);
+    return *std::move(decoded);
 }
 
 // --- [TEXT]
@@ -448,7 +448,7 @@ inline auto hosts_of(const State& state [[clang::lifetimebound]], RasmRhinoHandl
 
 // --- [LISTS]
 
-auto decode(const Pool<Image>& images, const RasmRhinoDisplayList& face, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
+auto decode(const Pool<Image>& images, const RasmRhinoDisplayList& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
 
 auto define(List& list, Rows rows) -> void;
 

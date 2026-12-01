@@ -355,12 +355,12 @@ auto settle(Overlay& overlay, display::Clock::time_point at) -> void {
 
 // --- [BINDINGS]
 
-auto binding_of(const RasmRhinoOverlay& face) -> std::expected<Binding, Refusal> {
-    const auto viewport = std::bit_cast<ON_UUID>(face.viewport);
-    return build_from([&face](unsigned int document, unsigned int bound) { return Binding{.owner = std::bit_cast<ON_UUID>(face.owner), .document = document, .viewport = bound}; },
-                      face.document == CRhinoDoc::NullRuntimeSerialNumber
+auto binding_of(const RasmRhinoOverlay& overlay) -> std::expected<Binding, Refusal> {
+    const auto viewport = std::bit_cast<ON_UUID>(overlay.viewport);
+    return build_from([&overlay](unsigned int document, unsigned int bound) { return Binding{.owner = std::bit_cast<ON_UUID>(overlay.owner), .document = document, .viewport = bound}; },
+                      overlay.document == CRhinoDoc::NullRuntimeSerialNumber
                           ? std::expected<unsigned int, Refusal>{CRhinoDoc::NullRuntimeSerialNumber}
-                          : document_of(face.document).and_then([](const CRhinoDoc& document) -> std::expected<unsigned int, Refusal> {
+                          : document_of(overlay.document).and_then([](const CRhinoDoc& document) -> std::expected<unsigned int, Refusal> {
                                 return require(!document.IsHeadless(), Refusal::Unsupported).transform([&document] { return document.RuntimeSerialNumber(); });
                             }),
                       ON_UuidIsNil(viewport) ? std::expected<unsigned int, Refusal>{0U}

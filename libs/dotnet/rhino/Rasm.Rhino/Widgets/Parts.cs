@@ -321,7 +321,7 @@ public sealed record Part(params Seq<Primitive> Primitives) {
     public Option<(Scalar Count, Place Offset, Scalar Turn)> Repeat { get; init; }
     public bool Enabled { get; init; } = true;
 
-    public Scalar In(WidgetStyleState state) => new Scalar.State(this).Is((int)state.Face);
+    public Scalar In(WidgetStyleState state) => new Scalar.State(this).Is((int)state.Lowered);
 
     public static Widget operator +(Part left, Part right) => (Widget)left + right;
 }

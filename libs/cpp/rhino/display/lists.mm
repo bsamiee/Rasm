@@ -91,8 +91,8 @@ auto either(std::size_t size, RasmRhinoRange range, std::uint32_t count) -> std:
 
 auto check_style(const Rows& rows, std::uint32_t style) -> std::expected<void, Refusal> { return within(rows.alternate == 0U ? rows.styles.size() : std::size_t{rows.alternate}, style); }
 
-template <auto Decode, std::integral Face>
-auto from_unsigned(Face value) -> std::expected<std::invoke_result_t<decltype(Decode), unsigned int>, Refusal> {
+template <auto Decode, std::integral Integer>
+auto from_unsigned(Integer value) -> std::expected<std::invoke_result_t<decltype(Decode), unsigned int>, Refusal> {
     return require(std::in_range<unsigned int>(value), Refusal::Invalid).and_then([value] {
         const auto host = Decode(static_cast<unsigned int>(value));
         return require(std::cmp_equal(std::to_underlying(host), value), Refusal::Invalid).transform([host] { return host; });
@@ -416,45 +416,45 @@ auto check_images(const Pool<Image>& images, Rows rows) -> std::expected<Rows, R
 // --- [POOLS]
 
 template <auto Elements, auto Count, auto Column>
-auto copy(const RasmRhinoDisplayList& face, Rows& rows) -> std::expected<void, Refusal> {
-    return elements_of(face.*Elements, face.*Count).transform([&rows](auto elements) {
+auto copy(const RasmRhinoDisplayList& list, Rows& rows) -> std::expected<void, Refusal> {
+    return elements_of(list.*Elements, list.*Count).transform([&rows](auto elements) {
         rows.*Column = elements | std::views::transform([](const auto& element) { return std::bit_cast<std::ranges::range_value_t<std::remove_reference_t<decltype(rows.*Column)>>>(element); })
                        | std::ranges::to<std::vector>();
     });
 }
 
-auto copy_pools(const RasmRhinoDisplayList& face) -> std::expected<Rows, Refusal> {
+auto copy_pools(const RasmRhinoDisplayList& list) -> std::expected<Rows, Refusal> {
     Rows rows{};
-    return all(copy<&RasmRhinoDisplayList::components, &RasmRhinoDisplayList::component_count, &Rows::components>(face, rows),
-               copy<&RasmRhinoDisplayList::values, &RasmRhinoDisplayList::value_count, &Rows::values>(face, rows),
-               copy<&RasmRhinoDisplayList::operations, &RasmRhinoDisplayList::operation_count, &Rows::operations>(face, rows),
-               copy<&RasmRhinoDisplayList::scalars, &RasmRhinoDisplayList::scalar_count, &Rows::scalars>(face, rows),
-               copy<&RasmRhinoDisplayList::pieces, &RasmRhinoDisplayList::piece_count, &Rows::pieces>(face, rows),
-               copy<&RasmRhinoDisplayList::formats, &RasmRhinoDisplayList::format_count, &Rows::formats>(face, rows),
-               copy<&RasmRhinoDisplayList::graduations, &RasmRhinoDisplayList::graduation_count, &Rows::graduations>(face, rows),
-               copy<&RasmRhinoDisplayList::stops, &RasmRhinoDisplayList::stop_count, &Rows::stops>(face, rows),
-               copy<&RasmRhinoDisplayList::gradients, &RasmRhinoDisplayList::gradient_count, &Rows::gradients>(face, rows),
-               copy<&RasmRhinoDisplayList::styles, &RasmRhinoDisplayList::style_count, &Rows::styles>(face, rows),
-               copy<&RasmRhinoDisplayList::readout_runs, &RasmRhinoDisplayList::readout_run_count, &Rows::readout_runs>(face, rows),
-               copy<&RasmRhinoDisplayList::rails, &RasmRhinoDisplayList::rail_count, &Rows::rails>(face, rows),
-               copy<&RasmRhinoDisplayList::motions, &RasmRhinoDisplayList::motion_count, &Rows::motions>(face, rows),
-               copy<&RasmRhinoDisplayList::joins, &RasmRhinoDisplayList::join_count, &Rows::joins>(face, rows),
-               copy<&RasmRhinoDisplayList::drags, &RasmRhinoDisplayList::drag_count, &Rows::drags>(face, rows),
-               copy<&RasmRhinoDisplayList::primitives, &RasmRhinoDisplayList::primitive_count, &Rows::primitives>(face, rows),
-               copy<&RasmRhinoDisplayList::parts, &RasmRhinoDisplayList::part_count, &Rows::parts>(face, rows),
-               copy<&RasmRhinoDisplayList::cells, &RasmRhinoDisplayList::cell_count, &Rows::cells>(face, rows),
-               copy<&RasmRhinoDisplayList::panels, &RasmRhinoDisplayList::panel_count, &Rows::panels>(face, rows),
-               copy<&RasmRhinoDisplayList::keys, &RasmRhinoDisplayList::key_count, &Rows::keys>(face, rows),
-               copy<&RasmRhinoDisplayList::texts, &RasmRhinoDisplayList::text_count, &Rows::texts>(face, rows),
-               copy<&RasmRhinoDisplayList::objects, &RasmRhinoDisplayList::object_count, &Rows::objects>(face, rows))
-        .transform([&face, &rows] {
-            rows.refresh = face.refresh;
-            rows.scale = face.scale;
-            rows.singular = face.singular;
-            rows.plural = face.plural;
-            rows.frame = face.frame;
-            rows.presence = face.presence;
-            rows.alternate = face.alternate;
+    return all(copy<&RasmRhinoDisplayList::components, &RasmRhinoDisplayList::component_count, &Rows::components>(list, rows),
+               copy<&RasmRhinoDisplayList::values, &RasmRhinoDisplayList::value_count, &Rows::values>(list, rows),
+               copy<&RasmRhinoDisplayList::operations, &RasmRhinoDisplayList::operation_count, &Rows::operations>(list, rows),
+               copy<&RasmRhinoDisplayList::scalars, &RasmRhinoDisplayList::scalar_count, &Rows::scalars>(list, rows),
+               copy<&RasmRhinoDisplayList::pieces, &RasmRhinoDisplayList::piece_count, &Rows::pieces>(list, rows),
+               copy<&RasmRhinoDisplayList::formats, &RasmRhinoDisplayList::format_count, &Rows::formats>(list, rows),
+               copy<&RasmRhinoDisplayList::graduations, &RasmRhinoDisplayList::graduation_count, &Rows::graduations>(list, rows),
+               copy<&RasmRhinoDisplayList::stops, &RasmRhinoDisplayList::stop_count, &Rows::stops>(list, rows),
+               copy<&RasmRhinoDisplayList::gradients, &RasmRhinoDisplayList::gradient_count, &Rows::gradients>(list, rows),
+               copy<&RasmRhinoDisplayList::styles, &RasmRhinoDisplayList::style_count, &Rows::styles>(list, rows),
+               copy<&RasmRhinoDisplayList::readout_runs, &RasmRhinoDisplayList::readout_run_count, &Rows::readout_runs>(list, rows),
+               copy<&RasmRhinoDisplayList::rails, &RasmRhinoDisplayList::rail_count, &Rows::rails>(list, rows),
+               copy<&RasmRhinoDisplayList::motions, &RasmRhinoDisplayList::motion_count, &Rows::motions>(list, rows),
+               copy<&RasmRhinoDisplayList::joins, &RasmRhinoDisplayList::join_count, &Rows::joins>(list, rows),
+               copy<&RasmRhinoDisplayList::drags, &RasmRhinoDisplayList::drag_count, &Rows::drags>(list, rows),
+               copy<&RasmRhinoDisplayList::primitives, &RasmRhinoDisplayList::primitive_count, &Rows::primitives>(list, rows),
+               copy<&RasmRhinoDisplayList::parts, &RasmRhinoDisplayList::part_count, &Rows::parts>(list, rows),
+               copy<&RasmRhinoDisplayList::cells, &RasmRhinoDisplayList::cell_count, &Rows::cells>(list, rows),
+               copy<&RasmRhinoDisplayList::panels, &RasmRhinoDisplayList::panel_count, &Rows::panels>(list, rows),
+               copy<&RasmRhinoDisplayList::keys, &RasmRhinoDisplayList::key_count, &Rows::keys>(list, rows),
+               copy<&RasmRhinoDisplayList::texts, &RasmRhinoDisplayList::text_count, &Rows::texts>(list, rows),
+               copy<&RasmRhinoDisplayList::objects, &RasmRhinoDisplayList::object_count, &Rows::objects>(list, rows))
+        .transform([&list, &rows] {
+            rows.refresh = list.refresh;
+            rows.scale = list.scale;
+            rows.singular = list.singular;
+            rows.plural = list.plural;
+            rows.frame = list.frame;
+            rows.presence = list.presence;
+            rows.alternate = list.alternate;
             return std::move(rows);
         });
 }
@@ -470,8 +470,8 @@ auto adopt(const ON_Geometry& source) -> std::expected<std::shared_ptr<const ON_
     });
 }
 
-auto adopt_geometries(Rows rows, const RasmRhinoDisplayList& face, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
-    return elements_of(face.geometries, face.geometry_count)
+auto adopt_geometries(Rows rows, const RasmRhinoDisplayList& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
+    return elements_of(list.geometries, list.geometry_count)
         .and_then([prior](std::span<const void* const> pointers) {
             const std::vector<std::size_t> indices = std::views::indices(pointers.size()) | std::ranges::to<std::vector>();
             return decode_each(std::span<const std::size_t>{indices},
@@ -548,10 +548,10 @@ auto font_of(const Rows& rows, const RasmRhinoFont& font) -> std::expected<std::
         from_unsigned<&ON_Font::FontStretchFromUnsigned>(font.stretch));
 }
 
-auto decode_text(Rows rows, const RasmRhinoDisplayList& face) -> std::expected<Rows, Refusal> {
-    return elements_of(face.fonts, face.font_count)
-        .and_then([&rows, &face](std::span<const RasmRhinoFont> fonts) {
-            return elements_of(face.characters, face.character_count)
+auto decode_text(Rows rows, const RasmRhinoDisplayList& list) -> std::expected<Rows, Refusal> {
+    return elements_of(list.fonts, list.font_count)
+        .and_then([&rows, &list](std::span<const RasmRhinoFont> fonts) {
+            return elements_of(list.characters, list.character_count)
                 .and_then([&rows, fonts](std::span<const std::uint16_t> characters) { return strings_of(characters, ranges_of(rows, fonts)); })
                 .and_then([&rows, fonts](std::flat_map<std::uint64_t, ON_wString> strings) {
                     rows.strings = std::move(strings);
@@ -1058,10 +1058,10 @@ auto same(const Rows& left_rows, const RasmRhinoMotion& left, const Rows& right_
            && (left.kind != RasmRhinoMotionKindAlong || rail(left_rows.rails[left.rail], right_rows.rails[right.rail]));
 }
 
-auto decode(const Pool<Image>& images, const RasmRhinoDisplayList& face, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
-    return copy_pools(face)
-        .and_then([&face, prior](Rows rows) { return adopt_geometries(std::move(rows), face, prior); })
-        .and_then([&face](Rows rows) { return decode_text(std::move(rows), face); })
+auto decode(const Pool<Image>& images, const RasmRhinoDisplayList& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
+    return copy_pools(list)
+        .and_then([&list, prior](Rows rows) { return adopt_geometries(std::move(rows), list, prior); })
+        .and_then([&list](Rows rows) { return decode_text(std::move(rows), list); })
         .and_then(check_rows)
         .and_then([&images](Rows rows) { return check_images(images, std::move(rows)); })
         .and_then(own_primitives)
