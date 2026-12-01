@@ -125,19 +125,16 @@ public static class Wires {
     // --- [HIGHLIGHTS]
 
     public static IO<Unit> Highlight(Canvas canvas, Func<Seq<WireEnds>> wires) =>
-        Subscriptions.Inline<CanvasPaintEventArgs>(h => canvas.BeforePaintWires += h, h => canvas.BeforePaintWires -= h).Attach(args =>
-            (from state in use(args.Graphics.ProjectionState)
-             from drawn in IO.lift(() => Optional(args.Canvas.Document).Iter(document => wires()
-                 .Choose(ends =>
-                     from source in Optional(document.Objects.FindParameter(ends.Source))
-                     from target in Optional(document.Objects.FindParameter(ends.Target))
-                     from outlet in Optional(source.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasOutlet)
-                     from inlet in Optional(target.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasInlet)
-                     select (Kind: WiresSkin.ResolveKind(source, target), Shape: WireShape.Create(outlet, inlet)))
-                 .Filter(wire => wire.Shape.Bounds.Intersects(args.Canvas.VisibleFrame))
-                 .Iter(wire => {
-                     using Pen pen = new(args.Skin.Wires.Glow, args.Skin.Wires[wire.Kind].Outer.Width + 4f);
-                     wire.Shape.Draw(args.Graphics.Content, pen);
-                 })))
-             select unit).Bracket());
+        Canvases.Painted(Subscriptions.Inline<CanvasPaintEventArgs>(h => canvas.BeforePaintWires += h, h => canvas.BeforePaintWires -= h), (args, document) => wires()
+            .Choose(ends =>
+                from source in Optional(document.Objects.FindParameter(ends.Source))
+                from target in Optional(document.Objects.FindParameter(ends.Target))
+                from outlet in Optional(source.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasOutlet)
+                from inlet in Optional(target.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasInlet)
+                select (Kind: WiresSkin.ResolveKind(source, target), Shape: WireShape.Create(outlet, inlet)))
+            .Filter(wire => wire.Shape.Bounds.Intersects(args.Canvas.VisibleFrame))
+            .Iter(wire => {
+                using Pen pen = new(args.Skin.Wires.Glow, args.Skin.Wires[wire.Kind].Outer.Width + 4f);
+                wire.Shape.Draw(args.Graphics.Content, pen);
+            }));
 }

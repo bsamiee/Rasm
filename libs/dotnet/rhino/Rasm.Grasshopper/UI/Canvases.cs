@@ -26,16 +26,38 @@ public static class Canvases {
 
     // --- [POLICIES]
 
+    private static readonly Seq<PropertyInfo> ActionProperties = toSeq(typeof(CanvasActions).GetProperties(BindingFlags.Public | BindingFlags.Instance));
+
     public static IO<Unit> Restrict(Canvas canvas, Action<CanvasActions> restrict) =>
-        from restriction in use(IO.lift(() => Restricted(canvas, restrict)), restriction => IO.lift(() => Released(canvas, restriction)))
-        from over in use(IO.lift(static () => Ref(Option<IResponsive>.None)), static over => IO.lift(() => ignore(Hovered(over, None))))
-        from hovering in Subscriptions.Inline<MouseEventArgs>(h => canvas.MouseMove += h, h => canvas.MouseMove -= h).Attach(args => IO.lift(() =>
-            Hovered(over, args.Buttons is MouseButtons.None && ReferenceEquals(canvas.FocusObject, restriction.Guard)
-                    ? toSeq(canvas.ResponsivesForwards).Rev().Find(responsive => responsive.Responder.IsCoincident(args.Location, canvas.Map(args.Location, CoordinateSystem.Control, CoordinateSystem.Content)))
-                    : None)
-                .Iter(target => target.Responder.MouseOver(new ResponseMouseArgs(canvas, args)))))
+        from document in IO.lift(() => canvas.Document)
+        from next in IO.lift(() => {
+            CanvasActions actions = new();
+            ActionProperties.Iter(property => property.SetValue(actions, property.GetValue(canvas.AllowedActions)));
+            restrict(actions);
+            return actions;
+        })
+        from allowed in ActionProperties.TraverseM(property =>
+            Replaced(() => property.GetValue(canvas.AllowedActions), value => property.SetValue(canvas.AllowedActions, value), _ => property.GetValue(next))).As()
+        from objects in Replaced(() => canvas.WindowSelectObjects, value => canvas.WindowSelectObjects = value, held => held && next.AllowObjectSelect)
+        from wires in Replaced(() => canvas.WindowSelectWires, value => canvas.WindowSelectWires = value, held => held && next.AllowObjectSelect && next.AlloWireSelect)
+        from groups in Replaced(() => canvas.WindowSelectGroups, value => canvas.WindowSelectGroups = value, held => held && next.AllowObjectSelect)
+        from dragging in Replaced(
+            () => canvas.ViewportDragging,
+            value => {
+                if (ReferenceEquals(canvas.Document, document)) canvas.ViewportDragging = value;
+            },
+            held => held && next.AllowDrag)
+        from guard in use(IO.lift(() => Guarded(canvas)), guard => IO.lift(() => canvas.PopFocus(guard)))
+        from over in use(IO.lift(static () => Ref(Option<IResponsive>.None)), static over => Hover(over, None))
+        from hovering in Subscriptions.Inline<MouseEventArgs>(h => canvas.MouseMove += h, h => canvas.MouseMove -= h).Attach(args =>
+            from target in IO.lift(() => args.Buttons is MouseButtons.None && ReferenceEquals(canvas.FocusObject, guard)
+                ? toSeq(canvas.ResponsivesForwards).Rev().Find(responsive => responsive.Responder.IsCoincident(args.Location, canvas.Map(args.Location, CoordinateSystem.Control, CoordinateSystem.Content)))
+                : None)
+            from hovered in Hover(over, target)
+            from entered in IO.lift(() => target.Iter(found => found.Responder.MouseOver(new ResponseMouseArgs(canvas, args))))
+            select unit)
         from menu in Optional(Editor.Instance).Filter(editor => ReferenceEquals(editor.Canvas, canvas)).Match(
-            Some: editor => Disabled((EditorMainMenu)editor.Menu, restriction.Next),
+            Some: editor => Disabled((EditorMainMenu)editor.Menu, next),
             None: static () => unitIO)
         select unit;
 
@@ -49,47 +71,18 @@ public static class Canvases {
             actions.AllowWireMenu = false;
         });
 
-    private static (CanvasActions Prior, CanvasActions Next, (bool Objects, bool Wires, bool Groups, bool Dragging) Was, (bool Objects, bool Wires, bool Groups, bool Dragging) Set, Option<Document> Document, Interaction Guard) Restricted(
-        Canvas canvas, Action<CanvasActions> restrict) {
-        CanvasActions prior = Merged(new CanvasActions(), canvas.AllowedActions, None);
-        CanvasActions next = Merged(new CanvasActions(), prior, None);
-        restrict(next);
-        (bool Objects, bool Wires, bool Groups, bool Dragging) was = (canvas.WindowSelectObjects, canvas.WindowSelectWires, canvas.WindowSelectGroups, canvas.ViewportDragging);
-        (bool Objects, bool Wires, bool Groups, bool Dragging) set =
-            (was.Objects && next.AllowObjectSelect, was.Wires && next.AllowObjectSelect && next.AlloWireSelect, was.Groups && next.AllowObjectSelect, was.Dragging && next.AllowDrag);
-        Merged(canvas.AllowedActions, next, None);
-        (canvas.WindowSelectObjects, canvas.WindowSelectWires, canvas.WindowSelectGroups, canvas.ViewportDragging) = set;
-        Interaction guard = Guarded(canvas);
-        canvas.PushFocus(guard);
-        return (prior, next, was, set, Optional(canvas.Document), guard);
-    }
+    private static IO<Unit> Replaced<T>(Func<T> read, Action<T> write, Func<T, T> change) =>
+        from prior in IO.lift(read)
+        from next in IO.lift(() => change(prior))
+        from released in Products.Released(() => {
+            if (EqualityComparer<T>.Default.Equals(read(), next)) write(prior);
+        })
+        from written in IO.lift(() => write(next))
+        select unit;
 
-    private static Unit Released(
-        Canvas canvas, (CanvasActions Prior, CanvasActions Next, (bool Objects, bool Wires, bool Groups, bool Dragging) Was, (bool Objects, bool Wires, bool Groups, bool Dragging) Set, Option<Document> Document, Interaction Guard) restriction) {
-        canvas.PopFocus(restriction.Guard);
-        Merged(canvas.AllowedActions, restriction.Prior, Some(restriction.Next));
-        (canvas.WindowSelectObjects, canvas.WindowSelectWires, canvas.WindowSelectGroups) = (
-            Kept(canvas.WindowSelectObjects, restriction.Set.Objects, restriction.Was.Objects),
-            Kept(canvas.WindowSelectWires, restriction.Set.Wires, restriction.Was.Wires),
-            Kept(canvas.WindowSelectGroups, restriction.Set.Groups, restriction.Was.Groups));
-        if (restriction.Document.Exists(document => ReferenceEquals(document, canvas.Document))) canvas.ViewportDragging = Kept(canvas.ViewportDragging, restriction.Set.Dragging, restriction.Was.Dragging);
-        return unit;
-    }
-
-    private static CanvasActions Merged(CanvasActions live, CanvasActions source, Option<CanvasActions> installed) {
-        toSeq(typeof(CanvasActions).GetProperties(BindingFlags.Public | BindingFlags.Instance))
-            .Filter(property => installed.ForAll(held => Equals(property.GetValue(live), property.GetValue(held))))
-            .Iter(property => property.SetValue(live, property.GetValue(source)));
-        return live;
-    }
-
-    private static T Kept<T>(T live, T installed, T prior) => EqualityComparer<T>.Default.Equals(live, installed) ? prior : live;
-
-    private static Option<IResponsive> Hovered(Ref<Option<IResponsive>> over, Option<IResponsive> next) {
-        Option<IResponsive> prior = atomic(() => (Prior: over.Value, Next: over.Swap(_ => next)).Prior);
-        prior.Filter(held => !next.Exists(target => ReferenceEquals(target, held))).Iter(static held => held.Responder.MouseLeave());
-        return next;
-    }
+    private static IO<Unit> Hover(Ref<Option<IResponsive>> over, Option<IResponsive> next) =>
+        over.Exchange(_ => next).Bind(prior => IO.lift(() =>
+            prior.Filter(held => !next.Exists(target => ReferenceEquals(target, held))).Iter(static held => held.Responder.MouseLeave())));
 
     private static IO<Unit> Disabled(EditorMainMenu menu, CanvasActions next) =>
         Seq<(MenuItem Item, bool Allowed)>(
@@ -106,10 +99,7 @@ public static class Canvases {
             .Map(static gate => gate.Item)
             .Strict() switch {
                 var barred =>
-                    from shortcuts in use(
-                        IO.lift(() => barred.Map(static item => (Item: item, item.Shortcut)).Strict()),
-                        static held => IO.lift(() => held.Iter(static entry => entry.Item.Shortcut = Kept(entry.Item.Shortcut, Keys.None, entry.Shortcut))))
-                    from cleared in IO.lift(() => barred.Iter(static item => item.Shortcut = Keys.None))
+                    from shortcuts in barred.TraverseM(static item => Replaced(() => item.Shortcut, value => item.Shortcut = value, static _ => Keys.None)).As()
                     from opening in Subscriptions.Inline<EventArgs>(h => menu.Edit.Opening += h, h => menu.Edit.Opening -= h).Attach(_ => IO.lift(() => barred.Iter(static item => item.Enabled = false)))
                     select unit,
             };
@@ -122,6 +112,7 @@ public static class Canvases {
                 || (!canvas.AllowedActions.AlloWireSelect && canvas.ResolvePick(e.ContentLocation, includeGrips: false, includeForeground: true, includeBackground: true, includeWires: true, recursive: true).Kind is Pick.Wire))
             ? Response.Handled
             : Response.Ignored;
+        canvas.PushFocus(guard);
         return guard;
     }
 
@@ -175,14 +166,17 @@ public static class Canvases {
     // --- [DRAWING]
 
     public static IO<Unit> Overlay(Canvas canvas, Func<IDocumentObject, Option<Action<Context, Skin>>> mark) =>
-        Subscriptions.Inline<CanvasPaintEventArgs>(h => canvas.AfterPaintObjects += h, h => canvas.AfterPaintObjects -= h).Attach(args =>
+        Painted(Subscriptions.Inline<CanvasPaintEventArgs>(h => canvas.AfterPaintObjects += h, h => canvas.AfterPaintObjects -= h), (args, document) => {
+            Context context = args.Graphics.ContentContext;
+            toSeq(document.Objects.Forwards)
+                .Filter(item => item.Attributes.Intersects(args.Canvas.VisibleFrame))
+                .Iter(item => mark(item).Iter(draw => draw(context, args.Skin)));
+        });
+
+    internal static IO<Unit> Painted(HostEvent<CanvasPaintEventArgs> stage, Action<CanvasPaintEventArgs, Document> paint) =>
+        stage.Attach(args =>
             (from state in use(args.Graphics.ProjectionState)
-             from drawn in IO.lift(() => Optional(args.Canvas.Document).Iter(document => {
-                 Context context = args.Graphics.ContentContext;
-                 toSeq(document.Objects.Forwards)
-                     .Filter(item => item.Attributes.Intersects(args.Canvas.VisibleFrame))
-                     .Iter(item => mark(item).Iter(draw => draw(context, args.Skin)));
-             }))
+             from painted in IO.lift(() => Optional(args.Canvas.Document).Iter(document => paint(args, document)))
              select unit).Bracket());
 
     // --- [VIEWING]
@@ -207,73 +201,47 @@ public static class Canvases {
 
     // --- [TRACKING]
 
+    private sealed record Snapping(Canvas Canvas, SnappingConstraints Constraints);
+
     public static IO<Unit> Track(FlexControl control, RectangleF bounds, SizeF minimum, SizeF maximum, Func<RectangleF, IO<Unit>> placed) =>
         use(IO.lift(() => Tracked(control, bounds, minimum, maximum, placed)), region => IO.lift(() => {
             control.PopFocus(region);
             control.UnregisterIResponsive(region);
             control.Cursor = Cursors.Default;
-            Cleared(control);
         })).Map(unit);
 
     private static Interaction Tracked(FlexControl control, RectangleF bounds, SizeF minimum, SizeF maximum, Func<RectangleF, IO<Unit>> placed) {
         Interaction region = new() { RegionBoundary = bounds };
-        Padding edges = new(
-            minimum.Width.Equals(maximum.Width) ? 0 : ResizableAttributes<IDocumentObject>.EdgeSize,
-            minimum.Height.Equals(maximum.Height) ? 0 : ResizableAttributes<IDocumentObject>.EdgeSize);
-        Atom<Option<(RectangleF Origin, Func<PointF, RectangleF> Step)>> track = Atom(Option<(RectangleF Origin, Func<PointF, RectangleF> Step)>.None);
-        region.MouseOverHook += e => control.Cursor = Optional(new ResizingFrame(region.RegionBoundary, minimum, maximum).CursorAt(e.ContentLocation, edges)).IfNone(Cursors.Default);
+        Padding bands = Drags.Bands(minimum, maximum);
+        region.MouseOverHook += e => control.Cursor = Optional(new ResizingFrame(region.RegionBoundary, minimum, maximum).CursorAt(e.ContentLocation, bands)).IfNone(Cursors.Default);
         region.MouseLeaveHook += () => control.Cursor = Cursors.Default;
-        region.MouseDownHook += e => e.Buttons is MouseButtons.Primary ? Began(e.ContentLocation) : Response.Ignored;
-        region.MouseDragHook += e => track.Value.Match(Some: held => Shown(held.Step(e.ContentLocation), Response.Handled), None: static () => Response.Ignored);
-        region.MouseUpHook += _ => track.Value.Match(Some: _ => Ended(Response.Release), None: static () => Response.Ignored);
-        region.KeyDownHook += e => track.Value.Match(
-            Some: held => (e.Key, e.Modifiers) switch {
-                (Keys.Escape, _) => Shown(held.Origin, Ended(Response.Release)),
-                (Keys.S, Keys.None) => Toggled(),
-                _ => Response.Handled,
-            },
-            None: static () => Response.Ignored);
-        region.LostFocus += (_, _) => track.Value.Iter(held => Shown(held.Origin, Ended(Response.Release)));
+        region.OnDrag(() => control as Canvas, Began);
         control.RegisterIResponsive(region);
         return region;
 
-        Response Began(PointF point) {
+        Option<Drag> Began(PointF point) {
             RectangleF start = region.RegionBoundary;
-            Option<(Canvas Canvas, SnappingConstraints Constraints)> snapping = Optional(control as Canvas)
+            Option<Snapping> snapping = Optional(control as Canvas)
                 .Filter(static canvas => canvas.Document is not null)
-                .Map(static canvas => (canvas, SnappingConstraints.CreateFromDocument(canvas.Document)));
+                .Map(static canvas => new Snapping(canvas, SnappingConstraints.CreateFromDocument(canvas.Document)));
             ResizingFrame frame = new(start, minimum, maximum, snapping.Filter(static held => ReferenceEquals(held.Canvas, Editor.Instance?.Canvas)).Map(static held => held.Constraints).ValueUnsafe(), SnappingSettings.Current);
-            Option<Func<PointF, RectangleF>> step = frame.Begin(point, edges)
+            Option<Func<PointF, RectangleF>> step = frame.Begin(point, bands)
                 ? Some<Func<PointF, RectangleF>>(location => {
                     frame.Continue(location);
                     return frame.Resized;
                 })
-                : start.Contains(point) ? Some<Func<PointF, RectangleF>>(location => Moved(snapping, start, point.SizeTo(location), FlexControl.ShiftKeyDown)) : None;
-            track.Swap(_ => step.Map(next => (start, next)));
-            return step.IsSome ? Response.Capture : Response.Ignored;
+                : Conversions.Present<Func<PointF, RectangleF>>(start.Contains(point), location => Moved(snapping, start, point.SizeTo(location), FlexControl.ShiftKeyDown));
+            return step.Map(next => new Drag(location => Shown(next(location)), () => Shown(start)));
         }
 
-        Response Shown(RectangleF next, Response response) {
+        void Shown(RectangleF next) {
             region.RegionBoundary = next;
             Session.Run(placed(next), unit);
             region.OnRedrawRequired();
-            return response;
-        }
-
-        Response Ended(Response response) {
-            track.Swap(static _ => None);
-            Cleared(control);
-            return response;
-        }
-
-        Response Toggled() {
-            Settings.CanvasSnapToObjects.Value = !Settings.CanvasSnapToObjects.Value;
-            Cleared(control);
-            return Response.Handled;
         }
     }
 
-    private static RectangleF Moved(Option<(Canvas Canvas, SnappingConstraints Constraints)> snapping, RectangleF start, SizeF offset, bool orthogonal) =>
+    private static RectangleF Moved(Option<Snapping> snapping, RectangleF start, SizeF offset, bool orthogonal) =>
         snapping.Match(
             Some: held => {
                 SnappingAction? edgeX = null;
@@ -286,9 +254,6 @@ public static class Canvases {
                 return start.Move((orthogonal && !wide ? 0f : offset.Width) + (x?.ΔX ?? 0f), (orthogonal && wide ? 0f : offset.Height) + (y?.ΔY ?? 0f));
             },
             None: () => start.Move(offset.Width, offset.Height));
-
-    private static Unit Cleared(FlexControl control) =>
-        Optional(control as Canvas).Iter(static canvas => (canvas.SnapXAction, canvas.SnapYAction) = (null, null));
 
     // --- [INTERACTIONS]
 
