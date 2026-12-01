@@ -280,6 +280,9 @@ enum {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+#pragma clang diagnostic push
+#pragma clang diagnostic error "-Wpadded"
+
 // --- [PARAMETERS]
 
 typedef struct RasmRhinoOperation {
@@ -287,6 +290,7 @@ typedef struct RasmRhinoOperation {
     uint32_t component;
     uint32_t axis;
     RasmRhinoOperationKind kind;
+    uint32_t reserved;
 } RasmRhinoOperation;
 
 typedef struct RasmRhinoScalar {
@@ -304,6 +308,7 @@ typedef struct RasmRhinoPiece {
     double radix;
     RasmRhinoRange separator;
     int32_t padding;
+    uint32_t reserved;
 } RasmRhinoPiece;
 
 typedef struct RasmRhinoFormat {
@@ -316,6 +321,7 @@ typedef struct RasmRhinoFormat {
     int32_t dimension;
     RasmRhinoFormatKind kind;
     RasmRhinoAngleFormat angle;
+    uint8_t reserved[3];
 } RasmRhinoFormat;
 
 typedef struct RasmRhinoComponent {
@@ -337,6 +343,7 @@ typedef struct RasmRhinoRail {
     uint32_t geometry;
     int32_t degree;
     RasmRhinoRailFlags flags;
+    uint32_t reserved;
 } RasmRhinoRail;
 
 typedef struct RasmRhinoMotion {
@@ -365,11 +372,13 @@ typedef struct RasmRhinoConstraint {
     int32_t wire_density;
     int32_t face;
     RasmRhinoConstraintKind kind;
+    uint32_t reserved;
 } RasmRhinoConstraint;
 
 typedef struct RasmRhinoJoin {
     RasmRhinoScalar when;
     uint32_t component;
+    uint32_t reserved;
 } RasmRhinoJoin;
 
 typedef struct RasmRhinoDrag {
@@ -387,6 +396,7 @@ typedef struct RasmRhinoDrag {
     RasmRhinoRange pressure;
     int32_t elevator;
     RasmRhinoDragFlags flags;
+    uint32_t reserved;
 } RasmRhinoDrag;
 
 typedef struct RasmRhinoInput {
@@ -407,6 +417,7 @@ typedef struct RasmRhinoStop {
     RasmRhinoScalar position;
     RasmRhinoRange color_components;
     RasmRhinoColor color;
+    uint32_t reserved;
 } RasmRhinoStop;
 
 typedef struct RasmRhinoPaint {
@@ -414,6 +425,7 @@ typedef struct RasmRhinoPaint {
     RasmRhinoRange stops;
     RasmRhinoRange color_components;
     RasmRhinoColor color;
+    uint32_t reserved;
 } RasmRhinoPaint;
 
 typedef struct RasmRhinoTransition {
@@ -440,6 +452,7 @@ typedef struct RasmRhinoSurface {
     float halo_width;
     float dash_on;
     float dash_off;
+    uint32_t reserved;
 } RasmRhinoSurface;
 
 typedef struct RasmRhinoSize2f {
@@ -478,6 +491,7 @@ typedef struct RasmRhinoFont {
     RasmRhinoFontWeight weight;
     RasmRhinoFontStyle style;
     RasmRhinoFontStretch stretch;
+    uint8_t reserved;
 } RasmRhinoFont;
 
 typedef struct RasmRhinoGradient {
@@ -486,6 +500,7 @@ typedef struct RasmRhinoGradient {
     RasmRhinoScalar repeat;
     RasmRhinoRange stops;
     RasmRhinoGradientType type;
+    uint32_t reserved;
 } RasmRhinoGradient;
 
 // --- [PRIMITIVES]
@@ -550,6 +565,7 @@ typedef struct RasmRhinoRuler {
     float medium;
     float minor;
     RasmRhinoRulerFlags flags;
+    uint32_t reserved;
 } RasmRhinoRuler;
 
 typedef struct RasmRhinoShape {
@@ -567,6 +583,7 @@ typedef struct RasmRhinoLabel {
     int32_t priority;
     RasmRhinoTextHorizontalAlignment horizontal;
     RasmRhinoTextVerticalAlignment vertical;
+    uint8_t reserved[2];
 } RasmRhinoLabel;
 
 typedef struct RasmRhinoImage {
@@ -574,6 +591,7 @@ typedef struct RasmRhinoImage {
     RasmRhinoSize2f size;
     RasmRhinoRange svg;
     RasmRhinoHandle image;
+    uint32_t reserved;
 } RasmRhinoImage;
 
 typedef union RasmRhinoPrimitiveData {
@@ -592,6 +610,7 @@ typedef struct RasmRhinoPrimitive {
     RasmRhinoPrimitiveData data;
     RasmRhinoRange fill;
     RasmRhinoPrimitiveKind kind;
+    uint32_t reserved;
 } RasmRhinoPrimitive;
 
 // --- [PARTS]
@@ -616,6 +635,7 @@ typedef struct RasmRhinoPart {
     uint32_t readout_style;
     RasmRhinoFrameKind frame_kind;
     RasmRhinoPartFlags flags;
+    uint32_t reserved;
 } RasmRhinoPart;
 
 typedef struct RasmRhinoCell {
@@ -632,6 +652,7 @@ typedef struct RasmRhinoCell {
     uint32_t edit;
     uint32_t style;
     RasmRhinoCellKind kind;
+    uint32_t reserved;
 } RasmRhinoCell;
 
 typedef struct RasmRhinoPanel {
@@ -721,6 +742,8 @@ typedef struct RasmRhinoConduit {
     RasmRhinoActiveSpace space;
     RasmRhinoConduitFlags flags;
 } RasmRhinoConduit;
+
+#pragma clang diagnostic pop
 
 typedef struct RasmRhinoDisplayEvent {
     const double* _Nullable values;
