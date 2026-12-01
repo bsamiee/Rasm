@@ -1,32 +1,15 @@
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Tone;
-using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Grade;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record GradingRgbm(float Red, float Green, float Blue, float Master) {
-    public Vector3 Product => new Vector3(Red, Green, Blue) * Master;
     internal Vector3 Sum => new Vector3(Red, Green, Blue) + new Vector3(Master);
 
-    public static GradingRgbm FromWheel(Gamut gamut, float hue, float strength, float luma) =>
-        new Unicolour(Configuration.Default, ColourSpace.Oklab, 1d, 0.5d * strength * float.Cos(hue), 0.5d * strength * float.Sin(hue)).ConvertToConfiguration(gamut.Configuration).RgbLinear switch { var tint => new((float)tint.R, (float)tint.G, (float)tint.B, float.Exp2(luma)) };
-
-    public Fin<(float Hue, float Strength, float Luma)> ToWheel(Gamut gamut, float hue) =>
-        new Unicolour(gamut.Configuration, ColourSpace.RgbLinear, Product.X, Product.Y, Product.Z).ConvertToConfiguration(Configuration.Default).Oklab switch {
-            { L: <= 0d } lab => Fault.Of(ImagingReason.Range, lab.L),
-            var lab => new Vector2((float)(lab.A / lab.L), (float)(lab.B / lab.L)) switch {
-                var chroma => (chroma.Length() < 1e-6f ? hue : (float.Atan2(chroma.Y, chroma.X) + float.Tau) % float.Tau, 2f * chroma.Length(), 3f * float.Log2((float)lab.L)),
-            },
-        };
-
-    public static (Vector3 Low, Vector3 High) WheelBounds(Gamut gamut) =>
-        toSeq(Range(0, 360))
-            .Map(static step => float.DegreesToRadians(step))
-            .Map(angle => FromWheel(gamut, angle, 1f, 0f).Product)
-            .Fold((Low: new Vector3(float.MaxValue), High: new Vector3(float.MinValue)), static (bounds, tint) => (Vector3.Min(bounds.Low, tint), Vector3.Max(bounds.High, tint)));
+    internal Vector3 Product(float lowerBound = float.NegativeInfinity) => Vector3.Max(new(Red, Green, Blue), new(lowerBound)) * float.Max(Master, lowerBound);
 }
 
 public sealed record PrimaryCorrection(
@@ -35,27 +18,45 @@ public sealed record PrimaryCorrection(
 public sealed record GradingPrimary(
     GradingRgbm Brightness, GradingRgbm Contrast, GradingRgbm Gamma, GradingRgbm Offset, GradingRgbm Exposure, GradingRgbm Lift, GradingRgbm Gain,
     float Saturation, float Vibrance, float Pivot, float PivotBlack, float PivotWhite, float ClampBlack, float ClampWhite) {
+    private const float LowerBound = 0.01f;
+
     public static GradingPrimary Neutral(GradingStyle style) =>
         (new GradingRgbm(0f, 0f, 0f, 0f), new GradingRgbm(1f, 1f, 1f, 1f)) switch {
             var (zero, one) => new(zero, one, one, zero, zero, zero, one, 1f, 0f, style.Map(log: -0.2f, linear: Metering.MiddleGray, video: Metering.MiddleGray), 0f, 1f, float.NegativeInfinity, float.PositiveInfinity),
         };
 
     public Option<ColorTransform> Graded(GradingStyle style, Gamut working) {
-        GradingPrimary neutral = Neutral(style);
-        if (this with { Pivot = neutral.Pivot, PivotBlack = 0f, PivotWhite = 1f } == neutral)
-            return None;
+        PrimaryCorrection correction = Correction(style);
+        return correction == (Neutral(style) with { Pivot = Pivot, PivotBlack = PivotBlack, PivotWhite = PivotWhite }).Correction(style)
+            ? None
+            : Some<ColorTransform>(new ColorTransform.Primary(correction, working));
+    }
+
+    private PrimaryCorrection Correction(GradingStyle style) {
         static Vector3 Nonzero(Vector3 value) => Vector3.ConditionalSelect(Vector3.IsZero(value), Vector3.One, value);
-        float span = float.Max(PivotWhite - PivotBlack, 0.01f);
-        (Vector3 offset, float anchor, Vector3 scale, float black, float white, Vector3 power) = style.Map(
-            log: (Brightness.Sum * 6.25f / 1023f, 0.5f + (Pivot * 0.5f), Contrast.Product, PivotBlack, PivotBlack + span, Vector3.One / Vector3.Max(Gamma.Product, new(0.01f))),
-            linear: (Offset.Sum, 0f, Vector3.Exp(Exposure.Sum * float.Log(2f)), 0f, Metering.MiddleGray * float.Exp2(Pivot), Vector3.Max(Contrast.Product, new(0.01f))),
-            video: (Offset.Sum + Lift.Sum, PivotBlack, new Vector3(span) / Nonzero((new Vector3(PivotWhite) / Nonzero(Gain.Product)) + Lift.Sum - new Vector3(PivotBlack)),
-                PivotBlack, PivotBlack + span, Vector3.One / Vector3.Max(Gamma.Product, new(0.01f))));
-        return Some<ColorTransform>(new ColorTransform.Primary(new PrimaryCorrection(offset, anchor, scale, black, white, power, Saturation, Vibrance, ClampBlack, ClampWhite), working));
+        (float white, Vector3 stops) = (float.Max(PivotWhite, PivotBlack + LowerBound), Exposure.Sum);
+        PrimaryCorrection log = new(
+            Brightness.Sum * 6.25f / 1023f, 0.5f + (Pivot * 0.5f), Contrast.Product(), PivotBlack, white, Vector3.One / Gamma.Product(LowerBound),
+            Saturation, Vibrance, float.Min(ClampBlack, ClampWhite), ClampWhite);
+        return style.Map(
+            log: log,
+            linear: log with {
+                Offset = Offset.Sum,
+                Anchor = 0f,
+                Scale = new(float.Exp2(stops.X), float.Exp2(stops.Y), float.Exp2(stops.Z)),
+                Black = 0f,
+                White = Metering.MiddleGray * float.Exp2(Pivot),
+                Power = Contrast.Product(LowerBound),
+            },
+            video: log with {
+                Offset = Offset.Sum + Lift.Sum,
+                Anchor = PivotBlack,
+                Scale = new Vector3(white - PivotBlack) / Nonzero((new Vector3(white) / Nonzero(Gain.Product())) + Lift.Sum - new Vector3(PivotBlack)),
+            });
     }
 }
 
 public sealed record GradingWheels(GradingRgbm Global, GradingRgbm Shadows, GradingRgbm Midtones, GradingRgbm Highlights, float ShadowsEnd, float HighlightsStart, float HighlightsWidth) {
     public Option<ColorTransform> Graded(Gamut working) =>
-        Seq(Global, Shadows, Midtones, Highlights).ForAll(static wheel => wheel.Product == Vector3.One) ? None : Some<ColorTransform>(new ColorTransform.Wheels(this, working));
+        Seq(Global, Shadows, Midtones, Highlights).ForAll(static wheel => wheel.Product() == Vector3.One) ? None : Some<ColorTransform>(new ColorTransform.Wheels(this, working));
 }
