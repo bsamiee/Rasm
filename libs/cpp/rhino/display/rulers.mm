@@ -169,15 +169,6 @@ auto digest_of(const ON_SHA1& sha1) -> std::uint64_t {
 
 // --- [TRACKS]
 
-auto places_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places) -> std::vector<ON_3dPoint> {
-    const std::span<const RasmRhinoScalar> scalars = std::span{list.rows.scalars}.subspan(places.first, places.count);
-    return std::views::indices(scalars.size() / 3U) | std::views::transform([&](std::size_t place) {
-               const std::span<const RasmRhinoScalar> axes = scalars.subspan(3U * place, 3U);
-               return ON_3dPoint{evaluate(list, evaluation, part, axes[0]), evaluate(list, evaluation, part, axes[1]), evaluate(list, evaluation, part, axes[2])};
-           })
-           | std::ranges::to<std::vector>();
-}
-
 auto curve_in(const RailCurve& curve [[clang::lifetimebound]]) -> const ON_Curve& {
     return curve.visit(Overloaded{
         [](const std::unique_ptr<ON_Curve>& owned) -> const ON_Curve& { return *owned; },
@@ -621,12 +612,9 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
                                                                                     return primitive >= held.primitives.first && primitive - held.primitives.first < held.primitives.count;
                                                                                 })));
     const auto value = [&](const RasmRhinoScalar& scalar) { return evaluate(list, evaluation, part, scalar); };
+    const auto scalars = [&list](RasmRhinoRange range) { return std::span{list.rows.scalars}.subspan(range.first, range.count); };
     const std::span<const RasmRhinoGraduation> graduations = std::span{list.rows.graduations}.subspan(ruler.graduations.first, ruler.graduations.count);
-    const std::vector<std::vector<double>> marked =
-        graduations | std::views::transform([&](const RasmRhinoGraduation& graduation) {
-            return std::span{list.rows.scalars}.subspan(graduation.marks.first, graduation.marks.count) | std::views::transform(value) | std::ranges::to<std::vector>();
-        })
-        | std::ranges::to<std::vector>();
+    const auto marks_in = [&scalars](const RasmRhinoGraduation& graduation) { return scalars(graduation.marks); };
     const RasmRhinoStyle& lettering = style_of(list, evaluation, ruler.label_style);
     const double from = value(rail.from);
     const double to = value(rail.to);
@@ -638,8 +626,12 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     sha1.AccumulateUnsigned64(list.revision);
     accumulate(sha1, evaluation, view);
     sha1.AccumulateDoubleArray(read.size(), read.data());
-    std::ranges::for_each(places_of(list, evaluation, part, rail.places), [&sha1](const ON_3dPoint& place) { sha1.Accumulate3dPoint(place); });
-    std::ranges::for_each(marked, [&sha1](const std::vector<double>& values) { sha1.AccumulateDoubleArray(values.size(), values.data()); });
+    for (const RasmRhinoScalar& scalar : scalars(rail.places)) {
+        sha1.AccumulateDouble(value(scalar));
+    }
+    for (const RasmRhinoScalar& scalar : graduations | std::views::transform(marks_in) | std::views::join) {
+        sha1.AccumulateDouble(value(scalar));
+    }
     sha1.AccumulateUnsigned32(source == nullptr ? 0U : source->RuntimeSerialNumber());
     const std::uint64_t digest = digest_of(sha1);
     if (digest == marks.digest) {
@@ -680,6 +672,9 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
         .spacing = spacing,
         .cap = (projected_length(view, std::span{chords}.subspan(lead, tail - lead + 1U)) / spacing) + 2.0,
     };
+    const std::vector<std::vector<double>> marked =
+        graduations | std::views::transform([&](const RasmRhinoGraduation& graduation) { return marks_in(graduation) | std::views::transform(value) | std::ranges::to<std::vector>(); })
+        | std::ranges::to<std::vector>();
     std::optional<Rank> chosen;
     std::optional<Rank> finer;
     for (const auto [graduation, values] : std::views::zip(graduations, marked)) {
