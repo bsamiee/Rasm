@@ -1,9 +1,5 @@
 # [MONOREPO_STANDARDS]
 
-At the start of a session, before acting on a prompt or message, list the following:
-- TOOLING: List every MCP server and Plugin available to you
-- MAPPING: List all root level files and folders to a depth of 2 (to see all folders nested within the 1st level of folders)
-
 @README.md
 
 - Tasks and sessions delete scratch files and session work (downloads, extractions, captures, conversions, probes, tabs opened, apps run, etc) before session completion
@@ -32,7 +28,7 @@ Values come from the code, host, or package that already states them:
 - ALWAYS load the coding skill of each language a change writes or reviews
 - Use `claudeCodeDocs`/`openaiDeveloperDocs`/`googleDeveloperDocs` MCP for any fact about Claude Code, Codex, or Antigravity, configuration included
 - Use `Atelier` app to drive all work inside Adobe apps (InDesign, Illustrator, Photoshop, Acrobat, etc)
-- Use `Rasad` app to drive all work inside any app, in place of computer use, `osascript`, or System Events, `Atelier` is used for Adobe apps
+- Use `Rasad` app to drive all work inside any app except Adobe apps
 - Use `search:web` skill for any fact outside the repository
 - Use `search:code` skill for any fact regarding an external dependency
 - Use `writing:prose` skill for when writing, editing, or reviewing prose of any kind
