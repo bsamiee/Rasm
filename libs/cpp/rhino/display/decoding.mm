@@ -292,7 +292,7 @@ auto check(const Rows& rows, const RasmRhinoLabel& label) -> std::expected<void,
 
 auto check(const Rows& rows, const RasmRhinoPrimitive& primitive) -> std::expected<void, Refusal> {
     const RasmRhinoPrimitiveData& data = primitive.data;
-    return within(rows.gradients.size(), primitive.fill).and_then([&rows, &primitive, &data] -> std::expected<void, Refusal> {
+    return either(rows.gradients.size(), primitive.fill, 1U).and_then([&rows, &primitive, &data] -> std::expected<void, Refusal> {
         switch (primitive.kind) {
         case RasmRhinoPrimitiveKindGeometry:
             return within(rows.geometries.size(), data.geometry.geometry);
