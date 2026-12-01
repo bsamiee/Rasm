@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 
@@ -26,8 +27,8 @@ public sealed partial class SortDirection {
 
     private readonly bool transposed;
 
-    public PixelPass Sorted(PixelPass input, SortMetric metric, GradingStyle style, Vector3 luma, float low, float high) =>
-        new SortOrder.Spans(metric, this, style, luma, low, high) switch {
+    public PixelPass Sorted(PixelPass input, SortMetric metric, GradingStyle style, Gamut working, float low, float high) =>
+        new SortOrder.Spans(metric, this, style, working, low, high) switch {
             var order => transposed
                 ? new PixelPass.Filtered(new PixelPass.Sorted(new PixelPass.Filtered(input, new ImageFilter.Transpose()), order), new ImageFilter.Transpose())
                 : new PixelPass.Sorted(input, order),
@@ -36,6 +37,6 @@ public sealed partial class SortDirection {
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record SortOrder {
-    public sealed record Spans(SortMetric Metric, SortDirection Direction, GradingStyle Style, Vector3 Luma, float Low, float High) : SortOrder;
+    public sealed record Spans(SortMetric Metric, SortDirection Direction, GradingStyle Style, Gamut Working, float Low, float High) : SortOrder;
     public sealed record Keyed(int Channel, bool Descending) : SortOrder;
 }

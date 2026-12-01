@@ -22,6 +22,8 @@ public abstract partial record DenoiseFilter {
 }
 
 public sealed record DenoiseGuides(PixelPass Albedo, Option<PixelPass> Normal, bool Clean) {
+    public Seq<PixelPass> Inputs => Albedo.Cons(Normal.ToSeq());
+
     public DenoiseGuides Prefiltered(DenoiseQuality quality) =>
         new(new PixelPass.Denoised(Albedo, None, new DenoiseFilter.Albedo(), quality),
             Normal.Map(PixelPass (normal) => new PixelPass.Denoised(normal, None, new DenoiseFilter.Normal(), quality)), Clean: true);

@@ -17,7 +17,7 @@ public abstract partial record EdgeSource {
     public sealed record Saturation : EdgeSource;
     public sealed record Value : EdgeSource;
     public sealed record Alpha : EdgeSource;
-    public sealed record Luma(Vector3 Luminance) : EdgeSource;
+    public sealed record Luma(Gamut Working) : EdgeSource;
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -28,6 +28,8 @@ public abstract partial record ContourMarks {
 }
 
 public sealed record ContourWidth(double Pixels, Option<(double Meters, Camera Camera)> World, Option<(double Near, PixelPass Taper)> Taper) {
+    public Seq<PixelPass> Inputs => Taper.Map(static taper => taper.Taper).ToSeq();
+
     public static Fin<ContourWidth> Of(double pixels, Option<double> world, Option<Camera> camera, Option<(double Near, PixelPass Taper)> taper) =>
         pixels is 0d || world.Exists(static meters => meters is 0d)
             ? new ContourWidth(0d, None, taper)
@@ -35,7 +37,9 @@ public sealed record ContourWidth(double Pixels, Option<(double Meters, Camera C
                 .Map(placed => new ContourWidth(pixels, placed, taper));
 }
 
-public sealed record ContourLine(Seq<(ContourMarks Marks, PixelPass Guide)> Sources, float Alignment, ContourWidth Width, SignalLight Color);
+public sealed record ContourLine(Seq<(ContourMarks Marks, PixelPass Guide)> Sources, float Alignment, ContourWidth Width, SignalLight Color) {
+    public Seq<PixelPass> Inputs => Sources.Map(static source => source.Guide) + Width.Inputs;
+}
 
 [SmartEnum<string>]
 public sealed partial class EdgeOperator {
@@ -56,10 +60,23 @@ public sealed partial class EdgeOperator {
 
     public float Gain => 1f / Kernels.Fold(0f, static (gain, kernel) => float.Max(gain, kernel.Weights.Sum(static weight => float.Max(weight, 0f))));
 
-    public PixelPass Detected(PixelPass input, EdgeSource source, double sigma) =>
-        new PixelPass.Positional(input, new PositionalOperation.EdgeSource(source)) switch {
-            var plane => new PixelPass.Filtered(sigma > 0d ? new PixelPass.Filtered(plane, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : plane, new ImageFilter.EdgeResponse(this, source)),
-        };
+    private static readonly ColorTransform HueLength = ColorTransform.Of([
+        new ColorTransform.Exponent(ExponentStyle.BasicFwd, new Vector3(2f), Vector3.Zero),
+        new ColorTransform.Affine(new Matrix4x4(1f, 1f, 1f, 0f, 1f, 1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f)),
+        new ColorTransform.Exponent(ExponentStyle.BasicRev, new Vector3(2f), Vector3.Zero),
+    ]);
+
+    public PixelPass Detected(PixelPass input, EdgeSource source, double sigma) {
+        PixelPass plane = new PixelPass.Positional(input, new PositionalOperation.EdgeSource(source));
+        PixelPass response = new PixelPass.Filtered(sigma > 0d ? new PixelPass.Filtered(plane, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : plane, new ImageFilter.EdgeResponse(this));
+        return source.Switch<PixelPass, PixelPass>(response,
+            color: static (edges, _) => edges,
+            hue: static (edges, _) => new PixelPass.Point(edges, HueLength),
+            saturation: static (edges, _) => edges,
+            value: static (edges, _) => edges,
+            alpha: static (edges, _) => edges,
+            luma: static (edges, _) => edges);
+    }
 
     private static Seq<ImageFilter.Convolution> Taps(Seq<DenseMatrix<float>> kernels) =>
         kernels.Map(static kernel => new ImageFilter.Convolution(kernel.Columns, kernel.Rows, [.. kernel.Span], WrapMode.Clamp));

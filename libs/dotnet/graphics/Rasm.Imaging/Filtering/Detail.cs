@@ -15,15 +15,16 @@ public sealed record GrainBands(float Shadows, float Midtones, float Highlights,
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class LocalContrast {
-    private static readonly ImmutableArray<float> Cross = [float.PositiveInfinity, 0f, float.PositiveInfinity, 0f, 0f, 0f, float.PositiveInfinity, 0f, float.PositiveInfinity];
+    private static readonly ImmutableArray<float> Cross = [float.MaxValue, 0f, float.MaxValue, 0f, 0f, 0f, float.MaxValue, 0f, float.MaxValue];
 
-    public static PixelPass Sharpened(PixelPass input, float amount, double exposure, Vector3 luma) =>
-        new PixelPass.Point(input, new ColorTransform.Affine(new Matrix4x4(luma.X, -luma.X, 0f, 0f, luma.Y, -luma.Y, 0f, 0f, luma.Z, -luma.Z, 0f, 0f, 0f, 0f, 0f, 1f))).Opaque switch {
-            var levels => new PixelPass.Positional(input, new PositionalOperation.Sharpen(
-                new PixelPass.Filtered(input, new ImageFilter.Laplacian()),
-                BlendingMode.Subtract.Composite(new PixelPass.Filtered(levels, new ImageFilter.Dilate(3, 3, Cross)), levels, 1f, [], PixelAlphaCompositionMode.Src),
-                amount, float.Exp2((float)exposure))),
-        };
+    public static PixelPass Sharpened(PixelPass input, float amount, double exposure, Gamut working) {
+        Vector3 luma = working.Luminance;
+        PixelPass levels = new PixelPass.Point(input, new ColorTransform.Affine(new Matrix4x4(luma.X, -luma.X, 0f, 0f, luma.Y, -luma.Y, 0f, 0f, luma.Z, -luma.Z, 0f, 0f, 0f, 0f, 0f, 1f))).Stored;
+        return new PixelPass.Positional(input, new PositionalOperation.Sharpen(
+            new PixelPass.Filtered(input, new ImageFilter.Laplacian()),
+            BlendingMode.Subtract.Composite(new PixelPass.Filtered(levels, new ImageFilter.Dilate(3, 3, Cross)), levels, 1f, [], PixelAlphaCompositionMode.Src),
+            amount, float.Exp2((float)exposure)));
+    }
 }
 
 public static class GrainNoise {
@@ -34,13 +35,13 @@ public static class GrainNoise {
                select (PixelPass)new PixelPass.Filtered(new PixelPass.Filtered(scan, new ImageFilter.Scale(scaled, footprint < extent.Width ? Sampling.Lanczos : Sampling.Linear)), new ImageFilter.NormalScores());
     }
 
-    public static Fin<PixelPass> Multiplied(PixelPass input, PixelPass draws, double sigma, float deviation, float chroma, GrainBands bands, Vector3 luma) =>
+    public static Fin<PixelPass> Multiplied(PixelPass input, PixelPass draws, double sigma, float deviation, float chroma, GrainBands bands, Gamut working) =>
         Gaussian.Kernel(sigma, 2d).Map(PixelPass (taps) => new PixelPass.Positional(input,
-            new PositionalOperation.Grain(new PixelPass.Filtered(draws, new ImageFilter.Separable(taps, taps, WrapMode.Mirror)), deviation * Mix(chroma), deviation * deviation / 2f, luma, bands)));
+            new PositionalOperation.Grain(new PixelPass.Filtered(draws, new ImageFilter.Separable(taps, taps, WrapMode.Mirror)), deviation * Mix(chroma), deviation * deviation / 2f, working, bands)));
 
-    public static PixelPass Photon(PixelPass input, float shot, float read, float chroma, double exposure, Vector3 luma, HashSeed seed) =>
+    public static PixelPass Photon(PixelPass input, float shot, float read, float chroma, double exposure, Gamut working, HashSeed seed) =>
         new PixelPass.Positional(input,
-            new PositionalOperation.PhotonNoise(shot * shot / (float.Exp2((float)exposure) * Metering.MiddleGray), read * read / float.Exp2(2f * (float)exposure), Mix(chroma), luma, seed));
+            new PositionalOperation.PhotonNoise(shot * shot / (float.Exp2((float)exposure) * Metering.MiddleGray), read * read / float.Exp2(2f * (float)exposure), Mix(chroma), working, seed));
 
     private static Vector4 Mix(float chroma) => new(new Vector3(float.Sqrt(chroma)), float.Sqrt(1f - chroma));
 }
