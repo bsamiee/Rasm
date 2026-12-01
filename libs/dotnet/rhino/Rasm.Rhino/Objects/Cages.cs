@@ -44,9 +44,10 @@ public sealed record CageCapture(Guid Control, Seq<Guid> Captives) {
 
     [SupportedOSPlatform("macos27.0")]
     private static unsafe IO<Option<CageCapture>> Exchange(RhinoDoc doc, Guid id, Seq<Guid> joining) =>
-        (from held in use(() => new SimpleArrayGuid(joining))
-         from control in Native.Find<Guid>(id, (_, found) =>
-             NativeMethods.rasm_rhino_document_captive_exchange(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, (void*)held.NonConstPointer(), found))
+        (from joined in use(() => new SimpleArrayGuid(joining))
+         from held in use(static () => new SimpleArrayGuid())
+         from control in Native.Find<Guid>(id, (_, found) => NativeMethods.rasm_rhino_document_captive_exchange(
+             new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, (void*)joined.ConstPointer(), (void*)held.NonConstPointer(), found))
          select control.Map(found => new CageCapture(found, toSeq(held.ToArray())))).Bracket();
 }
 
