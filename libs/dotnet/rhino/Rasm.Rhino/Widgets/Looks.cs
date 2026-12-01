@@ -30,6 +30,7 @@ public sealed partial class WidgetRole {
     public static readonly WidgetRole Snap = new();
     public static readonly WidgetRole Modified = new();
     public static readonly WidgetRole Marquee = new();
+    public static readonly WidgetRole Candidate = new();
     public static readonly WidgetRole Falloff = new();
     public static readonly WidgetRole Tooltip = new();
     public static readonly WidgetRole Panel = new();
@@ -327,6 +328,7 @@ public sealed record WidgetSheet(HashMap<(WidgetRole Role, Option<uint> Series),
                     Stroke = Some<WidgetPaint>(Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectionWindowCrossingStrokeColor))),
                     Fill = Some<WidgetPaint>(Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectionWindowCrossingFillColor))),
                 }),
+                Row(WidgetRole.Candidate, ViewportStates.Combine(new WidgetLook { Stroke = Some<WidgetPaint>(Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.EditCandidateColor))) })),
                 Row(WidgetRole.Falloff, ViewportStates.Combine(new WidgetLook { Fill = Some<WidgetPaint>(Setting(typeof(SoftTransformSettings), nameof(SoftTransformSettings.FalloffColor))), Behind = 0.30f })),
                 Row(WidgetRole.Panel, PanelStates.Combine(new WidgetLook {
                     Fill = Tint(Ground, 0.92d), Stroke = Tint(Ink, 0.14d), Width = Some<Scalar>(1d), Corner = Some<Scalar>(10d), Inset = (12f, 12f), Gap = 6f,
