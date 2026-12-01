@@ -528,7 +528,7 @@ catalogs:
   peers:
     '@playwright/test':
       specifier: ^1.66.0-0
-      version: 1.66.0-alpha-2026-11-26
+      version: 1.66.0-alpha-2026-11-30
 
 overrides:
   '@effect/opentelemetry>@opentelemetry/resources': 3.1.1
@@ -2388,7 +2388,7 @@ importers:
         version: 24.1.0(nx@24.1.0(@typescript/typescript6@6.0.2))
       '@playwright/test':
         specifier: catalog:peers
-        version: 1.66.0-alpha-2026-11-26
+        version: 1.66.0-alpha-2026-11-30
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -4040,7 +4040,7 @@ importers:
     dependencies:
       '@axe-core/playwright':
         specifier: 'catalog:'
-        version: 4.14.2-ff3a772.0.sha-ff3a772(playwright-core@1.66.0-alpha-2026-11-26)
+        version: 4.14.2-ff3a772.0.sha-ff3a772(playwright-core@1.66.0-alpha-2026-11-30)
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.1.7(effect@4.1.7(patch_hash=f0fd39554e4f4ef6541062d62989fbd33b7bc70fb6dda6d09038bc222fcbbac3))(redis@6.3.1(@opentelemetry/api@1.10.0))
@@ -6921,11 +6921,6 @@ packages:
     resolution: {integrity: sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg==}
     engines: {node: '>=14'}
 
-  '@playwright/test@1.66.0-alpha-2026-11-26':
-    resolution: {integrity: sha512-TH3kK88cBEi5omEb7bq7hgr5X619QHOXl3KfJwpdo0NdaQXNNAfrrdqzx/TCgN1po78+K/CyVHhrH1ggJpk1ow==}
-    engines: {node: '>=20'}
-    hasBin: true
-
   '@playwright/test@1.66.0-alpha-2026-11-30':
     resolution: {integrity: sha512-PEtX9UZrdwNjZmX0dqKelCBCKuS8o1S7xqNv84Vx8jHWb9mLUA+O8k8Z5mvgM0ze2lcEVhKBUQHU5SUaTASq3w==}
     engines: {node: '>=20'}
@@ -9499,18 +9494,8 @@ packages:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
 
-  playwright-core@1.66.0-alpha-2026-11-26:
-    resolution: {integrity: sha512-krD/HieaxGOI7WiJVZ03zy0L7oTdbvCuUh0UKZFl9bZtHStWFx1OBIi0a3YX26IbHw3zLzwiNlBTenUbgqDnvg==}
-    engines: {node: '>=20'}
-    hasBin: true
-
   playwright-core@1.66.0-alpha-2026-11-30:
     resolution: {integrity: sha512-QF6hsS7MYB3wmLBtuDvN3+++tYPDRCh+j055ZjOhop9FoYD0il+QoO2edCFWCrVim7AdbTQDsaz+aRzNPOKuiw==}
-    engines: {node: '>=20'}
-    hasBin: true
-
-  playwright@1.66.0-alpha-2026-11-26:
-    resolution: {integrity: sha512-A2/nOiCxtsbL1vB1ju+VtCrRsUtBhp/i7VrGq0SX0q5lb/7YQvz7uvQ0NmdjyGzmJWTyhuTMHuI2D84QQYqa0g==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -10850,10 +10835,10 @@ snapshots:
 
   '@aws/lambda-invoke-store@0.3.0': {}
 
-  '@axe-core/playwright@4.14.2-ff3a772.0.sha-ff3a772(playwright-core@1.66.0-alpha-2026-11-26)':
+  '@axe-core/playwright@4.14.2-ff3a772.0.sha-ff3a772(playwright-core@1.66.0-alpha-2026-11-30)':
     dependencies:
       axe-core: 4.14.1
-      playwright-core: 1.66.0-alpha-2026-11-26
+      playwright-core: 1.66.0-alpha-2026-11-30
 
   '@babel/code-frame@7.29.7':
     dependencies:
@@ -13223,10 +13208,6 @@ snapshots:
 
   '@pkgjs/parseargs@0.11.0':
     optional: true
-
-  '@playwright/test@1.66.0-alpha-2026-11-26':
-    dependencies:
-      playwright: 1.66.0-alpha-2026-11-26
 
   '@playwright/test@1.66.0-alpha-2026-11-30':
     dependencies:
@@ -15900,13 +15881,7 @@ snapshots:
 
   picomatch@4.0.7: {}
 
-  playwright-core@1.66.0-alpha-2026-11-26: {}
-
   playwright-core@1.66.0-alpha-2026-11-30: {}
-
-  playwright@1.66.0-alpha-2026-11-26:
-    dependencies:
-      playwright-core: 1.66.0-alpha-2026-11-26
 
   playwright@1.66.0-alpha-2026-11-30:
     dependencies:
