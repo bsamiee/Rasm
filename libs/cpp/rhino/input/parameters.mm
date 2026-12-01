@@ -1038,10 +1038,10 @@ auto parsed(const ON_wString& text, Parser parser) -> std::expected<double, Unpa
     double value = ON_UNSET_VALUE;
     const int length = text.Length();
     const int count = length == 0 ? 0 : std::invoke(parser, text.Array(), length, &results, &value);
-    return results.ParseDivideByZeroError()                      ? std::unexpected{Unparsed::DivideByZero}
-           : results.ParseOverflowError()                        ? std::unexpected{Unparsed::Overflow}
-           : count <= 0 || count != length || !ON_IsValid(value) ? std::unexpected{Unparsed::Invalid}
-                                                                 : std::expected<double, Unparsed>{value};
+    return results.ParseDivideByZeroError()                                                               ? std::unexpected{Unparsed::DivideByZero}
+           : results.ParseOverflowError()                                                                 ? std::unexpected{Unparsed::Overflow}
+           : results.ParseInvalidExpressionError() || count <= 0 || count != length || !ON_IsValid(value) ? std::unexpected{Unparsed::Invalid}
+                                                                                                          : std::expected<double, Unparsed>{value};
 }
 
 auto number_of(const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, Unparsed> {
