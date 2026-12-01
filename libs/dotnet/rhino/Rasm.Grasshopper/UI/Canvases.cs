@@ -5,7 +5,6 @@ using Eto.Forms;
 using Grasshopper2;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
-using Grasshopper2.Doc.Attributes;
 using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
