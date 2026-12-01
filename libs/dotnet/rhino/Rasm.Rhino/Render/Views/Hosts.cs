@@ -13,28 +13,12 @@ namespace Rasm.Rhino.Render.Views;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public abstract class DefinedRenderView<TSelf, TView> : Eto.Forms.Panel where TSelf : DefinedRenderView<TSelf, TView>, IDefined<TView> where TView : View {
-    private protected DefinedRenderView(RhinoDoc document) {
-        Hosted = new HostedView(() => HostedView.Styled(HostedView.Opened(TSelf.Definition, Some(document), new CommitMode.Immediate(), None)));
-        Content = Hosted.Frame;
-    }
-
-    private protected HostedView Hosted { get; }
-
-    public void OnVisibilityChanged(bool visible) => Hosted.Shown(visible);
-
-    public void Destroy() => Dispose();
-
-    protected override void Dispose(bool disposing) {
-        if (disposing) Hosted.Frame.Dispose();
-        base.Dispose(disposing);
-    }
-}
-
-public abstract class DefinedTab<TSelf> : DefinedRenderView<TSelf, View.Tab> where TSelf : DefinedTab<TSelf>, IDefined<View.Tab> {
-    protected DefinedTab(RhinoDoc document) : base(document) { }
+public abstract class DefinedTab<TSelf> : HostedPanel<TSelf, View.Tab> where TSelf : DefinedTab<TSelf>, IDefined<View.Tab> {
+    protected DefinedTab(RhinoDoc document) : base(document, HostedView.Styled) { }
 
     public IO<Option<RenderWindow>> Window => IO.lift(() => Conversions.Present(RenderTabs.SidePaneUiIdFromTab(this)).Bind(static id => Optional(RenderWindow.FromSessionId(id))));
+
+    public void OnVisibilityChanged(bool visible) => Hosted.Shown(visible);
 
     public void TabActivated(uint state) => Hosted.Shown(state != 0);
 
@@ -42,19 +26,23 @@ public abstract class DefinedTab<TSelf> : DefinedRenderView<TSelf, View.Tab> whe
 
     public void DoHelp() => Session.Run(HelpTopic.Shown(TSelf.Definition.Help));
 
+    public void Destroy() => Dispose();
+
     public static IO<Option<TSelf>> FromRenderSessionId(Guid renderSessionId) =>
         IO.lift(() => Optional(RenderTabs.FromRenderSessionId(Session.PlugIn, typeof(TSelf), renderSessionId) as TSelf));
 }
 
-public abstract class DefinedPane<TSelf> : DefinedRenderView<TSelf, View.Pane>, IHelp where TSelf : DefinedPane<TSelf>, IDefined<View.Pane> {
-    protected DefinedPane(RhinoDoc document) : base(document) { }
-
-    public string HelpUrl => HostedView.HelpUrl(TSelf.Definition);
+public abstract class DefinedPane<TSelf> : HostedPanel<TSelf, View.Pane> where TSelf : DefinedPane<TSelf>, IDefined<View.Pane> {
+    protected DefinedPane(RhinoDoc document) : base(document, HostedView.Styled) { }
 
     public IO<Option<RenderWindow>> Window =>
         IO.lift(() => Optional(RenderPanelInstances.FindExistingPanelData(owner: null, Session.PlugIn.Id, typeof(TSelf).GUID))
             .Bind(data => Conversions.Present(RenderPanelInstances.SidePaneUiIdFromPanelObject(data, this)))
             .Bind(static id => Optional(RenderWindow.FromSessionId(id))));
+
+    public void OnVisibilityChanged(bool visible) => Hosted.Shown(visible);
+
+    public void Destroy() => Dispose();
 
     public static IO<Option<TSelf>> FromRenderSessionId(Guid renderSessionId) =>
         IO.lift(() => Optional(RenderPanels.FromRenderSessionId(Session.PlugIn, typeof(TSelf), renderSessionId))
