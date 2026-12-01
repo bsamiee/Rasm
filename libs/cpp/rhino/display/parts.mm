@@ -80,23 +80,6 @@ struct Framed {
     bool ahead;
 };
 
-struct Resolved {
-    ON_4fColor fill;
-    ON_4fColor stroke;
-    ON_4fColor ink;
-    ON_4fColor halo;
-    double width;
-    double scale;
-    double opacity;
-    double extent;
-    double inner;
-    double corner;
-    double font_size;
-    float halo_width;
-    float dash_on;
-    float dash_off;
-};
-
 struct Prepared {
     std::reference_wrapper<Evaluation> evaluation;
     bool animating;
@@ -389,6 +372,12 @@ auto advance(List& list, Clock::time_point now) -> void {
 
 // --- [PAINTS]
 
+auto mixed(const ON_Color& from, const ON_Color& to, double time) -> ON_Color {
+    ON_4fColor blended{from};
+    blended.BlendTo(static_cast<float>(time), ON_4fColor{to});
+    return static_cast<ON_Color>(blended);
+}
+
 auto color_at(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange components, RasmRhinoColor color) -> ON_Color {
     const std::span<const RasmRhinoScalar> hsva = slice(list.rows.scalars, components);
     return hsva.empty() ? color_of(color) : [&] {
@@ -403,47 +392,46 @@ auto color_at(const List& list, Evaluation& evaluation, std::uint32_t part, Rasm
 
 auto surface_of(const RasmRhinoStyle& row [[clang::lifetimebound]], RasmRhinoStyleState state) noexcept -> const RasmRhinoSurface& { return std::span{row.states}[std::to_underlying(state)]; }
 
-auto resolved_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoSurface& surface) -> Resolved {
+auto resolved_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoStyle& row, RasmRhinoStyleState state) -> Look {
+    const RasmRhinoSurface& surface = surface_of(row, state);
     const auto scalar = [&](const RasmRhinoScalar& held) { return evaluate(list, evaluation, part, held); };
-    const auto paint = [&](const RasmRhinoPaint& held) { return ON_4fColor{paint_of(list, evaluation, part, held)}; };
+    const auto paint = [&](const RasmRhinoPaint& held) { return paint_of(list, evaluation, part, held); };
     return {
+        .row = std::cref(row),
         .fill = paint(surface.fill),
         .stroke = paint(surface.stroke),
         .ink = paint(surface.ink),
         .halo = paint(surface.halo),
         .width = scalar(surface.width),
+        .halo_width = surface.halo_width,
         .scale = scalar(surface.scale),
         .opacity = scalar(surface.opacity),
         .extent = scalar(surface.extent),
         .inner = scalar(surface.inner),
         .corner = scalar(surface.corner),
         .font_size = scalar(surface.font_size),
-        .halo_width = surface.halo_width,
         .dash_on = surface.dash_on,
         .dash_off = surface.dash_off,
     };
 }
 
-auto blended(const Resolved& from, const Resolved& to, double time) -> Resolved {
-    const auto color = [time](ON_4fColor start, const ON_4fColor& end) {
-        start.BlendTo(static_cast<float>(time), end);
-        return start;
-    };
+auto blended(const Look& from, const Look& to, double time) -> Look {
     const auto number = [time](double start, double end) { return std::lerp(start, end, time); };
     const auto length = [time](float start, float end) { return std::lerp(start, end, static_cast<float>(time)); };
     return {
-        .fill = color(from.fill, to.fill),
-        .stroke = color(from.stroke, to.stroke),
-        .ink = color(from.ink, to.ink),
-        .halo = color(from.halo, to.halo),
+        .row = to.row,
+        .fill = mixed(from.fill, to.fill, time),
+        .stroke = mixed(from.stroke, to.stroke, time),
+        .ink = mixed(from.ink, to.ink, time),
+        .halo = mixed(from.halo, to.halo, time),
         .width = number(from.width, to.width),
+        .halo_width = number(from.halo_width, to.halo_width),
         .scale = number(from.scale, to.scale),
         .opacity = number(from.opacity, to.opacity),
         .extent = number(from.extent, to.extent),
         .inner = number(from.inner, to.inner),
         .corner = number(from.corner, to.corner),
         .font_size = number(from.font_size, to.font_size),
-        .halo_width = length(from.halo_width, to.halo_width),
         .dash_on = length(from.dash_on, to.dash_on),
         .dash_off = length(from.dash_off, to.dash_off),
     };
@@ -483,37 +471,17 @@ auto subdued_of(const List& list, std::uint32_t part, const RasmRhinoStyle& row,
 
 auto look_with(const List& list, Evaluation& evaluation, std::uint32_t part, std::uint32_t style, RasmRhinoStyleState state, Clock::time_point now) -> Look {
     const RasmRhinoStyle& row = style_of(list, evaluation, style);
-    const RasmRhinoSurface& surface = surface_of(row, state);
+    const RasmRhinoTransition& transition = surface_of(row, state).transition;
     const Change& change = list.changes[part];
-    const Resolved entered = resolved_of(list, evaluation, part, surface);
-    const Resolved current = (change.to == state ? progress(surface.transition, change.at, now) : std::nullopt)
-                                 .transform([&](double time) { return blended(resolved_of(list, evaluation, part, surface_of(row, change.from)), entered, time); })
-                                 .value_or(entered);
-    const ON_4fColor halo = progress(surface.transition, latest_of(list, part), now)
-                                .transform([&](double time) {
-                                    ON_4fColor pulse{paint_of(list, evaluation, part, row.preview)};
-                                    pulse.BlendTo(static_cast<float>(time), current.halo);
-                                    return pulse;
-                                })
-                                .value_or(current.halo);
+    const Look entered = resolved_of(list, evaluation, part, row, state);
+    Look look = (change.to == state ? progress(transition, change.at, now) : std::nullopt)
+                    .transform([&](double time) { return blended(resolved_of(list, evaluation, part, row, change.from), entered, time); })
+                    .value_or(entered);
     const double subdued = subdued_of(list, part, row, now);
-    return {
-        .row = std::cref(row),
-        .fill = static_cast<ON_Color>(current.fill),
-        .stroke = static_cast<ON_Color>(current.stroke),
-        .ink = static_cast<ON_Color>(current.ink),
-        .halo = static_cast<ON_Color>(halo),
-        .width = current.width * std::lerp(1.0, static_cast<double>(row.subdued_width), subdued),
-        .halo_width = current.halo_width,
-        .scale = current.scale,
-        .opacity = current.opacity * evaluation.placements[part].shown * facing(list, evaluation, part, row) * std::lerp(1.0, static_cast<double>(row.subdued), subdued),
-        .extent = current.extent,
-        .inner = current.inner,
-        .corner = current.corner,
-        .font_size = current.font_size,
-        .dash_on = current.dash_on,
-        .dash_off = current.dash_off,
-    };
+    look.halo = progress(transition, latest_of(list, part), now).transform([&](double time) { return mixed(paint_of(list, evaluation, part, row.preview), look.halo, time); }).value_or(look.halo);
+    look.width *= std::lerp(1.0, static_cast<double>(row.subdued_width), subdued);
+    look.opacity *= evaluation.placements[part].shown * facing(list, evaluation, part, row) * std::lerp(1.0, static_cast<double>(row.subdued), subdued);
+    return look;
 }
 
 auto through(Look look, float behind) -> Look {
@@ -531,17 +499,12 @@ auto faint(Look look, float ghost) -> Look {
 // --- [VIEWS]
 
 auto ground_of(const CDisplayPipelineAttributes& attributes, const CRhinoView* view) -> ON_Color {
-    const auto mean = [](const ON_Color& first, const ON_Color& second) {
-        ON_4fColor blended{first};
-        blended.BlendTo(0.5F, ON_4fColor{second});
-        return static_cast<ON_Color>(blended);
-    };
     switch (attributes.m_eFillMode) {
     case FBFM_SOLID_COLOR:
         return attributes.m_SolidColor;
     case FBFM_GRADIENT_2_COLOR:
     case FBFM_GRADIENT_4_COLOR:
-        return mean(mean(attributes.m_GradTopLeft, attributes.m_GradTopRight), mean(attributes.m_GradBotLeft, attributes.m_GradBotRight));
+        return mixed(mixed(attributes.m_GradTopLeft, attributes.m_GradTopRight, 0.5), mixed(attributes.m_GradBotLeft, attributes.m_GradBotRight, 0.5), 0.5);
     case FBFM_DEFAULT_COLOR:
     case FBFM_BITMAP:
     case FBFM_RENDERER:
@@ -1522,9 +1485,7 @@ auto paint_of(const List& list, Evaluation& evaluation, std::uint32_t part, cons
                                         const RasmRhinoStop& lower = *std::ranges::prev(upper);
                                         const double from = position(lower);
                                         const double span = position(*upper) - from;
-                                        ON_4fColor mixed{color(lower)};
-                                        mixed.BlendTo(static_cast<float>(span > 0.0 ? (at - from) / span : 1.0), ON_4fColor{color(*upper)});
-                                        return static_cast<ON_Color>(mixed);
+                                        return mixed(color(lower), color(*upper), span > 0.0 ? (at - from) / span : 1.0);
                                     }();
 }
 
