@@ -21,7 +21,8 @@ public static class ScalarFields {
         source.GetBoundingBox(accurate: true).ToBounds().Map(ScalarField (bounds) => new ScalarField.Measured(point => Unsigned(source, point.ToPoint3d()), bounds));
 
     public static Fin<ScalarField> Signed(Tolerances tolerances, Interior region) =>
-        region.Extent.Traverse(static held => held.GetBoundingBox(accurate: true).ToBounds()).As().Map(ScalarField (bounds) => new ScalarField.Measured(
+        region.Switch<Option<GeometryBase>>(solid: static solid => solid.Brep, closed: static closed => closed.Mesh, planar: static _ => None)
+            .Traverse(static held => held.GetBoundingBox(accurate: true).ToBounds()).As().Map(ScalarField (bounds) => new ScalarField.Measured(
             point => region.Contains(tolerances, point.ToPoint3d()) switch {
                 PointContainment.Inside => -Unsigned(region, point.ToPoint3d()),
                 PointContainment.Coincident => 0d,

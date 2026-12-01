@@ -18,10 +18,6 @@ public sealed partial class QuadSplit {
 
 [Union(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record FacePatch {
-    private Seq<ComponentIndex> Corners => Switch(vertexEdge: static patch => Seq(patch.Vertex), twoEdges: static _ => Seq<ComponentIndex>(), threeVertices: static patch => Seq(patch.A, patch.B, patch.C));
-
-    private Seq<int> Edges => Switch(vertexEdge: static patch => Seq(patch.Edge), twoEdges: static patch => Seq(patch.EdgeA, patch.EdgeB), threeVertices: static _ => Seq<int>());
-
     public sealed record VertexEdge(ComponentIndex Vertex, int Edge) : FacePatch;
 
     public sealed record TwoEdges(int EdgeA, int EdgeB) : FacePatch;
@@ -29,15 +25,20 @@ public abstract partial record FacePatch {
     public sealed record ThreeVertices(ComponentIndex A, ComponentIndex B, ComponentIndex C) : FacePatch;
 
     public Step<Mesh> Patch =>
-        Steps.Derived<Mesh>(mesh =>
-            from held in IO.lift(() =>
-                from corners in Products.Each(Corners, static (vertex, at) => vertex.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex
-                    ? Fin.Succ(vertex)
-                    : Fault.Of(RhinoReason.Mismatched, vertex.ComponentIndexType, at))
-                from components in mesh.Within(corners + Edges.Map(static edge => new ComponentIndex(ComponentIndexType.MeshTopologyEdge, edge)))
-                select components)
-            from patched in Products.Accepted(() => mesh.PatchSingleFace(held))
-            select mesh);
+        Switch(
+            vertexEdge: static patch => (Corners: Seq(patch.Vertex), Edges: Seq(patch.Edge)),
+            twoEdges: static patch => (Corners: Seq<ComponentIndex>(), Edges: Seq(patch.EdgeA, patch.EdgeB)),
+            threeVertices: static patch => (Corners: Seq(patch.A, patch.B, patch.C), Edges: Seq<int>())) switch {
+                var (vertices, edges) => Steps.Derived<Mesh>(mesh =>
+                    from held in IO.lift(() =>
+                        from corners in Products.Each(vertices, static (vertex, at) => vertex.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex
+                            ? Fin.Succ(vertex)
+                            : Fault.Of(RhinoReason.Mismatched, vertex.ComponentIndexType, at))
+                        from components in mesh.Within(corners + edges.Map(static edge => new ComponentIndex(ComponentIndexType.MeshTopologyEdge, edge)))
+                        select components)
+                    from patched in Products.Accepted(() => mesh.PatchSingleFace(held))
+                    select mesh),
+            };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

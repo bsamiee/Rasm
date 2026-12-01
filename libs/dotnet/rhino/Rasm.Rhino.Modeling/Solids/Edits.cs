@@ -7,10 +7,6 @@ namespace Rasm.Rhino.Modeling.Solids;
 
 [Union(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record EdgeReplacement {
-    private BrepReplaceEdgeMethod Method => Switch(line: static _ => BrepReplaceEdgeMethod.Line, extendSideEdges: static _ => BrepReplaceEdgeMethod.ExtendSideEdges, along: static _ => BrepReplaceEdgeMethod.Curve);
-
-    private Option<Curve> Guide => Switch(line: static _ => Option<Curve>.None, extendSideEdges: static _ => Option<Curve>.None, along: static replacement => Some(replacement.Path));
-
     public sealed record Line : EdgeReplacement;
 
     public sealed record ExtendSideEdges : EdgeReplacement;
@@ -18,10 +14,15 @@ public abstract partial record EdgeReplacement {
     public sealed record Along(Curve Path) : EdgeReplacement;
 
     public Step<Brep> ReplaceEdge(Tolerances tolerances, Seq<int> edges) =>
-        Steps.Derived<Brep>(brep =>
-            from held in IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, edges))
-            from replaced in Products.Of(() => brep.ReplaceEdge(held, Method, Guide.ValueUnsafe(), tolerances.Absolute))
-            select replaced);
+        Switch(
+            line: static _ => (Method: BrepReplaceEdgeMethod.Line, Guide: Option<Curve>.None),
+            extendSideEdges: static _ => (Method: BrepReplaceEdgeMethod.ExtendSideEdges, Guide: Option<Curve>.None),
+            along: static replacement => (Method: BrepReplaceEdgeMethod.Curve, Guide: Some(replacement.Path))) switch {
+                var (method, guide) => Steps.Derived<Brep>(brep =>
+                    from held in IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, edges))
+                    from replaced in Products.Of(() => brep.ReplaceEdge(held, method, guide.ValueUnsafe(), tolerances.Absolute))
+                    select replaced),
+            };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

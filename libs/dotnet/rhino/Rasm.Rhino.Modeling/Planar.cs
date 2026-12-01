@@ -39,9 +39,6 @@ public sealed record PlanarGeometry {
 
 [Union(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record ConcaveCriterion {
-    internal bool Valid => Switch(maximumEdgeLength: static criterion => double.IsFinite(criterion.Length) && criterion.Length >= 0d,
-        maximumEdgeLengthRatio: static criterion => criterion.Ratio is >= 0d and <= 1d, alpha: static criterion => double.IsFinite(criterion.Radius) && criterion.Radius >= 0d);
-
     public sealed record MaximumEdgeLength(double Length) : ConcaveCriterion;
 
     public sealed record MaximumEdgeLengthRatio(double Ratio) : ConcaveCriterion;
@@ -92,12 +89,15 @@ public static class Planar {
     public static IO<(Polyline Boundary, Seq<Polyline> Holes)> ConcaveBoundary(Tolerances tolerances, Plane plane, Seq<Point3d> points, ConcaveCriterion criterion, bool holesAllowed) =>
         Analyzed(
             plane,
-            () => IO.lift(() => Fault.Unless(criterion.Valid, RhinoReason.Outside, criterion).Bind(_ => Products.Each(points, (point, index) => Local(tolerances, plane, point, index)))),
+            () => IO.lift(Products.Each(points, (point, index) => Local(tolerances, plane, point, index))),
             coordinates => criterion.Switch(
                 (Plane: plane, Points: Factory.CreateMultiPointFromCoords([.. coordinates]), HolesAllowed: holesAllowed),
-                maximumEdgeLength: static (at, of) => Region(at.Plane, ConcaveHull.ConcaveHullByLength(at.Points, of.Length, at.HolesAllowed)),
-                maximumEdgeLengthRatio: static (at, of) => Region(at.Plane, ConcaveHull.ConcaveHullByLengthRatio(at.Points, of.Ratio, at.HolesAllowed)),
-                alpha: static (at, of) => Region(at.Plane, ConcaveHull.AlphaShape(at.Points, of.Radius, at.HolesAllowed))));
+                maximumEdgeLength: static (at, of) => Fault.Unless(double.IsFinite(of.Length) && of.Length >= 0d, RhinoReason.Outside, of)
+                    .Bind(_ => Region(at.Plane, ConcaveHull.ConcaveHullByLength(at.Points, of.Length, at.HolesAllowed))),
+                maximumEdgeLengthRatio: static (at, of) => Fault.Unless(of.Ratio is >= 0d and <= 1d, RhinoReason.Outside, of)
+                    .Bind(_ => Region(at.Plane, ConcaveHull.ConcaveHullByLengthRatio(at.Points, of.Ratio, at.HolesAllowed))),
+                alpha: static (at, of) => Fault.Unless(double.IsFinite(of.Radius) && of.Radius >= 0d, RhinoReason.Outside, of)
+                    .Bind(_ => Region(at.Plane, ConcaveHull.AlphaShape(at.Points, of.Radius, at.HolesAllowed)))));
 
     // --- [DIAGRAMS]
 

@@ -207,8 +207,6 @@ public abstract partial record Frames {
             onSurface: static (_, onSurface) =>
                 Products.Each(onSurface.At, (uv, index) => Fault.Unless(onSurface.Surface.FrameAt(uv.X, uv.Y, out Plane frame), RhinoReason.Declined, uv, index).Map(_ => frame)).Map(Indexed));
 
-    internal Fin<Seq<Plane>> Planes(Tolerances tolerances) => Stations(tolerances).Map(static stations => stations.Map(static station => station.Frame).Strict());
-
     // --- [PLACEMENT]
 
     public Fin<Seq<(Station Station, Transform Xform)>> Placements(Tolerances tolerances, Plane basis, LawPlacement placement) =>

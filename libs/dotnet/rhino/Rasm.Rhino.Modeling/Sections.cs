@@ -48,10 +48,10 @@ public static class Sections {
     // --- [CUTS]
 
     public static IO<Seq<Section>> Cut(Tolerances tolerances, SectionSubject source, Frames frames, bool joinCurves) =>
-        from planes in IO.lift(() => frames.Planes(tolerances))
+        from stations in IO.lift(frames.Stations(tolerances))
         from cache in use(static () => new PlaneIntersectionCache())
         from token in cancelToken
-        from sections in Products.Each(planes.Map((plane, index) => Sectioned(tolerances, source, plane, index, joinCurves, cache, token)))
+        from sections in Products.Each(stations.Map((station, index) => Sectioned(tolerances, source, station.Frame, index, joinCurves, cache, token)))
         select sections;
 
     private static IO<Section> Sectioned(Tolerances tolerances, SectionSubject source, Plane plane, int index, bool joinCurves, PlaneIntersectionCache cache, CancellationToken token) =>
