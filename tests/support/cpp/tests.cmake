@@ -43,6 +43,8 @@ endfunction()
 function(add_consumer_test name)
     cmake_parse_arguments(PARSE_ARGV 1 consumer "" "PACKAGE;SOURCE" "")
     set(prefix "${CMAKE_CURRENT_BINARY_DIR}/${name}/prefix")
+    add_custom_target(${name}-package ALL)
+    add_dependencies(${name}-package ${consumer_PACKAGE})
     add_test(
         NAME ${name}-empty
         COMMAND "${CMAKE_COMMAND}" -E rm -rf "${prefix}"

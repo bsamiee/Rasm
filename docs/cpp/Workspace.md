@@ -5,7 +5,7 @@ CMake tree of the C++ packages Nx runs.
 ## [01]-[TREE]
 
 Root `CMakeLists.txt` adds every package and suite to one tree:
-- Root adds each outermost `CMakeLists.txt` under `libs/cpp/*` and `libs/cpp/*/*`, then each suite under `tests/libs/cpp/*` and `tests/libs/cpp/*/*` where `Catch2` stays enabled
+- Root adds each outermost `CMakeLists.txt` under `libs/cpp/*` and `libs/cpp/*/*`, then each suite under `tests/libs/cpp/*` and `tests/libs/cpp/*/*`, with testing enabled in every preset
 - `CMAKE_MODULE_PATH` holds `.config/cmake` and `tests/support/cpp`, and `CMAKE_PROJECT_INCLUDE` runs `package.cmake` after each `project()`
 - `CMAKE_COMPILE_WARNING_AS_ERROR` fails each build on any warning, and `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a link item naming no target
 - `tests` joins `VCPKG_MANIFEST_FEATURES` before `project()` wherever `Catch2` stays enabled
@@ -25,7 +25,7 @@ Families are configure presets of `CMakePresets.json` whose vcpkg triplet `.conf
 |  [05]   | `fuzz`       | `llvm`   | `RelWithDebInfo` | Sanitizers `fuzzer-no-link;address;undefined` |
 |  [06]   | `lint`       | `llvm`   | `Debug`          | `clang-tidy` launchers, header-set checks     |
 |  [07]   | `unreal`     | `unreal` | `Release`        | C++20, a build folder per engine root         |
-|  [08]   | `xcode`      | `xcode`  | `RelWithDebInfo` | Package `rhino_sdk_cpp`                       |
+|  [08]   | `xcode`      | `xcode`  | `RelWithDebInfo` | Package `rhino_sdk_cpp`, consumer tests       |
 |  [09]   | `xcode-lint` | `xcode`  | `Debug`          | `rhino_sdk_cpp`, launchers, header-set checks |
 
 Each family builds what its toolchain serves:
@@ -37,10 +37,10 @@ Each family builds what its toolchain serves:
 - Members return before `project()` under `if(CMAKE_DISABLE_FIND_PACKAGE_<P> OR ...)` over each package their calls and linked members require, as configure refuses either
 - Members leave `CMAKE_FIND_REQUIRED` unset, and find a package one platform needs through a call without `REQUIRED` read through `<P>_FOUND`, as the plugin reads `REQUIRED` per call
 - Suites return before `project()` when the member they link is no target, as the root adds them after every member
-- Suites call `find_package(Catch2 REQUIRED)` behind that guard, so a preset disabling `Catch2` serves no suite
+- Suites requiring Catch2 return before `project()` where `CMAKE_DISABLE_FIND_PACKAGE_Catch2` is set, so a preset disabling `Catch2` serves no suite
 - Root adds each outermost manifest alone, as the plugin folds a `project()` under a member's folder into that member
 - `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp` and `xcode` clears it, so a member requiring the Rhino SDK builds in `xcode` alone under tag `os:darwin`, and a portable member builds in every family, `default` first
-- `xcode` and `unreal` set `CMAKE_DISABLE_FIND_PACKAGE_Catch2`, so the root enables no testing there and `ctest` suites build in `llvm` alone
+- `xcode` and `unreal` set `CMAKE_DISABLE_FIND_PACKAGE_Catch2`, so Catch2 suites build in `llvm` alone, and `xcode` runs the consumer test of a package requiring `rhino_sdk_cpp`
 - `tree` sets `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, in code `llvm` alone builds
 - `tidy` sets `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS`, and `package.cmake` adds `<target>_verify_header_sets` to `all`, so `lint` and `xcode-lint` compile each header of a member's file sets alone
 - `package.cmake` makes each member source depend on the clang-tidy program and `--config-file` its launcher names, so a config or tool change lints every unit again
@@ -242,7 +242,9 @@ Forms below pass every check, so review refuses each:
 - `add_reject_tests` compiles each case expecting a refusal, reading its object's command from `compile_commands.json` in `reject.cmake` under `cmake -P`
 - `add_fuzz_test` links a harness against libFuzzer under `fuzz` alone, running it over its corpus for `RUNS` inputs
 - Other workflows compile a harness's sources as an object library, which `lint` reads
-- `add_consumer_test` installs a member into a prefix a setup fixture empties, then builds and tests a consumer project against that prefix
+- `add_consumer_test` builds a member with the suite, installs it into a prefix a setup fixture empties, and builds and tests a consumer project against that prefix
+- `tests/libs/cpp/rhino/runtime` tests `runtime/handles.hpp` and `runtime/decoding.hpp` through Catch2 cases, reject cases, and a `Pool` model fuzz harness in the `llvm` family
+- `tests/libs/cpp/rhino/package` installs `rasm-rhino` and builds a C consumer of every face header in `xcode`
 - `nx test <project> -c <workflow>` runs a package's suites under one sanitizer workflow, each building `llvm` at `RelWithDebInfo` with debug hardening
 
 | [INDEX] | [WORKFLOW] | [SANITIZERS]                             | [REPORTS]                                                                   |

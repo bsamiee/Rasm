@@ -17,7 +17,6 @@ disable_tools = [
     "github:Link-/gh-token",
     "github:Samsung/netcoredbg",
     "github:llvm/llvm-project",
-    "github:microsoft/vcpkg-tool",
     "http:rustc-source",
 ]
 

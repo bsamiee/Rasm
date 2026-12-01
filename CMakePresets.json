@@ -92,7 +92,8 @@
         { "name": "asan", "inherits": ["suite", "sanitizers"], "configurePreset": "asan" },
         { "name": "tsan", "inherits": "suite", "configurePreset": "tsan", "environment": { "TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1:$penv{TSAN_OPTIONS}" } },
         { "name": "fuzz", "inherits": ["report", "sanitizers"], "configurePreset": "fuzz", "filter": { "include": { "label": "fuzz" } } },
-        { "name": "bench", "inherits": "report", "configurePreset": "release", "output": { "verbosity": "verbose" }, "filter": { "include": { "label": "benchmark" } } }
+        { "name": "bench", "inherits": "report", "configurePreset": "release", "output": { "verbosity": "verbose" }, "filter": { "include": { "label": "benchmark" } } },
+        { "name": "xcode", "inherits": "suite", "configurePreset": "xcode" }
     ],
     "packagePresets": [
         { "name": "release", "configurePreset": "release", "generators": ["TXZ"] },
@@ -165,7 +166,8 @@
             "name": "xcode",
             "steps": [
                 { "type": "configure", "name": "xcode" },
-                { "type": "build", "name": "xcode" }
+                { "type": "build", "name": "xcode" },
+                { "type": "test", "name": "xcode" }
             ]
         },
         {

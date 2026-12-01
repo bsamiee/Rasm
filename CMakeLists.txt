@@ -27,15 +27,16 @@ set_property(
     PROPERTY CMAKE_CONFIGURE_DEPENDS ".config/cmake/triplets/llvm.cmake" ".config/cmake/triplets/${VCPKG_TARGET_TRIPLET}.cmake" ".config/cmake/triplets/${VCPKG_HOST_TRIPLET}.cmake"
 )
 
+# --- [TESTING] --------------------------------------------------------------------------
+
+enable_testing()
+set(CMAKE_CATCH_DISCOVER_TESTS_DISCOVERY_MODE PRE_TEST)
+include(tests)
+
 # --- [MEMBERS] --------------------------------------------------------------------------
 
 file(GLOB manifests CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "libs/cpp/*/CMakeLists.txt" "libs/cpp/*/*/CMakeLists.txt")
-if(NOT CMAKE_DISABLE_FIND_PACKAGE_Catch2)
-    enable_testing()
-    set(CMAKE_CATCH_DISCOVER_TESTS_DISCOVERY_MODE PRE_TEST)
-    include(tests)
-    file(GLOB suites CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "tests/libs/cpp/*/CMakeLists.txt" "tests/libs/cpp/*/*/CMakeLists.txt")
-endif()
+file(GLOB suites CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "tests/libs/cpp/*/CMakeLists.txt" "tests/libs/cpp/*/*/CMakeLists.txt")
 list(TRANSFORM manifests REPLACE "/CMakeLists.txt$" "" OUTPUT_VARIABLE members)
 list(TRANSFORM suites REPLACE "/CMakeLists.txt$" "" OUTPUT_VARIABLE checks)
 list(APPEND members ${checks})
