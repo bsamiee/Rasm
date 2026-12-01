@@ -2,7 +2,7 @@ import { join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns } from '@nx/devkit/internal';
-import { above, aggregated, type Anchor, anchored, executors, inferring, inside, line, manifested, namedInput, tagged, type Verbs } from '@rasm/nx/inference';
+import { above, aggregated, type Anchor, anchored, executors, inferring, inside, line, manifested, namedInput, tagged, templated, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Function, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
@@ -130,7 +130,7 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
             }));
         const written = [
             ...UndefinedOr.match(operations.pack, {
-                onUndefined: () => [...Array.fromNullishOr(archive).map((extension) => `{options.outputPath}/*${extension}`), ...(build?.outputs?.(item.fields) ?? []).map((at) => posix.join('{projectRoot}', at))],
+                onUndefined: () => [...Array.fromNullishOr(archive).map((extension) => `{options.outputPath}/*${extension}`), ...(build?.outputs?.(item.fields) ?? []).map((at) => templated(item.root)(posix.join(item.root, at)))],
                 onDefined: () => [placed('build')],
             }),
             ...Record.keys(packages).map((folder) => posix.join('{projectRoot}', folder, '*')),
