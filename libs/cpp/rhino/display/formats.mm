@@ -102,7 +102,25 @@ auto number_value(const ON_wString& text, const ON_ParseSettings& settings) -> s
                       [&settings](const wchar_t* characters, int count, ON_ParseSettings* results, double* value) { return ON_ParseNumberExpression(characters, count, settings, results, value); });
 }
 
+auto without(ON_wString text, ON_wString tail) -> ON_wString {
+    text.TrimLeftAndRight();
+    tail.TrimLeftAndRight();
+    if (!tail.IsEmpty() && text.Length() >= tail.Length() && ON_wString::EqualOrdinal(text.Right(tail.Length()), tail, false)) {
+        text = text.Left(text.Length() - tail.Length());
+        text.TrimRight();
+    }
+    return text;
+}
+
 // --- [LENGTHS]
+
+auto power_of(const RasmRhinoFormat& shown, const ON_UnitSystem& units) -> ON_wString {
+    ON_wString text;
+    text += static_cast<wchar_t>(ON_UnicodeCodePoint::ON_Space);
+    text += RhinoLocalizedUnitSystemName(false, false, true, units);
+    text += static_cast<wchar_t>(shown.dimension == 2 ? ON_UnicodeCodePoint::ON_Superscript2 : ON_UnicodeCodePoint::ON_Superscript3);
+    return text;
+}
 
 auto length_text(const RasmRhinoFormat& shown, double value, std::optional<const CRhinoDoc&> document) -> ON_wString {
     if (!document) {
@@ -114,9 +132,7 @@ auto length_text(const RasmRhinoFormat& shown, double value, std::optional<const
     }
     if (shown.dimension > 1) {
         ON_wString text = number_text(value, units.DistanceDisplayPrecision(), document);
-        text += static_cast<wchar_t>(ON_UnicodeCodePoint::ON_Space);
-        text += RhinoLocalizedUnitSystemName(false, false, true, units.m_unit_system);
-        text += static_cast<wchar_t>(shown.dimension == 2 ? ON_UnicodeCodePoint::ON_Superscript2 : ON_UnicodeCodePoint::ON_Superscript3);
+        text += power_of(shown, units.m_unit_system);
         return text;
     }
     ON_wString text;
@@ -277,31 +293,25 @@ auto format(const List& list, const RasmRhinoFormat& format, double value, std::
 
 auto parse(const List& list, const RasmRhinoFormat& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, ParseError> {
     const ON_UnitSystem& units = document ? document->Properties().ModelUnitsAndTolerances().m_unit_system : ON_3dmUnitsAndTolerances::Millimeters.m_unit_system;
-    const ON_ParseSettings settings{units, angle_unit_of(format), RhinoApp().AppSettings().AppearanceSettings().m_language_identifier};
-    ON_wString trimmed{text};
-    trimmed.TrimLeftAndRight();
+    const ON::AngleUnitSystem angles = angle_unit_of(format);
+    const ON_ParseSettings settings{units, angles, RhinoApp().AppSettings().AppearanceSettings().m_language_identifier};
+    const ON_wString bare = without(text, text_of(list.rows, format.suffix));
     switch (format.kind) {
     case RasmRhinoFormatKindLength:
-        return format.dimension > 1 ? number_value(trimmed, settings) : parse_with(trimmed, [&](const wchar_t* characters, int count, ON_ParseSettings* results, double* value) {
-            return ON_ParseLengthExpression(characters, count, settings, units, value, results, nullptr);
-        });
+        return format.dimension > 1 ? number_value(without(bare, power_of(format, units)), settings)
+                                    : parse_with(bare, [&](const wchar_t* characters, int count, ON_ParseSettings* results, double* value) {
+                                          return ON_ParseLengthExpression(characters, count, settings, units, value, results, nullptr);
+                                      });
     case RasmRhinoFormatKindAngle:
-        return parse_with(trimmed, [&settings](const wchar_t* characters, int count, ON_ParseSettings* results, double* value) {
-            return ON_ParseAngleExpression(characters, count, settings, ON::AngleUnitSystem::Radians, value, results, nullptr);
+        return parse_with(bare, [&settings, angles](const wchar_t* characters, int count, ON_ParseSettings* results, double* value) {
+            return ON_ParseAngleExpression(characters, count, settings, angles, value, results, nullptr);
         });
-    case RasmRhinoFormatKindNumber: {
-        const ON_wString& suffix = text_of(list.rows, format.suffix);
-        ON_wString bare{trimmed};
-        if (!suffix.IsEmpty() && bare.Length() >= suffix.Length() && ON_wString::EqualOrdinal(bare.Right(suffix.Length()), suffix, false)) {
-            bare = bare.Left(bare.Length() - suffix.Length());
-            bare.TrimRight();
-        }
-        return number_value(bare, settings).transform([&format](double number) { return number / format.factor; });
-    }
+    case RasmRhinoFormatKindNumber:
+        return number_value(bare, settings);
     case RasmRhinoFormatKindSplit:
-        return split_value(list, format, trimmed, settings);
+        return split_value(list, format, bare, settings);
     case RasmRhinoFormatKindItem:
-        return item_value(list, format, trimmed);
+        return item_value(list, format, bare);
     }
     unreachable_enumerator();
 }
