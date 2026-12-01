@@ -11,10 +11,13 @@ namespace Rasm.Rhino.Modeling;
 
 [SmartEnum]
 public sealed partial class SetOperation {
-    public static readonly SetOperation Union = new();
-    public static readonly SetOperation Intersection = new();
-    public static readonly SetOperation Difference = new();
-    public static readonly SetOperation Split = new();
+    public static readonly SetOperation Union = new(static (first, second, options) => (Mesh.CreateBooleanUnion(first + second, options, out Result result, out int[][] map), result, map));
+    public static readonly SetOperation Intersection = new(static (first, second, options) => (Mesh.CreateBooleanIntersection(first, second, options, out Result result, out int[][] map), result, map));
+    public static readonly SetOperation Difference = new(static (first, second, options) => (Mesh.CreateBooleanDifference(first, second, options, out Result result, out int[][] map), result, map));
+    public static readonly SetOperation Split = new(static (first, second, options) => (Mesh.CreateBooleanSplit(first, second, options, out Result result, out int[][] map), result, map));
+
+    [UseDelegateFromConstructor]
+    internal partial (Mesh[]? Meshes, Result Result, int[][]? Map) Meshes(Seq<Mesh> first, Seq<Mesh> second, MeshBooleanOptions options);
 }
 
 public sealed record Boolean<T>(SetOperation Operation, Seq<T> First, Seq<T> Second) where T : GeometryBase {
@@ -61,18 +64,10 @@ public static class Booleans {
 
     public static IO<(Seq<Grouped<Mesh, int>> Groups, MeshBooleanOptions Report)> Meshes(Tolerances tolerances, Boolean<Mesh> operation, Func<MeshBooleanOptions> options) =>
         from report in MeshTopology.Configured(tolerances, options, None)
-        from groups in operation.Operation.Map(
-            union: Checked(() => (Mesh.CreateBooleanUnion(operation.First + operation.Second, report, out Result result, out int[][] map), result, map)),
-            intersection: Checked(() => (Mesh.CreateBooleanIntersection(operation.First, operation.Second, report, out Result result, out int[][] map), result, map)),
-            difference: Checked(() => (Mesh.CreateBooleanDifference(operation.First, operation.Second, report, out Result result, out int[][] map), result, map)),
-            split: Checked(() => (Mesh.CreateBooleanSplit(operation.First, operation.Second, report, out Result result, out int[][] map), result, map)))
+        from answered in IO.lift(() => operation.Operation.Meshes(operation.First, operation.Second, report))
+        from ended in IO.lift(Results.Ended(answered.Result))
+        from groups in Mapped(() => (answered.Meshes, answered.Map))
         select (groups, report);
-
-    private static IO<Seq<Grouped<Mesh, int>>> Checked(Func<(Mesh[]? Meshes, Result Result, int[][]? Map)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        from answered in IO.lift(call)
-        from ended in IO.lift(Results.Ended(answered.Result, member, line))
-        from groups in Mapped(() => (answered.Meshes, answered.Map), member, line)
-        select groups;
 
     // --- [CURVES]
 
