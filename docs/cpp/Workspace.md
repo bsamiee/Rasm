@@ -5,7 +5,8 @@ C++ packages, their CMake tree, and the native bindings built from them.
 ## [01]-[TREE]
 
 Root `CMakeLists.txt` adds every package and suite to one tree:
-- Root adds each outermost `CMakeLists.txt` under `libs/cpp/*` and `libs/cpp/*/*`, then each suite under `tests/libs/cpp/*` and `tests/libs/cpp/*/*`, with testing enabled in every preset
+- Root adds each outermost `CMakeLists.txt` under `libs/cpp/*` and `libs/cpp/*/*`, as the plugin folds a `project()` under a member's folder into that member
+- Suites under `tests/libs/cpp/*` and `tests/libs/cpp/*/*` follow the members, with testing enabled in every preset
 - `CMAKE_MODULE_PATH` holds `.config/cmake` and `tests/support/cpp`, and `CMAKE_PROJECT_INCLUDE` runs `package.cmake` after each `project()`
 - `CMAKE_PREFIX_PATH` holds `.config/cmake`, where `find_package` reads the config package of an SDK no vcpkg port provides
 - Header file sets take base directory `libs/cpp`, so an include names its file's path there, in the tree and installed alike (`"rhino/runtime/runtime.h"`)
@@ -27,7 +28,7 @@ tests/libs/cpp/
 ```
 
 - Vendor packages are their vendor folder, as one SDK states every concept they hold, and `libs/cpp/rhino` is `rasm-rhino`
-- Packages hold no template folder, `PLACEMENT.txt`, or `.gitkeep`
+- Packages hold no template folder, `PLACEMENT.txt`, or `.gitkeep`, and a vendor folder keeps `.gitkeep` until its first file
 - Vendor packages link field packages, and no field package links a vendor's
 
 `vcpkg.json` is the one manifest of every package:
@@ -55,19 +56,19 @@ Each family builds what its toolchain serves:
 - `llvm` builds portable packages, suites, fuzz targets, and named modules
 - `xcode` builds portable packages, OS packages, and `libs/cpp/rhino`
 - `unreal` builds the portable packages an Unreal plug-in names in its `.uplugin` `nx.packages`
+- Portable packages build in every family, so they hold members each family's library and standard has, and import no named module
 - Workflow presets serve a member when they disable no package a `REQUIRED` call of it or a member it links names (`@rasm/nx-cmake`)
 - Members default to the first serving preset whose binary dir the workspace holds, and their cached Nx targets take those alone
 - Members return before `project()` under `if(CMAKE_DISABLE_FIND_PACKAGE_<P> OR ...)` over each package their calls and linked members require, as configure refuses either
 - Members leave `CMAKE_FIND_REQUIRED` unset, and find a package one platform needs through a call without `REQUIRED` read through `<P>_FOUND`, as the plugin reads `REQUIRED` per call
 - Suites return before `project()` when the member they link is no target, as the root adds them after every member
 - Suites requiring Catch2 return before `project()` where `CMAKE_DISABLE_FIND_PACKAGE_Catch2` is set, so a preset disabling `Catch2` serves no suite
-- Root adds each outermost manifest alone, as the plugin folds a `project()` under a member's folder into that member
 - List file paths opening `${CMAKE_SOURCE_DIR}`, `${CMAKE_CURRENT_SOURCE_DIR}`, `${CMAKE_CURRENT_LIST_DIR}`, or `${PROJECT_SOURCE_DIR}` into another member's folder draw a static edge to that member, which adds none of the packages it requires (`@rasm/nx-cmake`)
 - `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp` and `xcode` clears it, so a member requiring the Rhino SDK builds in `xcode` alone under tag `os:darwin`, and a portable member builds in every family, `default` first
 - `xcode` and `unreal` set `CMAKE_DISABLE_FIND_PACKAGE_Catch2`, so Catch2 suites build in `llvm` alone, and `xcode` runs the consumer test of a package requiring `rhino_sdk_cpp`
 - `xcode` disables Catch2 until Xcode's libc++ accepts a Catch2 comparison of two non-void `std::expected` values, where its `operator==` constraint recurses
 - `xcode` has no sanitizer preset, as none of its tests runs package code
-- `tree` sets `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, in code `llvm` alone builds
+- `tree` sets `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, in code `llvm` alone builds (suites, fuzz harnesses, tools)
 - `tidy` sets `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS`, and `package.cmake` adds `<target>_verify_header_sets` to `all`, so `lint` and `xcode-lint` compile each header of a member's file sets alone
 - C faces state source property `LANGUAGE` `C`, so verification compiles each as C17 (`CMAKE_C_STANDARD` of `tree`) and units include it as Objective-C++
 - `package.cmake` turns `-Wnullability-extension` off for C in verification builds alone, as C calls the nullability qualifiers of a face an extension
@@ -82,12 +83,12 @@ Each family builds what its toolchain serves:
 
 Toolchain files decide the compiler and standard library of a family's members, and of the vcpkg ports its triplet builds static and release:
 - `llvm` runs the first `clang++` on `PATH`, mise's LLVM row, and links that release's libc++ privately on macOS and Linux
-- `xcode` is `.config/cmake/toolchain.cmake` alone, which gives it Apple clang and the system libc++
-- `unreal` compiles for the engine at `UNREAL_ENGINE_ROOT` as that engine compiles its modules, reading `Mac_SDK.json` or `Linux_SDK.json` there
+- `xcode` is `.config/cmake/toolchain.cmake` alone, which gives it Apple clang, the system libc++, and the host architecture, as the deployment target's macOS runs on arm64 alone
+- `unreal` compiles for the engine at `UNREAL_ENGINE_ROOT` as that engine compiles its modules
 - Each toolchain includes `.config/cmake/toolchain.cmake`, which takes `/usr/bin/clang`, `/usr/bin/clang++`, and `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET` on macOS, each where its family names none, gives Objective-C++ the C++ flags, and includes `hardening.cmake`
 - `toolchain.cmake` records source paths relative to the source tree (`-ffile-prefix-map`, `-ffile-compilation-dir`), so a dSYM binds a checkout path on every machine
 - Toolchain files scope scratch names in `block(SCOPE_FOR VARIABLES PROPAGATE <result>)` and loop names through `CMP0124`, which vcpkg's policy version 3.16 leaves `OLD`
-- `.config/cmake/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family
+- `.config/cmake/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family, `-ffp-contract=off` among them
 - Hardening defines a libc++ mode on every host and `_MSVC_STL_HARDENING` on Windows alone, where `llvm` compiles against the MSVC STL
 - Nx hashes into a member the toolchain and triplets of its serving workflows, their includes, and files a triplet lists in `VCPKG_HASH_ADDITIONAL_FILES`
 - Each target command runs under `environment.cmake` of `@rasm/nx-cmake`, with a `CMAKE_SYSTEM_ENVIRONMENT_ID` of those files, `CMakePresets.json`, and each compiler's path and release
@@ -191,6 +192,7 @@ Every finding fails its run, and `.config/.clang-tidy` states each check, option
 - `nx fix <project>` runs the lint build with findings as warnings, exports each fix-it, and applies them through `clang-apply-replacements --format`
 - `hk fix <paths>` formats C++, Objective-C++, and Metal units through clang-format and root `.clang-format`, and runs no clang-tidy
 - Metal units take the C++ section labels
+- Every unit of `libs/cpp` is linted and every removal rebuilds its consumers, so `attribute-ban` keeps out attributes a check or an export list states (`[[nodiscard]]`, `[[deprecated]]`, `gnu::visibility`)
 
 ## [08]-[TESTS]
 
@@ -221,3 +223,19 @@ Native stops run through the `debugger` MCP server (`mcp-debugger`, language `cp
 Workflow `ci.yml` builds C++ projects in rows `Linux`, `macOS`, and `Windows`, and tests them under sanitizers in row `Linux`:
 - Action `.github/actions/tools` installs the Metal toolchain of the selected Xcode on macOS rows where the repository tracks a `.metal` file
 - Use `docs/Workflows.md` for the targets, runners, mise environments, and uploaded logs of each row, and for job `cmake` of `release.yml`
+
+## [11]-[UNREAL]
+
+Unreal plug-ins build their C++ packages with the engine's compiler, through preset `unreal`, its toolchain and triplet, and `@rasm/nx-distribution`:
+- `.uproject` `EngineAssociation` names an engine `engine.ts` finds in the enclosing tree, `Install.ini`, or `LauncherInstalled.dat`
+- `unreal-build` sets `UNREAL_ENGINE_ROOT` for each target a `.uplugin` `nx.packages` names, and a hand run of `install--cmake -c unreal` sets it itself
+- Packages install under `<plug-in>/<folder>/<Mac|Linux>`, the `--prefix` `unreal-build` passes, beside a `.gitignore` holding `*`
+- Preset `unreal` takes one build folder per engine root, which holds a macro, so no target caches it
+- On macOS both architectures build, as `BuildPlugin` compiles Mac modules for both, and the deployment target is the lower of `EditorDeploymentTarget` and `DeploymentTarget` of `Mac_SDK.json`, 14.00 for both in UE 5.8
+- On Linux the toolchain takes the SDK `LINUX_MULTIARCH_ROOT` names, else the in-tree one `MainVersion` of `Linux_SDK.json` names, and compiles `-fno-exceptions -nostdinc++` against its libc++
+- Triplet `unreal` builds ports static, hashes `Build.version`, and passes `LINUX_MULTIARCH_ROOT` and `UNREAL_ENGINE_ROOT` through untracked
+- Cached Unreal targets hash the engine's `Build.version` and the first line of the compiler's `--version`, from that SDK on Linux and `xcrun clang` on macOS
+- `typegen--unreal` of a `.uproject` writes `compile_commands.json` beside it and into each `AdditionalPluginDirectories` folder outside the project folder, and no build reads it
+- `check--unreal` runs UnrealBuildTool's static analyzer, with unity builds off and no precompiled headers
+- Package libraries are static or export a `rasm_*` C interface, as a shared member exports no C++ symbol
+- Code including engine headers needs UnrealBuildTool, so it sits in a plug-in's `Source/<Module>`

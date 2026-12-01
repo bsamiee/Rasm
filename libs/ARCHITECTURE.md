@@ -1,6 +1,6 @@
 # [ARCHITECTURE]
 
-Library tiers, names, and folders under `libs/`.
+Library tiers, names, and folders under `libs/`, C++ packages aside, which follow `docs/cpp/Workspace.md`.
 
 ## [01]-[LIBRARIES]
 
