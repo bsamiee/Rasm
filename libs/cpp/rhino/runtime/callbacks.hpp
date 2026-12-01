@@ -36,14 +36,14 @@ public:
 
     template <typename Event>
         requires Answering<Callbacks, Event>
-    auto ask(this Registration self, const Event& event) -> RasmRhinoStatus {
-        return self.callbacks_.on(self.context_.get(), &event);
+    auto ask(const Event& event) const -> RasmRhinoStatus {
+        return callbacks_.on(std::shared_ptr{context_}.get(), &event);
     }
 
     template <typename Event>
         requires Answering<Callbacks, Event>
-    auto tell(this Registration self, const Event& event) -> void {
-        self.callbacks_.on(self.context_.get(), &event);
+    auto tell(const Event& event) const -> void {
+        callbacks_.on(std::shared_ptr{context_}.get(), &event);
     }
 
 private:
