@@ -23,7 +23,7 @@ const severityNumber = Match.type<LogLevel.LogLevel>().pipe(
     Match.whenOr('All', 'None', () => SeverityNumber.UNSPECIFIED),
     Match.orElse((severity) => SeverityNumber[String.toUpperCase(severity)]),
 );
-const sourceMaps = new Map<string, Option.Option<{ readonly map: SourceMap; readonly resolve: (source: string) => string }>>();
+const sourceMaps = new Map<string, Option.Option<SourceMap>>();
 const located = (stack: string) =>
     stack.replaceAll(/(?<=\(|at )(?<file>[^()\n]+?):(?<line>\d+):(?<column>\d+)(?=\)|$)/gmu, (location, file: string, line: string, column: string) =>
         sourceMaps
@@ -33,17 +33,12 @@ const located = (stack: string) =>
                     const fs = host.getBuiltinModule('node:fs');
                     const path = yield* Option.liftPredicate(URL.parse(file)?.protocol === 'file:' ? new URL(`${file}.map`) : `${file}.map`, fs.existsSync);
                     const payload = yield* Schema.decodeOption(SourceMapJson)(fs.readFileSync(path, 'utf-8'));
-                    const folder = host.getBuiltinModule('node:path').dirname(path instanceof URL ? host.getBuiltinModule('node:url').fileURLToPath(path) : path);
-                    return { map: new (host.getBuiltinModule('node:module').SourceMap)(payload), resolve: (source: string) => host.getBuiltinModule('node:path').resolve(folder, source) };
+                    return new (host.getBuiltinModule('node:module').SourceMap)(payload);
                 }),
             )
             .pipe(
-                Option.flatMap(({ map, resolve }) =>
-                    Option.map(
-                        Option.liftPredicate(map.findOrigin(Number(line), Number(column)), (origin): origin is SourceOrigin => Predicate.hasProperty(origin, 'fileName')),
-                        (origin) => ({ ...origin, fileName: resolve(origin.fileName) }),
-                    ),
-                ),
+                Option.map((map) => map.findOrigin(Number(line), Number(column))),
+                Option.filter((origin): origin is SourceOrigin => Predicate.hasProperty(origin, 'fileName')),
                 Option.match({ onNone: () => location, onSome: ({ fileName, lineNumber, columnNumber }) => `${fileName}:${lineNumber}:${columnNumber}` }),
             ),
     );

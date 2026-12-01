@@ -1,3 +1,4 @@
+import { Record } from 'effect';
 import type { Plugin } from 'vite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -9,6 +10,12 @@ const REFUSED = new Set(['CANNOT_CALL_NAMESPACE', 'COMMONJS_VARIABLE_IN_ESM', 'D
 const checks = (): Plugin => ({
     name: '@rasm/vite/checks',
     config: () => ({ build: { rolldownOptions: { experimental: { lazyBarrel: true } } } }),
+    configResolved({ build, environments }) {
+        const hidden = Record.keys(Record.filter({ ...Record.map(environments, (environment) => environment.build.sourcemap), build: build.sourcemap }, (sourcemap) => sourcemap === 'hidden'));
+        if (hidden.length > 0) {
+            throw new Error(`Hidden source maps in ${hidden.join(', ')}: no debugger binds a script carrying no map comment, so build.sourcemap is true`);
+        }
+    },
     onLog(level, log) {
         return level === 'warn' && REFUSED.has(log.code ?? '') ? this.error(log) : undefined;
     },
