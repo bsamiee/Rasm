@@ -555,7 +555,7 @@ public static unsafe class Hosts {
                 edit => Sent(binding, parameter, at, edit.Mapped(static index => (double)index))));
 
     private static Row Numbered<T>(WidgetBinding<T> binding, Declared<T> parameter, MeasureComponent component, int at) where T : notnull =>
-        Displayed(component) switch {
+        component.Displayed switch {
             var (range, shown, held) => Row.Of(parameter.Captioned(at), Values.Number(Some(shown(parameter.Values[at])), range, edit => Sent(binding, parameter, at, edit.Mapped(held)))),
         };
 
@@ -597,7 +597,7 @@ public static unsafe class Hosts {
     private static OptionType<double> Ranged(Measure measure, MeasureComponent component) =>
         measure is Measure<int>
             ? OptionType.Integer(Whole(component.Range.Low), Whole(component.Range.High)).Map(static count => (double)count, static value => (int)Math.Round(value, MidpointRounding.ToEven))
-            : Displayed(component) switch {
+            : component.Displayed switch {
                 var (range, shown, held) => OptionType.Number(
                     Conversions.Present(range.Low > double.MinValue, range.Low),
                     Conversions.Present(range.High < double.MaxValue, range.High)).Map(held, shown),
@@ -612,31 +612,4 @@ public static unsafe class Hosts {
          let declarations = new Declarations<T>(state, tolerances, held: false, refused: None, values, _ => (uint)values.Rows.Length)
          from widget in IO.lift(() => definition(declarations.State))
          select declarations.Parameters).Bracket();
-
-    private static (NumberRange Range, Func<double, double> Shown, Func<double, double> Held) Displayed(MeasureComponent component) =>
-        component.Format.Switch(
-            component.Range,
-            length: static (range, _) => Scaled(range, 1d, None),
-            angle: static (range, held) => held.Display switch {
-                DimensionStyle.AngleDisplayFormat.Radians => Scaled(range, 1d, None),
-                DimensionStyle.AngleDisplayFormat.Grads => Scaled(range, RhinoMath.ToDegrees(1d) * 10d / 9d, "g"),
-                DimensionStyle.AngleDisplayFormat.DecimalDegrees or DimensionStyle.AngleDisplayFormat.DegMinSec => Scaled(range, RhinoMath.ToDegrees(1d), "°"),
-            },
-            number: static (range, held) => Scaled(range, held.Factor, held.Suffix),
-            split: static (range, _) => Scaled(range, 1d, None),
-            item: static (range, _) => Scaled(range, 1d, None));
-
-    private static (NumberRange Range, Func<double, double> Shown, Func<double, double> Held) Scaled(NumberRange range, double factor, Option<string> suffix) =>
-        (range with {
-            Low = Times(range.Low, factor),
-            High = Times(range.High, factor),
-            Step = range.Step.Map(step => Times(step, factor)),
-            Origin = range.Origin.Map(origin => Times(origin, factor)),
-            Rest = range.Rest.Map(rest => Times(rest, factor)),
-            Suffix = suffix | range.Suffix,
-        },
-            value => Times(value, factor),
-            value => value / factor);
-
-    private static double Times(double value, double factor) => double.Clamp(value * factor, double.MinValue, double.MaxValue);
 }

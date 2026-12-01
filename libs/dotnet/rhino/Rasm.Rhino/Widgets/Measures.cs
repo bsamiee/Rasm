@@ -1,4 +1,5 @@
 using Rasm.Rhino.UI.Numeric;
+using Rhino;
 using Rhino.DocObjects;
 using Wacton.Unicolour;
 
@@ -29,6 +30,33 @@ public sealed record MeasureComponent(NumberRange Range, ValueFormat Format) {
     public bool Adaptive { get; init; }
 
     public Interval Visible => Soft.IfNone(new Interval(Range.Low, Range.High));
+
+    public (NumberRange Range, Func<double, double> Shown, Func<double, double> Held) Displayed =>
+        Format.Switch(
+            Range,
+            length: static (range, _) => Scaled(range, 1d, None),
+            angle: static (range, held) => held.Display switch {
+                DimensionStyle.AngleDisplayFormat.Radians => Scaled(range, 1d, None),
+                DimensionStyle.AngleDisplayFormat.Grads => Scaled(range, RhinoMath.ToDegrees(1d) * 10d / 9d, "g"),
+                DimensionStyle.AngleDisplayFormat.DecimalDegrees or DimensionStyle.AngleDisplayFormat.DegMinSec => Scaled(range, RhinoMath.ToDegrees(1d), "°"),
+            },
+            number: static (range, held) => Scaled(range, held.Factor, held.Suffix),
+            split: static (range, _) => Scaled(range, 1d, None),
+            item: static (range, _) => Scaled(range, 1d, None));
+
+    private static (NumberRange Range, Func<double, double> Shown, Func<double, double> Held) Scaled(NumberRange range, double factor, Option<string> suffix) =>
+        (range with {
+            Low = Times(range.Low, factor),
+            High = Times(range.High, factor),
+            Step = range.Step.Map(step => Times(step, factor)),
+            Origin = range.Origin.Map(origin => Times(origin, factor)),
+            Rest = range.Rest.Map(rest => Times(rest, factor)),
+            Suffix = suffix | range.Suffix,
+        },
+            value => Times(value, factor),
+            value => value / factor);
+
+    private static double Times(double value, double factor) => double.Clamp(value * factor, double.MinValue, double.MaxValue);
 }
 
 public abstract record Measure(Seq<MeasureComponent> Components);
