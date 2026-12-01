@@ -50,7 +50,7 @@ public sealed partial class FrameQuad {
 }
 
 public sealed record PanoramaView(Angle Heading, Angle Elevation, Angle Roll) {
-    public Quaternion Rotation => Quaternion.CreateFromYawPitchRoll(-(float)Heading.Radians.ToDouble(), (float)Elevation.Radians.ToDouble(), (float)Roll.Radians.ToDouble());
+    public Quaternion Rotation => Quaternion.CreateFromYawPitchRoll(-(float)Heading.Radians, (float)Elevation.Radians, (float)Roll.Radians);
 
     public static Option<PanoramaView> Facing(Vector3 left, Vector3 right) =>
         from normal in Vector3.AllWhereAllBitsSet(Vector3.IsFinite(left) & Vector3.IsFinite(right)) && Vector3.Cross(left, right) is var cross && cross != Vector3.Zero ? Some(cross) : None
@@ -66,23 +66,23 @@ public sealed record PanoramaView(Angle Heading, Angle Elevation, Angle Roll) {
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Projection {
-    private Projection(PixelExtent extent, bool upright, (WrapMode Across, WrapMode Down) wrap) => (Extent, Upright, Wrap) = (extent, upright, wrap);
-
-    private Projection(PixelExtent extent, bool upright = false) : this(extent, upright, (WrapMode.Black, WrapMode.Black)) { }
+    private Projection(PixelExtent extent) => Extent = extent;
 
     public PixelExtent Extent { get; }
-    public bool Upright { get; }
-    public (WrapMode Across, WrapMode Down) Wrap { get; }
+    public bool Upright => this is Equirectangular or Cylindrical or Panini;
+    public (WrapMode Across, WrapMode Down) Wrap => this is Equirectangular ? (WrapMode.Periodic, WrapMode.Clamp) : (WrapMode.Black, WrapMode.Black);
 
     public sealed record Rectilinear(PixelExtent Extent, ViewWindow Window, Option<LensDistortion> Distortion = default) : Projection(Extent);
 
-    public sealed record Fitted(Rectilinear Distorted, float Alpha) : Projection(Distorted.Extent);
+    public sealed record Fitted(Rectilinear Distorted, float Alpha) : Projection(Distorted.Extent) {
+        public Rectilinear Distorted { get; } = Distorted;
+    }
 
     public sealed record Orthographic(PixelExtent Extent, ViewWindow Window) : Projection(Extent);
 
-    public sealed record Equirectangular(PixelExtent Extent) : Projection(Extent, upright: true, (WrapMode.Periodic, WrapMode.Clamp));
+    public sealed record Equirectangular(PixelExtent Extent) : Projection(Extent);
 
-    public sealed record Cylindrical(PixelExtent Extent, ViewWindow Window) : Projection(Extent, upright: true);
+    public sealed record Cylindrical(PixelExtent Extent, ViewWindow Window) : Projection(Extent);
 
     public sealed record Equidistant(PixelExtent Extent, Angle Sweep) : Projection(Extent);
 
@@ -92,5 +92,5 @@ public abstract partial record Projection {
 
     public sealed record Stereographic(PixelExtent Extent, Angle Sweep) : Projection(Extent);
 
-    public sealed record Panini(PixelExtent Extent, Angle Field, float Distance, float Compression) : Projection(Extent, upright: true);
+    public sealed record Panini(PixelExtent Extent, Angle Field, float Distance, float Compression) : Projection(Extent);
 }
