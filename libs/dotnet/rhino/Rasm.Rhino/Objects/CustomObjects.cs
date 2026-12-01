@@ -1,261 +1,132 @@
-using System.Collections.Generic;
 using Rasm.Rhino.Persistence;
 using Rhino;
 using Rhino.Collections;
-using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Custom;
-using Rhino.Input.Custom;
 
 namespace Rasm.Rhino.Objects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record ObjectDefinition<TState, TGeometry>(DictionaryCodec<TState> Codec, Func<TState, Fin<TGeometry>> Build, Func<TState, Transform, TState> Transformed)
-    where TState : notnull where TGeometry : GeometryBase {
-    public Option<Func<TState, string>> Description { get; init; }
+public sealed record ObjectDefinition<T>(DictionaryCodec<T> Codec, Func<Tolerances, T, IO<GeometryBase>> Build, Func<T, Transform, Fin<T>> Transformed) where T : notnull {
+    public Option<Func<T, SpaceMorph, Fin<T>>> Morphed { get; init; }
 
-    public Option<Action<TState, DrawEventArgs>> Draw { get; init; }
+    public required Func<GeometryBase, Fin<RhinoObject>> Shell { get; init; }
 
-    public Option<Func<TState, BoundingBox>> Extent { get; init; }
-
-    public Option<Func<TState, ObjRef, bool>> Pickable { get; init; }
-
-    public Option<Func<TState, SpaceMorph, TState>> Morphed { get; init; }
-
-    public Option<(Func<TState, Seq<GripPoint>> Points, Func<TState, Seq<GripPoint>, TState> Moved)> Grips { get; init; }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-internal sealed class ObjectBody<TState, TGeometry>(ObjectDefinition<TState, TGeometry> definition) where TState : notnull where TGeometry : GeometryBase {
+    public Option<(string Singular, string Plural)> Description { get; init; }
 
     // --- [STATE]
 
-    private readonly Atom<Option<TState>> decoded = Atom(Option<TState>.None);
-
-    internal Fin<TState> State(RhinoObject owner) =>
-        decoded.Value.Match(
-            Some: static state => state,
-            None: () =>
-                from stored in Conversions.Present(owner.Geometry.UserDictionary.TryGetDictionary(definition.Codec.Name, out ArchivableDictionary held), held)
-                    .ToFin(Fault.Of(RhinoReason.Missing, definition.Codec.Name))
-                from record in definition.Codec.FromDictionary(stored)
-                from state in record.Present.ToFin(definition.Codec.Refusal(stored))
-                select decoded.Swap(_ => Some(state)).IfNone(state));
-
-    private Fin<TGeometry> Built(TState state) =>
-        definition.Build(state).Bind(geometry => Stamped(geometry, state).Map(_ => geometry).MapFail(error => {
-            geometry.Dispose();
-            return error;
-        }));
-
-    private Fin<Unit> Stamped(GeometryBase geometry, TState state) =>
-        definition.Codec.ToDictionary(state).Bind(encoded => Fault.Unless(geometry.UserDictionary.Set(definition.Codec.Name, encoded), RhinoReason.Unwritable, definition.Codec.Name));
+    public Fin<T> State(RhinoObject owner) =>
+        from stored in Conversions.Present(owner.Geometry.UserDictionary.TryGetDictionary(Codec.Name, out ArchivableDictionary held), held).ToFin(Fault.Of(RhinoReason.Missing, Codec.Name))
+        from record in Codec.FromDictionary(stored)
+        from state in record.Present.ToFin(Codec.Refusal(stored))
+        select state;
 
     // --- [DOCUMENTS]
 
-    internal IO<Guid> Added<TObject>(RhinoDoc doc, TState state, Option<ObjectAttributes> attributes, Action<TObject, TGeometry> add) where TObject : RhinoObject, new() =>
-        from built in IO.lift(() => Built(state))
-        from id in use(() => built).Bind(geometry =>
-            (from made in use(static () => new TObject())
-             from _ in IO.lift(() => add(made, geometry))
+    public IO<Guid> Add(RhinoDoc doc, T state, Option<ObjectAttributes> attributes, Option<HistoryRecord> history) =>
+        from shell in Shelled(doc, state)
+        from id in use(() => shell).Bind(made =>
+            (from _ in IO.lift(() => Inserted(doc, made, history.ValueUnsafe()))
              from placed in IO.lift(Conversions.Required(Conversions.Present(made.Id)))
              select placed).BracketFail()).Bracket()
         from written in attributes.Traverse(held => Products.Accepted(() => doc.Objects.ModifyAttributes(id, held, quiet: true))).As()
         select id;
 
-    internal IO<Unit> Edited(RhinoObject owner, RhinoDoc doc, Func<TState, TState> change) =>
-        from built in IO.lift(() => State(owner).Map(change).Bind(Built))
-        from replaced in use(() => built).Bind(geometry => Products.Accepted(() => doc.Objects.Replace(owner.Id, geometry, ignoreModes: false))).Bracket()
+    public IO<Unit> Edit(RhinoDoc doc, RhinoObject owner, Func<T, Fin<T>> change) =>
+        from changed in IO.lift(() => State(owner).Bind(change))
+        from shell in Shelled(doc, changed)
+        from replaced in use(() => shell).Bind(made => Products.Accepted(() => doc.Objects.Replace(new ObjRef(doc, owner.Id), made))).Bracket()
         select unit;
 
+    private IO<RhinoObject> Shelled(RhinoDoc doc, T state) =>
+        from tolerances in Tolerances.Read(doc, Space.Model)
+        from built in Build(tolerances, state)
+        from shell in use(() => built).Bind(geometry => IO.lift(() => Stamped(geometry, state).Bind(_ => Shell(geometry)))).Bracket()
+        select shell;
+
+    private static Fin<Unit> Inserted(RhinoDoc doc, RhinoObject shell, HistoryRecord? history) =>
+        shell switch {
+            CustomCurveObject curve => fun(() => doc.Objects.AddRhinoObject(curve, history))(),
+            CustomMeshObject mesh => fun(() => doc.Objects.AddRhinoObject(mesh, history))(),
+            CustomBrepObject brep => fun(() => doc.Objects.AddRhinoObject(brep, history))(),
+            CustomPointObject point => fun(() => doc.Objects.AddRhinoObject(point, history))(),
+            _ => Fault.Of(RhinoReason.Unsupported, shell.ObjectType),
+        };
+
     // --- [CALLBACKS]
 
-    internal void Draw(RhinoObject owner, DrawEventArgs e, Action<DrawEventArgs> host) {
-        host(e);
-        definition.Draw.Iter(draw => State(owner).Iter(state => draw(state, e)));
-    }
-
-    internal IEnumerable<ObjRef>? Picked(RhinoObject owner, IEnumerable<ObjRef>? candidates) =>
-        (from keep in definition.Pickable
-         from state in State(owner).ToOption()
-         select (Keep: keep, State: state)).Match(Some: held => candidates?.Where(reference => held.Keep(held.State, reference)), None: () => candidates);
-
-    internal void Transformed(RhinoObject owner, Transform transform) => Restamped(owner, state => definition.Transformed(state, transform));
-
-    internal void Morphed(RhinoObject owner, SpaceMorph morph) => definition.Morphed.Iter(morphed => Restamped(owner, state => morphed(state, morph)));
-
-    private void Restamped(RhinoObject owner, Func<TState, TState> change) =>
+    internal void Restamped(RhinoObject owner, Func<T, Fin<T>> change) =>
         _ = (from state in State(owner)
-             let moved = change(state)
+             from moved in change(state)
              from stamped in Stamped(owner.Geometry, moved)
-             select ignore(decoded.Swap(_ => Some(moved)))).IfFail(static error => Session.Failed(error));
+             select stamped).IfFail(static error => Session.Failed(error));
 
-    internal string Description(RhinoObject owner, string fallback) =>
-        (from describe in definition.Description
-         from state in State(owner).ToOption()
-         select describe(state)).IfNone(fallback);
+    internal string Named(bool plural, Func<string> fallback) => Description.Match(Some: names => plural ? names.Plural : names.Singular, None: fallback);
 
-    internal BoundingBox Bounds(RhinoObject owner, BoundingBox host, Transform xform) =>
-        (from extent in definition.Extent
-         from state in State(owner).ToOption()
-         from box in Some(extent(state)).Filter(static box => box.IsValid)
-         select BoundingBox.Union(host, new BoundingBox(box.GetCorners().Select(corner => xform * corner)))).IfNone(host);
-
-    internal bool TightBounds(RhinoObject owner, ref BoundingBox tight, bool grow, Transform xform, Func<BoundingBox, (bool Found, BoundingBox Box)> host) {
-        (bool found, BoundingBox box) = host(tight);
-        BoundingBox united = Bounds(owner, found ? box : grow ? tight : BoundingBox.Empty, xform);
-        tight = united;
-        return united.IsValid;
-    }
-
-    internal Option<GripDefinition> Grips(RhinoObject owner) =>
-        from grips in definition.Grips
-        from state in State(owner).ToOption()
-        select new GripDefinition(new GripControl.Free(DragLine: true), grips.Points(state), moved => Built(grips.Moved(state, moved)).Map(static GeometryBase (geometry) => geometry));
+    private Fin<Unit> Stamped(GeometryBase geometry, T state) =>
+        Codec.ToDictionary(state).Bind(encoded => Fault.Unless(geometry.UserDictionary.Set(Codec.Name, encoded), RhinoReason.Unwritable, Codec.Name));
 }
 
-public abstract class DefinedCurveObject<TSelf, TState> : CustomCurveObject
-    where TSelf : DefinedCurveObject<TSelf, TState>, IDefined<ObjectDefinition<TState, Curve>>, new() where TState : notnull {
+// --- [SERVICES] ------------------------------------------------------------------------
 
-    // --- [STATE]
+public abstract class DefinedCurveObject<TSelf, T> : CustomCurveObject
+    where TSelf : DefinedCurveObject<TSelf, T>, IDefined<ObjectDefinition<T>>, new() where T : notnull {
+    protected DefinedCurveObject() { }
 
-    private readonly ObjectBody<TState, Curve> body = new(TSelf.Definition);
+    protected DefinedCurveObject(Curve curve) : base(curve) { }
 
-    public Fin<TState> State => body.State(this);
+    public Fin<T> State => TSelf.Definition.State(this);
 
-    public Option<GripDefinition> GripDefinition => body.Grips(this);
+    protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Restamped(this, state => TSelf.Definition.Transformed(state, transform));
 
-    // --- [DOCUMENTS]
+    protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Morphed.Iter(morphed => TSelf.Definition.Restamped(this, state => morphed(state, morph)));
 
-    public static IO<Guid> Add(RhinoDoc doc, TState state, Option<ObjectAttributes> attributes, Option<HistoryRecord> history) =>
-        new ObjectBody<TState, Curve>(TSelf.Definition).Added<TSelf>(doc, state, attributes, (fresh, curve) => {
-            fresh.SetCurve(curve);
-            doc.Objects.AddRhinoObject(fresh, history.ValueUnsafe());
-        });
-
-    public IO<Unit> Edit(RhinoDoc doc, Func<TState, TState> change) => body.Edited(this, doc, change);
-
-    // --- [CALLBACKS]
-
-    protected sealed override void OnDraw(DrawEventArgs e) => body.Draw(this, e, base.OnDraw);
-
-    protected sealed override IEnumerable<ObjRef>? OnPick(PickContext context) => body.Picked(this, base.OnPick(context));
-
-    protected sealed override void OnTransform(Transform transform) => body.Transformed(this, transform);
-
-    protected sealed override BoundingBox GetBoundingBox(RhinoViewport viewport) => body.Bounds(this, base.GetBoundingBox(viewport), Transform.Identity);
-
-    protected sealed override bool GetTightBoundingBox(ref BoundingBox tightBox, bool growBox, Transform xform) =>
-        body.TightBounds(this, ref tightBox, growBox, xform, box => (base.GetTightBoundingBox(ref box, growBox, xform), box));
-
-    public sealed override string ShortDescription(bool plural) => body.Description(this, base.ShortDescription(plural));
+    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural, () => base.ShortDescription(plural));
 }
 
-public abstract class DefinedMeshObject<TSelf, TState> : CustomMeshObject
-    where TSelf : DefinedMeshObject<TSelf, TState>, IDefined<ObjectDefinition<TState, Mesh>>, new() where TState : notnull {
+public abstract class DefinedMeshObject<TSelf, T> : CustomMeshObject
+    where TSelf : DefinedMeshObject<TSelf, T>, IDefined<ObjectDefinition<T>>, new() where T : notnull {
+    protected DefinedMeshObject() { }
 
-    // --- [STATE]
+    protected DefinedMeshObject(Mesh mesh) : base(mesh) { }
 
-    private readonly ObjectBody<TState, Mesh> body = new(TSelf.Definition);
+    public Fin<T> State => TSelf.Definition.State(this);
 
-    public Fin<TState> State => body.State(this);
+    protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Restamped(this, state => TSelf.Definition.Transformed(state, transform));
 
-    public Option<GripDefinition> GripDefinition => body.Grips(this);
+    protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Morphed.Iter(morphed => TSelf.Definition.Restamped(this, state => morphed(state, morph)));
 
-    // --- [DOCUMENTS]
-
-    public static IO<Guid> Add(RhinoDoc doc, TState state, Option<ObjectAttributes> attributes, Option<HistoryRecord> history) =>
-        new ObjectBody<TState, Mesh>(TSelf.Definition).Added<TSelf>(doc, state, attributes, (fresh, mesh) => {
-            fresh.SetMesh(mesh);
-            doc.Objects.AddRhinoObject(fresh, history.ValueUnsafe());
-        });
-
-    public IO<Unit> Edit(RhinoDoc doc, Func<TState, TState> change) => body.Edited(this, doc, change);
-
-    // --- [CALLBACKS]
-
-    protected sealed override void OnDraw(DrawEventArgs e) => body.Draw(this, e, base.OnDraw);
-
-    protected sealed override IEnumerable<ObjRef>? OnPick(PickContext context) => body.Picked(this, base.OnPick(context));
-
-    protected sealed override void OnTransform(Transform transform) => body.Transformed(this, transform);
-
-    protected sealed override void OnSpaceMorph(SpaceMorph morph) => body.Morphed(this, morph);
-
-    protected sealed override BoundingBox GetBoundingBox(RhinoViewport viewport) => body.Bounds(this, base.GetBoundingBox(viewport), Transform.Identity);
-
-    protected sealed override bool GetTightBoundingBox(ref BoundingBox tightBox, bool growBox, Transform xform) =>
-        body.TightBounds(this, ref tightBox, growBox, xform, box => (base.GetTightBoundingBox(ref box, growBox, xform), box));
-
-    public sealed override string ShortDescription(bool plural) => body.Description(this, base.ShortDescription(plural));
+    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural, () => base.ShortDescription(plural));
 }
 
-public abstract class DefinedBrepObject<TSelf, TState> : CustomBrepObject
-    where TSelf : DefinedBrepObject<TSelf, TState>, IDefined<ObjectDefinition<TState, Brep>>, new() where TState : notnull {
+public abstract class DefinedBrepObject<TSelf, T> : CustomBrepObject
+    where TSelf : DefinedBrepObject<TSelf, T>, IDefined<ObjectDefinition<T>>, new() where T : notnull {
+    protected DefinedBrepObject() { }
 
-    // --- [STATE]
+    protected DefinedBrepObject(Brep brep) : base(brep) { }
 
-    private readonly ObjectBody<TState, Brep> body = new(TSelf.Definition);
+    public Fin<T> State => TSelf.Definition.State(this);
 
-    public Fin<TState> State => body.State(this);
+    protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Restamped(this, state => TSelf.Definition.Transformed(state, transform));
 
-    public Option<GripDefinition> GripDefinition => body.Grips(this);
+    protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Morphed.Iter(morphed => TSelf.Definition.Restamped(this, state => morphed(state, morph)));
 
-    // --- [DOCUMENTS]
-
-    public static IO<Guid> Add(RhinoDoc doc, TState state, Option<ObjectAttributes> attributes) =>
-        new ObjectBody<TState, Brep>(TSelf.Definition).Added<TSelf>(doc, state, attributes, (fresh, brep) => doc.Objects.AddRhinoObject(fresh, brep));
-
-    public IO<Unit> Edit(RhinoDoc doc, Func<TState, TState> change) => body.Edited(this, doc, change);
-
-    // --- [CALLBACKS]
-
-    protected sealed override void OnDraw(DrawEventArgs e) => body.Draw(this, e, base.OnDraw);
-
-    protected sealed override IEnumerable<ObjRef>? OnPick(PickContext context) => body.Picked(this, base.OnPick(context));
-
-    protected sealed override void OnTransform(Transform transform) => body.Transformed(this, transform);
-
-    protected sealed override BoundingBox GetBoundingBox(RhinoViewport viewport) => body.Bounds(this, base.GetBoundingBox(viewport), Transform.Identity);
-
-    protected sealed override bool GetTightBoundingBox(ref BoundingBox tightBox, bool growBox, Transform xform) =>
-        body.TightBounds(this, ref tightBox, growBox, xform, box => (base.GetTightBoundingBox(ref box, growBox, xform), box));
-
-    public sealed override string ShortDescription(bool plural) => body.Description(this, base.ShortDescription(plural));
+    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural, () => base.ShortDescription(plural));
 }
 
-public abstract class DefinedPointObject<TSelf, TState> : CustomPointObject
-    where TSelf : DefinedPointObject<TSelf, TState>, IDefined<ObjectDefinition<TState, Point>>, new() where TState : notnull {
+public abstract class DefinedPointObject<TSelf, T> : CustomPointObject
+    where TSelf : DefinedPointObject<TSelf, T>, IDefined<ObjectDefinition<T>>, new() where T : notnull {
+    protected DefinedPointObject() { }
 
-    // --- [STATE]
+    protected DefinedPointObject(Point point) : base(point) { }
 
-    private readonly ObjectBody<TState, Point> body = new(TSelf.Definition);
+    public Fin<T> State => TSelf.Definition.State(this);
 
-    public Fin<TState> State => body.State(this);
+    protected sealed override void OnTransform(Transform transform) => TSelf.Definition.Restamped(this, state => TSelf.Definition.Transformed(state, transform));
 
-    public Option<GripDefinition> GripDefinition => body.Grips(this);
+    protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Morphed.Iter(morphed => TSelf.Definition.Restamped(this, state => morphed(state, morph)));
 
-    // --- [DOCUMENTS]
-
-    public static IO<Guid> Add(RhinoDoc doc, TState state, Option<ObjectAttributes> attributes) =>
-        new ObjectBody<TState, Point>(TSelf.Definition).Added<TSelf>(doc, state, attributes, (fresh, point) => doc.Objects.AddRhinoObject(fresh, point));
-
-    public IO<Unit> Edit(RhinoDoc doc, Func<TState, TState> change) => body.Edited(this, doc, change);
-
-    // --- [CALLBACKS]
-
-    protected sealed override void OnDraw(DrawEventArgs e) => body.Draw(this, e, base.OnDraw);
-
-    protected sealed override IEnumerable<ObjRef>? OnPick(PickContext context) => body.Picked(this, base.OnPick(context));
-
-    protected sealed override void OnTransform(Transform transform) => body.Transformed(this, transform);
-
-    protected sealed override BoundingBox GetBoundingBox(RhinoViewport viewport) => body.Bounds(this, base.GetBoundingBox(viewport), Transform.Identity);
-
-    protected sealed override bool GetTightBoundingBox(ref BoundingBox tightBox, bool growBox, Transform xform) =>
-        body.TightBounds(this, ref tightBox, growBox, xform, box => (base.GetTightBoundingBox(ref box, growBox, xform), box));
-
-    public sealed override string ShortDescription(bool plural) => body.Description(this, base.ShortDescription(plural));
+    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural, () => base.ShortDescription(plural));
 }

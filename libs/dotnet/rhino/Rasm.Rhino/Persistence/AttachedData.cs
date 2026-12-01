@@ -13,10 +13,10 @@ public abstract class DefinedUserData<TState> : UserData where TState : notnull 
 
     private readonly uint typeCode;
     private readonly DictionaryCodec<TState> codec;
-    private readonly Option<Func<TState, Transform, TState>> transformed;
+    private readonly Option<Func<TState, Transform, Fin<TState>>> transformed;
     private StoredRecord<TState> stored = new StoredRecord<TState>.Absent();
 
-    protected DefinedUserData(uint typeCode, DictionaryCodec<TState> codec, Option<Func<TState, Transform, TState>> transformed) =>
+    protected DefinedUserData(uint typeCode, DictionaryCodec<TState> codec, Option<Func<TState, Transform, Fin<TState>>> transformed) =>
         (this.typeCode, this.codec, this.transformed) = (typeCode, codec, transformed);
 
     public Option<TState> State => stored.Present;
@@ -48,7 +48,7 @@ public abstract class DefinedUserData<TState> : UserData where TState : notnull 
 
     protected sealed override void OnTransform(Transform transform) {
         base.OnTransform(transform);
-        transformed.Iter(move => State.Iter(state => stored = new StoredRecord<TState>.Decoded(move(state, transform))));
+        transformed.Iter(move => State.Iter(state => move(state, transform).Match(Succ: moved => ignore(stored = new StoredRecord<TState>.Decoded(moved)), Fail: static error => Session.Failed(error))));
     }
 
     protected sealed override void OnDuplicate(UserData source) => stored = ((DefinedUserData<TState>)source).stored;
