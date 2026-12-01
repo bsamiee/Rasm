@@ -19,7 +19,7 @@ Families are configure presets of `CMakePresets.json` whose vcpkg triplet `.conf
 |  [09]   | `xcode-lint` | `xcode`  | `Debug`          | Both packages, `clang-tidy` launchers         |
 
 - Members build first in the earliest workflow preset whose configure preset disables no package their `find_package(<P> REQUIRED)` names (`products/developer/nx/cmake/plugin.ts`)
-- `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_macos_sdk` and `_rhino_sdk_cpp`, and `xcode` clears both, so a member requiring either builds in `xcode` alone under tag `os:darwin`, and a portable member builds in every family, `default` first
+- `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp` and `xcode` clears it, so a member requiring the Rhino SDK builds in `xcode` alone under tag `os:darwin`, and a portable member builds in every family, `default` first
 - `xcode` and `unreal` configure `BUILD_TESTING` off, so `ctest` suites build in `llvm` alone
 - `tree` sets `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, in code `llvm` alone builds
 - `tree` sets `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS`, so each header of a member's file sets compiles alone and includes every header it names

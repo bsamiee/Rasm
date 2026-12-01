@@ -12,11 +12,8 @@
             "cacheVariables": {
                 "CMAKE_CXX_STANDARD": "26",
                 "CMAKE_CXX_SCAN_FOR_MODULES": false,
-                "CMAKE_DISABLE_FIND_PACKAGE_macos_sdk": true,
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": true,
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
-                "CMAKE_VERIFY_INTERFACE_HEADER_SETS": true,
-                "CMAKE_VERIFY_PRIVATE_HEADER_SETS": true,
                 "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=${sourceDir}/.cache/vcpkg/buildtrees;--x-packages-root=${sourceDir}/.cache/vcpkg/packages"
             }
         },
@@ -32,13 +29,15 @@
             "cacheVariables": {
                 "CMAKE_CXX_CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.config/.clang-tidy;--format-style=file:${sourceDir}/.config/.clang-format",
                 "CMAKE_OBJCXX_CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.config/.clang-tidy;--format-style=file:${sourceDir}/.config/.clang-format",
-                "CMAKE_DISABLE_PRECOMPILE_HEADERS": true
+                "CMAKE_DISABLE_PRECOMPILE_HEADERS": true,
+                "CMAKE_VERIFY_INTERFACE_HEADER_SETS": true,
+                "CMAKE_VERIFY_PRIVATE_HEADER_SETS": true
             }
         },
         { "name": "default", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         { "name": "release", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
         { "name": "asan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "address;undefined" } },
-        { "name": "tsan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "thread" } },
+        { "name": "tsan", "inherits": "llvm", "condition": { "type": "inList", "string": "${hostSystemName}", "list": ["Darwin", "Linux"] }, "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "thread" } },
         { "name": "fuzz", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "RASM_SANITIZERS": "fuzzer-no-link;address;undefined" } },
         { "name": "lint", "inherits": ["llvm", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         {
@@ -56,7 +55,6 @@
             "vendor": { "rasm.dev/nx-cmake": { "inputs": ["$env{RHINO_SDK_CPP_ROOT}/Version.h"] } },
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-                "CMAKE_DISABLE_FIND_PACKAGE_macos_sdk": false,
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": false,
                 "BUILD_TESTING": false,
                 "VCPKG_TARGET_TRIPLET": "xcode",
