@@ -3,6 +3,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -775,7 +776,7 @@ auto seat(List& list, Evaluation& evaluation, const Selection& selection, double
     const auto seated = [&list](std::uint32_t index) { return list.rows.parts[index].frame_kind == RasmRhinoFrameKindScreen && list.rows.parts[index].projection.count == 0U; };
     for (const std::uint32_t index : indices_of(selection.parts) | std::views::filter(seated)) {
         const ON_Xform inverse = prefix_of(list.rows.parts[index], *selection.port, dpi).Inverse() * ON_Xform::DiagonalTransformation(dpi, dpi, 1.0);
-        if (!(evaluation.cell_inverses[index] == inverse)) {
+        if (evaluation.cell_inverses[index] != inverse) {
             evaluation.cell_inverses[index] = inverse;
             list.revision += 1U;
         }
