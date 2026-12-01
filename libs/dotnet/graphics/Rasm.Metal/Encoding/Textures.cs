@@ -230,6 +230,10 @@ internal static class Canonical {
 
         internal XxHash128 Floats(Vector3 value) => digest.Bytes(MemoryMarshal.AsBytes(new ReadOnlySpan<Vector3>(in value)));
 
-        internal XxHash128 Text(string value) => digest.Bytes(System.Text.Encoding.UTF8.GetBytes(value));
+        internal XxHash128 Text(ReadOnlySpan<char> value) {
+            using SpanOwner<byte> bytes = SpanOwner<byte>.Allocate(System.Text.Encoding.UTF8.GetByteCount(value));
+            _ = System.Text.Encoding.UTF8.GetBytes(value, bytes.Span);
+            return digest.Bytes(bytes.Span);
+        }
     }
 }

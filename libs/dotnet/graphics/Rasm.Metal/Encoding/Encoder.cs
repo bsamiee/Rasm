@@ -82,7 +82,7 @@ public sealed class PassEncoder {
 
     private static UInt128 Contents(ImageSource source) =>
         source.Switch(
-            frame: static held => Textures.Digest(held.Data),
+            frame: static held => Textures.Bounded(held.Data.Size).Map(_ => Textures.Digest(held.Data)).ThrowIfFail(),
             file: static file => Textures.Digest(file, new FileInfo(file.Path)));
 
     // --- [READ_BACKS]
