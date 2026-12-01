@@ -199,7 +199,7 @@ public abstract partial record ColorTransform {
 
     public sealed record HueCurve(GradingStyle Style, Vector3 Luma, HashMap<HueCurveKind, CurveKnots> Curves) : ColorTransform;
 
-    public sealed record HueRange(Grade.HueRange Range, GradingStyle Style, Vector3 Luma, float Shift, float Saturation, float Gain, bool Isolated) : ColorTransform;
+    public sealed record HueRange(Grade.HueRange Qualifier, GradingStyle Style, Vector3 Luma, float Shift, float Saturation, float Gain, bool Isolated) : ColorTransform;
 
     public sealed record Wheels(GradingWheels Controls, Vector3 Luma) : ColorTransform;
 
