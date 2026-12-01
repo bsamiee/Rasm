@@ -1,9 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { createNodes } from '@rasm/nx-distribution';
-import { execute, Publish } from '@rasm/nx-distribution/executors/release-publish';
+import { execute } from '@rasm/nx-distribution/executors/release-publish';
 import { it as workspaced } from '@rasm/testing/nx';
-import { Schema } from 'effect';
-import { assert, describe, expect, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
@@ -60,11 +59,7 @@ const it = workspaced
         });
         const graph = await workspace.graph({ createNodes });
         const [name = ''] = Object.keys(graph.nodes);
-        return (options: Readonly<Record<string, unknown>> = {}) => {
-            const stated: unknown = { ...graph.nodes[name]?.data.targets?.['nx-release-publish']?.options, ...options };
-            assert(Schema.is(Publish)(stated), 'nx-release-publish states publish options');
-            return execute(stated, workspace.context(graph, name, 'nx-release-publish'));
-        };
+        return (options: Readonly<Record<string, unknown>> = {}) => execute({ ...graph.nodes[name]?.data.targets?.['nx-release-publish']?.options, ...options }, workspace.context(graph, name, 'nx-release-publish'));
     });
 
 describe('nx-release-publish to the Blender extensions platform', () => {

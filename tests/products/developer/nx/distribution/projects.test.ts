@@ -26,7 +26,7 @@ describe('host manifests', () => {
 
         const { tasks } = taskGraph(graph, [name], ['build']);
 
-        expect(graph.nodes[name]?.data).toMatchObject({ root, metadata: { technologies: [technology] } });
+        expect([graph.nodes[name]?.data.root, graph.nodes[name]?.data.metadata?.technologies]).toStrictEqual([root, [technology]]);
         expect(Object.keys(tasks).toSorted()).toStrictEqual([`${name}:build`, `${name}:build--${technology}`]);
     });
 
