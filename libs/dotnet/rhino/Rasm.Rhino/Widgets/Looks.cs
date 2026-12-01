@@ -381,11 +381,9 @@ internal sealed record Backdrop(
     (double X1, double Y1, double X2, double Y2) Ease) {
     public bool Dark => ColorModifier.IsDark(View);
 
-    public Fin<RasmRhinoColor> Color(ColorBinding binding, Unicolour on, double floor) =>
+    public Fin<RasmRhinoColor> Color(ColorBinding binding, Unicolour on, double floor, bool opaque) =>
         RhinoTheme.Resolved(binding, Palette, on, floor).Map(color => new RasmRhinoColor {
-            argb = unchecked((uint)RhinoTheme.ToColor(Accessibility.ReduceTransparency || Accessibility.IncreaseContrast
-                ? on.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A)
-                : color).ToArgb()),
+            argb = unchecked((uint)RhinoTheme.ToColor(opaque ? on.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color).ToArgb()),
         });
 }
 
@@ -469,7 +467,7 @@ internal static class Looks {
                     (RasmRhinoStyleState.Idle, idle).Cons(toSeq(WidgetCondition.Items).Map(condition => (condition.State, idle.Combine(look.When.Find(condition).IfNone(WidgetLook.Empty)))))
                         .Traverse(state => pools.Surface(idle, state.Item2, state.Item1, backdrop, on).Map(surface => (State: state.Item1, Surface: surface)))
                         .As(),
-                    pools.Paint(look.Preview, None, backdrop, on, Floor(backdrop, 4.5d)))
+                    pools.Paint(look.Preview, None, backdrop, on, Floor(backdrop, 4.5d), opaque: false))
                     .Apply((surfaces, preview) => {
                         RasmRhinoStyle style = new() {
                             preview = preview,
@@ -504,7 +502,7 @@ internal static class Looks {
             };
 
         internal Fin<RasmRhinoGradient> Fill(Gradient gradient, Backdrop backdrop, Unicolour on) =>
-            pools.StopRows(gradient.Stops, backdrop, on, Floor(backdrop, 4.5d)).Map(stops => new RasmRhinoGradient {
+            pools.StopRows(gradient.Stops, backdrop, on, Floor(backdrop, 4.5d), opaque: false).Map(stops => new RasmRhinoGradient {
                 from = pools.Lowered(gradient.From),
                 to = pools.Lowered(gradient.To),
                 repeat = pools.Lowered(gradient.Repeat),
@@ -515,10 +513,10 @@ internal static class Looks {
         private Fin<RasmRhinoSurface> Surface(WidgetLook idle, WidgetLook state, RasmRhinoStyleState entered, Backdrop backdrop, Unicolour on) =>
             (backdrop.Accessibility.DifferentiateWithoutColor && entered is RasmRhinoStyleState.Hover or RasmRhinoStyleState.Pressed or RasmRhinoStyleState.Selected) switch {
                 var marked => (
-                        pools.Paint(state.Fill, idle.Fill, backdrop, on, Floor(backdrop, 4.5d)),
-                        pools.Paint(state.Stroke, idle.Stroke, backdrop, on, Floor(backdrop, 4.5d)),
-                        pools.Paint(state.Ink, idle.Ink, backdrop, on, Floor(backdrop, 7d)),
-                        pools.Paint(marked ? state.Halo | Some<WidgetPaint>(WidgetSheet.GroundHalo) : state.Halo, idle.Halo, backdrop, on, Floor(backdrop, 4.5d)))
+                        pools.Paint(state.Fill, idle.Fill, backdrop, on, Floor(backdrop, 4.5d), (backdrop.Accessibility.ReduceTransparency || backdrop.Accessibility.IncreaseContrast) && state.Ink.IsSome),
+                        pools.Paint(state.Stroke, idle.Stroke, backdrop, on, Floor(backdrop, 4.5d), opaque: false),
+                        pools.Paint(state.Ink, idle.Ink, backdrop, on, Floor(backdrop, 7d), opaque: false),
+                        pools.Paint(marked ? state.Halo | Some<WidgetPaint>(WidgetSheet.GroundHalo) : state.Halo, idle.Halo, backdrop, on, Floor(backdrop, 4.5d), opaque: false))
                     .Apply((fill, stroke, ink, halo) => new RasmRhinoSurface {
                         fill = fill,
                         stroke = stroke,
@@ -541,20 +539,20 @@ internal static class Looks {
                     .As(),
             };
 
-        private Fin<RasmRhinoPaint> Paint(Option<WidgetPaint> paint, Option<WidgetPaint> idle, Backdrop backdrop, Unicolour on, double floor) =>
+        private Fin<RasmRhinoPaint> Paint(Option<WidgetPaint> paint, Option<WidgetPaint> idle, Backdrop backdrop, Unicolour on, double floor, bool opaque) =>
             paint.Match(
                 Some: held => held.Switch(
-                    (Pools: pools, Idle: idle, Backdrop: backdrop, On: on, Floor: floor),
-                    @fixed: static (state, painted) => state.Backdrop.Color(painted.Color, state.On, state.Floor).Map(static color => new RasmRhinoPaint { color = color }),
+                    (Pools: pools, Idle: idle, Backdrop: backdrop, On: on, Floor: floor, Opaque: opaque),
+                    @fixed: static (state, painted) => state.Backdrop.Color(painted.Color, state.On, state.Floor, state.Opaque).Map(static color => new RasmRhinoPaint { color = color }),
                     hsv: static (state, painted) => FinSucc(new RasmRhinoPaint { color_components = state.Pools.Hued(painted) }),
-                    ramp: static (state, painted) => state.Pools.StopRows(painted.Stops, state.Backdrop, state.On, state.Floor).Map(stops => new RasmRhinoPaint { at = state.Pools.Lowered(painted.At), stops = stops }),
+                    ramp: static (state, painted) => state.Pools.StopRows(painted.Stops, state.Backdrop, state.On, state.Floor, state.Opaque).Map(stops => new RasmRhinoPaint { at = state.Pools.Lowered(painted.At), stops = stops }),
                     shifted: static (state, painted) => state.Pools.Paint(
-                        state.Idle.Map(prior => prior is WidgetPaint.Fixed(var color) ? new WidgetPaint.Fixed(color.With(painted.By)) : prior), None, state.Backdrop, state.On, state.Floor)),
+                        state.Idle.Map(prior => prior is WidgetPaint.Fixed(var color) ? new WidgetPaint.Fixed(color.With(painted.By)) : prior), None, state.Backdrop, state.On, state.Floor, state.Opaque)),
                 None: static () => FinSucc(new RasmRhinoPaint()));
 
-        private Fin<RasmRhinoRange> StopRows(Seq<GradientStop> stops, Backdrop backdrop, Unicolour on, double floor) =>
+        private Fin<RasmRhinoRange> StopRows(Seq<GradientStop> stops, Backdrop backdrop, Unicolour on, double floor, bool opaque) =>
             stops.Traverse(stop => stop.Color.Match(
-                    Left: binding => backdrop.Color(binding, on, floor).Map(color => new RasmRhinoStop { position = pools.Lowered(stop.Position), color = color }),
+                    Left: binding => backdrop.Color(binding, on, floor, opaque).Map(color => new RasmRhinoStop { position = pools.Lowered(stop.Position), color = color }),
                     Right: hsv => FinSucc(new RasmRhinoStop { position = pools.Lowered(stop.Position), color_components = pools.Hued(hsv) })))
                 .As()
                 .Map(rows => pools.Stops.Add(rows, static row => row));
