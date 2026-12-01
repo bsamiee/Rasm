@@ -188,7 +188,7 @@ struct Panels;
 
 class Overlay : public std::enable_shared_from_this<Overlay> {
 public:
-    Overlay(std::weak_ptr<display::State> display, const Binding& binding) noexcept;
+    Overlay(std::weak_ptr<display::State> state, const Binding& bound) noexcept;
     Overlay(const Overlay&) = delete("UI objects reach their overlay through a weak pointer");
     Overlay(Overlay&&) = delete("UI objects reach their overlay through a weak pointer");
     auto operator=(const Overlay&) -> Overlay& = delete("UI objects reach their overlay through a weak pointer");

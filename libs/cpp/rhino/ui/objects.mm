@@ -8,6 +8,7 @@
 #import <Foundation/NSCharacterSet.h>
 #import <Foundation/NSString.h>
 #include <dispatch/dispatch.h>
+#include <objc/runtime.h>
 
 #include <algorithm>
 #include <array>
@@ -112,8 +113,9 @@ auto same(const Part& left, const Part& right) noexcept -> bool { return rhino::
 auto relist(display::List& list, auto change) -> void {
     display::Interaction next = list.interaction;
     std::invoke(change, next);
+    const auto pressed = [](const display::Press& press) { return press.part; };
     if (next.hovered != list.interaction.hovered || next.focused != list.interaction.focused || next.modifiers != list.interaction.modifiers
-        || next.pressed.transform(&display::Press::part) != list.interaction.pressed.transform(&display::Press::part)) {
+        || next.pressed.transform(pressed) != list.interaction.pressed.transform(pressed)) {
         display::enter(list, next, display::Clock::now());
         display::redraw(list);
     }
@@ -122,11 +124,10 @@ auto relist(display::List& list, auto change) -> void {
 // --- [POINTERS]
 
 auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point) -> input::Pointer {
-    const ON_2fPoint pixel = mouse.MousePositionDP();
     return {
         .point = point,
         .ray = mouse.MouseFrustumLine(),
-        .pixel = ON_2dPoint{pixel.x, pixel.y},
+        .pixel = ON_2dPoint{mouse.MousePositionDP()},
         .snap = std::nullopt,
         .typed = std::nullopt,
         .pressure = std::nullopt,
@@ -153,7 +154,7 @@ auto cursor_of(RasmRhinoInputKind kind, bool held) -> NSCursor* {
 
 // --- [KEYS]
 
-auto keyed_of(NSEvent* _Nullable event) -> Keyed {
+auto keyed_of(NSEvent* event) -> Keyed {
     if (event == nil || event.type != NSEventTypeKeyDown) {
         return {.tab = 0, .steps = 0.0, .cancel = false, .press = false};
     }
@@ -194,7 +195,7 @@ auto utf16_of(const ON_wString& text) -> std::vector<std::uint16_t> {
     return converted;
 }
 
-auto string_of(const ON_wString& text) -> NSString* {
+auto string_of(const ON_wString& text) -> NSString* _Nullable {
     return [[NSString alloc] initWithBytes:text.Array() length:static_cast<NSUInteger>(text.Length()) * sizeof(wchar_t) encoding:NSUTF32LittleEndianStringEncoding];
 }
 
@@ -290,19 +291,18 @@ auto DefinedUserInterfaceObject<Base>::locate(const CRhinoMouseEventArgs& mouse)
     if (overlay == nullptr || pipeline == nullptr || viewport == nullptr) {
         return std::nullopt;
     }
-    const ON_2fPoint pixel = mouse.MousePositionDP();
+    const ON_2dPoint pixel{mouse.MousePositionDP()};
     const std::optional<ON_4iRect> port = port_of(*pipeline);
     return std::ranges::fold_left(targets(),
                                   std::optional<Located>{},
                                   [&](std::optional<Located> best, const Target& target) {
                                       const std::shared_ptr<display::List> list = overlay->list_of(target.list);
-                                      const std::optional<display::Hit> hit =
-                                          list == nullptr ? std::nullopt : display::pick(*list, *viewport, ON_2dPoint{pixel.x, pixel.y}, selection_of(target, port));
+                                      const std::optional<display::Hit> hit = list == nullptr ? std::nullopt : display::pick(*list, *viewport, pixel, selection_of(target, port));
                                       return hit && (!best || std::tie(hit->distance, hit->depth) < std::tie(best->hit.distance, best->hit.depth))
                                                  ? std::optional{Located{.part = {.list = target.list, .part = hit->part}, .hit = *hit}}
                                                  : best;
                                   })
-        .transform(&Located::part);
+        .transform([](const Located& located) { return located.part; });
 }
 
 template <typename Base>
@@ -771,8 +771,8 @@ public:
 
 // --- [OVERLAYS]
 
-Overlay::Overlay(std::weak_ptr<display::State> display, const Binding& binding) noexcept
-    : display{std::move(display)}, binding{binding} {}
+Overlay::Overlay(std::weak_ptr<display::State> state, const Binding& bound) noexcept
+    : display{std::move(state)}, binding{bound} {}
 
 Overlay::~Overlay() {
     for (const std::shared_ptr<CRhinoUserInterfaceObject>& object : {std::shared_ptr<CRhinoUserInterfaceObject>{surface}, std::shared_ptr<CRhinoUserInterfaceObject>{typed}}) {
@@ -797,8 +797,8 @@ auto Overlay::attach(RasmRhinoHandle list) -> std::expected<void, Refusal> {
 
 auto Overlay::detach(RasmRhinoHandle list) -> void {
     const std::shared_ptr<display::List> held = list_of(list);
-    Gesture gesture = std::exchange(this->gesture, std::monostate{});
-    std::move(gesture).visit(Overloaded{
+    Gesture prior = std::exchange(gesture, std::monostate{});
+    std::move(prior).visit(Overloaded{
         [&](Solving solving) {
             if (held != nullptr && rhino::same(solving.list, list)) {
                 input::cancel(*held, std::move(solving.held));
@@ -809,7 +809,7 @@ auto Overlay::detach(RasmRhinoHandle list) -> void {
                 input::cancel(*held, std::move(stepping.held));
             }
         },
-        [&](auto other) { this->gesture = std::move(other); },
+        [&](auto other) { gesture = std::move(other); },
     });
     if (focus && rhino::same(focus->part.list, list)) {
         focus.reset();
@@ -895,11 +895,13 @@ auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, RasmRhinoHandle 
 }
 
 auto announce(const ON_wString& text) -> void {
-    if (!text.IsEmpty() && NSApp.mainWindow != nil) {
+    NSWindow* const window = NSApp.mainWindow;
+    NSString* const spoken = text.IsEmpty() ? nil : string_of(text);
+    if (window != nil && spoken != nil) {
         NSAccessibilityPostNotificationWithUserInfo(
-            NSApp.mainWindow,
+            window,
             NSAccessibilityAnnouncementRequestedNotification,
-            @{NSAccessibilityAnnouncementKey : string_of(text),
+            @{NSAccessibilityAnnouncementKey : spoken,
               NSAccessibilityPriorityKey : @(NSAccessibilityPriorityHigh)});
     }
 }
