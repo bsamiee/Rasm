@@ -1,8 +1,6 @@
 #pragma once
 
-#ifdef __METAL_VERSION__
-#include <metal_stdlib>
-#endif
+#include <ShaderTypes.h>
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -16,12 +14,6 @@ typedef struct LensDistortionTerms {
 } LensDistortionTerms;
 
 #ifdef __METAL_VERSION__
-template <typename T>
-struct Optional {
-    T Value;
-    bool HasValue;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto radial(const LensDistortionTerms lens, const float squared) -> float { return 1.0f + squared * (lens.K1 + squared * (lens.K2 + squared * lens.K3)); }

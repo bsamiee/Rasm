@@ -52,6 +52,12 @@ typedef struct StepHeader {
 } StepHeader;
 
 #ifdef __METAL_VERSION__
+template <typename T>
+struct Optional {
+    T Value;
+    bool HasValue;
+};
+
 static_assert(sizeof(TableTexture) == sizeof(uint64_t), "a table texture is the resource identifier the encoder writes");
 static_assert(sizeof(StepHeader) == 16, "a record starts on the alignment of every term it holds");
 #endif
