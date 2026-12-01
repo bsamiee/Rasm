@@ -1,4 +1,5 @@
 using Eto.Forms;
+using Rasm.Rhino.Persistence;
 using Rasm.Rhino.UI.Styling;
 using Rhino.UI;
 
@@ -35,8 +36,10 @@ public sealed record RowCells(Control Value, IO<Unit> Show) {
     public Seq<Seq<Command<Invoke>>> Menu { get; init; }
 }
 
+internal sealed record RealizedRow(RowCells Cells, Func<Row, IO<Unit>> Restate);
+
 public sealed record Row {
-    private Row(string label, RowShape shape, object kind, Func<LocalizeStringPair, RowScope, IO<(RowCells Cells, Func<Row, IO<bool>> Restated)>> realize) =>
+    private Row(string label, RowShape shape, object kind, Func<LocalizeStringPair, RowScope, IO<RealizedRow>> realize) =>
         (Label, Shape, Kind, Realize) = (label, shape, kind, realize);
 
     public string Label { get; }
@@ -47,16 +50,18 @@ public sealed record Row {
     public bool Modified { get; init; }
 
     internal object Kind { get; }
-    internal Func<LocalizeStringPair, RowScope, IO<(RowCells Cells, Func<Row, IO<bool>> Restated)>> Realize { get; }
+    internal Func<LocalizeStringPair, RowScope, IO<RealizedRow>> Realize { get; }
 
     public static Row Of<TKind>(string label, TKind kind) where TKind : IRow<TKind> =>
         new(label, kind.Shape, kind, (caption, scope) =>
             from latest in atomIO(kind)
             from cells in TKind.Realize(latest.ValueIO, caption, scope)
             from shown in cells.Show
-            select (cells, (Func<Row, IO<bool>>)(next => next.Kind is TKind held
-                ? writeIO(latest, held).Bind(_ => cells.Show).Map(static _ => true)
-                : IO.pure(value: false))));
+            select new RealizedRow(cells, row =>
+                from next in IO.lift(() => Conversions.Cast<TKind>(row.Kind, label))
+                from held in writeIO(latest, next)
+                from restated in cells.Show
+                select unit));
 }
 
 public sealed record GroupRow(Seq<Row> Rows) : IRow<GroupRow> {
@@ -66,22 +71,18 @@ public sealed record GroupRow(Seq<Row> Rows) : IRow<GroupRow> {
 
     public static IO<RowCells> Realize(IO<GroupRow> latest, LocalizeStringPair label, RowScope scope) =>
         from first in latest
-        from stored in IO.lift(() => scope.Settings.Map(static node => node.Child("Groups")))
-        from settings in stored.Traverse(static node => node.Created).As()
+        let stored = scope.Settings.Map(node => Preferences.Setting(node.Child("Groups"), label.English, first.Expanded, hidden: true))
+        from expanded in stored.Map(static held => held.Read).IfNone(IO.pure(first.Expanded))
         from table in RowTable.Made(scope)
         from header in use(() => new Label { Text = label.Local, VerticalAlignment = VerticalAlignment.Center })
         from expander in use(
-            () => new Expander {
-                Header = header,
-                Content = table.View,
-                Expanded = settings.Bind(held => Conversions.Present(held.TryGetBool(label.English, out bool expanded), expanded)).IfNone(first.Expanded),
-            },
+            () => new Expander { Header = header, Content = table.View, Expanded = expanded },
             static held => {
                 (held.Content, held.Header) = (null, null);
                 held.Dispose();
             })
-        from persisted in settings.Traverse(held => Subscriptions.Inline<EventArgs>(h => expander.ExpandedChanged += h, h => expander.ExpandedChanged -= h)
-            .Attach(_ => IO.lift(() => held.SetBool(label.English, expander.Expanded)))).As()
+        from persisted in stored.Traverse(held => Subscriptions.Inline<EventArgs>(h => expander.ExpandedChanged += h, h => expander.ExpandedChanged -= h)
+            .Attach(_ => IO.lift(() => expander.Expanded).Bind(held.Write))).As()
         select new RowCells(expander, latest.Bind(current => table.Show(current.Rows)));
 }
 

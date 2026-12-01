@@ -7,15 +7,17 @@ namespace Rasm.Rhino.UI.Rows;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class RowTable {
+internal sealed class RowTable {
 
     // --- [STATE]
 
-    private readonly Ref<(Seq<RealizedRow> Realized, Option<Arrangement> Laid)> state = Ref((Realized: Seq<RealizedRow>(), Laid: Option<Arrangement>.None));
+    private readonly Ref<Contents> state = Ref(new Contents([], [], None));
+    private readonly Ref<Option<Owned<Unit>>> watched = Ref(Option<Owned<Unit>>.None);
     private readonly RowScope scope;
+    private readonly Func<RowTable, Unit, IO<Unit>> post;
     private readonly Panel view;
 
-    private RowTable(RowScope scope, Panel view) => (this.scope, this.view) = (scope, view);
+    private RowTable(RowScope scope, Panel view, Func<RowTable, Unit, IO<Unit>> post) => (this.scope, this.view, this.post) = (scope, view, post);
 
     public Control View => view;
 
@@ -23,97 +25,90 @@ public sealed class RowTable {
 
     public static IO<RowTable> Realize(ControlRows rows, RowScope scope) =>
         from made in Made(scope)
-        from post in Mailboxes.Idle<Unit, Unit>(_ => rows.Read(scope).Bind(made.Show))
+        let shown = rows.Read(scope).Bind(made.Show)
+        from post in Mailboxes.Idle<Unit, Unit>(_ => shown)
         from signals in rows.Signals(scope)
-        from held in signals.TraverseM(signal => signal.Attach(raised => post(raised, raised))).As()
+        from attached in signals.TraverseM(signal => signal.Attach(raised => post(raised, raised))).As()
         from heard in scope.Listen(_ => post(unit, unit))
-        from shown in rows.Read(scope).Bind(made.Show)
+        from first in shown
         select made;
 
-    internal static IO<RowTable> Made(RowScope scope) =>
-        from made in use(() => new RowTable(scope, new Panel()), static table => table.Released)
-        from post in Mailboxes.Idle<Unit, Unit>(_ => made.Fitted)
-        from sized in Subscriptions.On<EventArgs>(h => made.view.SizeChanged += h, h => made.view.SizeChanged -= h).Attach(_ => post(unit, unit))
+    public static IO<RowTable> Made(RowScope scope) =>
+        from shows in Mailboxes.Idle<RowTable, Unit>(static marked => Products.Each(toSeq(marked.Keys).Map(static table => table.state.ValueIO.Bind(held => table.Show(held.Rows)))).Map(unit))
+        from made in use(() => new RowTable(scope, new Panel(), shows), static table => table.Released)
+        from fits in Mailboxes.Idle<Unit, Unit>(_ => made.Fitted)
+        from sized in Subscriptions.On<EventArgs>(h => made.view.SizeChanged += h, h => made.view.SizeChanged -= h).Attach(_ => fits(unit, unit))
         select made;
 
     // --- [DISPLAY]
 
     public IO<Unit> Show(Seq<Row> rows) =>
-        (from shown in rows.TraverseM(row => CommandRows.Holds(row.Visible, scope).Map(visible => (Row: row, Visible: visible))).As()
-         let visible = Identified(shown.Filter(static entry => entry.Visible).Map(static entry => entry.Row))
-         from prior in atomicIO(() => state.Value)
-         let existing = toHashMap(prior.Realized.Map(static row => (row.Id, row)))
-         from current in visible.TraverseM(entry => Restated(existing.Find(entry.Id), entry.Id, entry.Row)).As()
-         from laid in Arranged(prior.Laid, current.Map(static held => held.Placed), prior.Laid.Map(static held => held.Beside).IfNone(noneValue: true))
-         let realized = current.Map(static held => held.Row)
-         let kept = toHashMap(realized.Map(static row => (row.Id, row)))
-         from stored in atomicIO(() => state.Value = (Realized: realized, Laid: Some(laid)))
-         select prior.Realized.Filter(row => !kept.Find(row.Id).Exists(current => ReferenceEquals(current, row))))
-        .BracketFail().Bind(static retired => Products.Each(retired.Map(static row => row.Content.Release))).Map(unit);
+        (from shown in rows.TraverseM(row => CommandRows.Holds(row.Visible, scope).Map(visible => Conversions.Present(visible, row))).As()
+         from prior in state.ValueIO
+         from current in Identified(shown.Somes()).TraverseM(entry => Placed(prior.Bodies.Find(entry.Id), entry.Row).Map(body => (entry.Id, Body: body))).As()
+         from laid in Arranged(prior.Laid, current.Map(static held => held.Body.Value), prior.Laid.Map(static held => held.Beside).IfNone(noneValue: true))
+         from rules in Watching(rows)
+         let next = new Contents(rows, toHashMap(current), Some(laid))
+         from stored in atomicIO(() => state.Value = next)
+         select prior.Bodies.Filter((id, body) => next.Bodies.Find(id) != Some(body)).Values.ToSeq())
+        .BracketFail().Bind(static retired => Products.Each(retired.Map(static body => body.Release))).Map(unit);
 
-    private static Seq<((Type Kind, string Label, int Ordinal) Id, Row Row)> Identified(Seq<Row> rows) =>
-        rows.Fold((Seen: HashMap<(Type Kind, string Label), int>(), Rows: Seq<((Type Kind, string Label, int Ordinal) Id, Row Row)>()), static (state, row) =>
-            ((Kind: row.Kind.GetType(), row.Label), state.Seen.Find((row.Kind.GetType(), row.Label)).IfNone(0)) switch {
-                var (key, ordinal) => (state.Seen.AddOrUpdate(key, ordinal + 1), state.Rows.Add((Id: (key.Kind, key.Label, ordinal), Row: row))),
-            }).Rows;
+    private static Seq<(RowId Id, Row Row)> Identified(Seq<Row> rows) =>
+        toSeq(rows.IndexBy(static row => (Kind: row.Kind.GetType(), row.Shape, row.Label)))
+            .Map(static entry => (new RowId(entry.item.Kind.GetType(), entry.item.Shape, entry.item.Label, entry.index), entry.item));
 
-    private IO<(RealizedRow Row, (RowShape Shape, Option<Label> Caption, Control Value) Placed)> Restated(Option<RealizedRow> held, (Type Kind, string Label, int Ordinal) id, Row row) =>
-        from kept in held.Match(Some: existing => existing.Content.Value.Restate(row).Scoped(existing.Content.Scope).Map(same => Conversions.Present(same, existing)), None: static () => IO.pure(Option<RealizedRow>.None))
-        from current in kept.Match(Some: static existing => IO.pure(existing), None: () => Realized(id, row))
-        from faced in Faced(current, row)
-        select (current, (row.Shape, current.Content.Value.Caption, current.Content.Value.Control));
-
-    private IO<RealizedRow> Realized((Type Kind, string Label, int Ordinal) id, Row row) =>
-        Products.Owned(
-            from made in row.Realize(LocalText.Of(row.Label), scope)
-            from main in made.Cells.Pick.Match(Some: pick => Lined([new TableCell(made.Cells.Value, scaleWidth: true), new TableCell(pick)]), None: () => IO.pure(made.Cells.Value))
-            from value in made.Cells.Lines.IsEmpty
-                ? IO.pure(main)
-                : from lines in made.Cells.Lines.TraverseM(static line => line.Caption.Match(
-                      Some: text => Containers.Frame(() => RhinoLayout.LabelTableLayout(RhinoLayout.NewLabel(LocalText.Of(text).Local), line.Value, stretch: true, RhinoLayout.SpacingType.Table)).Map(static table => (Control)table),
-                      None: () => IO.pure(line.Value))).As()
-                  from stack in Containers.Frame(static () => new StackLayout {
-                      Spacing = RhinoLayout.Spacing(RhinoLayout.SpacingType.Table).Height,
-                      HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                  })
-                  from filled in IO.lift(() => main.Cons(lines).Iter(line => stack.Items.Add(new StackLayoutItem(line, expand: row.Shape.Fills))))
-                  select (Control)stack
-            from menu in made.Cells.Menu.IsEmpty
-                ? IO.pure(Option<ContextMenu>.None)
-                : CommandRows.Menu(made.Cells.Menu, scope).Map(static held => Some(held.Menu))
-            from attached in IO.lift(() => menu.Iter(held => value.ContextMenu = held))
-            from caption in row.Shape.Labeled ? use(static () => new Label()).Map(Some) : IO.pure(Option<Label>.None)
-            select (Caption: caption, Control: value, Restate: made.Restated))
-            .Map(content => new RealizedRow(id, content));
-
-    private IO<Unit> Faced(RealizedRow current, Row row) =>
+    private IO<Owned<RowBody>> Placed(Option<Owned<RowBody>> held, Row row) =>
+        from body in held.Match(
+            Some: existing => existing.Value.Restate(row).Scoped(existing.Scope).Map(_ => existing),
+            None: () => Products.Owned(Realized(row)))
         from enabled in CommandRows.Holds(row.Enabled, scope)
         from faced in IO.lift(() => {
-            current.Content.Value.Caption.Iter(label => (label.Text, label.Font, label.Enabled) = (LocalText.Of(row.Label).Local, row.Modified ? SystemFonts.Bold(SystemFonts.Label().Size) : SystemFonts.Label(), enabled));
-            (current.Content.Value.Control.Enabled, current.Content.Value.Control.ToolTip) = (enabled, row.Help.Map(static help => LocalText.Of(help).Local).ValueUnsafe());
+            body.Value.Caption.Iter(label => (label.Text, label.Font, label.Enabled) = (LocalText.Of(row.Label).Local, row.Modified ? SystemFonts.Bold(SystemFonts.Label().Size) : SystemFonts.Label(), enabled));
+            (body.Value.Control.Enabled, body.Value.Control.ToolTip) = (enabled, row.Help.Map(static help => LocalText.Of(help).Local).ValueUnsafe());
         })
+        select body;
+
+    private IO<RowBody> Realized(Row row) =>
+        from made in row.Realize(LocalText.Of(row.Label), scope)
+        from main in made.Cells.Pick.Match(Some: pick => Lined([new TableCell(made.Cells.Value, scaleWidth: true), new TableCell(pick)]), None: () => IO.pure(made.Cells.Value))
+        from value in made.Cells.Lines.IsEmpty
+            ? IO.pure(main)
+            : from lines in made.Cells.Lines.TraverseM(static line => line.Caption.Match(
+                  Some: text => Containers.Frame(() => RhinoLayout.LabelTableLayout(RhinoLayout.NewLabel(LocalText.Of(text).Local), line.Value, stretch: true, RhinoLayout.SpacingType.Table)).Map(static table => (Control)table),
+                  None: () => IO.pure(line.Value))).As()
+              from stack in Containers.Frame(static () => new StackLayout {
+                  Spacing = RhinoLayout.StackedSpacing(Orientation.Vertical, RhinoLayout.SpacingType.Table),
+                  HorizontalContentAlignment = HorizontalAlignment.Stretch,
+              })
+              from filled in IO.lift(() => main.Cons(lines).Iter(line => stack.Items.Add(new StackLayoutItem(line, expand: row.Shape.Fills))))
+              select (Control)stack
+        from menu in unless(made.Cells.Menu.IsEmpty, CommandRows.Menu(made.Cells.Menu, scope).Bind(held => IO.lift(() => { value.ContextMenu = held; }))).As()
+        from caption in row.Shape.Labeled ? use(static () => new Label()).Map(Some) : IO.pure(Option<Label>.None)
+        select new RowBody(row.Shape, caption, value, made.Restate);
+
+    private IO<Unit> Watching(Seq<Row> rows) =>
+        from cleared in Products.Clear(watched)
+        let changes = rows.Bind(static row => row.Visible.ToSeq() + row.Enabled.ToSeq()).Bind(rule => rule.Changes(scope))
+        from attached in unless(changes.IsEmpty, Products.Replace(watched, changes.TraverseM(change => change.Attach(raised => post(this, raised))).As().Map(unit))).As()
         select unit;
 
     private IO<Unit> Released =>
-        from prior in atomicIO(() => {
-            (Seq<RealizedRow> Realized, Option<Arrangement> Laid) held = state.Value;
-            state.Value = (Realized: Seq<RealizedRow>(), Laid: None);
-            return held;
-        })
+        from prior in state.Exchange(static _ => new Contents([], [], None))
+        from unwatched in Products.Clear(watched)
         from cleared in prior.Laid.Traverse(Cleared).As()
-        from released in Products.Each(prior.Realized.Map(static row => row.Content.Release))
+        from released in Products.Each(prior.Bodies.Values.ToSeq().Map(static body => body.Release))
         from disposed in IO.lift(view.Dispose)
         select unit;
 
     // --- [ARRANGEMENT]
 
     private IO<Unit> Fitted =>
-        from prior in atomicIO(() => state.Value.Laid)
-        from laid in prior.Traverse(held => IO.lift(() => view.Width >= Needed(held.Rows)).Bind(beside => Arranged(prior, held.Rows, beside))).As()
+        from prior in state.ValueIO
+        from laid in prior.Laid.Traverse(held => IO.lift(() => view.Width >= Needed(held.Rows)).Bind(beside => Arranged(prior.Laid, held.Rows, beside))).As()
         from stored in atomicIO(() => state.Value = state.Value with { Laid = laid })
         select unit;
 
-    private IO<Arrangement> Arranged(Option<Arrangement> current, Seq<(RowShape Shape, Option<Label> Caption, Control Value)> rows, bool beside) =>
+    private IO<Arrangement> Arranged(Option<Arrangement> current, Seq<RowBody> rows, bool beside) =>
         current.Filter(held => held.Rows == rows && held.Beside == beside).Match(
             Some: static held => IO.pure(held),
             None: () =>
@@ -133,41 +128,45 @@ public sealed class RowTable {
             held.Table.Dispose();
         });
 
-    private static Arrangement Table(Seq<(RowShape Shape, Option<Label> Caption, Control Value)> rows, bool beside) {
+    private static Arrangement Table(Seq<RowBody> rows, bool beside) {
         Size spacing = RhinoLayout.Spacing(RhinoLayout.SpacingType.Table);
         Seq<(Seq<TableRow> Rows, Option<TableLayout> Run)> segments = toSeq(rows.Segment(static (current, previous, _) => current.Shape.Spans || previous.Shape.Spans)).Map(static run => toSeq(run)).Map(run => beside && !run.Exists(static row => row.Shape.Spans)
             ? Paired(run, spacing) switch { var paired => (Seq(new TableRow(paired)), Some(paired)) }
-            : (run.Bind(Stacked), Option<TableLayout>.None));
+            : (run.Bind(Stacked), Option<TableLayout>.None)).Strict();
         Seq<TableRow> filler = rows.Exists(static row => row.Shape.Fills) ? [] : [new TableRow { ScaleHeight = true }];
         return new Arrangement(rows, beside, new TableLayout(segments.Bind(static segment => segment.Rows) + filler) { Padding = 0, Spacing = spacing }, segments.Choose(static segment => segment.Run));
     }
 
-    private static TableLayout Paired(Seq<(RowShape Shape, Option<Label> Caption, Control Value)> run, Size spacing) =>
+    private static TableLayout Paired(Seq<RowBody> run, Size spacing) =>
         new(run.Map(static row => row.Caption.Match(
-            Some: caption => RhinoLayout.LabelRow(caption, row.Value, stretch: true),
-            None: () => new TableRow(new TableCell(), new TableCell(row.Value, scaleWidth: true))))) { Padding = 0, Spacing = spacing };
+            Some: caption => RhinoLayout.LabelRow(caption, row.Control, stretch: true),
+            None: () => new TableRow(new TableCell(), new TableCell(row.Control, scaleWidth: true))))) { Padding = 0, Spacing = spacing };
 
-    private static Seq<TableRow> Stacked((RowShape Shape, Option<Label> Caption, Control Value) row) =>
+    private static Seq<TableRow> Stacked(RowBody row) =>
         row.Caption.Map(static caption => {
             caption.TextAlignment = TextAlignment.Left;
             return new TableRow(caption);
-        }).ToSeq().Add(new TableRow(row.Value) { ScaleHeight = row.Shape.Fills });
+        }).ToSeq().Add(new TableRow(row.Control) { ScaleHeight = row.Shape.Fills });
 
-    private static int Needed(Seq<(RowShape Shape, Option<Label> Caption, Control Value)> rows) =>
+    private static int Needed(Seq<RowBody> rows) =>
         rows.Filter(static row => !row.Shape.Spans) switch {
-            var inline => Widest(inline.Choose(static row => row.Caption.Map(static caption => (Control)caption))) + RhinoLayout.Spacing(RhinoLayout.SpacingType.Table).Width + Widest(inline.Map(static row => row.Value)),
+            var inline => Widest(inline.Choose(static row => row.Caption.Map(static caption => (Control)caption))) + RhinoLayout.Spacing(RhinoLayout.SpacingType.Table).Width + Widest(inline.Map(static row => row.Control)),
         };
 
     private static int Widest(Seq<Control> controls) => controls.Fold(0, static (widest, control) => int.Max(widest, (int)MathF.Ceiling(control.GetPreferredSize().Width)));
 
     // --- [BODIES]
 
-    internal static IO<Control> Lined(Seq<TableCell> cells) =>
+    public static IO<Control> Lined(Seq<TableCell> cells) =>
         Containers.Frame(() => new TableLayout(new TableRow(cells)) { Padding = 0, Spacing = RhinoLayout.Spacing(RhinoLayout.SpacingType.Table) }).Map(static table => (Control)table);
 
-    // --- [ROWS]
+    // --- [CONTENTS]
 
-    private sealed record Arrangement(Seq<(RowShape Shape, Option<Label> Caption, Control Value)> Rows, bool Beside, TableLayout Table, Seq<TableLayout> Runs);
+    private sealed record RowId(Type Kind, RowShape Shape, string Label, int Ordinal);
 
-    private sealed record RealizedRow((Type Kind, string Label, int Ordinal) Id, Owned<(Option<Label> Caption, Control Control, Func<Row, IO<bool>> Restate)> Content);
+    private sealed record RowBody(RowShape Shape, Option<Label> Caption, Control Control, Func<Row, IO<Unit>> Restate);
+
+    private sealed record Arrangement(Seq<RowBody> Rows, bool Beside, TableLayout Table, Seq<TableLayout> Runs);
+
+    private sealed record Contents(Seq<Row> Rows, HashMap<RowId, Owned<RowBody>> Bodies, Option<Arrangement> Laid);
 }

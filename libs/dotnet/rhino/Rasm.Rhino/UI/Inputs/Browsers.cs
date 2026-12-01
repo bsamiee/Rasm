@@ -76,7 +76,7 @@ public sealed record BrowserRow<TItem, TKey>(Func<TItem, TKey> Key, Func<TItem, 
     private static IO<ImageButton> Tiled(IO<BrowserRow<TItem, TKey>> latest, TKey key, Seq<Seq<Command<Invoke>>> menu, RowScope scope) =>
         from made in use(static () => new ImageButton())
         from pressed in Subscriptions.On<EventArgs>(h => made.Click += h, h => made.Click -= h).Attach(_ => latest.Bind(last => last.Chosen(new Edit<TKey>.Changed(Applies: true, key))))
-        from popup in unless(menu.IsEmpty, CommandRows.Menu(menu, scope).Bind(held => IO.lift(() => { made.ContextMenu = held.Menu; }))).As()
+        from popup in unless(menu.IsEmpty, CommandRows.Menu(menu, scope).Bind(held => IO.lift(() => { made.ContextMenu = held; }))).As()
         select made;
 
     private static IO<Unit> Loaded(BrowserRow<TItem, TKey> current, Ref<HashMap<(TKey Key, TItem Item, Size Size), Owned<Image>>> tiles, Seq<TItem> listed, RowScope scope, EnvIO owned, IO<Unit> refreshed) =>

@@ -22,7 +22,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                             let button = new CommandFace(arch.Key, arch.Caption) { Help = arch.Help, Icon = new IconResource(typeof(ArchesPlugIn).Assembly, $"{arch.Key}.svg") }
                             let macro = new Macro(family.Command, [new ScriptStep.Assign(ArchPrompts.Type, new ScriptValue.Named(arch.Key))])
                             select (Command<Macro>)new Command<Macro>.Run(button, macro) {
-                                Alternate = (
+                                Alternate = new Command<Macro>.Run(
                                     button with { Help = $"{arch.Help}, both sides from the middle" },
                                     macro with { Steps = macro.Steps.Add(new ScriptStep.Assign(ArchPrompts.BothSides, new ScriptValue.Named(LabelPair.NoYes.On))) }),
                             })))))],

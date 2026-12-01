@@ -39,9 +39,9 @@ public sealed partial class IconSlot {
 
     private Option<IO<Size>> Native { get; }
 
-    public IO<Size> Square => Extent.Map(static extent => new Size(extent, extent));
+    internal IO<Size> Square => Extent.Map(static extent => new Size(extent, extent));
 
-    public IO<Size> Device(Option<Control> owner) =>
+    internal IO<Size> Device(Option<Control> owner) =>
         Native.Filter(_ => owner.IsNone).IfNone(() =>
             from extent in Extent
             from scale in IO.lift(() => owner.Bind(static control => Optional(control.ParentWindow)).IfNone(static () => RhinoEtoApp.MainWindow).LogicalPixelSize)
@@ -54,11 +54,8 @@ public static class Icons {
 
     // --- [ETO]
 
-    public static IO<Eto.Drawing.Icon> Frames(IconResource icon, Eto.Drawing.Size logical) =>
-        IO.lift(() => Conversions.Required(icon.Assembly.EtoAssets().Icons.TryGet(icon.Id, logical), subject: icon.Id));
-
     public static IO<Eto.Drawing.Icon> Frames(IconResource icon, IconSlot slot) =>
-        slot.Extent.Bind(size => Frames(icon, new Eto.Drawing.Size(size, size)));
+        slot.Extent.Bind(extent => Found(icon, static assembly => assembly.EtoAssets().Icons, new Eto.Drawing.Size(extent, extent)));
 
     public static IO<Unit> Themed(IconResource icon, IconSlot slot, Option<Control> owner, Action<Eto.Drawing.Icon> write) =>
         HostTheme.Applied(owner, Frames(icon, slot).Bind(frames => IO.lift(() => write(frames))));
@@ -67,11 +64,14 @@ public static class Icons {
 
     public static IO<Bitmap> Raster(IconResource icon, IconSlot slot, Option<Control> owner) => slot.Device(owner).Bind(pixels => Raster(icon, pixels));
 
-    public static IO<Bitmap> Raster(IconResource icon, Size pixels) =>
-        IO.lift(() => Conversions.Required(icon.Assembly.SystemDrawingAssets().Bitmaps.TryGet(icon.Id, pixels), subject: icon.Id));
+    internal static IO<Bitmap> Raster(IconResource icon, Size pixels) => Found(icon, static assembly => assembly.SystemDrawingAssets().Bitmaps, pixels);
 
     public static IO<Icon> DrawingIcon(IconResource icon, IconSlot slot) => slot.Device(None).Bind(pixels => DrawingIcon(icon, pixels));
 
-    public static IO<Icon> DrawingIcon(IconResource icon, Size pixels) =>
-        IO.lift(() => Conversions.Required(icon.Assembly.SystemDrawingAssets().Icons.TryGet(icon.Id, pixels), subject: icon.Id));
+    internal static IO<Icon> DrawingIcon(IconResource icon, Size pixels) => Found(icon, static assembly => assembly.SystemDrawingAssets().Icons, pixels);
+
+    // --- [RESOURCES]
+
+    private static IO<TImage> Found<TImage, TSize>(IconResource icon, Func<Assembly, ResourceCache<TImage, TSize>> cache, TSize size) where TImage : class =>
+        IO.lift(() => Conversions.Required(cache(icon.Assembly).TryGet(icon.Id, size), subject: icon));
 }

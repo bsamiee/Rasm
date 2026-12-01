@@ -151,7 +151,7 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
         from keys in Subscriptions.Inline<KeyEventArgs>(h => view.KeyDown += h, h => view.KeyDown -= h).Attach(args =>
             when(args.Key is Keys.Delete or Keys.Backspace, Removed(active, view).Bind(_ => IO.lift(() => { args.Handled = true; })).Bind(_ => shown)).As())
         from chooser in toSeq(first.Channels).Count is 1
-            ? IO.pure(Option<(Control Control, IO<Unit> Refresh)>.None)
+            ? IO.pure(Option<CommandControl>.None)
             : CommandRows.Button(new Command<Invoke>.Choice(new CommandFace("curve-channels", label.English), toSeq(first.Channels).Map(channel =>
                     new Command<Invoke>.Run(new CommandFace(channel.Name, channel.Caption), new Invoke.Effect(_ => Switched(latest, view, channel.Name).Bind(_ => shown))) {
                         Marked = new RowRule(_ => IO.lift(() => string.Equals(view.State.Channel.Name, channel.Name, StringComparison.Ordinal))),

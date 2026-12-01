@@ -11,17 +11,14 @@ public static class DataTransfer {
 
     // --- [CLIPBOARD]
 
-    public static IO<Unit> Copy(ValueSet values) =>
-        IO.lift(() => Clipboard.Instance.Text = values.Text()).Map(unit);
-
     public static IO<Unit> Copy(BindingGroup bound, Option<IterableNE<EntryKey>> keys, RowScope scope) =>
-        scope.Shown(bound).Bind(values => Copy(values.Scoped(keys)));
+        scope.Shown(bound).Bind(values => IO.lift(() => { Clipboard.Instance.Text = values.Scoped(keys).Text(); }));
 
     public static IO<ValueDiff> Paste(BindingGroup bound, Option<IterableNE<EntryKey>> keys, RowScope scope) =>
         from text in IO.lift(static () => Conversions.Required(Clipboard.Instance.Text))
-        from read in IO.lift(ValueSet.Read(text))
+        from read in IO.lift(() => ValueSet.Read(text))
         let scoped = read.Scoped(keys)
-        from matched in IO.lift(Fault.Unless(bound.Keys().Exists(scoped.Entries.ContainsKey), RhinoReason.Mismatched, text))
+        from matched in IO.lift(() => Fault.Unless(bound.Keys().Exists(scoped.Entries.ContainsKey), RhinoReason.Mismatched, text))
         from diff in scope.Commit(bound, scoped)
         select diff;
 
@@ -31,23 +28,20 @@ public static class DataTransfer {
         from paths in Products.Each(files.Map(static file => IO.lift(() => InputPath.Of(file))))
         from dragged in (from data in use(static () => new DataObject())
                          from listed in IO.lift(() => { data.Uris = [.. paths.Map(static path => new Uri(path))]; })
-                         from dropped in IO.lift(() => image.Match(
-                             Some: held => source.DoDragDrop(data, DragEffects.Copy, held, new PointF(held.Width / 2f, held.Height / 2f)),
-                             None: () => source.DoDragDrop(data, DragEffects.Copy)))
+                         from dropped in IO.lift(() => source.DoDragDrop(data, DragEffects.Copy, image.ValueUnsafe(), image.Map(static held => new PointF(held.Width / 2f, held.Height / 2f)).IfNone(PointF.Empty)))
                          select dropped).Bracket()
         select dragged;
 
     // --- [DROPS]
 
     public static IO<Unit> Drops(Control target, Seq<FileTypeRow> accepted, Func<string, IO<Unit>> commit) =>
-        fun((DragEventArgs args) => IO.lift(() => { args.Effects = Accepted(args.Data, accepted).Match(Some: static _ => DragEffects.Copy, None: static () => DragEffects.None); })) switch {
-            var gate =>
-                from changed in Products.Changed(() => target.AllowDrop, held => target.AllowDrop = held, value: true)
-                from entered in Subscriptions.Inline<DragEventArgs>(h => target.DragEnter += h, h => target.DragEnter -= h).Attach(gate)
-                from over in Subscriptions.Inline<DragEventArgs>(h => target.DragOver += h, h => target.DragOver -= h).Attach(gate)
-                from dropped in Subscriptions.On<DragEventArgs>(h => target.DragDrop += h, h => target.DragDrop -= h).Attach(args => IO.lift(() => Accepted(args.Data, accepted)).Bind(found => found.Match(Some: commit, None: static () => IO.pure(unit))))
-                select unit,
-        };
+        from allowed in Products.Changed(() => target.AllowDrop, held => target.AllowDrop = held, value: true)
+        from hovered in Subscriptions.Merged(
+                Subscriptions.Inline<DragEventArgs>(h => target.DragEnter += h, h => target.DragEnter -= h),
+                Subscriptions.Inline<DragEventArgs>(h => target.DragOver += h, h => target.DragOver -= h))
+            .Attach(args => IO.lift(() => { args.Effects = Accepted(args.Data, accepted).IsSome ? DragEffects.Copy : DragEffects.None; }))
+        from dropped in Subscriptions.On<DragEventArgs>(h => target.DragDrop += h, h => target.DragDrop -= h).Choose(args => Accepted(args.Data, accepted)).Attach(commit)
+        select unit;
 
     private static Option<string> Accepted(DataObject data, Seq<FileTypeRow> accepted) =>
         Optional(data.Uris)

@@ -4,6 +4,7 @@ using Rasm.Rhino.Persistence;
 using Rasm.Rhino.Render.Views;
 using Rasm.Rhino.Viewport;
 using Rhino;
+using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
 using Rhino.UI;
@@ -13,120 +14,127 @@ namespace Rasm.Rhino.UI.Rows;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads, MapMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
+[Union(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 public abstract partial record CommitMode {
-    private CommitMode(bool drafts) => Drafts = drafts;
+    public bool Drafts => Map(immediate: false, revertible: false, deferred: true, targets: false, contents: false);
 
-    public bool Drafts { get; }
+    public sealed record Immediate : CommitMode;
 
-    public sealed record Immediate() : CommitMode(drafts: false);
+    public sealed record Revertible(ValueSet Opening) : CommitMode;
 
-    public sealed record Revertible(ValueSet Opening) : CommitMode(drafts: false);
-
-    public sealed record Deferred(ValueSet Edits) : CommitMode(drafts: true);
+    public sealed record Deferred(ValueSet Edits) : CommitMode;
 
     public sealed record Targets : CommitMode {
-        internal Targets(ObjectPropertiesPage page) : base(drafts: false) => Page = page;
+        internal Targets(ObjectPropertiesPage page) => Page = page;
 
-        public ObjectPropertiesPage Page { get; }
+        internal ObjectPropertiesPage Page { get; }
     }
 
     public sealed record Contents : CommitMode {
-        internal Contents(EtoContentUISection3 section) : base(drafts: false) => Section = section;
+        internal Contents(EtoContentUISection3 section) => Section = section;
 
-        public EtoContentUISection3 Section { get; }
+        internal EtoContentUISection3 Section { get; }
     }
 }
 
 public sealed record RowRule(Func<RowScope, IO<bool>> Holds) {
+    public Func<RowScope, Seq<HostEvent<Unit>>> Changes { get; init; } = static _ => [];
+
+    public static RowRule Over<T>(Func<RowScope, Preference<T>> store, Func<T, bool> holds) =>
+        new(scope => store(scope).Read.Map(holds)) { Changes = scope => [new HostEvent<T>(nameof(RowRule), store(scope).Changed).Choose(static _ => Some(unit))] };
+
     public static RowRule operator &(RowRule left, RowRule right) => BitwiseAnd(left, right);
 
     public static RowRule operator |(RowRule left, RowRule right) => BitwiseOr(left, right);
 
     public static RowRule operator !(RowRule rule) => LogicalNot(rule);
 
-    public static RowRule BitwiseAnd(RowRule left, RowRule right) => new(scope => left.Holds(scope).Bind(held => held ? right.Holds(scope) : IO.pure(value: false)));
+    public static RowRule BitwiseAnd(RowRule left, RowRule right) =>
+        new(scope => left.Holds(scope).Bind(held => held ? right.Holds(scope) : IO.pure(value: false))) { Changes = scope => left.Changes(scope) + right.Changes(scope) };
 
-    public static RowRule BitwiseOr(RowRule left, RowRule right) => new(scope => left.Holds(scope).Bind(held => held ? IO.pure(value: true) : right.Holds(scope)));
+    public static RowRule BitwiseOr(RowRule left, RowRule right) =>
+        new(scope => left.Holds(scope).Bind(held => held ? IO.pure(value: true) : right.Holds(scope))) { Changes = scope => left.Changes(scope) + right.Changes(scope) };
 
-    public static RowRule LogicalNot(RowRule rule) => new(scope => rule.Holds(scope).Map(static held => !held));
+    public static RowRule LogicalNot(RowRule rule) => rule with { Holds = scope => rule.Holds(scope).Map(static held => !held) };
 }
 
-public sealed record ControlRows(Func<RowScope, IO<Seq<Row>>> Read, Func<RowScope, IO<Seq<HostEvent<Unit>>>> Signals) {
+public sealed record ControlRows(Func<RowScope, IO<Seq<Row>>> Read) {
+    public Func<RowScope, IO<Seq<HostEvent<Unit>>>> Signals { get; init; } = static _ => IO.pure(Seq<HostEvent<Unit>>());
     public bool Fill { get; init; }
     public Option<Func<RowScope, ValueBinding>> Bound { get; init; }
 
-    public static ControlRows Fixed(Seq<Row> rows) =>
-        new(_ => IO.pure(rows), static _ => IO.pure(Seq<HostEvent<Unit>>())) { Fill = rows.Exists(static row => row.Shape.Fills) };
+    public static ControlRows Fixed(Seq<Row> rows) => new(_ => IO.pure(rows)) { Fill = rows.Exists(static row => row.Shape.Fills) };
 
     public static ControlRows Stored<TState>(string owner, Func<RowScope, Preference<TState>> store, TState @default, Func<TState, Func<TState, IO<Unit>>, Seq<Row>> rows)
         where TState : notnull =>
-        new(
-            scope => new BindingGroup(Seq(ValueBinding.Of(owner, @default, store(scope)))) switch {
+        fun((RowScope scope) => ValueBinding.Of(owner, @default, store(scope))) switch {
+            var binding => new ControlRows(scope => new BindingGroup(Seq(binding(scope))) switch {
                 var bound =>
                     from shown in scope.Shown(bound)
-                    from value in IO.lift(shown.Recalled(owner, @default))
+                    from value in IO.lift(() => shown.Recalled(owner, @default))
                     select rows(value, next => scope.Commit(bound, ValueSet.Fields(owner, next)).Map(static _ => unit)),
+            }) {
+                Signals = scope => IO.pure(Seq(new HostEvent<TState>(owner, store(scope).Changed).Choose(static _ => Some(unit)))),
+                Bound = Some(binding),
             },
-            scope => IO.pure(Seq(new HostEvent<TState>(owner, store(scope).Changed).Choose(static _ => Some(unit))))) {
-            Bound = Some<Func<RowScope, ValueBinding>>(scope => ValueBinding.Of(owner, @default, store(scope))),
         };
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+internal sealed class Listeners<T> {
+    private readonly Atom<HashSet<Func<T, IO<Unit>>>> registered = Atom(HashSet<Func<T, IO<Unit>>>());
+
+    public IO<Unit> Listen(Func<T, IO<Unit>> heard) =>
+        from added in registered.SwapIO(held => held.TryAdd(heard))
+        from removal in Products.Released(() => registered.Swap(held => held.Remove(heard)))
+        select unit;
+
+    public IO<Unit> Raise(T value) =>
+        registered.ValueIO.Bind(held => Products.Each(toSeq(held).Map(heard => heard(value)))).Map(unit);
+}
+
 public sealed record RowScope {
 
     // --- [STATE]
 
-    private RowScope(Option<RhinoDoc> document, Atom<CommitMode> mode) =>
-        (Document, Moded, Listeners, Visibilities) = (document, mode, Atom(HashSet<Func<Seq<EntryKey>, IO<Unit>>>()), Fresh(visible: true));
+    private RowScope(Option<RhinoDoc> document, CommitMode mode) => (Document, Moded) = (document, Atom(mode));
 
     public Option<RhinoDoc> Document { get; }
     public IO<RhinoDoc> DocumentIO => IO.lift(() => Conversions.Required(Document));
-    public Option<SettingsNode> Settings { get; init; }
-    public Option<HistoryBinding> History { get; init; }
-    public Option<Preference<HashSet<EntryKey>>> Locks { get; init; }
+    public Option<SettingsNode> Settings { get; private init; }
+    public Option<HistoryBinding> History { get; private init; }
+    public Option<Preference<HashSet<EntryKey>>> Locks { get; private init; }
 
     private Atom<CommitMode> Moded { get; }
-    private Atom<HashSet<Func<Seq<EntryKey>, IO<Unit>>>> Listeners { get; }
-    private Atom<(bool Visible, HashSet<Func<bool, IO<Unit>>> Heard)> Visibilities { get; init; }
-
-    private static Atom<(bool Visible, HashSet<Func<bool, IO<Unit>>> Heard)> Fresh(bool visible) => Atom((Visible: visible, Heard: HashSet<Func<bool, IO<Unit>>>()));
+    private Listeners<Seq<EntryKey>> Changes { get; } = new();
+    private Atom<bool> Visible { get; init; } = Atom(value: true);
+    private Listeners<bool> Visibilities { get; init; } = new();
 
     // --- [OPENING]
 
-    public static IO<RowScope> Open(Option<RhinoDoc> document, CommitMode mode) => IO.lift(() => new RowScope(document, Atom(mode)));
+    public static IO<RowScope> Open(Option<RhinoDoc> document, CommitMode mode) => IO.lift(() => new RowScope(document, mode));
 
-    public RowScope Nested(SettingsNode settings, Option<HistoryBinding> history, Option<Preference<HashSet<EntryKey>>> locks) =>
-        this with { Settings = Some(settings), History = history, Locks = locks, Visibilities = Fresh(Visibilities.Value.Visible) };
+    internal RowScope Nested(SettingsNode settings, Option<HistoryBinding> history, Option<Preference<HashSet<EntryKey>>> locks) =>
+        Separated(Visible.Value) with { Settings = Some(settings), History = history, Locks = locks };
 
-    public RowScope Separated(bool visible) => this with { Visibilities = Fresh(visible) };
+    internal RowScope Separated(bool visible) => this with { Visible = Atom(visible), Visibilities = new Listeners<bool>() };
 
     public IO<CommitMode> Mode => Moded.ValueIO;
 
     // --- [VISIBILITY]
 
-    public IO<bool> Visibility => Visibilities.ValueIO.Map(static held => held.Visible);
+    internal IO<bool> Visibility => Visible.ValueIO;
 
-    public IO<Unit> Shown(bool visible) => Visibilities.SwapIO(held => held with { Visible = visible })
-        .Bind(held => Products.Each(toSeq(held.Heard).Map(listener => listener(visible)))).Map(unit);
+    internal IO<Unit> Shown(bool visible) => writeIO(Visible, visible).Bind(Visibilities.Raise);
 
-    public IO<Unit> OnVisibility(Func<bool, IO<Unit>> heard) =>
-        from added in Visibilities.SwapIO(held => held with { Heard = held.Heard.TryAdd(heard) })
-        from removal in Products.Released(() => Visibilities.Swap(held => held with { Heard = held.Heard.Remove(heard) }))
-        from told in heard(added.Visible)
-        select unit;
+    internal IO<Unit> OnVisibility(Func<bool, IO<Unit>> heard) => Visibilities.Listen(heard) >> Visibility.Bind(heard);
 
     // --- [CHANGES]
 
-    public IO<Unit> Changed(Seq<EntryKey> keys) =>
-        Listeners.ValueIO.Bind(held => Products.Each(toSeq(held).Map(heard => heard(keys)))).Map(unit);
+    public IO<Unit> Changed(Seq<EntryKey> keys) => Changes.Raise(keys);
 
-    public IO<Unit> Listen(Func<Seq<EntryKey>, IO<Unit>> heard) =>
-        from added in Listeners.SwapIO(held => held.TryAdd(heard))
-        from removal in Products.Released(() => Listeners.Swap(held => held.Remove(heard)))
-        select unit;
+    public IO<Unit> Listen(Func<Seq<EntryKey>, IO<Unit>> heard) => Changes.Listen(heard);
 
     internal HostEvent<T> Listened<T>(Func<RowScope, IO<T>> read, [CallerArgumentExpression(nameof(read))] string label = "") =>
         new(label, deliver => Listen(_ => read(this).Bind(deliver)));
@@ -135,31 +143,31 @@ public sealed record RowScope {
 
     public IO<Seq<Preference<T>>> Objects<T>(Func<RhinoObject, Preference<T>> store) where T : notnull =>
         Selected(
-            targets => IO.lift(() => Conversions.Rows(new ObjectPropertiesPageEventArgs(targets.Page).Objects).Map(store).Strict()),
-            static _ => IO.pure(Seq<Preference<T>>()));
+            static targets => IO.lift(() => Conversions.Rows(new ObjectPropertiesPageEventArgs(targets.Page).Objects)),
+            static _ => IO.pure(Seq<RhinoObject>())).Map(found => found.Map(store).Strict());
 
     public IO<Seq<Preference<T>>> Viewport<T>(Func<RhinoDoc, ViewportTarget, Preference<T>> store) where T : notnull =>
-        Selected(
-            targets => DocumentIO.Map(doc => Optional(new ObjectPropertiesPageEventArgs(targets.Page).Viewport)
-                .ToSeq().Map(port => store(doc, new ViewportTarget.Id(port.Id))).Strict()),
-            static contents => Untargeted<T>(contents));
+        from ports in Selected(
+            static targets => IO.lift(() => Optional(new ObjectPropertiesPageEventArgs(targets.Page).Viewport).ToSeq()),
+            static contents => Unselected<RhinoViewport>(contents))
+        from document in DocumentIO
+        select ports.Map(port => store(document, new ViewportTarget.Id(port.Id))).Strict();
 
     public IO<Seq<Preference<T>>> Contents<T>(Func<RenderContent, Preference<T>> store) where T : notnull =>
         Selected(
-            static _ => IO.pure(Seq<Preference<T>>()),
-            contents => IO.lift(() => toSeq(contents.Section.GetSelection()).Map(store).Strict()));
+            static _ => IO.pure(Seq<RenderContent>()),
+            static contents => IO.lift(() => toSeq(contents.Section.GetSelection()).Strict())).Map(found => found.Map(store).Strict());
 
-    private IO<Seq<Preference<T>>> Selected<T>(Func<CommitMode.Targets, IO<Seq<Preference<T>>>> targets, Func<CommitMode.Contents, IO<Seq<Preference<T>>>> contents) where T : notnull =>
-        Moded.ValueIO.Bind(held => held.SwitchPartially(
+    private IO<Seq<T>> Selected<T>(Func<CommitMode.Targets, IO<Seq<T>>> targets, Func<CommitMode.Contents, IO<Seq<T>>> contents) =>
+        Mode.Bind(mode => mode.SwitchPartially(
             (Targets: targets, Contents: contents),
-            @default: static (_, other) => Untargeted<T>(other),
-            targets: static (of, page) => of.Targets(page),
-            contents: static (of, section) => of.Contents(section)));
+            @default: static (_, held) => Unselected<T>(held),
+            targets: static (of, held) => of.Targets(held),
+            contents: static (of, held) => of.Contents(held)));
 
-    private static IO<Seq<Preference<T>>> Untargeted<T>(CommitMode held) where T : notnull =>
-        IO.fail<Seq<Preference<T>>>(Fault.Of(RhinoReason.Mismatched, held.GetType().Name));
+    private static IO<Seq<T>> Unselected<T>(CommitMode mode) => IO.fail<Seq<T>>(Fault.Of(RhinoReason.Mismatched, mode.GetType()));
 
-    // --- [COMMITS]
+    // --- [LOCKS]
 
     public IO<HashSet<EntryKey>> Locked =>
         Locks.Match(Some: static store => store.Read, None: static () => IO.pure(HashSet<EntryKey>()));
@@ -174,14 +182,15 @@ public sealed record RowScope {
                 select unit,
             None: static () => IO.pure(unit));
 
+    // --- [COMMITS]
+
     public IO<ValueDiff> Commit(BindingGroup bound, ValueSet incoming) =>
         from locks in Locked
-        from held in Moded.ValueIO
-        let written = Written(bound, incoming, locks)
-        from diff in held.SwitchPartially(
-            (Scope: this, Written: written, Drafted: Drafted(bound, incoming, locks)),
+        from mode in Mode
+        from diff in mode.SwitchPartially(
+            (Scope: this, Group: bound, Incoming: incoming, Locks: locks, Written: Written(bound, incoming, locks)),
             @default: static (state, _) => state.Written,
-            deferred: static (state, _) => state.Drafted,
+            deferred: static (state, deferred) => state.Scope.Drafted(state.Group, state.Incoming, state.Locks, deferred.Edits),
             targets: static (state, targets) => Products.Captured<ObjectPropertiesPageEventArgs, ValueDiff>(targets.Page.ModifyPage, _ =>
                 from document in state.Scope.DocumentIO
                 from committed in Commits.Commit(document, targets.Page.EnglishPageTitle, new RedrawPolicy.AllViews(Deferred: true), state.Written)
@@ -196,62 +205,61 @@ public sealed record RowScope {
     public IO<ValueSet> Shown(BindingGroup bound) =>
         from captured in bound.Capture
         from edits in Edits
-        select edits.Over(captured, []);
+        select Owned(bound, edits).Over(captured, []);
 
     private IO<ValueDiff> Written(BindingGroup bound, ValueSet incoming, HashSet<EntryKey> locks) =>
         History.Match(Some: history => (history with { Group = bound }).Commit(incoming, locks), None: () => bound.Apply(incoming, locks));
 
-    // --- [PAGES]
-
-    public IO<bool> Pending => Edits.Map(static edits => !edits.Entries.IsEmpty);
-
-    public IO<Unit> Opened(BindingGroup bound) =>
-        Moded.ValueIO.Bind(held => held.SwitchPartially(
-            (Scope: this, Group: bound),
-            @default: static (_, _) => IO.pure(unit),
-            revertible: static (state, _) => state.Group.Capture.Bind(opening => state.Scope.Swapped(new CommitMode.Revertible(opening))),
-            deferred: static (state, _) => state.Scope.Swapped(new CommitMode.Deferred(ValueSet.Empty))));
-
-    public IO<Unit> Apply(BindingGroup bound) =>
-        Moded.ValueIO.Bind(held => held.SwitchPartially(
-            (Scope: this, Group: bound),
-            @default: static (_, _) => IO.pure(unit),
-            revertible: static (state, _) => state.Scope.Opened(state.Group),
-            deferred: static (state, deferred) =>
-                from written in state.Scope.Written(state.Group, deferred.Edits, [])
-                from cleared in state.Scope.Swapped(new CommitMode.Deferred(ValueSet.Empty))
-                from changed in state.Scope.Changed(toSeq(deferred.Edits.Entries.Keys))
-                select unit));
-
-    public IO<Unit> Revert(BindingGroup bound) =>
-        Moded.ValueIO.Bind(held => held.SwitchPartially(
-            (Scope: this, Group: bound),
-            @default: static (_, _) => IO.pure(unit),
-            revertible: static (state, revertible) =>
-                state.Scope.Written(state.Group, revertible.Opening, []).Bind(diff => state.Scope.Changed(toSeq(diff.Changes.Keys))),
-            deferred: static (state, deferred) =>
-                state.Scope.Swapped(new CommitMode.Deferred(ValueSet.Empty)).Bind(_ => state.Scope.Changed(toSeq(deferred.Edits.Entries.Keys)))));
-
-    // --- [DRAFTS]
+    private IO<ValueDiff> Drafted(BindingGroup bound, ValueSet incoming, HashSet<EntryKey> locks, ValueSet edits) =>
+        from before in bound.Capture
+        from recalled in bound.Prepared(incoming, locks)
+        let held = Owned(bound, edits)
+        let shown = held.Over(before, [])
+        let target = Owned(bound, incoming).Over(shown, locks)
+        from drafted in writeIO(Moded, new CommitMode.Deferred(new ValueSet(
+            edits.Entries.Except(held.Entries.Keys).Union(target.Entries.Filter((key, text) => before.Entries.Find(key) != Some(text))))))
+        select shown.Diff(target);
 
     private IO<ValueSet> Edits =>
-        Moded.ValueIO.Map(static held => held.SwitchPartially(@default: static _ => ValueSet.Empty, deferred: static deferred => deferred.Edits));
+        Mode.Map(static mode => mode.SwitchPartially(@default: static _ => ValueSet.Empty, deferred: static deferred => deferred.Edits));
 
-    private IO<Unit> Swapped(CommitMode next) => writeIO(Moded, next).Map(unit);
+    private static ValueSet Owned(BindingGroup bound, ValueSet values) =>
+        toHashSet(bound.Keys().Map(static key => key.Owner)) switch {
+            var owners => new ValueSet(values.Entries.Filter((key, _) => owners.Contains(key.Owner))),
+        };
 
-    private IO<ValueDiff> Drafted(BindingGroup bound, ValueSet incoming, HashSet<EntryKey> locks) =>
-        from before in bound.Capture
-        from edits in Edits
-        let shown = edits.Over(before, [])
-        let target = incoming.Over(shown, locks)
-        let keys = toHashSet(bound.Keys())
-        let unlocked = incoming.Entries.Except(locks)
-        from recalled in Products.Each(bound.Bindings
-            .Map(binding => (Binding: binding, Entries: toHashMap(binding.Paths().Choose(path => unlocked.Find(new EntryKey(binding.Owner, path)).Map(text => (path, text))))))
-            .Filter(static row => !row.Entries.IsEmpty)
-            .Map(static row => row.Binding.Prepare(row.Entries)))
-        from swapped in Swapped(new CommitMode.Deferred(new ValueSet(
-            edits.Entries.Filter((key, _) => !keys.Contains(key))
-                .Union(target.Entries.Filter((key, text) => !before.Entries.Find(key).Exists(held => string.Equals(held, text, StringComparison.Ordinal)))))))
-        select shown.Diff(target);
+    // --- [PAGES]
+
+    internal IO<bool> Pending => Edits.Map(static edits => !edits.Entries.IsEmpty);
+
+    internal IO<Unit> Opened(BindingGroup bound) =>
+        from mode in Mode
+        from opening in mode.SwitchPartially(
+            bound,
+            @default: static (_, held) => IO.pure(held),
+            revertible: static (values, _) => values.Capture.Map<CommitMode>(static captured => new CommitMode.Revertible(captured)),
+            deferred: static (_, _) => IO.pure<CommitMode>(new CommitMode.Deferred(ValueSet.Empty)))
+        from opened in writeIO(Moded, opening)
+        select unit;
+
+    internal IO<Unit> Apply(BindingGroup bound) =>
+        from mode in Mode
+        from applied in mode.SwitchPartially(
+            (Scope: this, Group: bound),
+            @default: static (_, _) => IO.pure(Seq<EntryKey>()),
+            deferred: static (state, deferred) => state.Scope.Written(state.Group, deferred.Edits, []).Map(_ => toSeq(deferred.Edits.Entries.Keys)))
+        from settled in Settled(bound, applied)
+        select unit;
+
+    internal IO<Unit> Revert(BindingGroup bound) =>
+        from mode in Mode
+        from reverted in mode.SwitchPartially(
+            (Scope: this, Group: bound),
+            @default: static (_, _) => IO.pure(Seq<EntryKey>()),
+            revertible: static (state, revertible) => state.Scope.Written(state.Group, revertible.Opening, []).Map(static diff => toSeq(diff.Changes.Keys)),
+            deferred: static (_, deferred) => IO.pure(toSeq(deferred.Edits.Entries.Keys)))
+        from settled in Settled(bound, reverted)
+        select unit;
+
+    private IO<Unit> Settled(BindingGroup bound, Seq<EntryKey> keys) => Opened(bound) >> unless(keys.IsEmpty, Changed(keys)).As();
 }

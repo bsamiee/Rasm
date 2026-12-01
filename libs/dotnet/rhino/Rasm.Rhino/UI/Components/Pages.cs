@@ -19,6 +19,6 @@ public static class Pages {
             Identity = key,
             Caption = caption,
             Subject = new PageSubject.Objects { SupportedTypes = supported },
-            Children = [new ControlRows(scope => scope.Mode.Map(mode => rows(Optional(mode as CommitMode.Targets).ToSeq().Bind(static targets => toSeq(targets.Page.GetSelectedObjects<TObject>())).Strict())), static _ => IO.pure(Seq<HostEvent<Unit>>()))],
+            Children = [new ControlRows(scope => scope.Mode.Map(mode => rows(Optional(mode as CommitMode.Targets).ToSeq().Bind(static targets => toSeq(targets.Page.GetSelectedObjects<TObject>())).Strict())))],
         };
 }
