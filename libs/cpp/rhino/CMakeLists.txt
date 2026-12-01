@@ -16,7 +16,7 @@ project(
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-find_package(rhino_sdk_cpp REQUIRED)
+find_package(rhino_sdk_cpp CONFIG REQUIRED)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -36,3 +36,4 @@ include(GNUInstallDirs)
 install(TARGETS rasm-rhino EXPORT rasm-rhino FILE_SET HEADERS)
 install(PACKAGE_INFO rasm-rhino EXPORT rasm-rhino)
 install(SBOM rasm-rhino EXPORTS rasm-rhino)
+install(FILES "${rhino_sdk_cpp_CONFIG}" "${rhino_sdk_cpp_DIR}/rhino_sdk_cpp-config-version.cmake" DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/rhino_sdk_cpp")

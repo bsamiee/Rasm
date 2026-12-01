@@ -14,9 +14,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_LINK_LIBRARIES_ONLY_TARGETS ON)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
-# --- [MODULE_PATH] ----------------------------------------------------------------------
+# --- [SEARCH_PATHS] ---------------------------------------------------------------------
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake" "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/cpp")
+list(APPEND CMAKE_PREFIX_PATH "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake")
 set(CMAKE_PROJECT_INCLUDE package)
 
 # --- [TRIPLETS] -------------------------------------------------------------------------
