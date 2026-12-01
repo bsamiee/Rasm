@@ -41,12 +41,12 @@ internal sealed class ContentBody<TState> where TState : notnull {
     public TState State() => fields.Fold(definition.Default, static (state, bound) => bound.Row.Read(bound.Field, state));
 
     public IO<RenderContent> Changed(Func<TState, TState> change) =>
-        Contents.Edit(content, RenderContent.ChangeContexts.Program, [
-            Steps.Derived<RenderContent>(changed =>
-                from next in IO.lift(() => change(State()))
-                from written in Products.Each(fields.Map(bound => ContentFields.SetParameter(changed, bound.Field.Name, bound.Row.Value(next))))
-                select changed),
-        ]);
+        Contents.Edit(content, RenderContent.ChangeContexts.Program, [Steps.Derived<RenderContent>(_ => Written(change))]);
+
+    private IO<RenderContent> Written(Func<TState, TState> change) =>
+        from next in IO.lift(() => change(State()))
+        from written in Products.Each(fields.Map(bound => ContentFields.SetParameter(content, bound.Field.Name, bound.Row.Value(next))))
+        select content;
 
     public string TypeName => LocalText.Of(definition.Caption).Local;
 
@@ -60,7 +60,7 @@ internal sealed class ContentBody<TState> where TState : notnull {
     public void Sections() =>
         Session.Run(when(definition.Fields.Exists(static field => field.Prompt.IsSome), Products.Accepted(() => content.AddAutomaticUserInterfaceSection(TypeName, 0))).As());
 
-    public void ConvertUnits(LengthUnit from, LengthUnit to) => definition.ConvertUnits.Iter(convert => Session.Run(Changed(state => convert(state, from, to))));
+    public void ConvertUnits(LengthUnit from, LengthUnit to) => definition.ConvertUnits.Iter(convert => Session.Run(Written(state => convert(state, from, to))));
 
     public Option<bool> AcceptsChild(Guid type, string slot) => definition.AcceptsChild.Map(accepts => Session.Run(IO.lift(() => accepts(type, slot)), failed: false));
 

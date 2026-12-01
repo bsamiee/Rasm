@@ -71,11 +71,17 @@ public static class Contents {
             Products.Accepted(() => ByKind(content, doc.RenderMaterials.Add, doc.RenderEnvironments.Add, doc.RenderTextures.Add))))).Map(unit);
 
     public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds) =>
-        Rows(doc, kinds).Bind(rows => WithinTableChange(doc, Products.Each(rows
-            .Filter(static content => content.UseCount() is 0 && !content.IsDefaultInstance && !content.IsHiddenByAutoDelete)
-            .Map(content => (from detached in Products.Accepted(() => ByKind(content, doc.RenderMaterials.Remove, doc.RenderEnvironments.Remove, doc.RenderTextures.Remove))
-                             from released in use(() => content)
-                             select released.Id).Bracket()))));
+        (from rows in Rows(doc, kinds)
+         from undo in use(() => new ContentUndoHelper(doc))
+         from purged in WithinTableChange(doc, Products.Each(rows
+             .Filter(static content => content.UseCount() is 0 && !content.IsDefaultInstance && !content.IsHiddenByAutoDelete)
+             .Map(content => Removed(doc, undo, content))))
+         select purged).Bracket();
+
+    private static IO<Guid> Removed(RhinoDoc doc, ContentUndoHelper undo, RenderContent content) =>
+        (from recorded in IO.lift(() => undo.ModifyContent(content))
+         from removed in use(Products.Accepted(() => ByKind(content, doc.RenderMaterials.Remove, doc.RenderEnvironments.Remove, doc.RenderTextures.Remove)).Map(_ => content))
+         select removed.Id).Bracket();
 
     private static IO<T> WithinTableChange<T>(RhinoDoc doc, IO<T> body) =>
         IO.lift(() => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program)) >> body.Finally(IO.lift(doc.RenderMaterials.EndChange));
