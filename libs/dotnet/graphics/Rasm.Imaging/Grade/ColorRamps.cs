@@ -1,4 +1,6 @@
 using System.Numerics;
+using MathNet.Numerics;
+using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Grade;
 
@@ -12,9 +14,10 @@ public sealed partial class RampSampling {
     public float Offset { get; }
 
     public Fin<Seq<float>> Positions(int count) =>
-        (count - 1 + (2f * Offset)) switch {
-            var span => Fault.Unless(span > 0f && count < System.Array.MaxLength, ImagingReason.Range, count).Map(_ => toSeq(Enumerable.Range(0, count)).Map(at => (at + Offset) / span)),
-        };
+        from row in PixelExtent.Validated(count, 1)
+        let span = row.Width - 1 + (2d * Offset)
+        from _ in Fault.Unless(span > 0d, ImagingReason.Range, count)
+        select toSeq(Generate.LinearSpacedMap(row.Width, Offset / span, 1d - (Offset / span), static position => (float)position));
 }
 
 public sealed class ColorRamp {
@@ -24,7 +27,7 @@ public sealed class ColorRamp {
     public ImmutableArray<Vector4> Samples { get; }
 
     public static Fin<ColorRamp> From(RampSampling sampling, ImmutableArray<Vector4> samples) =>
-        Fault.Unless(!samples.IsDefaultOrEmpty, ImagingReason.Empty, samples).Map(_ => new ColorRamp(sampling, samples));
+        Fault.Unless(!samples.IsDefaultOrEmpty, ImagingReason.Empty, samples.AsSpan().Length).Map(_ => new ColorRamp(sampling, samples));
 
     public static Fin<ColorRamp> Sampled(RampSampling sampling, int count, Func<float, Vector4> sample) =>
         sampling.Positions(count).Map(positions => new ColorRamp(sampling, [.. positions.Map(sample)]));
