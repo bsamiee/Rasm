@@ -7,6 +7,7 @@
 #include <expected>
 #include <memory>
 
+#include "rhino/display/drawing.hpp"
 #include "rhino/display/state.hpp"
 #include "rhino/events/state.hpp"
 #include "rhino/input/state.hpp"
@@ -38,7 +39,7 @@ auto open_session(std::uint64_t face_digest, const ON_UUID& product) -> std::exp
                                          .input = std::make_unique<input::State>(),
                                          .ui = std::make_shared<ui::State>(),
                                          .events = std::make_unique<events::State>(product),
-                                         .display = std::make_unique<display::State>(),
+                                         .display = std::make_shared<display::State>(),
                                      })};
 }
 
@@ -46,6 +47,7 @@ auto open_session(std::uint64_t face_digest, const ON_UUID& product) -> std::exp
 
 constexpr auto endings = std::to_array<Ending>({
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(session.display->images.remove(handle)); },
+    [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(display::release(*session.display, handle)); },
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(session.input->release(handle)); },
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(session.events->release(handle)); },
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return rasm_rhino_ui_object_remove(&session, {.handle = handle}); },

@@ -12,7 +12,6 @@
 #include <span>
 #include <type_traits>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "rhino/runtime/decoding.hpp"
@@ -26,8 +25,6 @@ namespace rasm::rhino {
 template <typename Face, typename Sdk>
 concept Mirrors = sizeof(Face) == sizeof(Sdk) && alignof(Face) == alignof(Sdk) && std::is_trivially_copyable_v<Face>;
 
-using Constraint = std::variant<std::monostate, ON_Line, ON_Arc, ON_Circle, ON_Plane, ON_Sphere, ON_Cylinder, std::shared_ptr<const ON_Curve>>;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 static_assert(Mirrors<RasmRhinoUuid, ON_UUID> && offsetof(RasmRhinoUuid, data2) == offsetof(ON_UUID, Data2) && offsetof(RasmRhinoUuid, data3) == offsetof(ON_UUID, Data3)
@@ -35,6 +32,7 @@ static_assert(Mirrors<RasmRhinoUuid, ON_UUID> && offsetof(RasmRhinoUuid, data2) 
 static_assert(Mirrors<RasmRhinoPoint, ON_3dPoint> && offsetof(RasmRhinoPoint, y) == offsetof(ON_3dPoint, y) && offsetof(RasmRhinoPoint, z) == offsetof(ON_3dPoint, z));
 static_assert(Mirrors<RasmRhinoVector, ON_3dVector> && offsetof(RasmRhinoVector, y) == offsetof(ON_3dVector, y) && offsetof(RasmRhinoVector, z) == offsetof(ON_3dVector, z));
 static_assert(Mirrors<RasmRhinoInterval, ON_Interval> && offsetof(RasmRhinoInterval, t1) == offsetof(ON_Interval, m_t) + sizeof(double));
+static_assert(Mirrors<RasmRhinoBoundingBox, ON_BoundingBox> && offsetof(RasmRhinoBoundingBox, max) == offsetof(ON_BoundingBox, m_max));
 static_assert(Mirrors<RasmRhinoLine, ON_Line> && offsetof(RasmRhinoLine, to) == offsetof(ON_Line, to));
 static_assert(Mirrors<RasmRhinoPlane, ON_Plane> && offsetof(RasmRhinoPlane, xaxis) == offsetof(ON_Plane, xaxis) && offsetof(RasmRhinoPlane, yaxis) == offsetof(ON_Plane, yaxis)
               && offsetof(RasmRhinoPlane, zaxis) == offsetof(ON_Plane, zaxis) && offsetof(RasmRhinoPlane, equation) == offsetof(ON_Plane, plane_equation));
@@ -154,31 +152,6 @@ inline auto cylinder_of(const RasmRhinoCylinder& face) -> std::expected<ON_Cylin
 inline auto color_of(RasmRhinoColor face) -> ON_Color {
     const auto channel = [argb = face.argb](std::uint32_t shift) { return static_cast<int>((argb >> shift) & 0xFFU); };
     return ON_Color{channel(16U), channel(8U), channel(0U), 255 - channel(24U)};
-}
-
-inline auto constraint_of(const RasmRhinoConstraint& face) -> std::expected<Constraint, Refusal> {
-    const auto wrap = [](auto geometry) { return Constraint{std::move(geometry)}; };
-    switch (face.kind) {
-    case RasmRhinoConstraintKindNone:
-        return Constraint{std::monostate{}};
-    case RasmRhinoConstraintKindLine:
-        return line_of(face.geometry.line).transform(wrap);
-    case RasmRhinoConstraintKindArc:
-        return arc_of(face.geometry.arc).transform(wrap);
-    case RasmRhinoConstraintKindCircle:
-        return circle_of(face.geometry.circle).transform(wrap);
-    case RasmRhinoConstraintKindPlane:
-        return plane_of(face.geometry.plane).transform(wrap);
-    case RasmRhinoConstraintKindSphere:
-        return sphere_of(face.geometry.sphere).transform(wrap);
-    case RasmRhinoConstraintKindCylinder:
-        return cylinder_of(face.geometry.cylinder).transform(wrap);
-    case RasmRhinoConstraintKindCurve:
-        return duplicate_curve(*static_cast<const ON_Geometry*>(face.geometry.curve)).transform([](std::unique_ptr<ON_Curve> curve) {
-            return Constraint{std::shared_ptr<const ON_Curve>{std::move(curve)}};
-        });
-    }
-    return std::unexpected{Refusal::Invalid};
 }
 
 }
