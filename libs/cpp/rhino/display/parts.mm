@@ -433,7 +433,7 @@ auto device_of(const ON_Viewport& projection, const ON_Xform& prefix) -> std::op
 }
 
 auto cell_device_of(const List& list, const Evaluation& evaluation, const CRhinoViewport& viewport, const RasmRhinoPart& part, std::optional<ON_4iRect> cell) -> std::optional<ON_Xform> {
-    ON_4iRect port{0, 0, 0, 0};
+    ON_4iRect port{};
     return cell && viewport.VP().GetScreenPort(&port.left, &port.right, &port.bottom, &port.top) ? device_of(projection_of(list, part, port, *cell), prefix_of(part, *cell, evaluation.dpi))
                                                                                                  : std::nullopt;
 }
@@ -449,7 +449,7 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
     ON_Xform camera;
     ON_Xform device;
     ON_Xform local;
-    ON_4iRect port{0, 0, 0, 0};
+    ON_4iRect port{};
     const bool known = rhino != nullptr && attributes != nullptr && viewport.GetXform(ON::world_cs, ON::camera_cs, camera) && viewport.GetXform(ON::world_cs, ON::screen_cs, device)
                        && viewport.GetXform(ON::screen_cs, ON::world_cs, local) && viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top);
     return known ? std::optional{View{
@@ -588,7 +588,6 @@ auto place(List& list, Evaluation& evaluation, const View& view, std::uint32_t i
         .offset = offset,
         .rotation = rotation,
         .shown = shown,
-        .opacity = 0.0,
         .copies = copies,
         .state = placement.state,
         .visible = framed.ahead && shown > 0.0 && !has_flag(list.rows.presence, RasmRhinoPresenceFlagBitsHidden),
@@ -811,7 +810,6 @@ auto label_of(List& list, Evaluation& evaluation, std::uint32_t index, std::uint
             .at = at,
             .min = box.m_min,
             .max = box.m_max,
-            .angle = 0.0,
             .depth = depth,
             .part = index,
             .primitive = primitive,
@@ -840,7 +838,6 @@ auto ruler_of(
             .part = index,
             .primitive = primitive,
             .run = label,
-            .priority = 0,
             .claim = Claim::Tick,
             .verdict = verdict_of(box, verdict),
         });
@@ -917,11 +914,8 @@ auto readout_candidate(const List& list, Evaluation& evaluation, std::uint32_t i
         .at = at,
         .min = drawn.m_min,
         .max = drawn.m_max,
-        .angle = 0.0,
         .depth = depth,
         .part = index,
-        .primitive = 0U,
-        .run = 0U,
         .priority = foremost,
         .claim = Claim::Readout,
         .verdict = verdict_of(drawn, verdict),
@@ -972,11 +966,9 @@ auto collect(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline
                 .at = at,
                 .min = ON_2dPoint{at.x - half, at.y - half},
                 .max = ON_2dPoint{at.x + half, at.y + half},
-                .angle = 0.0,
                 .depth = depth,
                 .part = index,
                 .primitive = primitive,
-                .run = 0U,
                 .priority = foremost,
                 .claim = Claim::Handle,
                 .verdict = Verdict::Accepted,

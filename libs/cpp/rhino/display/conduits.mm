@@ -24,10 +24,6 @@ namespace rasm::rhino::display {
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-using HostQuery = auto (Host::*)(const CRhinoViewport&) const -> bool;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 static_assert(LS_NONE == 0 && LS_DEFAULT_LIGHTING == 1 && LS_SCENE_LIGHTING == 2 && LS_CUSTOM_LIGHTING == 3 && LS_AMBIENT_OCCLUSION == 4);

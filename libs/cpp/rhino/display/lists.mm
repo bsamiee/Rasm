@@ -497,7 +497,7 @@ auto widen(std::span<const std::uint16_t> utf16) -> std::expected<ON_wString, Re
 
 auto ranges_of(const Rows& rows, std::span<const RasmRhinoFont> fonts) -> std::vector<RasmRhinoRange> {
     const auto kind = [](RasmRhinoPrimitiveKind wanted) { return [wanted](const RasmRhinoPrimitive& primitive) { return primitive.kind == wanted; }; };
-    std::vector<RasmRhinoRange> ranges{RasmRhinoRange{.first = 0U, .count = 0U}, rows.singular, rows.plural};
+    std::vector<RasmRhinoRange> ranges{RasmRhinoRange{}, rows.singular, rows.plural};
     ranges.append_range(rows.texts);
     ranges.append_range(rows.pieces | std::views::transform(&RasmRhinoPiece::separator));
     ranges.append_range(rows.formats | std::views::transform(&RasmRhinoFormat::suffix));
@@ -626,7 +626,7 @@ auto depth_of(const Rows& rows, const RasmRhinoScalar& scalar) -> std::expected<
         return stack.and_then([&rows, &operation](Stack held) { return operand_of(rows, operation).and_then(std::bind_front(advance, held)); });
     };
     return within(rows.operations.size(), scalar.program)
-        .and_then([&rows, &scalar, &step] { return std::ranges::fold_left(slice(rows.operations, scalar.program), std::expected<Stack, Refusal>{Stack{.current = 0U, .deepest = 0U}}, step); })
+        .and_then([&rows, &scalar, &step] { return std::ranges::fold_left(slice(rows.operations, scalar.program), std::expected<Stack, Refusal>{Stack{}}, step); })
         .and_then([&scalar](Stack stack) { return require(stack.current == std::min<std::size_t>(scalar.program.count, 1U), Refusal::Invalid).transform([stack] { return stack.deepest; }); });
 }
 

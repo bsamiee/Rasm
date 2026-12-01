@@ -230,12 +230,12 @@ struct Candidate {
     ON_2dPoint at;
     ON_2dPoint min;
     ON_2dPoint max;
-    double angle;
+    double angle{};
     double depth;
     std::uint32_t part;
-    std::uint32_t primitive;
-    std::uint32_t run;
-    std::int32_t priority;
+    std::uint32_t primitive{};
+    std::uint32_t run{};
+    std::int32_t priority{};
     Claim claim;
     Verdict verdict;
 };

@@ -166,7 +166,7 @@ private:
     Drop drop_;
     std::vector<std::unique_ptr<DefinedGrip>> grips_;
     std::vector<input::Hold> held_;
-    std::uint64_t revision_{0U};
+    std::uint64_t revision_{};
 
     auto viewport_of() const -> std::optional<CRhinoViewport&> {
         const CRhinoDoc* const document = m_owner_object == nullptr ? nullptr : m_owner_object->Document();

@@ -44,6 +44,8 @@ enum class ParseError : std::uint8_t {
 
 using DrawableClasses = std::tuple<ON_Curve, ON_Hatch, ON_PointCloud, ON_Mesh, ON_Brep, ON_Surface, ON_SubD, ON_Annotation, ON_TextDot, ON_Light, ON_NurbsCage>;
 
+using HostQuery = auto (Host::*)(const CRhinoViewport&) const -> bool;
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 inline constexpr std::uint32_t plane_components = 9U;
@@ -195,7 +197,7 @@ inline auto hosts_of(const State& state [[clang::lifetimebound]], RasmRhinoHandl
     return state.hosts.entries() | std::views::filter([list](const auto entry) noexcept { return entry.value.get()->list() == list; });
 }
 
-inline auto hosted(const State& state, RasmRhinoHandle list, const CRhinoViewport& viewport, auto (Host::*query)(const CRhinoViewport&) const->bool) -> bool {
+inline auto hosted(const State& state, RasmRhinoHandle list, const CRhinoViewport& viewport, HostQuery query) -> bool {
     return std::ranges::any_of(hosts_of(state, list), [&viewport, query](const auto host) { return std::invoke(query, *host.value.get(), viewport); });
 }
 

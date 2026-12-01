@@ -57,7 +57,7 @@ struct RulerFrame {
 struct Tick {
     double value;
     double length;
-    bool fixed;
+    bool fixed{};
 };
 
 struct Rank {
@@ -445,7 +445,6 @@ auto ticks_of(const RulerContext& context, const Rank& rank) -> std::vector<Tick
                                return Tick{
                                    .value = interval[0] + (interval[1] * static_cast<double>(part) / divisions),
                                    .length = static_cast<double>(medium ? context.ruler.get().medium : context.ruler.get().minor) * context.dpi,
-                                   .fixed = false,
                                };
                            });
                 }) | std::views::join

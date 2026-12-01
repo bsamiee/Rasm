@@ -40,8 +40,8 @@ using Query = auto (CRhinoDisplayPipeline::*)() const -> bool;
 
 struct Channel {
     UINT channel;
-    bool technical_color;
-    bool post_processed_resolve;
+    bool technical_color{};
+    bool post_processed_resolve{};
 };
 
 // --- [TABLES] --------------------------------------------------------------------------
@@ -59,10 +59,10 @@ constexpr auto queries = std::to_array<Row<RasmRhinoFrameFlagBits, Query>>({
 });
 
 constexpr auto channels = std::to_array<Channel>({
-    {.channel = CSupportChannels::SC_PREDRAWOBJECTS, .technical_color = true, .post_processed_resolve = false},
-    {.channel = CSupportChannels::SC_POSTDRAWOBJECTS, .technical_color = false, .post_processed_resolve = false},
-    {.channel = CSupportChannels::SC_DRAWFOREGROUND, .technical_color = false, .post_processed_resolve = false},
-    {.channel = CSupportChannels::SC_DRAWOVERLAY, .technical_color = false, .post_processed_resolve = true},
+    {.channel = CSupportChannels::SC_PREDRAWOBJECTS, .technical_color = true},
+    {.channel = CSupportChannels::SC_POSTDRAWOBJECTS},
+    {.channel = CSupportChannels::SC_DRAWFOREGROUND},
+    {.channel = CSupportChannels::SC_DRAWOVERLAY, .post_processed_resolve = true},
 });
 
 constexpr Correspondence color_formats{
