@@ -144,8 +144,8 @@ public sealed record GrasshopperTheme(string Name) {
 
     public static Func<PropertyId, Option<Binding>> Tinted(OpenColor.Family neutral, OpenColor.Family accent) =>
         memo(static () => SkinDefinition.Default) switch {
-            var host => id => id is var (_, family, _, variant) && family is not (PropertyId.Messaging or PropertyId.Icons) && !variant.HasFlag(PropertyId.Tentative)
-                ? (variant.HasFlag(PropertyId.Selected) ? accent : neutral) switch {
+            var host => id => SkinProperties.Family(id) is not (PropertyId.Messaging or PropertyId.Icons) && !SkinProperties.Variant(id).HasFlag(PropertyId.Tentative)
+                ? (SkinProperties.Variant(id).HasFlag(PropertyId.Selected) ? accent : neutral) switch {
                     var tint => Optional(host.Value[id])
                         .Filter(static binding => !binding.IsInherited && binding.Kind is PropertyType.Colour)
                         .Map(_ => host.Value.Resolve(id).ToEto() switch {
@@ -154,13 +154,4 @@ public sealed record GrasshopperTheme(string Name) {
                 }
                 : None,
         };
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class SkinKeys {
-    extension(PropertyId id) {
-        public void Deconstruct(out PropertyId mode, out PropertyId family, out PropertyId role, out PropertyId variant) =>
-            (mode, family, role, variant) = (SkinProperties.Mode(id), SkinProperties.Family(id), SkinProperties.Role(id), SkinProperties.Variant(id));
-    }
 }
