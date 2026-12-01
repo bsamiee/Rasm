@@ -157,7 +157,7 @@ Forms the matchers cannot tell from permitted ones stay with review:
 
 ## [05]-[HARDENING]
 
-Builds trap these defects at run time with no sanitizer runtime:
+Traps end the process at run time with no sanitizer runtime:
 - Hardened libc++ traps a subscript past a container's bound in every hardened build
 - Release builds trap `std::unreachable` and a missing return through `-fsanitize=unreachable,return -fsanitize-trap=unreachable,return`
 

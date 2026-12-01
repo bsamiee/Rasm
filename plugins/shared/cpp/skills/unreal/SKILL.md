@@ -5,7 +5,7 @@ description: "Use when writing code an Unreal Engine module or the packages it l
 
 # [CPP_UNREAL]
 
-Covers agent routes into a running Unreal Engine on a Mac, with the editor left behind the owner's windows. Use `cpp:coding` for the C++ a session debugs.
+Covers agent routes into a running Unreal Engine on a Mac, with the editor left behind the user's windows. Use `cpp:coding` for the C++ a session debugs.
 
 ## [01]-[ENGINE]
 
@@ -73,7 +73,7 @@ C++ rebuilds reach a running editor through Hot Reload, as Live Coding sits unde
 Editor symbols give engine frames locals, and install once per engine:
 1. `jq .InstallTags` of the `.item` with `AppName` `UE_<version>` under `~/Library/Application Support/Epic/EpicGamesLauncher/Data/Manifests` lacks `editor_symbols`
 2. `<engine>/Binaries/Mac/libUnrealEditor-Core.dSYM` is absent while the tag is missing, as each dSYM sits beside its dylib
-3. `df -h <engine>` shows room for the installed size of the tag's files, which the engine manifest lists
+3. `df -h <engine>` shows room for the tag's installed size
 4. Epic Games Launcher installs the tag under the engine's Options, "Editor symbols for debugging", read before each press
 5. `get_local_variables` at an engine stop after the install lists the frame's locals
 
