@@ -1,6 +1,7 @@
 using System.Numerics;
 using Rasm.Imaging.Color;
 using UnitsNet;
+using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Tone;
 
@@ -60,5 +61,5 @@ public static class ToneCurve {
     public static Fin<ToneCurveShape> Drago(float bias, WhiteLevel white, Luminance peak) =>
         Fault.Unless(bias is > 0f and <= float.MaxValue, ImagingReason.Range, bias).Map(ToneCurveShape (_) => new ToneCurveShape.Drago(bias, white, (float)WhiteTarget(peak)));
 
-    private static double WhiteTarget(Luminance peak) => (peak / new Transfer.Linear().White).ToDouble();
+    private static double WhiteTarget(Luminance peak) => peak.Nits.ToDouble() / DynamicRange.Standard.WhiteLuminance;
 }

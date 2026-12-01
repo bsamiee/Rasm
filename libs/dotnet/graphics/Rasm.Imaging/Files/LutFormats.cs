@@ -145,7 +145,7 @@ public sealed partial class LutFormat {
             bool shaped = parts.Curve.IsSome && parts.Lattice.IsSome;
             if (shaped && !(parts.Curve.ForAll(static curve => Uniform(curve.DomainMinimum, curve.DomainMaximum)) && parts.Lattice.ForAll(static lattice => Uniform(lattice.DomainMinimum, lattice.DomainMaximum))))
                 return Option<string>.None;
-            StringBuilder text = new StringBuilder().Append(CultureInfo.InvariantCulture, shaped ? $"# {name}\n" : $"TITLE \"{name}\"\n");
+            StringBuilder text = new(shaped ? $"# {name}\n" : $"TITLE \"{name}\"\n");
             foreach (Lut1D curve in parts.Curve.ToSpan())
                 text = Bounded(text.Append(CultureInfo.InvariantCulture, $"{Lut1DSize} {curve.Length}\n"), shaped ? Lut1DInputRange : None, curve.DomainMinimum, curve.DomainMaximum);
             foreach (Lut3D lattice in parts.Lattice.ToSpan())

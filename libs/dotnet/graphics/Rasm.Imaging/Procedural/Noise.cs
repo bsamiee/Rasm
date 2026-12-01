@@ -158,7 +158,7 @@ public sealed partial class WaveNoise {
 
     static partial void ValidateFactoryArguments(
         ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref WaveForm form, ref WaveProfile profile, ref Angle phase, ref float detailScale) =>
-        validationError = distortion is >= -1000f and <= 1000f && detailScale is >= -1000f and <= 1000f && phase.Radians is >= -1000d and <= 1000d
+        validationError = distortion is >= -1000f and <= 1000f && detailScale is >= -1000f and <= 1000f && phase.Radians.ToDouble() is >= -1000d and <= 1000d
             ? null
             : Fault.Of(ImagingReason.Range, (distortion, phase, detailScale));
 }
