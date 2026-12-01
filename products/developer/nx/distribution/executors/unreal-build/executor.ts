@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { runExecutor } from '@nx/devkit';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
+import { globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/inference';
 import { installed } from '@rasm/nx/release';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
@@ -74,7 +74,7 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
                 const prefix = path.join(absolute(path.dirname(descriptor)), folder, platform);
                 yield* fs.remove(prefix, { recursive: true, force: true });
                 const results = yield* Effect.tryPromise({
-                    try: () => runExecutor<{ readonly success: boolean }>(target, { args: [INSTALL.argument, prefix], env: { [INSTALL.variable]: root } }, context),
+                    try: () => runExecutor<{ readonly success: boolean }>(target, { args: [INSTALL.argument, quoteShellArg(prefix)], env: { [INSTALL.variable]: root } }, context),
                     catch: (cause) => new Cause.UnknownError(cause, `${target.project} does not run ${target.target}`),
                 });
                 yield* Effect.filterOrFail(
