@@ -17,6 +17,13 @@ pub struct Call {
     pub given: JsonObject,
 }
 
+impl Call {
+    pub fn new(tool: impl Into<Cow<'static, str>>, given: &impl Serialize) -> Result<Self, serde_path_to_error::Error<serde_json::Error>> {
+        let encoded = serde_path_to_error::serialize(given, serde_json::value::Serializer)?;
+        serde_path_to_error::deserialize(encoded).map(|object| Self { tool: tool.into(), given: object })
+    }
+}
+
 #[derive(Debug, Default)]
 #[must_use]
 pub struct Row {

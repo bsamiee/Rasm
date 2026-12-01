@@ -21,7 +21,7 @@ bench   = false
 proxy     = ["http", "dep:backon", "dep:nonempty-collections", "dep:strum", "dep:url", "rmcp/client"]
 telemetry = ["dep:opentelemetry", "dep:rasm-telemetry"]
 http      = ["rmcp/transport-streamable-http-server"]
-app       = ["dep:arc-swap", "dep:moka", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:matchit", "dep:percent-encoding", "dep:url", "dep:strsim", "rmcp/elicitation"]
+app       = ["dep:arc-swap", "dep:moka", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:matchit", "dep:percent-encoding", "dep:url", "dep:strsim", "rmcp/elicitation"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -45,7 +45,7 @@ bytes                              = { workspace = true, optional = true }
 data-encoding                      = { workspace = true, optional = true }
 serde                              = { workspace = true }
 serde_json                         = { workspace = true }
-serde_path_to_error                = { workspace = true, optional = true }
+serde_path_to_error                = { workspace = true }
 serde_urlencoded                   = { workspace = true, optional = true }
 jsonschema                         = { workspace = true, optional = true }
 uuid                               = { workspace = true }

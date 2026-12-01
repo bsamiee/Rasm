@@ -88,6 +88,8 @@ struct Data<'error, E> {
 pub enum Broken {
     #[error("not a parameter, nearest {nearest}")]
     Unexpected { nearest: String },
+    #[error("taken with other arguments only")]
+    Excluded,
     #[error(transparent)]
     Invalid(ValidationError<'static>),
 }

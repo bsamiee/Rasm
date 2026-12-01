@@ -2,7 +2,7 @@ use core::future::ready;
 use core::iter;
 use core::pin::pin;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
@@ -12,7 +12,8 @@ use futures::future::{self, BoxFuture, Either};
 use futures::{FutureExt as _, StreamExt as _, stream};
 use itertools::Itertools as _;
 use jsonschema::error::ValidationErrorKind;
-use jsonschema::validator_for;
+use jsonschema::paths::Location;
+use jsonschema::{ValidationError, validator_for};
 use nonempty_collections::NEVec;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rmcp::handler::server::tool::{IntoCallToolResult as _, ToolCallContext, ToolRoute};
@@ -45,6 +46,8 @@ use crate::{Handle, McpError, Progress, Report, Row};
 
 pub(super) type Paused = BTreeMap<String, (Running, AbortOnDropHandle<()>)>;
 
+type Undecoded = serde_path_to_error::Error<serde_json::Error>;
+
 type Executions = Arc<Mutex<BTreeMap<usize, Execution>>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -53,14 +56,69 @@ const HANDLE: &str = "handle";
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Declared {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "JsonObject::is_empty")]
     properties: JsonObject,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    required: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    one_of: Vec<Self>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    any_of: Vec<Self>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    all_of: Vec<Self>,
+    #[serde(rename = "$ref", skip_serializing_if = "Option::is_none")]
+    reference: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     additional_properties: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unevaluated_properties: Option<Value>,
     #[serde(flatten)]
     rest: JsonObject,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Described {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(rename = "const", skip_serializing_if = "Option::is_none")]
+    constant: Option<String>,
+    #[serde(flatten)]
+    rest: JsonObject,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Tagged {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    one_of: Vec<Described>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Alternatives {
+    any_of: Vec<Value>,
+}
+
+#[derive(Clone)]
+enum Role {
+    Member,
+    Tag,
+    Alternative(Vec<String>),
+}
+
+struct Field {
+    name: String,
+    schema: Described,
+    role: Role,
+    tags: Vec<(String, String)>,
+    required: bool,
+    lead: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -171,36 +229,138 @@ pub async fn roots(context: &RequestContext<RoleServer>) -> Vec<PathBuf> {
 
 pub(super) fn validated<A>(route: ToolRoute<A>) -> Validated<(Cow<'static, str>, ToolRoute<A>), McpError>
 where A: Send + Sync + 'static {
+    fn broken(error: ValidationError<'static>, nearest: &impl Fn(&str) -> Broken) -> Vec<(Location, Broken)> {
+        let rank = |branch: &Vec<ValidationError<'static>>| (branch.iter().filter(|held| matches!(held.kind(), ValidationErrorKind::Constant { .. })).count(), branch.len());
+        match error.kind() {
+            ValidationErrorKind::AdditionalProperties { unexpected } | ValidationErrorKind::UnevaluatedProperties { unexpected } =>
+                unexpected.iter().map(|key| (error.instance_path().join(key), nearest(key))).collect(),
+            ValidationErrorKind::OneOfNotValid { context: _ } | ValidationErrorKind::AnyOf { context: _ } => match error.into_parts().kind {
+                ValidationErrorKind::OneOfNotValid { context } | ValidationErrorKind::AnyOf { context } =>
+                    context.into_iter().min_set_by_key(rank).into_iter().flatten().flat_map(|closest| broken(closest, nearest)).collect(),
+                _ => Vec::new(),
+            },
+            _ => vec![(error.instance_path().clone(), Broken::Invalid(error))],
+        }
+    }
+    fn gathered(node: &Declared, root: &Value) -> Result<(Vec<Field>, BTreeSet<String>), Undecoded> {
+        let united = |branches: &[Declared]| {
+            let read = branches.iter().map(|branch| gathered(branch, root).map(|held| (branch, held))).collect::<Result<Vec<_>, _>>()?;
+            let alternatives = read.iter().map(|(_, (fields, _))| match fields {
+                [only] => Some(only.name.clone()),
+                [] | [_, _, ..] => None,
+            });
+            let alternatives = alternatives.collect::<Option<Vec<_>>>();
+            let required = read.iter().map(|(_, (_, required))| required.clone()).reduce(|held, more| &held & &more).unwrap_or_default();
+            let fields = read.into_iter().flat_map(|(branch, (fields, _))| {
+                let tag = fields.iter().find_map(|field| Some((field.name.clone(), field.schema.constant.clone()?)));
+                let alternatives = alternatives.clone();
+                fields.into_iter().map(move |field| match (&tag, &alternatives) {
+                    (Some((key, _)), _) if *key == field.name => Field { role: Role::Tag, lead: branch.description.clone(), ..field },
+                    (Some(tag), _) => Field { tags: iter::chain(field.tags, [tag.clone()]).collect(), ..field },
+                    (None, Some(names)) => Field { role: Role::Alternative(names.clone()), lead: branch.description.clone(), ..field },
+                    (None, None) => field,
+                })
+            });
+            Ok::<_, Undecoded>((fields.collect::<Vec<_>>(), required))
+        };
+        let own = node.properties.iter().map(|(name, schema)| {
+            let required = node.required.contains(name);
+            Ok(Field { name: name.clone(), schema: serde_path_to_error::deserialize(schema)?, role: Role::Member, tags: Vec::new(), required, lead: None })
+        });
+        let own = own.collect::<Result<Vec<_>, Undecoded>>()?;
+        let referenced = node.reference.as_deref().and_then(|reference| root.pointer(reference.strip_prefix('#')?)).map(serde_path_to_error::deserialize::<_, Declared>).transpose()?;
+        let parts = iter::chain(referenced.as_ref(), &node.all_of).map(|part| gathered(part, root));
+        let unions = [&node.one_of, &node.any_of].into_iter().filter(|branches| !branches.is_empty()).map(|branches| united(branches));
+        let (fields, required) = parts.chain(unions).collect::<Result<Vec<_>, _>>()?.into_iter().unzip::<_, _, Vec<_>, Vec<_>>();
+        let required = required.into_iter().fold(node.required.iter().cloned().collect(), |held: BTreeSet<_>, more| &held | &more);
+        Ok((own.into_iter().chain(fields.into_iter().flatten()).collect(), required))
+    }
     let ToolRoute { call, mut attr, .. } = route;
-    let declared = serde_path_to_error::deserialize::<_, Declared>(Value::Object(JsonObject::clone(&attr.input_schema)))
-        .and_then(|Declared { mut properties, additional_properties: _, rest }| {
-            properties.insert(HANDLE.to_owned(), SchemaGenerator::default().subschema_for::<Handle>().into());
+    let handle = Value::from(SchemaGenerator::default().subschema_for::<Handle>());
+    let root = Value::Object(JsonObject::clone(&attr.input_schema));
+    let declared = serde_path_to_error::deserialize::<_, Declared>(&root)
+        .and_then(|declared| {
+            let (fields, required) = gathered(&declared, &root)?;
+            let properties = iter::chain(merged(&fields)?, [(HANDLE.to_owned(), handle.clone())]).collect::<JsonObject>();
             let parameters = properties.keys().cloned().collect_vec();
-            let encoded = serde_path_to_error::serialize(&Declared { properties, additional_properties: Some(false.into()), rest }, serde_json::value::Serializer)?;
-            attr.input_schema = Arc::new(serde_path_to_error::deserialize(encoded)?);
-            Ok(parameters)
+            let exact = Declared {
+                properties: iter::chain(declared.properties.clone(), [(HANDLE.to_owned(), handle)]).collect(),
+                additional_properties: None,
+                unevaluated_properties: Some(false.into()),
+                ..declared.clone()
+            };
+            let advertised = Declared {
+                properties,
+                required: required.into_iter().collect(),
+                one_of: Vec::new(),
+                any_of: Vec::new(),
+                all_of: Vec::new(),
+                reference: None,
+                additional_properties: Some(false.into()),
+                unevaluated_properties: None,
+                ..declared
+            };
+            attr.input_schema = Arc::new(serde_path_to_error::deserialize(serde_path_to_error::serialize(&advertised, serde_json::value::Serializer)?)?);
+            Ok((parameters, serde_path_to_error::serialize(&exact, serde_json::value::Serializer)?))
         })
         .map_err(|source| McpError::Properties { tool: attr.name.clone(), source });
+    let compiled = declared.and_then(|(parameters, exact)| validator_for(&exact).map(|validator| (parameters, validator)).map_err(|source| McpError::Schema { tool: attr.name.clone(), source }));
     let named = validate_and_warn_tool_name(&attr.name).ok_or_else(|| McpError::ToolName { tool: attr.name.clone() });
-    let compiled = validator_for(&attr.schema_as_json_value()).map_err(|source| McpError::Schema { tool: attr.name.clone(), source });
-    Validated::from(declared).map3(Validated::from(named), Validated::from(compiled), |parameters: Vec<String>, (), validator| {
+    Validated::from(compiled).map2(Validated::from(named), |(parameters, validator), ()| {
         let nearest = move |unexpected: &str| {
             let similarity = |name: &&String| strsim::normalized_damerau_levenshtein(unexpected, name);
-            parameters.iter().k_largest_by(3, |left, right| similarity(left).total_cmp(&similarity(right))).join(", ")
+            let listed = parameters.iter().any(|name| name == unexpected);
+            let nearest = parameters.iter().k_largest_by(3, |left, right| similarity(left).total_cmp(&similarity(right))).join(", ");
+            if listed { Broken::Excluded } else { Broken::Unexpected { nearest } }
         };
         let routed = ToolRoute::new_dyn(attr, move |context: ToolCallContext<'_, A>| {
             let arguments = Value::Object(context.arguments.clone().unwrap_or_default());
-            let violations = validator.iter_errors(&arguments).flat_map(|error| match error.kind() {
-                ValidationErrorKind::AdditionalProperties { unexpected } => unexpected.iter().map(|key| (error.instance_path().join(key), Broken::Unexpected { nearest: nearest(key) })).collect_vec(),
-                _ => vec![(error.instance_path().clone(), Broken::Invalid(error.to_owned()))],
-            });
-            match NEVec::try_from_vec(violations.collect()) {
+            let errors = validator.iter_errors(&arguments).map(ValidationError::to_owned).collect_vec();
+            let unioned = errors.iter().filter(|error| matches!(error.kind(), ValidationErrorKind::OneOfNotValid { .. } | ValidationErrorKind::AnyOf { .. }));
+            let unioned = unioned.map(|error| error.instance_path().clone()).collect_vec();
+            let explained = errors.into_iter().filter(|error| !matches!(error.kind(), ValidationErrorKind::UnevaluatedProperties { .. }) || !unioned.contains(error.instance_path()));
+            match NEVec::try_from_vec(explained.flat_map(|error| broken(error, &nearest)).collect()) {
                 None => call(context),
                 Some(violations) => ready(McpError::Arguments { tool: context.name, violations }.into_call_tool_result()).boxed(),
             }
         });
         (routed.attr.name.clone(), routed)
     })
+}
+
+fn merged(fields: &[Field]) -> Result<JsonObject, Undecoded> {
+    let tagged = fields.iter().filter(|field| matches!(field.role, Role::Tag)).filter_map(|field| Some((field.name.as_str(), field.schema.constant.clone()?)));
+    let tagged = tagged.into_grouping_map().collect::<BTreeSet<_>>();
+    let merged = fields.iter().map(|field| &field.name).unique().map(|name| {
+        let held = fields.iter().filter(|field| &field.name == name).collect_vec();
+        let schema = if held.iter().all(|field| matches!(field.role, Role::Tag)) {
+            let one_of = held.iter().map(|field| Described { description: field.lead.clone(), constant: field.schema.constant.clone(), rest: JsonObject::new() }).collect();
+            serde_path_to_error::serialize(&Tagged { kind: "string", one_of }, serde_json::value::Serializer)?
+        } else {
+            let narrowed = held.iter().flat_map(|field| &field.tags).into_grouping_map_by(|(key, _)| key.as_str()).fold(BTreeSet::new(), |mut values, _, (_, value)| {
+                values.insert(value.clone());
+                values
+            });
+            let narrowed = narrowed.into_iter().filter(|(key, values)| tagged.get(key) != Some(values)).map(|(key, values)| format!("{key} {}", values.iter().join(", ")));
+            let required = held.iter().all(|field| field.required && matches!(field.role, Role::Member)) && held.iter().any(|field| !field.tags.is_empty());
+            let required = required.then(|| "required".to_owned());
+            let alternatives = held.iter().find_map(|field| match &field.role {
+                Role::Alternative(names) => Some(format!("one of {}", names.join(", "))),
+                Role::Member | Role::Tag => None,
+            });
+            let stated = narrowed.chain(required).chain(alternatives).collect_vec();
+            let schemas = held.iter().map(|field| {
+                let description = iter::chain((!stated.is_empty()).then(|| stated.join("; ")), field.schema.description.clone().or_else(|| field.lead.clone())).join(": ");
+                serde_path_to_error::serialize(&Described { description: (!description.is_empty()).then_some(description), ..field.schema.clone() }, serde_json::value::Serializer)
+            });
+            match <[Value; 1]>::try_from(schemas.process_results(|schemas| schemas.unique().collect_vec())?) {
+                Ok([only]) => only,
+                Err(any_of) => serde_path_to_error::serialize(&Alternatives { any_of }, serde_json::value::Serializer)?,
+            }
+        };
+        Ok((name.clone(), schema))
+    });
+    merged.collect()
 }
 
 pub(super) async fn call<A>(server: &Router<A>, mut request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData>
