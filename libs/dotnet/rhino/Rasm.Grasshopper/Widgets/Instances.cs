@@ -207,7 +207,10 @@ internal sealed class WidgetInstances<TState>(
         from tolerances in Tolerances
         from slots in IO.lift(() => toSeq(shown.Value.Values))
         from dressed in slots.TraverseM(slot =>
-            Presented(slot.Value.Cell.Value, tolerances).Bind(next => Swapped(slot.Value.Cell, current => current.Presence == next.Presence ? None : Some(next)))).As()
+            from row in IO.lift(() => slot.Value.Cell.Value)
+            from next in Presented(row, tolerances)
+            from swapped in Swapped(slot.Value.Cell, current => current == row && current.Presence != next.Presence ? Some(next) : None)
+            select unit).As()
         select unit;
 
     // --- [KNOBS]
