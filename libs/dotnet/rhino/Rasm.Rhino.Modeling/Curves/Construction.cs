@@ -41,7 +41,7 @@ public static class CurveConstruction {
     [SupportedOSPlatform("macos27.0")]
     public static unsafe IO<NurbsCurve> OffsetNormal(Tolerances tolerances, Surface surface, Curve curve, Law height, Spacing sampling) =>
         (from path in Products.Acquired(Products.Of(curve.ToNurbsCurve))
-         from stations in IO.lift(() => height.Sampling(sampling).Along(tolerances, path))
+         from stations in IO.lift(height.Sampling(sampling).Along(tolerances, path))
          let interior = stations.Filter(station => station.Parameter > path.Domain.T0 && station.Parameter < path.Domain.T1)
          let data = (Parameter: path.Domain.T0, Normalized: 0d).Cons(interior).Add((Parameter: path.Domain.T1, Normalized: 1d))
              .Map(station => new RasmRhinoRadiusSplineData { t = station.Parameter, distance = height.At(station.Normalized) }).ToArray()
