@@ -79,13 +79,13 @@ Job settings:
 
 ## [05]-[ARTEFACTS]
 
-| [INDEX] | [FILE]                              | [WHEN]    | [USE]                                        |
-| :-----: | :---------------------------------- | :-------- | :------------------------------------------- |
-|  [01]   | `*.trx`                             | Every run | Results with each test's captured output     |
-|  [02]   | `*_crash.sequence.log`              | Crash     | Test running at the crash                    |
-|  [03]   | `*_crash.dmp`, `*.crashreport.json` | Crash     | Stacks, `dotnet-dump analyze` on any machine |
-|  [04]   | Hang dump                           | Hang      | Stacks of the hung test                      |
-|  [05]   | Installer log                       | Install   | Installed Rhino version and path             |
+| [INDEX] | [FILE]                              | [WHEN]    | [USE]                                    |
+| :-----: | :---------------------------------- | :-------- | :--------------------------------------- |
+|  [01]   | `*.trx`                             | Every run | Results with each test's captured output |
+|  [02]   | `*_crash.sequence.log`              | Crash     | Test running at the crash                |
+|  [03]   | `*_crash.dmp`, `*.crashreport.json` | Crash     | Stacks of the crash                      |
+|  [04]   | Hang dump                           | Hang      | Stacks of the hung test                  |
+|  [05]   | Installer log                       | Install   | Installed Rhino version and path         |
 
 - Dumps of type `Mini` keep artefacts near 200 MB, type `Full` holds all of Rhino's memory
 - `dorny/test-reporter` with `reporter: dotnet-trx` writes a check run and the job summary from TRX files

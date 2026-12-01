@@ -22,7 +22,7 @@ using ModelContextProtocol.Protocol;
 using Rhino;
 using Rhino.PlugIns;
 
-namespace Rasm.Skills.UseRhino;
+namespace RhinoInstances;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

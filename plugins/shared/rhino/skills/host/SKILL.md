@@ -44,7 +44,7 @@ Rhino and the router follow host rules:
 - `run_csharp` runs C# 10 against `__rhino_doc__`, one call per application at a time on its main-thread queue, with `#r "<assembly>"` below line 1
 
 Members of RhinoCommon and Grasshopper 2 read from their assemblies:
-- `inspect_external_assembly` on `roslyn-codelens` lists the build Rasm compiles against by `assemblyName`, `mode` `namespace`, and one `namespaceFilter`
+- `inspect_external_assembly` on `roslyn-codelens` lists the build a project compiles against by `assemblyName`, `mode` `namespace`, and one `namespaceFilter`
 - `ilspycmd -t <Namespace.Type> <rhcore>/RhinoCommon.dll` prints the installed build with generics and `out` parameters, Grasshopper 2 from `<rhcore>/ManagedPlugIns/Grasshopper2Plugin.rhp/Grasshopper2.dll`
 - `<rhcore>` is `/Applications/Rhino 9.app/Contents/Frameworks/RhCore.framework/Versions/A/Resources`
 
@@ -72,7 +72,7 @@ Rhino runs plug-ins on its bundled .NET under the hardened runtime, and each rou
 - `defaults delete com.mcneel.rhinoceros.9 MRKeepDebuggableAfterUpdate` follows the session
 
 `debugger` tools load through ToolSearch as `mcp__plugin_tool_debugger__<tool>`, and a plug-in session runs in order:
-1. `nx install <project> -c debug` installs an unoptimized build where Rhino loads it, before the launch
+1. Debug builds of the plug-in install where Rhino loads them, before the launch
 2. `create_debug_session` takes `language` `dotnet`, then `attach_to_process` takes `processId` `<pid>` and `stopOnEntry` false
 3. `set_breakpoint` takes `file` as `/_/<path>` or `<path>`, the path below the repository root, and `line`, and reads `verified` false until the module loads
 4. `run_csharp` loads the plug-in with `PlugIn.LoadPlugIn(<guid>)` and starts the code under test on a worker through `Task.Run`
@@ -80,7 +80,7 @@ Rhino runs plug-ins on its bundled .NET under the hardened runtime, and each rou
 6. `continue_execution`, `detach_from_process`, and `close_debug_session` leave Rhino running
 
 Plug-in sessions follow runtime rules:
-- Products put a `<Name>.rhp` shell without product code or symbols in Rhino's context and run `lib/<Name>.dll` in their own load context
+- Plug-ins loading `lib/<Name>.dll` into a load context of their own from a `<Name>.rhp` shell hold no code or symbols in the shell
 - Deterministic builds (`ContinuousIntegrationBuild`) write each top-level `SourceRoot` into the PDB as `/_/`, `/_1/`, `/_2/` in order, the repository root as `/_/`
 - Breakpoints bind in the first loaded module holding their line, so library code each plug-in copies stops in the first plug-in alone
 - `netcoredbg` reads no `sourceFileMap` and binds an absolute `file` to a document of that exact path alone, so a host path misses `/_/<path>`
@@ -93,12 +93,12 @@ Plug-in sessions follow runtime rules:
 - Stops pause every thread, so Rhino's interface and `rhino-mcp-platform` calls wait until `continue_execution`
 - Work started on Rhino's main thread (a `run_command` trigger) holds its call until the stop continues
 - Rhino unloads no plug-in and its runtime configuration turns `MetadataUpdater` off, so a rebuilt plug-in takes a quit, a launch, and a new attach
-- `netcoredbg --interpreter=cli` writes `.netcoredbg_hist` into its working directory with no option to move it, so it runs in a folder under `.cache/`, and a run ended before `detach` leaves Rhino stopped
+- `netcoredbg --interpreter=cli` writes `.netcoredbg_hist` into its working directory with no option to move it, so it runs in a scratch folder, and a run ended before `detach` leaves Rhino stopped
 - `netcoredbg --interpreter=cli --attach <pid>` stops every thread at attach until `continue`, and reads `set just-my-code 0`, `break <file>:<line>`, `backtrace`, `print <expression>`, `detach`, and `quit` from stdin
 
 Native sessions run in order, on a Rhino whose `codesign -d --entitlements -` lists `get-task-allow`:
-1. `nx install <project> -c debug` installs the plug-in with each native library's `<library>.dSYM` beside it in `lib/`, before the launch
-2. Rhino launches with environment `PAL_MachExceptionMode=2`, which Rasad's `applications` takes as `environment`
+1. Debug builds of the plug-in install with each native library's `<library>.dSYM` beside it, before the launch
+2. Rhino launches with environment `PAL_MachExceptionMode=2`, which `applications` of the `rasad` server takes as `environment`
 3. `create_debug_session` takes `language` `cpp`, then `attach_to_process` takes `processId` `<pid>`, `stopOnEntry` false, and `adapterConfig` `postRunCommands` with `process handle SIGUSR1 --pass true --stop false --notify false`
 4. `set_breakpoint` takes `file` as the source's absolute path in the checkout and `line`, or `function` as an exported entry name
 5. `run_csharp` loads the plug-in on a timer that calls `PlugIn.LoadPlugIn(<guid>)` through `InvokeOnUiThread`, and `wait_for_stop` returns the native frames and the top frame's locals
