@@ -6,6 +6,7 @@
 #include <variant>
 
 #include "rhino/input/input.h"
+#include "rhino/runtime/callbacks.hpp"
 #include "rhino/runtime/handles.hpp"
 
 namespace rasm::rhino::input {
