@@ -22,11 +22,6 @@ namespace rasm::rhino {
 template <auto First, auto... Rest>
 concept Enumerators = std::is_enum_v<decltype(First)> && (std::same_as<decltype(First), decltype(Rest)> && ...);
 
-template <typename... Cases>
-struct Overloaded : Cases... {
-    using Cases::operator()...;
-};
-
 template <typename Value>
 concept Outcome = requires { typename Value::value_type; } && std::same_as<Value, std::expected<typename Value::value_type, Refusal>>;
 
@@ -34,6 +29,11 @@ template <typename Value>
 using OutcomeOf = std::conditional_t<Outcome<Value>, Value, std::expected<Value, Refusal>>;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+template <typename... Cases>
+struct Overloaded : Cases... {
+    using Cases::operator()...;
+};
 
 template <typename Face, typename Sdk>
 struct Row {
