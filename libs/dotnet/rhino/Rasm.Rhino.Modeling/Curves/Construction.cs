@@ -50,7 +50,7 @@ public static class CurveConstruction {
                 return NativeMethods.rasm_rhino_modeling_radius_spline_make(path.Domain, keys, (nuint)data.Length, path.IsClosed ? RasmRhinoCurveForm.Closed : RasmRhinoCurveForm.Open, made);
         })
         from offset in NativeGeometry.Made<NurbsCurve>(path, (source, made) => {
-            RasmRhinoStatus status = NativeMethods.rasm_rhino_modeling_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(surface), source, (void*)Interop.NativeGeometryConstPointer(heights), null, 0, made);
+            RasmRhinoStatus status = NativeMethods.rasm_rhino_modeling_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(surface), source, (void*)Interop.NativeGeometryConstPointer(heights), made);
             GC.KeepAlive(surface);
             GC.KeepAlive(heights);
             return status;
