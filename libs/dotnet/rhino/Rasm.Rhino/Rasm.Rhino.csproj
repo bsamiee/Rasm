@@ -113,7 +113,6 @@
         <_FaceType Include="Point2f;Interval;Line;Plane;Circle;Arc;Ellipse;Sphere;Cylinder" Face="%(Identity)" />
         <_FaceType Include="System.Drawing.Point" Face="ScreenPoint" />
         <_FaceType Include="System.Drawing.Rectangle" Face="ViewportRectangle" />
-        <_FaceFlags Include="Headless;Pick;Grip;DirectionGrip;RotationGrip;TextBox;UserInterface;UserInterfaceState;Frame" />
         <_NativeMethodsTool Include="mise current dotnet:ClangSharpPInvokeGenerator;clang++ -dumpversion" />
         <NxRuntimeInput Include="@(_NativeMethodsTool)" />
     </ItemGroup>
@@ -139,6 +138,13 @@
         <GetFileHash Files="@(_FaceHeader)" Algorithm="SHA256">
             <Output TaskParameter="Items" ItemName="_HashedFaceHeader" />
         </GetFileHash>
+        <ReadLinesFromFile File="%(_FaceHeader.Identity)">
+            <Output TaskParameter="Lines" ItemName="_FaceLine" />
+        </ReadLinesFromFile>
+        <ItemGroup>
+            <_FaceMask Include="$([System.Text.RegularExpressions.Regex]::Match('%(_FaceLine.Identity)', '(?&lt;=^typedef uint32_t RasmRhino)\w+(?=Flags\b)'))" />
+            <_FaceType Include="@(_FaceMask->'RasmRhino%(Identity)FlagBits')" Face="%(_FaceMask.Identity)Flags" />
+        </ItemGroup>
         <PropertyGroup>
             <_FaceDigest>@(_HashedFaceHeader->Metadata('FileHash')->Substring(0, 16)->'0x%(Identity)UL', ' ^ ')</_FaceDigest>
         </PropertyGroup>
@@ -157,7 +163,7 @@
         <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
             <_GeneratorEnvironment>DYLD_FALLBACK_LIBRARY_PATH=$([MSBuild]::NormalizeDirectory('$(_ResourceDirectory)', '..', '..'))</_GeneratorEnvironment>
         </PropertyGroup>
-        <Exec Command="ClangSharpPInvokeGenerator --language c --std c17 --additional -ffreestanding --additional --target=arm64-apple-macos --resource-directory &quot;$(_ResourceDirectory)&quot; --config types=unix --generate helper-types --generate generated-code=type --generate disable-runtime-marshalling --generate enum-member-type-name=false --generate file-scoped-namespaces --include-directory &quot;$([MSBuild]::NormalizePath('$(RepositoryRoot)', '$(_NativeMember)', '..'))&quot; @(_FaceHeader->'--file &quot;%(FullPath)&quot;', ' ') @(_FaceType->'--exclude RasmRhino%(Face) --remap RasmRhino%(Face)=%(Identity)', ' ') @(_FaceFlags->'--exclude RasmRhino%(Identity)Flags --remap RasmRhino%(Identity)Flags=RasmRhino%(Identity)FlagBits', ' ') --namespace $(RootNamespace) --method-class-name NativeMethods --library-path $(_NativeLibrary) --with-access-specifier &quot;*=Internal&quot; --with-attribute &quot;*FlagBits=System.Flags&quot; --output &quot;$(IntermediateOutputPath)NativeMethods.g.cs.tmp&quot;" EnvironmentVariables="$(_GeneratorEnvironment)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*Error\b|: (fatal )?error: " CustomWarningRegularExpression="^\s*Warning\b|: warning: " />
+        <Exec Command="ClangSharpPInvokeGenerator --language c --std c17 --additional -ffreestanding --additional --target=arm64-apple-macos --resource-directory &quot;$(_ResourceDirectory)&quot; --config types=unix --generate helper-types --generate generated-code=type --generate disable-runtime-marshalling --generate enum-member-type-name=false --generate file-scoped-namespaces --include-directory &quot;$([MSBuild]::NormalizePath('$(RepositoryRoot)', '$(_NativeMember)', '..'))&quot; @(_FaceHeader->'--file &quot;%(FullPath)&quot;', ' ') @(_FaceType->'--exclude RasmRhino%(Face) --remap RasmRhino%(Face)=%(Identity)', ' ') --namespace $(RootNamespace) --method-class-name NativeMethods --library-path $(_NativeLibrary) --with-access-specifier &quot;*=Internal&quot; --with-attribute &quot;*FlagBits=System.Flags&quot; --output &quot;$(IntermediateOutputPath)NativeMethods.g.cs.tmp&quot;" EnvironmentVariables="$(_GeneratorEnvironment)" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*Error\b|: (fatal )?error: " CustomWarningRegularExpression="^\s*Warning\b|: warning: " />
         <Move SourceFiles="$(IntermediateOutputPath)NativeMethods.g.cs.tmp" DestinationFiles="$(IntermediateOutputPath)NativeMethods.g.cs" />
         <ItemGroup>
             <Compile Include="$(IntermediateOutputPath)NativeMethods.g.cs" />
