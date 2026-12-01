@@ -38,9 +38,12 @@ public sealed partial class ColorChart {
     public int Rows => D50.Count / Columns;
 
     public static Fin<ColorChart> Validated(int columns, int neutral, Seq<Vector3> d50) =>
-        Fault.Unless(
-            columns > 0 && !d50.IsEmpty && d50.Count % columns is 0 && neutral >= 0 && neutral < d50.Count && d50.ForAll(static xyz => Vector3.AllWhereAllBitsSet(Vector3.IsFinite(xyz))),
-            ImagingReason.Degenerate, (columns, neutral, d50.Count)).Map(_ => new ColorChart(columns, neutral, d50));
+        (Fault.Unless(columns > 0 && d50.Count % columns is 0 && neutral >= 0 && neutral < d50.Count, ImagingReason.Degenerate, (columns, neutral, d50.Count)), Finite(d50))
+            .Apply((_, _) => new ColorChart(columns, neutral, d50)).As();
+
+    internal static Fin<Seq<Unit>> Finite(Seq<Vector3> patches) =>
+        patches.Map(static (patch, index) => (Patch: patch, Index: index))
+            .Traverse(static entry => Fault.Unless(Vector3.AllWhereAllBitsSet(Vector3.IsFinite(entry.Patch)), ImagingReason.Range, entry.Patch, entry.Index)).As();
 }
 
 [ComplexValueObject(SkipFactoryMethods = true)]
@@ -55,7 +58,8 @@ public sealed partial class ChartSamples {
         };
 
     public static Fin<ChartSamples> Validated(ColorChart chart, Gamut gamut, Seq<Vector3> patches) =>
-        Fault.Unless(patches.Count == chart.D50.Count, ImagingReason.Miscounted, patches.Count).Map(_ => new ChartSamples(chart, gamut, patches));
+        (Fault.Unless(patches.Count == chart.D50.Count, ImagingReason.Miscounted, patches.Count), ColorChart.Finite(patches))
+            .Apply((_, _) => new ChartSamples(chart, gamut, patches)).As();
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -66,53 +70,52 @@ public abstract partial record ChartPlacement {
     public FrameQuad Quad { get; }
     public float Footprint { get; }
 
-    public Seq<(int Patch, FrameQuad Footprint)> Footprints =>
-        (Quad.Homography, new Vector2(Footprint / 2f) / new Vector2(Chart.Columns, Chart.Rows)) switch {
-            var (homography, half) => toSeq(Enumerable.Range(0, Chart.D50.Count)).Map(patch => Center(patch) switch {
-                var center => Mapped([center - half, center + new Vector2(half.X, -half.Y), center + half, center + new Vector2(-half.X, half.Y)], homography).Map(quad => (patch, quad)),
-            }).Somes(),
-        };
+    public Seq<Seq<Vector2>> Footprints =>
+        toSeq(Range(0, Chart.D50.Count)).Map(patch => Seq(Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY)
+            .Map(corner => (Vector2.Lerp(new Vector2(0.5f), corner, Footprint) + new Vector2(patch % Chart.Columns, patch / Chart.Columns)) / new Vector2(Chart.Columns, Chart.Rows))
+            .Map(point => Vector4.Transform(point, Quad.Homography))
+            .Map(static at => at.AsVector2() / at.W));
 
-    public Seq<ChartFinding> Findings(PixelExtent frame) {
-        (double narrowest, double widest) = (double.Pi / 3d, 2d * double.Pi / 3d);
-        Seq<Vector2> corners = Corners(Quad);
-        (double smallest, double largest) = corners
-            .Map((corner, index) => (corners[(index + 3) % 4] - corner, corners[(index + 1) % 4] - corner) switch {
-                var (previous, next) => double.Atan2(float.Abs(Vector2.Cross(previous, next)), Vector2.Dot(previous, next)),
-            })
-            .Fold((Smallest: double.PositiveInfinity, Largest: 0d), static (range, angle) => (double.Min(range.Smallest, angle), double.Max(range.Largest, angle)));
-        return Seq(
-            Quad.Mirrored ? Some<ChartFinding>(new ChartFinding.Reversed()) : None,
-            smallest < narrowest || largest > widest ? Some<ChartFinding>(new ChartFinding.Distorted(Angle.FromRadians(smallest), Angle.FromRadians(largest))) : None,
-            Switch(
-                frame.Point(Vector2.One),
-                flat: static (bounds, flat) =>
-                    Some(flat.Footprints.Filter(footprint => Corners(footprint.Footprint).Exists(point => Vector2.Clamp(point, Vector2.Zero, bounds) != point)).Map(static footprint => footprint.Patch))
-                        .Filter(static patches => !patches.IsEmpty).Map(static patches => (ChartFinding)new ChartFinding.PatchesOutside(patches)),
-                latLong: static (_, _) => Option<ChartFinding>.None)).Somes();
+    public Seq<ChartFinding> Findings(PixelExtent frame, Angle skew) {
+        Angle right = Angle.FromDegrees(90d);
+        Seq<Vector2> corners = [Quad.TopLeft, Quad.TopRight, Quad.BottomRight, Quad.BottomLeft];
+        Seq<Angle> angles = corners
+            .Map((corner, index) => (Previous: corners[(index + 3) % 4] - corner, Next: corners[(index + 1) % 4] - corner))
+            .Map(static sides => Angle.FromRadians(double.Atan2(float.Abs(Vector2.Cross(sides.Previous, sides.Next)), Vector2.Dot(sides.Previous, sides.Next))));
+        (Angle smallest, Angle largest) = (angles.Min(right), angles.Max(right));
+        Seq<int> outside = Switch<Vector2, Seq<int>>(
+            frame.Point(Vector2.One),
+            flat: static (bounds, flat) => flat.Footprints.Map(static (footprint, patch) => (Corners: footprint, Patch: patch))
+                .Filter(entry => entry.Corners.Exists(point => Vector2.Clamp(point, Vector2.Zero, bounds) != point)).Map(static entry => entry.Patch),
+            latLong: static (_, _) => []);
+        Seq<Option<ChartFinding>> findings = [
+            Quad.Mirrored ? new ChartFinding.Reversed() : None,
+            smallest < right - skew || largest > right + skew ? new ChartFinding.Distorted(smallest, largest) : None,
+            outside.IsEmpty ? None : new ChartFinding.PatchesOutside(outside),
+        ];
+        return findings.Somes();
     }
 
-    private Vector2 Center(int patch) => (new Vector2(patch % Chart.Columns, patch / Chart.Columns) + new Vector2(0.5f)) / new Vector2(Chart.Columns, Chart.Rows);
+    public sealed record Flat : ChartPlacement {
+        private Flat(ColorChart chart, FrameQuad quad, float footprint) : base(chart, quad, footprint) { }
 
-    private static Seq<Vector2> Corners(FrameQuad quad) => [quad.TopLeft, quad.TopRight, quad.BottomRight, quad.BottomLeft];
+        public static Fin<Flat> Validated(ColorChart chart, FrameQuad quad, float footprint) =>
+            Fault.Unless(footprint is > 0f and <= 1f, ImagingReason.Range, footprint).Map(_ => new Flat(chart, quad, footprint));
 
-    private static Option<FrameQuad> Mapped(Seq<Vector2> corners, Matrix4x4 homography) =>
-        corners.Map(corner => Vector4.Transform(new Vector4(corner, 0f, 1f), homography))
-            .Traverse(static at => at.W > 0f && Vector4.AllWhereAllBitsSet(Vector4.IsFinite(at / at.W)) ? Some(new Vector2(at.X, at.Y) / at.W) : None).As()
-            .Bind(static points => FrameQuad.Validated(points[0], points[1], points[2], points[3]).ToOption());
-
-    public sealed record Flat(ColorChart Chart, FrameQuad Quad, float Footprint) : ChartPlacement(Chart, Quad, Footprint) {
         public static Fin<Flat> Centered(ColorChart chart, RectangleF bounds, float share, float footprint) {
-            Vector2 size = new(bounds.Width, bounds.Height);
-            Vector2 chartSize = float.Sqrt(share * size.X * size.Y) * new Vector2(float.Sqrt((float)chart.Columns / chart.Rows), float.Sqrt((float)chart.Rows / chart.Columns));
-            Vector2 half = chartSize * float.Min(1f, float.Min(size.X / chartSize.X, size.Y / chartSize.Y)) / 2f;
-            Vector2 center = new Vector2(bounds.X, bounds.Y) + (size / 2f);
-            return FrameQuad.Validated(center - half, center + new Vector2(half.X, -half.Y), center + half, center + new Vector2(-half.X, half.Y)).Map(quad => new Flat(chart, quad, footprint));
+            float aspect = (float)chart.Columns / chart.Rows;
+            float width = float.Min(float.Min(bounds.Width, bounds.Height * aspect), float.Sqrt(share * bounds.Width * bounds.Height * aspect));
+            RectangleF area = RectangleF.Inflate(bounds, (width - bounds.Width) / 2f, ((width / aspect) - bounds.Height) / 2f);
+            return FrameQuad.Validated(new(area.Left, area.Top), new(area.Right, area.Top), new(area.Right, area.Bottom), new(area.Left, area.Bottom))
+                .Bind(quad => Validated(chart, quad, footprint));
         }
     }
 
-    public sealed record LatLong(ColorChart Chart, FrameQuad Quad, float Footprint, PanoramaView View, Projection.Rectilinear Lens) : ChartPlacement(Chart, Quad, Footprint) {
-        public Angle Field => Angle.FromRadians(2d * double.Atan(Lens.Window.Size.X / 2d));
+    public sealed record LatLong : ChartPlacement {
+        public LatLong(Flat placed, PanoramaView view, Projection.Rectilinear lens) : base(placed.Chart, placed.Quad, placed.Footprint) => (View, Lens) = (view, lens);
+
+        public PanoramaView View { get; }
+        public Projection.Rectilinear Lens { get; }
     }
 }
 
