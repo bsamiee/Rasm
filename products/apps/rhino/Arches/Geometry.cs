@@ -28,7 +28,7 @@ internal sealed partial class ArchSpan {
 
     static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref Point3d start, ref Point3d end, ref Vector3d normal) {
         Plane frame = Framed(start, end, normal);
-        validationError = frame.IsValid ? null : Fault.Of(ArchReason.Planeless, (start, end, normal));
+        validationError = frame.IsValid ? null : Fault.Of(ArchReason.Degenerate, (start, end, normal));
         normal = frame.ZAxis;
     }
 
@@ -99,7 +99,7 @@ internal abstract partial record Intrados {
 
 [SmartEnum]
 internal sealed partial class ArchReason : IFaultReason {
-    public static readonly ArchReason Planeless = new("baseline and normal spanning no plane");
+    public static readonly ArchReason Degenerate = new("baseline and normal spanning no plane");
     public static readonly ArchReason RiseOutside = new("rise outside the span's range");
     public static readonly ArchReason CrownOutside = new("crown outside the arch's set");
     public static readonly ArchReason LobesOutside = new("lobe count outside the arch's set");

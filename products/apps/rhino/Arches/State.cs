@@ -70,15 +70,15 @@ internal sealed record ArchState(ArchChoice Choice, ArchSpan Span, double Rise, 
             var nearest => Fault.Unless(nearest == rise, ArchReason.RiseOutside, (rise, nearest)).Map(_ => this with { Rise = rise }),
         };
 
-    public Interval Reach(double margin) {
+    public Interval Rises(double margin) {
         double length = Span.Baseline.Length;
-        Interval ratios = Choice.Construction.Ratios;
+        Interval ratios = Choice.Construction.RiseRatios;
         (double least, double most) = (ratios.T0 * length, double.Min(ratios.T1 * length, double.MaxValue));
         double inset = double.Min(margin, (most - least) / 2d);
         return new Interval(least + inset, most - inset);
     }
 
-    private double Nearest(double rise, double margin) => Reach(margin) switch { var reach => double.CopySign(double.Clamp(double.Abs(rise), reach.T0, reach.T1), rise) };
+    private double Nearest(double rise, double margin) => Rises(margin) switch { var rises => double.CopySign(double.Clamp(double.Abs(rise), rises.T0, rises.T1), rise) };
 
     // --- [LINES]
 

@@ -40,7 +40,7 @@ internal sealed record ArchArc(Complex Center, Complex Start, double Sweep) {
 
     public static Fin<Seq<ArchArc>> Offset(Seq<ArchArc> line, double distance) =>
         from springing in Fault.Unless(line[0].Clears(distance), ArchReason.RingThick, (line[0].Radius, distance))
-        let arcs = (line.Filter(arc => arc.Clears(distance)).Map(arc => arc.Moved(distance)) + line[^1].Pivot(distance)).Strict()
+        let arcs = (line.Filter(arc => arc.Clears(distance)).Map(arc => arc.Moved(distance)) + line[^1].RoundJoin(distance)).Strict()
         from joints in Products.Each(arcs.Zip(arcs.Tail), static (pair, at) => Joint(pair.First, pair.Second, at))
         select Struck(arcs[0].Start, arcs.Zip(joints.Add(Crown(arcs[^1].Center, arcs[^1].Radius)), static (arc, end) => new Stroke(arc.Center, end)));
 
@@ -48,7 +48,7 @@ internal sealed record ArchArc(Complex Center, Complex Start, double Sweep) {
 
     private ArchArc Moved(double distance) => this with { Start = Center + ((Start - Center) * (1d - (double.CopySign(distance, Sweep) / Radius))) };
 
-    private Seq<ArchArc> Pivot(double distance) =>
+    private Seq<ArchArc> RoundJoin(double distance) =>
         Sweep < 0d ? [] : Struck(End + ((Center - End) * (distance / Radius)), [new(End, End + new Complex(0d, distance))]);
 
     private static Fin<Complex> Joint(ArchArc arc, ArchArc next, int at) =>
@@ -61,7 +61,7 @@ internal sealed record ArchArc(Complex Center, Complex Start, double Sweep) {
             }).Map(static met => new Complex(met.X, met.Y)).OrderBy(met => Complex.Abs(met - arc.End))).Head.ToFin(Fault.Of(ArchReason.RingThick, (arc.Radius, next.Radius), at));
 }
 
-internal sealed record ArchConstruction(Interval Ratios, Func<double, Intrados> Drawn);
+internal sealed record ArchConstruction(Interval RiseRatios, Func<double, Intrados> Drawn);
 
 [SmartEnum<string>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
@@ -83,7 +83,7 @@ internal sealed partial class Arch {
 
     private static readonly double EquilateralRise = double.Sqrt(3d) / 2d;
     private static readonly double OgeeRise = (1d + double.Sqrt(2d)) / 2d;
-    private static readonly ArchConstruction TurnedHaunches = Fixed(Haunched(new(0.5 - double.Sqrt(0.5), 0d), new(0.5, -double.Sqrt(0.5))));
+    private static readonly ArchConstruction PersianConstruction = Fixed(Haunched(new(0.5 - double.Sqrt(0.5), 0d), new(0.5, -double.Sqrt(0.5))));
     private static readonly IterableNE<ArchCrown> EitherCrown = IterableNE.create(ArchCrown.Rounded, ArchCrown.Pointed);
 
     // --- [ARCHES]
@@ -115,8 +115,8 @@ internal sealed partial class Arch {
     public static readonly Arch Depressed = new(nameof(Depressed), "Depressed", "Depressed three-centered arch: three arcs at a chosen rise below half the span", ArchCrown.Rounded,
         Rising(0d, 0.5, ThreeCentered));
     public static readonly Arch Tudor = new(nameof(Tudor), "Tudor", "Tudor arch: four arcs, quarter-span haunches turning into a flat pointed crown at a chosen rise up to the Persian rise",
-        ArchCrown.Pointed, Rising(0.25, TurnedHaunches.Ratios.T1, FourCentered));
-    public static readonly Arch Persian = new(nameof(Persian), "Persian", "Persian arch: four arcs, haunches turning 45° into a pointed crown rising just under half the span", ArchCrown.Pointed, TurnedHaunches);
+        ArchCrown.Pointed, Rising(0.25, PersianConstruction.RiseRatios.T1, FourCentered));
+    public static readonly Arch Persian = new(nameof(Persian), "Persian", "Persian arch: four arcs, haunches turning 45° into a pointed crown rising just under half the span", ArchCrown.Pointed, PersianConstruction);
     public static readonly Arch Keel = new(nameof(Keel), "Keel", "Keel arch: flared springing and convex arcs meeting in a point", ArchCrown.Pointed, Fixed([
         new(new(-0.5, 0.25), new(-0.25, 0.25)),
         new(new(0.25, 0.25), ArchArc.Crown(new(0.25, 0.25), 0.5))]));

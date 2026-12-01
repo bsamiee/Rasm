@@ -50,7 +50,7 @@ internal static class ArchCommand {
             }, pick => Conversions.Required(pick.Pick.View).Match(
                 Succ: view => at.Kit.Advance(new ArchStage.Ending(start.Choice, start.BothSides, pick.Pick.Point, view.ConstructionPlane.Normal, Flip: false)),
                 Fail: at.Kit.Retry)),
-            ending: static (at, end) => Sketched(at.Doc, end.Start, cursor => Sketch(at.Tolerances, end.Baseline(cursor), end.Spanned(cursor).ToOption().Filter(_ => end.Choice.Construction.Ratios.IsSingleton)),
+            ending: static (at, end) => Previewed(at.Doc, end.Start, cursor => Preview(at.Tolerances, end.Baseline(cursor), end.Spanned(cursor).ToOption().Filter(_ => end.Choice.Construction.RiseRatios.IsSingleton)),
                 handlers => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>("End of span") {
                     Accept = at.Kit.Accept,
                     Configure = [getter => IO.lift(() => getter.SetBasePoint(end.Start, showDistanceInStatusBar: true))],
@@ -61,9 +61,9 @@ internal static class ArchCommand {
                         + Varied(at.Kit, end, nameof(ArchChoice.Lobes), end.Choice.Type.Lobes, static counts => OptionType.Integer(counts.Head, counts.Last), static choice => choice.Lobes, static (choice, lobes) => ArchChoice.Validated(choice.Type, choice.Crown, lobes)),
                     Handlers = handlers,
                 }, pick => end.Spanned(pick.Pick.Point).Match(
-                    Succ: arch => end.Choice.Construction.Ratios.IsSingleton ? Finished(at.Doc, at.Kit, arch) : at.Kit.Advance(new ArchStage.Rising(arch)),
+                    Succ: arch => end.Choice.Construction.RiseRatios.IsSingleton ? Finished(at.Doc, at.Kit, arch) : at.Kit.Advance(new ArchStage.Rising(arch)),
                     Fail: at.Kit.Retry))),
-            rising: static (at, rise) => Sketched(at.Doc, rise.Arch.Span.Frame.Origin, cursor => Sketch(at.Tolerances, rise.Arch.Span.Baseline, Some(rise.Arch with { Rise = rise.Arch.Span.Rise(cursor) })),
+            rising: static (at, rise) => Previewed(at.Doc, rise.Arch.Span.Frame.Origin, cursor => Preview(at.Tolerances, rise.Arch.Span.Baseline, Some(rise.Arch with { Rise = rise.Arch.Span.Rise(cursor) })),
                 handlers => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>("Apex point or rise") {
                     Accept = at.Kit.Accept with {
                         Number = new NumberEntry<StageStep<ArchStage, Unit>>.Plain(Zero: false, height => rise.Arch.Risen(at.Tolerances, height).Match(
@@ -98,16 +98,16 @@ internal static class ArchCommand {
             .Bracket()
             .Bind(_ => kit.Done(unit));
 
-    // --- [FEEDBACK]
+    // --- [PREVIEWS]
 
-    private static IO<T> Sketched<T>(RhinoDoc doc, Point3d seed, Func<Point3d, Widget> sketch, Func<Seq<PointHandler>, IO<T>> prompt) =>
+    private static IO<T> Previewed<T>(RhinoDoc doc, Point3d seed, Func<Point3d, Widget> preview, Func<Seq<PointHandler>, IO<T>> prompt) =>
         (from cursor in atomIO(seed)
-         from shown in Hosts.Lower(new WidgetBinding<Point3d>(cursor.ValueIO, static _ => IO.pure(unit)) { Changed = Some(Subscriptions.Changed(cursor).Choose(static _ => Some(unit))) }, state => sketch(state.Value), doc)
+         from shown in Hosts.Lower(new WidgetBinding<Point3d>(cursor.ValueIO, static _ => IO.pure(unit)) { Changed = Some(Subscriptions.Changed(cursor).Choose(static _ => Some(unit))) }, state => preview(state.Value), doc)
          from step in prompt(Seq(
              PointHandler.MouseMove(args => writeIO(cursor, args.Point).Map(static _ => unit)),
              PointHandler.DynamicDraw(args => shown.Draw(args.Display))))
          select step).Bracket();
 
-    private static Widget Sketch(Tolerances tolerances, Line baseline, Option<ArchState> arch) =>
+    private static Widget Preview(Tolerances tolerances, Line baseline, Option<ArchState> arch) =>
         new Part(new Primitive.Path(baseline.From, baseline.To)) { Role = WidgetRole.Guide } + arch.Map(held => (Widget)ArchHandles.Built(tolerances, held)).IfNone(Widget.Empty);
 }

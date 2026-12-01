@@ -22,13 +22,13 @@ internal static class ArchHandles {
             next.Form == ArchForm.Body ? next.Intrados(tolerances).Fits(next.Span.Baseline.Length, next.Body.Rings).Map(_ => next) : next);
         Parameter<Arch> type = fitted.Parameter(nameof(ArchChoice.Type), Measures.Choice(toSeq(Arch.Items), static held => held.Caption), static held => held.Choice.Type,
             static (held, picked) => held with { Choice = ArchChoice.First(picked) });
-        Parameter<Point3d> start = fitted.Parameter("Start", Measures.Point, static held => held.Span.Start,
+        Parameter<Point3d> start = fitted.Parameter(nameof(ArchSpan.Start), Measures.Point, static held => held.Span.Start,
             static (held, at) => ArchSpan.Validated(at, held.Span.End, held.Span.Normal).Map(span => held with { Span = span }));
-        Parameter<Point3d> end = fitted.Parameter("End", Measures.Point, static held => held.Span.End,
+        Parameter<Point3d> end = fitted.Parameter(nameof(ArchSpan.End), Measures.Point, static held => held.Span.End,
             static (held, at) => ArchSpan.Validated(held.Span.Start, at, held.Span.Normal).Map(span => held with { Span = span }));
-        Parameter<double> rise = fitted.Parameter("Rise", Measures.Length(arch.Value.Reach(tolerances.Absolute) switch { var reach => Lengths(resolution, reach.T0, reach.T1) }),
+        Parameter<double> rise = fitted.Parameter(nameof(ArchState.Rise), Measures.Length(arch.Value.Rises(tolerances.Absolute) switch { var rises => Lengths(resolution, rises.T0, rises.T1) }),
             static held => double.Abs(held.Rise), (held, value) => held.Risen(tolerances, double.CopySign(value, held.Rise)));
-        Parameter<ArchForm> form = fitted.Parameter("Form", Measures.Choice(toSeq(ArchForm.Items), static held => held.Key), static held => held.Form, static (held, chosen) => held with { Form = chosen });
+        Parameter<ArchForm> form = fitted.Parameter(nameof(ArchState.Form), Measures.Choice(toSeq(ArchForm.Items), static held => held.Key), static held => held.Form, static (held, chosen) => held with { Form = chosen });
         Option<Parameter<ArchCrown>> crown = toSeq(kind.Crowns) switch {
             { Count: > 1 } crowns => Some(fitted.Parameter(nameof(ArchChoice.Crown), Measures.Choice(crowns, static held => held.Key), static held => held.Choice.Crown,
                 static (held, chosen) => ArchChoice.Validated(held.Choice.Type, chosen, held.Choice.Lobes).Map(choice => held with { Choice = choice }))),
@@ -49,26 +49,26 @@ internal static class ArchHandles {
             + Spanned(arch.Refused, end, frame)
             + Handles.Ring(Grip(arch.Refused, atCrown) with { Step = Some<Parameter>(type) })
             + (arch.Value.Form == ArchForm.Body
-                ? Shell(fitted.Zoom(static held => held.Body, static (held, body) => held with { Body = body }), arch.Refused, resolution, frame, side, atCrown, rows)
+                ? Body(fitted.Zoom(static held => held.Body, static (held, body) => held with { Body = body }), arch.Refused, resolution, frame, side, atCrown, rows)
                 : new Panel(rows))
             + (arch.Held ? Built(tolerances, arch.Value) : Widget.Empty);
     }
 
     public static Part Built(Tolerances tolerances, ArchState arch) => new(new Primitive.Built(arch.Form.Geometry(tolerances, arch))) { Role = WidgetRole.Preview };
 
-    private static Widget Shell(WidgetState<ArchBody> shell, Option<Error> refused, double resolution, Plane frame, Plane side, Motion atCrown, Seq<PanelRow> rows) {
-        Parameter<int> voussoirs = shell.Parameter("Voussoirs", Measures.Count(new NumberRange(1d, 99d) { Step = shell.Value.Keystone.IsSome ? 2d : 1d, Origin = 1d }), static body => body.Voussoirs,
+    private static Widget Body(WidgetState<ArchBody> state, Option<Error> refused, double resolution, Plane frame, Plane side, Motion atCrown, Seq<PanelRow> rows) {
+        Parameter<int> voussoirs = state.Parameter(nameof(ArchBody.Voussoirs), Measures.Count(new NumberRange(1d, 99d) { Step = state.Value.Keystone.IsSome ? 2d : 1d, Origin = 1d }), static body => body.Voussoirs,
             static (body, count) => ArchBody.Validated(body.Ring, body.Depth, count, body.Keystone));
-        Parameter<double> ring = shell.Parameter("Ring", Measures.Length(Lengths(resolution, resolution, double.MaxValue)), static body => body.Ring,
+        Parameter<double> ring = state.Parameter(nameof(ArchBody.Ring), Measures.Length(Lengths(resolution, resolution, double.MaxValue)), static body => body.Ring,
             static (body, value) => ArchBody.Validated(value, body.Depth, body.Voussoirs, body.Keystone));
-        Parameter<double> depth = shell.Parameter("Depth", Measures.Length(Lengths(resolution, double.MinValue, double.MaxValue)), static body => body.Depth,
+        Parameter<double> depth = state.Parameter(nameof(ArchBody.Depth), Measures.Length(Lengths(resolution, double.MinValue, double.MaxValue)), static body => body.Depth,
             static (body, value) => ArchBody.Validated(body.Ring, value, body.Voussoirs, body.Keystone));
-        Parameter<bool> keyed = shell.Parameter(nameof(Keystone), Measures.Flag(LabelPair.NoYes.Off, LabelPair.NoYes.On), static body => body.Keystone.IsSome,
+        Parameter<bool> keyed = state.Parameter(nameof(Keystone), Measures.Flag(LabelPair.NoYes.Off, LabelPair.NoYes.On), static body => body.Keystone.IsSome,
             static (body, held) => ArchBody.Validated(body.Ring, body.Depth, body.Voussoirs, held ? body.Keystone | Some(Keystone.Create(1d, 0d)) : None));
-        Option<WidgetState<Keystone>> keystone = shell.Maybe(static body => body.Keystone, static (body, held) => ArchBody.Validated(body.Ring, body.Depth, body.Voussoirs, held));
-        Option<Parameter<double>> projection = keystone.Map(held => held.Parameter("Projection", Measures.Length(Lengths(resolution, 0d, double.MaxValue)), static stone => stone.Projection,
+        Option<WidgetState<Keystone>> keystone = state.Maybe(static body => body.Keystone, static (body, held) => ArchBody.Validated(body.Ring, body.Depth, body.Voussoirs, held));
+        Option<Parameter<double>> projection = keystone.Map(held => held.Parameter(nameof(Keystone.Projection), Measures.Length(Lengths(resolution, 0d, double.MaxValue)), static stone => stone.Projection,
             static (stone, value) => Keystone.Validated(stone.Width, value)));
-        Option<Parameter<double>> width = keystone.Map(static held => held.Parameter("Width",
+        Option<Parameter<double>> width = keystone.Map(static held => held.Parameter(nameof(Keystone.Width),
             Measures.Number(new NumberRange(0.5d, 2d) { Scale = NumberScale.Logarithmic, Rest = 1d }, new ValueFormat.Number { Suffix = "×" }), static stone => stone.Width,
             static (stone, value) => Keystone.Validated(value, stone.Projection)));
         return (Handles.Ring(Grip(refused, new Motion.Translate(ring, side, Axes.Y)) with { Step = Some<Parameter>(voussoirs) })
