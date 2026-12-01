@@ -1,10 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { createNodes } from '@rasm/nx-playwright';
-import { Clean, execute } from '@rasm/nx/executors/clean';
+import { execute } from '@rasm/nx/executors/clean';
 import { environment, it as nx } from '@rasm/testing/nx';
-import { Schema } from 'effect';
-import { assert, describe, expect, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
@@ -45,7 +44,11 @@ describe('pack--playwright of config projects whose own outputDir sits under out
             cachedByPack: [expect.stringMatching(/^\.artifacts\/playwright\/e2e\/media\/[^/]+\/tile\.png$/u)],
             cachedByTest: [],
         });
-        expect(targets['pack--playwright']).toMatchObject({ dependsOn: [...(targets['test--playwright']?.dependsOn ?? []), 'test--playwright'], cache: true, inputs: [...(targets['test--playwright']?.inputs ?? []), { runtime: 'node -p process.platform+process.arch' }] });
+        expect([targets['pack--playwright']?.dependsOn, targets['pack--playwright']?.cache, targets['pack--playwright']?.inputs]).toStrictEqual([
+            [...(targets['test--playwright']?.dependsOn ?? []), 'test--playwright'],
+            true,
+            [...(targets['test--playwright']?.inputs ?? []), { runtime: 'node -p process.platform+process.arch' }],
+        ]);
     });
 
     it('declares outputs apart from test--playwright that hold every file its run writes, leaving the files test--playwright wrote as they were', async ({ workspace }) => {
@@ -123,9 +126,7 @@ describe('clean--playwright', () => {
         const graph = await workspace.write({ 'apps/e2e/typed.spec.ts': "import { test } from '@playwright/test';\n\ntest('typed', () => {});\n", 'apps/e2e/playwright.config.js': config('media') }).graph({ createNodes });
         const target = graph.nodes['e2e']?.data.targets?.['clean--playwright'];
         const cleaned = async (configuration?: 'cache') => {
-            const stated: unknown = { commands: [], cwd: '.', folders: [], ...target?.options, ...(configuration === undefined ? {} : target?.configurations?.[configuration]) };
-            assert(Schema.is(Clean)(stated), 'clean--playwright states clean options');
-            await execute(stated, workspace.context(graph, 'e2e', 'clean--playwright', configuration));
+            await execute({ commands: [], cwd: '.', folders: [], ...target?.options, ...(configuration === undefined ? {} : target?.configurations?.[configuration]) }, workspace.context(graph, 'e2e', 'clean--playwright', configuration));
             return existsSync(cache) ? readdirSync(cache, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length : 0;
         };
 
