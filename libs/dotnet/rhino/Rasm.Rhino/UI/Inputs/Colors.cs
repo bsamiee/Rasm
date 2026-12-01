@@ -37,13 +37,14 @@ public sealed record ColorRamp {
                 .IfNone(() => (near.Before | near.After).Map(static stop => stop.Color).IfNone(Stops[0].Color)),
         };
 
-    public (ColorRamp Ramp, int Index) WithStop(int index, ColorStop stop) =>
-        (new ColorRamp(Stops.Map((held, at) => at == index ? stop : held), Stepped),
-            Stops.Map(static (held, at) => (held.Position, Index: at)).Filter(held => held.Index != index && held.CompareTo((stop.Position, index)) < 0).Count);
+    public (ColorRamp Ramp, int Index) WithStop(int index, ColorStop stop) => Placed(Stops.Map((held, at) => at == index ? stop : held), (stop.Position, index));
 
-    public ColorRamp Added(double position) => new(Stops.Add(new ColorStop(At(position), position)), Stepped);
+    public (ColorRamp Ramp, int Index) Added(double position) => Placed(Stops.Add(new ColorStop(At(position), position)), (position, Stops.Count));
 
     public Option<ColorRamp> Removed(int index) => Stops.Count > 1 ? Some(new ColorRamp(Stops.Take(index) + Stops.Skip(index + 1), Stepped)) : None;
+
+    private (ColorRamp Ramp, int Index) Placed(Seq<ColorStop> stops, (double Position, int Index) placed) =>
+        (new ColorRamp(stops, Stepped), stops.Map(static (held, at) => (held.Position, Index: at)).Filter(held => held.CompareTo(placed) < 0).Count);
 }
 
 public sealed record ColorSource(DisplayAndPrintColorSourceMode Source, System.Drawing.Color Color);
@@ -66,9 +67,11 @@ internal sealed record RampShown(ColorRamp Ramp) {
     public static double Position(PointF at, float width) => double.Clamp(at.X / float.Max(width, 1f), 0d, 1d);
 
     public Option<int> Nearest(PointF at, SizeF size) =>
-        Ramp.Stops.Map((stop, index) => (Index: index, Distance: double.Abs(stop.Position - Position(at, size.Width)) * size.Width)).Filter(held => held.Distance <= Marker(size.Height) * 2f) switch {
-            var near => near.Head.Map(_ => near.MinBy(static held => held.Distance).Index),
-        };
+        Ramp.Stops
+            .Map((stop, index) => (Distance: double.Abs(stop.Position - Position(at, size.Width)) * size.Width, Index: index))
+            .Filter(held => held.Distance <= Marker(size.Height) * 2f)
+            .Min<Seq, (double Distance, int Index)>()
+            .Map(static near => near.Index);
 
     private static float Marker(float height) => height / 4f;
 
@@ -102,20 +105,20 @@ public sealed record SwatchesRow(Seq<Color4f> Colors, Func<Edit<Seq<Color4f>>, I
 
     public static IO<RowCells> Realize(IO<SwatchesRow> latest, LocalizeStringPair label, RowScope scope) =>
         from picked in atomIO(Option<int>.None)
-        from pickers in IO.lift(static () => Ref(HashMap<int, Owned<(ColorPicker Picker, Func<Option<Color4f>, IO<Unit>> Show)>>()))
+        from pickers in IO.lift(static () => Ref(HashMap<int, Owned<Func<Option<Color4f>, IO<Unit>>>>()))
         from owned in use(static () => EnvIO.New(token: CancellationToken.None))
         from strip in Containers.Frame(static () => new StackLayout { Orientation = Orientation.Horizontal, Spacing = RhinoLayout.Spacing(RhinoLayout.SpacingType.Table).Width })
         let selected = from row in latest from held in picked.ValueIO select held.Filter(at => at < row.Colors.Count)
+        let removable = from row in latest from held in selected select held.Filter(_ => row.Colors.Count > 1).Map(index => (Row: row, Index: index))
         let shown =
             from row in latest
-            from held in atomicIO(() => pickers.Value)
+            from held in pickers.ValueIO
             from made in toSeq(Range(0, row.Colors.Count)).Filter(index => !held.ContainsKey(index))
                 .TraverseM(index => Products.Replace(pickers, index, Swatched(latest, picked, strip, index)).Scoped(owned)).As()
-            from dropped in toSeq(held.Keys).Filter(index => index >= row.Colors.Count).TraverseM(index =>
-                held.Find(index).Traverse(cut => IO.lift(() => strip.Items.Remove(cut.Value.Picker))).As() >> Products.Clear(pickers, index).Scoped(owned)).As()
-            from kept in atomicIO(() => pickers.Value)
+            from dropped in toSeq(held.Keys).Filter(index => index >= row.Colors.Count).TraverseM(index => Products.Clear(pickers, index).Scoped(owned)).As()
+            from kept in pickers.ValueIO
             from colored in row.Colors.Map(static (color, index) => (Color: color, Index: index))
-                .TraverseM(entry => kept.Find(entry.Index).Traverse(picker => picker.Value.Show(Some(entry.Color))).As()).As()
+                .TraverseM(entry => kept.Find(entry.Index).Traverse(swatch => swatch.Value(Some(entry.Color))).As()).As()
             select unit
         let add = new Command<Invoke>.Run(new CommandFace("color-add", "Add Color"), new Invoke.Effect(_ =>
             from row in latest
@@ -125,13 +128,12 @@ public sealed record SwatchesRow(Seq<Color4f> Colors, Func<Edit<Seq<Color4f>>, I
             from chosen in picked.SwapIO(_ => Some(next.Count - 1))
             select unit)) { Enabled = new RowRule(_ => latest.Map(static row => !row.Colors.IsEmpty)) }
         let remove = new Command<Invoke>.Run(new CommandFace("color-remove", "Remove Color"), new Invoke.Effect(_ =>
-            from row in latest
-            from held in selected
-            from removed in held.Traverse(index =>
-                from edited in row.Edited(new Edit<Seq<Color4f>>.Changed(Applies: true, row.Colors.Take(index) + row.Colors.Skip(index + 1)))
-                from chosen in picked.SwapIO(_ => Some(int.Min(index, row.Colors.Count - 2)).Filter(static kept => kept >= 0))
+            from held in removable
+            from removed in held.Traverse(cut =>
+                from edited in cut.Row.Edited(new Edit<Seq<Color4f>>.Changed(Applies: true, cut.Row.Colors.Take(cut.Index) + cut.Row.Colors.Skip(cut.Index + 1)))
+                from chosen in picked.SwapIO(_ => Some(int.Min(cut.Index, cut.Row.Colors.Count - 2)))
                 select unit).As()
-            select unit)) { Enabled = new RowRule(_ => selected.Map(static at => at.IsSome)) }
+            select unit)) { Enabled = new RowRule(_ => removable.Map(static cut => cut.IsSome)) }
         from pair in CommandRows.AddRemove(add, remove, scope)
         from body in Containers.Frame(() => new StackLayout(new StackLayoutItem(pair.Control, HorizontalAlignment.Left), new StackLayoutItem(strip, HorizontalAlignment.Stretch)) {
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -139,19 +141,19 @@ public sealed record SwatchesRow(Seq<Color4f> Colors, Func<Edit<Seq<Color4f>>, I
         select new RowCells(body, shown.Bind(_ => pair.Refresh)) {
             Menu = [[Values.Named(
                 from row in latest from at in selected select at.Bind(index => row.Colors.At(index)),
-                edit => from row in latest
-                        from at in selected
-                        from sent in at.Traverse(index => row.Edited(edit.Mapped(color => row.Colors.Map((held, place) => place == index ? color : held)))).As()
-                        select unit)]],
+                edit => from at in selected from sent in at.Traverse(index => Recolored(latest, index, edit)).As() select unit)]],
         };
 
-    private static IO<(ColorPicker Picker, Func<Option<Color4f>, IO<Unit>> Show)> Swatched(IO<SwatchesRow> latest, Atom<Option<int>> picked, StackLayout strip, int index) =>
+    private static IO<Func<Option<Color4f>, IO<Unit>>> Swatched(IO<SwatchesRow> latest, Atom<Option<int>> picked, StackLayout strip, int index) =>
         from picker in use(static () => new ColorPicker { AllowAlpha = true })
-        from show in Values.Bound(picker, Values.Colored(picker), static _ => true, Some(Values.Closed(picker)), None,
-            edit => latest.Bind(row => row.Edited(edit.Mapped(next => row.Colors.Map((kept, at) => at == index ? next : kept)))))
+        from show in Values.Bound(picker, Values.Colored(picker), static _ => true, Some(Values.Closed(picker)), None, edit => Recolored(latest, index, edit))
         from focused in Subscriptions.On<EventArgs>(h => picker.GotFocus += h, h => picker.GotFocus -= h).Attach(_ => picked.SwapIO(_ => Some(index)).Map(unit))
-        from placed in IO.lift(() => strip.Items.Add(picker))
-        select (Picker: picker, Show: show);
+        let item = new StackLayoutItem { Control = picker }
+        from placed in IO.lift(() => strip.Items.Add(item)) >> Products.Released(() => strip.Items.Remove(item))
+        select show;
+
+    private static IO<Unit> Recolored(IO<SwatchesRow> latest, int index, Edit<Color4f> edit) =>
+        latest.Bind(row => row.Edited(edit.Mapped(color => row.Colors.Map((held, at) => at == index ? color : held))));
 }
 
 public sealed record GradientRow(ColorRamp Ramp, Func<Edit<ColorRamp>, IO<Unit>> Edited) : IRow<GradientRow> {
@@ -176,18 +178,21 @@ public sealed record GradientRow(ColorRamp Ramp, Func<Edit<ColorRamp>, IO<Unit>>
         from dragged in Surfaces.Dragged(strip, at => RampShown.Position(at, strip.Width), edit => Positioned(latest, strip, edit) >> shown)
         from pressed in Subscriptions.On<MouseEventArgs>(h => strip.MouseDown += h, h => strip.MouseDown -= h).Attach(args =>
             from row in latest
-            let picked = args.Buttons is MouseButtons.Primary || !strip.IsMouseCaptured
+            let primary = args.Buttons is MouseButtons.Primary
+            let near = primary || !strip.IsMouseCaptured
                 ? strip.State.Nearest(args.Location, strip.Size).Map(static index => (Current: index, Opening: index))
                 : strip.State.Picked
-            from chosen in strip.Show(strip.State with { Picked = picked })
-            from added in when(picked.IsNone && args.Buttons is MouseButtons.Primary, row.Edited(new Edit<ColorRamp>.Changed(Applies: true, row.Ramp.Added(RampShown.Position(args.Location, strip.Width))))).As()
+            let added = Conversions.Present(near.IsNone && primary, RampShown.Position(args.Location, strip.Width)).Map(row.Ramp.Added)
+            from chosen in strip.Show(strip.State with { Picked = near | added.Map(static placed => (Current: placed.Index, Opening: placed.Index)) })
+            from edited in added.Traverse(placed => row.Edited(new Edit<ColorRamp>.Changed(Applies: true, placed.Ramp))).As()
             from redrawn in shown
             select unit)
         from keyed in Subscriptions.Inline<KeyEventArgs>(h => strip.KeyDown += h, h => strip.KeyDown -= h).Attach(args =>
             when(args.Key is Keys.Delete or Keys.Backspace,
                 from row in latest
-                from removed in strip.State.Picked.Bind(picked => row.Ramp.Removed(picked.Current)).Traverse(next => row.Edited(new Edit<ColorRamp>.Changed(Applies: true, next))).As()
-                from cleared in strip.Show(strip.State with { Picked = None })
+                let removed = strip.State.Chosen(row.Ramp).Bind(held => row.Ramp.Removed(held.At))
+                from cleared in strip.Show(strip.State with { Picked = strip.State.Picked.Filter(_ => removed.IsNone) })
+                from edited in removed.Traverse(next => row.Edited(new Edit<ColorRamp>.Changed(Applies: true, next))).As()
                 from handled in IO.lift(() => { args.Handled = true; })
                 from redrawn in shown
                 select unit).As())
