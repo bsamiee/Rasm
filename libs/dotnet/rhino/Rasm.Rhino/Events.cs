@@ -13,7 +13,7 @@ namespace Rasm.Rhino;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum MouseEventKind { Move, EndMove, Down, EndDown, Up, EndUp, DoubleClick, Enter, Hover, Leave }
+public enum MouseEventKind { Move = 0, EndMove = 1, Down = 2, EndDown = 3, Up = 4, EndUp = 5, DoubleClick = 6, Enter = 7, Hover = 8, Leave = 9 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
