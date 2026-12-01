@@ -88,7 +88,10 @@ public sealed record ListRow<TItem, TKey>(IterableNE<ListColumn<TItem>> Columns,
             static _ => false, None, Some(first.Selected), edit => latest.Bind(current => current.Picked(edit)))
         from editing in Subscriptions.On<GridViewCellEventArgs>(h => grid.CellEdited += h, h => grid.CellEdited -= h).Attach(args =>
             from current in latest
-            from committed in RowItem<TItem>.Of(args.Item).Traverse(node => current.Edited(new Edit<Seq<TItem>>.Changed(Applies: true, Lists.Replaced(current.Key, current.Branches, current.Items, node.Row)))).As()
+            from committed in RowItem<TItem>.Of(args.Item)
+                .Map(node => Lists.Replaced(current.Key, current.Branches, current.Items, node.Row))
+                .Filter(items => items != current.Items)
+                .Traverse(items => current.Edited(new Edit<Seq<TItem>>.Changed(Applies: true, items))).As()
             select unit)
         from expanding in Subscriptions.Merged(
                 Subscriptions.On<TreeGridViewItemEventArgs>(h => grid.Expanded += h, h => grid.Expanded -= h),
