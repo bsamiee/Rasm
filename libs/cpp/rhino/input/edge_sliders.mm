@@ -44,10 +44,13 @@ auto EdgeSlide<Geometry, Slider>::pick(const ON_3dPoint& point, bool across) con
     double edge_length{};
     double offset{};
     const ON_3dPoint closest = slider_.ClosestPickPoint(point, across, positive, edge_length, offset);
-    return closest.IsValid()
-               ? std::expected<RasmRhinoEdgeSliderPick, Refusal>{RasmRhinoEdgeSliderPick{
-                     .point = std::bit_cast<RasmRhinoPoint>(closest), .edge_length = edge_length, .offset = offset, .side = positive ? RasmRhinoSlideSidePositive : RasmRhinoSlideSideNegative}}
-               : std::unexpected{Refusal::Declined};
+    return closest.IsValid() ? std::expected<RasmRhinoEdgeSliderPick, Refusal>{RasmRhinoEdgeSliderPick{
+                                   .point = std::bit_cast<RasmRhinoPoint>(closest),
+                                   .edge_length = edge_length,
+                                   .offset = offset,
+                                   .side = positive ? RasmRhinoSlideSidePositive : RasmRhinoSlideSideNegative,
+                               }}
+                             : std::unexpected{Refusal::Declined};
 }
 
 template <typename Geometry, typename Slider>

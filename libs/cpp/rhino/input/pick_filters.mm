@@ -54,8 +54,10 @@ namespace {
 auto add_filter(const std::shared_ptr<State>& state, RasmRhinoPickRules rules, std::optional<RasmRhinoPickFilterCallbacks> callbacks) -> std::expected<RasmRhinoPickFilterHandle, Refusal> {
     return state->pick_filters
         .add([&state, rules, callbacks](RasmRhinoHandle handle) {
-            return PickFilter{.registration = callbacks.transform([](RasmRhinoPickFilterCallbacks registered) { return Registration{registered}; }),
-                              .filter = std::make_unique<DefinedPickFilter>(state, handle, rules)};
+            return PickFilter{
+                .registration = callbacks.transform([](RasmRhinoPickFilterCallbacks registered) { return Registration{registered}; }),
+                .filter = std::make_unique<DefinedPickFilter>(state, handle, rules),
+            };
         })
         .transform([](RasmRhinoHandle handle) { return RasmRhinoPickFilterHandle{.handle = handle}; });
 }
