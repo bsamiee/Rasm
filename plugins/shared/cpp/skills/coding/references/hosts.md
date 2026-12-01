@@ -20,7 +20,7 @@ Families are configure presets of `CMakePresets.json` whose vcpkg triplet `.conf
 
 - Workflow presets serve a member when they disable no package a `REQUIRED` call of it or a member it links names (`@rasm/nx-cmake`)
 - Members default to the first serving preset whose binary dir the workspace holds, and their cached Nx targets take those alone
-- Members return before `project()` under `if(CMAKE_DISABLE_FIND_PACKAGE_<P> OR ...)` over each package their `REQUIRED` calls name, as configure refuses a `REQUIRED` call naming a disabled package
+- Members return before `project()` under `if(CMAKE_DISABLE_FIND_PACKAGE_<P> OR ...)` over each package their calls and linked members require, as configure refuses either
 - Members leave `CMAKE_FIND_REQUIRED` unset, and find a package one platform needs through a call without `REQUIRED` read through `<P>_FOUND`, as the plugin reads `REQUIRED` per call
 - Suites return before `project()` when the member they link is no target, as the root adds them after every member
 - Suites call `find_package(Catch2 REQUIRED)` behind that guard, so a preset disabling `Catch2` serves no suite
