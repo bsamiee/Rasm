@@ -550,8 +550,7 @@ public static unsafe class Hosts {
             from state in binding.Read
             from tolerances in IO.lift(scope.Document.Match(Some: static doc => doc, None: static () => Conversions.Required(RhinoDoc.ActiveDoc)).Map(Space.Model.Read))
             from presence in binding.Presence
-            from declared in Declare(state, tolerances, definition)
-            select declared
+            select Declare(state, tolerances, definition)
                 .Map((parameter, position) => parameter.Measure.Components.Map((component, at) => Field(binding, parameter, component, at, tolerances) with {
                     Enabled = Conversions.Present(!presence.Enabled || presence.Locked.Exists(locked => locked == position), new RowRule(static _ => IO.pure(value: false))),
                 }))
@@ -600,10 +599,9 @@ public static unsafe class Hosts {
     public static IO<T> Prompt<T>(RhinoDoc doc, T initial, Func<WidgetState<T>, Widget> definition) where T : notnull =>
         Getters.Stages<T, T>(initial, (state, transitions) =>
             from tolerances in IO.lift(() => Space.Model.Read(doc))
-            from declared in Declare(state, tolerances, definition)
             from step in Getters.Choice(doc, new GetterRequest<GetOption, StageStep<T, T>>(Finished) {
                 Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<T, T>>(None, transitions.Done(state))) },
-                Options = declared.Bind(parameter => parameter.Measure.Components.Map((component, at) =>
+                Options = Declare(state, tolerances, definition).Bind(parameter => parameter.Measure.Components.Map((component, at) =>
                     OptionSpecs.Of(parameter.Captioned(at), Typed(parameter.Measure, component), parameter.Values[at], value => parameter.With(at, value).Match(Succ: transitions.Advance, Fail: transitions.Retry)))),
             })
             select step);
@@ -635,9 +633,10 @@ public static unsafe class Hosts {
 
     // --- [DECLARATIONS]
 
-    public static IO<Seq<DeclaredParameter<T>>> Declare<T>(T state, UnitsAndTolerances tolerances, Func<WidgetState<T>, Widget> definition) where T : notnull =>
-        (from values in use(static () => new Pool<double>())
-         let declarations = new Declarations<T>(state, tolerances, held: false, refused: None, values, _ => (uint)values.Rows.Length)
-         from widget in IO.lift(() => definition(declarations.State))
-         select declarations.Parameters).Bracket();
+    public static Seq<DeclaredParameter<T>> Declare<T>(T state, UnitsAndTolerances tolerances, Func<WidgetState<T>, Widget> definition) where T : notnull {
+        using Pool<double> values = new();
+        Declarations<T> declarations = new(state, tolerances, held: false, refused: None, values, _ => (uint)values.Rows.Length);
+        _ = definition(declarations.State);
+        return declarations.Parameters;
+    }
 }

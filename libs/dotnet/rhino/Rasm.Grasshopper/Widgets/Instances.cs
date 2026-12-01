@@ -194,7 +194,7 @@ internal sealed class WidgetInstances<TState>(
         from known in IO.lift(() => declarations.TryGetValue(row, out StrongBox<Seq<DeclaredParameter<TState>>>? kept) ? Some(kept.Value) : None)
         from declared in known.Match(Some: static found => IO.pure(found), None: () =>
             from document in IO.lift(Conversions.Required(RhinoDoc.ActiveDoc))
-            from fresh in Hosts.Declare(row.State, Space.Model.Read(document), definition)
+            let fresh = Hosts.Declare(row.State, Space.Model.Read(document), definition)
             from kept in IO.lift(() => declarations.AddOrUpdate(row, new StrongBox<Seq<DeclaredParameter<TState>>>(fresh)))
             select fresh)
         select declared;
