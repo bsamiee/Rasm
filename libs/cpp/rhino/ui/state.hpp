@@ -30,7 +30,7 @@ public:
     auto operator=(Focusable&&) -> Focusable& = delete("a focusable object is a UI object Rhino holds at its address");
     virtual ~Focusable() = default;
 
-    virtual auto enter(CRhinoDoc& document, bool forward, FocusReason reason) -> bool = 0;
+    virtual auto enter(CRhinoDoc& document, bool forward, FocusReason reason, display::Clock::time_point now) -> bool = 0;
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -157,20 +157,23 @@ public:
 
     auto AcceptsKeyboardFocus() const -> bool override;
 
-    auto enter(CRhinoDoc& document, bool forward, FocusReason reason) -> bool override;
+    auto enter(CRhinoDoc& document, bool forward, FocusReason reason, display::Clock::time_point now) -> bool override;
 
-    [[nodiscard]] virtual auto targets() const -> std::vector<Target> = 0;
+    virtual auto targets() const -> std::vector<Target> = 0;
 
-    [[nodiscard]] virtual auto port_of(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON_4iRect> = 0;
+    virtual auto port_of(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON_4iRect> = 0;
 
 protected:
+    auto overlay() const -> std::shared_ptr<Overlay>;
+
+private:
     auto locate(const CRhinoMouseEventArgs& mouse) const -> std::optional<Part>;
 
-    auto hover(std::optional<Part> hit) -> bool;
+    auto hover(std::optional<Part> hit, display::Clock::time_point now) -> void;
 
-    auto step(const CRhinoMouseEventArgs& mouse, double delta, bool precise) -> void;
+    auto step(const CRhinoMouseEventArgs& mouse, double delta, bool precise, display::Clock::time_point now) -> void;
 
-    auto take(CRhinoDoc& document, Part part, FocusReason reason) -> void;
+    auto take(CRhinoDoc& document, Part part, FocusReason reason, display::Clock::time_point now) -> void;
 
     std::weak_ptr<Overlay> overlay_;
     std::optional<Part> hovered_;
@@ -197,11 +200,11 @@ public:
 
     auto attach(RasmRhinoHandle list) -> std::expected<void, Refusal>;
 
-    auto detach(RasmRhinoHandle list) -> void;
+    auto detach(RasmRhinoHandle list, display::Clock::time_point now) -> void;
 
-    [[nodiscard]] auto shows(const CRhinoViewport& viewport) const -> bool;
+    auto shows(const CRhinoViewport& viewport) const -> bool;
 
-    [[nodiscard]] auto list_of(RasmRhinoHandle list) const -> std::shared_ptr<display::List>;
+    auto list_of(RasmRhinoHandle list) const -> std::shared_ptr<display::List>;
 
     std::weak_ptr<display::State> display;
     Binding binding;
@@ -218,19 +221,20 @@ public:
 
 class Attachment final : public display::Host {
 public:
-    Attachment(RasmRhinoHandle list, std::shared_ptr<Overlay> overlay) noexcept;
+    Attachment(RasmRhinoHandle list, std::shared_ptr<Overlay> overlay, input::Now& clock) noexcept;
     Attachment(const Attachment&) = delete("an attachment detaches its list once");
     Attachment(Attachment&&) = delete("an attachment detaches its list once");
     auto operator=(const Attachment&) -> Attachment& = delete("an attachment detaches its list once");
     auto operator=(Attachment&&) -> Attachment& = delete("an attachment detaches its list once");
     ~Attachment() override;
 
-    [[nodiscard]] auto shows(const CRhinoViewport& viewport) const -> bool override;
+    auto shows(const CRhinoViewport& viewport) const -> bool override;
 
-    [[nodiscard]] auto extends(const CRhinoViewport& viewport) const -> bool override;
+    auto extends(const CRhinoViewport& viewport) const -> bool override;
 
 private:
     std::shared_ptr<Overlay> overlay_;
+    input::Now& clock_;
 };
 
 struct State {
@@ -253,7 +257,8 @@ auto mouse_at(CRhinoViewport& viewport) -> CRhinoMouseEventArgs;
 
 auto run(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Waiting waiting) -> void;
 
-auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, RasmRhinoHandle list, std::expected<input::Held, Refusal> held, std::uint32_t component, double value) -> void;
+auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, RasmRhinoHandle list, std::expected<input::Held, Refusal> held, std::uint32_t component, double value, display::Clock::time_point now)
+    -> void;
 
 auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, RasmRhinoHandle list, std::uint32_t edit, ON_wString text) -> void;
 
@@ -265,9 +270,11 @@ auto layout(Overlay& overlay) -> void;
 
 auto claims(const Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> bool;
 
-auto dismiss(Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> bool;
+auto dismisses(const Overlay& overlay) -> bool;
 
-auto enter_panels(Overlay& overlay, CRhinoDoc& document, bool forward) -> bool;
+auto dismiss(Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> void;
+
+auto enter_panels(const Overlay& overlay, CRhinoDoc& document, bool forward, display::Clock::time_point now) -> bool;
 
 // --- [CELLS]
 
