@@ -100,10 +100,11 @@ internal sealed record Defocus(
         state.Field.Pass(state, input, context, (float)state.Radius.Pixels(context.Extent));
 
     public Fin<Option<PixelPass>> Focal(PixelPass input, PixelExtent extent, float aspect, int power, float cap) =>
-        Bokeh.Focal(input, Aperture, Fringe, extent,
-            aspect > 0f ? new DistanceField.Ellipse(new Vector2(Extent / aspect, Extent), 2f) : new DistanceField.Box(new Vector2(float.PositiveInfinity, Extent), 0f),
-            DistanceField.Frame(extent, extent.Point(Placement.Center) + new Vector2(0.5f), Placement.Rotation), Feather, power, cap)
-            .Map(static pass => Some(pass));
+        from region in aspect > 0f
+            ? DistanceField.Ellipse.Validated(new Vector2(Extent / aspect, Extent), 2f).Map(static DistanceField (ellipse) => ellipse)
+            : new DistanceField.Box(new Vector2(float.PositiveInfinity, Extent), 0f)
+        from focal in Bokeh.Focal(input, Aperture, Fringe, extent, region, DistanceField.Frame(extent, extent.Point(Placement.Center) + new Vector2(0.5f), Placement.Rotation), Feather, power, cap)
+        select Some(focal);
 }
 
 [SmartEnum<string>]

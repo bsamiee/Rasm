@@ -96,9 +96,10 @@ inline auto superellipse(const float2 point, const float2 extent, const float ex
     const float2 direction = length > 0.0f ? metal::abs(point / length) / extent : float2(0.0f, 1.0f / extent.y);
     const float largest = metal::max(direction.x, direction.y);
     const float level = largest * metal::pow(metal::pow(direction.x / largest, exponent) + metal::pow(direction.y / largest, exponent), 1.0f / exponent);
-    const float slope = exponent == 1.0f ? metal::length(1.0f / extent)
-                                         : metal::length(float2(metal::pow(direction.x / level, exponent - 1.0f) / extent.x, metal::pow(direction.y / level, exponent - 1.0f) / extent.y));
-    return (length * level - 1.0f) / slope;
+    const float scaled = length * level - 1.0f;
+    return exponent < 1.0f    ? scaled / level
+           : exponent == 1.0f ? scaled / metal::length(1.0f / extent)
+                              : scaled / metal::length(float2(metal::pow(direction.x / level, exponent - 1.0f) / extent.x, metal::pow(direction.y / level, exponent - 1.0f) / extent.y));
 }
 
 inline auto smooth_minimum(const float first, const float second, const float smoothing) -> float {
