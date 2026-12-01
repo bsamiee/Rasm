@@ -20,6 +20,18 @@ Checks:
     - performance-*
     - portability-*
     - readability-*
+    # Aliases register the check they redirect to again, so its matchers run twice per unit
+    - -cppcoreguidelines-avoid-c-arrays
+    - -cppcoreguidelines-c-copy-assignment-signature
+    - -cppcoreguidelines-explicit-constructor
+    - -cppcoreguidelines-explicit-virtual-functions
+    - -cppcoreguidelines-macro-to-enum
+    - -cppcoreguidelines-noexcept-destructor
+    - -cppcoreguidelines-noexcept-move-operations
+    - -cppcoreguidelines-noexcept-swap
+    - -cppcoreguidelines-non-private-member-variables-in-classes
+    - -cppcoreguidelines-use-default-member-init
+    - -performance-faster-string-find
     # Binary numeric functions can require matching operand types
     - -bugprone-easily-swappable-parameters
     # Test expectations and formula coefficients use literals
