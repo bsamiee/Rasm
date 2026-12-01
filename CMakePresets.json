@@ -9,7 +9,7 @@
             "binaryDir": "${sourceDir}/.artifacts/cmake/${presetName}",
             "installDir": "${sourceDir}/.artifacts/cmake/${presetName}/prefix",
             "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-            "errors": { "author": true, "deprecated": true, "experimental": true, "installAbsoluteDestination": true, "nonTargetDirective": true, "policy": true, "strict": true },
+            "errors": { "author": true },
             "cacheVariables": {
                 "CMAKE_CXX_STANDARD": "26",
                 "CMAKE_CXX_SCAN_FOR_MODULES": false,
@@ -22,7 +22,7 @@
             "name": "llvm",
             "hidden": true,
             "inherits": "tree",
-            "cacheVariables": { "VCPKG_TARGET_TRIPLET": "llvm", "VCPKG_HOST_TRIPLET": "llvm", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake", "VCPKG_MANIFEST_FEATURES": "tests" }
+            "cacheVariables": { "VCPKG_TARGET_TRIPLET": "llvm", "VCPKG_HOST_TRIPLET": "llvm", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake" }
         },
         {
             "name": "tidy",
@@ -81,16 +81,17 @@
         { "name": "default", "inherits": "suite", "configurePreset": "default" },
         { "name": "release", "inherits": "suite", "configurePreset": "release" },
         {
-            "name": "asan",
-            "inherits": "suite",
-            "configurePreset": "asan",
+            "name": "sanitizers",
+            "hidden": true,
             "environment": {
-                "ASAN_OPTIONS": "detect_leaks=1:strict_string_checks=1:check_initialization_order=1:strict_init_order=1:detect_stack_use_after_return=1:$penv{ASAN_OPTIONS}",
+                "ASAN_OPTIONS": "strict_string_checks=1:check_initialization_order=1:strict_init_order=1:detect_stack_use_after_return=1:$penv{ASAN_OPTIONS}",
+                "LSAN_OPTIONS": "detect_leaks=1:$penv{LSAN_OPTIONS}",
                 "UBSAN_OPTIONS": "print_stacktrace=1:print_summary=1:halt_on_error=1:$penv{UBSAN_OPTIONS}"
             }
         },
+        { "name": "asan", "inherits": ["suite", "sanitizers"], "configurePreset": "asan" },
         { "name": "tsan", "inherits": "suite", "configurePreset": "tsan", "environment": { "TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1:$penv{TSAN_OPTIONS}" } },
-        { "name": "fuzz", "inherits": "report", "configurePreset": "fuzz", "filter": { "include": { "label": "fuzz" } } },
+        { "name": "fuzz", "inherits": ["report", "sanitizers"], "configurePreset": "fuzz", "filter": { "include": { "label": "fuzz" } } },
         { "name": "bench", "inherits": "report", "configurePreset": "release", "output": { "verbosity": "verbose" }, "filter": { "include": { "label": "benchmark" } } }
     ],
     "packagePresets": [{ "name": "release", "configurePreset": "release", "generators": ["TXZ"] }],

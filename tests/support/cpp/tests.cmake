@@ -1,6 +1,6 @@
 # --- [CTEST] ----------------------------------------------------------------------------
 
-# --- [COMPILE_FAILURE_TESTS]
+# --- [REJECT_TESTS]
 
 function(add_reject_tests name)
     cmake_parse_arguments(PARSE_ARGV 1 reject "" "SOURCE" "LIBRARIES")
@@ -8,15 +8,13 @@ function(add_reject_tests name)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
     file(STRINGS "${source}" guards REGEX "^#ifdef REJECT_[A-Za-z0-9_]+$")
     add_library(${name} OBJECT "${source}")
+    set_target_properties(${name} PROPERTIES EXPORT_COMPILE_COMMANDS ON)
     target_link_libraries(${name} PRIVATE ${reject_LIBRARIES})
     foreach(guard IN LISTS guards)
         string(REPLACE "#ifdef " "" case "${guard}")
         add_test(
             NAME ${name}-${case}
-            COMMAND
-                sh -c "eval \"$(\"$0\" -t commands -s \"$1\")\" -D${case} -fsyntax-only -Wno-unused-command-line-argument -Xclang -verify -Xclang -verify-ignore-unexpected=note"
-                "${CMAKE_MAKE_PROGRAM}" "$<PATH:RELATIVE_PATH,$<TARGET_OBJECTS:${name}>,${CMAKE_BINARY_DIR}>"
-            WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+            COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${source}" "-DCASE=${case}" "-DCOMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/reject.cmake"
         )
         set_tests_properties(${name}-${case} PROPERTIES LABELS reject)
     endforeach()
@@ -40,11 +38,15 @@ function(add_fuzz_test name)
     target_link_libraries(${name} PRIVATE ${fuzz_LIBRARIES})
 endfunction()
 
-# --- [PACKAGE_CONSUMER_TESTS]
+# --- [CONSUMER_TESTS]
 
 function(add_consumer_test name)
     cmake_parse_arguments(PARSE_ARGV 1 consumer "" "PACKAGE;SOURCE" "")
     set(prefix "${CMAKE_CURRENT_BINARY_DIR}/${name}/prefix")
+    add_test(
+        NAME ${name}-empty
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${prefix}"
+    )
     add_test(
         NAME ${name}-install
         COMMAND "${CMAKE_COMMAND}" --install "${${consumer_PACKAGE}_BINARY_DIR}" --prefix "${prefix}"
@@ -56,6 +58,7 @@ function(add_consumer_test name)
             --build-options "-DCMAKE_TOOLCHAIN_FILE=${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}" "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}" "-DRASM_SANITIZERS=${RASM_SANITIZERS}"
             "-DCMAKE_PREFIX_PATH=${prefix};${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}" --test-command "${CMAKE_CTEST_COMMAND}" --output-on-failure --no-tests=error
     )
-    set_tests_properties(${name}-install PROPERTIES FIXTURES_SETUP ${name})
+    set_tests_properties(${name}-empty PROPERTIES FIXTURES_SETUP ${name}-prefix)
+    set_tests_properties(${name}-install PROPERTIES FIXTURES_REQUIRED ${name}-prefix FIXTURES_SETUP ${name})
     set_tests_properties(${name} PROPERTIES FIXTURES_REQUIRED ${name})
 endfunction()

@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 4.5)
 
+if(NOT CMAKE_DISABLE_FIND_PACKAGE_Catch2)
+    list(APPEND VCPKG_MANIFEST_FEATURES tests)
+endif()
+
 project(rasm LANGUAGES CXX)
 
 # --- [POLICY] ---------------------------------------------------------------------------
@@ -10,11 +14,18 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_LINK_LIBRARIES_ONLY_TARGETS ON)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
-# --- [PACKAGING] ------------------------------------------------------------------------
+# --- [MODULE_PATH] ----------------------------------------------------------------------
 
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake")
-set(CMAKE_PROJECT_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake/package.cmake")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ".config/cmake/triplets/${VCPKG_TARGET_TRIPLET}.cmake" ".config/cmake/triplets/${VCPKG_HOST_TRIPLET}.cmake")
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/.config/cmake" "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/cpp")
+set(CMAKE_PROJECT_INCLUDE package)
+
+# --- [TRIPLETS] -------------------------------------------------------------------------
+
+set_property(
+    DIRECTORY
+    APPEND
+    PROPERTY CMAKE_CONFIGURE_DEPENDS ".config/cmake/triplets/llvm.cmake" ".config/cmake/triplets/${VCPKG_TARGET_TRIPLET}.cmake" ".config/cmake/triplets/${VCPKG_HOST_TRIPLET}.cmake"
+)
 
 # --- [MEMBERS] --------------------------------------------------------------------------
 
@@ -22,7 +33,7 @@ file(GLOB manifests CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "li
 if(NOT CMAKE_DISABLE_FIND_PACKAGE_Catch2)
     enable_testing()
     set(CMAKE_CATCH_DISCOVER_TESTS_DISCOVERY_MODE PRE_TEST)
-    include(.config/cmake/tests.cmake)
+    include(tests)
     file(GLOB suites CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "tests/libs/cpp/*/CMakeLists.txt" "tests/libs/cpp/*/*/CMakeLists.txt")
 endif()
 list(TRANSFORM manifests REPLACE "/CMakeLists.txt$" "" OUTPUT_VARIABLE members)
