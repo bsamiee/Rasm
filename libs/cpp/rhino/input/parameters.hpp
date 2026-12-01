@@ -114,7 +114,7 @@ struct Held {
     ON_3dPoint sampled;
     ON_3dPoint geared;
     std::array<double, 2> gears;
-    std::uint32_t part;
+    std::optional<std::uint32_t> part;
     std::uint32_t document;
     std::uint32_t modifiers;
     bool clamped;
@@ -184,6 +184,8 @@ auto transform_of(const display::List& list, display::Evaluation& evaluation, st
 // --- [VALUES]
 
 auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const CRhinoViewport& viewport, const Pointer& pointer, std::uint32_t document) -> std::expected<Held, Refusal>;
+
+auto press(const std::shared_ptr<display::List>& list, std::span<const std::uint32_t> components, std::uint32_t document) -> std::expected<Held, Refusal>;
 
 auto move(display::List& list, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal>;
 
