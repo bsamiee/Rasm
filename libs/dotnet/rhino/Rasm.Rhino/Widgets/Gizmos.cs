@@ -142,7 +142,7 @@ public static class Gizmos {
 
     public static Widget Polar(Parameter<double> angle, Parameter<double> radius, Plane plane, UnitsAndTolerances units) =>
         (Most: radius.Measure.Components[0].Range.High,
-         Grip: Handles.Grip(new Drag(new Motion.Turn(angle, plane), new Motion.Translate(radius, plane, Axes.X))) with { Readout = Some<Reading>($"{radius}  {angle}") }) switch {
+         Grip: Handles.Grip(new Drag(new Motion.Turn(angle, plane), new Motion.Translate(radius, plane, Axes.X))) with { Readout = Some<Reading>($"{radius}<{angle}") }) switch {
              var (most, grip) =>
                  new Part(new Primitive.Ruler(new Rail(new ArcCurve(new Circle(plane, most)), 0d, Math.Tau), Graduations.Angular(DisplayOf(angle)))) { Role = WidgetRole.Tick }
                  + new Part(new Primitive.Ruler(new Rail(new Primitive.Path(plane.Origin, Place.Polar(plane, most, angle)), 0d, most), Graduations.Linear(units, most))) {
