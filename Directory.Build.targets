@@ -96,13 +96,8 @@
         </MSBuild>
         <ItemGroup>
             <_HostPlatform Include="@(_ReferencedPlatform)" Condition="'@(_ReferencedPlatform)' != '' and $([MSBuild]::IsOSPlatform('%(Identity)'))" />
-        </ItemGroup>
-        <PropertyGroup>
-            <_StatedReferences>;@(_ReferencedPlatform->'%(MSBuildSourceProjectFile)');</_StatedReferences>
-            <_HostedReferences>;@(_HostPlatform->'%(MSBuildSourceProjectFile)');</_HostedReferences>
-        </PropertyGroup>
-        <ItemGroup>
-            <ProjectReference Remove="@(ProjectReference)" Condition="'%(ProjectReference.ReferenceOutputAssembly)' == 'false' and $(_StatedReferences.Contains(';%(ProjectReference.FullPath);')) and !$(_HostedReferences.Contains(';%(ProjectReference.FullPath);'))" />
+            <_UnhostedReference Include="@(_ReferencedPlatform->'%(MSBuildSourceProjectFile)')" Exclude="@(_HostPlatform->'%(MSBuildSourceProjectFile)')" />
+            <ProjectReference Remove="@(_UnhostedReference)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" Condition="'%(ProjectReference.ReferenceOutputAssembly)' == 'false'" />
         </ItemGroup>
     </Target>
 
