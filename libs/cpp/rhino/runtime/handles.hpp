@@ -19,12 +19,13 @@ namespace rasm::rhino {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-inline constinit std::uint32_t pool_serials = 0U;
-
 template <typename Value>
     requires std::is_nothrow_move_constructible_v<Value>
 class Pool {
 public:
+    explicit Pool(std::uint32_t serial) noexcept
+        : serial_{serial} {}
+
     // --- [HANDLES]
 
     struct Entry {
@@ -127,7 +128,7 @@ private:
         return taken;
     }
 
-    std::uint32_t serial_ = pool_serials += 1U;
+    std::uint32_t serial_;
     std::vector<Slot> slots_;
     std::vector<std::uint32_t> vacant_;
 };

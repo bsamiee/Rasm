@@ -39,7 +39,7 @@ struct Subscription {
 
 class State {
 public:
-    explicit State(const ON_UUID& product);
+    State(const ON_UUID& product, std::uint32_t serial);
 
     State(const State&) = delete("watchers Rhino calls read the subscriptions through the pool this state shares");
     State(State&&) = delete("watchers Rhino calls read the subscriptions through the pool this state shares");

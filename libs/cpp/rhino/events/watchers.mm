@@ -751,8 +751,8 @@ auto take(Idle& idle, const Watch& watch) -> std::expected<std::reference_wrappe
 
 // --- [STATE]
 
-State::State(const ON_UUID& product)
-    : product_{std::bit_cast<std::array<std::uint8_t, sizeof(ON_UUID)>>(product)}, subscriptions_{std::make_shared<Pool<Subscription>>()} {
+State::State(const ON_UUID& product, std::uint32_t serial)
+    : product_{std::bit_cast<std::array<std::uint8_t, sizeof(ON_UUID)>>(product)}, subscriptions_{std::make_shared<Pool<Subscription>>(serial)} {
     if (idle_ == nullptr) {
         idle_ = std::make_unique<Idle>().release();
     }

@@ -28,18 +28,24 @@ using Ending = auto (*)(RasmRhinoSession& session, RasmRhinoHandle handle) -> Ra
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto session_of(const ON_UUID& product) -> std::unique_ptr<RasmRhinoSession> {
+    std::uint32_t serial = 0U;
+    const auto next = [&serial] noexcept { return serial += 1U; };
+    return std::make_unique<RasmRhinoSession>(RasmRhinoSession{
+        .widgets = std::make_shared<widgets::State>(product),
+        .grips = std::make_shared<grips::State>(product),
+        .input = std::make_unique<input::State>(input::State{.pick_filters{next()}}),
+        .ui = std::make_shared<ui::State>(),
+        .events = std::make_unique<events::State>(product, next()),
+        .display = std::make_shared<display::State>(display::State{.images{next()}, .lists{next()}, .hosts{next()}, .extents = nullptr}),
+    });
+}
+
 auto open_session(std::uint64_t face_digest, const ON_UUID& product) -> std::expected<std::unique_ptr<RasmRhinoSession>, Refusal> {
     return !::RhinoIsMainThread()                                                                                                                    ? std::unexpected{Refusal::Declined}
            : face_digest != RASM_RHINO_FACE_DIGEST || RhinoSdkVersion() != RHINO_SDK_VERSION || RhinoSdkServiceRelease() < RHINO_SDK_SERVICE_RELEASE ? std::unexpected{Refusal::Unsupported}
            : ON_UuidIsNil(product) ? std::unexpected{Refusal::Invalid}
-                                   : std::expected<std::unique_ptr<RasmRhinoSession>, Refusal>{std::make_unique<RasmRhinoSession>(RasmRhinoSession{
-                                         .widgets = std::make_shared<widgets::State>(product),
-                                         .grips = std::make_shared<grips::State>(product),
-                                         .input = std::make_unique<input::State>(),
-                                         .ui = std::make_shared<ui::State>(),
-                                         .events = std::make_unique<events::State>(product),
-                                         .display = std::make_shared<display::State>(),
-                                     })};
+                                   : std::expected<std::unique_ptr<RasmRhinoSession>, Refusal>{session_of(product)};
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
