@@ -125,14 +125,14 @@ internal sealed record LensProfile(LensDistortion Lens, double Dispersion, LensD
          where state is not { Lens: { K1: 0d, K2: 0d, P1: 0d, P2: 0d, K3: 0d }, Dispersion: 0d }
          select rendering)
         .Traverse(rendering => (state.Dispersion is 0d
-                ? Fin.Succ(Seq(new WarpSample(state.Map(rendering), Vector4.One)))
+                ? Seq(new WarpSample(state.Map(rendering), Vector4.One))
                 : CoordinateMap.Dispersed(context.Integration, state.Lens, state.Dispersion, lens => state.Varied(rendering, lens)))
             .Map(PixelPass (samples) => new PixelPass.Warped(input, samples)))
         .As();
 
     public CoordinateMap Map(Projection.Rectilinear rendering) => Varied(rendering, Lens);
 
-    private CoordinateMap Varied(Projection.Rectilinear rendering, LensDistortion lens) =>
+    private CoordinateMap.Reprojection Varied(Projection.Rectilinear rendering, LensDistortion lens) =>
         Direction.Paired(rendering with { Distortion = lens }, new Projection.Fitted(rendering with { Distortion = Lens }, Fit)) switch {
             var (output, input) => new CoordinateMap.Reprojection(output, input, System.Numerics.Quaternion.Identity, Resampling.Sampling, Resampling.Edges),
         };

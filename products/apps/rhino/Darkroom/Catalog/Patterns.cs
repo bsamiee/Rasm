@@ -63,8 +63,6 @@ internal sealed record Grid(
     GridPattern Pattern, FieldPlacement Placement, ShortSideLength Cell, float Aspect, float Offset, Unicolour LineColor,
     Unicolour CellColor, Unicolour AlternateColor, GeneratedLayer Layer, int Seed)
     : IPixelStage<Grid> {
-    private const uint Stream = 18u;
-
     public Option<ShortSideLength> LineWidth { get; init; }
     public Option<ShortSideLength> Feather { get; init; }
 
@@ -81,7 +79,7 @@ internal sealed record Grid(
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
             new PixelKernel<GridLayer>(new GridLayer {
                 Frame = state.Placement.Frame(context.Extent),
-                Seed = new HashSeed(state.Seed, 0u, Stream).Terms,
+                Seed = new HashSeed(state.Seed, 0u, Stream: 18u).Terms,
                 Pattern = state.Pattern.Code,
                 RowHeight = lattice.RowHeight,
                 BrickWidth = lattice.BrickWidth,

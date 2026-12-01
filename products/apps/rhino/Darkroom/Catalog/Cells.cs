@@ -33,7 +33,10 @@ internal sealed partial class MosaicCell {
                 .Map(PixelPass (means) => new PixelPass.Kernel(new PixelKernel<MosaicCells>(default), [input, means], context.Extent)),
         });
     public static readonly MosaicCell Cellular = new("cellular", static (state, input, context) =>
-        state.Sites.Map(PixelPass (sites) => new PixelPass.Kernel(
+        (VoronoiNoise.TryCreate(
+                NoiseDimensions.Two, NoiseBasis.Perlin.Plain.Noise.Octaves, VoronoiFeature.F1, state.Exponent, state.Randomness, 0f, out VoronoiNoise? noise, out Fault<ImagingReason>? fault)
+            ? new NoiseBasis.Voronoi(noise)
+            : Fin.Fail<NoiseBasis>(fault)).Map(PixelPass (sites) => new PixelPass.Kernel(
             new PixelKernel<MosaicSites>(new MosaicSites {
                 Pitch = (float)state.Size.Pixels(context.Extent), Cells = sites.Terms, Seed = new HashSeed(state.Seed, state.Hold.Period(state.Timing.At(context)), 4u).Terms,
             }),
@@ -102,11 +105,6 @@ internal sealed record Mosaic(MosaicCell Cell, ShortSideLength Size, float Expon
     public static Mosaic Default { get; } = new(
         MosaicCell.Square, ShortSideLength.Create(0.1f * 0.05f * ReferenceFrame.GreaterSide), NoiseBasis.Voronoi.Default.Noise.Exponent, NoiseBasis.Voronoi.Default.Noise.Randomness, 0,
         Timing.Default with { Pace = 0f }, Hold.MinValue);
-
-    public Fin<NoiseBasis> Sites =>
-        VoronoiNoise.TryCreate(NoiseDimensions.Two, NoiseBasis.Perlin.Plain.Noise.Octaves, VoronoiFeature.F1, Exponent, Randomness, 0f, out VoronoiNoise? sites, out Fault<ImagingReason>? fault)
-            ? new NoiseBasis.Voronoi(sites)
-            : fault;
 
     public static Fin<Option<PixelPass>> Pass(Mosaic state, PixelPass input, PassContext context) => state.Cell.Pass(state, input, context).Map(static pass => Some(pass));
 }

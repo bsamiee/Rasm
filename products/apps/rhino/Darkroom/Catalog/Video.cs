@@ -82,7 +82,7 @@ internal sealed record CrtDisplay(
             : input.Through(new CoordinateMap.Planar(
                 Matrix3x2.CreateScale(Vector2.One / Scales, context.Extent.Point(new Vector2(0.5f))), Sampling.Linear, (WrapMode.Black, WrapMode.Black)));
 
-    private PixelPass Rastered(PixelPass input, PassContext context) =>
+    private PixelPass.Positional Rastered(PixelPass input, PassContext context) =>
         new PixelPass.Positional(input, new PositionalOperation.Raster(
             Lines, Interlaced, TelevisionSystem.Ntsc.Frame((float)Timing.At(context).TotalSeconds), Scales, Mask, Pitch.Pixels(context.Extent), MaskStrength, ScanlineDepth));
 
@@ -100,7 +100,6 @@ internal sealed record AnalogVideo(
 
     // --- [STATE]
 
-    private const uint Stream = 2u;
     private const uint NoiseStream = 23u;
     private const uint SnowStream = 24u;
 
@@ -156,7 +155,7 @@ internal sealed record AnalogVideo(
                 Crest = (float)((1d - Fraction((double)WrinkleRate * Now(context))) * height),
                 Bounce = (float)Bounce.Pixels(context.Extent),
                 Lines = Lines,
-                Seed = new HashSeed(Seed, Shot(context), Stream).Terms,
+                Seed = new HashSeed(Seed, Shot(context), Stream: 2u).Terms,
             }) { Taps = taps.Length },
             [table], context.Extent)
         select input.Through(new CoordinateMap.Composed(
@@ -213,7 +212,7 @@ internal sealed record AnalogVideo(
     private static Fin<PixelPass> Rows(PixelPass plane, Fin<ImmutableArray<double>> taps) =>
         taps.Map(PixelPass (kernel) => new PixelPass.Filtered(plane, new ImageFilter.Separable(kernel, [1d], WrapMode.Clamp)));
 
-    private static PixelPass Derivative(PixelPass plane, ImmutableArray<float> weights) =>
+    private static PixelPass.Filtered Derivative(PixelPass plane, ImmutableArray<float> weights) =>
         new PixelPass.Filtered(plane, new ImageFilter.Convolution(weights.Length, 1, weights, WrapMode.Clamp));
 
     private static PixelPass Added(PixelPass plane, PixelPass other, float weight) =>
@@ -221,7 +220,7 @@ internal sealed record AnalogVideo(
 
     // --- [SNOW]
 
-    private PixelPass Snowed(PixelPass input, PassContext context) =>
+    private PixelPass.Positional Snowed(PixelPass input, PassContext context) =>
         new PixelPass.Positional(input, new PositionalOperation.Snow(
             Lines, SnowLength.Pixels(context.Extent), Snow, SnowDensity, Hum, Fraction((double)HumRate * Now(context)), Matrix.Luminance, new HashSeed(Seed, Shot(context), SnowStream)));
 

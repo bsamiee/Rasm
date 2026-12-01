@@ -36,8 +36,6 @@ internal sealed record LutChoice(int Size, float Low, float Span, Gamut Gamut, T
 
 internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceDistribution> Distribution, int Seed) {
     public static ReferenceChoice Default { get; } = new(ReferencePreset.Softbox, Distribution: None, Seed: 0);
-
-    public ReferenceLighting Lighting => Distribution.Map(distribution => distribution.Rolled(Seed)).IfNone(Preset.Lighting);
 }
 
 internal sealed record OutputEdit(OutputBook Book, int Current) {
@@ -142,7 +140,7 @@ internal static class Exports {
                 OptionSpecs.Of(nameof(choice.Seed), OptionType.Integer(0, int.MaxValue), choice.Seed, seed => kit.Advance(choice with { Seed = seed })),
             ],
         }))
-        from pass in IO.lift(chosen.Lighting.Pass(extent, chosen.Seed))
+        from pass in IO.lift(chosen.Distribution.Map(distribution => distribution.Rolled(chosen.Seed)).IfNone(chosen.Preset.Lighting).Pass(extent, chosen.Seed))
         from frame in PassEncoder.Rendered(pass, extent, DarkroomPlugIn.Reported(None))
         let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, frame, ExrChannels.Rgb)], OutputDepth.Float32, OutputTarget.Default.Codec, Some(ChainScene.Working.Gamut), Multipart: false)
         select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));

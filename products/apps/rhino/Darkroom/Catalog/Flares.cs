@@ -146,8 +146,6 @@ internal sealed record LensFlare(
 internal sealed record LightRays(
     float Threshold, float Softness, FlareSource Source, ShortSideLength Size, float Jitter, Unicolour Tint,
     GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<LightRays> {
-    private const uint Stream = 20u;
-
     public static LightRays Default { get; } = new(
         1f, 0.1f, FlareSource.Default, ShortSideLength.Create(0.5f * float.Hypot(ReferenceFrame.GreaterSide, 1f)), 0f, new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d),
         GeneratedLayer.Added, 0, Timing.Default);
@@ -159,15 +157,15 @@ internal sealed record LightRays(
             from tint in RampLight.Table(RampLight.Lights([state.Tint], context.Working), context)
             let rays = state.Marched(new PixelPass.Positional(input, new PositionalOperation.BrightPass(state.Threshold, state.Softness)), tint, source.Anchor, source.Depth, context)
             from spread in Glare.Spread(input, state.Threshold, state.Softness, _ => rays, state.Layer.Mode, 1f,
-                source.Anchor.Projected is 0u ? [] : [new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(rays), Inverted: false)])
+                source.Anchor.Projected is 0u ? [] : [new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some<PixelPass>(rays), Inverted: false)])
             select spread).As()).Map(static staged => staged.Flatten());
 
-    private PixelPass Marched(PixelPass light, PixelPass tint, AnchorTerms anchor, Option<PixelPass> depth, PassContext context) =>
+    private PixelPass.Kernel Marched(PixelPass light, PixelPass tint, AnchorTerms anchor, Option<PixelPass> depth, PassContext context) =>
         float.Truncate(Size * context.Extent.ShortSide) switch {
             var reach => new PixelPass.Kernel(
                 new PixelKernel<RayMarch>(new RayMarch {
                     Anchor = anchor,
-                    Seed = new HashSeed(Seed, BitConverter.SingleToUInt32Bits((float)Timing.At(context).TotalSeconds), Stream).Terms,
+                    Seed = new HashSeed(Seed, BitConverter.SingleToUInt32Bits((float)Timing.At(context).TotalSeconds), Stream: 20u).Terms,
                     Reach = reach,
                     Jitter = Jitter,
                     Gain = float.Exp2(Layer.Exposure),

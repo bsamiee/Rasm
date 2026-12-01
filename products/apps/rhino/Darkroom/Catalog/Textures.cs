@@ -21,8 +21,6 @@ internal sealed record FieldEnvelope(ShortSideLength Width, ShortSideLength Heig
 
 internal sealed record NoiseTexture(
     NoiseSource Noise, FieldPlacement Placement, float Warp, NoiseBasis WarpBasis, Seq<RampStop> Colors, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<NoiseTexture> {
-    private const uint Stream = 12u;
-
     private static readonly Octaves VoronoiOctaves = Octaves.Create(1f, 0.5f, 2f);
     private static readonly Polynomial Smoother = new(0d, 0d, 0d, 10d, -15d, 6d);
 
@@ -149,7 +147,7 @@ internal sealed record NoiseTexture(
                 Noise = state.Noise.Terms(time),
                 WarpBasis = (state.Noise with { Basis = state.WarpBasis }).Terms(time),
                 Frame = state.Placement.Frame(context.Extent),
-                Seed = new HashSeed(state.Seed, 0u, Stream).Terms,
+                Seed = new HashSeed(state.Seed, 0u, Stream: 12u).Terms,
                 Colors = (uint)colors.Samples.Length,
                 Warp = state.Warp,
                 HasVortexShape = state.VortexShape.IsSome.Flag,

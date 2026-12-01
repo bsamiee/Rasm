@@ -5,6 +5,7 @@ using Darkroom.Review;
 using MathNet.Numerics.Integration;
 using Rasm.Metal.Encoding;
 using Rasm.Rhino;
+using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Persistence;
 using Rasm.Rhino.PlugIns;
 using Rhino;
@@ -36,7 +37,7 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
                     ChainSnapshot, ArchivableDictionaries.Json(nameof(ChainState), 5, Some(new RecordUpgrade<ChainState>(ArchivableDictionaries.Json<ChainState>(nameof(ChainState), 4).Decode))), ChainState.Read,
                     static (doc, state) => state.Restored(doc).Map(static _ => unit))),
             }).Bind(static snapshots => snapshots.Register),
-            GuideRoles.Following,
+            Documents.PropertiesChanged.Attach(static args => ChainState.Read(args.Document).Bind(chain => GuideRoles.Requested(args.Document, chain.Needs))),
             RenderHistory.Load,
             Dispatch.Load,
         ],

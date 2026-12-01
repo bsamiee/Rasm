@@ -19,7 +19,7 @@ namespace Darkroom.Queue;
 internal sealed record FlamencoSettings(Uri Manager, int Priority, Option<string> Scripts, Option<Guid> WorkerTag);
 
 internal sealed record FlamencoJob(string Name, string Type, string TypeEtag, int Priority, FlamencoJob.Parameters Settings, Guid? WorkerTag) {
-    public string SubmitterPlatform => "darwin";
+    public string SubmitterPlatform { get; } = "darwin";
 
     internal sealed record Parameters(string Copy, string[] Arguments);
 }

@@ -33,7 +33,6 @@ internal sealed record ParticleField(
     PointCells Cells, int Layers, Angle Heading, float Speed, NoiseBasis Basis, ShortSideLength Eddy, float Evolution, float Depth, float DepthVariation, float Focus, Iris Aperture,
     float Fringe, Duration Shutter, float Fade, bool Covering, Seq<RampStop> Coating, Seq<RampStop> Colors, Blackbody Emission, float Incandescence,
     float Twinkle, float TwinkleRate, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<ParticleField> {
-    private const uint Stream = 15u;
     private const int Band = 16;
     private const int Strata = 4;
     private const double Period = 1 << 24;
@@ -133,7 +132,7 @@ internal sealed record ParticleField(
             Glint = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Terms,
             Cells = Cells.Terms,
             Iris = Aperture.Terms,
-            Seed = new HashSeed(Seed, 0u, Stream).Terms,
+            Seed = new HashSeed(Seed, 0u, Stream: 15u).Terms,
             Velocity = Velocity,
             Time = (float)Timing.At(context).TotalSeconds,
             Shutter = (float)Shutter.TotalSeconds,

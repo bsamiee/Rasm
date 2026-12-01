@@ -115,7 +115,7 @@ internal abstract partial record ToneMapping {
     public abstract Fin<ViewTransform> Transform(PassContext context, Display display);
 
     private static WhiteLevel Whitened(Option<float> stops, Gamut working) =>
-        stops.Match<WhiteLevel>(Some: chosen => new WhiteLevel.Fixed(float.Exp2(chosen)), None: () => new WhiteLevel.Measured(FrameStatistic.White, working));
+        stops.Match<WhiteLevel>(Some: static chosen => new WhiteLevel.Fixed(float.Exp2(chosen)), None: () => new WhiteLevel.Measured(FrameStatistic.White, working));
 
     public sealed record AgXView(Option<AgXLook> Look) : ToneMapping {
         public static AgXView Default { get; } = new(None);

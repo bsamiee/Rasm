@@ -15,8 +15,6 @@ namespace Darkroom.Catalog;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, float Amount, Seq<RampStop> Colors, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<Fog> {
-    private const uint Stream = 13u;
-
     public Option<Length> Attenuation { get; init; }
     public Option<Length> Cutoff { get; init; }
     public Option<ShortSideLength> Diffusion { get; init; }
@@ -52,7 +50,7 @@ internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, flo
                 Lens = lens.Terms,
                 Noise = state.Noise.Terms((float)state.Timing.At(context).TotalSeconds),
                 Frame = FieldPlacement.Default.Frame(context.Extent),
-                Seed = new HashSeed(state.Seed, 0u, Stream).Terms,
+                Seed = new HashSeed(state.Seed, 0u, Stream: 13u).Terms,
                 Start = (float)state.Start.Meters,
                 Attenuation = (float)attenuation.Meters,
                 Cutoff = state.Cutoff.Map(static cutoff => (float)cutoff.Meters).IfNone(float.PositiveInfinity),
@@ -72,8 +70,6 @@ internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, flo
 internal sealed record Starfield(
     FieldPlacement Placement, NoiseBasis Stars, ShortSideLength StarScale, ShortSideLength StarRadius, Seq<RampStop> StarColors, float StarExposure, float Twinkle, float TwinkleRate,
     NoiseSource Nebula, float NebulaDensity, Seq<RampStop> NebulaColors, float NebulaExposure, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<Starfield> {
-    private const uint Stream = 14u;
-
     public static Starfield Default { get; } = new(
         FieldPlacement.Default, new NoiseBasis.Voronoi(VoronoiNoise.Create(NoiseDimensions.Three, Octaves.Create(2.56f, 0.165441f, 2.6f), VoronoiFeature.F1, 0.4f, 1f, 1f)),
         ShortSideLength.Create(0.1f), ShortSideLength.Create(0.1f), Presets.Grayscale, 0f, 0f, 0f,
@@ -91,7 +87,7 @@ internal sealed record Starfield(
                 Glint = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Terms,
                 Nebula = state.Nebula.Terms(time),
                 Frame = state.Placement.Frame(context.Extent),
-                Seed = new HashSeed(state.Seed, 0u, Stream).Terms,
+                Seed = new HashSeed(state.Seed, 0u, Stream: 14u).Terms,
                 StarColors = (uint)stars.Samples.Length,
                 StarScale = state.StarScale,
                 StarRadius = state.StarRadius,

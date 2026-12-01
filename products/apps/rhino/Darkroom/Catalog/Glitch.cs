@@ -41,8 +41,6 @@ internal sealed record CodecDamage(int Quality, JpegColor ColorType, int Generat
 internal sealed record Glitch(
     ShortSideLength BlockWidth, ShortSideLength BlockHeight, float BlockDensity, ShortSideLength TearPeriod, float Split, Angle SplitDirection, float SplitJitter, float Slide,
     VideoStandard Matrix, float LumaCorruption, float ChromaCorruption, WrapMode Wrap, int Seed, Timing Timing, Hold Hold) : IPixelStage<Glitch> {
-    private const uint Stream = 3u;
-
     public static Glitch Default { get; } = new(
         ShortSideLength.Create(1f / (5f * 0.1f)), ShortSideLength.Create(1f / 5f), 0f, ShortSideLength.Create(MathF.Tau / 20f), 0f, Angle.Zero, 0f, 0f, VideoStandard.Rec601, 0f, 0f,
         WrapMode.Periodic, 0, Timing.Default, Hold.MinValue);
@@ -126,5 +124,5 @@ internal sealed record Glitch(
 
     private Vector2 Block(PixelExtent extent) => new((float)BlockWidth.Pixels(extent), (float)BlockHeight.Pixels(extent));
 
-    private SeedTerms Field(PassContext context) => new HashSeed(Seed, Hold.Period(Timing.At(context)), Stream).Terms;
+    private SeedTerms Field(PassContext context) => new HashSeed(Seed, Hold.Period(Timing.At(context)), Stream: 3u).Terms;
 }

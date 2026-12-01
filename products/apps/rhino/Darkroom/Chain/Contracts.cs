@@ -102,9 +102,6 @@ internal static class GuideRoles {
 
     // --- [REQUESTS]
 
-    public static IO<Unit> Following =>
-        Documents.PropertiesChanged.Attach(static args => ChainState.Read(args.Document).Bind(chain => Requested(args.Document, chain.Needs)));
-
     public static IO<Seq<GuideRole>> Filled(RhinoDoc doc, Seq<GuideRole> roles) =>
         Listed(doc).Map(listed => roles.Filter(role => !role.OnRequest || listed.Contains(RenderWindow.ChannelId(role.Channel))));
 

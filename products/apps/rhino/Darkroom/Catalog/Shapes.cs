@@ -67,7 +67,7 @@ internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
 
     public Fin<PixelPass> Layer(DistanceField field, PassContext context, int seed) =>
         FieldPlacement.Default.Frame(context.Extent) switch {
-            var frame => Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), frame, context, new HashSeed(seed, 0u, Shapes.Stream)),
+            var frame => Layer(new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), frame, context, new HashSeed(seed, 0u, Stream: 16u)),
         };
 
     public Fin<PixelPass> Layer(PixelPass distances, Matrix3x2 frame, PassContext context, HashSeed seed) =>
@@ -80,8 +80,6 @@ internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
 }
 
 internal sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, float Progress, ShapeStyle Style, GeneratedLayer Layer, int Seed) : IPixelStage<Shapes> {
-    public const uint Stream = 16u;
-
     public Option<ShapeOperation> Operation { get; init; }
     public Option<ShortSideLength> Smoothing { get; init; }
 
@@ -100,15 +98,13 @@ internal sealed record Shapes(ShapePrimitive First, ShapePrimitive Second, float
 internal sealed record Lightning(
     FieldPlacement Placement, ShortSideLength Length, ShortSideLength Thickness, int Depth, float Displacement, int Branches, float Reach, Angle Spread, float Taper, float Speed,
     ShapeStyle Style, GeneratedLayer Layer, int Seed, Timing Timing, Hold Hold) : IPixelStage<Lightning> {
-    private const uint Stream = 17u;
-
     public static Lightning Default { get; } = new(
         FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(0.01f / (5f - (4.5f * 0.5f)) * ReferenceFrame.GreaterSide), (int)BoltLimit.Levels, 0.5f, 3, 0.4f,
         Angle.FromRadians(0.5d), 0.5f, 1f / 0.05f, ShapeStyle.Default, GeneratedLayer.Added with { Exposure = 3f }, 0, Timing.Default, Hold.Create(Duration.FromMilliseconds(50)));
 
     public static Fin<Option<PixelPass>> Pass(Lightning state, PixelPass input, PassContext context) =>
         from vertices in PixelExtent.Validated((1 << (int)BoltLimit.Levels) + 1, 1 + state.Branches)
-        let seed = new HashSeed(state.Seed, 0u, Stream)
+        let seed = new HashSeed(state.Seed, 0u, Stream: 17u)
         let frame = state.Placement.Frame(context.Extent)
         let path = new PixelPass.Kernel(
             new PixelKernel<BoltPath>(new BoltPath {

@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Darkroom.Chain;
 using Darkroom.Output;
+using Foundation;
 using Rasm.Imaging.Pixels;
 using Rasm.Rhino;
 using Rasm.Rhino.Commands;
@@ -16,6 +18,8 @@ using Rhino;
 using Rhino.Commands;
 using Rhino.Render;
 using Thinktecture.Text.Json.Serialization;
+
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
 
 namespace Darkroom.Queue;
 
@@ -115,6 +119,19 @@ internal sealed record ProgressRecord(Option<string> Job, int ProcessId, Instant
 
 }
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
+internal static partial class SafeNativeMethods {
+    [LibraryImport("/usr/lib/libSystem.B.dylib", SetLastError = true)]
+    private static partial int getrusage(int who, Span<long> usage);
+
+    internal static Fin<long> PeakResident() {
+        Span<long> usage = stackalloc long[18];
+        (int status, long peak) = (getrusage(0, usage), usage[4]);
+        return Fault.Unless(status is 0, DarkroomReason.Failed, Marshal.GetLastPInvokeError()).Map(_ => peak);
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class QueueRuns {
@@ -134,14 +151,25 @@ internal static partial class QueueRuns {
                       from rendered in (from beat in Heartbeat(context, settings.Heartbeat)
                                         from frames in Frames(context, doc, batch, held, resumed.IsNone && settings.SampleEstimate && batch.Entries.Count > 1)
                                         select frames).Bracket() switch {
-                                            var run => settings.KeepAwake ? MachinePower.HeldAwake(run) : run,
+                                            var run => settings.KeepAwake
+                                                ? (from activity in use(
+                                                       IO.lift(static () => NSProcessInfo.ProcessInfo.BeginActivity(NSActivityOptions.UserInitiated, Session.Activities.Name)),
+                                                       static activity => NSProcessInfo.ProcessInfo.EndActivity(activity))
+                                                   from value in run
+                                                   select value).Bracket()
+                                                : run,
                                         }
                       from closed in Closed(context, held, began, RunEnd.Succeeded, static (record, elapsed) => new QueueEvent.Complete(record.Completed, elapsed))
                       select rendered)
                  .Catch(error => (Stopping(error)
                      ? Closed(context, held, began, RunEnd.Stopped, static (record, _) => new QueueEvent.Stopped(record.Completed))
                      : Closed(context, held, began, RunEnd.Failed, (_, _) => new QueueEvent.Failed(error))) >> IO.fail<Unit>(error))
-                 .Bind(_ => when(settings.ShutDownAfterSuccess, MachinePower.ShutDown).As())
+                 .Bind(_ => when(
+                     settings.ShutDownAfterSuccess,
+                     use(IO.lift(static () => Conversions.Required(Process.Start(
+                             new ProcessStartInfo("osascript", ["-e", "delay 60", "-e", """tell application "System Events" to shut down"""]) { UseShellExecute = false, CreateNoWindow = true }))))
+                         .Map(static _ => unit)
+                         .Bracket()).As())
          select unit).Bracket().Fork().Bind(static forked => forked.Await);
 
     public static bool Stopping(Error error) =>
