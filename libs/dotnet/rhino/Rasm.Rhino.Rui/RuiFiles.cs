@@ -209,7 +209,7 @@ internal static class RuiFiles {
 
     private static Fin<Func<Guid, XElement>> Button(Guid file, Translations text, Command<Macro> command) =>
         Press(command) switch {
-            var (face, pressed) => Fault.Unless(command.Enabled.IsNone && pressed.ForAll(static run => run.Enabled.IsNone && run.Marked.IsNone), RhinoReason.Unsupported, face.Name)
+            var (face, pressed) => Fault.Unless(command.Enabled.IsNone && (pressed.ToSeq() + pressed.Bind(static run => run.Alternate).ToSeq()).ForAll(static run => run.Enabled.IsNone && run.Marked.IsNone), RhinoReason.Unsupported, face.Name)
                 .Map(_ => (Func<Guid, XElement>)(id => new XElement("tool_bar_item",
                     new XAttribute("guid", id),
                     face.Presented.ToSeq().Bind(static display => Seq(new XAttribute("button_display_mode", display.Key), new XAttribute("display_style_from_parent", bool.FalseString))),
