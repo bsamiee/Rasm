@@ -99,14 +99,14 @@ internal static class Filters {
         from written in Render(scope, () => tiles.Fold(CIImage.ClearImage, static (atlas, tile) => tile.CreateByCompositingOverImage(atlas)), destination, flipped: true)
         select written;
 
-    private static Fin<NSFont> Fitted(GlyphFont font, Seq<string> elements, int side) =>
+    private static Fin<NSFont> Fitted(string font, Seq<string> elements, int side) =>
         from nominal in Sized(font, side)
         let most = elements.Fold((Width: 1d, Height: 1d), (held, element) =>
             new NSAttributedString(element, new NSStringAttributes { Font = nominal }).GetSize() switch { var size => (double.Max(held.Width, size.Width), double.Max(held.Height, size.Height)) })
         from fitted in Sized(font, side * double.Min(side / most.Width, side / most.Height))
         select fitted;
 
-    private static Fin<NSFont> Sized(GlyphFont font, double size) => Optional(NSFont.FromFontName(font.Key, (NFloat)size)).ToFin(Fault.Of(MetalReason.Missing, font.Key));
+    private static Fin<NSFont> Sized(string font, double size) => Optional(NSFont.FromFontName(font, (NFloat)size)).ToFin(Fault.Of(MetalReason.Missing, font));
 
     private static Fin<CIImage> Tile(string element, NSFont font, Point cell, int side) =>
         Optional(new CIAttributedTextImageGenerator {

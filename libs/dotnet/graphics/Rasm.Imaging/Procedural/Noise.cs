@@ -149,16 +149,16 @@ public abstract partial record ProceduralField {
     public sealed record Surface(GlassSurface Glass, float Scale, float Held, HashSeed Seed) : ProceduralField;
 
     public sealed record Glyphs : ProceduralField {
-        private Glyphs(string characters, Seq<string> elements, GlyphFont font, double cell) => (Characters, Elements, Font, Cell) = (characters, elements, font, cell);
+        private Glyphs(string characters, Seq<string> elements, string font, double cell) => (Characters, Elements, Font, Cell) = (characters, elements, font, cell);
 
         public string Characters { get; }
         public Seq<string> Elements { get; }
-        public GlyphFont Font { get; }
+        public string Font { get; }
         public double Cell { get; }
         public int Side => int.Max(1, (int)double.Ceiling(Cell));
         public int Columns => (int)double.Ceiling(double.Sqrt(Elements.Count));
 
-        public static Fin<Glyphs> Validated(string characters, GlyphFont font, double cell) {
+        public static Fin<Glyphs> Validated(string characters, string font, double cell) {
             StringInfo text = new(characters);
             Seq<string> glyphs = toSeq(Enumerable.Range(0, text.LengthInTextElements).Select(element => text.SubstringByTextElements(element, 1)));
             return Fault.Unless(

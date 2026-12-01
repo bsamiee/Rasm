@@ -52,6 +52,18 @@ internal sealed partial class GlyphColoring {
     public GlyphColoringCode Code => Map(input: GlyphColoringCode.Input, text: GlyphColoringCode.Text, perCell: GlyphColoringCode.PerCell);
 }
 
+[SmartEnum<string>]
+internal sealed partial class GlyphFont {
+    public static readonly GlyphFont Menlo = new("Menlo-Regular");
+    public static readonly GlyphFont Monaco = new("Monaco");
+    public static readonly GlyphFont Courier = new("Courier");
+    public static readonly GlyphFont AndaleMono = new("AndaleMono");
+    public static readonly GlyphFont Helvetica = new("Helvetica");
+    public static readonly GlyphFont TimesNewRoman = new("TimesNewRomanPSMT");
+    public static readonly GlyphFont SnellRoundhand = new("SnellRoundhand");
+    public static readonly GlyphFont Zapfino = new("Zapfino");
+}
+
 internal sealed record HalftoneScreen(Angle Angle, float U, float V) {
     private const float ChannelScale = 4f;
 
@@ -117,7 +129,7 @@ internal sealed record GlyphCells(
         (nameof(Binary), static _ => Binary), (nameof(Numbers), static _ => Numbers), (nameof(Arithmetic), static _ => Arithmetic), (nameof(Latin), static _ => Latin), (nameof(Mixed), static _ => Mixed)];
 
     public static Fin<Option<PixelPass>> Pass(GlyphCells state, PixelPass input, PassContext context) =>
-        from glyphs in ProceduralField.Glyphs.Validated(state.Characters, state.Font, state.Size.Pixels(context.Extent))
+        from glyphs in ProceduralField.Glyphs.Validated(state.Characters, state.Font.Key, state.Size.Pixels(context.Extent))
         let rows = (glyphs.Elements.Count + glyphs.Columns - 1) / glyphs.Columns
         from grid in PixelExtent.Validated(glyphs.Columns * glyphs.Side, rows * glyphs.Side)
         from row in PixelExtent.Validated(glyphs.Elements.Count, 1)
