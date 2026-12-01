@@ -20,6 +20,7 @@
     },
     "exports": {
         "./scripting/application": "./scripting/application.ts",
+        "./scripting/declarations.node": "./scripting/declarations.node.ts",
         "./events/project": "./events/project.ts",
         "./export/frame": "./export/frame.ts",
         "./package.json": "./package.json"
@@ -30,6 +31,7 @@
         },
         "exports": {
             "./scripting/application": "./dist/scripting/application.js",
+            "./scripting/declarations.node": "./dist/scripting/declarations.node.js",
             "./events/project": "./dist/events/project.js",
             "./export/frame": "./dist/export/frame.js",
             "./package.json": "./package.json"

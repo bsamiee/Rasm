@@ -9,7 +9,7 @@
             "path": "../../../../../libs/typescript/creative-cloud/platform/uxp/tsconfig.lib.json"
         },
         {
-            "path": "../../../../../libs/typescript/creative-cloud/applications/premierepro"
+            "path": "../../../../../libs/typescript/creative-cloud/applications/premierepro/tsconfig.lib.json"
         },
         {
             "path": "../../../../../libs/typescript/ai/protocol/mcp"

@@ -23,6 +23,7 @@
         "./preferences/preferences.node": "./preferences/preferences.node.ts",
         "./scripting/alerts.es5": "./scripting/alerts.es5.ts",
         "./scripting/application": "./scripting/application.ts",
+        "./scripting/declarations.node": "./scripting/declarations.node.ts",
         "./workspace/shortcuts.node": "./workspace/shortcuts.node.ts",
         "./workspace/toolbar": "./workspace/toolbar.ts",
         "./package.json": "./package.json"
@@ -36,6 +37,7 @@
             "./preferences/preferences.node": "./dist/preferences/preferences.node.js",
             "./scripting/alerts.es5": "./dist/scripting/alerts.es5.js",
             "./scripting/application": "./dist/scripting/application.js",
+            "./scripting/declarations.node": "./dist/scripting/declarations.node.js",
             "./workspace/shortcuts.node": "./dist/workspace/shortcuts.node.js",
             "./workspace/toolbar": "./dist/workspace/toolbar.js",
             "./package.json": "./package.json"

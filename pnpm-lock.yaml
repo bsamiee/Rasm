@@ -2050,6 +2050,9 @@ importers:
       '@rasm/photoshop':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/creative-cloud/applications/photoshop
+      '@rasm/premierepro':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/creative-cloud/applications/premierepro
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/system/process
