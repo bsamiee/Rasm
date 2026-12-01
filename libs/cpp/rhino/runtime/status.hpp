@@ -50,4 +50,8 @@ auto status_of(std::expected<std::unique_ptr<Owned>, Refusal> result, Out& out) 
     std::abort();
 }
 
+[[noreturn, gnu::cold]] inline auto unreachable_enumerator(const std::source_location site = std::source_location::current()) noexcept -> void {
+    verbose_abort("enumeration value past its cases", site);
+}
+
 }

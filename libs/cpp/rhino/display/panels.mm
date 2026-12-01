@@ -116,7 +116,7 @@ auto shade(State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect&
     }();
     image->get().visit(Overloaded{
         [&](Bitmap& bitmap) { nine(*engine, bitmap, frame, corner); },
-        [](const Svg&) { verbose_abort("a decoded style holds a shadow image its decode found no bitmap"); },
+        [](const Svg&) { verbose_abort("shadow image not a bitmap"); },
     });
 }
 

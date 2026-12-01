@@ -404,7 +404,7 @@ constexpr auto slice(const std::vector<Row>& pool [[clang::lifetimebound]], Rasm
 inline auto frame_of(const RasmRhinoPlane& face) -> ON_Plane {
     std::expected<ON_Plane, Refusal> plane = plane_of(face);
     if (!plane) {
-        verbose_abort("a decoded display list holds a plane plane_of refuses");
+        verbose_abort("decoded plane refused by plane_of");
     }
     return *std::move(plane);
 }
@@ -416,7 +416,7 @@ constexpr auto key_of(RasmRhinoRange range) noexcept -> std::uint64_t { return r
 inline auto text_of(const Rows& rows [[clang::lifetimebound]], RasmRhinoRange range) -> const ON_wString& {
     const auto found = rows.strings.find(key_of(range));
     if (found == rows.strings.end()) {
-        verbose_abort("a display list read a text range its decode did not intern");
+        verbose_abort("text range missing from the interned strings");
     }
     return found->second;
 }

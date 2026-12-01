@@ -263,7 +263,7 @@ auto freedom_of(const display::List& list, display::Evaluation& evaluation, std:
         return curve != nullptr && curve->IsPlanar(&flat) ? Freedom{.normals = {flat.zaxis}, .directions = {}, .open = false} : Freedom{.normals = {}, .directions = {}, .open = true};
     }
     }
-    verbose_abort("an enumeration value past its cases reached a drag switch");
+    unreachable_enumerator();
 }
 
 auto shared_of(std::span<const Freedom> freedoms, const ON_3dPoint& handle) -> Constraint {
@@ -318,7 +318,7 @@ auto own_of(const display::List& list, display::Evaluation& evaluation, std::uin
         return rail ? Constraint{Geometric{.geometry = std::move(rail), .offset = 0.0, .wire_density = -1, .face = -1}} : Constraint{std::monostate{}};
     }
     }
-    verbose_abort("an enumeration value past its cases reached a drag switch");
+    unreachable_enumerator();
 }
 
 auto shape_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, std::span<const RasmRhinoMotion> motions, const ON_3dPoint& handle) -> Constraint {
@@ -357,7 +357,7 @@ auto stated_of(const display::List& list, display::Evaluation& evaluation, std::
     case RasmRhinoConstraintKindVirtualPlane:
         return plane_of(data.plane).transform([](const ON_Plane& plane) { return Constraint{VirtualPlane{.plane = plane}}; }).and_then(framed);
     }
-    verbose_abort("an enumeration value past its cases reached a drag switch");
+    unreachable_enumerator();
 }
 
 auto base_object_of(const RasmRhinoObject& object) -> std::expected<std::optional<CRhinoObjRef>, Refusal> {
@@ -754,7 +754,7 @@ auto solved(const display::List& list,
     case RasmRhinoMotionKindAlong:
         return solved_slide(solving);
     }
-    verbose_abort("an enumeration value past its cases reached a drag switch");
+    unreachable_enumerator();
 }
 
 auto inverted(const display::List& list, display::Evaluation& evaluation, const Held& held, const Sample& sample, std::span<const double> initials, std::span<const double> currents)
@@ -1065,7 +1065,7 @@ auto angle_unit_of(const RasmRhinoFormat& format) -> ON::AngleUnitSystem {
     case ON_DimStyle::angle_format::Grads:
         return ON::AngleUnitSystem::Gradians;
     }
-    verbose_abort("an enumeration value past its cases reached a parse switch");
+    unreachable_enumerator();
 }
 
 template <std::invocable<const wchar_t*, int, ON_ParseSettings*, double*> Parser>
@@ -1300,7 +1300,7 @@ auto parse(const display::List& list, const RasmRhinoFormat& format, const ON_wS
     case RasmRhinoFormatKindItem:
         return item_of(list, format, trimmed);
     }
-    verbose_abort("an enumeration value past its cases reached a parse switch");
+    unreachable_enumerator();
 }
 
 auto typed(const RasmRhinoFormat& format, double number) -> double {
@@ -1314,7 +1314,7 @@ auto typed(const RasmRhinoFormat& format, double number) -> double {
     case RasmRhinoFormatKindItem:
         return number;
     }
-    verbose_abort("an enumeration value past its cases reached a parse switch");
+    unreachable_enumerator();
 }
 
 }

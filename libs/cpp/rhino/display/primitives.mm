@@ -226,7 +226,7 @@ auto digest_of(const List& list, Evaluation& evaluation, std::uint32_t part, std
             moved, read_runs, [&list](ON__UINT32 held, std::uint32_t component) { return crc_of(crc_of(held, list.values[component].current), list.values[component].initial); }));
     }
     }
-    verbose_abort("an enumeration value past its cases reached a display list switch");
+    unreachable_enumerator();
 }
 
 // --- [CURVES]
@@ -332,7 +332,7 @@ constexpr auto shape_of(RasmRhinoShapeKind kind) noexcept -> ShapeRow {
                 },
         };
     }
-    verbose_abort("an enumeration value past its cases reached a display list switch");
+    unreachable_enumerator();
 }
 
 auto normal_of(const RasmRhinoShape& shape) noexcept -> CRhinoWidgetGeometry::eDrawNormal {
@@ -797,7 +797,7 @@ auto built_of(const List& list, Evaluation& evaluation, std::uint32_t part, std:
     case RasmRhinoPrimitiveKindObject:
         return Built{};
     }
-    verbose_abort("an enumeration value past its cases reached a display list switch");
+    unreachable_enumerator();
 }
 
 // --- [HEADS]
@@ -1008,7 +1008,7 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
                           .ink = faded(look.ink, look.opacity),
                           .similar = pipeline.ModelTransform().IsSimilarity() != 0,
                       })) {
-            verbose_abort("a decoded display list holds geometry no drawn class casts");
+            verbose_abort("geometry outside the drawn classes");
         }
         return;
     case RasmRhinoPrimitiveKindPoint: {
@@ -1051,7 +1051,7 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
         return;
     }
     }
-    verbose_abort("an enumeration value past its cases reached a display list switch");
+    unreachable_enumerator();
 }
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void {
@@ -1102,7 +1102,7 @@ auto bounds_of(const List& list, Evaluation& evaluation, std::uint32_t primitive
     case RasmRhinoPrimitiveKindShape:
         return drawn;
     }
-    verbose_abort("an enumeration value past its cases reached a display list switch");
+    unreachable_enumerator();
 }
 
 auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primitive, const CRhinoViewport& viewport, ON_2dPoint pointer) -> std::optional<double> {
@@ -1153,7 +1153,7 @@ auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primiti
             return object_of(document_of(evaluation), row.data.object).and_then([&](const CRhinoObject& object) { return object.Pick(held, hits) > 0 ? std::optional{0.0} : std::nullopt; });
         });
     }
-    verbose_abort("an enumeration value past its cases reached a display list switch");
+    unreachable_enumerator();
 }
 
 auto snap(const List& list, Evaluation& evaluation, std::uint32_t primitive, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool {
@@ -1186,7 +1186,7 @@ auto snap(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     case RasmRhinoPrimitiveKindObject:
         return false;
     }
-    verbose_abort("an enumeration value past its cases reached a display list switch");
+    unreachable_enumerator();
 }
 
 }

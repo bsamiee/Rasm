@@ -426,7 +426,7 @@ auto cell_of(const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, std:
     case RasmRhinoCellKindList:
         return child(std::make_shared<Choice>(overlay, list, cell));
     }
-    verbose_abort("a cell kind past its cases reached the cell table");
+    unreachable_enumerator();
 }
 
 auto typed_entry_of(const std::shared_ptr<Overlay>& overlay, Part part, const ON_3dPoint& at, const ON_wString& reading) -> std::shared_ptr<CRhinoUserInterfaceTextBox> {

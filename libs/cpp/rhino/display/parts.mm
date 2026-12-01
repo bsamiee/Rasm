@@ -229,7 +229,7 @@ auto next(const List& list, const Evaluation& evaluation, std::uint32_t part, So
     case RasmRhinoOperationKindArctangent:
         return fold([](double left, double right) noexcept { return std::atan2(left, right); });
     }
-    verbose_abort("an enumeration value past its cases reached a display list switch");
+    unreachable_enumerator();
 }
 
 auto run(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange program, Source source) noexcept [[clang::nonallocating]] -> double {
@@ -258,7 +258,7 @@ auto locked(const Rows& rows, const RasmRhinoInput& input) -> bool {
     case RasmRhinoInputKindEnclose:
         return std::ranges::any_of(slice(rows.joins, input.joins), [&any](const RasmRhinoJoin& join) { return any(RasmRhinoRange{.first = join.component, .count = 1U}); });
     }
-    verbose_abort("an enumeration value past its cases reached a display list switch");
+    unreachable_enumerator();
 }
 
 auto state_of(const List& list, std::uint32_t part, const Interaction& interaction) -> RasmRhinoStyleState {
@@ -456,7 +456,7 @@ auto ground_of(const CDisplayPipelineAttributes& attributes, std::optional<const
     case FBFM_TRANSPARENT:
         return view && view->IsPageView() ? RhinoApp().AppSettings().AppearanceSettings().m_pageview_paper_color : RhinoApp().AppSettings().ViewportBackgroundColor();
     }
-    verbose_abort("an enumeration value past its cases reached a display list switch");
+    unreachable_enumerator();
 }
 
 auto dark_of(const ON_Color& ground) -> bool {
@@ -484,7 +484,7 @@ auto projection_of(const List& list, const RasmRhinoPart& part, const ON_4iRect&
     }
     const std::expected<std::reference_wrapper<const ON_Viewport>, Refusal> stated = cast<ON_Viewport>(*list.rows.geometries[part.projection.first]);
     if (!stated) {
-        verbose_abort("a decoded part projection names geometry that is no ON_Viewport");
+        verbose_abort("part projection not an ON_Viewport");
     }
     ON_Viewport projected{stated->get()};
     double aspect = 0.0;
@@ -559,7 +559,7 @@ auto motion_at(const List& list, Evaluation& evaluation, std::uint32_t part, con
     case RasmRhinoMotionKindAlong:
         return along(list, evaluation, part, motion, plane, value_at(0U));
     }
-    verbose_abort("an enumeration value past its cases reached a display list switch");
+    unreachable_enumerator();
 }
 
 auto motions_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange motions, Source source) -> ON_Xform {
@@ -594,7 +594,7 @@ auto framed_of(const List& list, Evaluation& evaluation, const View& view, std::
             .ahead = ahead,
         };
     }
-    verbose_abort("an enumeration value past its cases reached a display list switch");
+    unreachable_enumerator();
 }
 
 auto copies_of(double count) -> std::uint32_t {
@@ -840,7 +840,7 @@ auto aligned_of(const Run& run, const RasmRhinoLabel& label) -> ON_2dVector {
         case ON::TextHorizontalAlignment::Right:
             return -run.max.x;
         }
-        verbose_abort("an enumeration value past its cases reached a display list switch");
+        unreachable_enumerator();
     }();
     const double up = [&] {
         switch (ON::TextVerticalAlignmentFromUnsigned(label.vertical)) {
@@ -856,7 +856,7 @@ auto aligned_of(const Run& run, const RasmRhinoLabel& label) -> ON_2dVector {
         case ON::TextVerticalAlignment::BottomOfBoundingBox:
             return -run.min.y;
         }
-        verbose_abort("an enumeration value past its cases reached a display list switch");
+        unreachable_enumerator();
     }();
     return ON_2dVector{across, up};
 }
@@ -1111,7 +1111,7 @@ auto takes(Pass pass, float behind) noexcept -> bool {
     case Pass::Front:
         return behind >= 1.0F;
     }
-    verbose_abort("an enumeration value past its cases reached a display list switch");
+    unreachable_enumerator();
 }
 
 auto selects(Depth depth, float behind) noexcept -> bool {
@@ -1123,7 +1123,7 @@ auto selects(Depth depth, float behind) noexcept -> bool {
     case Depth::Front:
         return behind > 0.0F;
     }
-    verbose_abort("an enumeration value past its cases reached a display list switch");
+    unreachable_enumerator();
 }
 
 auto selected(const List& list, const Evaluation& evaluation, const Selection& selection, std::uint32_t index) -> bool {

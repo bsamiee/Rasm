@@ -188,7 +188,7 @@ public:
             picked.Append(CRhinoObjRef{this, context});
             return 1;
         }
-        verbose_abort("a pick style past its cases reached a resident object");
+        unreachable_enumerator();
     }
 
     auto OnDoubleClick(const CRhinoDoubleClickContext& context) const -> ON_wString override {
