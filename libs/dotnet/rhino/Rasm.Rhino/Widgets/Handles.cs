@@ -68,8 +68,10 @@ public static class Handles {
             (Grip: grip, Component: component, Bounds: bounds),
             translate: static (state, held) =>
                 (Primitive)new Primitive.Path(Displaced(held.Plane, held.Axes, Mapped(held, state.Component, state.Bounds.Low)), Displaced(held.Plane, held.Axes, Mapped(held, state.Component, state.Bounds.High))),
-            turn: static (state, held) => Radius(state.Grip, held.Plane) switch {
-                var radius => new Primitive.Sector(Turned(held.Plane, held.Axes), radius, radius, Mapped(held, state.Component, state.Bounds.Low), Mapped(held, state.Component, state.Bounds.High)),
+            turn: static (state, held) => Radius(state.Grip, held) switch {
+                var radius => new Primitive.Sector(Turned(held.Plane, held.Axes), radius, radius, Mapped(held, state.Component, state.Bounds.Low), Mapped(held, state.Component, state.Bounds.High)) {
+                    Origin = Some(Center(held)),
+                },
             },
             scale: static (state, held) => new Primitive.Path(Scaled(state.Grip, held, state.Component, state.Bounds.Low), Scaled(state.Grip, held, state.Component, state.Bounds.High)),
             along: static (state, held) => new Primitive.Ruler(held.Rail, []) { Drawn = Some(state.Bounds), Labeled = false });
@@ -78,7 +80,9 @@ public static class Handles {
         motion.Switch(
             (Grip: grip, Component: component, Value: value),
             translate: static (state, held) => (Primitive)new Primitive.Path(Displaced(held.Plane, held.Axes, Mapped(held, state.Component, state.Value))),
-            turn: static (state, held) => new Primitive.Path(Place.Polar(Turned(held.Plane, held.Axes), Radius(state.Grip, held.Plane), Mapped(held, state.Component, state.Value))),
+            turn: static (state, held) => (Radius: Radius(state.Grip, held), Angle: Mapped(held, state.Component, state.Value)) switch {
+                var (radius, angle) => new Primitive.Path(Center(held).Offset(Turned(held.Plane, held.Axes), radius.Cosine(angle), radius.Sine(angle))),
+            },
             scale: static (state, held) => new Primitive.Path(Scaled(state.Grip, held, state.Component, state.Value)),
             along: static (state, held) => new Primitive.Ruler(held.Rail, [new Graduation(1d, 1, state.Component.Format) { Marks = [state.Value] }]) { Drawn = Some<(Scalar, Scalar)>((state.Value, state.Value)), Labeled = false });
 
@@ -97,7 +101,9 @@ public static class Handles {
             ? (value / component.Range.Low).Logarithm(component.Range.High / component.Range.Low)
             : (value - component.Range.Low) / (component.Range.High - component.Range.Low);
 
-    private static Scalar Radius(Part grip, Plane plane) => Place.Of(grip).Distance(plane.Origin);
+    private static Place Center(Motion.Turn turn) => turn.Origin.IfNone((Place)turn.Plane.Origin);
+
+    private static Scalar Radius(Part grip, Motion.Turn turn) => Place.Of(grip).Distance(Center(turn));
 
     private static Place Scaled(Part grip, Motion.Scale scale, MeasureComponent component, Scalar value) =>
         ((Place)scale.Plane.Origin).Toward(Place.Of(grip), Mapped(scale, component, value) / Mapped(scale, component, scale.By[0]));

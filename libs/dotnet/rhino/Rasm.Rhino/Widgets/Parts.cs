@@ -76,6 +76,7 @@ public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scal
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Motion(Parameter By) {
     public Seq<(Scalar From, Scalar To)> Spans { get; init; }
+    public Option<Place> Origin { get; init; }
 
     public sealed record Translate(Parameter By, Plane Plane, Axes Axes) : Motion(By);
 
@@ -223,6 +224,7 @@ public abstract partial record Primitive {
     public sealed record Built(IO<GeometryBase> Build) : Primitive;
 
     public sealed record Sector(Plane Plane, Scalar Inner, Scalar Outer, Scalar From, Scalar To) : Primitive {
+        public Option<Place> Origin { get; init; }
         public DimensionStyle.ArrowType Start { get; init; } = DimensionStyle.ArrowType.None;
         public DimensionStyle.ArrowType End { get; init; } = DimensionStyle.ArrowType.None;
         public Option<Gradient> Fill { get; init; }

@@ -468,7 +468,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
                 rail = pools.Lowered(held.Rail),
                 flags = held.Turns ? RasmRhinoMotionFlagBits.Turns : 0,
             }) switch {
-            var row => row with { origin = Lowered((Place)row.plane.Origin), spans = Lowered(motion.Spans.Bind(static span => Seq(span.From, span.To))) },
+            var row => row with { origin = Lowered(motion.Origin.IfNone((Place)row.plane.Origin)), spans = Lowered(motion.Spans.Bind(static span => Seq(span.From, span.To))) },
         };
 
     private static RasmRhinoMotion Moved(RasmRhinoMotionKind kind, Parameter by, Plane plane, Axes axes) =>
@@ -558,7 +558,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
                 data = new() {
                     sector = new() {
                         plane = held.Plane,
-                        origin = state.Pools.Lowered((Place)held.Plane.Origin),
+                        origin = state.Pools.Lowered(held.Origin.IfNone((Place)held.Plane.Origin)),
                         inner = state.Pools.Lowered(held.Inner),
                         outer = state.Pools.Lowered(held.Outer),
                         from = state.Pools.Lowered(held.From),

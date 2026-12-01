@@ -116,8 +116,7 @@ public sealed record Place(Scalar X, Scalar Y, Scalar Z) {
 
     public static Place operator +(Place place, Vector3d by) => new(place.X + by.X, place.Y + by.Y, place.Z + by.Z);
 
-    public static Place On(Plane plane, Scalar x, Scalar y) =>
-        new(plane.OriginX + (plane.XAxis.X * x) + (plane.YAxis.X * y), plane.OriginY + (plane.XAxis.Y * x) + (plane.YAxis.Y * y), plane.OriginZ + (plane.XAxis.Z * x) + (plane.YAxis.Z * y));
+    public static Place On(Plane plane, Scalar x, Scalar y) => ((Place)plane.Origin).Offset(plane, x, y);
 
     public static Place On(Plane plane, Scalar x, Scalar y, Scalar z) =>
         On(plane, x, y) switch {
@@ -127,6 +126,9 @@ public sealed record Place(Scalar X, Scalar Y, Scalar Z) {
     public static Place Polar(Plane plane, Scalar radius, Scalar angle) => On(plane, radius.Cosine(angle), radius.Sine(angle));
 
     public static Place Of(Part part) => new(new Scalar.Placed(part, 0), new Scalar.Placed(part, 1), new Scalar.Placed(part, 2));
+
+    public Place Offset(Plane axes, Scalar x, Scalar y) =>
+        new(X + (axes.XAxis.X * x) + (axes.YAxis.X * y), Y + (axes.XAxis.Y * x) + (axes.YAxis.Y * y), Z + (axes.XAxis.Z * x) + (axes.YAxis.Z * y));
 
     public Place Toward(Place to, Scalar at) => new(X + ((to.X - X) * at), Y + ((to.Y - Y) * at), Z + ((to.Z - Z) * at));
 

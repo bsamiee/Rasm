@@ -47,6 +47,19 @@ public static class Fields {
             var moved => new Part(cell.Outline(0d, cell.Width)) { Role = WidgetRole.Track, Input = new PartInput.Hold(moved) } + Handles.Grip(moved),
         });
 
+    // --- [ANGLES]
+
+    public static PanelField Knob(Parameter angle) =>
+        new PanelField.Drawn(cell => (Center: new Place(cell.Width * 0.5d, cell.Height * 0.5d, 0d), Outer: cell.Width.Least(cell.Height) * 0.45d, Sweep: angle.Measure.Components[0].Visible) switch {
+            var (center, outer, sweep) => new Motion.Turn(angle, Screen) { Origin = Some(center) } switch {
+                var turn =>
+                    new Part(new Primitive.Sector(Screen, outer * 0.7d, outer, sweep.T0, sweep.T1) { Origin = Some(center) }) { Role = WidgetRole.Track, Input = new PartInput.Hold(turn) }
+                    + new Part(new Primitive.Sector(Screen, outer * 0.7d, outer, sweep.T0, angle[0]) { Origin = Some(center) }) { Role = WidgetRole.Span }
+                    + new Part(new Primitive.Path(new Place(center.X + (outer * 0.85d), center.Y, 0d))) { Role = WidgetRole.Handle, Motions = [turn], Input = new PartInput.Hold(turn) }
+                    + new Part(new Primitive.Label(angle, center)) { Role = WidgetRole.Caption },
+            },
+        });
+
     // --- [CHOICES]
 
     public static PanelField Segments(Parameter choice) =>
