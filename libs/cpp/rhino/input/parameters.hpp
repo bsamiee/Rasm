@@ -90,7 +90,7 @@ public:
     Lowering(const Lowering&) = delete("one loop serves one held drag");
     Lowering(Lowering&&) noexcept = default;
     auto operator=(const Lowering&) -> Lowering& = delete("one loop serves one held drag");
-    auto operator=(Lowering&&) -> Lowering& = delete("a replaced loop would leave its posted block running");
+    auto operator=(Lowering&& other) noexcept -> Lowering&;
     ~Lowering();
 
     auto mark() -> void;

@@ -11,6 +11,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -19,7 +20,6 @@
 #include <ranges>
 #include <span>
 #include <tuple>
-#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -40,8 +40,6 @@ namespace rasm::rhino::input {
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-using Constrained = std::tuple<ON_Curve, ON_Surface, ON_Brep, ON_Mesh, ON_SubD>;
 
 enum class Selecting : std::uint8_t {
     Replace,
@@ -169,6 +167,14 @@ struct Lowering::Loop final : std::enable_shared_from_this<Lowering::Loop> {
 
 Lowering::Lowering(std::weak_ptr<display::List> list)
     : loop_{std::make_shared<Loop>(std::move(list))} {}
+
+auto Lowering::operator=(Lowering&& other) noexcept -> Lowering& {
+    if (loop_ != nullptr && loop_ != other.loop_) {
+        loop_->cancel();
+    }
+    loop_ = std::exchange(other.loop_, nullptr);
+    return *this;
+}
 
 Lowering::~Lowering() {
     if (loop_ != nullptr) {
@@ -660,8 +666,8 @@ auto constrain(CRhinoGetPoint& getter, const ON_Mesh& mesh, const Geometric& geo
 
 auto constrain(CRhinoGetPoint& getter, const ON_SubD& subd, const Geometric& geometric, bool off) -> bool { return getter.ConstrainEx(subd, off, geometric.offset) != 0; }
 
-template <typename... Classes>
-auto constrain(CRhinoGetPoint& getter, const Geometric& geometric, bool off, std::type_identity<std::tuple<Classes...>>) -> bool {
+template <std::derived_from<ON_Geometry>... Classes>
+auto constrain(CRhinoGetPoint& getter, const Geometric& geometric, bool off) -> bool {
     return (... || cast<Classes>(*geometric.geometry).transform([&](const Classes& shape) { return constrain(getter, shape, geometric, off); }).value_or(false));
 }
 
@@ -678,7 +684,7 @@ auto apply(const Settings& settings, CRhinoGetPoint& getter) -> void {
         [&getter, &settings](const ON_Plane& plane) { return getter.Constrain(plane, settings.elevator != 0) != 0; },
         [&getter](const ON_Sphere& sphere) { return getter.Constrain(sphere) != 0; },
         [&getter](const ON_Cylinder& cylinder) { return getter.Constrain(cylinder) != 0; },
-        [&getter, &flag](const Geometric& geometric) { return constrain(getter, geometric, flag(RasmRhinoDragFlagBitsOffObject), std::type_identity<Constrained>{}); },
+        [&getter, &flag](const Geometric& geometric) { return constrain<ON_Curve, ON_Surface, ON_Brep, ON_Mesh, ON_SubD>(getter, geometric, flag(RasmRhinoDragFlagBitsOffObject)); },
         [&getter, &flag](ConstructionPlane) { return getter.ConstrainToConstructionPlane(flag(RasmRhinoDragFlagBitsThroughBase), flag(RasmRhinoDragFlagBitsProjectsSnaps)) != 0; },
         [&getter](TargetPlane) { return getter.ConstrainToTargetPlane() != 0; },
         [&getter](const VirtualPlane& virtual_plane) { return getter.ConstrainToVirtualCPlaneIntersection(virtual_plane.plane) != 0; },
