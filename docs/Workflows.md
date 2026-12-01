@@ -78,7 +78,7 @@ Composite actions and the mise environments jobs load:
 - Windows jobs keep mise tools in `<workspace drive>/mise`, as `cmd.exe` finds no command past 8191 `PATH` characters and `C:` writes slower
 - Action `tools` sets `RUSTUP_INIT_SKIP_PATH_CHECK`, as macOS runner images hold a Homebrew rustup that `rustup-init` reports as an installed Rust before mise installs its own
 - Hosted Linux rows load mise environment `ci-linux` with a second environment per row, and macOS, Windows, and Unreal jobs load `ci`, row `Windows` with `ci-llvm`
-- Environment `ci` sets `enable_tools` to the tools its jobs' steps, Nx tasks, and graph creation run, and skips Python environments and Playwright browsers
+- Environment `ci` sets `enable_tools` to the tools its jobs' steps, Nx tasks, and graph creation run, and skips Playwright browsers
 - Environment `ci-linux` sets `disable_tools` to the tools no Linux job runs, as the full Linux set outgrows the free disk, and a new tool row joins Linux jobs by itself
 - Environment `ci-linux` skips the Blender and darkroom environments, as Nx Python targets sync their own environments through `uv run`
 - Mise environments replace each other's arrays, so Linux jobs take an environment of their own in place of rows added to `ci`

@@ -1,13 +1,14 @@
 # --- [DEPS] -----------------------------------------------------------------------------
 
 [deps]
-disable = ["blender", "darkroom", "playwright", "uv"]
+disable = ["blender", "darkroom", "playwright"]
 
 # --- [SETTINGS] -------------------------------------------------------------------------
 
 [settings]
 enable_tools = [
     "carapace",
+    "cargo-nextest",
     "cargo:svg_to_ico",
     "cmake",
     "conda:clang-tools",
@@ -21,11 +22,16 @@ enable_tools = [
     "github:docker/buildx",
     "github:harehare/mq",
     "github:microsoft/vcpkg-tool",
+    "github:microsoft/vscode-js-debug",
     "github:sparkle-project/Sparkle",
+    "github:trailofbits/dylint",
+    "github:vadimcn/codelldb",
+    "github:viewizard/dncdbg",
     "hk",
     "http:blender-ext",
     "http:docker-cli",
     "http:emsdk",
+    "http:lldb",
     "http:rhino-sdk-cpp",
     "http:yak",
     "jq",

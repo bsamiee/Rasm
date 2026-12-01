@@ -62,7 +62,7 @@ jobs:
             - &tools
               uses: $/.github/actions/tools
               with:
-                  mise-env: ci
+                  mise-env: ci,ci-no-uv
             - run: nx release ${SPECIFIER:+"${SPECIFIER}"} ${PROJECTS:+--projects="${PROJECTS}"} --skip-publish --dry-run=${{ inputs.dry-run }}
               env:
                   SPECIFIER: ${{ inputs.specifier }}
@@ -196,7 +196,7 @@ jobs:
             - *xcode
             - uses: $/.github/actions/tools
               with:
-                  mise-env: ${{ case(matrix.platform == 'darwin', 'ci', matrix.platform == 'win32', 'ci,ci-llvm', 'ci-linux,ci-llvm') }}
+                  mise-env: ${{ case(matrix.platform == 'darwin', 'ci,ci-no-uv', matrix.platform == 'win32', 'ci,ci-llvm,ci-no-uv', 'ci-linux,ci-llvm') }}
             - run: nx run-many --targets=attach --configuration=release --projects="${PROJECTS}"
               env:
                   PROJECTS: ${{ needs.version.outputs.cmake }}
