@@ -44,24 +44,19 @@ public static class Diagnostics {
     extension<T>(T geometry) where T : GeometryBase {
         public IO<Diagnosis<T>> Diagnose(Tolerances tolerances) =>
             from validity in IO.lift(() => (Valid: geometry.IsValidWithLog(out string log), Log: Conversions.Present(log)))
+            let invalid = validity.Valid ? 0 : 1
             from found in geometry switch {
-                Mesh mesh => MeshDefects<T>(tolerances, mesh),
-                Brep brep => IO.lift(() => BrepDefects<T>(tolerances, brep)),
-                Curve curve => IO.lift(() => CurveDefects<T>(tolerances, curve)),
-                _ => IO.pure((Logs: Seq<string>(), Defects: Seq<Defect<T>>())),
+                Mesh mesh => MeshDefects<T>(tolerances, mesh, invalid),
+                Brep brep => IO.lift(() => BrepDefects<T>(tolerances, brep, invalid)),
+                Curve curve => IO.lift(() => (Logs: Seq<string>(), Defects: CurveDefects<T>(tolerances, curve, invalid))),
+                _ => IO.pure((Logs: Seq<string>(), Defects: Located<T, GeometryBase>([(DefectKind.Invalid, invalid, static () => [], [])]))),
             }
-            select new Diagnosis<T>(validity.Valid, Some(validity.Log.ToSeq() + found.Logs).Filter(static logs => !logs.IsEmpty).Map(static logs => string.Join(Environment.NewLine, logs)), validity.Valid
-                ? found.Defects
-                : geometry switch {
-                    Brep => Located<T, Brep>([(DefectKind.Invalid, 1, static () => [], [Steps.Of<Brep>(brep => brep.Repair(tolerances.Absolute))])]),
-                    Curve => Located<T, Curve>([(DefectKind.Invalid, 1, static () => [], [Steps.Of<Curve>(curve => curve.Repair(tolerances.Absolute))])]),
-                    _ => Located<T, GeometryBase>([(DefectKind.Invalid, 1, static () => [], [])]),
-                } + found.Defects);
+            select new Diagnosis<T>(validity.Valid, Conversions.Present(string.Join(Environment.NewLine, validity.Log.ToSeq() + found.Logs)), found.Defects);
     }
 
     // --- [MESHES]
 
-    private static IO<(Seq<string> Logs, Seq<Defect<T>> Defects)> MeshDefects<T>(Tolerances tolerances, Mesh mesh) where T : GeometryBase =>
+    private static IO<(Seq<string> Logs, Seq<Defect<T>> Defects)> MeshDefects<T>(Tolerances tolerances, Mesh mesh, int invalid) where T : GeometryBase =>
         from checkedMesh in IO.lift(() => {
             using TextLog log = new();
             MeshCheckParameters counts = MeshCheckParameters.Defaults();
@@ -71,6 +66,7 @@ public static class Diagnostics {
         from manifold in MeshManifold.Of(mesh)
         let counts = checkedMesh.Counts
         select (checkedMesh.Logs, Located<T, Mesh>([
+            (DefectKind.Invalid, invalid, static () => [], []),
             (DefectKind.ZeroAreaFaces, counts.DegenerateFaceCount, () => {
                 mesh.Faces.GetZeroAreaFaces(out int[] whole, out int[] partial);
                 return Components(ComponentIndexType.MeshFace, toSeq(whole) + toSeq(partial));
@@ -109,28 +105,31 @@ public static class Diagnostics {
 
     // --- [BREPS]
 
-    private static (Seq<string> Logs, Seq<Defect<T>> Defects) BrepDefects<T>(Tolerances tolerances, Brep brep) where T : GeometryBase =>
-        (Logs: Seq(brep.IsValidTopology(out string topology) ? None : Conversions.Present(topology), brep.IsValidGeometry(out string shape) ? None : Conversions.Present(shape), brep.IsValidTolerancesAndFlags(out string flags) ? None : Conversions.Present(flags)).Somes(),
-            Edges: brep.Edges.ToLookup(static edge => edge.Valence, static edge => edge.EdgeIndex)) switch {
-                var read => (read.Logs, Located<T, Brep>([
-                    (DefectKind.NakedEdges, read.Edges[EdgeAdjacency.Naked].Count(), () => Components(ComponentIndexType.BrepEdge, toSeq(read.Edges[EdgeAdjacency.Naked])),
-                        [Steps.Count<Brep>(held => held.JoinNakedEdges(tolerances.Absolute), static count => count >= 0)]),
-                    (DefectKind.NonManifoldEdges, read.Edges[EdgeAdjacency.NonManifold].Count(), () => Components(ComponentIndexType.BrepEdge, toSeq(read.Edges[EdgeAdjacency.NonManifold])), []),
-                    (DefectKind.InwardSolid, brep.SolidOrientation is BrepSolidOrientation.Inward ? 1 : 0, static () => [], [Steps.Of<Brep>(static held => {
-                        held.Flip();
-                        return true;
-                    })]),
-                ])),
-            };
+    private static (Seq<string> Logs, Seq<Defect<T>> Defects) BrepDefects<T>(Tolerances tolerances, Brep brep, int invalid) where T : GeometryBase {
+        ILookup<EdgeAdjacency, int> edges = brep.Edges.ToLookup(static edge => edge.Valence, static edge => edge.EdgeIndex);
+        return (
+            Seq(brep.IsValidTopology(out string topology) ? None : Conversions.Present(topology), brep.IsValidGeometry(out string shape) ? None : Conversions.Present(shape), brep.IsValidTolerancesAndFlags(out string flags) ? None : Conversions.Present(flags)).Somes(),
+            Located<T, Brep>([
+                (DefectKind.Invalid, invalid, static () => [], [Steps.Of<Brep>(held => held.Repair(tolerances.Absolute))]),
+                (DefectKind.NakedEdges, edges[EdgeAdjacency.Naked].Count(), () => Components(ComponentIndexType.BrepEdge, toSeq(edges[EdgeAdjacency.Naked])),
+                    [Steps.Count<Brep>(held => held.JoinNakedEdges(tolerances.Absolute), static count => count >= 0)]),
+                (DefectKind.NonManifoldEdges, edges[EdgeAdjacency.NonManifold].Count(), () => Components(ComponentIndexType.BrepEdge, toSeq(edges[EdgeAdjacency.NonManifold])), []),
+                (DefectKind.InwardSolid, brep.SolidOrientation is BrepSolidOrientation.Inward ? 1 : 0, static () => [], [Steps.Of<Brep>(static held => {
+                    held.Flip();
+                    return true;
+                })]),
+            ]));
+    }
 
     // --- [CURVES]
 
-    private static (Seq<string> Logs, Seq<Defect<T>> Defects) CurveDefects<T>(Tolerances tolerances, Curve curve) where T : GeometryBase =>
-        (Seq<string>(), Located<T, Curve>([
+    private static Seq<Defect<T>> CurveDefects<T>(Tolerances tolerances, Curve curve, int invalid) where T : GeometryBase =>
+        Located<T, Curve>([
+            (DefectKind.Invalid, invalid, static () => [], [Steps.Of<Curve>(held => held.Repair(tolerances.Absolute))]),
             (DefectKind.ShortCurve, curve.IsShort(tolerances.Absolute) ? 1 : 0, static () => [], []),
             (DefectKind.OpenCurve, !curve.IsClosed && curve.IsClosable(tolerances.Absolute) ? 1 : 0, static () => [], [Steps.Of<Curve>(held => held.MakeClosed(tolerances.Absolute))]),
             (DefectKind.SeamKink, curve.IsClosed && CurveEvaluation.Kinks(tolerances, curve, Continuity.G1_continuous).Exists(t => t >= curve.Domain.T1) ? 1 : 0, static () => [], []),
-        ]));
+        ]);
 
     // --- [STEPS]
 

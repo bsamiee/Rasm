@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Rasm.Rhino.Document.Units;
+using Rasm.Rhino.Modeling.Curves;
 
 namespace Rasm.Rhino.Modeling;
 
@@ -72,7 +73,7 @@ public sealed record Loft(Seq<Curve> Sections) {
 
     public IO<SubD> ToSubD(int divisions, bool corners, bool creases) =>
         Ends is LoftEnds.Fitted { Start.IsNone: true, End.IsNone: true, Fit: CurveFit.AsIs }
-            ? from sections in Products.Many(() => Sections.Map(static section => section.ToNurbsCurve()))
+            ? from sections in CurveLowerings.Nurbs(Sections)
               from made in Products.Of(() => SubD.CreateFromLoft(sections, Closed, corners, creases, divisions))
               select made
             : IO.fail<SubD>(Fault.Of(RhinoReason.Unsupported, Ends));
@@ -110,9 +111,8 @@ public static class Lofts {
             (First: first, Second: second),
             density: static (rails, density) => Products.Many(() => Brep.CreateDevelopableLoft(rails.First, rails.Second, density.Reverse0, density.Reverse1, density.Count)),
             rulings: static (rails, rulings) =>
-                from one in Products.Of(rails.First.ToNurbsCurve)
-                from two in Products.Of(rails.Second.ToNurbsCurve)
-                from lofted in Products.Many(() => Brep.CreateDevelopableLoft(one, two, rulings.Fixed))
+                from nurbs in CurveLowerings.Nurbs([rails.First, rails.Second])
+                from lofted in Products.Many(() => Brep.CreateDevelopableLoft(nurbs[0], nurbs[1], rulings.Fixed))
                 select lofted);
 
     // --- [NETWORKS]
@@ -139,8 +139,7 @@ public static class Lofts {
     public static IO<(Brep Patch, Brep.VariationalPatchResult Result)> VariationalPatch(
         Seq<Brep.CurveConstraint> edges, Seq<Brep.CurveConstraint> internalCurves, Seq<Brep.PointConstraint> points, Brep.VariationalPatchSettings settings,
         bool multiThreading, Option<IProgress<double>> progress) =>
-        from token in cancelToken
-        from patched in IO.lift(() => (Patch: Brep.CreateVariationalPatch(edges, internalCurves, points, settings, multiThreading, token, progress.ValueUnsafe(), out Brep.VariationalPatchResult result), Result: result))
+        from patched in IO.lift(env => (Patch: Brep.CreateVariationalPatch(edges, internalCurves, points, settings, multiThreading, env.Token, progress.ValueUnsafe(), out Brep.VariationalPatchResult result), Result: result))
         from held in Products.Maybe(() => patched.Patch)
         from patch in IO.lift(Conversions.Unreported(held.IsNone ? patched.Result.Error : null).Bind(_ => Conversions.Required(held)))
         select (patch, patched.Result);

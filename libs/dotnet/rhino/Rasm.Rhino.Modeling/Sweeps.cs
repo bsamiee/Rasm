@@ -1,9 +1,21 @@
-using System.Collections.Generic;
 using Rasm.Rhino.Document.Units;
+using Rasm.Rhino.Modeling.Curves;
 
 namespace Rasm.Rhino.Modeling;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+[Union(MapMethods = SwitchMapMethodsGeneration.None)]
+public abstract partial record CurveFit {
+    internal (SweepRebuild RebuildType, int RebuildPointCount, double RefitTolerance) Parameters => Switch(
+        asIs: static _ => (SweepRebuild.None, 0, 0d), rebuild: static fit => (SweepRebuild.Rebuild, fit.Count, 0d), refit: static fit => (SweepRebuild.Refit, 0, fit.Tolerance));
+
+    public sealed record AsIs : CurveFit;
+
+    public sealed record Rebuild(int Count) : CurveFit;
+
+    public sealed record Refit(double Tolerance) : CurveFit;
+}
 
 [Union(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record Sweep {
@@ -150,27 +162,22 @@ public abstract partial record Sweep {
         select swept;
 
     private static IO<Seq<(Curve Shape, double At)>> Positioned(Tolerances tolerances, Driven sweep) =>
-        IO.lift(() => new Frames.Along(sweep.Rail, sweep.Spacing).Placements(tolerances, sweep.Basis, sweep.Placement)).Bind(placed => Products.Each(placed.Map(row =>
-            from copy in Products.Of(sweep.Shape.DuplicateCurve)
-            from moved in Products.Accepted(() => copy.Transform(row.Xform))
-            select (Shape: copy, At: row.Station.Parameter))));
+        new Frames.Along(sweep.Rail, sweep.Spacing).Arrayed(tolerances, sweep.Shape, sweep.Basis, sweep.Placement)
+            .Map(static placed => placed.Map(static row => (Shape: row.Copy, At: row.Station.Parameter)).Strict());
 
     private static IO<SubD> Railed(Rail rail, Seq<Curve> shapes, bool closed, bool corners) =>
         from host in IO.lift(() => Framed(rail))
         from path in Products.Of(rail.Path.ToNurbsCurve)
-        from sections in Nurbs(shapes)
+        from sections in CurveLowerings.Nurbs(shapes)
         from made in Products.Of(() => SubD.CreateFromSweep(path, sections, closed, corners, host.Frame is SweepFrame.Roadlike, host.Normal))
         select made;
 
     private static IO<SubD> Paired(Curve first, Curve second, Seq<Curve> shapes, bool closed, bool corners) =>
-        from one in Products.Of(first.ToNurbsCurve)
-        from two in Products.Of(second.ToNurbsCurve)
-        from sections in Nurbs(shapes)
-        from made in Products.Of(() => SubD.CreateFromSweep(one, two, sections, closed, corners))
+        from rails in CurveLowerings.Nurbs([first, second])
+        from sections in CurveLowerings.Nurbs(shapes)
+        from made in Products.Of(() => SubD.CreateFromSweep(rails[0], rails[1], sections, closed, corners))
         select made;
 
     private static Fin<(SweepFrame Frame, Vector3d Normal)> Framed(Rail rail) =>
         rail.Alignment.Host.Filter(static held => held.Frame is not SweepFrame.AlignWithSurface).ToFin(Fault.Of(RhinoReason.Unsupported, rail.Alignment));
-
-    private static IO<Seq<NurbsCurve>> Nurbs(IEnumerable<Curve> shapes) => Products.Many(() => shapes.Select(static shape => shape.ToNurbsCurve()));
 }

@@ -42,6 +42,8 @@ public abstract partial record Interior {
                 .Apply((_, _) => new Planar(curve, plane)).As();
     }
 
+    internal Option<GeometryBase> Extent => Switch<Option<GeometryBase>>(solid: static solid => solid.Brep, closed: static closed => closed.Mesh, planar: static _ => None);
+
     public PointContainment Contains(Tolerances tolerances, Point3d point) =>
         Switch(
             (Point: point, Tolerance: tolerances.Absolute),

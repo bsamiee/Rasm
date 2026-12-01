@@ -9,26 +9,23 @@ namespace Rasm.Rhino.Modeling;
 
 [Union(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record Alignment {
-    public Option<(SweepFrame Frame, Vector3d Normal)> Host => Switch(
+    internal Option<(SweepFrame Frame, Vector3d Normal)> Host => Switch(
         freeform: static _ => Some((SweepFrame.Freeform, Vector3d.Unset)),
         frenet: static _ => Option<(SweepFrame, Vector3d)>.None,
         roadlike: static alignment => Some((SweepFrame.Roadlike, alignment.Up)),
         surface: static _ => Some((SweepFrame.AlignWithSurface, Vector3d.Unset)));
 
-    public Fin<Seq<Plane>> Frames(Curve path, Seq<double> at) => Switch(
+    internal Fin<Seq<Plane>> Frames(Curve path, Seq<double> at) => Switch(
         (Path: path, At: at),
         freeform: static (of, _) => Minimized(of.Path, of.At),
         frenet: static (of, _) => Products.Each(of.At, (t, index) =>
             Fault.Unless(of.Path.FrameAt(t, out Plane frame), RhinoReason.Declined, t, index).Map(_ => new Plane(frame.Origin, frame.YAxis, frame.ZAxis))),
-        roadlike: static (of, alignment) => Railed(of.Path, nurbs => nurbs.CreatePlanarRailFrames(of.At, alignment.Up)),
-        surface: static (of, alignment) => Products.Each(of.At, (t, index) => of.Path.PointAt(t) switch {
-            var point =>
-                from closest in Fault.Unless(alignment.Trim.Face.ClosestPoint(point, out double u, out double v), RhinoReason.Declined, t, index).Map(_ => (U: u, V: v))
-                let normal = alignment.Trim.Face.NormalAt(closest.U, closest.V)
-                let side = Vector3d.CrossProduct(of.Path.TangentAt(t), normal)
-                from crossed in Fault.Unless(side.IsValid && !side.IsTiny(), RhinoReason.Invalid, side, index)
-                select new Plane(point, normal, side),
-        }));
+        roadlike: static (of, alignment) => Railed(of.Path, of.At, alignment.Up),
+        surface: static (of, alignment) => Products.Each(of.At, (t, index) =>
+            from normal in Fault.Unless(alignment.Trim.Face.ClosestPoint(of.Path.PointAt(t), out double u, out double v), RhinoReason.Declined, t, index).Map(_ => alignment.Trim.Face.NormalAt(u, v))
+            let side = Vector3d.CrossProduct(of.Path.TangentAt(t), normal)
+            from crossed in Fault.Unless(side.IsValid && !side.IsTiny(), RhinoReason.Invalid, side, index)
+            select new Plane(of.Path.PointAt(t), normal, side)));
 
     public sealed record Freeform : Alignment;
 
@@ -39,22 +36,30 @@ public abstract partial record Alignment {
     public sealed record Surface(BrepTrim Trim) : Alignment;
 
     private static Fin<Seq<Plane>> Minimized(Curve path, Seq<double> at) =>
-        path.IsClosed && at.Last.Exists(t => t < path.Domain.T1)
-            ? from loop in Conversions.Required(path.GetPerpendicularFrames(at.Add(path.Domain.T1))).Map(static frames => toSeq(frames))
-              let residual = Vector3d.VectorAngle(loop[^1].XAxis, loop[0].XAxis, new Plane(loop[0].Origin, loop[0].ZAxis))
-              let span = path.Domain.Length
-              select loop.Init.Map((frame, index) => Transform.Rotation(residual * (at[index] - path.Domain.T0) / span, frame.ZAxis, frame.Origin) switch {
-                  var turn => new Plane(frame.Origin, turn * frame.XAxis, turn * frame.YAxis),
-              }).Strict()
-            : Conversions.Required(path.GetPerpendicularFrames(at)).Map(static frames => toSeq(frames));
+        at switch {
+            [] => Seq<Plane>(),
+            _ when path.IsClosed && at[^1] < path.Domain.T1 => Looped(path, at, at[0] > path.Domain.T0 ? path.Domain.T0.Cons(at) : at),
+            [var only] => Fault.Unless(path.PerpendicularFrameAt(only, out Plane frame), RhinoReason.Declined, only).Map(_ => Seq(frame)),
+            _ => Whole(path.GetPerpendicularFrames(at), at.Count),
+        };
 
-    private static Fin<Seq<Plane>> Railed(Curve path, Func<NurbsCurve, Plane[]> frames) {
+    private static Fin<Seq<Plane>> Looped(Curve path, Seq<double> at, Seq<double> loop) =>
+        from frames in Whole(path.GetPerpendicularFrames(loop.Add(path.Domain.T1)), loop.Count + 1)
+        let residual = Vector3d.VectorAngle(frames[^1].XAxis, frames[0].XAxis, new Plane(frames[0].Origin, frames[0].ZAxis))
+        select frames.Init.Skip(loop.Count - at.Count).Map((frame, index) => Transform.Rotation(residual * path.Domain.NormalizedParameterAt(at[index]), frame.ZAxis, frame.Origin) switch {
+            var turn => new Plane(frame.Origin, turn * frame.XAxis, turn * frame.YAxis),
+        }).Strict();
+
+    private static Fin<Seq<Plane>> Railed(Curve path, Seq<double> at, Vector3d up) {
         using NurbsCurve? converted = path is NurbsCurve ? null : path.ToNurbsCurve();
         return from nurbs in Conversions.Required(path as NurbsCurve ?? converted)
-               let planes = frames(nurbs)
-               from framed in Fault.Unless(planes.Length > 0, RhinoReason.Declined, planes.Length).Map(_ => toSeq(planes))
-               select framed;
+               from parameters in Products.Each(at, (t, index) => Fault.Unless(path.GetNurbsFormParameterFromCurveParameter(t, out double parameter), RhinoReason.Declined, t, index).Map(_ => parameter))
+               from frames in Whole(nurbs.CreatePlanarRailFrames(parameters, up), at.Count)
+               select frames;
     }
+
+    private static Fin<Seq<Plane>> Whole(Plane[]? frames, int count) =>
+        frames?.Length == count ? toSeq(frames) : Fault.Of(RhinoReason.Declined, (Frames: frames?.Length, Stations: count));
 }
 
 public sealed record Rail(Curve Path) {
@@ -88,7 +93,7 @@ public abstract partial record Spacing {
 
     public sealed record Discontinuities(Continuity Kind) : Spacing;
 
-    public Fin<Seq<(double Parameter, double Normalized)>> Along(Tolerances tolerances, Curve path) =>
+    internal Fin<Seq<(double Parameter, double Normalized)>> Along(Tolerances tolerances, Curve path) =>
         Switch(
             (Path: path, Tolerances: tolerances),
             count: static (at, count) => Conversions.Required(at.Path.DivideByCount(at.Path.IsClosed ? count.Stations : count.Stations - 1, includeEnds: true)).Map(static found => toSeq(found)),
@@ -168,31 +173,10 @@ public abstract partial record Frames {
 
     public sealed record Through(Seq<Plane> At) : Frames;
 
-    public sealed record Linear : Frames {
-        private Linear(Plane start, Vector3d step, int count) => (Start, Step, Count) = (start, step, count);
+    public sealed record Linear(Plane Start, Vector3d Step, int Count) : Frames;
 
-        public Plane Start { get; }
-
-        public Vector3d Step { get; }
-
-        public int Count { get; }
-
-        public static Fin<Linear> Validated(Plane start, Vector3d step, int count) => Fault.Unless(count >= 1, RhinoReason.Outside, count).Map(_ => new Linear(start, step, count));
-    }
-
-    public sealed record Polar : Frames {
-        private Polar(Plane start, Line axis, int count, double sweep) => (Start, Axis, Count, Sweep) = (start, axis, count, sweep);
-
-        public Plane Start { get; }
-
-        public Line Axis { get; }
-
-        public int Count { get; }
-
-        public double Sweep { get; }
-
-        public static Fin<Polar> Validated(Plane start, Line axis, int count, double sweep) =>
-            Fault.Unless(count >= 1 && double.IsFinite(sweep), RhinoReason.Outside, (count, sweep)).Map(_ => new Polar(start, axis, count, sweep));
+    public sealed record Polar(Plane Start, Line Axis, int Count, double Sweep) : Frames {
+        internal double Step => Sweep / Math.Max(Math.Abs(Sweep) >= double.Tau - RhinoMath.ZeroTolerance ? Count : Count - 1, 1);
     }
 
     public sealed record Along(Rail Rail, Spacing Spacing) : Frames;
@@ -205,13 +189,13 @@ public abstract partial record Frames {
         Switch(
             tolerances,
             through: static (_, through) => Indexed(through.At),
-            linear: static (_, linear) => Indexed(toSeq(Range(0, linear.Count)).Map(at => linear.Start with { Origin = linear.Start.Origin + (linear.Step * at) }).Strict()),
-            polar: static (_, polar) => (Math.Abs(polar.Sweep) >= double.Tau - RhinoMath.ZeroTolerance ? polar.Count : polar.Count - 1) switch {
-                var divisions => Products.Each(toSeq(Range(0, polar.Count)), (step, index) => polar.Start switch {
-                    var plane => Fault.Unless(plane.Transform(Transform.Rotation(polar.Sweep * step / Math.Max(divisions, 1), polar.Axis.Direction, polar.Axis.From)), RhinoReason.Declined, step, index)
-                        .Map(_ => plane),
-                }).Map(Indexed),
-            },
+            linear: static (_, linear) => Fault.Unless(linear.Count >= 1, RhinoReason.Outside, linear.Count)
+                .Map(_ => Indexed(toSeq(Range(0, linear.Count)).Map(at => linear.Start with { Origin = linear.Start.Origin + (linear.Step * at) }).Strict())),
+            polar: static (_, polar) => Fault.Unless(polar.Count >= 1 && double.IsFinite(polar.Sweep), RhinoReason.Outside, (polar.Count, polar.Sweep))
+                .Bind(_ => Products.Each(toSeq(Range(0, polar.Count)), (step, index) => polar.Start switch {
+                    var plane => Fault.Unless(plane.Transform(Transform.Rotation(polar.Step * step, polar.Axis.Direction, polar.Axis.From)), RhinoReason.Declined, step, index).Map(_ => plane),
+                }))
+                .Map(Indexed),
             along: static (held, along) =>
                 from at in along.Spacing.Along(held, along.Rail.Path)
                 from frames in along.Rail.Alignment.Frames(along.Rail.Path, at.Map(static row => row.Parameter))
@@ -219,7 +203,7 @@ public abstract partial record Frames {
             onSurface: static (_, onSurface) =>
                 Products.Each(onSurface.At, (uv, index) => Fault.Unless(onSurface.Surface.FrameAt(uv.X, uv.Y, out Plane frame), RhinoReason.Declined, uv, index).Map(_ => frame)).Map(Indexed));
 
-    public Fin<Seq<Plane>> Planes(Tolerances tolerances) => Stations(tolerances).Map(static stations => stations.Map(static station => station.Frame).Strict());
+    internal Fin<Seq<Plane>> Planes(Tolerances tolerances) => Stations(tolerances).Map(static stations => stations.Map(static station => station.Frame).Strict());
 
     // --- [PLACEMENT]
 
