@@ -73,8 +73,7 @@ struct Location {
 // --- [LISTS]
 
 auto owns(const display::Rows& rows, const Target& target, std::uint32_t part) -> bool {
-    return target.cell ? display::contains(target.parts, part)
-                       : rows.parts[part].frame_kind != RasmRhinoFrameKindScreen && std::ranges::none_of(rows.cells, [part](const RasmRhinoCell& cell) { return display::contains(cell.parts, part); });
+    return target.cell ? display::contains(target.parts, part) : rows.parts[part].frame_kind != RasmRhinoFrameKindScreen && !rows.facts[part].in_cell;
 }
 
 auto selection_of(const Target& target, std::optional<ON_4iRect> port) -> display::Selection {
