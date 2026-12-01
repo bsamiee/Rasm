@@ -117,7 +117,7 @@ const folderOf = Effect.fnUntraced(function* (workspaceRoot: string, tree: strin
     );
 });
 
-const listed = Effect.fnUntraced(function* (folder: string) {
+const stamped = Effect.fnUntraced(function* (folder: string) {
     const fs = yield* FileSystem.FileSystem;
     const reply = join(folder, ...API, 'reply');
     const names = yield* fs.readDirectory(reply).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
@@ -130,7 +130,7 @@ const listed = Effect.fnUntraced(function* (folder: string) {
 });
 
 const indexed = Effect.fnUntraced(function* (folder: string) {
-    const { reply, index, error } = yield* listed(folder);
+    const { reply, index, error } = yield* stamped(folder);
     const file = Option.map(index, (stamp) => join(reply, `index-${stamp}`));
     const read = yield* Effect.transposeOption(Option.map(file, (at) => decoded(Index, at)));
     const kinds = yield* Effect.transposeOption(
@@ -155,7 +155,7 @@ const watched = Effect.fnUntraced(function* (workspaceRoot: string, { tree, plan
         Array.dedupe(planned.map(Struct.get('configure'))),
         Effect.fnUntraced(function* (preset) {
             const folder = yield* folderOf(workspaceRoot, tree, preset);
-            const seen = yield* Effect.transposeOption(Option.map(folder, listed));
+            const seen = yield* Effect.transposeOption(Option.map(folder, stamped));
             return [preset, ...Option.toArray(folder), ...Option.toArray(Option.flatMap(seen, Struct.get('index'))).map((stamp) => `index-${stamp}`), ...Option.toArray(Option.flatMap(seen, Struct.get('error'))).map((stamp) => `error-${stamp}`)].join(' ');
         }),
     );
@@ -298,7 +298,7 @@ const member = (scope: Scope, tested: ReadonlySet<string>) => (project: typeof P
                 targets: Array.dedupe(own.filter(({ id }) => buildable.has(id)).map(Struct.get('name'))),
                 artifacts: Array.dedupe([...produced(scope, buildable), ...installed]),
                 install: project.directoryIndexes.some((at) => scope.first.directories[at]?.hasInstallRule === true),
-                tested: project.directoryIndexes.some((at) => Option.exists(Array.get(scope.first.directories, at), (directory) => tested.has(scope.source(directory.source)) || tested.has(scope.built(directory.build)))),
+                tested: project.directoryIndexes.some((at) => Option.exists(Array.get(scope.first.directories, at), (folder) => tested.has(scope.source(folder.source)) || tested.has(scope.built(folder.build)))),
                 inputs: Array.dedupe([...made.flatMap(({ target }) => [...sourced(scope, target.sources), ...sourced(scope, target.interfaceSources), ...target.backtraceGraph.files.map(scope.source)]), ...linked.flatMap(({ found }) => sourced(scope, found.interfaceSources))]).filter(
                     (file) => scope.owned(file) && !inside(root)(file),
                 ),
@@ -352,7 +352,7 @@ const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: stri
     const cwd = join(workspaceRoot, tree);
     const [user, manifest] = [posix.join(tree, 'CMakeUserPresets.json'), posix.join(tree, MANIFEST)];
     const read = Array.dedupeWith((yield* Effect.forEach([file, ...((yield* fs.exists(join(workspaceRoot, user))) ? [user] : [])], (at) => included(workspaceRoot, tree, at))).flat(), (left, right) => left.file === right.file);
-    const named = (key: 'buildPresets' | 'testPresets' | 'packagePresets', configure: string) => Option.getOrUndefined(Array.findFirst(read, ({ presets }) => Array.findFirst(presets[key] ?? [], (preset) => (preset.hidden !== true && preset.configurePreset === configure ? Option.some(preset.name) : Option.none()))));
+    const named = (key: 'buildPresets' | 'testPresets' | 'packagePresets', configurePreset: string) => Option.getOrUndefined(Array.findFirst(read, ({ presets }) => Array.findFirst(presets[key] ?? [], (preset) => (preset.hidden !== true && preset.configurePreset === configurePreset ? Option.some(preset.name) : Option.none()))));
     const workflows = read.flatMap(({ presets }) => presets.workflowPresets ?? []);
     const shown = new Set((yield* spawned(['cmake', `--list-presets=${Array.isReadonlyArrayNonEmpty(workflows) ? 'workflow' : 'configure'}`], { cwd })).matchAll(QUOTED).flatMap(({ groups }) => Array.fromNullishOr(groups?.['name'])));
     const planned = Array.isReadonlyArrayNonEmpty(workflows)
@@ -360,10 +360,10 @@ const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: stri
               .filter(({ name }) => shown.has(name))
               .map(({ name, steps }) => {
                   const step = (type: (typeof steps)[number]['type']) => steps.find((each) => each.type === type)?.name;
-                  const configure = Array.headNonEmpty(steps).name;
-                  return { name, configure, build: step('build'), test: step('test'), package: step('package') ?? named('packagePresets', configure) };
+                  const configurePreset = Array.headNonEmpty(steps).name;
+                  return { name, configure: configurePreset, build: step('build'), test: step('test'), package: step('package') ?? named('packagePresets', configurePreset) };
               })
-        : [...shown].map((configure) => ({ name: configure, configure, build: named('buildPresets', configure), test: named('testPresets', configure), package: named('packagePresets', configure) }));
+        : [...shown].map((name) => ({ name, configure: name, build: named('buildPresets', name), test: named('testPresets', name), package: named('packagePresets', name) }));
     const presetted = Array.dedupe(planned.map(Struct.get('configure')));
     const found = yield* Effect.filterMapEffect(presetted, (preset) => Effect.map(held(workspaceRoot, tree, preset), Result.fromOption(Function.constVoid)));
     yield* Array.match(Array.difference(presetted, found.map(Struct.get('preset'))), {

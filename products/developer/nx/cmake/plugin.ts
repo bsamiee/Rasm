@@ -4,7 +4,7 @@ import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext } 
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { type Anchor, anchored, caching, inferring, linking, manifested } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, FileSystem, Function, PlatformError, Record, Struct } from 'effect';
+import { Array, type Cause, Effect, FileSystem, Function, type PlatformError, Record, Struct } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 import { edges, grouped, memberProject, Options } from '#/targets';
 import { type Entry, evaluated, findVersion, MANIFEST, PRESETS, watched } from '#/workspace';
@@ -38,12 +38,12 @@ const createNodes: CreateNodes = [
             modules: [import.meta.resolve('#/workspace')],
             depth: 2,
             extra: (entry) =>
-                Effect.zipWith(Array.match(entry.globbed, { onEmpty: () => Effect.succeed(Array.empty<string>()), onNonEmpty: (globs) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [...globs])) }), Effect.provideService(watched(workspaceRoot, entry), FileSystem.FileSystem, fs), (listed, trees) => [
+                Effect.zipWith(Array.match(entry.globbed, { onEmpty: () => Effect.succeed(Array.empty<string>()), onNonEmpty: (globs) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [...globs])) }), Effect.provideService(watched(workspaceRoot, entry), FileSystem.FileSystem, fs), (listed, replies) => [
                     platform,
                     arch,
                     ...['CMAKE_SYSTEM_ENVIRONMENT_ID', ...entry.variables].map((name) => `${name}=${env[name] ?? ''}`),
                     ...listed,
-                    ...trees,
+                    ...replies,
                 ]),
         });
         const [entries, failures] = yield* Effect.partition(trees, (file) => Effect.mapBoth(pass.recall(file, evaluated(workspaceRoot, file)), { onFailure: (error): [string, Error] => [file, error], onSuccess: (entry) => ({ file, entry }) }), { concurrency: 'unbounded' });
