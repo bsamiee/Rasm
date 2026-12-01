@@ -1,6 +1,6 @@
 ---
 name: unreal
-description: "Use when debugging, rebuilding, or reloading code running inside Unreal Engine on macOS, or reading its logs and crash reports, covering mcp-debugger attaches, Hot Reload, Python remote execution, and Blueprint and Verse limits"
+description: "Use when writing code an Unreal Engine module or the packages it links compiles, or debugging, rebuilding, or reloading code running inside Unreal Engine on macOS, or reading its logs and crash reports, covering module build rules, mcp-debugger attaches, Hot Reload, Python remote execution, and Blueprint and Verse limits"
 ---
 
 # [CPP_UNREAL]
@@ -81,3 +81,23 @@ Symbol installs follow launcher rules:
 - Epic Games Launcher holds the Epic sign-in, and no CLI on disk adds an install tag
 - `legendary` adds tags through `--install-tag` and needs its own Epic sign-in, which the owner declined
 - Engine manifest `<engine>/../.egstore/<id>.manifest` lists each tag's files, and legendary's manifest reader sizes them offline
+
+## [06]-[MODULES]
+
+UnrealBuildTool compiles a plug-in's modules, and packages a plug-in links compile to match, each fact read from an installed engine's `UnrealBuildTool` source:
+- Plug-in code takes engine containers, `F`, `U`, `A`, `T`, `E`, and `I` prefixes, and reflection macros
+- Engine types convert at a plug-in's calls into the packages it links
+- `CppStandardVersion` sets `Default`, `EngineDefault`, and `Minimum` to `Cpp20`, with `Cpp23` experimental, so headers a module includes hold C++20 members alone
+- `CppCompileEnvironment` defaults `bUseRTTI` to false, compiled `-fno-rtti`, and `bHideSymbolsByDefault` to true, compiled `-fvisibility-ms-compat -fvisibility-inlines-hidden`
+- `bEnableExceptions` defaults to false, compiled `-fno-exceptions` on Linux, yet `MacToolChain.cs` compiles every Mac module `-fexceptions`, so package code throws on neither
+- `AppleToolChain.cs` compiles each Mac module source `-x objective-c++`, and `bEnableObjCAutomaticReferenceCounting` defaults to false, so a header a module includes compiles under manual reference counting
+- `ModuleRules.cs` states a module setting `bEnableObjCAutomaticReferenceCounting` takes no shared precompiled header, as those compile without ARC
+- Modules use one libc++, Xcode's on macOS (`AppleToolChain.cs`) and the engine SDK's static one on Linux under `-nostdinc++` (`LinuxToolChain.cs`)
+- Types crossing between a package and a module keep one layout where both compile against that library
+
+Build tools decide architecture and deployment target per target, so a package matches every module linking it:
+- `BaseEngine.ini` sets `EditorDefaultArchitecture` and `DefaultArchitecture` to the host's, and `UEBuildMac.cs` adds every supported one for distribution, a supported-architectures query, or an ini default naming universal
+- `BuildPlugin` of AutomationTool passes `-architecture=arm64+x64` for Mac by default, so a package it links holds both
+- `ApplePlatformSDK.Versions.cs` reads `EditorDeploymentTarget` of `Mac_SDK.json` for editor and program targets, falling back to `DeploymentTarget`, and `DeploymentTarget` for the rest
+- Packages linking into both take the lower deployment target
+- `LinuxPlatformSDK.cs` takes the SDK `LINUX_MULTIARCH_ROOT` names, else the in-tree one the engine states as `MainVersion`

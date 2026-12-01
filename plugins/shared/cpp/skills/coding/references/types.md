@@ -12,14 +12,14 @@ Values with an invariant keep their constructor private and build through a `con
 
 namespace imaging {
 
-enum class Refusal : std::uint8_t {
+enum class Error : std::uint8_t {
     Empty,
 };
 
 class Extent {
 public:
-    static constexpr auto make(std::uint32_t width, std::uint32_t height) noexcept -> std::expected<Extent, Refusal> {
-        return width != 0 && height != 0 ? std::expected<Extent, Refusal>{Extent{width, height}} : std::unexpected{Refusal::Empty};
+    static constexpr auto make(std::uint32_t width, std::uint32_t height) noexcept -> std::expected<Extent, Error> {
+        return width != 0 && height != 0 ? std::expected<Extent, Error>{Extent{width, height}} : std::unexpected{Error::Empty};
     }
 
     constexpr auto width() const noexcept -> std::uint32_t { return width_; }
@@ -43,19 +43,20 @@ static_assert(!Extent::make(0, 4) && Extent::make(4, 4)->texels() == 16);
 }
 ```
 
-`Refusal` is the package's refusal enumeration. Every texture `Extent` a consumer holds has a nonzero width and height, so no consumer tests for an empty one, and `texels` widens one operand before it multiplies. `make` is `constexpr`, so a refusal of a literal extent fails a `static_assert`:
+Every texture `Extent` a consumer holds has a nonzero width and height, so no consumer tests for an empty one, and `texels` widens one operand before it multiplies. `make` is `constexpr`, so an invalid literal extent fails a `static_assert`:
 - Changes return a successor built through `make`, as a setter writing one field skips its check
 
 ## [02]-[TAGGED_VALUES]
 
 Values sharing one representation and differing in meaning take one type per meaning, declared through one template:
 
-```cpp rhino
+```cpp
 #include <compare>
 #include <concepts>
+#include <cstdint>
 #include <optional>
 
-namespace native {
+namespace imaging {
 
 template <typename Tag, std::regular Value>
 struct Tagged {
@@ -64,19 +65,19 @@ struct Tagged {
     friend constexpr auto operator<=>(const Tagged&, const Tagged&) = default;
 };
 
-using DocumentSerial = Tagged<struct DocumentTag, unsigned int>;
-using ObjectSerial = Tagged<struct ObjectTag, unsigned int>;
+using FrameId = Tagged<struct FrameTag, std::uint32_t>;
+using LayerId = Tagged<struct LayerTag, std::uint32_t>;
 
-inline auto find_object(DocumentSerial document, ObjectSerial object) -> std::optional<const CRhinoObject&> {
-    const CRhinoObject* const found = CRhinoObject::FromRuntimeSerialNumber(document.value, object.value);
-    return found != nullptr && !found->IsDeleted() ? std::optional<const CRhinoObject&>{*found} : std::nullopt;
-}
+struct Layer;
+
+auto find_layer(FrameId frame, LayerId layer) -> std::optional<const Layer&>;
 
 }
 ```
 
-Rhino numbers documents, views, viewports, and objects by runtime serials of one type, `unsigned int`, and `CRhinoObject::FromRuntimeSerialNumber` takes a document serial before an object serial (`rhinoSdkObject.h`). A call swapping them compiles against the SDK, where `find_object(object, document)` fails to compile. `.value` unwraps a serial at the SDK call alone:
+`find_layer(layer, frame)` fails to compile where plain `std::uint32_t` parameters accept a swapped call, and `.value` unwraps an id at the store's own lookup alone:
 - Quantities (a length, an angle) take an aggregate of their own with a hidden friend per operation their meaning allows, as `Tagged` compares alone
+- Quantities converting between units take a unit library (`mp-units`), which checks dimensions at compile time
 
 ## [03]-[SUM_TYPES]
 
@@ -85,12 +86,11 @@ Closed sets of cases with data are a `std::variant` of aggregates, each holding 
 ```cpp
 #include <variant>
 
-namespace native {
+namespace geometry {
 
-struct Point3d {
-    double x;
-    double y;
-    double z;
+template <typename... Cases>
+struct Overloaded : Cases... {
+    using Cases::operator()...;
 };
 
 struct Vector3d {
@@ -99,35 +99,38 @@ struct Vector3d {
     double z;
 };
 
-struct Plane {
-    Point3d origin;
-    Vector3d x_axis;
-    Vector3d y_axis;
-    Vector3d z_axis;
+struct PointLight {
+    Vector3d location;
+    double intensity;
 };
 
-struct PointGrip {
-    Point3d location;
-};
-
-struct DirectionGrip {
-    Point3d origin;
+struct DirectionalLight {
     Vector3d direction;
+    double illuminance;
 };
 
-struct RotationGrip {
-    Plane plane;
-    double radius;
-};
+using Light = std::variant<PointLight, DirectionalLight>;
 
-using Grip = std::variant<PointGrip, DirectionGrip, RotationGrip>;
+constexpr auto dot(const Vector3d& left, const Vector3d& right) noexcept -> double { return (left.x * right.x) + (left.y * right.y) + (left.z * right.z); }
+
+constexpr auto irradiance(const Light& light, const Vector3d& at) noexcept -> double {
+    return light.visit(Overloaded{
+        [&at](const PointLight& point) {
+            const Vector3d offset{.x = at.x - point.location.x, .y = at.y - point.location.y, .z = at.z - point.location.z};
+            return point.intensity / dot(offset, offset);
+        },
+        [](const DirectionalLight& sun) { return sun.illuminance; },
+    });
+}
 
 }
 ```
 
-Each grip holds what its SDK class's constructor takes (`CRhinoGripUserInterfaceObject`, `CRhinoDirectionGripUserInterfaceObject`, and `CRhinoRotationGripUserInterfaceObject` in `rhinoSdkUserInterfaceObject.h`), so no direction grip lacks its direction. openNURBS's `ON_Light` is the record a variant replaces, one `m_style` field beside fields `opennurbs_light.h` marks as ignored by some styles (`m_direction` by point lights, `m_location` by directional ones):
-- Fields every case holds sit once beside the variant in one aggregate (a grip's radius and color, set on `CRhinoGripUserInterfaceObject`)
+Records holding every light's fields beside a kind state a `location` for a light that has none, and `irradiance` reads what its case has:
+- Fields every case holds sit once beside the variant in one aggregate
+- Cases multiply: a record of 2 `bool` fields and an `std::optional` of 3 enumerators holds 16 values, and each combination no caller constructs is a case to remove
 - Variants serve cases a package closes and operations added later, and a pure virtual interface serves implementations added outside the package
+- Recursive variants fold by one function per alternative, each reading its children's results, and a bound on depth sits at the decode producing them
 
 ## [04]-[ENUMERATIONS]
 
@@ -175,92 +178,82 @@ Resources take the standard owner their handle fits, and a handle no standard ow
 
 - Deleters are empty classes, as libc++ stores one `[[no_unique_address]]`, and a function pointer deleter doubles a `std::unique_ptr` and calls indirectly
 
-```cpp rhino
-#include <cstdint>
+```cpp
+#include <netdb.h>
+
 #include <expected>
 #include <memory>
+#include <string>
+#include <type_traits>
 #include <utility>
 
-namespace native {
+namespace transport {
 
-enum class Refusal : std::uint8_t {
-    Declined,
-};
+using Addresses = std::unique_ptr<addrinfo, std::integral_constant<decltype(&freeaddrinfo), &freeaddrinfo>>;
 
-inline auto swap_edge(const ON_Mesh& mesh, int edge) -> std::expected<std::unique_ptr<ON_Mesh>, Refusal> {
-    std::unique_ptr<ON_Mesh> output;
-    const bool done = RhinoSwapMeshEdge(&mesh, edge, std::out_ptr(output));
-    return done ? std::expected<std::unique_ptr<ON_Mesh>, Refusal>{std::move(output)} : std::unexpected{Refusal::Declined};
+inline auto resolve(const std::string& host, const std::string& service) -> std::expected<Addresses, int> {
+    Addresses list;
+    const int code = getaddrinfo(host.c_str(), service.c_str(), nullptr, std::out_ptr(list));
+    return code == 0 ? std::expected<Addresses, int>{std::move(list)} : std::unexpected{code};
 }
 
 }
 ```
 
-`RhinoSwapMeshEdge` writes a heap copy of its mesh through its last parameter on success (`rhinoSdkMeshUtilities.h`). `std::out_ptr` empties `output`, passes a pointer its temporary holds, and fills `output` from that pointer in its destructor, which runs as its full-expression ends. Calls through `std::out_ptr` stand in their own statement, as a read of `output` inside that statement sees an empty owner.
+`getaddrinfo` writes a list through its last parameter on success. `std::out_ptr` empties `list`, passes a pointer its temporary holds, and fills `list` from that pointer in its destructor, which runs as its full-expression ends. Calls through `std::out_ptr` stand in their own statement, as a read of `list` inside that statement sees an empty owner. `std::integral_constant` of a function pointer is empty and converts to that pointer, so `std::unique_ptr` calls it directly.
 
 Hand-written owners move their handle out through `std::exchange`, delete each copy with its reason, and release once from their destructor:
 
-```cpp rhino
-#include <cstdint>
+```cpp
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <cerrno>
 #include <expected>
-#include <memory>
-#include <span>
+#include <system_error>
 #include <utility>
 
-namespace native {
+namespace transport {
 
-enum class Refusal : std::uint8_t {
-    Declined,
-};
-
-class [[clang::trivial_abi]] UserInterfaceGroup {
+class [[clang::trivial_abi]] Socket {
 public:
-    static auto add(CRhinoDoc& document, std::span<const std::shared_ptr<CRhinoUserInterfaceObject>> objects) -> std::expected<UserInterfaceGroup, Refusal> {
-        ON_UUID id{};
-        if (!ON_CreateUuid(id)) {
-            return std::unexpected{Refusal::Declined};
-        }
-        UserInterfaceGroup group{document.RuntimeSerialNumber(), id};
-        for (const auto& object : objects) {
-            if (!document.AddUserInterfaceObject(object, id)) {
-                return std::unexpected{Refusal::Declined};
-            }
-        }
-        return group;
+    static auto open(int family, int kind) -> std::expected<Socket, std::error_code> {
+        const int number = ::socket(family, kind, 0);
+        return number >= 0 ? std::expected<Socket, std::error_code>{Socket{number}} : std::unexpected{std::error_code{errno, std::generic_category()}};
     }
 
-    UserInterfaceGroup(UserInterfaceGroup&& other) noexcept
-        : document_{std::exchange(other.document_, CRhinoDoc::NullRuntimeSerialNumber)}, id_{other.id_} {}
+    Socket(Socket&& other) noexcept
+        : number_{std::exchange(other.number_, closed)} {}
 
-    auto operator=(UserInterfaceGroup&& other) noexcept -> UserInterfaceGroup& {
-        const auto document = std::exchange(document_, std::exchange(other.document_, CRhinoDoc::NullRuntimeSerialNumber));
-        remove(document, std::exchange(id_, other.id_));
+    auto operator=(Socket&& other) noexcept -> Socket& {
+        close(std::exchange(number_, std::exchange(other.number_, closed)));
         return *this;
     }
 
-    UserInterfaceGroup(const UserInterfaceGroup&) = delete("a group leaves its document once");
-    auto operator=(const UserInterfaceGroup&) -> UserInterfaceGroup& = delete("a group leaves its document once");
+    Socket(const Socket&) = delete("a socket closes once");
+    auto operator=(const Socket&) -> Socket& = delete("a socket closes once");
 
-    ~UserInterfaceGroup() { remove(document_, id_); }
+    ~Socket() { close(number_); }
 
 private:
-    UserInterfaceGroup(unsigned int document, const ON_UUID& id) noexcept
-        : document_{document}, id_{id} {}
+    static constexpr int closed = -1;
 
-    static auto remove(unsigned int document, const ON_UUID& id) -> void {
-        if (CRhinoDoc* const found = CRhinoDoc::FromRuntimeSerialNumber(document); found != nullptr) {
-            found->RemoveUserInterfaceObjects(id);
+    explicit Socket(int number) noexcept
+        : number_{number} {}
+
+    static auto close(int number) noexcept -> void {
+        if (number != closed) {
+            ::close(number);
         }
     }
 
-    unsigned int document_;
-    ON_UUID id_;
+    int number_;
 };
 
 }
 ```
 
-`UserInterfaceGroup` holds the grips and text dots one engine shows in a document, which `CRhinoDoc::AddUserInterfaceObject` files under a group id and `RemoveUserInterfaceObjects` removes by it (`rhinoSdkDoc.h`). Groups name their document by serial, as `rhinoSdkDoc.h` states documents are deleted unexpectedly, and `add` builds its owner before its first add, so a refusal partway removes each object already added:
-- Moved-from owners hold `CRhinoDoc::NullRuntimeSerialNumber`, the serial `rhinoSdkDoc.h` states finds no document, so they release nothing
+`Socket` owns one descriptor, and `open` builds its owner from the number in the expression that reads it:
+- Moved-from owners hold a number the release function ignores, so they release nothing
 - Move assignment takes its source's handle before releasing its own, so a self-move releases nothing
 - Use `references/attributes.md` for when `[[clang::trivial_abi]]` holds and what it changes

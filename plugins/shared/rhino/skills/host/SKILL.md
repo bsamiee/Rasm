@@ -1,11 +1,14 @@
 ---
 name: host
-description: "Use when driving a Rhino document, .3dm file, or Grasshopper 2 canvas or debugging a plug-in or script in a running Rhino, covering background MCP sessions, debugger attaches, and script breakpoints"
+description: "Use when driving a Rhino document, .3dm file, or Grasshopper 2 canvas, debugging a plug-in or script in a running Rhino, or writing C++ against the Rhino SDK, covering background MCP sessions, debugger attaches, script breakpoints, and the C++ SDK"
 ---
 
 # [RHINO_HOST]
 
 Covers Rhino and Grasshopper 2 work through the `rhino-mcp-platform` server, with every application left in the background.
+
+[REFERENCES]:
+- [01]-[CPP_SDK](references/cpp-sdk.md): Build settings, types, ownership, threads, and interop of the C++ SDK
 
 [SCRIPTS]:
 - [01]-[INSTANCES](scripts/Instances.cs): Documents, slots, and Grasshopper definitions of each Rhino the router reaches

@@ -1,8 +1,27 @@
 # [MEMORY]
 
-Covers where data sits and how hot passes read it, from storage and field layout to kernels, lanes, parallel accumulation, byte formats, and checked sizes.
+Covers where data sits and how hot passes read it, from measurement, storage, and field layout to kernels, lanes, parallel accumulation, byte formats, and checked sizes.
 
-## [01]-[STORAGE]
+## [01]-[MEASUREMENT]
+
+Optimization goes to code a measurement names, in the configuration a product compiles:
+
+| [INDEX] | [QUESTION]                | [TOOL]                                                  |
+| :-----: | :------------------------ | :------------------------------------------------------ |
+|  [01]   | Time of one function      | Benchmark harness (ports `nanobench`, `benchmark`)      |
+|  [02]   | Where a run spends time   | Sampling profiler (Instruments, `perf`, `samply`)       |
+|  [03]   | Work independent of noise | Instruction counts beside time                          |
+|  [04]   | Allocations               | Allocation counts per call, heap profiler               |
+|  [05]   | Layout                    | `-Xclang -fdump-record-layouts-complete`, `-Wpadded`    |
+|  [06]   | Vectorization             | `-Rpass=loop-vectorize`, `-Rpass-missed=loop-vectorize` |
+|  [07]   | Build time, binary size   | `-ftime-trace`, link map, `bloaty`                      |
+
+- Benchmarks read inputs a user's run reads, warm and cold, and keep each result from the optimizer (`doNotOptimizeAway`, `DoNotOptimize`)
+- Comparisons take the best of repeated runs of both forms in one process, as one run of each measures the machine
+- Changes keep the number that moved them, with the command that printed it
+- Sanitized and debug builds time nothing a product runs
+
+## [02]-[STORAGE]
 
 Storage comes from the shortest lifetime covering every read of it:
 
@@ -11,33 +30,33 @@ Storage comes from the shortest lifetime covering every read of it:
 |  [01]   | One call, size fixed at compile time | `std::array<T, N>` local                                          |
 |  [02]   | One call, size from its data         | `std::pmr` container over the caller's memory resource            |
 |  [03]   | Each call of a repeated operation    | Member container cleared per call, capacity kept                  |
-|  [04]   | Each event of an engine              | Member `std::pmr::monotonic_buffer_resource` over a member buffer |
+|  [04]   | Each event of a callback owner       | Member `std::pmr::monotonic_buffer_resource` over a member buffer |
 |  [05]   | One share of a parallel loop         | Local of the function each share calls                            |
 
 - `std::pmr::monotonic_buffer_resource::release()` frees upstream chunks and rewinds the initial buffer, so an event fitting it allocates nothing
 - Use `references/ownership.md` for functions taking their caller's memory resource
 
-## [02]-[LAYOUT]
+## [03]-[LAYOUT]
 
 Fields sit in descending alignment, as each field pads to its own alignment:
 
 ```cpp
 #include <cstdint>
 
-namespace native {
+namespace imaging {
 
 struct Loose {
-    bool selected;
+    bool visible;
     double depth;
-    std::uint16_t grip;
+    std::uint16_t material;
     std::uint32_t object;
 };
 
 struct Dense {
     double depth;
     std::uint32_t object;
-    std::uint16_t grip;
-    bool selected;
+    std::uint16_t material;
+    bool visible;
 };
 
 static_assert(sizeof(Loose) == 24 && sizeof(Dense) == 16);
@@ -45,9 +64,9 @@ static_assert(sizeof(Loose) == 24 && sizeof(Dense) == 16);
 }
 ```
 
-Both hold one pick candidate: its depth as `ON_PickPoint::m_depth` states it, the object's runtime serial, a grip index, and its selection. `Loose` pads 7 bytes before `depth` and 2 before `object`, and `Dense` drops both. `clang++ -std=c++2c -c -o /dev/null -Xclang -fdump-record-layouts-complete <file>` prints each field's offset and each complete record's size and alignment, and `-Wpadded` names each padding the compiler adds.
+Both hold one drawn sample. `Loose` pads 7 bytes before `depth` and 2 before `object`, and `Dense` drops both.
 
-## [03]-[COLUMNS]
+## [04]-[COLUMNS]
 
 Fields a pass reads without their neighbors are one array each, behind a type keeping their lengths equal:
 
@@ -58,7 +77,7 @@ Fields a pass reads without their neighbors are one array each, behind a type ke
 #include <span>
 #include <vector>
 
-namespace native {
+namespace geometry {
 
 struct Point3f {
     float x;
@@ -91,20 +110,20 @@ private:
     std::vector<std::uint32_t> colors_;
 };
 
-inline auto measure(const Mesh& mesh, Point3f grip, float radius, std::span<float> distances) -> void {
+inline auto measure(const Mesh& mesh, Point3f center, float radius, std::span<float> distances) -> void {
     const auto vertices = mesh.vertices();
     const auto destination = distances.first(vertices.size());
-    std::ranges::transform(vertices, destination.begin(), [grip, radius](const Point3f& vertex) { return std::hypot(vertex.x - grip.x, vertex.y - grip.y, vertex.z - grip.z) / radius; });
+    std::ranges::transform(vertices, destination.begin(), [center, radius](const Point3f& vertex) { return std::hypot(vertex.x - center.x, vertex.y - center.y, vertex.z - center.z) / radius; });
 }
 
 }
 ```
 
-openNURBS stores `ON_Mesh` vertices, normals, and colors the same way, in `m_V`, `m_N`, and `m_C`. `measure` writes each vertex's distance from a grip as a fraction of the falloff radius and loads positions alone, where an array of whole vertices carries each normal and color through the cache beside its position. `first(vertices.size())` traps under libc++ hardening where the caller's destination is short.
+`measure` writes each vertex's distance from a center as a fraction of the falloff radius and loads positions alone, where an array of whole vertices brings each normal and color through the cache beside its position. `first(vertices.size())` traps under libc++ hardening where the caller's destination is short.
 
 - Fields a hot pass never reads (a name, a creation time) sit in another column or behind an index, off each cache line the pass loads
 
-## [04]-[HANDLES]
+## [05]-[HANDLES]
 
 References into a pool reusing its slots are an index with a generation:
 
@@ -119,16 +138,16 @@ References into a pool reusing its slots are an index with a generation:
 #include <utility>
 #include <vector>
 
-namespace native {
+namespace memory {
 
 struct Handle {
     std::uint32_t index;
     std::uint32_t generation;
 };
 
-enum class Refusal : std::uint8_t {
+enum class Error : std::uint8_t {
     Missing,
-    Outside,
+    Full,
     Declined,
 };
 
@@ -137,36 +156,36 @@ template <typename Value>
 class Pool {
 public:
     template <std::invocable<Handle> Make>
-        requires std::convertible_to<std::invoke_result_t<Make, Handle>, std::expected<Value, Refusal>>
-    constexpr auto add(Make make) -> std::expected<Handle, Refusal> {
+        requires std::convertible_to<std::invoke_result_t<Make, Handle>, std::expected<Value, Error>>
+    constexpr auto add(Make make) -> std::expected<Handle, Error> {
         const std::optional<std::uint32_t> index = reserve();
         if (!index) {
-            return std::unexpected{Refusal::Outside};
+            return std::unexpected{Error::Full};
         }
         const Handle handle{.index = *index, .generation = slots_[*index].generation};
         const Reservation reservation{*this, *index};
-        std::expected<Value, Refusal> made = std::invoke(std::move(make), handle);
+        std::expected<Value, Error> made = std::invoke(std::move(make), handle);
         return std::move(made).transform([this, handle](Value value) noexcept {
             slots_[handle.index].value.emplace(std::move(value));
             return handle;
         });
     }
 
-    constexpr auto find(Handle handle) noexcept [[clang::lifetimebound]] -> std::expected<std::reference_wrapper<Value>, Refusal> {
+    constexpr auto find(Handle handle) noexcept [[clang::lifetimebound]] -> std::expected<std::reference_wrapper<Value>, Error> {
         if (handle.index >= slots_.size()) {
-            return std::unexpected{Refusal::Missing};
+            return std::unexpected{Error::Missing};
         }
         auto& slot = slots_[handle.index];
-        return slot.generation == handle.generation && slot.value ? std::expected<std::reference_wrapper<Value>, Refusal>{*slot.value} : std::unexpected{Refusal::Missing};
+        return slot.generation == handle.generation && slot.value ? std::expected<std::reference_wrapper<Value>, Error>{*slot.value} : std::unexpected{Error::Missing};
     }
 
     constexpr auto contains(Handle handle) const noexcept -> bool {
         return handle.index < slots_.size() && slots_[handle.index].generation == handle.generation && slots_[handle.index].value.has_value();
     }
 
-    constexpr auto remove(Handle handle) noexcept -> std::expected<void, Refusal> {
+    constexpr auto remove(Handle handle) noexcept -> std::expected<void, Error> {
         if (!contains(handle)) {
-            return std::unexpected{Refusal::Missing};
+            return std::unexpected{Error::Missing};
         }
         vacate(handle.index);
         return {};
@@ -237,52 +256,57 @@ static_assert([] {
     Pool<std::uint32_t> pool;
     const auto first = pool.add([](Handle) { return std::uint32_t{7}; });
     const auto removed = pool.remove(*first);
-    const auto refused = pool.add([](Handle) -> std::expected<std::uint32_t, Refusal> { return std::unexpected{Refusal::Declined}; });
+    const auto failed = pool.add([](Handle) -> std::expected<std::uint32_t, Error> { return std::unexpected{Error::Declined}; });
     const auto second = pool.add([](Handle handle) { return handle.generation; });
     pool.release(*first);
-    return !pool.find(Handle{}) && removed && refused.error() == Refusal::Declined && pool.remove(*first).error() == Refusal::Missing && second->index == first->index
-           && pool.find(*second)->get() == 3U;
+    return !pool.find(Handle{}) && removed && failed.error() == Error::Declined && pool.remove(*first).error() == Error::Missing && second->index == first->index && pool.find(*second)->get() == 3U;
 }());
 
 }
 ```
 
-`add` takes a slot off the free list before it calls its factory with that slot's handle, so an engine calling back with its own handle is built holding it, and an `add` the factory makes takes another slot. Factories return a value or a refusal, and `Reservation` gives back a slot its factory left empty, through a refusal or a throw, with its generation advanced, so the handle that factory saw names nothing. `add` refuses `Outside` once every 32-bit index names a slot. Handles survive growth of `slots_`, and `find` answers `Missing` once a handle's slot empties or takes a later value. Generations start at 1, so a zeroed handle (a C# `default`) names nothing, and a slot whose generation reaches its maximum retires, so no generation a stale holder keeps comes back. Freed slots chain from `free_` through `next` into the list `add` takes from first, so `remove` and `release` allocate nothing and stay `noexcept`. Both finish their bookkeeping before a value's destructor runs, so a destructor entering its pool again finds it consistent.
-
-- `release` serves owners' destructors, where `bugprone-unused-return-value` refuses discarding `remove`'s outcome, and ignores a stale handle
+`add` takes a slot off the free list before it calls its factory with that slot's handle, so a value calling back with its own handle is built holding it, and an `add` the factory makes takes another slot:
+- Factories return a value or an error, and `Reservation` gives back a slot its factory left empty, through an error or a throw, with its generation advanced
+- Handles survive growth of `slots_`, and `find` answers `Missing` once a handle's slot empties or takes a later value
+- Generations start at 1, so a zeroed handle names nothing, and a slot whose generation reaches its maximum retires
+- Freed slots chain from `free_` through `next` into the list `add` takes from first, so `remove` and `release` allocate nothing and stay `noexcept`
+- Both finish their bookkeeping before a value's destructor runs, so a destructor entering its pool again finds it consistent
+- `release` serves owners' destructors, where discarding `remove`'s outcome is a finding, and ignores a stale handle
 - `contains` tests a handle with no borrow, so a caller reads its pool again after a callback that can remove what it held
 - References `find` returns end at the next `add`, which can relocate every value, and holders keep the handle in their place
-- Values whose address a host keeps (an engine Rhino calls) sit in the pool as `std::unique_ptr`, so relocation moves the owner alone
+- Values whose address a host keeps sit in the pool as `std::unique_ptr`, so relocation moves the owner alone
 - Values move without throwing (`std::is_nothrow_move_constructible_v`), as `vacate` moves each one out inside `noexcept`
 
-## [05]-[SCRATCH]
+## [06]-[SCRATCH]
 
 Text a frame draws formats into storage on the stack or its caller's, and a hot path builds no heap string:
 
-```cpp rhino
-#include <array>
+```cpp
+#include <cstddef>
 #include <format>
 #include <iterator>
+#include <span>
+#include <string_view>
 
-namespace native {
+namespace imaging {
 
-inline auto draw_rise(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& at, double rise) -> void {
-    std::array<wchar_t, 16> label{};
-    std::format_to_n(label.begin(), std::ssize(label) - 1, L"{:.4g}", rise);
-    pipeline.DrawDot(at, label.data());
+inline auto exposure_label(std::span<char> storage, float stops) -> std::string_view {
+    const auto [end, _] = std::format_to_n(storage.begin(), std::ssize(storage), "{:+.1f} EV", stops);
+    return {storage.begin(), end};
 }
 
 }
 ```
 
-`CRhinoDisplayPipeline::DrawDot` reads NUL-terminated text, so `format_to_n` stops one element short of the value-initialized array, whose last element ends the text. `{:.4g}` writes 11 characters at most (`-1.235e+308`), so a grip's rise label draws each frame from 16 wide characters on the stack.
+`exposure_label` writes into storage its caller owns and returns the part it filled, so a label draws each frame from an array on the stack.
 
-- Formats with no width bound test the result's `size` against the buffer, and a longer text is a refusal
+- Formats with no width bound test the result's `size` against the buffer, and a longer text is an error
+- C calls reading NUL-terminated text take storage one element longer than the format writes, value-initialized
 - Strings a C call fills grow through `resize_and_overwrite`, which skips the zero fill and keeps the length its operation returns
 - Reused scratch refills through `clear` and `append_range` over its producing view, as `resize` zero-fills each element it adds
 - Kernels write their caller's destination directly, and one copy precedes a stage overwriting an input a later stage reads
 
-## [06]-[VIEWS]
+## [07]-[VIEWS]
 
 Views reshape storage in place of copying it, and a strided mapping selects one channel of interleaved texels:
 
@@ -305,22 +329,23 @@ inline auto plane_of(std::span<float> rgba, std::dims<2> extents, std::size_t pi
 }
 ```
 
-Metal's `getBytes:bytesPerRow:fromRegion:mipmapLevel:` writes texture rows `bytesPerRow` apart, so a row stride of `pitch` floats and a column stride of 4 read one channel, and the size test refuses a channel, pitch, or extent reaching past the storage.
+Metal's `getBytes:bytesPerRow:fromRegion:mipmapLevel:` writes texture rows `bytesPerRow` apart, so a row stride of `pitch` floats and a column stride of 4 read one channel, and the size test answers absence for a channel, pitch, or extent reaching past the storage.
 
 - Column-major sources take `std::layout_left`, so `[row, column]` reads them in place
 - Rows read at vector alignment take `std::aligned_accessor<T, N>` once `std::is_sufficiently_aligned<N>(pointer)` holds, as each access assumes it
 
-## [07]-[KERNELS]
+## [08]-[KERNELS]
 
-Kernel sets are a `std::variant` of stateless kernel types visited once per span, so each kernel instantiates its own loop with its operation inlined:
+Kernel sets are an enumeration selecting one template instantiation per span, so each kernel runs its own loop with its operation inlined:
 
 ```cpp
 #include <algorithm>
 #include <concepts>
+#include <cstdint>
 #include <span>
-#include <variant>
+#include <utility>
 
-namespace native {
+namespace geometry {
 
 template <typename Kernel>
 concept FalloffKernel = requires(float distance) {
@@ -335,24 +360,36 @@ struct Smooth {
     static constexpr auto weight(float distance) noexcept -> float { return 1.0F - (distance * distance * (3.0F - (2.0F * distance))); }
 };
 
-struct Sharp {
-    static constexpr auto weight(float distance) noexcept -> float { return (1.0F - distance) * (1.0F - distance); }
+template <FalloffKernel Kernel>
+auto weigh(std::span<float> distances) noexcept -> void {
+    std::ranges::transform(distances, distances.begin(), [](float distance) { return Kernel::weight(std::clamp(distance, 0.0F, 1.0F)); });
+}
+
+enum class Falloff : std::uint8_t {
+    Linear,
+    Smooth,
 };
 
-using Falloff = std::variant<Linear, Smooth, Sharp>;
-
-inline auto weigh(const Falloff& falloff, std::span<float> distances) -> void {
-    falloff.visit([distances]<FalloffKernel Kernel>(Kernel) { std::ranges::transform(distances, distances.begin(), [](float distance) { return Kernel::weight(std::clamp(distance, 0.0F, 1.0F)); }); });
+inline auto weigh(Falloff falloff, std::span<float> distances) noexcept -> void {
+    switch (falloff) {
+    case Falloff::Linear:
+        weigh<Linear>(distances);
+        return;
+    case Falloff::Smooth:
+        weigh<Smooth>(distances);
+        return;
+    }
+    std::unreachable();
 }
 
 }
 ```
 
-`weigh` replaces each distance `measure` wrote with its falloff weight, 1 at the grip and 0 from the radius out. Its arm names the kernel through a template parameter list constrained by `FalloffKernel`, so an alternative lacking `weight` fails the constraint and `visit` stops compiling, as an arm per type would. A `std::function` or virtual call per vertex keeps the loop from inlining and vectorizing its operation.
+`weigh` replaces each distance `measure` wrote with its falloff weight, 1 at the center and 0 from the radius out. Labels without data stay an enumeration, which a wire, a file, and an interface decode into, and `std::variant` holds kernels that take parameters. A `std::function` or virtual call per vertex keeps the loop from inlining and vectorizing its operation.
 
-- Apple-hosted units call Accelerate's vDSP, vForce, and vImage for each kernel those define, a loop staying for an operation none computes
+- Platform libraries (Accelerate's vDSP, vForce, and vImage) define kernels a loop restates, and code calls them where its target has them
 
-## [08]-[LANES]
+## [09]-[LANES]
 
 Lanes are Clang vector types (`vector_size`), and masks come from a comparison selecting through `?:`:
 
@@ -381,10 +418,11 @@ inline auto unpremultiply(std::span<std::array<float, 4>> pixels) noexcept -> vo
 
 `unpremultiply` divides color by alpha in every lane, keeps zero where alpha is zero, and restores alpha from lane 7 of the joined pair, as `__builtin_shufflevector` numbers the second vector's lanes after the first's. Apple-hosted units call `vImageUnpremultiplyData_RGBAFFFF` for this pass.
 
-- Floating-point sums keep source order, as no build reassociates them, so a reduction loop runs one lane unless it accumulates explicit lanes
+- Floating-point sums keep source order without `-ffast-math`, so a reduction loop runs one lane unless it accumulates explicit lanes
+- Portable lanes come from `highway`, `xsimd`, or `eve`, where vector types of Clang and GCC serve one compiler family
 - NEON registers hold 4 floats on arm64, and a wider vector type splits into one operation per register
 
-## [09]-[PARALLEL_ACCUMULATION]
+## [10]-[PARALLEL_ACCUMULATION]
 
 Parallel passes accumulate into a local per share and merge it once that share ends, so no thread writes a common total per element:
 
@@ -401,9 +439,12 @@ Parallel passes accumulate into a local per share and merge it once that share e
 #include <mdspan>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace imaging {
+
+auto report(std::string_view failure) noexcept -> int;
 
 namespace {
 
@@ -433,8 +474,8 @@ auto main() -> int try {
     const std::vector<std::uint8_t> pixels(1080UZ * 1920UZ, std::uint8_t{128});
     std::array<std::uint32_t, 256> counts{};
     return stdexec::sync_wait(imaging::histogram(pool.get_scheduler(), imaging::Levels{pixels.data(), 1080UZ, 1920UZ}, counts)) ? EXIT_SUCCESS : EXIT_FAILURE;
-} catch (const std::exception&) {
-    return EXIT_FAILURE;
+} catch (const std::exception& failure) {
+    return imaging::report(failure.what());
 }
 ```
 
@@ -442,11 +483,11 @@ auto main() -> int try {
 
 - Floating-point totals take one row per band of a count their caller fixes, summed in band order after the loop, as shares vary with core count
 - One level runs in parallel, the shares or the kernel inside them, as both draw on one machine's cores
-- `std::hardware_destructive_interference_size` is 256 under Apple clang and 128 under LLVM on arm64 macOS, where `hw.cachelinesize` is 128
-- Types aligned to `std::hardware_destructive_interference_size` take one layout per compiler, so none crosses a C face or passes between compilers
+- `std::hardware_destructive_interference_size` differs between Apple clang (256) and LLVM (128) on arm64 macOS, where `hw.cachelinesize` is 128
+- Types aligned to it take one layout per compiler, so none crosses a C interface or passes between compilers
 - Use `references/concurrency.md` for the loop form each unit takes and the scheduler reaching it
 
-## [10]-[BINARY_FORMATS]
+## [11]-[BINARY_FORMATS]
 
 Formats read each field at its offset in its stated byte order, from bytes a bounds test reached:
 
@@ -487,11 +528,11 @@ constexpr auto chunk_at(std::span<const std::byte> stream, std::size_t offset) n
 }
 ```
 
-PNG stores each integer wider than a byte in network byte order, and a chunk holds its data's length, a 4-byte type, the data, and a CRC-32. `chunk_at` refuses an offset or a length reaching past the stream before it reads the data, and `big_endian` swaps on every little-endian target. `if constexpr` drops the arm a target never runs, where a conditional expression on `std::endian::native` leaves an arm `-Wunreachable-code` reports on every target.
+PNG stores each integer wider than a byte in network byte order, and a chunk holds its data's length, a 4-byte type, the data, and a CRC-32. `chunk_at` answers absence for an offset or a length reaching past the stream before it reads the data, and `big_endian` swaps on every little-endian target. `if constexpr` drops the branch a target never runs, where a conditional expression on `std::endian::native` leaves one `-Wunreachable-code` reports on every target.
 
 - Records matching a format's layout and byte order copy out through one `std::bit_cast`, as a `reinterpret_cast` reads an object no lifetime began
 
-## [11]-[ARITHMETIC]
+## [12]-[ARITHMETIC]
 
 Sizes an input decides go through a checked operation returning an outcome:
 
@@ -502,7 +543,7 @@ Sizes an input decides go through a checked operation returning an outcome:
 #include <cstdint>
 #include <optional>
 
-namespace native {
+namespace geometry {
 
 struct MeshBytes {
     std::size_t positions;
@@ -519,12 +560,12 @@ static_assert(!mesh_bytes(-1, 0) && mesh_bytes(4, 1)->positions == 48 && mesh_by
 }
 ```
 
-`ON_Mesh::VertexCount()` and `FaceCount()` return `int`, and `ckd_mul` computes each product exactly before testing it against `std::size_t`, so a negative count fails the test an overflowing one does, with no `std::in_range` before it. Each face takes four indices, as `ON_MeshFace` repeats a triangle's third index in its fourth. `ckd_add`, `ckd_sub`, and `ckd_mul` are macros of the `<stdckdint.h>` both compilers ship, each over its `__builtin_*_overflow`.
+`ckd_mul` computes each product exactly before testing it against `std::size_t`, so a negative count fails the test an overflowing one does, with no `std::in_range` before it. `ckd_add`, `ckd_sub`, and `ckd_mul` are macros of the `<stdckdint.h>` both Clang releases have, each over its `__builtin_*_overflow`.
 
 - Products no input can overflow multiply in the wide type, each operand widened first (`std::uint64_t{width} * height`)
 - Channel values a format bounds clamp in the wide type through `std::clamp` before their one narrowing
 
-## [12]-[ANTI_PATTERNS]
+## [13]-[ANTI_PATTERNS]
 
 | [INDEX] | [WRONG_FORM]                                                 | [CORRECT_FORM]                                         |
 | :-----: | :----------------------------------------------------------- | :----------------------------------------------------- |
@@ -532,7 +573,7 @@ static_assert(!mesh_bytes(-1, 0) && mesh_bytes(4, 1)->positions == 48 && mesh_by
 |  [02]   | Channel copied out of interleaved texels into its own buffer | `std::layout_stride` plane over the same storage       |
 |  [03]   | `reinterpret_cast` of a byte buffer to a record              | `std::bit_cast` of a `std::array<std::byte, N>`        |
 |  [04]   | Byte order swapped by shifts, or by `?:` on the native order | `std::byteswap` under `if constexpr`                   |
-|  [05]   | `std::function`, virtual call, or `visit` per element        | Kernel type visited once per span                      |
+|  [05]   | `std::function`, virtual call, or `visit` per element        | Template instance selected once per span               |
 |  [06]   | Branch per lane on a lane value                              | Comparison mask selecting through `?:`                 |
 |  [07]   | Atomic increment or lock per element on a shared total       | Local per share, merged once per share                 |
 |  [08]   | Floating-point total merged per thread share                 | Caller's band rows, merged in band order               |

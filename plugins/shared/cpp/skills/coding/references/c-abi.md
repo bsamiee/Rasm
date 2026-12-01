@@ -61,7 +61,7 @@ __attribute__((nothrow)) void native_buffer_unobserve(NativeBuffer* _Nonnull buf
 
 `NativeBuffer` stays incomplete in C, so a caller holds a pointer it passes back and never reads.
 - Headers include freestanding C headers (`<stddef.h>`, `<stdint.h>`) and other interface headers alone, as a generator parses each one with no hosted library
-- Types more than one interface header reads sit in one shared header, which each edit recompiles every unit for, or in a header per type, which lengthens includes
+- Types more than one interface header reads sit in one shared header, recompiling every unit on each edit, or in a header per type
 - Parameters and fields are fixed-width integers, `size_t`, `float`, `double`, enumerations, pointers, and aggregates of them
 - `bool`, `char`, `long`, and `wchar_t` stay out, as their width, signedness, or managed mapping varies between targets
 - Pointers take `_Nonnull` or `_Nullable` at each level, qualifiers Clang alone reads
@@ -291,9 +291,7 @@ extern "C" NativeStatus native_buffer_copy(const NativeBuffer* _Nonnull buffer, 
     return status_of(elements_of(bytes, count).and_then([buffer, offset](std::span<std::uint8_t> destination) { return copy(buffer->bytes, offset, destination); }));
 }
 
-extern "C" NativeStatus native_buffer_find(const NativeBuffer* _Nonnull buffer, uint8_t value, uint64_t* _Nonnull offset) noexcept {
-    return status_of(find(buffer->bytes, value), *offset);
-}
+extern "C" NativeStatus native_buffer_find(const NativeBuffer* _Nonnull buffer, uint8_t value, uint64_t* _Nonnull offset) noexcept { return status_of(find(buffer->bytes, value), *offset); }
 
 extern "C" NativeStatus native_buffer_fill(NativeBuffer* _Nonnull buffer, NativeRange range, uint8_t value) noexcept { return status_of(fill(*buffer, range, value)); }
 
@@ -446,7 +444,10 @@ Interfaces state one thread contract, and the side that can meet it at least cos
 |  [03]   | Any thread at once                   | State more than one thread shares     | Mutex beside the state, held across no callback      |
 
 - `native_buffer` entries take the second contract: a caller serializes calls on one buffer, its destroy included, and `Observers` holds no mutex
-- Callbacks run on the thread that raised their event, and a handler can enter the interface again from it
+- Each callback states the thread it is delivered on, and its handler can enter the interface again from that thread
+- Events a host raises off its main thread reach a main-thread callee through the main queue, as a blocking hop deadlocks while that thread waits
+- Answers a host needs at once off its callee's thread take the host's default
+- Objects a host is dispatching retire to the main queue and stay held while a callback runs, as a destructor inside the dispatch ends its receiver
 - State another thread reaches shares one type with its mutex, each field `guarded_by` it
 - Locked members return a copy and destroy what they removed after the lock, so a `released` or handler entering the interface finds the mutex free
 - Clearing exchanges a container for an empty one under the lock and destroys the old one after it

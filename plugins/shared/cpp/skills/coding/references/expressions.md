@@ -31,10 +31,10 @@ constexpr auto texture_descriptor(std::uint32_t width, std::uint32_t height, boo
 ```
 
 Full mipmap chains halve the larger edge down to 1, so `std::bit_width` of that edge counts their levels, and `MTLTexture.h` states 1 as `mipmapLevelCount`'s default. `std::bit_width` returns an `int`, so a `static_cast` states its conversion to the field's type.
-- Braces initialize, as they refuse a narrowing conversion at compile time
+- Braces initialize, as a narrowing conversion inside them fails to compile
 - Parentheses stay where braces pick a list constructor: `std::vector<int>(4, 0)` holds 4 zeros, `std::vector<int>{4, 0}` holds 4 and 0
 - Designators follow declaration order (`-Wreorder-init-list`) and never mix with positional initializers (`-Wc99-designator`)
-- Omitted fields take their default member initializer, and `-Wmissing-field-initializers` reports an omitted field lacking one
+- Omitted fields take their default member initializer, and `-Wmissing-designated-field-initializers` reports an omitted field lacking one
 - `if (init; condition)`, `switch (init; value)`, and `for (init; element : range)` scope a value to the statement reading it
 - Returns name a local or a prvalue, as a returned local or by-value parameter moves implicitly
 - `return std::move(local)` disables copy elision (`-Wpessimizing-move`), and `return std::move(parameter)` adds nothing (`-Wredundant-move`)
@@ -78,16 +78,18 @@ constexpr auto pixel_format(Channel channel) noexcept -> Format {
 }
 ```
 
-`pixel_format` maps a Rhino render channel to the Metal pixel format storing it. `-Wswitch` reports an enumerator without a case where no `default` exists, `-Wswitch-enum` reports one beside a `default` as well, and `-Wcovered-switch-default` reports a `default` under full coverage. `std::unreachable()` traps through `_LIBCPP_ASSERT_INTERNAL` under libc++'s debug hardening mode, which Debug and sanitizer builds set, and is undefined behavior under the extensive mode it sets for release configurations, so it follows only a switch over a value an enumerator or a decode produced.
-- Decodes casting a wire integer return their refusal after a switch listing every enumerator, as the cast accepts any underlying value
+`pixel_format` maps a render channel to the pixel format storing it. `-Wswitch` reports an enumerator without a case where no `default` exists, `-Wswitch-enum` reports one beside a `default` as well, and `-Wcovered-switch-default` reports a `default` under full coverage. `std::unreachable()` follows a `switch` only over a value an enumerator or a decode produced:
+- `std::unreachable()` traps under libc++'s debug hardening and is undefined behavior under extensive hardening, unless the build traps it
+- Use `references/checks.md` for the flags trapping it in a release build
+- Decodes casting a wire integer return their error after a switch listing every enumerator, as the cast accepts any underlying value
 - `-Wswitch` and `-Wswitch-enum` read every enumeration, an SDK's included, and exempt enumerators the target marks unavailable
 - Foreign enumerations a unit handles in part (`MTLPixelFormat`) decode once into the package's enumeration through a `constexpr` table
-- Cases sharing a result stack their labels over one arm, and no case body falls into the next (`-Wimplicit-fallthrough`)
+- Cases sharing a result stack their labels over one body, and no case body falls into the next (`-Wimplicit-fallthrough`)
 - Facts per enumerator are a switch returning one value per case, as no warning ties an array indexed by `std::to_underlying` to its enumerators
 
 ## [03]-[MEMBER_VISIT]
 
-Variants fold through their `visit` member over an overload set holding one arm per alternative, and a missing arm fails to compile:
+Variants fold through their `visit` member over an overload set holding one overload per alternative, and a missing one fails to compile:
 
 ```cpp
 #include <cstdint>
@@ -95,9 +97,9 @@ Variants fold through their `visit` member over an overload set holding one arm 
 
 namespace imaging {
 
-template <typename... Arms>
-struct Overloaded : Arms... {
-    using Arms::operator()...;
+template <typename... Cases>
+struct Overloaded : Cases... {
+    using Cases::operator()...;
 };
 
 struct Exposure {
@@ -110,7 +112,7 @@ struct Blur {
 
 using Pass = std::variant<Exposure, Blur>;
 
-constexpr auto apron(const Pass& pass) noexcept -> std::uint32_t {
+constexpr auto margin(const Pass& pass) noexcept -> std::uint32_t {
     return pass.visit(Overloaded{
         [](const Exposure&) { return 0U; },
         [](const Blur& blur) { return static_cast<std::uint32_t>(3.0F * blur.sigma) + 1U; },
@@ -127,13 +129,14 @@ constexpr auto scale(const Pass& pass, float factor) noexcept -> Pass {
 }
 ```
 
-`apron` is the border a tiled pass reads beyond its tile, a Gaussian's radius of 3 standard deviations, and `scale` fits a pass to a preview at `factor` times its resolution, where a blur's sigma in pixels scales and an exposure stays. `Overloaded` inherits each arm's call operator, so overload resolution picks one arm per alternative. Arms returning one type need no type argument, and `visit<Pass>` converts arms returning different alternatives to the variant.
-- Alternatives are aggregates, as an arm taking one arithmetic alternative also takes another converting to it, and a missing arm then compiles
-- Arms name each alternative's type, and an `auto` arm beside them goes, as it takes a later alternative the way a `default` takes an enumerator
-- Generic arms stand alone where every alternative meets one requirement the arm calls, so an alternative lacking it fails to compile
+`margin` is the border a tiled pass reads beyond its tile, a Gaussian's radius of 3 standard deviations, and `scale` fits a pass to a preview at `factor` times its resolution, where a blur's sigma in pixels scales and an exposure stays. `Overloaded` inherits each lambda's call operator, so overload resolution picks one per alternative, and a package declares it once, as the standard has none. Overloads returning one type need no type argument, and `visit<Pass>` converts those returning different alternatives to the variant.
+- Alternatives are aggregates, as an overload taking one arithmetic alternative also takes another converting to it, and a missing one then compiles
+- Overloads name each alternative's type, and an `auto` overload beside them goes, as it takes a later alternative the way a `default` takes an enumerator
+- Generic overloads stand alone where every alternative meets one requirement they call, so an alternative lacking it fails to compile
+- Conditions inside one alternative are a `switch` or conditional in its overload, as the language has no nested pattern
 - `std::get`, `std::get_if`, `std::holds_alternative`, and a switch over `index()` restate a visit without its exhaustiveness
-- Folds over more than one variant take `std::visit(arms, first, second)` with an arm per combination, which member `visit` cannot state
-- Member `visit` forwards its object's value category, so `std::move(edit).visit(arms)` hands each arm an rvalue to move from
+- Folds over more than one variant take `std::visit(cases, first, second)` with an overload per combination, which member `visit` cannot state
+- Member `visit` forwards its object's value category, so `std::move(edit).visit(cases)` hands each overload an rvalue to move from
 - Visiting functions are `noexcept` where no alternative's construction throws, as `visit` throws `std::bad_variant_access` on a valueless variant
 
 ## [04]-[BINDINGS]
@@ -180,9 +183,9 @@ Recursive data folds through a function calling itself per child, and its depth 
 
 namespace imaging {
 
-template <typename... Arms>
-struct Overloaded : Arms... {
-    using Arms::operator()...;
+template <typename... Cases>
+struct Overloaded : Cases... {
+    using Cases::operator()...;
 };
 
 struct Layer;
@@ -209,8 +212,7 @@ constexpr auto depth(const Layer& layer) -> std::uint32_t {
 }
 ```
 
-`Group` holds a `std::vector` of the incomplete `Layer`, which `std::vector` accepts since C++17, and `depth` passes itself to `std::views::transform` and `std::ranges::max` to `fold_left` by name. Each level of a composite is a stack frame in `depth` and again in each copy and destruction of `Layer`, so a decode of a composite from a file refuses nesting past a bound its caller passes.
-- Children sit in a type accepting an incomplete element (`std::vector`, `std::unique_ptr`), as `std::indirect` is absent from both libc++ releases
-- Persistent children are `immer::vector<immer::box<Layer>>`, as `immer::vector` fails over an incomplete element and `immer::box` holds one
+`Group` holds a `std::vector` of the incomplete `Layer`, which `std::vector` accepts since C++17, and `depth` passes itself to `std::views::transform` and `std::ranges::max` to `fold_left` by name. Each level of a composite is a stack frame in `depth` and again in each copy and destruction of `Layer`, so a decode of a composite from a file fails on nesting past a bound its caller passes.
+- Children sit in a type accepting an incomplete element (`std::vector`, `std::unique_ptr`), and a value with a deep copy takes `std::indirect` or its package
 - Lambdas recurse through an explicit object parameter (`[](this const auto& self, const Layer& layer) -> std::uint32_t`), never a `std::function`
 - Recursive functions state their return type, as a call before a deduced return type is known fails to compile

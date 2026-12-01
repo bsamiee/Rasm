@@ -99,7 +99,7 @@ constexpr auto to_xyz(Rgb sample) noexcept -> Xyz {
 ```
 
 `red`, `green`, and `blue` are each primary's XYZ coordinates under its space's own white point, the columns of an RGB to XYZ matrix, and `decode` is its transfer function. `to_xyz<Srgb>` and `to_xyz<Acescg>` instantiate apart with direct calls, and a type missing a member fails `ColorSpace` and has no viable overload. Lookup finds static members in base classes, so a transfer spaces share is a base each inherits, and a space declaring its own `decode` hides an inherited one:
-- Foreign types take the adapter their package declares (`ON_UuidHasher` for `ON_UUID` keys)
+- Foreign types take the adapter their package declares
 - Foreign types without one take a specialization of the trait a standard member reads (`std::formatter`, `std::hash`), declared once
 - Operations needing a member some types add require it in their own constraint
 - Operations adapting to such a member test `if constexpr (requires { Space::member; })`, never a type identity (`std::same_as<Space, Srgb>`)
@@ -140,7 +140,7 @@ constexpr auto centroid(std::span<const Vector3d> points) noexcept -> std::optio
 `dot(left, right)` resolves unqualified from any namespace, as argument-dependent lookup searches `geometry` for a `Vector3d` argument. Hidden friends join overload resolution only where an argument is a `Vector3d`, and `std::plus<>` inside `fold_left` finds `operator+` by argument-dependent lookup:
 - Members hold what reads private state or keeps an invariant, and each derivation from public state is a free function
 - Named operations stay namespace members, as a hidden friend has no qualified name a caller passes or calls
-- Functions over a foreign type (`ON_3dPoint`) sit in their derivation's namespace, called qualified outside it, as lookup misses that namespace
+- Functions over a foreign type sit in their derivation's namespace, called qualified outside it, as lookup misses that namespace
 - Generic code swaps through `std::ranges::swap`, which finds a hidden friend `swap` and else moves, in place of `using std::swap;` before a call
 - Declarations added to namespace `std` are undefined behavior, specializations the standard permits (`std::hash`, `std::formatter`) aside
 - Comparisons default `operator==` and `operator<=>` as hidden friends, and the compiler rewrites `!=`, `<`, and their siblings from them
@@ -171,12 +171,12 @@ private:
 };
 ```
 
-`Interval{4.0, 1.0}` holds `min()` 1 and `max()` 4, where an openNURBS `ON_Interval` keeps its parameters in given order and `MakeIncreasing` swaps them on request. Rules rejecting input belong to a factory returning `std::expected`:
+`Interval{4.0, 1.0}` holds `min()` 1 and `max()` 4. Rules rejecting input belong to a factory returning `std::expected`:
 - Single-argument constructors and conversion functions are `explicit`, and `explicit(false)` marks a conversion its type intends
 - Member initializers run in declaration order whatever order the list writes, so an initializer reads members declared above it (`-Wreorder-ctor`)
 - Class templates deduce their arguments from a constructor or an aggregate initializer, so `std::optional{value}` replaces `std::make_optional`
 - Deduction guides replace a `make_` function of an owned class template
-- Aggregates built through parentheses (`knots.emplace_back(0.0, 4U)`) accept narrowing braces refuse, so each argument takes its field's type
+- Aggregates built through parentheses (`knots.emplace_back(0.0, 4U)`) accept narrowing braces reject, so each argument takes its field's type
 - Arguments aliasing what their call changes pass as `auto(value)` copies: `std::erase(row, auto(row[0]))`, as removal overwrites `row[0]`
 
 ## [05]-[LITERALS]
@@ -199,7 +199,7 @@ consteval auto operator""_deg(unsigned long long degrees) noexcept -> Radians { 
 }
 ```
 
-`45_deg` and `22.5_deg` convert at compile time to radians, the unit `ON_Xform::Rotation` takes. Scopes bring `_deg` in by `using geometry::operator""_deg;`, as `google-build-using-namespace` refuses a using-directive outside `std` literal namespaces:
+`45_deg` and `22.5_deg` convert at compile time to radians. Scopes bring `_deg` in by `using geometry::operator""_deg;`, as `google-build-using-namespace` reports a using-directive outside `std` literal namespaces:
 - Literal operators spell `operator""_suffix` with no space, as C++23 deprecates the spaced form (`-Wdeprecated-literal-operator`)
 - Suffixes open with an underscore, as the standard reserves every other suffix (`-Wuser-defined-literals`)
 - Standard suffixes enter through `using namespace std::literals;` inside a function: `sv` for `std::string_view`, `ms` and `s` for durations
@@ -225,6 +225,10 @@ Call sites name themselves through a `std::source_location::current()` default a
 #include <type_traits>
 #include <utility>
 
+namespace imaging {
+
+auto report(std::string_view failure) noexcept -> int;
+
 namespace {
 
 template <typename... Args>
@@ -238,28 +242,30 @@ struct Diagnostic {
 };
 
 template <typename... Args>
-auto report(Diagnostic<std::type_identity_t<Args>...> diagnostic, Args&&... args) -> void {
+auto log(Diagnostic<std::type_identity_t<Args>...> diagnostic, Args&&... args) -> void {
     std::println(stderr, "{}:{}: {}", diagnostic.location.file_name(), diagnostic.location.line(), std::format(diagnostic.format, std::forward<Args>(args)...));
+}
+
 }
 
 }
 
 auto main(int count, char**) -> int try {
     if (count != 2) {
-        report("{} arguments, one LUT path expected", count - 1);
+        imaging::log("{} arguments, one LUT path expected", count - 1);
         return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;
-} catch (const std::exception&) {
-    return EXIT_FAILURE;
+} catch (const std::exception& failure) {
+    return imaging::report(failure.what());
 }
 ```
 
-`report` prints its caller's file and line before the message, and `std::format_string` checks each format against its arguments at compile time. Only a trailing function parameter pack deduces, so a location enters through a `consteval` constructor of its format string's type, and `std::type_identity_t` keeps that parameter out of deduction:
+`log` prints its caller's file and line before the message, and `std::format_string` checks each format against its arguments at compile time. Only a trailing function parameter pack deduces, so a location enters through a `consteval` constructor of its format string's type, and `std::type_identity_t` keeps that parameter out of deduction:
 - Functions with no trailing pack take `std::source_location site = std::source_location::current()` last
 - `current()` is `consteval` and runs where its default argument is used, so a call inside a helper's body records the helper's line
 - Helpers calling another located function pass on the `std::source_location` they received
 - `std::source_location` holds one pointer to a record the compiler emits, so it passes and stores by value
 - `file_name()` and `function_name()` return text the compiler chooses, printed for a reader and never compared
 - One `std::println` per line keeps a line whole beside other writers, as each call formats one string and writes it through one `fwrite`
-- `std::println` throws `std::system_error` on a short write, and `main` maps each exception onto `EXIT_FAILURE` in a function `try` block
+- `std::println` throws `std::system_error` on a short write, which `main` reports as any other exception

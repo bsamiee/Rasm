@@ -1,22 +1,22 @@
 # [FUNCTIONS]
 
-Covers callables as values, from standard combinators to the composition root binding them.
+Covers callables as values, from standard combinators to dispatch and the composition root binding them.
 
 ## [01]-[COMBINATORS]
 
-Standard function objects build a callable from callables, `Both` marking a member both libraries declare:
+Standard function objects build a callable from callables:
 
-| [INDEX] | [JOB]                               | [MEMBER]                           | [BUILDS] |
-| :-----: | :---------------------------------- | :--------------------------------- | :------- |
-|  [01]   | Call any callable                   | `std::invoke(f, args...)`          | Both     |
-|  [02]   | Negate a function or member pointer | `std::not_fn<f>()`                 | Both     |
-|  [03]   | Negate a callable object            | `std::not_fn(f)`                   | Both     |
-|  [04]   | Fix leading arguments               | `std::bind_front(f, args...)`      | Both     |
-|  [05]   | Fix leading arguments of a function | `std::bind_front<f>(args...)`      | LLVM     |
-|  [06]   | Fix trailing arguments              | `std::bind_back(f, args...)`       | Both     |
-|  [07]   | Pass a value through                | `std::identity`                    | Both     |
-|  [08]   | Name an operator                    | `std::plus<>`, `std::ranges::less` | Both     |
-|  [09]   | Compose range steps                 | Range adaptor closures piped       | Both     |
+| [INDEX] | [JOB]                               | [MEMBER]                           | [HELD_BY]     |
+| :-----: | :---------------------------------- | :--------------------------------- | :------------ |
+|  [01]   | Call any callable                   | `std::invoke(f, args...)`          | All           |
+|  [02]   | Negate a function or member pointer | `std::not_fn<f>()`                 | Both libc++   |
+|  [03]   | Negate a callable object            | `std::not_fn(f)`                   | All           |
+|  [04]   | Fix leading arguments               | `std::bind_front(f, args...)`      | All           |
+|  [05]   | Fix leading arguments of a function | `std::bind_front<f>(args...)`      | LLVM's libc++ |
+|  [06]   | Fix trailing arguments              | `std::bind_back(f, args...)`       | All           |
+|  [07]   | Pass a value through                | `std::identity`                    | All           |
+|  [08]   | Name an operator                    | `std::plus<>`, `std::ranges::less` | All           |
+|  [09]   | Compose range steps                 | Range adaptor closures piped       | All           |
 
 Closures piped from range adaptors are one value a constant holds:
 
@@ -40,7 +40,7 @@ constexpr auto editable_objects(std::span<const Layer> layers) noexcept -> std::
 }
 ```
 
-`editable` keeps layers whose objects a user can select, as Rhino selects no object on a hidden or locked layer. Its filters compose once, and `layers | editable` runs them lazily wherever a range meets `editable`:
+`editable` keeps layers whose objects a user can select. Its filters compose once, and `layers | editable` runs them lazily wherever a range meets `editable`:
 - Generic code calls each callable parameter through `std::invoke`, as `std::ranges` algorithms do, so a member pointer serves as a function
 - `std::not_fn<f>()` takes its function or member pointer as a template argument and holds none, where `std::not_fn(f)` holds `f`
 - `std::identity` is the default projection, and transparent operators stand for an operator a lambda would restate
@@ -61,11 +61,11 @@ Generic operations take the function varying between uses as a parameter, as `st
 
 namespace imaging {
 
-template <std::regular_invocable<float, float> Error>
-constexpr auto mean_error(std::span<const float> rendered, std::span<const float> reference, Error error) noexcept(std::is_nothrow_invocable_v<Error&, float, float>) -> std::optional<double> {
+template <std::regular_invocable<float, float> Measure>
+constexpr auto mean_error(std::span<const float> rendered, std::span<const float> reference, Measure measure) noexcept(std::is_nothrow_invocable_v<Measure&, float, float>) -> std::optional<double> {
     return rendered.size() != reference.size() || rendered.empty()
                ? std::nullopt
-               : std::optional{std::ranges::fold_left(std::views::zip_transform(error, rendered, reference), 0.0, std::plus{}) / static_cast<double>(rendered.size())};
+               : std::optional{std::ranges::fold_left(std::views::zip_transform(measure, rendered, reference), 0.0, std::plus{}) / static_cast<double>(rendered.size())};
 }
 
 }
@@ -82,7 +82,7 @@ Rows pairing a predicate with a result are a `constexpr` array of aggregates hol
 #include <expected>
 #include <span>
 
-enum class Refusal : std::uint8_t {
+enum class Error : std::uint8_t {
     Empty,
     Open,
     NonManifold,
@@ -96,22 +96,22 @@ struct MeshFacts {
 
 struct Rule {
     bool (*violated)(const MeshFacts&) noexcept;
-    Refusal refusal;
+    Error error;
 };
 
 inline constexpr auto printable = std::to_array<Rule>({
-    {.violated = [](const MeshFacts& mesh) noexcept { return mesh.faces == 0; }, .refusal = Refusal::Empty},
-    {.violated = [](const MeshFacts& mesh) noexcept { return !mesh.closed; }, .refusal = Refusal::Open},
-    {.violated = [](const MeshFacts& mesh) noexcept { return !mesh.manifold; }, .refusal = Refusal::NonManifold},
+    {.violated = [](const MeshFacts& mesh) noexcept { return mesh.faces == 0; }, .error = Error::Empty},
+    {.violated = [](const MeshFacts& mesh) noexcept { return !mesh.closed; }, .error = Error::Open},
+    {.violated = [](const MeshFacts& mesh) noexcept { return !mesh.manifold; }, .error = Error::NonManifold},
 });
 
-constexpr auto check(const MeshFacts& mesh, std::span<const Rule> rules) noexcept -> std::expected<void, Refusal> {
+constexpr auto check(const MeshFacts& mesh, std::span<const Rule> rules) noexcept -> std::expected<void, Error> {
     const auto found = std::ranges::find_if(rules, [&mesh](auto violated) { return violated(mesh); }, &Rule::violated);
-    return found == rules.end() ? std::expected<void, Refusal>{} : std::unexpected{found->refusal};
+    return found == rules.end() ? std::expected<void, Error>{} : std::unexpected{found->error};
 }
 ```
 
-`check(facts, printable)` tests a mesh for 3D printing against facts read once from `ON_Mesh::FaceUnsignedCount`, `IsClosed`, and `IsManifold`. Row order is part of its meaning, as its first violated row names its refusal, and a mesh violating no row passes, a fallback making each decision total. The field's pointer type carries `noexcept`, which only a `noexcept` lambda converts to, so `check` states a fact every row keeps:
+`check(facts, printable)` tests a mesh for 3D printing against facts read once. Row order is part of its meaning, as its first violated row names the error, and a mesh violating no row passes, a fallback making each decision total. The field's pointer type states `noexcept`, which only a `noexcept` lambda converts to, so `check` states a fact every row keeps:
 - Repeatedly called callables are `std::regular_invocable`, stating each call equality-preserving, and `std::invocable` keeps one with an effect
 - Higher-order functions state `noexcept(std::is_nothrow_invocable_v<F&, Args...>)` over each callable they call, the form `std::invoke` declares
 - Yes-or-no tables take `std::ranges::all_of` over rules valid input meets or `any_of` over violations, an empty table answering `true` and `false`
@@ -143,10 +143,10 @@ constexpr auto coincident(double tolerance, Point3d left, Point3d right) noexcep
 constexpr auto distinct(std::span<const Point3d> polyline, double tolerance) noexcept -> bool { return std::ranges::adjacent_find(polyline, std::bind_front(coincident, tolerance)) == polyline.end(); }
 ```
 
-`distinct` holds where each polyline point lies farther than `tolerance` from its successor, the sequential-point test `ON_Polyline::IsValid` states, and `std::bind_front(coincident, tolerance)` is a binary predicate `adjacent_find` calls with a document's absolute tolerance fixed once:
+`distinct` holds where each polyline point lies farther than `tolerance` from its successor, and `std::bind_front(coincident, tolerance)` is a binary predicate `adjacent_find` calls with the tolerance fixed once:
 - Bound arguments are decayed copies, so a bound `std::span` or `std::cref(value)` still borrows, its target outliving the bound object
 - `std::bind_back` fixes trailing arguments of a function taking its fixed argument last
-- Bound objects hold their function's address, so a hot path storing one takes `std::bind_front<f>` in code LLVM alone builds, else a lambda naming `f`
+- Bound objects hold their function's address, so a hot path storing one takes `std::bind_front<f>` where its library holds it, else a lambda naming `f`
 - `std::bind` and placeholders go, as a bound object drops extra arguments silently and calls a nested bind expression before its outer function
 - Lambdas fix a middle argument or reorder arguments, naming each parameter they forward, as `<functional>` declares no `flip`
 - Lambdas returning a lambda per argument (curried form) serve a consumer receiving one argument per call alone
@@ -182,9 +182,28 @@ inline auto max_error(std::span<const float> rendered, std::span<const float> re
 - Member pointers of project and SDK types pass by name, and `std::mem_fn` wrapping one adds nothing for a callee calling through `std::invoke`
 - C calls taking a function pointer beside a `void*` context (`dispatch_apply_f`) take a captureless lambda casting the context back to its callable
 
-## [05]-[COMPOSITION_ROOT]
+## [05]-[DISPATCH]
 
-Consumers take each dependency as the narrowest callable they call, and an entry point (`main`, a C face entry, a gesture's first event) builds each once and passes it:
+Behavior selected by a value takes the form its domain allows:
+
+| [INDEX] | [DOMAIN]                            | [FORM]                                                         |
+| :-----: | :---------------------------------- | :------------------------------------------------------------- |
+|  [01]   | Enumerators known here              | Exhaustive `switch` returning one value per case               |
+|  [02]   | Alternatives holding data           | Member `visit` over one overload per alternative               |
+|  [03]   | Conditions in an order that matters | `constexpr` array of predicate and result rows                 |
+|  [04]   | Dense codes a wire or file states   | Decode to an enumeration, then the `switch`                    |
+|  [05]   | Combination of flags                | One aggregate of flags packed into an index, then the `switch` |
+|  [06]   | Keys loaded at run time             | Map from key to callable, filled at the composition root       |
+|  [07]   | Kernels of a hot loop               | `switch` once per span, one template instantiation per case    |
+
+- Facts of one case sit in one row type a single `switch` returns, and label, code, and format are projections of that row
+- Arrays indexed by `std::to_underlying` hold no link to their enumerators, so one needs a `static_assert` on its size and order
+- Maps from a string to a callable decode their key once at the boundary and pass the callable inward
+- Reflection replaces hand-written rows where a compiler implements it, so each table sits behind one function its callers keep
+
+## [06]-[COMPOSITION_ROOT]
+
+Consumers take each dependency as the narrowest callable they call, and an entry point (`main`, a C entry, a gesture's first event) builds each once and passes it:
 
 ```cpp
 #include <concepts>
@@ -194,7 +213,7 @@ Consumers take each dependency as the narrowest callable they call, and an entry
 #include <type_traits>
 #include <utility>
 
-namespace native {
+namespace geometry {
 
 template <typename Callable, typename Result, typename... Args>
 concept Returns = std::regular_invocable<const Callable&, Args...> && std::same_as<std::invoke_result_t<const Callable&, Args...>, Result>;
@@ -215,9 +234,9 @@ auto closest_point(const Line& line, Point3d point) noexcept -> Point3d;
 auto snap_point(std::span<const Point3d> snaps, double tolerance, Point3d point) noexcept -> std::optional<Point3d>;
 
 template <Returns<Point3d, Point3d> Constrain, Returns<std::optional<Point3d>, Point3d> Snap>
-class GripMotion {
+class Motion {
 public:
-    constexpr GripMotion(Constrain constrain, Snap snap)
+    constexpr Motion(Constrain constrain, Snap snap)
         : constrain_{std::move(constrain)}, snap_{std::move(snap)} {}
 
     constexpr auto operator()(Point3d cursor) const noexcept(std::is_nothrow_invocable_v<const Constrain&, Point3d> && std::is_nothrow_invocable_v<const Snap&, Point3d>) -> Point3d {
@@ -230,16 +249,44 @@ private:
     Snap snap_;
 };
 
-constexpr auto apex_motion(const Line& rise, std::span<const Point3d> snaps [[clang::lifetimebound]], double tolerance) {
-    return GripMotion{std::bind_front(closest_point, rise), std::bind_front(snap_point, snaps, tolerance)};
+constexpr auto line_motion(const Line& line, std::span<const Point3d> snaps [[clang::lifetimebound]], double tolerance) {
+    return Motion{std::bind_front(closest_point, line), std::bind_front(snap_point, snaps, tolerance)};
 }
 
 }
 ```
 
-`GripMotion` moves a dragged point onto a constraint, then onto a snap point within tolerance where one exists. `apex_motion` is a composition root an arch's apex grip calls from `OnMouseDown`, binding its rise line, snap points, and tolerance once per gesture, and each `OnDrag` passes Rhino's point to the motion and sets its grip at the answer through `SetGripLocation`. Bound views keep borrowing, so `snaps` carries `[[clang::lifetimebound]]`, and `Returns` is declared once a second parameter reads it, as `std::is_invocable_r` accepts any result convertible to its type:
+`Motion` moves a dragged point onto a constraint, then onto a snap point within tolerance where one exists, and `line_motion` is the composition root a drag's first event calls, binding line, snap points, and tolerance once. `closest_point` and `snap_point` stand for functions their package defines. Bound views keep borrowing, so `snaps` states `[[clang::lifetimebound]]`, and `Returns` is declared once a second parameter reads it, as `std::is_invocable_r` accepts any result convertible to its type:
 - Consumers needing one operation take one callable, never an interface holding it beside operations they never call
 - Composition is function application at the entry point, with no container, locator, or registry resolving a dependency by type or name
 - Hosts and suites pass their own callables to one consumer, with no single-implementation interface between them
 - Template consumers keep each callable as a type parameter, and `std::function` holds callables of differing types in one member or container
 - `std::function` copies its target, which must be copyable, and allocates one larger than libc++'s three-pointer buffer
+- Callables a source unit reads before it returns arrive as `std::function_ref` (port `tl-function-ref`), which instantiates nothing and owns nothing
+
+## [07]-[CONSUMED_CAPTURES]
+
+Closures consuming a capture take an explicit object parameter in place of `mutable`:
+
+```cpp
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+namespace imaging {
+
+struct Tile {
+    std::uint32_t index;
+    std::vector<float> texels;
+};
+
+auto encode_preview(Tile tile) -> std::vector<std::uint8_t>;
+
+inline auto preview_job(Tile tile) {
+    return [pending = std::move(tile)](this auto&& self) { return encode_preview(std::forward_like<decltype(self)>(pending)); };
+}
+
+}
+```
+
+For a `job` that `preview_job` returned, `std::move(job)()` moves the tile into `encode_preview` and `job()` copies it, as `std::forward_like` gives `pending` the value category of `self`, where a `mutable` closure moving its capture hands a second call a moved-from tile.

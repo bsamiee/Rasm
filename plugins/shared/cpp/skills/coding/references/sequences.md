@@ -1,6 +1,6 @@
 # [SEQUENCES]
 
-Covers work over ranges, from projected keys and folds to pipelines, positions, and moved elements.
+Covers work over ranges, from projected keys and folds to pipelines, positions, orders, and moved elements.
 
 ## [01]-[PROJECTIONS]
 
@@ -15,7 +15,7 @@ Algorithms take the key each comparison reads as a projection, and a key costing
 #include <span>
 #include <vector>
 
-namespace native {
+namespace geometry {
 
 struct Point3d {
     double x;
@@ -53,8 +53,8 @@ constexpr auto draw_order(std::span<const Point3d> centers, const Vector3d& dire
 }
 ```
 
-`snap` returns the snap point nearest a dragged grip within `tolerance`, and `min_element` calls its projection, `std::bind_front(distance_squared, cursor)`, on both operands of each comparison. `draw_order` computes each depth once and lists translucent primitives farthest first along the view direction, as blending composites back to front. `sort` reorders depths and indices together through `std::views::zip`, and comparing whole `(depth, index)` tuples draws equal depths in descending index order every frame:
-- Data member pointers project a field (`std::ranges::find(grips, id, &Grip::id)`), and a lambda or `std::bind_front` projects a computed key
+`snap` returns the snap point nearest a dragged point within `tolerance`, and `min_element` calls its projection, `std::bind_front(distance_squared, cursor)`, on both operands of each comparison. `draw_order` computes each depth once and lists translucent primitives farthest first along the view direction, as blending composites back to front. `sort` reorders depths and indices together through `std::views::zip`, and comparing whole `(depth, index)` tuples draws equal depths in descending index order every frame:
+- Data member pointers project a field (`std::ranges::find(layers, id, &Layer::id)`), and a lambda or `std::bind_front` projects a computed key
 - Orders over more than one key project a `std::tuple` of the keys, compared field by field, scalars by value and other keys through `std::tie`
 - Searches over a range sorted by a projection (`lower_bound`, `equal_range`, `binary_search`) take that projection and its comparator
 
@@ -159,7 +159,7 @@ Positions come from zipping a range with its indices, neighbors from the `adjace
 #include <tuple>
 #include <vector>
 
-namespace native {
+namespace geometry {
 
 struct Point3d {
     double x;
@@ -192,15 +192,15 @@ constexpr auto batches(std::span<const std::uint32_t> materials) -> std::vector<
 }
 ```
 
-`short_segments` numbers each segment of a polyline and keeps the index of each one shorter than `tolerance`, the positions a refusal names. `batches` turns a primitive list sorted by material into one draw call per run of a material, each draw starting where its predecessor ended:
+`short_segments` numbers each segment of a polyline and keeps the index of each one shorter than `tolerance`, the positions an error names. `batches` turns a primitive list sorted by material into one draw call per run of a material, each draw starting where its predecessor ended:
 - `std::views::zip(std::views::indices(std::ranges::size(range)), range)` stays sized and common over a sized random-access range, so `std::ranges::to` allocates once, and `std::views::iota(0UZ)` numbers an unsized range (`filter`, `join`), whose zip is neither
 - `zip` ends with its shortest range, so indices of a polyline's points number the segments `pairwise_transform` yields, one fewer
 - Iota views over 64-bit integers take an `__int128` difference type in libc++, so run sizes come from the range itself (`batches`), never a run of their zip
-- `pairwise` and `pairwise_transform` read consecutive pairs, and `adjacent<N>` and `adjacent_transform<N>` read windows of compile-time width in place of `slide`, as both libraries lack `slide` and `chunk`
-- Closed `ON_Polyline`s repeat their start point at the end (`ON_Polyline::IsClosed`), so `pairwise` over one yields its closing segment with the rest
+- `pairwise` and `pairwise_transform` read consecutive pairs, and `adjacent<N>` and `adjacent_transform<N>` read windows of compile-time width in place of `slide`, as libc++ lacks `slide` and `chunk`
+- Closed polylines that repeat their start point at the end yield their closing segment from `pairwise` with the rest
 - `chunk_by` splits between neighbors its predicate rejects, so one run per key reads input grouped by that key
-- Ranges of one type concatenate as a `std::array` of views under `std::views::join`, where `concat` builds under LLVM alone
-- Code LLVM alone builds takes `std::views::enumerate`, whose index is the signed `range_difference_t`, and `std::views::stride`
+- Ranges of one type concatenate as a `std::array` of views under `std::views::join` where a library lacks `concat`
+- `std::views::enumerate` indexes by the signed `range_difference_t`
 
 ## [05]-[MOVES]
 
@@ -228,7 +228,50 @@ constexpr auto pixels_of(std::vector<Tile> tiles) -> std::vector<std::vector<flo
 - `as_rvalue` over `const` elements yields `const T&&`, which binds the copy constructor, so a moving pipeline reads an owned, non-`const` sequence
 - `append_range(source | std::views::as_rvalue)` moves elements into a vector already holding others
 
-## [06]-[ANTI_PATTERNS]
+## [06]-[ORDERS]
+
+Orders are stated once at their type, and a type with a floating-point key states a total one:
+
+```cpp
+#include <compare>
+#include <cstdint>
+
+namespace imaging {
+
+struct Sample {
+    double depth;
+    std::uint32_t object;
+
+    friend auto operator<=>(const Sample& left, const Sample& right) noexcept -> std::strong_ordering {
+        const std::strong_ordering depths = std::strong_order(left.depth, right.depth);
+        return depths != 0 ? depths : left.object <=> right.object;
+    }
+
+    friend auto operator==(const Sample& left, const Sample& right) noexcept -> bool { return (left <=> right) == 0; }
+};
+
+}
+```
+
+`Sample` sorts by depth, then by object, and `std::strong_order` places NaN and signed zero where `<` on `double` leaves a sort undefined:
+- Defaulted `operator<=>` on a `double` member is a partial order, which `std::ranges::sort` accepts and NaN breaks
+- `==` agrees with `<=>`, so an explicit order takes an explicit equality
+- Comparators inside a call project a key, and `std::ranges::less` compares any types where `std::less<>` needs no conversion
+- Hash maps keyed by text take a transparent hash and `std::equal_to<>`, and `std::less<>` does the same for an ordered map
+
+Folds start from the identity of their operation, so an empty range answers it:
+
+| [INDEX] | [OPERATION]     | [IDENTITY]                            |
+| :-----: | :-------------- | :------------------------------------ |
+|  [01]   | Sum, count      | `0` of the result's width             |
+|  [02]   | Product         | `1`                                   |
+|  [03]   | Minimum         | `std::numeric_limits<T>::infinity()`  |
+|  [04]   | Maximum         | `-std::numeric_limits<T>::infinity()` |
+|  [05]   | All, any        | `true`, `false`                       |
+|  [06]   | Join            | Empty container                       |
+|  [07]   | Bitwise or, and | `0`, all bits set                     |
+
+## [07]-[ANTI_PATTERNS]
 
 | [INDEX] | [WRONG_FORM]                                                       | [CORRECT_FORM]                                            |
 | :-----: | :----------------------------------------------------------------- | :-------------------------------------------------------- |

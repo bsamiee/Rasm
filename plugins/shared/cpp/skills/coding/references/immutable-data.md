@@ -1,6 +1,6 @@
 # [IMMUTABLE_DATA]
 
-Covers change as successive values, from snapshot transitions and entity registries to persistent `immer` structures, versions threads share, and their costs.
+Covers change as successive values, from snapshot transitions and entity registries to versions threads share and persistent structures.
 
 ## [01]-[SNAPSHOTS]
 
@@ -9,274 +9,214 @@ States are snapshots, and a transition takes the current snapshot by value and r
 ```cpp
 #include <cstdint>
 
-namespace native {
+namespace imaging {
 
-struct Point {
-    double x;
-    double y;
-    double z;
+struct Extent {
+    std::uint32_t width;
+    std::uint32_t height;
 };
 
-struct Arch {
-    Point start;
-    Point end;
-    double rise;
-    std::uint32_t voussoirs;
+struct Frame {
+    Extent extent;
+    float exposure;
 };
 
-constexpr auto raise(Arch arch, double rise) noexcept -> Arch {
-    arch.rise = rise;
-    return arch;
+constexpr auto expose(Frame frame, float exposure) noexcept -> Frame {
+    frame.exposure = exposure;
+    return frame;
 }
 
-constexpr Arch placed{.start = {.x = 0.0, .y = 0.0, .z = 0.0}, .end = {.x = 6.0, .y = 0.0, .z = 0.0}, .rise = 2.0, .voussoirs = 9};
+constexpr Frame captured{.extent = {.width = 1920, .height = 1080}, .exposure = 0.0F};
 
-static_assert(raise(placed, 3.0).rise == 3.0 && placed.rise == 2.0);
+static_assert(expose(captured, 2.0F).exposure > captured.exposure);
 
 }
 ```
 
-Writes inside `raise` reach its own copy, and `placed` keeps its rise. Mutation of a function's own copy is no side effect:
+Writes inside `expose` reach its own copy, and `captured` keeps its exposure. Mutation of a function's own copy is no side effect:
 - Callers done with a snapshot pass `std::move(state)`, and a by-value transition reuses its storage where a `const&` parameter copies
 - Snapshot members stay non-`const` and hold no reference, as either deletes assignment and a slot holding the snapshot takes no successor
-- Locals a transition consumes stay non-`const`, as `std::move` of a `const` object selects the copy constructor (immer's `design.rst`)
+- Locals a transition consumes stay non-`const`, as `std::move` of a `const` object selects the copy constructor
 - Snapshots own what they hold, as a `std::span`, `std::string_view`, or pointer member aliases storage its owner changes or frees
 - Transitions return a whole successor, so readers see one snapshot before a change and one after, never a partly changed one
 
 ## [02]-[VALUES_AND_ENTITIES]
 
 Values compare by every field, and an entity keeps one identity across successive snapshots:
-- Values (points, arches, colors) take a defaulted `operator==`, and a changed field makes another value
-- Entities (a grip, a Rhino object, a widget) hold their identity as a field, and a registry maps each identity to its current snapshot
-- Registries of records keyed by their own `id` member are an `immer::table`, whose default key function reads and writes `id`
-- Records keyed by another member take a `KeyFn` reading and writing that member
+- Values (points, colors, extents) take a defaulted `operator==`, and a changed field makes another value
+- Entities hold their identity as a field, and a registry maps each identity to its current snapshot
 
 ```cpp
-#include <immer/table.hpp>
-
 #include <cstdint>
+#include <flat_map>
 #include <optional>
 #include <utility>
 
-namespace native {
+namespace imaging {
 
-struct Point {
-    double x;
-    double y;
-    double z;
-
-    friend constexpr auto operator==(const Point&, const Point&) -> bool = default;
-};
-
-struct Grip {
+struct Layer {
     std::uint32_t id;
-    Point location;
+    float opacity;
 
-    friend constexpr auto operator==(const Grip&, const Grip&) -> bool = default;
+    friend constexpr auto operator==(const Layer&, const Layer&) -> bool = default;
 };
 
-using Grips = immer::table<Grip>;
+using Layers = std::flat_map<std::uint32_t, Layer>;
 
-inline auto grip_of(const Grips& grips [[clang::lifetimebound]], std::uint32_t id) -> std::optional<const Grip&> {
-    const auto* found = grips.find(id);
-    return found == nullptr ? std::nullopt : std::optional<const Grip&>{*found};
+constexpr auto layer_of(const Layers& layers [[clang::lifetimebound]], std::uint32_t id) -> std::optional<const Layer&> {
+    const auto found = layers.find(id);
+    return found == layers.end() ? std::nullopt : std::optional<const Layer&>{found->second};
 }
 
-inline auto drag(Grips grips, std::uint32_t id, Point to) -> std::optional<Grips> {
-    return grip_of(grips, id).transform([&grips, to](Grip grip) {
-        grip.location = to;
-        return std::move(grips).insert(grip);
-    });
+constexpr auto fade(Layers layers, std::uint32_t id, float opacity) -> std::optional<Layers> {
+    const auto found = layers.find(id);
+    if (found == layers.end()) {
+        return std::nullopt;
+    }
+    found->second = Layer{.id = id, .opacity = opacity};
+    return std::optional{std::move(layers)};
 }
 
 }
 ```
 
-`grip_of` turns the `nullptr` that `find` returns for a missing id into an absent borrow, the return type `map.hpp` names as immer's choice where the language allowed it, and the borrow lasts as long as the version it reads. `drag` copies its grip out of the borrow before `insert` consumes `grips`, and a missing id returns `std::nullopt`, which a C face reports as `Missing`:
-- `operator[]` answers a missing id with a function-local static default record (`table.hpp` `default_value`), and `at` throws `std::out_of_range`, a `std::terminate` in a unit with exceptions off (`config.hpp` `IMMER_THROW`)
-- `update` hands its function a default record for a missing id and inserts the result, and `update_if_exists` returns the table unchanged
-- Updates write the key back into the record their function returns (`combine_value`), so a transition keeps its entity's identity
+`layer_of` answers a missing id as an absent borrow, which lasts as long as the registry it reads, and `fade` returns a registry or nothing:
+- Updates keep the identity in the record they write, so a transition keeps its entity's key
 
-## [03]-[SHARED_SNAPSHOTS]
+## [03]-[SHARED_VERSIONS]
 
 `const` is shallow, and immutability reaches as far as each held value:
 - `const T&` parameters forbid writes through one name, and another alias or thread can change the referent during a call
-- `const` objects holding a `T*` or `std::shared_ptr<T>` let any holder write the pointee, and snapshots share `std::shared_ptr<const T>` or persistent structures of values
+- `const` objects holding a `T*` or `std::shared_ptr<T>` let any holder write the pointee, and snapshots share `std::shared_ptr<const T>`
 - `mutable` members and `const_cast` change a `const` object, and snapshots hold neither
 
-Versions one thread replaces while another reads sit in an `immer::atom`, as assigning a variable that holds a version races a reader on another thread (`design.rst`):
+Versions one thread replaces while another reads are shared in the form their size and traffic allow:
+
+| [INDEX] | [FORM]                                     | [FITS]                                     | [COST]                                  |
+| :-----: | :----------------------------------------- | :----------------------------------------- | :-------------------------------------- |
+|  [01]   | Copy under a mutex                         | Small values                               | Each read copies and locks              |
+|  [02]   | `std::shared_ptr<const T>` under a mutex   | Large values replaced whole                | Lock and count per read, copy per write |
+|  [03]   | Persistent structure behind an atomic cell | Versions sharing most of their content     | Package, slower reads, node allocations |
+|  [04]   | Sequence lock, hazard pointer, RCU         | Reads outnumbering writes past measurement | Reclamation rules, a package            |
 
 ```cpp
-#include <immer/atom.hpp>
-#include <immer/box.hpp>
-#include <immer/table.hpp>
-#include <immer/vector.hpp>
+#include <concepts>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <type_traits>
+#include <utility>
 
-#include <cstdint>
+namespace imaging {
 
-namespace native {
-
-struct Point {
-    double x;
-    double y;
-    double z;
-};
-
-struct Outline {
-    std::uint32_t id;
-    immer::vector<Point> points;
-};
-
-using Outlines = immer::table<Outline>;
-
-class Preview {
+template <typename Value>
+class Versions {
 public:
-    auto add(std::uint32_t arch) -> void {
-        outlines_.update([arch](const Outlines& published) { return published.insert({.id = arch, .points = {}}); });
+    explicit Versions(Value first)
+        : current_{std::make_shared<const Value>(std::move(first))} {}
+
+    __attribute__((locks_excluded(mutex_))) auto load() const -> std::shared_ptr<const Value> {
+        const std::scoped_lock lock{mutex_};
+        return current_;
     }
 
-    auto publish(const Outline& outline) -> void {
-        outlines_.update([&outline](const Outlines& published) { return published.count(outline.id) == 0 ? published : published.insert(outline); });
+    template <std::invocable<const Value&> Update>
+        requires std::same_as<std::invoke_result_t<Update&, const Value&>, Value>
+    __attribute__((locks_excluded(mutex_))) auto update(Update change) -> void {
+        auto held = load();
+        while (!store(held, std::make_shared<const Value>(std::invoke(change, *held)))) {
+            held = load();
+        }
     }
-
-    auto remove(std::uint32_t arch) -> void {
-        outlines_.update([arch](const Outlines& published) { return published.erase(arch); });
-    }
-
-    auto outlines() const -> immer::box<Outlines> { return outlines_.load(); }
 
 private:
-    immer::atom<Outlines> outlines_;
+    __attribute__((locks_excluded(mutex_))) auto store(const std::shared_ptr<const Value>& seen, std::shared_ptr<const Value> next) -> bool {
+        const std::scoped_lock lock{mutex_};
+        if (current_ != seen) {
+            return false;
+        }
+        std::swap(current_, next);
+        return true;
+    }
+
+    mutable std::mutex mutex_;
+    std::shared_ptr<const Value> current_ __attribute__((guarded_by(mutex_)));
 };
 
 }
 ```
 
-Rhino's main thread adds an arch's outline as it creates the arch and removes it on delete, a solver thread following the arch's handles publishes each outline it builds, and a display conduit draws from one box `outlines` returns per frame:
-- `load` returns an `immer::box`, whose reference count keeps its version alive while writers publish later ones, and pointers `find` returns borrow that version
-- `update` runs its function outside any lock and publishes only where no writer published since, else runs it again (`atom.hpp`)
-- Publishes racing a removal run again against the version lacking the arch and drop its outline
-- Functions passed to `update` hold no effect and no costly step, as a conflict runs them again, and the solver builds before it publishes
-- Under the default memory policy, `load`, `store`, and each publish take a spinlock that yields its thread (`spinlock_policy`)
-- `IMMER_NO_THREAD_SAFETY` turns reference counts and that lock off, the atom's thread safety with them, and builds leave it undefined
-- `immer::atom` deletes copy and move, so its owner stays at the one address both threads hold
-- Neither libc++ declares `std::atomic<std::shared_ptr<T>>`, each `<version>` leaving `__cpp_lib_atomic_shared_ptr` commented out
-- `std::atomic_load` over a `std::shared_ptr`, deprecated since C++20, locks one of libc++'s global mutexes (`__get_sp_mut`)
-- Use `references/streams.md` for an agent, which serializes changes whose steps hold effects
+`load` copies a pointer under the lock, and its count keeps that version alive while writers publish later ones. `update` runs its function outside the lock and runs it again where another writer published since:
+- Functions passed to `update` hold no effect and no costly step, as a conflict runs them again
+- `std::atomic<std::shared_ptr<T>>` is absent from both libc++ releases, and `std::atomic_load` over a `std::shared_ptr` locks one of libc++'s global mutexes
+- Retired versions end outside the lock, where `next` holds the version `store` replaced
+- Use `references/senders.md` for an agent, which serializes changes whose steps hold effects
 
 ## [04]-[PERSISTENT_STRUCTURES]
 
-Each change to a persistent container returns a new version sharing every unchanged node with the old one:
+Persistent containers return a new version per change, sharing every unchanged node with the old one, and `immer` (port `immer`) implements them:
 
-| [INDEX] | [OPERATION]                                   | [CONTAINER]          |
-| :-----: | :-------------------------------------------- | :------------------- |
-|  [01]   | Ordered reads, appends, updates by index      | `immer::vector`      |
-|  [02]   | Joins, slices, and inserts at any index       | `immer::flex_vector` |
-|  [03]   | Short sequence read far more than changed     | `immer::array`       |
-|  [04]   | Keyed lookups successors update               | `immer::map`         |
-|  [05]   | Records keyed by their own `id` member        | `immer::table`       |
-|  [06]   | Membership                                    | `immer::set`         |
-|  [07]   | One large or recursive value shared by copies | `immer::box`         |
-
-- `immer::map`, `immer::table`, and `immer::set` are hash tries iterating in hash order, and immer holds no ordered map
-- `immer::flex_vector` runs slower by a factor its documentation puts below 2 once it joined, sliced, or inserted
-- `immer::vector` converts to `immer::flex_vector` in constant time, so a sequence stays a `vector` until it joins, slices, or inserts
-- Containers take complete element types, so a recursive record holds its children as `immer::vector<immer::box<T>>` (`design.rst`)
-- Ranges enter through the iterator and sentinel constructor, which builds in place under one owner token (`from_range`)
-- `std::ranges::to` over a non-common range default-constructs an `immer::vector` and drops each version `push_back` returns (`__ranges/to.h`)
-- Rvalue updates change in place each node no other version holds, so a batch of edits folds over a moved accumulator (`translate`)
-- Transients (`transient()`, sealed by `persistent()`) serve an algorithm writing through `push_back` or an output iterator
-- `immer::diff` visits entries added, removed, and changed between versions of a hash trie, in time proportional to its changes when one derives from the other
+| [INDEX] | [OPERATION]                              | [CONTAINER]          |
+| :-----: | :--------------------------------------- | :------------------- |
+|  [01]   | Ordered reads, appends, updates by index | `immer::vector`      |
+|  [02]   | Joins, slices, and inserts at any index  | `immer::flex_vector` |
+|  [03]   | Keyed lookups successors update          | `immer::map`         |
+|  [04]   | Records keyed by their own `id` member   | `immer::table`       |
+|  [05]   | Membership                               | `immer::set`         |
+|  [06]   | Large value shared by copies             | `immer::box`         |
 
 ```cpp
-#include <immer/algorithm.hpp>
 #include <immer/table.hpp>
 
 #include <algorithm>
 #include <cstdint>
 #include <span>
 #include <utility>
-#include <vector>
 
-namespace native {
+namespace imaging {
 
-struct Point {
-    double x;
-    double y;
-    double z;
-
-    friend constexpr auto operator==(const Point&, const Point&) -> bool = default;
-};
-
-struct Vector {
-    double x;
-    double y;
-    double z;
-};
-
-struct Grip {
+struct Layer {
     std::uint32_t id;
-    Point location;
+    float opacity;
 
-    friend constexpr auto operator==(const Grip&, const Grip&) -> bool = default;
+    friend constexpr auto operator==(const Layer&, const Layer&) -> bool = default;
 };
 
-using Grips = immer::table<Grip>;
+using Layers = immer::table<Layer>;
 
-struct Changes {
-    std::vector<std::uint32_t> added;
-    std::vector<std::uint32_t> removed;
-    std::vector<std::uint32_t> moved;
-};
-
-inline auto translate(Grips grips, std::span<const std::uint32_t> selection, Vector offset) -> Grips {
-    return std::ranges::fold_left(selection, std::move(grips), [offset](Grips version, std::uint32_t id) {
-        return std::move(version).update_if_exists(id, [offset](Grip grip) {
-            grip.location = {.x = grip.location.x + offset.x, .y = grip.location.y + offset.y, .z = grip.location.z + offset.z};
-            return grip;
+inline auto fade(Layers layers, std::span<const std::uint32_t> selection, float opacity) -> Layers {
+    return std::ranges::fold_left(selection, std::move(layers), [opacity](Layers version, std::uint32_t id) {
+        return std::move(version).update_if_exists(id, [opacity](Layer layer) {
+            layer.opacity = opacity;
+            return layer;
         });
     });
-}
-
-inline auto changes(const Grips& before, const Grips& after) -> Changes {
-    Changes found;
-    immer::diff(
-        before,
-        after,
-        [&found](const Grip& grip) { found.added.push_back(grip.id); },
-        [&found](const Grip& grip) { found.removed.push_back(grip.id); },
-        [&found](const Grip&, const Grip& grip) { found.moved.push_back(grip.id); });
-    return found;
 }
 
 }
 ```
 
-`translate` moves the grips a user selected by one drag offset, `fold_left` moving its accumulator into each step, and `changes` names the grips a redraw touches between versions of a widget's registry.
+`fade` changes a moved version in place where no other holds it, so a batch of edits folds over one:
+- `immer::atom` holds a version threads replace, `load` returning an `immer::box` that keeps its version alive, and `update` running its function again on conflict
+- `operator[]` answers a missing key with a default record, and `at` throws, so a lookup that can miss takes `find`
+- `immer::map`, `immer::table`, and `immer::set` iterate in hash order, and immer holds no ordered map
+- `immer::diff` visits entries added, removed, and changed between versions of a hash trie
+- Ranges enter through the iterator and sentinel constructor, as `std::ranges::to` drops each version `push_back` returns
+- Transients (`transient()`, sealed by `persistent()`) serve an algorithm writing through `push_back`
 
-## [05]-[COST]
-
-Persistent structures trade read speed for cheap copies and shared versions:
-- Copies increment one atomic reference count (`refcount_policy`), where copying a `std::vector` copies each element
-- Updates copy one root-to-leaf path of 32-way nodes (`default_bits`) and share the rest, a cost immer's documentation calls effectively constant
-- Node allocations take a thread-local free list, then a global one, before `operator new` (`free_list_heap_policy`), so a frame path (`[[clang::nonblocking]]`) reads a version its caller loaded and updates none
-- Reads walk a root-to-leaf path where `std::vector` reads one offset
-- Hot passes fold through `immer::accumulate`, which visits contiguous chunks (`for_each_chunk`), or read a `std::vector` built once
-- Map, table, and set nodes hold their elements inline, and immer's documentation wraps a large element in `immer::box` once a measurement shows the cost
-- `immer::array` copies every element on each change, and immer's documentation names fewer than 100 elements of a basic type as its range
+Persistent structures trade read speed for cheap copies, so code takes them for versions kept, shared, or compared:
+- Copies increment one atomic reference count, where copying a `std::vector` copies each element
+- Updates copy one root-to-leaf path of 32-way nodes and share the rest, and reads walk that path where `std::vector` reads one offset
+- Real-time paths read a version their caller loaded and update none, as nodes allocate
 - Values one owner builds, reads once, and drops stay a `std::vector`
-- Persistent structures hold values kept, shared across threads, or compared across versions
 
-## [06]-[ANTI_PATTERNS]
+## [05]-[ANTI_PATTERNS]
 
-| [INDEX] | [WRONG_FORM]                                                    | [CORRECT_FORM]                                        |
-| :-----: | :-------------------------------------------------------------- | :---------------------------------------------------- |
-|  [01]   | `const` or reference member in a snapshot                       | Non-`const` value member, `const` object              |
-|  [02]   | `std::span`, `std::string_view`, or pointer member in snapshot  | Owned value, `std::shared_ptr<const T>`, `immer` type |
-|  [03]   | `std::move` of a `const` local into a transition                | Non-`const` local moved once                          |
-|  [04]   | `operator[]`, `at`, or `update` on a key that can be missing    | `find` turned into `std::optional<const T&>`          |
-|  [05]   | Loop assigning each update's result to a local                  | `fold_left` over rvalue updates                       |
-|  [06]   | `std::ranges::to<immer::vector<T>>` over a non-common range     | Iterator and sentinel constructor                     |
-|  [07]   | `store` of a successor built from a loaded version              | `update` with a pure function                         |
-|  [08]   | Mutex or `std::atomic_load` around a replaced `std::shared_ptr` | `immer::atom`                                         |
-|  [09]   | `immer::array` past a short sequence                            | `immer::vector`                                       |
+| [INDEX] | [WRONG_FORM]                                                   | [CORRECT_FORM]                                 |
+| :-----: | :------------------------------------------------------------- | :--------------------------------------------- |
+|  [01]   | `const` or reference member in a snapshot                      | Non-`const` value member, `const` object       |
+|  [02]   | `std::span`, `std::string_view`, or pointer member in snapshot | Owned value, `std::shared_ptr<const T>`        |
+|  [03]   | `std::move` of a `const` local into a transition               | Non-`const` local moved once                   |
+|  [04]   | Lookup defaulting a key that can be missing                    | `find` turned into `std::optional<const T&>`   |
+|  [05]   | Version stored that was built from a version loaded earlier    | `update` with a pure function                  |
+|  [06]   | Lock held while a reader walks a large value                   | Version copied under the lock, read outside it |

@@ -1,10 +1,22 @@
 # [MODULES]
 
-Covers named modules and `import std` in targets LLVM's clang alone builds, from target setup to the headers of packages every toolchain builds.
+Covers headers and named modules, from what a header holds to module units and the global module fragment.
 
-## [01]-[TARGETS]
+## [01]-[HEADERS]
 
-Trees keep `CMAKE_CXX_SCAN_FOR_MODULES` off, so a target holding module units turns scanning on itself and lists each importable unit in a `CXX_MODULES` file set:
+Headers are self-contained, and each includes what it names:
+- Units include a header first in its own unit, or a build verifies each header set by compiling every header alone
+- Declarations of a type a header only points to are forward declared, and a definition's includes stay in the unit that reads its fields
+- Definitions sit in units, and templates, `constexpr`, `consteval`, and `inline` functions in headers
+- Classes hiding a large dependency hold a `std::unique_ptr` to a type defined in the unit, with its destructor declared in the header and defined there
+- Types whose layout crosses a library boundary take an `inline namespace` per layout, and a C interface takes the version form of `c-abi.md`
+- Templates instantiated in many units for one type take an explicit instantiation in one unit and `extern template` in the header
+- Headers hold no `using` directive, no object with dynamic initialization, and no macro a package can state another way
+- `-ftime-trace` ranks headers by the time they cost, before one moves behind a forward declaration
+
+## [02]-[TARGETS]
+
+Targets holding module units turn scanning on, and list each importable unit in a `CXX_MODULES` file set:
 
 ```cmake
 add_library(imaging STATIC imaging.cpp)
@@ -12,16 +24,15 @@ target_sources(imaging PUBLIC FILE_SET CXX_MODULES FILES extent.cppm metrics.cpp
 set_target_properties(imaging PROPERTIES CXX_SCAN_FOR_MODULES ON)
 ```
 
-`imaging` measures image extents and quality for the suites and tools LLVM alone builds. CMake hands each compile only the modules its scan found, so every suite importing `imaging` turns `CXX_SCAN_FOR_MODULES` on as well:
+CMake hands each compile only the modules its scan found, so every target importing `imaging` turns `CXX_SCAN_FOR_MODULES` on as well:
 - Importable units (`export module m;`, `export module m:part;`, `module m:part;`) take `.cppm` and join a file set, which CMake always scans
 - Implementation units and ordinary sources importing a module take `.cpp`, which CMake scans only where the property is on
-- Modules other targets import sit in a `PUBLIC` file set, as CMake refuses an import from a `PRIVATE` set outside its target
-- Scanned targets of C++20 or later get `import std` under Ninja with no `CXX_MODULE_STD` property, built from the `std.cppm` LLVM ships
-- Packages Apple clang also builds hold no module unit: CMake's `AppleClang-CXX.cmake` states no scan command, and Xcode ships no `clang-scan-deps`
-- Packages an Unreal plug-in names hold none either, as the plug-in includes their headers
-- Module targets are suites, fuzz harnesses, and tools LLVM alone builds
+- Modules other targets import sit in a `PUBLIC` file set, as CMake refuses an import from a `PRIVATE` set outside its target under Ninja
+- Visual Studio generators diagnose an import of a `PRIVATE` set less, so the rule holds by review there
+- Scanned targets of C++20 or later get `import std` under Ninja with no `CXX_MODULE_STD` property, built from the `std.cppm` LLVM holds
+- Packages a toolchain without `clang-scan-deps` builds (Apple clang, whose CMake support states no scan command) hold no module unit
 
-## [02]-[INTERFACE_PARTITIONS]
+## [03]-[INTERFACE_PARTITIONS]
 
 Interface partitions export the declarations of one concept and read a sibling partition through `import :<partition>;`:
 
@@ -59,9 +70,9 @@ auto psnr(Extent extent, std::span<const float> rendered, std::span<const float>
 Interfaces declare and implementation units define. Clang's `-Wmissing-prototypes` counts module linkage as external, so a function a module unit defines with no earlier declaration fails it, exported or not, and an edit to an interface rebuilds every importer where an implementation unit's edit rebuilds that unit alone:
 - Templates and `constexpr` functions keep their definitions in the interface, where importers instantiate and evaluate them, and `-Wmissing-prototypes` skips both
 - `export namespace imaging` exports each declaration inside it, and declarations no importer writes sit outside it
-- Module names spell their package's namespace with dots, which carry no hierarchy
+- Module names spell their package's namespace with dots, which state no hierarchy
 
-## [03]-[PRIMARY_INTERFACE]
+## [04]-[PRIMARY_INTERFACE]
 
 Primary interfaces re-export every interface partition and declare nothing of their own:
 
@@ -74,7 +85,7 @@ export import :metrics;
 
 Importers write `import imaging;`, as `import :<partition>;` names a partition inside its own module alone. An interface partition the primary interface exports neither directly nor through another partition is ill-formed with no diagnostic required (`[module.unit]`).
 
-## [04]-[IMPLEMENTATION_UNITS]
+## [05]-[IMPLEMENTATION_UNITS]
 
 Implementation units define what interfaces declare, and headers supplying macros enter through a global module fragment before the module declaration:
 
@@ -112,21 +123,21 @@ auto psnr(Extent extent, std::span<const float> rendered, std::span<const float>
 - Definitions no interface declares sit in an anonymous namespace, whose internal linkage `-Wmissing-prototypes` skips
 - Implementation units declare `module m;` alone, as Clang reads `module m:part;` as an internal partition
 
-## [05]-[INTERNAL_PARTITIONS]
+## [06]-[INTERNAL_PARTITIONS]
 
 Internal partitions (`module m:part;`) hold declarations more than one implementation unit reads and no importer sees:
 - Implementation units alone import them, as Clang leaves an internal partition an interface imports unreachable to that interface's importers
 - Declarations one unit reads stay in its anonymous namespace, and an internal partition takes them once a second unit reads them
 - Internal partitions sit in a `PRIVATE` set (`FILE_SET internal TYPE CXX_MODULES`), which CMake refuses to `PUBLIC` interfaces and other targets
 
-## [06]-[HEADERS]
+## [07]-[GLOBAL_FRAGMENT]
 
-Packages every toolchain builds keep their face in headers, and a module unit reads them, vcpkg package headers, and C headers through its global module fragment:
+Packages every toolchain builds keep their interface in headers, and a module unit reads them, other packages' headers, and C headers through its global module fragment:
 - Includes sit in the fragment alone, as one after the module declaration attaches its header's declarations to the module (`-Winclude-angled-in-module-purview`)
-- Fragment declarations keep global module mangling, so a module unit calls the definitions a shared package's sources compile
+- Fragment declarations keep global module mangling, so a module unit calls the definitions a package's sources compile
 - Declarations in a module purview mangle with their module (`NS::foo@M`), so a definition in an ordinary source never links to one
 - Units mixing includes and imports put every `#include` first, as Clang rejects some headers included after an import that declared their names
-- Standard types cross between a shared header and a module unit as one entity, as libc++'s `std.cppm` includes each header and exports `using` declarations
+- Standard types cross between a header and a module unit as one entity, as libc++'s `std.cppm` includes each header and exports `using` declarations
 - Interfaces re-export what importers call by `export using imaging::mean;`, as Clang's reduced BMI drops fragment declarations its purview never reaches
 - Headers partitions share enter one partition's fragment, which its siblings import, as declarations repeated across imports slow a compile
 - Header units (`import <header>;`) stay out, as CMake builds none

@@ -33,7 +33,8 @@ private:
 ```
 
 One `row` returns `std::span<const std::array<float, 4>>` from a `const` raster and `std::span<std::array<float, 4>>` from a mutable one, and `grid()[row, column]` reads one texel of the same storage:
-- `auto&` refuses non-`const` rvalues, so `Raster{extents}.row(0)` fails to compile, and `-Wdangling` reports a view outliving a `const` temporary
+- `auto&` takes no non-`const` rvalue, so `Raster{extents}.row(0)` fails to compile, and `-Wdangling` reports a view outliving a `const` temporary
+- `-Wlifetime-safety` reports a row read after its raster ended or its storage changed, which `-Wdangling` misses past one statement
 - Rows past the last trap in every hardened libc++ build, where each hardening mode checks `subspan` bounds (`_LIBCPP_ASSERT_VALID_ELEMENT_ACCESS`)
 
 ## [02]-[OPTIONAL_BORROWS]
@@ -47,7 +48,7 @@ Lookups that can miss return `std::optional<T&>` from a lending member, and a lo
 #include <utility>
 #include <vector>
 
-namespace native {
+namespace geometry {
 
 struct Point3d {
     double x;
@@ -61,47 +62,47 @@ struct Vector3d {
     double z;
 };
 
-struct WidgetGrip {
+struct Handle {
     Point3d location;
     std::optional<std::uint32_t> opposite;
 };
 
-class WidgetDefinition {
+class Handles {
 public:
-    explicit WidgetDefinition(std::vector<WidgetGrip> grips) noexcept
-        : grips_{std::move(grips)} {}
+    explicit Handles(std::vector<Handle> handles) noexcept
+        : handles_{std::move(handles)} {}
 
-    auto grip(this auto& self [[clang::lifetimebound]], std::uint32_t index) noexcept {
-        const std::span grips{self.grips_};
-        return index < grips.size() ? std::optional<decltype(grips[index])>{grips[index]} : std::nullopt;
+    auto handle(this auto& self [[clang::lifetimebound]], std::uint32_t index) noexcept {
+        const std::span handles{self.handles_};
+        return index < handles.size() ? std::optional<decltype(handles[index])>{handles[index]} : std::nullopt;
     }
 
     auto opposite(this auto& self [[clang::lifetimebound]], std::uint32_t index) noexcept {
-        return self.grip(index).and_then(&WidgetGrip::opposite).and_then([&self](std::uint32_t other) { return self.grip(other); });
+        return self.handle(index).and_then(&Handle::opposite).and_then([&self](std::uint32_t other) { return self.handle(other); });
     }
 
 private:
-    std::vector<WidgetGrip> grips_;
+    std::vector<Handle> handles_;
 };
 
-inline auto mirror_drag(WidgetDefinition& definition, std::uint32_t dragged, const Vector3d& offset) noexcept -> void {
-    if (const auto grip = definition.opposite(dragged)) {
-        grip->location = {.x = grip->location.x - offset.x, .y = grip->location.y - offset.y, .z = grip->location.z - offset.z};
+inline auto mirror_drag(Handles& handles, std::uint32_t dragged, const Vector3d& offset) noexcept -> void {
+    if (const auto handle = handles.opposite(dragged)) {
+        handle->location = {.x = handle->location.x - offset.x, .y = handle->location.y - offset.y, .z = handle->location.z - offset.z};
     }
 }
 
 }
 ```
 
-`WidgetDefinition` holds grips a widget draws, each naming its opposite, as `CRhinoWidget::GripOppositeIndex` defaults to `count - index`, one past the last grip for index 0 (`rhinoSdkWidget.h`). A missing grip and a grip without an opposite both answer `std::nullopt`, and `mirror_drag` moves the opposite grip against a drag, as paired handles of a scale widget move:
+`Handles` holds the handles of a drawn figure, each naming its opposite. A missing handle and one without an opposite both answer `std::nullopt`, and `mirror_drag` moves the opposite handle against a drag, as paired handles of a scale figure move:
 - `std::optional<T&>` holds one pointer, null when empty, in both libc++ releases, so it passes by value
 - Assignment rebinds a borrow and writes nothing through it, and `*borrow = value` writes its referent
 - `const` fixes which object a borrow names and leaves its referent writable, as `*` and `->` are `const` members returning `T&` and `T*`
 - Construction from a temporary is deleted (`reference_constructs_from_temporary_v`), and `std::optional{element}` deduces `std::optional<T>`, a copy
 - `value_or` returns a copy of its referent, and `*` on an empty borrow traps under every hardening mode
-- `transform` takes a callable returning an object, as Xcode's libc++ refuses a reference result that LLVM's accepts
-- Iteration over an optional needs `-fexperimental-library` in both releases, which no build passes, so an effect binds a borrow in an `if`
-- Lookups refusing with a reason return `std::expected<std::reference_wrapper<T>, Refusal>`, as `std::expected` refuses a reference type
+- `transform` takes a callable returning an object, as Xcode's libc++ rejects a reference result that LLVM's accepts
+- Effects bind a borrow in an `if`, as neither libc++ iterates an optional by default
+- Lookups failing for a reason return `std::expected<std::reference_wrapper<T>, Error>`, as `std::expected` takes no reference type
 
 ## [03]-[STORED_BORROWS]
 
@@ -112,48 +113,54 @@ Objects keeping a borrow past the call lending it hold a form their owner's life
 |  [01]   | Owner outliving a holder deleting copy and move | `T&` member                                     |
 |  [02]   | Owner outliving a copyable or movable holder    | `std::reference_wrapper<T>` member              |
 |  [03]   | Owner a holder's move detaches                  | `std::optional<T&>` member, emptied by the move |
-|  [04]   | Rhino document or object                        | Runtime serial or id, looked up at each use     |
+|  [04]   | Object a host can end                           | Identifier, looked up at each use               |
 
 - `cppcoreguidelines-avoid-const-or-ref-data-members` passes a `T&` member alone in a class whose copy and move operations are all deleted
 - Classes deleting copy delete move and declare a destructor too, which `cppcoreguidelines-special-member-functions` requires under its defaults
 - `T&` members delete a class's defaulted assignment, and `std::reference_wrapper<T>` assignment rebinds, so a copyable holder stays assignable
-- `rhinoSdkDoc.h` keeps a runtime serial "whenever you are tempted to save a CRhinoDoc pointer because Rhino documents can be deleted unexpectedly"
-- Use `references/hosts.md` for SDK lookups and the ownership each SDK signature transfers
+- Hosts end documents and objects without notice, so code beyond one call keeps their identifier
 
 ## [04]-[CAPTURES]
 
 Lambdas a caller stores, posts, or returns own each value they read, and an object they reach after the call that built them is a key looked up at each call:
 
-```cpp rhino
+```cpp
 #include <cstdint>
 #include <expected>
+#include <flat_map>
 #include <functional>
 
-namespace native {
+namespace imaging {
 
-enum class Refusal : std::uint8_t {
+enum class Error : std::uint8_t {
     Missing,
 };
 
-inline auto document_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoDoc>, Refusal> {
-    CRhinoDoc* const document = CRhinoDoc::FromRuntimeSerialNumber(serial);
-    return document == nullptr ? std::unexpected{Refusal::Missing} : std::expected<std::reference_wrapper<CRhinoDoc>, Refusal>{*document};
+struct Layer {
+    bool visible;
+};
+
+using Layers = std::flat_map<std::uint32_t, Layer>;
+
+inline auto layer_of(Layers& layers [[clang::lifetimebound]], std::uint32_t id) -> std::expected<std::reference_wrapper<Layer>, Error> {
+    const auto found = layers.find(id);
+    return found == layers.end() ? std::unexpected{Error::Missing} : std::expected<std::reference_wrapper<Layer>, Error>{found->second};
 }
 
-inline auto deferred_redraw(const CRhinoDoc& document) {
-    return [serial = document.RuntimeSerialNumber()] { return document_of(serial).transform([](CRhinoDoc& live) { live.Redraw(); }); };
+inline auto deferred_show(std::uint32_t id) {
+    return [id](Layers& layers) { return layer_of(layers, id).transform([](Layer& layer) { layer.visible = true; }); };
 }
 
 }
 ```
 
-`deferred_redraw` keeps a document's runtime serial in place of a `CRhinoDoc&`, which dangles once Rhino closes its document, and each call looks it up through `document_of`, answering `Missing` after a close:
-- `[&]` serves a lambda whose every call ends before its scope does, an algorithm's predicate or a crew joined before return
+`deferred_show` keeps a layer's id in place of a `Layer&`, which ends with the map's next insertion, and each call looks it up through `layer_of`, answering `Missing` once the layer left:
+- `[&]` serves a lambda whose every call ends before its scope does, an algorithm's predicate or threads joined before return
 - Captured views (`std::span`, `std::string_view`, a pointer) copy a handle and borrow its storage, so a lambda outliving its scope moves an owner in
 - Classes storing a callable that captures `this` delete copy and move, as a copy's callable still reaches the original object
 - `bugprone-capturing-this-in-member-variable` reports such a callable in a `std::function` member alone, leaving one a type parameter holds unchecked
 - Copy captures name each value, as `[=]` captures `this` as a pointer and `cppcoreguidelines-misleading-capture-default-by-value` reports it
-- Use `references/checks.md` for closures consuming a capture
+- Use `references/functions.md` for closures consuming a capture
 
 ## [05]-[ARENAS]
 
@@ -186,4 +193,5 @@ inline auto median_luminance(std::span<const std::array<float, 4>> texels, std::
 `median_luminance` meters a region by median Rec. 709 luminance of its covered texels (alpha above 0), so its data decides how many levels it holds, and its median leaves as a value. Callers on a hot path declare a `std::array<std::byte, N>` sized for their widest region, then a `std::pmr::monotonic_buffer_resource` over it, and a wider region allocates from the resource's upstream, `std::pmr::get_default_resource()` unless a caller names another:
 - `std::pmr` containers borrow their resource, so it precedes each of them in declaration order, and results leave as values or standard containers
 - Copies of a `std::pmr` container leave the arena, as `select_on_container_copy_construction` returns a default `polymorphic_allocator`
+- Types owning more than one container state `allocator_type` and take a `std::pmr::polymorphic_allocator<>` last, so a `std::pmr::vector` passes its resource to each member
 - `monotonic_buffer_resource` frees nothing until `release()` or its destructor, as `do_deallocate` is empty, so its holder releases it per region

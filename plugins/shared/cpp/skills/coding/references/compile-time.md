@@ -15,9 +15,9 @@ Literals with an invariant convert through a `consteval` constructor, and an inv
 #include <string_view>
 #include <system_error>
 
-namespace native {
+namespace imaging {
 
-auto refuse(std::string_view rule) -> std::uint32_t;
+auto reject(std::string_view rule) -> std::uint32_t;
 
 class HexColor {
 public:
@@ -31,7 +31,7 @@ private:
     static constexpr auto parse(std::string_view text) -> std::uint32_t {
         std::uint32_t rgb{};
         const auto [end, code] = std::from_chars(std::to_address(text.begin()), std::to_address(text.end()), rgb, 16);
-        return text.size() == 6 && code == std::errc{} && end == std::to_address(text.end()) ? rgb : refuse("six hexadecimal digits");
+        return text.size() == 6 && code == std::errc{} && end == std::to_address(text.end()) ? rgb : reject("six hexadecimal digits");
     }
 
     std::uint32_t rgb_;
@@ -42,13 +42,13 @@ static_assert(HexColor{"ff8800"}.colorref() == 0x00'88'FFU);
 }
 ```
 
-`HexColor` holds a hex triplet, and `colorref` returns its channels in `ON_Color`'s `unsigned int` order: red in its low byte, then green and blue, alpha 0 meaning opaque. `refuse` is declared and never defined, so `HexColor color = "ff880";` ends constant evaluation at its call, and an error note quotes the rule:
-- `consteval` makes every construction a constant evaluation, where a `constexpr` constructor accepts run-time text and leaves `refuse` to the linker
+`HexColor` holds a hex triplet, and `colorref` returns its channels with red in the low byte, then green and blue. `reject` is declared and never defined, so `HexColor color = "ff880";` ends constant evaluation at its call, and an error note quotes the rule:
+- `consteval` makes every construction a constant evaluation, where a `constexpr` constructor accepts run-time text and leaves `reject` to the linker
 - Text enters by value through a template parameter constrained by `std::convertible_to<std::string_view>`, so a literal decays at its call
 - `const Text&` binds a literal's array and decays it in the constructor, which `cppcoreguidelines-pro-bounds-array-to-pointer-decay` reports
-- Implicit conversions take one user-defined step, so a constructor taking `std::string_view` refuses a literal at a parameter or copy-initialization
+- Implicit conversions take one user-defined step, so a constructor taking `std::string_view` takes no literal at a parameter or copy-initialization
 - Functions take a `HexColor` parameter, as a `std::string_view` parameter passed on to the constructor is no constant expression
-- Rules over an argument call `refuse`, the way libc++ checks a format string, as `static_assert` reads no parameter and `throw` needs exceptions
+- Rules over an argument call `reject`, the way libc++ checks a format string, as `static_assert` reads no parameter and `throw` needs exceptions
 - Use `references/language-features.md` for `consteval` literal operators converting units
 
 ## [02]-[TABLES]
@@ -78,11 +78,11 @@ static_assert(binomial_coefficients<4> == std::array<std::uint64_t, 5>{1, 4, 6, 
 }
 ```
 
-`binomial_coefficients<Degree>` is row `Degree` of Pascal's triangle, the coefficients of a degree-`Degree` Bernstein basis. Each fold step multiplies before it divides, so every partial product is itself a binomial coefficient and each division is exact. openNURBS's `ON_BinomialCoefficient` returns one coefficient per call as a `double`, and a template of fixed degree reads a whole row as a constant:
+`binomial_coefficients<Degree>` is row `Degree` of Pascal's triangle, the coefficients of a degree-`Degree` Bernstein basis. Each fold step multiplies before it divides, so every partial product is itself a binomial coefficient and each division is exact:
 - `inline` gives a namespace-scope table one object, as a non-template `constexpr` variable without it has internal linkage, a copy per unit
 - `static_assert` pins entries a published source states, so a wrong formula stops the build
 - Constant evaluation reaches arithmetic, `<bit>`, `std::lerp`, `std::midpoint`, and `<cmath>`'s `isnan`, `isinf`, `isfinite`, `isnormal`, `signbit`
-- `std::sqrt`, `std::pow`, `std::fma`, `std::round`, `std::fabs`, and trigonometric functions are `constexpr` in neither library
+- `std::sqrt`, `std::pow`, `std::fma`, `std::round`, `std::fabs`, and trigonometric functions are `constexpr` in neither libc++
 - Tables reading one (an sRGB decode through `std::pow`) are a value a composition root builds once and passes
 - `constinit` initializes a changing object with static storage at compile time, so no constructor runs at load (`-Wglobal-constructors`)
 
@@ -138,7 +138,7 @@ Requirements a template places on its types are a constraint, and a type failing
 #include <functional>
 #include <type_traits>
 
-namespace native {
+namespace imaging {
 
 template <typename Key>
     requires std::has_unique_object_representations_v<Key> && (sizeof(Key) == sizeof(std::uint64_t))
@@ -146,22 +146,21 @@ struct RepresentationHash {
     auto operator()(const Key& key) const noexcept -> std::size_t { return std::hash<std::uint64_t>{}(std::bit_cast<std::uint64_t>(key)); }
 };
 
-struct ViewportKey {
-    std::uint32_t document;
-    std::uint32_t viewport;
+struct SurfaceKey {
+    std::uint32_t frame;
+    std::uint32_t layer;
 
-    friend constexpr auto operator==(ViewportKey, ViewportKey) noexcept -> bool = default;
+    friend constexpr auto operator==(SurfaceKey, SurfaceKey) noexcept -> bool = default;
 };
 
 }
 ```
 
-`ViewportKey` pairs Rhino's document and viewport runtime serials, and `RepresentationHash` hashes both as one word for `std::unordered_map<ViewportKey, Value, RepresentationHash<ViewportKey>>`. Byte hashes agree with `==` only where equal values share their bytes, which no padding byte or floating-point member guarantees (`+0.0F == -0.0F` across different bytes). A key holding either fails at the map naming its `RepresentationHash`, and `requires { typename RepresentationHash<Key>; }` reads `false`, where a `static_assert` inside `RepresentationHash` passes a `requires` test and fails later, once a map instantiates it:
+`SurfaceKey` pairs a frame and a layer, and `RepresentationHash` hashes both as one word for `std::unordered_map<SurfaceKey, Value, RepresentationHash<SurfaceKey>>`. Byte hashes agree with `==` only where equal values share their bytes, which no padding byte or floating-point member guarantees (`+0.0F == -0.0F` across different bytes). A key holding either fails at the map naming its `RepresentationHash`, and `requires { typename RepresentationHash<Key>; }` reads `false`, where a `static_assert` inside `RepresentationHash` passes a `requires` test and fails later, once a map instantiates it:
 - Parameters take the narrowest standard concept their body calls, and a requirement read a second time becomes a declared concept
 - `std::regular_invocable` constrains a callable a body calls, and `std::ranges::contiguous_range` a range it reads through `std::ranges::data`
 - Overloads order by subsumption, which compares concepts by name and arguments, never by inheritance
 - `std::ranges::contiguous_range` subsumes `random_access_range`, as its definition names it
-- Grip overloads state `std::derived_from<T, CRhinoGripUserInterfaceObject>` beside the base overload's `CRhinoUserInterfaceObject` constraint
 - Bodies test a member some types offer through `if constexpr (requires { ... })` and never a type name, as `std::ranges::to` picks `emplace_back`
 - Work a body does without reading a template parameter moves into a non-template function that compiles once for every type
 
@@ -201,7 +200,7 @@ static_assert(!std::has_unique_object_representations_v<Sample> && !has_padding<
 }
 ```
 
-`same_extent` holds before planar channels interleave, and `planes...[0]` names the first plane with no recursion. `std::has_unique_object_representations_v` refuses every record holding a `float`, so `has_padding` compares a record's size with its fields' summed sizes.
+`same_extent` holds before planar channels interleave, and `planes...[0]` names the first plane with no recursion. `std::has_unique_object_representations_v` is false for every record holding a `float`, so `has_padding` compares a record's size with its fields' summed sizes.
 
 Operations on each member of an aggregate fold over its binding pack:
 
@@ -232,6 +231,9 @@ auto resize(Planes& planes, std::size_t texels) -> void {
 - Tuples a library returns (`stdexec::sync_wait`'s result, a `std::views::zip` element) expand through `std::apply` over a fold
 - Binding packs bind aggregates alone, as `clang-analyzer-core.NullDereference` misreads one over a tuple-like type
 - `std::index_sequence` and recursive pack templates stay out, and a query check reports them
+- `constexpr` structured bindings build under LLVM alone, so code Apple clang builds binds inside a `constexpr` function
+- `static_assert` takes a computed message (any type with `size` and `data`), so a failed rule states the values it read
+- `#embed` writes a file's bytes into an initializer, so a built-in table needs no generator (`-Wc23-extensions` marks it)
 
 Expansion statements give each member a statement body and compile under LLVM alone:
 
@@ -248,4 +250,4 @@ auto resize(Planes& planes, std::size_t texels) -> void {
 }
 ```
 
-`template for` destructures a tuple or aggregate and enumerates a brace list, and LLVM refuses an iterating expansion over a constant range.
+`template for` destructures a tuple or aggregate and enumerates a brace list, and LLVM rejects an iterating expansion over a constant range.
