@@ -118,7 +118,7 @@ public sealed class ImportedTypeClashTests : CSharpCodeFixVerifier<NamespaceOwne
 
                 internal sealed class Ledger;
                 """,
-            TestState = { AnalyzerConfigFiles = { ("/.globalconfig", "is_global = true\nbuild_property.ProjectReferenceAssemblies = Catalog\n") }, },
+            TestState = { AnalyzerConfigFiles = { ("/.globalconfig", "is_global = true\nbuild_property.ProjectReferenceAssemblies = Catalog\n") } },
             ExpectedDiagnostics = { Diagnostic("RASM3006").WithLocation(0).WithArguments("Entry", "Models.Entry") },
         };
         test.TestState.AdditionalReferences.AddRange([

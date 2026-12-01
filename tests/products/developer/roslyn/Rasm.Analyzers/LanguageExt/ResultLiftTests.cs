@@ -225,7 +225,7 @@ public sealed class ResultLiftTests : CSharpCodeFixVerifier<ResultLiftAnalyzer, 
         return new CSharpCodeFixTest<RedundantNarrowingAnalyzer, LanguageExtCodeFix> {
             TestCode = source,
             FixedCode = source.Replace("value.{|RASM1007:As()|}", "value", StringComparison.Ordinal),
-            FixedState = { ExpectedDiagnostics = { Diagnostic().WithLocation(0).WithArguments("Fin.Succ(value)", "value", "Fin<int>") }, },
+            FixedState = { ExpectedDiagnostics = { Diagnostic().WithLocation(0).WithArguments("Fin.Succ(value)", "value", "Fin<int>") } },
             AdditionalAnalyzers = { new ResultLiftAnalyzer() },
             CodeActionEquivalenceKey = "RASM1007",
         }.RunAsync(TestContext.Current.CancellationToken);
