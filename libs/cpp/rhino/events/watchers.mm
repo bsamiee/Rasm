@@ -759,7 +759,7 @@ State::State(const ON_UUID& product)
 }
 
 State::~State() {
-    for (const auto& entry : subscriptions_->entries()) {
+    for (const auto entry : subscriptions_->entries()) {
         Watcher& watcher = entry.value.get().watcher;
         watcher.vacate();
         idle_->emplace(entry.value.get().watch, watcher);
