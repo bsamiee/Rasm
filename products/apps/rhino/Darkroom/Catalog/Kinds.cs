@@ -58,11 +58,10 @@ internal static class Kinds {
         Name = nameof(HueCurveGrade), StatePath = ["Curves"],
     };
 
-    private static EffectRow<HueRange> HueIsolation { get; } = HueRange.Open switch {
-        var open => new(open, (state, input, context) => state == open ? None : Some<PixelPass>(new PixelPass.Point(input, state.Isolated(GradingStyle.Linear, context.Working)))) {
+    private static EffectRow<HueRange> HueIsolation { get; } =
+        new(HueRange.Open, static (state, input, context) => state.Isolated(GradingStyle.Linear, context.Working).Map(PixelPass (isolated) => new PixelPass.Point(input, isolated))) {
             Name = nameof(HueIsolation), StatePath = ["Range"],
-        },
-    };
+        };
 
     private static EffectRow<Seq<RampStop>> GradientMapping { get; } = new(
         [new(new Unicolour(ColourSpace.RgbLinear, 0d, 0d, 0d), 0f), new(new Unicolour(ColourSpace.RgbLinear, 1d, 1d, 1d), 1f)],

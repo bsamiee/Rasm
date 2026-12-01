@@ -25,7 +25,6 @@ internal sealed partial class GradingLog {
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-[JsonPolymorphic]
 [JsonDerivedType(typeof(Encoded), nameof(Encoded))]
 [JsonDerivedType(typeof(Log), nameof(Log))]
 internal abstract partial record LutInput {

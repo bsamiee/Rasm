@@ -90,10 +90,8 @@ internal sealed record Glitch(
         (Split is not 0f, Moves, Plane: Offsets(context)) switch {
             (true, _, var plane) => Some<PixelPass>(new PixelPass.Warped(
                 input,
-                CoordinateMap.Integrated(
-                    context.Integration,
-                    tau => Sample(plane, 1d - Slide + (Slide * tau), Vector4.UnitX),
-                    tau => Sample(plane, (Slide * (1d - tau)) - 1d, Vector4.UnitZ))
+                (CoordinateMap.Integrated(context.Integration, tau => Sample(plane, 1d - Slide + (Slide * tau), Vector4.UnitX))
+                    + CoordinateMap.Integrated(context.Integration, tau => Sample(plane, (Slide * (1d - tau)) - 1d, Vector4.UnitZ)))
                 .Add(Sample(plane, 0d, new Vector4(0f, 1f, 0f, 1f))))),
             (false, true, var plane) => Some<PixelPass>(new PixelPass.Warped(input, [new WarpSample(Moved(plane), Vector4.One)])),
             (false, false, _) => None,

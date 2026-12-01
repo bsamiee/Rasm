@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json.Serialization;
 using Darkroom.Chain;
 using Rasm.Imaging.Files;
@@ -71,7 +72,7 @@ internal sealed record FilmGrain(
                   select ranked).As()
               let seed = new HashSeed(state.Seed, state.Hold.Period(state.Timing.At(context)), 0u)
               let draw = scores.Match<(ProceduralField Field, double Sigma)>(
-                  Some: tile => (new ProceduralField.Tiled(tile, Some(seed)), 0d),
+                  Some: tile => (new ProceduralField.Tiled(tile, Matrix3x2.Identity, Some(seed)), 0d),
                   None: () => (new ProceduralField.Normals(seed, None), state.Size.Pixels(context.Extent)))
               from grained in GrainNoise.Multiplied(input, new PixelPass.Generated(context.Extent, draw.Field), draw.Sigma, state.Intensity, state.Chroma,
                   new GrainBands(state.Shadows, state.Midtones, state.Highlights, state.ShadowEdge, state.MidtoneSpan, state.HighlightSpan, (float)context.Exposure), context.Working)

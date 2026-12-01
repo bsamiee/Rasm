@@ -80,7 +80,7 @@ internal sealed record Turbulence(
         state.Amount == Vector2.Zero ? None
             : Some(state.Resampling.Displaced(
                 input, new Displacement.Turbulence(
-                    new NoiseSource(state.Basis, state.ScaleX, state.ScaleY, 0f, 0f, 0f), state.Amount, state.Rate * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds,
+                    new NoiseSource(state.Basis, state.ScaleX, state.ScaleY, 0f, 0f, state.Rate), state.Amount, (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds,
                     new HashSeed(state.Seed, 0u, 9u)),
                 new Vector2(0.5f)));
 }
@@ -100,9 +100,8 @@ internal sealed record MapDisplacement(ShortSideLength Softness, Vector2 Amount,
         state.Reading.Match<Fin<Option<PixelPass>>>(
             Some: reading => state.Amount == Vector2.Zero ? Option<PixelPass>.None
                 : from map in state.Source.Traverse(static path => Maps.Read(path).RunSafe()).As()
-                  from displaced in reading.Pass(
-                      input, context.Extent, map, state.TileSize, state.Softness, state.Amount, (float)state.Rotation.Radians, context.Working.Luminance, (float)context.Exposure, state.Resampling.Sampling, state.Resampling.Wrap)
-                  select Some(displaced),
+                  select Some(reading.Pass(
+                      input, context.Extent, map, state.TileSize, state.Softness, state.Amount, (float)state.Rotation.Radians, context.Working, (float)context.Exposure, state.Resampling.Sampling, state.Resampling.Wrap)),
             None: () => state.Source.Map(path => input.Through(new CoordinateMap.STMap(
                 new PixelPass.Data(new ImageSource.File(path, None)), state.Resampling.Sampling, state.Resampling.Edges))));
 }
@@ -133,7 +132,6 @@ internal sealed record Glass(
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-[JsonPolymorphic]
 [JsonDerivedType(typeof(Rectilinear), nameof(Rectilinear))]
 [JsonDerivedType(typeof(Equirectangular), nameof(Equirectangular))]
 [JsonDerivedType(typeof(Cylindrical), nameof(Cylindrical))]
@@ -161,7 +159,7 @@ internal abstract partial record PanoramaProjection {
         public static Cylindrical Default { get; } = new(Angle.FromDegrees(180d), 0f);
 
         public override Fin<Projection> Of(Projection.Rectilinear rendering) =>
-            ViewWindow.Centered((float)Sweep.Radians, rendering.Extent).Map(window => (Projection)new Projection.Cylindrical(rendering.Extent, window.Raised(Height)));
+            ViewWindow.Centered((float)Sweep.Radians, rendering.Extent).Bind(window => window.Raised(Height)).Map(window => (Projection)new Projection.Cylindrical(rendering.Extent, window));
     }
 
     public sealed record Equidistant(Angle Sweep) : PanoramaProjection {
@@ -201,15 +199,11 @@ internal sealed record Panorama(PanoramaProjection Output, Angle Heading, Angle 
 
     public static Fin<Option<PixelPass>> Pass(Panorama state, PixelPass input, PassContext context) =>
         (from camera in context.Camera
-         from rendering in camera.Lens is Projection.Rectilinear lens ? Some(lens) : None
+         from rendering in camera.Rectilinear
          where state.Output is not PanoramaProjection.Rectilinear || (state.Heading, state.Elevation, state.Roll) != (Angle.Zero, Angle.Zero, Angle.Zero)
          select (Camera: camera, Rendering: rendering))
-        .Traverse(view =>
-            from projection in state.Output.Of(view.Rendering)
-            from map in CoordinateMap.Reprojection.Panorama(
-                    view.Camera, _ => projection, new PanoramaView(state.Heading, state.Elevation, state.Roll), state.Resampling.Sampling, state.Resampling.Edges)
-                .ToFin(Fault.Of(DarkroomReason.Unrenderable, nameof(view.Camera.Lens)))
-            select input.Through(map)).As();
+        .Traverse(view => state.Output.Of(view.Rendering).Map(projection => input.Through(CoordinateMap.Reprojection.Panorama(
+            view.Camera, projection, new PanoramaView(state.Heading, state.Elevation, state.Roll), state.Resampling.Sampling, state.Resampling.Edges)))).As();
 }
 
 [SmartEnum<string>]
@@ -243,18 +237,18 @@ internal sealed record Shake(Vector2 Amplitude, Angle Rotation, float Zoom, floa
 internal sealed record ShutterMotion(Shake Shake, Duration Shutter, float Position) {
     public static ShutterMotion Default { get; } = new(Shake.Default, Duration.Zero, 0.5f);
 
-    public Func<double, WarpSample> Path(Pose motion, Matrix3x2 placed, Resampling resampling, PassContext context) =>
-        new PoseShake(
-            (float)Shake.Hold.Held(Shake.Timing.At(context)).TotalSeconds, (float)Shutter.TotalSeconds, Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves,
-            new HashSeed(Shake.Seed, 0u, 11u)) switch {
-                var shaken => time => ((float)time - Position) switch {
-                    var share => new WarpSample(
+    public Fin<Func<double, WarpSample>> Path(Pose motion, Matrix3x2 placed, Resampling resampling, PassContext context) =>
+        PoseShake.Validated(Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, new HashSeed(Shake.Seed, 0u, 11u)).Map(shake =>
+            (Func<double, WarpSample>)(time => ((float)time - Position) switch {
+                var share => motion.Partial(share).Inverse switch {
+                    var moved => new WarpSample(
                         Shake.Still
-                            ? new CoordinateMap.Planar(motion.Partial(share).Inverse * placed, resampling.Sampling, resampling.Edges)
-                            : new CoordinateMap.Shaken(motion, placed, shaken, share, resampling.Sampling, resampling.Edges),
+                            ? new CoordinateMap.Planar(moved * placed, resampling.Sampling, resampling.Edges)
+                            : new CoordinateMap.Shaken(
+                                shake, (float)Shake.Hold.Held(Shake.Timing.At(context)).TotalSeconds + ((float)Shutter.TotalSeconds * share), moved, placed, resampling.Sampling, resampling.Edges),
                         Vector4.One),
                 },
-            };
+            }));
 }
 
 internal sealed record AffineTransform(
@@ -277,8 +271,8 @@ internal sealed record AffineTransform(
             var (pivot, side) => (
                     Pose.Validated(Travel * side, (float)Turn.Radians, new Vector2(Zoom), Vector2.Zero, pivot),
                     Pose.Validated(Offset * side, (float)Rotation.Radians, Scale, new Vector2((float)SkewX.Radians, (float)SkewY.Radians), pivot))
-                .Apply((motion, placed) => Motion.Path(motion, placed.Inverse, Resampling, context))
-                .As(),
+                .Apply(static (motion, placed) => (Motion: motion, Placed: placed)).As()
+                .Bind(poses => Motion.Path(poses.Motion, poses.Placed.Inverse, Resampling, context)),
         };
 }
 

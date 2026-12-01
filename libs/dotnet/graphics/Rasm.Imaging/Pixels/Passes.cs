@@ -299,7 +299,6 @@ public static class PassEdges {
                 tiled: static tiled => [tiled.Tile],
                 spectral: static _ => [],
                 distance: static _ => [],
-                coverage: static _ => [],
                 focus: static _ => [],
                 spread: static _ => [],
                 surface: static _ => [],

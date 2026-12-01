@@ -91,9 +91,9 @@ internal sealed record CrtDisplay(
             Lines, Interlaced, TelevisionSystem.Ntsc.Frame((float)Timing.At(context).TotalSeconds), Scales, Mask, Pitch.Pixels(context.Extent), MaskStrength, ScanlineDepth));
 
     private Fin<CoordinateMap> Glass(PixelExtent extent) =>
-        ViewWindow.Centered(2f * extent.Width / int.Max(extent.Width, extent.Height), extent).Map(window =>
-            new LensProfile(new LensDistortion(-Curvature, 0d, 0d, 0d, 0d), 0d, LensDirection.Distort, Framing, new Resampling(Sampling.Linear, WrapMode.Black))
-                .Map(new Projection.Rectilinear(extent, window)));
+        from window in ViewWindow.Centered(2f * extent.Width / int.Max(extent.Width, extent.Height), extent)
+        from lens in LensDistortion.Validated(-Curvature, 0d, 0d, 0d, 0d)
+        select new LensProfile(lens, 0d, LensDirection.Distort, Framing, new Resampling(Sampling.Linear, WrapMode.Black)).Map(new Projection.Rectilinear(extent, window));
 }
 
 internal sealed record AnalogVideo(

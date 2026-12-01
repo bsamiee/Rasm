@@ -67,10 +67,8 @@ internal sealed record FilmDamage(
     }
 
     private Fin<CoordinateMap> Weave(float clock) =>
-        Pose.Validated(Vector2.Zero, 0f, Vector2.One, Vector2.Zero, Vector2.Zero).Map(CoordinateMap (rest) => new CoordinateMap.Shaken(
-            rest, Matrix3x2.Identity,
-            new PoseShake(clock, 0f, WeaveRate, new Vector2(WeaveX.Share, WeaveY.Share), 0f, 1f, NoiseBasis.Perlin.Default.Octaves, new HashSeed(Seed, 0u, 22u)), 0f, Sampling.Linear,
-            (WrapMode.Clamp, WrapMode.Clamp)));
+        PoseShake.Validated(WeaveRate, new Vector2(WeaveX.Share, WeaveY.Share), 0f, 1f, NoiseBasis.Perlin.Default.Octaves, new HashSeed(Seed, 0u, 22u)).Map(CoordinateMap (shake) =>
+            new CoordinateMap.Shaken(shake, clock, Matrix3x2.Identity, Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)));
 }
 
 internal sealed record FilmFlicker(float Depth, float Rate, int Seed, Timing Timing) : IPixelStage<FilmFlicker> {
