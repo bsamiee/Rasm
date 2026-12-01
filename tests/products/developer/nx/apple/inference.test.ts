@@ -84,6 +84,7 @@ const XCODE = {
     'Fixture.xcworkspace/contents.xcworkspacedata': '<?xml version="1.0" encoding="UTF-8"?>\n<Workspace version="1.0"><FileRef location="group:"/><FileRef location="group:apps/Viewer/Viewer.xcodeproj"/></Workspace>\n',
     'Fixture.xcworkspace/xcshareddata/xcschemes/Fixture-Package.xcscheme': `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7">\n    <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">\n        <BuildActionEntries>\n${['Core', 'Middle', 'Loose', 'Tool'].map((target) => `            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">\n                ${PACKAGED(target)}\n            </BuildActionEntry>\n`).join('')}        </BuildActionEntries>\n    </BuildAction>\n    <TestAction buildConfiguration="Debug">\n        <Testables>\n            <TestableReference skipped="NO">\n                ${PACKAGED('CoreTests')}\n            </TestableReference>\n        </Testables>\n    </TestAction>\n</Scheme>\n`,
 };
+const PLAN = '{\n  "configurations": [ { "id": "8A3D0F1B-5EE1-4F75-A629-83045EAA2BD4", "name": "Test Scheme Action", "options": {} } ],\n  "defaultOptions": {},\n  "testTargets": [ { "target": { "containerPath": "container:", "identifier": "CoreTests", "name": "CoreTests" } } ],\n  "version": 1\n}\n';
 const MODULES = ['Core', 'Loose', 'Middle', 'Tool'] as const;
 const SHARED = '.config/shared.xcconfig';
 
@@ -305,6 +306,22 @@ describe('a package a workspace scheme lists', () => {
             runs: [build.runs, test.runs],
             locked: targets.map((target) => graph.nodes['Fixture-Package']?.data.targets?.[target]?.inputs?.includes('{workspaceRoot}/Package.resolved')),
         }).toStrictEqual({ compiled: targets, runs: [invoked('build'), invoked('test')], locked: [true, true, true] });
+    });
+
+    it('runs the default plan under xcodebuild sanitizer switches as cached configurations asan and tsan of test--xcodebuild, leaving test--xcodebuild-plans the other plans', async ({ workspace }) => {
+        const scheme = 'Fixture.xcworkspace/xcshareddata/xcschemes/Fixture-Package.xcscheme';
+        const planned = XCODE[scheme].replace(/<Testables>[\s\S]*<\/Testables>/u, '<TestPlans>\n            <TestPlanReference reference="container:Fixture.xctestplan" default="YES"/>\n            <TestPlanReference reference="container:Performance.xctestplan"/>\n        </TestPlans>');
+        const graph = await modular(workspace, { [scheme]: planned, 'Fixture.xctestplan': PLAN, 'Performance.xctestplan': PLAN }).graph({ createNodes, createDependencies }, { outputPath: 'dist' });
+        const [asan, tsan] = await Promise.all(['asan', 'tsan'].map((configuration) => targetOptions(Run, graph, 'Fixture-Package', 'test--xcodebuild', configuration)));
+        const targets = graph.nodes['Fixture-Package']?.data.targets;
+        const [run = []] = invoked('test');
+
+        expect({ cached: targets?.['test--xcodebuild']?.cache, asan: { runs: asan.runs, results: asan.results }, tsan: { runs: tsan.runs, results: tsan.results }, plans: Record.keys(targets?.['test--xcodebuild-plans']?.configurations ?? {}) }).toStrictEqual({
+            cached: true,
+            asan: { runs: [[...run, '-testPlan', 'Fixture', '-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES']], results: ['dist/Fixture-Package-Fixture-asan.xcresult'] },
+            tsan: { runs: [[...run, '-testPlan', 'Fixture', '-enableThreadSanitizer', 'YES']], results: ['dist/Fixture-Package-Fixture-tsan.xcresult'] },
+            plans: ['performance'],
+        });
     });
 
     it('selects the build, check, and test of the scheme by the folder of every module an edit touches, a module no test target reaches included', ({ fixture: { graph } }) => {

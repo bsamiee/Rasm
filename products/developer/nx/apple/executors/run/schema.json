@@ -51,7 +51,7 @@
         },
         "symbols": {
             "type": "string",
-            "description": "Folder each swapped application's dSYM is copied into from its archive's dSYMs folder, replacing the one there, as <bundle>.dSYM, where crash reports and atos read it"
+            "description": "Folder each swapped application's dSYM is copied into from its archive's dSYMs folder where the archive holds one, replacing the one there, as <bundle>.dSYM, where crash reports and atos read it"
         },
         "dryRun": {
             "type": "boolean",

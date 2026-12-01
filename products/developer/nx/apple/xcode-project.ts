@@ -7,6 +7,10 @@ import type { Run } from '#/executors/run/executor';
 import { pruneExclusions, RESOLVED } from '#/swift-package';
 import { APPCAST, ATTACH, EXECUTORS, INPUTS, NOTARY, type Options, type Part, PLUGIN, sequenced, templated } from '#/targets';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const SANITIZERS = { asan: ['-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'], tsan: ['-enableThreadSanitizer', 'YES'] } as const;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Container = Schema.Struct({
@@ -89,9 +93,10 @@ done)
         ({ configuration }) => configuration.toLowerCase(),
     );
     const launches = Array.dedupe(schemes.flatMap(({ launch }) => Array.fromNullishOr(launch)));
-    const modes = (performed: Run['runs'], results: ReturnType<typeof bundled>, idle: readonly string[] = []): Partial<TargetConfiguration> => ({
+    const configured = container.configurations.map((configuration) => [configuration, ['-configuration', configuration]] as const);
+    const modes = (performed: Run['runs'], results: ReturnType<typeof bundled>, variants: readonly (readonly [string, readonly string[]])[], idle: readonly string[] = []): Partial<TargetConfiguration> => ({
         configurations: {
-            ...Record.fromIterableWith(container.configurations, (configuration) => [configuration.toLowerCase(), { runs: performed.map((run) => [...run, '-configuration', configuration]), ...Option.getOrUndefined(Option.map(results, (named) => ({ results: named([configuration]) }))) }]),
+            ...Record.fromIterableWith(variants, ([variant, added]) => [variant.toLowerCase(), { runs: performed.map((run) => [...run, ...added]), ...Option.getOrUndefined(Option.map(results, (named) => ({ results: named([variant]) }))) }]),
             ...Record.fromIterableWith(idle, (configuration) => [configuration, { runs: [], results: [] }]),
         },
         ...(Predicate.isTupleOf(launches, 1) && { defaultConfiguration: launches[0].toLowerCase() }),
@@ -107,7 +112,7 @@ done)
                         description: 'Builds each shared scheme with xcodebuild build for the architecture of this Mac, as app builds do, so a package scheme reuses the modules app builds compiled, pack--ditto archiving the schemes with installed products',
                         help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } },
                     },
-                    { cache: true, parallelism: false, ...(!listing && { dependsOn: ['^build--*'] }), inputs: read, ...modes(builds, Option.none()) },
+                    { cache: true, parallelism: false, ...(!listing && { dependsOn: ['^build--*'] }), inputs: read, ...modes(builds, Option.none(), configured) },
                 ),
             },
             check: { xcodebuild: { dependsOn: ['build--xcodebuild'], inputs: read, metadata: { technologies: ['xcode'], description: 'Type-checks each shared scheme with xcodebuild build', help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } } } },
@@ -151,8 +156,7 @@ done)
                     runs,
                     {
                         technologies: ['xcode'],
-                        description:
-                            "Tests the default test plan of each shared scheme with xcodebuild, or the scheme's own testables where it references no plan, each run first removing the result bundle an earlier run or cache restore left at <outputPath>/<scheme>[-<plan>][-<configuration>].xcresult, then writing its own there, and runs nothing under the configuration of another plan's name, which test--xcodebuild-plans runs",
+                        description: `Tests the default test plan of each shared scheme with xcodebuild, or the scheme's own testables where it references no plan, each run first removing the result bundle an earlier run or cache restore left at <outputPath>/<scheme>[-<plan>][-<configuration>].xcresult, then writing its own there, ${Record.collect(SANITIZERS, (variant, added) => `under configuration ${variant} adding ${added.join(' ')}`).join(', ')}, and runs nothing under the configuration of another plan's name, which test--xcodebuild-plans runs`,
                         help: { command: 'xcodebuild test -help', example: { args: ['-parallel-testing-enabled', 'YES'] } },
                     },
                     {
@@ -161,7 +165,7 @@ done)
                         dependsOn: ['build--xcodebuild'],
                         inputs: read,
                         ...Option.getOrUndefined(Option.map(bundled(primary), (named) => ({ options: { results: named([]) }, outputs: primary.map((_, index) => `{options.results.${index}}`) }))),
-                        ...modes(runs, bundled(primary), Record.keys(planned)),
+                        ...modes(runs, bundled(primary), [...configured, ...Record.toEntries(SANITIZERS)], Record.keys(planned)),
                     },
                 ),
                 ...(!Record.isEmptyRecord(planned) && {

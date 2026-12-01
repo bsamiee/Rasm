@@ -2,7 +2,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { env } from 'node:process';
 import { installed } from '@rasm/nx/release';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Config, Effect, FileSystem, Function, Option, Record, Result, Schema } from 'effect';
+import { Array, Config, Effect, FileSystem, Function, Option, Record, Result, Schema, String } from 'effect';
 import { CommandLine } from 'effect/process';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -22,7 +22,7 @@ class Run extends Schema.Opaque<Run>()(
             description:
                 "Invocations printing xcodebuild -showBuildSettings -json for the runs, whose rows of an application that installs name the bundle at TARGET_BUILD_DIR the swap takes in place of an archive, and its INSTALL_PATH, the runs taking no -archivePath, as an archive strips its products and leaves out the object files a Debug binary's debug map names",
         }),
-        symbols: Schema.optionalKey(Schema.String).annotate({ description: "Folder each swapped application's dSYM is copied into from its archive's dSYMs folder, replacing the one there, as <bundle>.dSYM, where crash reports and atos read it" }),
+        symbols: Schema.optionalKey(Schema.String).annotate({ description: "Folder each swapped application's dSYM is copied into from its archive's dSYMs folder where the archive holds one, replacing the one there, as <bundle>.dSYM, where crash reports and atos read it" }),
         dryRun: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Prints each invocation and runs none' }),
         __unparsed__: Words,
         outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Files the configuration writes, which the target's outputs name through {options.outputs.<n>}" }),
@@ -68,7 +68,10 @@ const commands = Effect.fnUntraced(function* ({ runs, applications = [], results
     const archived = yield* Effect.forEach(success ? Option.toArray(archives) : [], (at) =>
         Effect.map(
             fs.readDirectory(at, { recursive: true }),
-            Array.filterMap((entry) => (applications.includes(basename(entry)) ? Result.succeed([join(at, entry), join(sep, ...entry.split(sep).slice(2))] as const) : Result.failVoid)),
+            Array.filterMap((entry) => {
+                const [archive, , ...placed] = String.split(entry, sep);
+                return applications.includes(basename(entry)) ? Result.succeed({ moved: [join(at, entry), join(sep, ...placed)] as const, dsym: join(at, archive, 'dSYMs', `${basename(entry)}.dSYM`) }) : Result.failVoid;
+            }),
         ),
     );
     const products = yield* Effect.forEach(success && !dry ? (built ?? []) : [], (invocation) =>
@@ -81,11 +84,12 @@ const commands = Effect.fnUntraced(function* ({ runs, applications = [], results
             ),
         ),
     );
-    const staged = [...archived, ...products];
-    const kept = Option.match(Option.fromUndefinedOr(symbols), { onNone: () => [], onSome: (folder) => archived.flat().map(([from]) => [join(dirname(dirname(dirname(from))), 'dSYMs', `${basename(from)}.dSYM`), join(resolve(root, folder), `${basename(from)}.dSYM`)] as const) });
-    yield* Effect.forEach(kept, ([from, to]) => Effect.andThen(fs.remove(to, { recursive: true, force: true }), fs.copy(from, to)), { discard: true });
-    const running = yield* installed(staged.flat());
-    const registering = yield* Effect.filter(staged.flat(), ([, to]) => fs.exists(join(to, 'Contents', 'Library', 'LaunchAgents')));
+    const staged = [...archived.flat().map(({ moved }) => moved), ...products.flat()];
+    const kept = Option.match(Option.fromUndefinedOr(symbols), { onNone: () => [], onSome: (folder) => archived.flat().map(({ moved: [from], dsym }) => [dsym, join(resolve(root, folder), `${basename(from)}.dSYM`)] as const) });
+    const archivedSymbols = yield* Effect.filter(kept, ([from]) => fs.exists(from));
+    yield* Effect.forEach(archivedSymbols, ([from, to]) => Effect.andThen(fs.remove(to, { recursive: true, force: true }), fs.copy(from, to)), { discard: true });
+    const running = yield* installed(staged);
+    const registering = yield* Effect.filter(staged, ([, to]) => fs.exists(join(to, 'Contents', 'Library', 'LaunchAgents')));
     yield* Effect.forEach(registering, ([, to]) => spawned(['open', '-n', '-g', '-j', '-W', to], { cwd: root }), { discard: true });
     const stale = applications.filter((application) => running.some((executable) => executable.includes(join(sep, application, 'Contents', 'MacOS', sep))));
     yield* stale.length === 0 ? Effect.void : Effect.logInfo(`${stale.map((application) => basename(application, '.app')).join(', ')} runs the build it launched from, relaunch it to run this one`);
