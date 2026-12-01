@@ -6,10 +6,10 @@
 
 typedef struct ReferenceScene {
     packed_float3 Tint;
-    float Base;
+    float Level;
     packed_float2 Gradient;
     float Rim;
     float Vignette;
-    float Stripes;
-    uint32_t Blobs;
+    float Blinds;
+    uint32_t Highlights;
 } ReferenceScene;
