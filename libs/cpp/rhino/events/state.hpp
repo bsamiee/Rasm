@@ -29,7 +29,7 @@ struct Watch {
 
 class Watcher;
 
-using Idle = std::flat_multimap<Watch, std::reference_wrapper<Watcher>>;
+using IdleWatchers = std::flat_multimap<Watch, std::reference_wrapper<Watcher>>;
 
 struct Subscription {
     Registration<RasmRhinoEventWatcherCallbacks> registration;
@@ -53,7 +53,7 @@ public:
     auto release(RasmRhinoHandle handle) -> std::expected<void, Refusal>;
 
 private:
-    static inline constinit Idle* idle = nullptr;
+    static inline constinit IdleWatchers* idle = nullptr;
 
     auto subscribe(const Watch& watch, Watcher& watcher, const ON_UUID& subject, RasmRhinoEventWatcherCallbacks callbacks) -> std::expected<RasmRhinoHandle, Refusal>;
 
