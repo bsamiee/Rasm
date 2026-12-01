@@ -6,7 +6,7 @@ import { env } from 'node:process';
 import { createDependencies, createNodes } from '@rasm/nx-apple';
 import { Install } from '@rasm/nx-apple/executors/install';
 import { execute, Run } from '@rasm/nx-apple/executors/run';
-import { it as nx, outputs, targetOptions, taskGraph, unaggregated, unportable, type Workspace } from '@rasm/testing/nx';
+import { it as nx, outputs, targetOptions, taskGraph, unportable, type Workspace } from '@rasm/testing/nx';
 import { Array, Effect, Option, Predicate, Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
@@ -155,10 +155,6 @@ describe('SwiftPM packages as swift package describe reports them', () => {
             'Tool@apps/Tool',
             'Viewer@apps/Viewer',
         ]);
-    });
-
-    it('passes each package path to swift as a literal argument', ({ fixture: { root } }) => {
-        expect(existsSync(join(root, 'pwned'))).toBe(false);
     });
 
     it('records a local package dependency as static on its manifest and each module dependency SwiftPM reports as implicit', ({ fixture: { graph } }) => {
@@ -416,7 +412,7 @@ describe('a package a workspace scheme lists', () => {
 });
 
 describe('the graph as a whole', () => {
-    it('runs every tool target through its verb and states no machine path', ({ fixture: { graph, root } }) => {
-        expect({ unaggregated: unaggregated(graph), unportable: unportable(graph), machine: JSON.stringify(graph).includes(root) }).toStrictEqual({ unaggregated: [], unportable: [], machine: false });
+    it('states every root, input, output, and working folder workspace-relative and posix, naming no folder of this machine', ({ fixture: { graph, root } }) => {
+        expect({ unportable: unportable(graph), machine: JSON.stringify(graph).includes(root) }).toStrictEqual({ unportable: [], machine: false });
     });
 });

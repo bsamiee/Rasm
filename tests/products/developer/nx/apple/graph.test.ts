@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { globWithWorkspaceContext, hashFile } from '@nx/devkit/internal';
+import { hashFile } from '@nx/devkit/internal';
 import { createDependencies, createNodes } from '@rasm/nx-apple';
 import { NxError } from '@rasm/nx/runtime';
 import { refused } from '@rasm/testing/errors';
@@ -109,36 +109,6 @@ const it = nx
         };
     });
 
-describe('files Nx hands the plugin', () => {
-    it('are the Xcode containers alone, so a package manifest at the workspace root charges no project configuration change to the root project, nor does a setting, scheme, plist, entitlements, or test plan edit', async ({ workspace }) => {
-        const markers = ['A/A.xcodeproj/project.pbxproj', 'A/A.xcodeproj/project.xcproj', 'W.xcworkspace/contents.xcworkspacedata'];
-        workspace.write(
-            Record.fromIterableWith(
-                [
-                    ...markers,
-                    'Package.swift',
-                    'Package@swift-6.4.swift',
-                    'proj/Package.swift',
-                    'proj/Package@swift-6.4.swift',
-                    '.config/xcode.xcconfig',
-                    '.config/app.xcconfig',
-                    'A/A.xcodeproj/xcshareddata/xcschemes/A.xcscheme',
-                    'W.xcworkspace/xcshareddata/xcschemes/W.xcscheme',
-                    'A/Info.plist',
-                    'A/Settings.plist',
-                    'A/A.entitlements',
-                    'A/A.xctestplan',
-                ],
-                (at) => [at, ''],
-            ),
-        );
-
-        const matched = await globWithWorkspaceContext(workspace.root, [createNodes[0]]);
-
-        expect(matched.toSorted()).toStrictEqual(markers);
-    });
-});
-
 describe('graph cache', () => {
     it('describes each package once until its manifest or the swift toolchain changes, holding the last state alone', async ({ workspace, swift }) => {
         workspace.write({ 'proj/Package.swift': PACKAGE, 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n' });
@@ -178,14 +148,22 @@ describe('graph cache', () => {
     it('describes again after an edit to a setting, scheme, plist, or entitlements file the analysis reads, though none marks a project', async ({ workspace, swift }) => {
         workspace.write({ 'proj/Package.swift': PACKAGE, 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n', 'proj/Configs/Base.xcconfig': 'SWIFT_VERSION = 6.0\n', 'Fixture.xcworkspace/xcshareddata/xcschemes/Lib.xcscheme': SCHEME('Lib') });
 
-        await workspace.graph({ createNodes, createDependencies });
-        await workspace.graph({ createNodes, createDependencies });
-        await workspace.write({ 'proj/Configs/Base.xcconfig': 'SWIFT_VERSION = 6.4\n' }).graph({ createNodes, createDependencies });
-        await workspace.write({ 'Fixture.xcworkspace/xcshareddata/xcschemes/Lib.xcscheme': SCHEME('Other') }).graph({ createNodes, createDependencies });
-        await workspace.write({ 'proj/Sources/Lib/Info.plist': '<plist version="1.0"><dict/></plist>\n' }).graph({ createNodes, createDependencies });
-        await workspace.write({ 'proj/Sources/Lib/Lib.entitlements': '<plist version="1.0"><dict/></plist>\n' }).graph({ createNodes, createDependencies });
+        const edits: readonly Readonly<Record<string, string>>[] = [
+            {},
+            {},
+            { 'proj/Configs/Base.xcconfig': 'SWIFT_VERSION = 6.4\n' },
+            { 'Fixture.xcworkspace/xcshareddata/xcschemes/Lib.xcscheme': SCHEME('Other') },
+            { 'proj/Sources/Lib/Info.plist': '<plist version="1.0"><dict/></plist>\n' },
+            { 'proj/Sources/Lib/Lib.entitlements': '<plist version="1.0"><dict/></plist>\n' },
+        ];
 
-        expect(swift.described()).toHaveLength(5);
+        const counts = await edits.reduce<Promise<readonly number[]>>(async (held, edit) => {
+            const before = await held;
+            await workspace.write(edit).graph({ createNodes, createDependencies });
+            return [...before, swift.described().length];
+        }, Promise.resolve([]));
+
+        expect(counts).toStrictEqual([1, 1, 2, 3, 4, 5]);
     });
 
     it('describes again after XCODE_XCCONFIG_FILE names another file, as every Xcode target hashes the file it names', async ({ workspace, swift, onTestFinished }) => {

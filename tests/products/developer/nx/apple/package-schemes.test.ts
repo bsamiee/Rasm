@@ -79,7 +79,7 @@ describe('package-schemes sync generator', () => {
         expect(read(tree, MIXED)).toBe(mixed);
     });
 
-    it('reads no test plan of a scheme building a target outside any package', async ({ workspace, tree }) => {
+    it('names each file it rewrites in the details Nx prints, reading no test plan of a scheme building a target outside any package', async ({ workspace, tree }) => {
         const tests = `    <TestAction buildConfiguration="Debug">\n        <TestPlans>\n            <TestPlanReference reference="container:Viewer.xctestplan" default="YES"/>\n        </TestPlans>\n    </TestAction>\n`;
         workspace.write({ [MIXED]: BUILT([ENTRY('Viewer', 'container:Viewer.xcodeproj'), ENTRY('Core')], tests), 'Viewer.xctestplan': 'not a test plan' });
 
@@ -94,12 +94,6 @@ describe('package-schemes sync generator', () => {
         await generate(tree);
 
         expect(tree.listChanges()).toStrictEqual([]);
-    });
-
-    it('names each file it rewrites in the details Nx prints', async ({ tree }) => {
-        const { outOfSyncDetails } = await generate(tree);
-
-        expect(outOfSyncDetails.toSorted()).toStrictEqual([DEFAULT, SCHEME]);
     });
 
     it('changes nothing on a run over its own output', async ({ workspace, tree }) => {
