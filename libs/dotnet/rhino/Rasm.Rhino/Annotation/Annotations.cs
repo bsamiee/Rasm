@@ -28,11 +28,8 @@ public static class Annotations {
     [SupportedOSPlatform("macos27.0")]
     public static unsafe Preference<Option<Guid>> DimensionLayer(RhinoDoc doc) =>
         Preferences.Of(
-            Native.Call<Guid>(doc, (_, layer) => NativeMethods.rasm_rhino_document_dimension_layer_exchange(doc.RuntimeSerialNumber, to: null, layer)).Map(Conversions.Present),
-            layer => Native.Call<Unit>(doc, (_, _) => {
-                Guid written = Conversions.Unset(layer);
-                return NativeMethods.rasm_rhino_document_dimension_layer_exchange(doc.RuntimeSerialNumber, &written, from: null);
-            }),
+            Native.Call<Guid>(doc, (_, layer) => NativeMethods.rasm_rhino_document_dimension_layer_read(doc.RuntimeSerialNumber, layer)).Map(Conversions.Present),
+            layer => Native.Call<Unit>(doc, (_, _) => NativeMethods.rasm_rhino_document_dimension_layer_set(doc.RuntimeSerialNumber, Conversions.Unset(layer))),
             Some(Documents.PropertiesChanged.Documents().In(doc.RuntimeSerialNumber).Choose(static _ => Some(unit))));
 
     [SupportedOSPlatform("macos27.0")]

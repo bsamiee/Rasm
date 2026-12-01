@@ -47,7 +47,9 @@ __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_display_materials_r
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_display_material_remove(RasmRhinoObject object);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_dimension_layer_exchange(uint32_t document, const RasmRhinoUuid* _Nullable to, RasmRhinoUuid* _Nullable from);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_dimension_layer_read(uint32_t document, RasmRhinoUuid* _Nonnull layer);
+
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_dimension_layer_set(uint32_t document, RasmRhinoUuid layer);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_put(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* _Nonnull id);
 

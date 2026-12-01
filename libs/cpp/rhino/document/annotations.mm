@@ -1,6 +1,5 @@
 #include <bit>
 #include <expected>
-#include <optional>
 
 #include "rhino/document/document.h"
 #include "rhino/runtime/interop.hpp"
@@ -30,21 +29,16 @@ auto set_dimension_layer(CRhinoDoc& document, const ON_UUID& layer) -> std::expe
     });
 }
 
-auto exchange_dimension_layer(CRhinoDoc& document, const std::optional<ON_UUID>& to) -> std::expected<RasmRhinoUuid, Refusal> {
-    return (to ? set_dimension_layer(document, *to) : std::expected<void, Refusal>{}).transform([&document] { return dimension_layer_of(document); });
-}
-
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_document_dimension_layer_exchange(uint32_t document, const RasmRhinoUuid* _Nullable to, RasmRhinoUuid* _Nullable from) noexcept {
-    const std::optional<ON_UUID> written = to == nullptr ? std::nullopt : std::optional{std::bit_cast<ON_UUID>(*to)};
-    return status_of(document_of(document).and_then([&written](CRhinoDoc& found) { return exchange_dimension_layer(found, written); }).transform([from](const RasmRhinoUuid& layer) {
-        if (from != nullptr) {
-            *from = layer;
-        }
-    }));
+extern "C" RasmRhinoStatus rasm_rhino_document_dimension_layer_read(uint32_t document, RasmRhinoUuid* _Nonnull layer) noexcept {
+    return status_of(document_of(document).transform(dimension_layer_of), *layer);
+}
+
+extern "C" RasmRhinoStatus rasm_rhino_document_dimension_layer_set(uint32_t document, RasmRhinoUuid layer) noexcept {
+    return status_of(document_of(document).and_then([&layer](CRhinoDoc& found) { return set_dimension_layer(found, std::bit_cast<ON_UUID>(layer)); }));
 }
 
 }
