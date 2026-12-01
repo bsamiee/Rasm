@@ -24,6 +24,8 @@ namespace rasm::rhino::display {
 
 auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> RasmRhinoFrame;
 
+auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<ON_Light>, Refusal>;
+
 auto push(CRhinoDisplayPipeline& pipeline, std::optional<const ON_Viewport&> projection, std::optional<std::span<const ON_Light>> lights, bool clears_depth)
     -> std::expected<std::unique_ptr<RasmRhinoPriorFrame>, Refusal>;
 

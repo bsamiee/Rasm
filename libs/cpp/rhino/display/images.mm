@@ -21,13 +21,6 @@ namespace rasm::rhino::display {
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-template <typename... Cases>
-struct Overloaded : Cases... {
-    using Cases::operator()...;
-};
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr std::size_t kept_rasters = 4U;
@@ -45,6 +38,7 @@ auto bitmap_of(const RasmRhinoBitmap& face) -> std::expected<Bitmap, Refusal> {
                           .height = face.height,
                           .row_stride = static_cast<int>(stride),
                           .cache = {},
+                          .slices = {},
                       }}
                     : std::unexpected{Refusal::Invalid};
     });

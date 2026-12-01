@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <expected>
 #include <memory>
@@ -20,6 +21,7 @@ struct Bitmap {
     int height;
     int row_stride;
     CRhinoCacheHandle cache;
+    std::array<std::array<CRhinoCacheHandle, 3>, 3> slices;
 };
 
 struct Svg {

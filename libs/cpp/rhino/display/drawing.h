@@ -387,10 +387,21 @@ typedef struct RasmRhinoSurface {
     float dash_off;
 } RasmRhinoSurface;
 
+typedef struct RasmRhinoSize2f {
+    float width;
+    float height;
+} RasmRhinoSize2f;
+
+typedef struct RasmRhinoShadow {
+    RasmRhinoHandle image;
+    RasmRhinoSize2f offset;
+    float blur;
+} RasmRhinoShadow;
+
 typedef struct RasmRhinoStyle {
     RasmRhinoSurface states[RasmRhinoStyleStateCount];
     RasmRhinoPaint preview;
-    RasmRhinoHandle shadow;
+    RasmRhinoShadow shadow;
     uint32_t font;
     float halo_width;
     float inset_x;
@@ -436,11 +447,6 @@ typedef struct RasmRhinoReadingRun {
     uint32_t format;
     RasmRhinoReadingKind kind;
 } RasmRhinoReadingRun;
-
-typedef struct RasmRhinoSize2f {
-    float width;
-    float height;
-} RasmRhinoSize2f;
 
 typedef struct RasmRhinoSweep {
     RasmRhinoInterval horizontal;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -114,6 +115,7 @@ struct Change {
 struct Run {
     ON_wString text;
     std::reference_wrapper<const ON_Font> font;
+    std::vector<ON_2dPoint> positions;
     ON_2dPoint min;
     ON_2dPoint max;
     double height;
@@ -249,6 +251,15 @@ constexpr auto key_of(RasmRhinoRange range) noexcept -> std::uint64_t { return r
 
 inline auto text_of(const Rows& rows [[clang::lifetimebound]], RasmRhinoRange range) -> const ON_wString& { return rows.strings.find(key_of(range))->second; }
 
+// --- [LOOKS]
+
+inline auto faded(ON_Color color, double opacity) -> ON_Color {
+    color.SetFractionalAlpha(1.0 - ((1.0 - color.FractionAlpha()) * std::clamp(opacity, 0.0, 1.0)));
+    return color;
+}
+
+inline auto visible(const ON_Color& color) -> bool { return color.FractionAlpha() < 1.0; }
+
 // --- [DECODING]
 
 auto decode(const RasmRhinoDisplayList& face, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
@@ -315,11 +326,11 @@ auto fill(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Loo
 
 auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
 
-auto shade(State& state, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
+auto shade(State& state, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> std::expected<void, Refusal>;
 
-auto write(CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at, double angle, const Look& look) -> void;
+auto write(CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at, double angle, const Look& look) -> std::expected<void, Refusal>;
 
-auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle) -> void;
+auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle) -> std::expected<void, Refusal>;
 
 // --- [CONDUITS]
 

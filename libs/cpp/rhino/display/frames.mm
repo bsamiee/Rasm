@@ -108,14 +108,6 @@ auto lights_of(const CRhinoDisplayEngine& engine) -> std::vector<ON_Light> {
            | std::views::filter([](const ON_Light* light) { return light != nullptr; }) | std::views::transform([](const ON_Light* light) { return *light; }) | std::ranges::to<std::vector>();
 }
 
-auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<ON_Light>, Refusal> {
-    return elements_of(geometry.Array(), static_cast<std::size_t>(geometry.Count())).and_then([](std::span<ON_Geometry* const> elements) {
-        return decode_each(elements, [](const ON_Geometry* element) {
-            return present(element, Refusal::Invalid).and_then([](const ON_Geometry& held) { return cast<ON_Light>(held); }).transform([](const ON_Light& light) { return light; });
-        });
-    });
-}
-
 auto replace_lights(CRhinoDisplayEngine& engine, std::span<const ON_Light> lights) -> void {
     engine.ClearLights();
     for (const ON_Light& light : lights) {
@@ -135,6 +127,14 @@ auto enter(CRhinoDisplayPipeline& pipeline, CRhinoDisplayEngine& engine, std::op
     }
 }
 
+}
+
+auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<ON_Light>, Refusal> {
+    return elements_of(geometry.Array(), static_cast<std::size_t>(geometry.Count())).and_then([](std::span<ON_Geometry* const> elements) {
+        return decode_each(elements, [](const ON_Geometry* element) {
+            return present(element, Refusal::Invalid).and_then([](const ON_Geometry& held) { return cast<ON_Light>(held); }).transform([](const ON_Light& light) { return light; });
+        });
+    });
 }
 
 auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> RasmRhinoFrame {
