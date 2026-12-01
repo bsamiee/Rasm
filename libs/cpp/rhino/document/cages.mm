@@ -25,7 +25,7 @@ namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr int cage_varient = 3;
+constexpr int cage_variant = 3;
 
 constexpr auto corner_ends = std::to_array<std::array<int, 3>>({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}});
 
@@ -78,7 +78,7 @@ auto put_cage(const RasmRhinoObject& target, const RasmRhinoCage& face) -> std::
 auto nurbs_cage_of(const ON_Geometry& geometry) -> std::expected<std::reference_wrapper<const ON_NurbsCage>, Refusal> {
     const ON_MorphControl* const control = ON_MorphControl::Cast(&geometry);
     return control == nullptr                   ? cast<ON_NurbsCage>(geometry)
-           : control->m_varient == cage_varient ? std::expected<std::reference_wrapper<const ON_NurbsCage>, Refusal>{control->m_nurbs_cage}
+           : control->m_varient == cage_variant ? std::expected<std::reference_wrapper<const ON_NurbsCage>, Refusal>{control->m_nurbs_cage}
                                                 : std::unexpected{Refusal::Mismatched};
 }
 
@@ -140,7 +140,7 @@ auto add_localizers(ON_MorphControl& control, std::span<const RasmRhinoLocalizer
 
 auto create_control(const RasmRhinoCage& face, std::span<const RasmRhinoLocalizer> localizers) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
     auto control = std::make_unique<ON_MorphControl>();
-    control->m_varient = cage_varient;
+    control->m_varient = cage_variant;
     return build_cage(control->m_nurbs_cage, face)
         .and_then([&control] { return require(ON_GetCageXform(control->m_nurbs_cage, control->m_nurbs_cage0), Refusal::Invalid); })
         .and_then([&control, localizers] { return add_localizers(*control, localizers); })
