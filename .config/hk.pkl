@@ -152,7 +152,11 @@ steps {
     }
     diagnostic_format = "gcc"
   }
-  ["oxfmt"] = (Builtins.oxfmt) { depends = List("ryl", "stylelint") }
+  local clangConfigs = List("**/.clang-format", "**/.clang-tidy", "**/.clangd")
+  ["oxfmt"] = (Builtins.oxfmt) {
+    glob = (super.glob as List<String>) + clangConfigs
+    depends = List("ryl", "stylelint")
+  }
   ["pkl-format"] = (Builtins.pkl_format) { depends = "editorconfig-checker" }
   ["ruff"] = (Builtins.ruff)
   ["ruff-format"] = (Builtins.ruff_format) { depends = "ruff" }
@@ -168,6 +172,9 @@ steps {
   }
   ["ryl"] = (Builtins.ryl) {
     local ryl = List("ryl", "check", "--output-format", "standard")
+    types = null
+    match_any =
+      List(new FileSelector { types = List("yaml") }, new FileSelector { glob = clangConfigs })
     depends = "jactionlint"
     check { command { argv = ryl + List("{{files}}") } }
     fix { command { argv = ryl + List("--fix", "{{files}}") } }

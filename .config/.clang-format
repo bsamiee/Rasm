@@ -22,7 +22,7 @@ WrapNamespaceBodyWithEmptyLines: Always
 
 AllowShortEnumsOnASingleLine: false
 BreakBeforeBinaryOperators: NonAssignment
-BreakTemplateDeclarations: Yes
+BreakTemplateDeclarations: 'Yes'
 PackArguments: { BinPack: OnePerLine }
 PackConstructorInitializers: NextLineOnly
 PackParameters: { BinPack: OnePerLine }

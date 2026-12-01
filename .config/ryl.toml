@@ -4,6 +4,11 @@ cache-dir   = ".cache/ryl"
 exclude     = [".config/mise/locks/", "pnpm-lock.yaml"] # Package managers generate the excluded lock files
 lint.strict = true                                      # Warnings fail checks
 
+# --- [FILES] ----------------------------------------------------------------------------
+
+[files]
+yaml = ["*.yaml", "*.yml", ".clang-format", ".clang-tidy", ".clangd"] # A set list replaces ryl's default globs, so it restates them
+
 # --- [LINT_RULES] -----------------------------------------------------------------------
 
 [lint.rules]

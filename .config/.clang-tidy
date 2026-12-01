@@ -119,20 +119,20 @@ CheckOptions:
 
 CustomChecks:
     - Name: member-visit
-      Query: |
+      Query: |-
           match callExpr(callee(functionDecl(hasName("::std::visit"))), argumentCountIs(2)).bind("call")
       Diagnostic:
           - BindName: call
-            Message: 'Call to `std::visit` over one variant, call the variant''s `visit` member'
+            Message: "Call to `std::visit` over one variant, call the variant's `visit` member"
     - Name: variant-access
-      Query: |
+      Query: |-
           let variant qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(classTemplateSpecializationDecl(hasName("::std::variant"))))))
           match callExpr(callee(functionDecl(hasAnyName("::std::get", "::std::get_if"), hasParameter(0, hasType(qualType(anyOf(references(variant), pointsTo(variant)))))))).bind("access")
       Diagnostic:
           - BindName: access
             Message: 'Alternative read through `std::get` or `std::get_if`, fold the variant through its `visit` member'
     - Name: type-test
-      Query: |
+      Query: |-
           let same expr(anyOf(declRefExpr(to(varDecl(hasName("::std::is_same_v")))), unresolvedLookupExpr(hasAnyDeclaration(namedDecl(hasName("::std::is_same_v"))))))
           match callExpr(callee(functionDecl(anyOf(hasName("::std::holds_alternative"), cxxMethodDecl(hasName("index"), ofClass(hasName("::std::variant"))))))).bind("test")
           match ifStmt(isConstexpr(), hasCondition(anyOf(same, hasDescendant(same)))).bind("branch")
@@ -142,7 +142,7 @@ CustomChecks:
           - BindName: branch
             Message: 'Type identity test in `if constexpr`, declare one overload per type'
     - Name: rtti
-      Query: |
+      Query: |-
           let typeInfo qualType(hasDeclaration(cxxRecordDecl(hasName("::std::type_info"))))
           let foreign cxxRecordDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))
           match cxxDynamicCastExpr(unless(hasDestinationType(qualType(anyOf(pointsTo(foreign), references(foreign)))))).bind("query")
@@ -151,14 +151,14 @@ CustomChecks:
           - BindName: query
             Message: 'Run-time type query, fold a variant through its `visit` member or dispatch through a virtual member'
     - Name: const-cast
-      Query: |
+      Query: |-
           let foreign callExpr(callee(functionDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))))
           match cxxConstCastExpr(unless(hasParent(foreign)), unless(hasParent(implicitCastExpr(hasParent(foreign))))).bind("cast")
       Diagnostic:
           - BindName: cast
             Message: '`const_cast` outside an argument of a system header function, take the object through a mutable reference from its owner'
     - Name: base-copy
-      Query: |
+      Query: |-
           let stated hasMethod(cxxConstructorDecl(isCopyConstructor(), unless(isImplicit())))
           let deprecated hasMethod(cxxMethodDecl(anyOf(cxxDestructorDecl(), isCopyAssignmentOperator()), unless(isImplicit())))
           let foreign cxxRecordDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))
@@ -168,33 +168,33 @@ CustomChecks:
           - BindName: constructor
             Message: 'Copy constructor default-constructing a copyable base, initialize the base from the source'
     - Name: unscoped-enum
-      Query: |
+      Query: |-
           match enumDecl(unless(isScoped()), unless(hasAncestor(linkageSpecDecl())), unless(isExpansionInSystemHeader())).bind("enum")
       Diagnostic:
           - BindName: enum
             Message: 'Unscoped enumeration outside a C declaration, declare an `enum class` over a stated underlying type'
     - Name: union-access
-      Query: |
+      Query: |-
           let union qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(recordDecl(isUnion(), unless(hasAncestor(linkageSpecDecl())), unless(isExpansionInSystemHeader()))))))
           match memberExpr(hasObjectExpression(hasType(qualType(anyOf(union, pointsTo(union)))))).bind("access")
       Diagnostic:
           - BindName: access
             Message: 'Union member access outside a C declaration, hold the cases in a `std::variant` and fold it through its `visit` member'
     - Name: index-sequence
-      Query: |
+      Query: |-
           match typeLoc(loc(qualType(hasDeclaration(namedDecl(hasAnyName("::std::integer_sequence", "::std::index_sequence", "::std::make_index_sequence", "::std::make_integer_sequence", "::std::index_sequence_for")))))).bind("sequence")
       Diagnostic:
           - BindName: sequence
             Message: 'Pack expanded through an index sequence, index the pack, bind a structured binding pack, or expand with `template for`'
     - Name: leading-return
-      Query: |
+      Query: |-
           match functionDecl(unless(isExternC()), unless(hasTrailingReturn()), unless(returns(voidType())), unless(returns(autoType())), unless(cxxConversionDecl()), unless(cxxMethodDecl(ofClass(isLambda()))), unless(isImplicit()), unless(isTemplateInstantiation()), unless(isExpansionInSystemHeader())).bind("function")
       Diagnostic:
           - BindName: function
             Message: 'Leading return type on a C++ function, declare `auto <name>(<parameters>) -> <type>`'
     # A pointer directly followed by an integer count is a C span its function turns into one view
     - Name: nullable-pointer
-      Query: |
+      Query: |-
           let pointer qualType(hasCanonicalType(pointerType()), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
           let signature functionDecl(unless(isExternC()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())))
           let count qualType(isInteger(), unless(qualType(booleanType())), unless(isAnyCharacter()))
@@ -207,7 +207,7 @@ CustomChecks:
           - BindName: return
             Message: 'Pointer return, return `std::optional<T&>`'
     - Name: pair-signature
-      Query: |
+      Query: |-
           let pair qualType(hasCanonicalType(recordType(hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::pair", "::std::tuple"))))))
           let field qualType(anyOf(pair, references(pair)))
           let signature functionDecl(unless(isImplicit()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(ofClass(isLambda()))), unless(cxxMethodDecl(isOverride())))
@@ -219,19 +219,19 @@ CustomChecks:
           - BindName: parameter
             Message: '`std::pair` or `std::tuple` parameter, take an aggregate naming each field'
     - Name: sentinel-return
-      Query: |
+      Query: |-
           match returnStmt(hasReturnValue(ignoringParenImpCasts(anyOf(unaryOperator(hasOperatorName("-"), hasUnaryOperand(ignoringParenImpCasts(integerLiteral(equals(1))))), declRefExpr(to(varDecl(hasAnyName("npos", "NSNotFound")))))))).bind("return")
       Diagnostic:
           - BindName: return
             Message: 'Sentinel return standing for absence or failure, return `std::optional` or `std::expected`'
     - Name: throw-expression
-      Query: |
+      Query: |-
           match cxxThrowExpr().bind("throw")
       Diagnostic:
           - BindName: throw
             Message: '`throw` expression, return the failure through `std::expected`'
     - Name: throwing-member
-      Query: |
+      Query: |-
           match callExpr(callee(cxxMethodDecl(hasName("at"), ofClass(anyOf(isInStdNamespace(), matchesName("^::immer::")))))).bind("element")
           match callExpr(callee(cxxMethodDecl(hasName("value"), ofClass(hasAnyName("::std::optional", "::std::expected"))))).bind("outcome")
           match callExpr(callee(functionDecl(hasAnyName("::std::stoi", "::std::stol", "::std::stoll", "::std::stoul", "::std::stoull", "::std::stof", "::std::stod", "::std::stold")))).bind("conversion")
@@ -243,19 +243,19 @@ CustomChecks:
           - BindName: conversion
             Message: 'Text conversion throwing on malformed input, parse through `std::from_chars`'
     - Name: static-local-state
-      Query: |
+      Query: |-
           match varDecl(isStaticLocal(), unless(isConstexpr()), unless(isInstantiated())).bind("variable")
       Diagnostic:
           - BindName: variable
             Message: 'Static local variable, declare it `constexpr` or pass its state as an argument'
     - Name: lambda-state
-      Query: |
+      Query: |-
           match cxxMethodDecl(ofClass(isLambda()), hasOverloadedOperatorName("()"), unless(isConst()), unless(isExplicitObjectMemberFunction()), unless(isStaticStorageClass()), unless(isTemplateInstantiation())).bind("call")
       Diagnostic:
           - BindName: call
             Message: '`mutable` lambda keeping state between calls, pass the state in and return its successor, or consume captures through `this auto&& self`'
     - Name: loop-accumulator
-      Query: |
+      Query: |-
           let accumulator declRefExpr(to(varDecl(hasLocalStorage(), unless(hasAncestor(stmt(equalsBoundNode("loop"))))).bind("accumulator")))
           let accumulated declRefExpr(to(varDecl(equalsBoundNode("accumulator"))))
           let reread hasDescendant(accumulated)
@@ -268,7 +268,7 @@ CustomChecks:
           - BindName: step
             Message: 'Loop accumulating into an outer variable, fold through a named reduction or collect with `std::ranges::to`'
     - Name: ambient-input
-      Query: |
+      Query: |-
           let entry functionDecl(anyOf(isMain(), isExternC(), cxxMethodDecl(anyOf(forEachOverridden(isExpansionInSystemHeader()), allOf(isOverride(), unless(forEachOverridden(anything())))))))
           let site stmt(unless(forCallable(entry)), unless(isInTemplateInstantiation()))
           match callExpr(callee(functionDecl(anyOf(matchesName("^::std::chrono::[a-z_]+_clock::now$"), hasAnyName("::std::chrono::current_zone", "::std::filesystem::current_path", "::std::filesystem::temp_directory_path", "::getenv", "::secure_getenv", "::setlocale", "::localeconv", "::getcwd", "::time", "::clock", "::clock_gettime", "::clock_gettime_nsec_np", "::gettimeofday", "::mach_absolute_time", "::mach_approximate_time", "::mach_continuous_time", "::CFAbsoluteTimeGetCurrent", "::rand", "::random", "::arc4random", "::arc4random_buf", "::arc4random_uniform")))), site).bind("read")
@@ -278,7 +278,7 @@ CustomChecks:
           - BindName: read
             Message: 'Ambient input read (clock, environment, locale, randomness), take the value as an argument the entry point reads'
     - Name: stop-aware-thread
-      Query: |
+      Query: |-
           match typeLoc(loc(qualType(hasDeclaration(cxxRecordDecl(hasName("::std::thread")))))).bind("thread")
           match cxxMemberCallExpr(callee(cxxMethodDecl(hasName("detach"), ofClass(hasAnyName("::std::thread", "::std::jthread"))))).bind("detach")
           match callExpr(callee(functionDecl(hasAnyName("::std::async", "::pthread_create", "::pthread_detach")))).bind("launch")
@@ -293,14 +293,14 @@ CustomChecks:
           - BindName: sleep
             Message: 'Sleep standing for a wait, wait on the state that ends it with a `std::stop_token`'
     - Name: runtime-binding
-      Query: |
+      Query: |-
           match callExpr(callee(functionDecl(hasAnyName("::dlopen", "::dlmopen", "::dlsym", "::dlvsym", "::LoadLibraryA", "::LoadLibraryW", "::LoadLibraryExA", "::LoadLibraryExW", "::GetProcAddress", "::NSClassFromString", "::NSSelectorFromString", "::NSProtocolFromString", "::objc_getClass", "::objc_getMetaClass", "::objc_getProtocol", "::objc_getRequiredClass", "::objc_lookUpClass", "::sel_getUid", "::sel_registerName", "::CFBundleGetDataPointerForName", "::CFBundleGetDataPointersForNames", "::CFBundleGetFunctionPointerForName", "::CFBundleGetFunctionPointersForNames")))).bind("binding")
           match objcMessageExpr(hasAnySelector("valueForKey:", "valueForKeyPath:", "setValue:forKey:", "setValue:forKeyPath:")).bind("binding")
       Diagnostic:
           - BindName: binding
             Message: 'Symbol bound by name at run time, name it in code'
     - Name: c-export
-      Query: |
+      Query: |-
           let declared anyOf(hasParent(parmVarDecl()), hasParent(fieldDecl()), hasParent(functionTypeLoc()))
           match functionDecl(isExternC(), unless(isNoThrow()), unless(isExpansionInMainFile()), unless(isExpansionInSystemHeader())).bind("entry")
           match typeLoc(loc(qualType(anyOf(qualType(booleanType()), qualType(builtinType(), anyOf(isAnyCharacter(), asString("long"), asString("const long"), asString("unsigned long"), asString("const unsigned long")))))), unless(isExpansionInMainFile()), unless(isExpansionInSystemHeader()), hasAncestor(linkageSpecDecl())).bind("type")
@@ -313,7 +313,7 @@ CustomChecks:
           - BindName: pointer
             Message: 'Pointer without `_Nonnull` or `_Nullable` in a C declaration, qualify each pointer level'
     - Name: attribute-ban
-      Query: |
+      Query: |-
           let known stmt(anyOf(expr(), compoundStmt(), declStmt(), nullStmt(), returnStmt(), ifStmt(), forStmt(), cxxForRangeStmt(), whileStmt(), doStmt(), switchStmt(), switchCase(), breakStmt(), continueStmt(), gotoStmt(), labelStmt(), cxxTryStmt(), cxxCatchStmt(), asmStmt(), coroutineBodyStmt(), coreturnStmt(), objcTryStmt(), objcCatchStmt(), objcFinallyStmt(), objcThrowStmt(), autoreleasePoolStmt(), ompExecutableDirective()))
           let attributed stmt(unless(known), unless(has(declStmt())), unless(allOf(has(expr()), has(stmt(unless(expr()))))))
           match stmt(attributed, unless(has(returnStmt(hasReturnValue(ignoringImplicit(callExpr())))))).bind("statement")
@@ -363,7 +363,7 @@ CustomChecks:
           - BindName: uninitialized
             Message: '`clang::uninitialized`, write into storage the caller passes'
           - BindName: noescape
-            Message: '`clang::noescape`, state the parameter''s use through its type'
+            Message: "`clang::noescape`, state the parameter's use through its type"
           - BindName: order
             Message: '`acquired_before` or `acquired_after`, hold one mutex per locked call'
           - BindName: address
@@ -373,4 +373,4 @@ CustomChecks:
           - BindName: packed
             Message: '`gnu::packed`, order fields by descending alignment'
           - BindName: load
-            Message: '`gnu::constructor` or `gnu::destructor`, run the work from the face''s opening entry'
+            Message: "`gnu::constructor` or `gnu::destructor`, run the work from the face's opening entry"
