@@ -55,6 +55,7 @@ Task runs and their order:
 - Runs stop before their first task on a task cycle, unless `NX_IGNORE_CYCLES` or `--nxIgnoreCycles` is set, and on a continuous dependency either end of which sets `parallelism: false`
 - Nx runs one batch at a time, starts no other task while it runs, and stores its results when it ends
 - Targets running `xcodebuild` set `parallelism: false`, as builds into one build folder queue behind each other
+- Targets running Ninja in a CMake tree set `parallelism: false`, as concurrent Ninja runs in one tree corrupt `.ninja_log` and `.ninja_deps`
 - Concurrent first package resolutions into one build folder can fail
 - Project `Rasm-Package` tests every Swift suite in one `xcodebuild` run, as one suite costs about what all of them cost
 

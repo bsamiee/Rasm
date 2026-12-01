@@ -5,13 +5,14 @@ C++ packages, their CMake tree, and the native bindings built from them.
 ## [01]-[TREE]
 
 Root `CMakeLists.txt` adds every package and suite to one tree:
-- Root adds each outermost `CMakeLists.txt` under `libs/cpp/*` and `libs/cpp/*/*`, as the plugin folds a `project()` under a member's folder into that member
+- Root adds each outermost `CMakeLists.txt` under `libs/cpp/*` and `libs/cpp/*/*`, and leaves a nested one for its member to add or configure apart
 - Suites under `tests/libs/cpp/*` and `tests/libs/cpp/*/*` follow the members, with testing enabled in every preset
 - `CMAKE_MODULE_PATH` holds `.config/cmake` and `tests/support/cpp`, and `CMAKE_PROJECT_INCLUDE` runs `package.cmake` after each `project()`
 - `CMAKE_PREFIX_PATH` holds `.config/cmake`, where `find_package` reads the config package of an SDK no vcpkg port provides
 - Header file sets take base directory `libs/cpp`, so an include names its file's path there, in the tree and installed alike (`"rhino/runtime/runtime.h"`)
 - Include folder `libs/cpp` also serves packages a target links no library of, which the link refuses
 - `CMAKE_COMPILE_WARNING_AS_ERROR` fails each build on any warning, and `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a link item naming no target
+- Preset `tree` makes each CMake diagnostic category a configure error but `uninitialized` and `unusedCli`, as `Catch2Targets.cmake` and the empty `default` tree raise them
 - `tests` joins `VCPKG_MANIFEST_FEATURES` before `project()` wherever `Catch2` stays enabled
 - Root configure depends on `.config/cmake/triplets/llvm.cmake`, which the `xcode` and `unreal` triplets include
 - Rules reach C++ through compiler warnings and clang-tidy alone, as ast-grep fails on C++26 forms and on Objective-C++
@@ -35,6 +36,7 @@ tests/libs/cpp/
 - `builtin-baseline` pins each port's version, and target `upgrade--vcpkg` moves it with `vcpkg x-update-baseline`
 - Ports a package calls join `dependencies`, and a feature holds ports some presets leave out, as `tests` holds `catch2`
 - `vcpkg-configuration` names `.config/cmake/triplets` as the overlay triplets, and hk step `vcpkg` formats the file through `vcpkg format-manifest`
+- Preset `tree` stages ports under `.cache/vcpkg/<preset>`, as graph creation configures every available preset at once
 
 ## [02]-[FAMILIES]
 
@@ -58,14 +60,13 @@ Each family builds what its toolchain serves:
 - `xcode` builds portable packages, OS packages, and `libs/cpp/rhino`
 - `unreal` builds the portable packages an Unreal plug-in names in its `.uplugin` `nx.packages`
 - Portable packages build in every family, so they hold members each family's library and standard has, and import no named module
-- Workflow presets serve a member when they disable no package a `REQUIRED` call of it or a member it links names (`@rasm/nx-cmake`)
-- Members default to the first serving preset whose binary dir the workspace holds, and their cached Nx targets take those alone
+- Graphs configure each available workflow preset, and a project takes as Nx configuration each workflow holding its `project()` with a target or test (`@rasm/nx-cmake`)
+- Each target defaults to its first workflow holding the project's tests, else its first, and `typegen--cmake` alone takes a workflow building outside the workspace
 - Members return before `project()` under `if(CMAKE_DISABLE_FIND_PACKAGE_<P> OR ...)` over each package their calls and linked members require, as configure refuses either
-- Members leave `CMAKE_FIND_REQUIRED` unset, and find a package one platform needs through a call without `REQUIRED` read through `<P>_FOUND`, as the plugin reads `REQUIRED` per call
 - Suites return before `project()` when the member they link is no target, as the root adds them after every member
-- Suites requiring Catch2 return before `project()` where `CMAKE_DISABLE_FIND_PACKAGE_Catch2` is set, so a preset disabling `Catch2` serves no suite
-- List file paths opening `${CMAKE_SOURCE_DIR}`, `${CMAKE_CURRENT_SOURCE_DIR}`, `${CMAKE_CURRENT_LIST_DIR}`, or `${PROJECT_SOURCE_DIR}` into another member's folder draw a static edge to that member, which adds none of the packages it requires (`@rasm/nx-cmake`)
-- `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp` and `xcode` clears it, so a member requiring the Rhino SDK builds in `xcode` alone under tag `os:darwin`, and a portable member builds in every family, `default` first
+- Suites requiring Catch2 return before `project()` where `CMAKE_DISABLE_FIND_PACKAGE_Catch2` is set, so a preset disabling `Catch2` holds no suite
+- Targets linking, compiling against, or depending on another project's target draw an Nx edge, static from the list file opening the call (`@rasm/nx-cmake`)
+- `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp` and `xcode` clears it, so a member requiring the Rhino SDK builds in `xcode` alone and enters macOS graphs alone
 - `xcode` and `unreal` set `CMAKE_DISABLE_FIND_PACKAGE_Catch2`, so Catch2 suites build in `llvm` alone, and `xcode` runs the consumer test of a package requiring `rhino_sdk_cpp`
 - `xcode` disables Catch2 until Xcode's libc++ accepts a Catch2 comparison of two non-void `std::expected` values, where its `operator==` constraint recurses
 - `xcode-asan` builds `librasm-rhino.dylib` for Rhino's own .NET host and takes no test step, as no suite of `xcode` runs package code
@@ -78,7 +79,8 @@ Each family builds what its toolchain serves:
 - Members take `package.cmake`'s warning set as target options, so a member's CMake names no warning flag
 - `package.cmake` exports the prefix `rasm_` from each shared member, through the version script `exports.map` it writes on Linux
 - `package.cmake` removes `<library>.dSYM` and runs the compiler's `dsymutil` after each shared or module library links under `Debug` or `RelWithDebInfo` on macOS, lint builds aside
-- `.clangd` reads database `.artifacts/cmake/default` for `libs/cpp` and `tests/libs/cpp` and `.artifacts/cmake/xcode` for `libs/cpp/rhino`, whose `.hpp` headers parse as Objective-C++ and whose faces parse as C17
+- `build--cmake` caches the artifacts CMake's codemodel names, so a cache hit restores no dSYM
+- `.clangd` reads database `.artifacts/cmake/lint` for `libs/cpp` and `tests/libs/cpp` and `.artifacts/cmake/xcode` for `libs/cpp/rhino`, whose `.hpp` headers parse as Objective-C++ and whose faces parse as C17
 - `.clangd` parses Metal files as C++17 and reports none of their diagnostics
 
 ## [03]-[TOOLCHAINS]
@@ -92,10 +94,9 @@ Toolchain files decide the compiler and standard library of a family's members, 
 - Toolchain files scope scratch names in `block(SCOPE_FOR VARIABLES PROPAGATE <result>)`, and those holding loops set policy version 4.5, as vcpkg includes them under 3.16
 - `.config/cmake/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family, `-ffp-contract=off` among them
 - Hardening defines `_MSVC_STL_HARDENING` on Windows, where `llvm` compiles against the MSVC STL, and a libc++ mode on every other host
-- Nx hashes into a member the toolchain and triplets of its serving workflows, their includes, and files a triplet lists in `VCPKG_HASH_ADDITIONAL_FILES`
-- Each target command runs under `environment.cmake` of `@rasm/nx-cmake`, with a `CMAKE_SYSTEM_ENVIRONMENT_ID` of those files, `CMakePresets.json`, and each compiler's path and release
+- Nx hashes into a project `CMAKE_SYSTEM_ENVIRONMENT_ID` and the toolchains, triplets, and other workspace files its workflows' configures read, as CMake's File API lists them
+- Mise `[env]` sets `CMAKE_SYSTEM_ENVIRONMENT_ACTION` to `REFRESH` and `CMAKE_SYSTEM_ENVIRONMENT_ID` to a hash of `SDKROOT` and cmake, ninja, LLVM, vcpkg, and `rhino_sdk_cpp` releases
 - Changed identities refresh the tree, as its cache keeps `_INIT` flags, dropped preset variables, and the compiler `find_program` found
-- Hand-run `cmake` holds no identity, so it warns that the tree's environment differs and reconfigures the cache as it is, until `--fresh`
 
 ## [04]-[RHINO_SDK]
 
@@ -108,7 +109,6 @@ mise installs the newest `rhino_sdk_cpp` tag through row `http:rhino-sdk-cpp` at
 - Each xcconfig file and `Version.h` join `CMAKE_CONFIGURE_DEPENDS`, so an SDK release configures the tree again
 - Preset `tidy` sets `CMAKE_DISABLE_PRECOMPILE_HEADERS`
 - No Apple framework target exists, as `rasm-rhino` names Metal protocol types alone
-- Nx hashes the SDK through `$env{RHINO_SDK_CPP_ROOT}/Version.h` for members requiring `rhino_sdk_cpp`
 
 ## [05]-[RASM_RHINO]
 
@@ -174,6 +174,7 @@ Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.cspro
 - `_FaceType` rows bind each aggregate to its RhinoCommon or `System.Drawing` value type, and `_FaceFlags` stems bind each flag mask to its `FlagBits` enumeration, which `--with-attribute` marks `[System.Flags]`
 - Projects copying package files copy each `NativeAsset` row of the SDK's runtime identifier and their `NativePreset`, through root `Directory.Build.targets`
 - `NativeAsset` rows with `Preset` metadata hold a build a project takes through property `NativePreset`, and none packs
+- `NativeAsset` rows name their C++ project in `NxImplicitDependency`, and `build--dotnet` builds those of the host's runtime identifier first
 - Builds with `DebugSymbols` copy each native library's dSYM beside it, and `Release` builds and packs take the library alone
 - `librasm-rhino.dylib` sits beside `Rasm.Rhino.dll` in a `.rhp`'s `lib/` and a test project's output, and packs at `runtimes/osx-arm64/native/`
 
@@ -191,9 +192,9 @@ Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.cspro
 ## [07]-[CHECKS]
 
 Every finding fails its run, and `.config/.clang-tidy` states each check, option, and query check with its reason:
-- `nx check <project>` builds a member under its first workflow whose preset sets `CMAKE_CXX_CLANG_TIDY` and `CMAKE_OBJCXX_CLANG_TIDY` (`lint` for `llvm`, `xcode-lint` for `xcode`)
+- `nx check <project>` builds a project's targets in the tree of a workflow whose preset sets `CMAKE_<LANG>_CLANG_TIDY` (`lint` for `llvm`, `xcode-lint` for `xcode`)
 - Lint builds run clang-tidy beside each compile with `--experimental-custom-checks` and `--config-file=.config/.clang-tidy`
-- `nx fix <project>` runs the lint build with findings as warnings, exports each fix-it, and applies them through `clang-apply-replacements --format`
+- `nx fix <project>` builds in a tree of its own under `clang-tidy-fixes` of the lint tree, findings as warnings, then applies each exported fix-it through `clang-apply-replacements --format`
 - `hk fix <paths>` formats C++, Objective-C++, and Metal units through clang-format and root `.clang-format`, and runs no clang-tidy
 - Metal units take the C++ section labels
 - Every unit of `libs/cpp` is linted and every removal rebuilds its consumers, so `attribute-ban` keeps out attributes a check or an export list states (`[[nodiscard]]`, `[[deprecated]]`, `gnu::visibility`)
@@ -209,9 +210,9 @@ Every finding fails its run, and `.config/.clang-tidy` states each check, option
 - Dylib facts are install name, deployment target, no `LC_RPATH`, architectures, `_rasm_*` exports, library paths, the family's libc++, and an ad hoc signature
 - `add_consumer_test` builds a member with the suite, installs it into a prefix a setup fixture empties, and builds and tests a consumer project against that prefix
 - `tests/libs/cpp/rhino/runtime` finds Catch2 in `llvm` and registers no test
-- Suite `runtime` lists the `runtime` headers naming no SDK type in a file set, which `lint` compiles and whose paths draw its Nx edge to `rasm-rhino`
+- Suite `runtime` lists the `runtime` headers naming no SDK type in a file set `lint` compiles, and its Nx tasks hash them with no edge, as `lint` holds no `rasm-rhino`
 - `tests/libs/cpp/rhino/package` installs `rasm-rhino`, builds a C consumer of every face header, and tests the dylib's facts in `xcode`
-- `nx test <project> -c <workflow>` runs a package's suites under sanitizer workflow `asan`, `tsan`, or `fuzz`
+- `nx test <suite> -c <workflow>` runs a suite's tests under sanitizer workflow `asan`, `tsan`, or `fuzz`
 - Hidden test preset `sanitizers` sets the runtime options of `asan` and `fuzz`, and test preset `tsan` sets its own
 
 ## [09]-[MEMORY_CHECKS]
@@ -264,9 +265,10 @@ Workflow `ci.yml` builds C++ projects in rows `Linux`, `macOS`, and `Windows`, a
 
 Unreal plug-ins build their C++ packages with the engine's compiler, through preset `unreal`, its toolchain and triplet, and `@rasm/nx-distribution`:
 - `.uproject` `EngineAssociation` names an engine `engine.ts` finds in the enclosing tree, `Install.ini`, or `LauncherInstalled.dat`
-- `unreal-build` sets `UNREAL_ENGINE_ROOT` for each target a `.uplugin` `nx.packages` names, and a hand run of `install--cmake -c unreal` sets it itself
+- `unreal-build` runs each target a `.uplugin` `nx.packages` names through a child `nx run` with `UNREAL_ENGINE_ROOT` naming the engine
+- Child runs extend `CMAKE_SYSTEM_ENVIRONMENT_ID` by the engine's `Build.version` and `LINUX_MULTIARCH_ROOT`, so a new engine build refreshes the `unreal` tree
 - Packages install under `<plug-in>/<folder>/<Mac|Linux>`, the `--prefix` `unreal-build` passes, beside a `.gitignore` holding `*`
-- Preset `unreal` takes one build folder per engine root, which holds a macro, so no target caches it
+- Preset `unreal` takes a build folder per engine root and configures where `UNREAL_ENGINE_ROOT` names an engine alone, so a hand run of `install--cmake -c unreal` sets it
 - On macOS both architectures build, as `BuildPlugin` compiles Mac modules for both, and the deployment target is the lower of `EditorDeploymentTarget` and `DeploymentTarget` of `Mac_SDK.json`, 14.00 for both in UE 5.8
 - On Linux the toolchain takes the SDK `LINUX_MULTIARCH_ROOT` names, else the in-tree one `MainVersion` of `Linux_SDK.json` names, and compiles `-fno-exceptions -nostdinc++` against its libc++
 - Triplet `unreal` builds ports static, hashes `Build.version`, and passes `LINUX_MULTIARCH_ROOT` and `UNREAL_ENGINE_ROOT` through untracked
