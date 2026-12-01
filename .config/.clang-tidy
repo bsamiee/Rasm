@@ -133,6 +133,7 @@ CustomChecks:
       Diagnostic:
           - BindName: access
             Message: 'Alternative read through `std::get` or `std::get_if`, fold the variant through its `visit` member'
+    # An uninstantiated template holds a `std::is_same_v` condition with no enclosing expression
     - Name: type-test
       Query: |-
           let same expr(anyOf(declRefExpr(to(varDecl(hasName("::std::is_same_v")))), unresolvedLookupExpr(hasAnyDeclaration(namedDecl(hasName("::std::is_same_v"))))))
@@ -143,6 +144,7 @@ CustomChecks:
             Message: 'Type test on a variant, fold the variant through its `visit` member'
           - BindName: branch
             Message: 'Type identity test in `if constexpr`, declare one overload per type'
+    # An SDK extending an interface through derived versions states no route to one but `dynamic_cast`
     - Name: rtti
       Query: |-
           let typeInfo qualType(hasDeclaration(cxxRecordDecl(hasName("::std::type_info"))))
@@ -152,6 +154,7 @@ CustomChecks:
       Diagnostic:
           - BindName: query
             Message: 'Run-time type query, fold a variant through its `visit` member or dispatch through a virtual member'
+    # SDK lookups return `const` objects the SDK takes back as mutable pointers, so the cast sits in that argument
     - Name: const-cast
       Query: |-
           let foreign callExpr(callee(functionDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))))
@@ -159,6 +162,7 @@ CustomChecks:
       Diagnostic:
           - BindName: cast
             Message: '`const_cast` outside an argument of a system header function, take the object through a mutable reference from its owner'
+    # Implicit copy constructors copy an owning pointer as a value, so a copy default-constructs such a base of a system header
     - Name: base-copy
       Query: |-
           let stated hasMethod(cxxConstructorDecl(isCopyConstructor(), unless(isImplicit())))
@@ -194,7 +198,7 @@ CustomChecks:
       Diagnostic:
           - BindName: function
             Message: 'Leading return type on a C++ function, declare `auto <name>(<parameters>) -> <type>`'
-    # A two-parameter function turning a pointer and its std::size_t count into a span reads a C span
+    # A two-parameter function turning a pointer and its std::size_t count into a span reads a C span, and a caller of a lambda states its parameters
     - Name: nullable-pointer
       Query: |-
           let pointer qualType(hasCanonicalType(pointerType()), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
@@ -208,6 +212,7 @@ CustomChecks:
             Message: 'Pointer parameter, take a reference, `std::optional<T&>`, or a view'
           - BindName: return
             Message: 'Pointer return, return `std::optional<T&>`'
+    # A projection returns a pair ordering lexicographically, and a tuple over a pack holds unlike values with no field names
     - Name: pair-signature
       Query: |-
           let pair qualType(hasCanonicalType(recordType(hasDeclaration(classTemplateSpecializationDecl(hasAnyName("::std::pair", "::std::tuple"))))))
@@ -250,12 +255,14 @@ CustomChecks:
       Diagnostic:
           - BindName: variable
             Message: 'Static local variable, declare it `constexpr` or pass its state as an argument'
+    # An explicit object parameter reaches captures through the value category of the closure
     - Name: lambda-state
       Query: |-
           match cxxMethodDecl(ofClass(isLambda()), hasOverloadedOperatorName("()"), unless(isConst()), unless(isExplicitObjectMemberFunction()), unless(isStaticStorageClass()), unless(isTemplateInstantiation())).bind("call")
       Diagnostic:
           - BindName: call
             Message: '`mutable` lambda keeping state between calls, pass the state in and return its successor, or consume captures through `this auto&& self`'
+    # A variable the loop condition reads controls the loop, and one read outside the fold performs an effect per element
     - Name: loop-accumulator
       Query: |-
           let accumulator declRefExpr(to(varDecl(hasLocalStorage(), unless(hasAncestor(stmt(equalsBoundNode("loop"))))).bind("accumulator")))
@@ -269,6 +276,7 @@ CustomChecks:
       Diagnostic:
           - BindName: step
             Message: 'Loop accumulating into an outer variable, fold through a named reduction or collect with `std::ranges::to`'
+    # Host callbacks override a system header method or, in a template over a parameter base, one unknown until instantiation
     - Name: ambient-input
       Query: |-
           let entry functionDecl(anyOf(isMain(), isExternC(), cxxMethodDecl(anyOf(forEachOverridden(isExpansionInSystemHeader()), allOf(isOverride(), unless(forEachOverridden(anything())))))))
@@ -301,6 +309,7 @@ CustomChecks:
       Diagnostic:
           - BindName: binding
             Message: 'Symbol bound by name at run time, name it in code'
+    # Definitions of a face sit in units, so headers alone are read
     - Name: c-export
       Query: |-
           let declared anyOf(hasParent(parmVarDecl()), hasParent(fieldDecl()), hasParent(functionTypeLoc()))
@@ -314,6 +323,7 @@ CustomChecks:
             Message: '`bool`, character, or `long` type in a C declaration, write a fixed-width integer type'
           - BindName: pointer
             Message: 'Pointer without `_Nonnull` or `_Nullable` in a C declaration, qualify each pointer level'
+    # Clang attaches a loop pragma to its loop as a statement attribute, and `musttail` marks a `return` of a call
     - Name: attribute-ban
       Query: |-
           let known stmt(anyOf(expr(), compoundStmt(), declStmt(), nullStmt(), returnStmt(), ifStmt(), forStmt(), cxxForRangeStmt(), whileStmt(), doStmt(), switchStmt(), switchCase(), breakStmt(), continueStmt(), gotoStmt(), labelStmt(), cxxTryStmt(), cxxCatchStmt(), asmStmt(), coroutineBodyStmt(), coreturnStmt(), objcTryStmt(), objcCatchStmt(), objcFinallyStmt(), objcThrowStmt(), autoreleasePoolStmt(), ompExecutableDirective()))

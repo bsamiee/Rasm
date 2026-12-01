@@ -15,7 +15,7 @@ Rasm/
 │   ├── macos/
 │   ├── cli/
 │   └── web/
-├── libs/                     # Packages by language, then category, laid out by libs/ARCHITECTURE.md
+├── libs/                     # Packages by language, then category, laid out by libs/ARCHITECTURE.md, C++ by docs/cpp/Workspace.md
 │   ├── cpp/
 │   ├── dotnet/
 │   ├── python/

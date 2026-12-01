@@ -13,12 +13,12 @@ Libraries solve one problem of their field once, in general form, for every prod
 
 Libraries sit in one tier, and imports point down the table alone:
 
-| [INDEX] | [TIER] | [FOLDER]                                        | [HOLDS]                                     |
-| :-----: | :----- | :---------------------------------------------- | :------------------------------------------ |
-|  [01]   | Agent  | `ai/<category>/<package>`                       | Agent protocols, harness mods, agent tools  |
-|  [02]   | Host   | `<vendor>/<category>/<package>`, C++ `<vendor>` | Facts and code of one vendor's applications |
-|  [03]   | OS     | `<os>/<package>`                                | Bindings implementing field contracts       |
-|  [04]   | Field  | `<field>/<package>`                             | Capability of a field, naming no vendor     |
+| [INDEX] | [TIER] | [FOLDER]                        | [HOLDS]                                     |
+| :-----: | :----- | :------------------------------ | :------------------------------------------ |
+|  [01]   | Agent  | `ai/<category>/<package>`       | Agent protocols, harness mods, agent tools  |
+|  [02]   | Host   | `<vendor>/<category>/<package>` | Facts and code of one vendor's applications |
+|  [03]   | OS     | `<os>/<package>`                | Bindings implementing field contracts       |
+|  [04]   | Field  | `<field>/<package>`             | Capability of a field, naming no vendor     |
 
 ## [03]-[NAMES]
 
@@ -31,10 +31,9 @@ Names take a bare field term only when their unit holds that field whole, in gen
 
 Categories name a field outliving their members, and packages hold one concept of it:
 - Category folders hold categories or packages, never both
-- Packages holding more than one concept keep code in concept folders, under a root `PLACEMENT.txt` outside C++
-- `placeholder/` folders mark where siblings join a category outside C++, holding `PLACEMENT.txt` alone
-- Empty template folders keep `.gitkeep` outside C++
-- C++ packages hold one folder per concept their SDK or field names, with its C face and units, and no template folder, `PLACEMENT.txt`, or `.gitkeep`
+- Packages holding more than one concept keep code in concept folders under a root `PLACEMENT.txt`
+- `placeholder/` folders mark where siblings join a category, holding `PLACEMENT.txt` alone
+- Empty template folders keep `.gitkeep`
 
 ## [05]-[HOST_LIBRARIES]
 
@@ -43,7 +42,7 @@ Vendors hold `applications/<application>` packages beside `platform/<package>` p
 - Logic more than one application needs joins a platform package, and logic any reader can use joins a field library
 - Products own their plugins, and libraries own no plugin identity, panel, or tool
 
-Application packages outside C++ share one folder template, and a concept one host alone states takes its own folder:
+Application packages share one folder template, and a concept one host alone states takes its own folder:
 
 | [INDEX] | [FOLDER]       | [HOLDS]                                                                  |
 | :-----: | :------------- | :----------------------------------------------------------------------- |
@@ -176,14 +175,3 @@ libs/swift/
 ```
 
 Use `docs/typescript/Workspace.md` for manifests, entries, and imports.
-
-## [10]-[CPP]
-
-Packages sit at these paths, a vendor's package being its vendor folder, as one SDK states every concept it holds:
-
-```text
-libs/cpp/
-└── rhino/                        rasm-rhino, one folder per Rhino SDK concept
-```
-
-Use `docs/cpp/Workspace.md` for the CMake tree, presets, and native bindings.
