@@ -13,7 +13,10 @@ find_package(rhino_sdk_cpp CONFIG REQUIRED)
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-rhino SHARED)
-set_target_properties(rasm-rhino PROPERTIES EXPORT_NAME rhino)
+set_target_properties(
+    rasm-rhino
+    PROPERTIES EXPORT_NAME rhino MACHO_COMPATIBILITY_VERSION "${PROJECT_VERSION}" MACHO_CURRENT_VERSION "${PROJECT_VERSION}"
+)
 file(GLOB units CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "*/*.mm")
 file(GLOB private_headers CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "*/*.hpp")
 file(GLOB faces CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "*/*.h")
