@@ -116,6 +116,10 @@
         <NxRuntimeInput Include="@(_NativeMethodsTool)" />
     </ItemGroup>
 
+    <ItemGroup Label="Rhino Icons">
+        <RhinoIcon Include="icons/*.svg" />
+    </ItemGroup>
+
     <ItemGroup Label="Native Face Access">
         <InternalsVisibleTo Include="Rasm.Rhino.Modeling" />
     </ItemGroup>

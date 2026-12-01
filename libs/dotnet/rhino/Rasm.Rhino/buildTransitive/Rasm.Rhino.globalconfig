@@ -3,7 +3,7 @@ is_global = true
 # --- [DOTNET_ANALYZERS] -----------------------------------------------------------------
 
 dotnet_code_quality.CA2241.additional_string_formatting_methods = M:Rasm.Rhino.LocalText.Of(System.String,System.ReadOnlySpan{System.Object})
-dotnet_diagnostic.CA5392.severity = none # Rhino plug-ins load their native libraries from the assembly directory, which the default DllImport probe reads
+dotnet_diagnostic.CA5392.severity = none # Rhino plug-ins load their native libraries from the assembly directory, which the default DllImport probe reads, or through their load context's resolver
 
 # --- [RASM_ANALYZERS] -------------------------------------------------------------------
 

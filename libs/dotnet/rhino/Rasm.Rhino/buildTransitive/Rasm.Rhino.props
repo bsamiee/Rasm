@@ -2,9 +2,9 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Rhino Icons">
-        <RhinoIconColor>#212529</RhinoIconColor>
-        <RhinoIconDarkColor>#e1e1e1</RhinoIconDarkColor>
-        <RhinoPlugInIconColor>#868e96</RhinoPlugInIconColor>
+        <RhinoIconColor Condition="'$(RhinoIconColor)' == ''">#212529</RhinoIconColor>
+        <RhinoIconDarkColor Condition="'$(RhinoIconDarkColor)' == ''">#e1e1e1</RhinoIconDarkColor>
+        <RhinoPlugInIconColor Condition="'$(RhinoPlugInIconColor)' == ''">#868e96</RhinoPlugInIconColor>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

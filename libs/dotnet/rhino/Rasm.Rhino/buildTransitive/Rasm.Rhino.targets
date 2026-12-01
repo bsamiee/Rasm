@@ -2,7 +2,20 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Rhino Icons">
-        <_IconDir>$(IntermediateOutputPath)Icons/</_IconDir>
+        <_IconDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'Icons'))</_IconDir>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino Plug-In" Condition="'$(TargetExt)' == '.rhp'">
+        <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+        <CopyBuildOutputToOutputDirectory>false</CopyBuildOutputToOutputDirectory>
+        <CopyBuildOutputToPublishDirectory>false</CopyBuildOutputToPublishDirectory>
+        <PlugInBody>lib/$(TargetName).dll</PlugInBody>
+        <_PlugInAssetDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'PlugInAssets'))</_PlugInAssetDir>
+        <_PlugInMark>icons/mark.svg</_PlugInMark>
+        <_PlugInTonedMark>$(_PlugInAssetDir)mark.svg</_PlugInTonedMark>
+        <_PlugInPackageIcon>$(_PlugInAssetDir)icon.png</_PlugInPackageIcon>
+        <_PlugInIcon>PlugIn.ico</_PlugInIcon>
+        <PlugInShell>$(_PlugInAssetDir)$(TargetFileName)</PlugInShell>
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
@@ -16,15 +29,28 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Rhino Plug-In" Condition="'$(TargetExt)' == '.rhp'">
+        <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute"><_Parameter1>$(PlugInId)</_Parameter1></AssemblyAttribute>
+        <PlugInDescription Include="Organization" Exclude="@(PlugInDescription)" Value="$(Authors)" />
+        <PlugInDescription Include="Icon" Value="$(_PlugInIcon)" />
+        <PlugInDescription Include="WebSite" Exclude="@(PlugInDescription)" Value="$(PackageProjectUrl)" Condition="'$(PackageProjectUrl)' != ''" />
+        <PlugInRuntimeIdentifier Include="osx-arm64;win-x64;win-arm64" />
+        <None Include="@(IntermediateAssembly)" TargetPath="$(PlugInBody)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+        <_IconTone Include="$(_IconDir)plugin.css" Color="$(RhinoPlugInIconColor)" />
+        <RhinoIcon Include="icons/*.svg" />
+        <_PlugInIconFrame Include="256;48;32;24;16" />
+        <NxRuntimeInput Include="resvg --version;svg_to_ico --version" />
+    </ItemGroup>
+
     <ItemGroup Label="Rhino Icons">
         <_IconTone Include="$(_IconDir)light.css" Color="$(RhinoIconColor)" />
         <_IconTone Include="$(_IconDir)dark.css" Color="$(RhinoIconDarkColor)" />
-        <_IconTone Include="$(_IconDir)plugin.css" Color="$(RhinoPlugInIconColor)" Condition="'$(TargetExt)' == '.rhp'" />
-        <_IconMaster Include="icons/*.svg" Master="%(FullPath)" />
-        <_ThemedIcon Include="@(_IconMaster->'$(_IconDir)%(Filename)%(Extension)')" Stylesheet="$(_IconDir)light.css" />
-        <_ThemedIcon Include="@(_IconMaster->'$(_IconDir)%(Filename)_darkmode%(Extension)')" Stylesheet="$(_IconDir)dark.css" />
+        <RhinoIcon Update="@(RhinoIcon)" Master="%(FullPath)" />
+        <_ThemedIcon Include="@(RhinoIcon->'$(_IconDir)%(Filename)%(Extension)')" Stylesheet="$(_IconDir)light.css" />
+        <_ThemedIcon Include="@(RhinoIcon->'$(_IconDir)%(Filename)_darkmode%(Extension)')" Stylesheet="$(_IconDir)dark.css" />
         <EmbeddedResource Include="@(_ThemedIcon)" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
         <FileWrites Include="@(_ThemedIcon);@(_IconTone)" />
+        <NxRuntimeInput Include="usvg --version" Condition="'@(_ThemedIcon)' != ''" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
@@ -41,32 +67,53 @@
         <Exec Command="usvg --stylesheet &quot;%(_ThemedIcon.Stylesheet)&quot; &quot;%(_ThemedIcon.Master)&quot; &quot;%(_ThemedIcon.FullPath)&quot;" LogStandardErrorAsError="true" />
     </Target>
 
-    <Target Name="SelectPlugInNatives" Condition="@(RuntimeTargetsCopyLocalItems->AnyHaveMetadataValue('AssetType', 'native'))">
+    <Target Name="SelectPlugInNatives" AfterTargets="ResolvePackageAssets" Condition="'$(TargetExt)' == '.rhp'">
         <ItemGroup>
-            <_PlugInRuntimeIdentifier Include="osx-arm64" NativeSubDirectory="lib/" />
-            <_PlugInRuntimeIdentifier Include="win-x64;win-arm64" />
-            <_PlugInNativeAsset Include="@(RuntimeTargetsCopyLocalItems->WithMetadataValue('AssetType', 'native'))" TargetRuntimeIdentifier="%(_PlugInRuntimeIdentifier.Identity)" NativeSubDirectory="%(_PlugInRuntimeIdentifier.NativeSubDirectory)" />
+            <_PlugInNative Include="@(RuntimeTargetsCopyLocalItems->WithMetadataValue('AssetType', 'native'))" />
         </ItemGroup>
-        <SelectRuntimeIdentifierSpecificItems TargetRuntimeIdentifier="%(_PlugInNativeAsset.TargetRuntimeIdentifier)" Items="@(_PlugInNativeAsset)" RuntimeIdentifierGraphPath="$(RuntimeIdentifierGraphPath)">
-            <Output TaskParameter="SelectedItems" ItemName="_PlugInCompatibleNative" />
+        <SelectRuntimeIdentifierSpecificItems TargetRuntimeIdentifier="%(PlugInRuntimeIdentifier.Identity)" Items="@(_PlugInNative)" RuntimeIdentifierGraphPath="$(RuntimeIdentifierGraphPath)">
+            <Output TaskParameter="SelectedItems" ItemName="_PlugInSelectedNative" />
         </SelectRuntimeIdentifierSpecificItems>
-    </Target>
-
-    <Target Name="PickPlugInNatives" Condition="'@(_PlugInCompatibleNative)' != ''" Outputs="%(_PlugInCompatibleNative.TargetRuntimeIdentifier);%(_PlugInCompatibleNative.NuGetPackageId)">
-        <PickBestRid RuntimeGraphPath="$(RuntimeIdentifierGraphPath)" TargetRid="%(_PlugInCompatibleNative.TargetRuntimeIdentifier)" SupportedRids="@(_PlugInCompatibleNative->'%(RuntimeIdentifier)')">
-            <Output TaskParameter="MatchingRid" PropertyName="_PlugInNativeRuntimeIdentifier" />
-        </PickBestRid>
         <ItemGroup>
-            <_PlugInNative Include="@(_PlugInCompatibleNative->WithMetadataValue('RuntimeIdentifier', '$(_PlugInNativeRuntimeIdentifier)'))" />
+            <RuntimeTargetsCopyLocalItems Remove="@(_PlugInNative)" />
+            <RuntimeTargetsCopyLocalItems Include="@(_PlugInSelectedNative->Distinct())" />
+            <RuntimeTargetsCopyLocalItems Update="@(RuntimeTargetsCopyLocalItems)" DestinationSubDirectory="lib/%(DestinationSubDirectory)" />
         </ItemGroup>
     </Target>
 
-    <Target Name="PlacePlugInNatives" AfterTargets="ResolvePackageAssets" DependsOnTargets="SelectPlugInNatives;PickPlugInNatives" Condition="'$(TargetExt)' == '.rhp'">
+    <Target Name="AddPlugInDescriptions" AfterTargets="GetAssemblyAttributes">
         <ItemGroup>
-            <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems->WithMetadataValue('AssetType', 'native'))" />
-            <RuntimeTargetsCopyLocalItems Include="@(_PlugInNative->Distinct())" />
-            <RuntimeTargetsCopyLocalItems Update="@(RuntimeTargetsCopyLocalItems)" DestinationSubDirectory="%(RuntimeTargetsCopyLocalItems.NativeSubDirectory)" Condition="'%(RuntimeTargetsCopyLocalItems.NativeSubDirectory)' != ''" />
-            <RuntimeTargetsCopyLocalItems Update="@(RuntimeTargetsCopyLocalItems)" DestinationSubDirectory="lib/%(DestinationSubDirectory)" Condition="'%(RuntimeTargetsCopyLocalItems.NativeSubDirectory)' == ''" />
+            <AssemblyAttribute Include="@(PlugInDescription->'Rhino.PlugIns.PlugInDescriptionAttribute')" RemoveMetadata="Value">
+                <_Parameter1>Rhino.PlugIns.DescriptionType.%(PlugInDescription.Identity)</_Parameter1>
+                <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
+                <_Parameter2>%(PlugInDescription.Value)</_Parameter2>
+            </AssemblyAttribute>
+        </ItemGroup>
+    </Target>
+
+    <Target Name="BuildPlugInIcon" BeforeTargets="AssignTargetPaths" DependsOnTargets="WriteIconTones" Condition="'$(TargetExt)' == '.rhp' and '$(DesignTimeBuild)' != 'true'" Inputs="$(MSBuildAllProjects);$(_PlugInMark);$(_IconDir)plugin.css" Outputs="$(_PlugInTonedMark);$(_PlugInAssetDir)$(_PlugInIcon);$(_PlugInPackageIcon)">
+        <Error Condition="!Exists('$(_PlugInMark)')" Text="$(MSBuildProjectName) mark $(_PlugInMark) is missing" />
+        <MakeDir Directories="$(_PlugInAssetDir)" />
+        <Exec Command="usvg --stylesheet &quot;$(_IconDir)plugin.css&quot; &quot;$(_PlugInMark)&quot; &quot;$(_PlugInTonedMark)&quot;" LogStandardErrorAsError="true" />
+        <Exec Command="svg_to_ico -i &quot;$(_PlugInTonedMark)&quot; -o &quot;$(_PlugInAssetDir)$(_PlugInIcon)&quot; @(_PlugInIconFrame->'-s %(Identity)', ' ')" LogStandardErrorAsError="true" />
+        <Exec Command="resvg -w 64 &quot;$(_PlugInTonedMark)&quot; &quot;$(_PlugInPackageIcon)&quot;" LogStandardErrorAsError="true" />
+        <ItemGroup>
+            <None Include="$(_PlugInPackageIcon)" CopyToPublishDirectory="PreserveNewest" />
+            <FileWrites Include="$(_PlugInTonedMark);$(_PlugInAssetDir)$(_PlugInIcon);$(_PlugInPackageIcon)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="ListPlugInShells">
+        <ItemGroup>
+            <PlugInShell Include="$(PlugInShell)" Sources="$(GeneratedAssemblyInfoFile)" References="@(IntermediateAssembly)" Resources="$(_PlugInAssetDir)$(_PlugInIcon)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="BuildPlugInShells" AfterTargets="CoreCompile" DependsOnTargets="ListPlugInShells" Condition="'$(TargetExt)' == '.rhp' and '$(DesignTimeBuild)' != 'true'" Inputs="%(PlugInShell.Sources);%(PlugInShell.References);%(PlugInShell.Resources);@(ReferencePath);@(Analyzer);@(EditorConfigFiles);$(MSBuildAllProjects)" Outputs="%(PlugInShell.FullPath)">
+        <Csc Sources="%(PlugInShell.Sources);$(TargetFrameworkMonikerAssemblyAttributesPath)" References="@(ReferencePath);%(PlugInShell.References)" Resources="%(PlugInShell.Resources)" Analyzers="@(Analyzer)" AnalyzerConfigFiles="@(EditorConfigFiles)" OutputAssembly="%(PlugInShell.FullPath)" TargetType="Library" LangVersion="$(LangVersion)" Nullable="$(Nullable)" Deterministic="true" Optimize="true" NoConfig="true" NoStandardLib="true" NoLogo="true" DisabledWarnings="$(NoWarn)" TreatWarningsAsErrors="$(TreatWarningsAsErrors)" ToolExe="$(CscToolExe)" ToolPath="$(CscToolPath)" UseSharedCompilation="$(UseSharedCompilation)" />
+        <ItemGroup>
+            <FileWrites Include="@(PlugInShell)" />
+            <ContentWithTargetPath Include="@(PlugInShell)" TargetPath="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         </ItemGroup>
     </Target>
 </Project>

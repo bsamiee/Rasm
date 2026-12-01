@@ -4,63 +4,23 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Rhino Plug-In">
-        <_PlugInAssetDir>$(IntermediateOutputPath)PlugInAssets/</_PlugInAssetDir>
-        <_PlugInMark>icons/mark.svg</_PlugInMark>
-        <_PlugInTonedMark>$(_PlugInAssetDir)mark.svg</_PlugInTonedMark>
-        <_PlugInPackageIcon>$(_PlugInAssetDir)icon.png</_PlugInPackageIcon>
-        <_PlugInIcon>PlugIn.ico</_PlugInIcon>
+    <PropertyGroup Label="Toolbars">
         <_PlugInRui>$(IntermediateOutputPath)$(TargetName).rui</_PlugInRui>
         <_PlugInRuiReferences>$(IntermediateOutputPath)$(TargetName).rui.rsp</_PlugInRuiReferences>
         <_PlugInRuiStamp>$(IntermediateOutputPath)$(TargetName).rui.stamp</_PlugInRuiStamp>
-        <PlugInBody>lib/$(TargetName).dll</PlugInBody>
-        <PlugInShell>$(_PlugInAssetDir)$(TargetFileName)</PlugInShell>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rhino Plug-In">
-        <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute"><_Parameter1>$(PlugInId)</_Parameter1></AssemblyAttribute>
+    <ItemGroup Label="Toolbars">
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" OutputItemType="RuiWriter" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
-        <PlugInDescription Include="Organization" Exclude="@(PlugInDescription)" Value="$(Authors)" />
-        <PlugInDescription Include="WebSite" Exclude="@(PlugInDescription)" Value="$(PackageProjectUrl)" />
+    </ItemGroup>
+
+    <ItemGroup Label="Yak Package">
         <None Update="manifest.yml" CopyToPublishDirectory="PreserveNewest" />
-        <None Include="@(IntermediateAssembly)" TargetPath="$(PlugInBody)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
-        <_PlugInIconFrame Include="256;48;32;24;16" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="AddPlugInDescriptions" AfterTargets="GetAssemblyAttributes">
-        <ItemGroup>
-            <AssemblyAttribute Include="@(PlugInDescription->'Rhino.PlugIns.PlugInDescriptionAttribute')" RemoveMetadata="Value">
-                <_Parameter1>Rhino.PlugIns.DescriptionType.%(PlugInDescription.Identity)</_Parameter1>
-                <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
-                <_Parameter2>%(PlugInDescription.Value)</_Parameter2>
-            </AssemblyAttribute>
-        </ItemGroup>
-    </Target>
-
-    <Target Name="BuildPlugInIcon" BeforeTargets="AssignTargetPaths" DependsOnTargets="WriteIconTones" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(MSBuildAllProjects);$(_PlugInMark);$(_IconDir)plugin.css" Outputs="$(_PlugInTonedMark);$(_PlugInAssetDir)$(_PlugInIcon);$(_PlugInPackageIcon)">
-        <Error Condition="!Exists('$(_PlugInMark)')" Text="$(MSBuildProjectName) mark $(_PlugInMark) is missing" />
-        <MakeDir Directories="$(_PlugInAssetDir)" />
-        <Exec Command="usvg --stylesheet &quot;$(_IconDir)plugin.css&quot; &quot;$(_PlugInMark)&quot; &quot;$(_PlugInTonedMark)&quot;" LogStandardErrorAsError="true" />
-        <Exec Command="svg_to_ico -i &quot;$(_PlugInTonedMark)&quot; -o &quot;$(_PlugInAssetDir)$(_PlugInIcon)&quot; @(_PlugInIconFrame->'-s %(Identity)', ' ')" LogStandardErrorAsError="true" />
-        <Exec Command="resvg -w 64 &quot;$(_PlugInTonedMark)&quot; &quot;$(_PlugInPackageIcon)&quot;" LogStandardErrorAsError="true" />
-        <ItemGroup>
-            <None Include="$(_PlugInPackageIcon)" CopyToPublishDirectory="PreserveNewest" />
-            <PlugInDescription Include="Icon" Value="$(_PlugInIcon)" />
-            <FileWrites Include="$(_PlugInTonedMark);$(_PlugInAssetDir)$(_PlugInIcon);$(_PlugInPackageIcon)" />
-        </ItemGroup>
-    </Target>
-
-    <Target Name="BuildPlugInShell" AfterTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(IntermediateAssembly);@(ReferencePath);@(Analyzer);@(EditorConfigFiles);$(GeneratedAssemblyInfoFile);$(_PlugInAssetDir)$(_PlugInIcon);$(MSBuildAllProjects)" Outputs="$(PlugInShell)">
-        <Csc Sources="$(GeneratedAssemblyInfoFile);$(TargetFrameworkMonikerAssemblyAttributesPath)" References="@(ReferencePath);@(IntermediateAssembly)" Analyzers="@(Analyzer)" AnalyzerConfigFiles="@(EditorConfigFiles)" Resources="$(_PlugInAssetDir)$(_PlugInIcon)" OutputAssembly="$(PlugInShell)" TargetType="Library" LangVersion="$(LangVersion)" Nullable="$(Nullable)" Deterministic="true" Optimize="true" NoConfig="true" NoStandardLib="true" NoLogo="true" DisabledWarnings="$(NoWarn)" TreatWarningsAsErrors="$(TreatWarningsAsErrors)" ToolExe="$(CscToolExe)" ToolPath="$(CscToolPath)" UseSharedCompilation="$(UseSharedCompilation)" />
-        <ItemGroup>
-            <FileWrites Include="$(PlugInShell)" />
-            <ContentWithTargetPath Include="$(PlugInShell)" TargetPath="$(TargetFileName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-        </ItemGroup>
-    </Target>
 
     <Target Name="BuildPlugInRui" AfterTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(IntermediateAssembly);@(ReferenceCopyLocalPaths);@(ReferencePath);@(RuiWriter);$(MSBuildAllProjects)" Outputs="$(_PlugInRuiStamp)">
         <WriteLinesToFile File="$(_PlugInRuiReferences)" Lines="@(ReferenceCopyLocalPaths->WithMetadataValue('Extension', '.dll')->'%(FullPath)');@(ReferencePath->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />

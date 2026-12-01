@@ -67,7 +67,7 @@ Rhino plug-ins draw on transparency in Rhino 9's toolbar language, Open Color gr
 - Strokes stay heavier than the 0.5-unit outlines of Rhino's own command glyphs, a third of a pixel at a 24 px button
 - Command faces take their typed key as file name (`Lancet.svg`), and toolbars fall back to the mark for a command with none
 - Linework paints `RhinoIconColor` in light and `RhinoIconDarkColor` in dark, and `RhinoIconPart` rows fill and outline one class each in both themes
-- Each master paints into a `<stem>.svg` and `<stem>_darkmode.svg` resource, the pair Rhino's asset system and `.rui` writer read
+- Each `icons/` master of a plug-in, and each `RhinoIcon` item of a library, paints into a `<stem>.svg` and `<stem>_darkmode.svg` resource, the pair Rhino's asset system and `.rui` writer read
 - `IconResource.PlugIn` reads the `mark.svg` pair for license, splash, and toolbar art
 - Forms that cannot switch theme paint the mark in `RhinoPlugInIconColor`, a mid-tone clearing 3:1 on Settings backgrounds `#ffffff` and `#212121`
 - Plug-in icons are `PlugIn.ico`, a full-frame mid-tone mark as one PNG frame each at 16, 24, 32, 48, and 256 px, each size RhinoCommon snaps a `DescriptionType.Icon` read to

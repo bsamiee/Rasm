@@ -1,4 +1,6 @@
 <Project>
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
     <PropertyGroup Label="Rhino Host">
         <RhinoHost>true</RhinoHost>
     </PropertyGroup>
@@ -8,9 +10,6 @@
     <PropertyGroup Label="Rhino Product">
         <TargetExt>.rhp</TargetExt>
         <PlatformTarget>AnyCPU</PlatformTarget> <!-- Rhino on each platform and the RUI writer on the building machine load one assembly, so a runtime identifier never narrows it -->
-        <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
         <IsPublishable>true</IsPublishable>
-        <CopyBuildOutputToOutputDirectory>false</CopyBuildOutputToOutputDirectory>
-        <CopyBuildOutputToPublishDirectory>false</CopyBuildOutputToPublishDirectory>
     </PropertyGroup>
 </Project>
