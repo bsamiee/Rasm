@@ -1,4 +1,3 @@
-using System.Numerics;
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
 using Rasm.Imaging;
@@ -136,7 +135,9 @@ internal static class Sorting {
             spans: static (state, spans) => (
                 from keys in state.Scope.Scratch(state.Extent)
                 from _ in state.Scope.Dispatch(
-                    Terms.Empty.Vector(spans.Metric.Axis).Styled(spans.Style).Vector(spans.Working.Luminance).Pair(new Vector2(spans.Low, spans.High)).Flag(spans.Direction.Descending).Called(Calls.Named(spans)),
+                    Terms.Of(new SpansTerms {
+                        Axis = spans.Metric.Axis, Style = spans.Style.Terms, Luminance = spans.Working.Luminance, Low = spans.Low, High = spans.High, Descending = spans.Direction.Descending.Flag,
+                    }).Called(Calls.Named(spans)),
                     keys, [state.Input])
                 from sorted in state.Scope.Execute(new SpanSort(state.Extent), [state.Input, keys], [state.Destination])
                 select sorted).Bracket(),

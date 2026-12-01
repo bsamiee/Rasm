@@ -14,42 +14,7 @@ namespace Rasm.Metal.PerformanceShaders;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct SampleRegion(int Left, int Top, int Right, int Bottom) {
-    internal static SampleRegion Of(Rectangle region) => new(region.Left, region.Top, region.Right, region.Bottom);
-
-    internal static SampleRegion Of(PixelExtent extent, Option<Rectangle> region = default) =>
-        new Rectangle(0, 0, extent.Width, extent.Height) switch { var frame => Of(Rectangle.Intersect(region.IfNone(frame), frame)) };
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct LuminanceSamples(Vector4 Weights, SampleRegion Region, float Floor, uint Greatest, uint Logarithmic, uint Stored) {
-    internal static LuminanceSamples Of(SampleRegion region, Option<Gamut> working) =>
-        new(new Vector4(working.Map(static gamut => gamut.Luminance).IfNone(Vector3.Zero), 0f), region, FrameStatistic.Floor, working.IsNone ? 1u : 0u, Logarithmic: 0u, Stored: 0u);
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct ColorSamples(SampleRegion Region, uint Stored);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct MeteringSamples(SampleRegion Center, float Border, float Floor);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct ClippingSamples(float Level, uint Above);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct PaletteLabels(int Count);
-
 internal readonly record struct LightingSample;
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct LightingGradients(Vector4 Weights, SampleRegion Region, float Floor, uint Steepest);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct LightingLevels(Vector4 Weights, SampleRegion Region, float Floor);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct LightingBand(Vector4 Weights, SampleRegion Region, float Floor, int Low, int High, uint Placed, uint Lifted);
 
 internal sealed record LuminanceBand(float Low, float High, bool Placed, bool Lifted) {
     internal static LuminanceBand Key { get; } = new(0.85f, 1f, Placed: false, Lifted: false);
@@ -113,6 +78,14 @@ internal static class Statistics {
 
     private static PixelExtent Strip(int width, int height) => PixelExtent.Validated(width, height).ThrowIfFail();
 
+    internal static SampleRegion Region(Rectangle region) => new() { Left = region.Left, Top = region.Top, Right = region.Right, Bottom = region.Bottom };
+
+    internal static SampleRegion Region(PixelExtent extent, Option<Rectangle> region = default) =>
+        new Rectangle(0, 0, extent.Width, extent.Height) switch { var frame => Region(Rectangle.Intersect(region.IfNone(frame), frame)) };
+
+    internal static LuminanceSamples Luminance(SampleRegion region, Option<Gamut> working) =>
+        new() { Weights = working.Map(static gamut => gamut.Luminance).IfNone(Vector3.Zero), Region = region, Floor = FrameStatistic.Floor, Greatest = working.IsNone.Flag };
+
     private static int Clusters(int size) => int.Clamp(size, 1, CoreImage.Filters.MaximumClusters);
 
     // --- [ENCODING]
@@ -122,13 +95,13 @@ internal static class Statistics {
         from written in destination.Colored
         from encoded in measurement.Switch<Target, IO<Unit>>(new Target(scope, source, destination, extent),
             luminance: static (target, luminance) => Summarize(target, luminance.Statistic, luminance.Working),
-            percentiles: static (target, percentiles) => Rank(target, LuminanceSamples.Of(SampleRegion.Of(target.Extent), percentiles.Working), [percentiles.Low, percentiles.High]),
+            percentiles: static (target, percentiles) => Rank(target, Luminance(Region(target.Extent), percentiles.Working), [percentiles.Low, percentiles.High]),
             metering: static (target, metering) => Meter(target, metering.Meter, metering.Working),
             scope: static (target, scope) => Count(target, scope.Kind),
             clipping: Clip,
             palette: static (target, palette) =>
                 from sized in IO.lift(Fault.Unless(palette.Size > 0, ImagingReason.Range, palette.Size))
-                from clustered in Cluster(target, SampleRegion.Of(target.Extent, palette.Region), Clusters(palette.Size))
+                from clustered in Cluster(target, Region(target.Extent, palette.Region), Clusters(palette.Size))
                 select clustered,
             lighting: Light,
             patches: static (target, patches) => target.Dispatch(Tapped(patches), [target.Source]),
@@ -136,7 +109,7 @@ internal static class Statistics {
                 from reference in target.Scope.Image(comparison.Reference)
                 from compared in target.Scope.Execute(new FrameDifference(target.Extent), [target.Source, reference], [target.Destination])
                 select compared,
-            temperature: static (target, temperature) => Sum(target, new ColorSamples(SampleRegion.Of(target.Extent, temperature.Region), Stored: 0u), mean: false))
+            temperature: static (target, temperature) => Sum(target, new ColorSamples { Region = Region(target.Extent, temperature.Region) }, mean: false))
         select encoded;
 
     // --- [LEVELS]
@@ -145,11 +118,11 @@ internal static class Statistics {
         statistic.Quantile.Match(
             Some: rank => Rank(target, Samples(target.Extent, statistic, working), [rank]),
             None: () => statistic.PerChannel
-                ? Sum(target, new ColorSamples(SampleRegion.Of(target.Extent), Stored: 0u), mean: true)
+                ? Sum(target, new ColorSamples { Region = Region(target.Extent) }, mean: true)
                 : Sum(target, Samples(target.Extent, statistic, working), mean: true));
 
     private static LuminanceSamples Samples(PixelExtent extent, FrameStatistic statistic, Gamut working) =>
-        LuminanceSamples.Of(SampleRegion.Of(extent), working) with { Logarithmic = statistic.Logarithmic ? 1u : 0u };
+        Luminance(Region(extent), working) with { Logarithmic = statistic.Logarithmic.Flag };
 
     private static IO<Unit> Rank(Target target, LuminanceSamples samples, Seq<float> ranks) =>
         (from levels in target.Scratch
@@ -169,10 +142,11 @@ internal static class Statistics {
             from levels in target.Scratch
             from bounds in target.Scope.Scratch(Bounds)
             from weighted in target.Scratch
-            from sampled in target.Scope.Dispatch(LuminanceSamples.Of(SampleRegion.Of(window), working), levels, [target.Source])
+            from sampled in target.Scope.Dispatch(Luminance(Region(window), working), levels, [target.Source])
             from ranked in target.Scope.Execute(new Quantiles(target.Extent, [meter.Low, meter.High]), [levels], [bounds])
             from metered in target.Scope.Dispatch(
-                new MeteringSamples(SampleRegion.Of(Rectangle.Inflate(window, -window.Width / 4, -window.Height / 4)), 1f - meter.Center, FrameStatistic.Floor), weighted, [levels, bounds])
+                new MeteringSamples { Center = Region(Rectangle.Inflate(window, -window.Width / 4, -window.Height / 4)), Border = 1f - meter.Center, Floor = FrameStatistic.Floor },
+                weighted, [levels, bounds])
             from summed in target.Scope.Execute(new WeightedSums(target.Extent, 1, Mean: true), [weighted], [target.Destination])
             select summed).Bracket();
     }
@@ -180,8 +154,8 @@ internal static class Statistics {
     private static IO<Unit> Clip(Target target, Measurement.Clipping clipping) =>
         (from below in target.Scratch
          from above in target.Scratch
-         from lowered in target.Scope.Dispatch(new ClippingSamples(clipping.Levels.Low, Above: 0u), below, [target.Source])
-         from raised in target.Scope.Dispatch(new ClippingSamples(clipping.Levels.High, Above: 1u), above, [target.Source])
+         from lowered in target.Scope.Dispatch(new ClippingSamples { Level = clipping.Levels.Low, Above = false.Flag }, below, [target.Source])
+         from raised in target.Scope.Dispatch(new ClippingSamples { Level = clipping.Levels.High, Above = true.Flag }, above, [target.Source])
          from counted in target.Scope.Execute(new WeightedSums(target.Extent, 2, Mean: false), [below, above], [target.Destination])
          select counted).Bracket();
 
@@ -198,11 +172,15 @@ internal static class Statistics {
     }
 
     private static Call Placed(Scope kind, PixelExtent plot) =>
-        kind.Switch(Terms.Empty.Signed(plot.Width).Signed(plot.Height),
-            histogram: static (terms, histogram) => terms.Vector(histogram.Working.Luminance).Signed(histogram.BinsPerStop).Signed(histogram.TopStop).Called(Calls.Named(histogram)),
-            waveform: static (terms, waveform) => terms.Vector(waveform.Working.Luminance).Called(Calls.Named(waveform)),
-            vectorscope: static (terms, vectorscope) => terms.Matrix(vectorscope.ToYpbpr).Scalar(vectorscope.Reach).Called(Calls.Named(vectorscope)),
-            chromaticity: static (terms, chromaticity) => terms.Matrix(chromaticity.Signal.Gamut.ToXyz).Flag(true).Transferred(chromaticity.Signal.Transfer).Called(Calls.Named(chromaticity, chromaticity.Signal.Transfer)));
+        kind.Switch(plot,
+            histogram: static (plot, histogram) => Terms.Of(new HistogramTerms {
+                Width = plot.Width, Height = plot.Height, Luminance = histogram.Working.Luminance, BinsPerStop = histogram.BinsPerStop, TopStop = histogram.TopStop,
+            }).Called(Calls.Named(histogram)),
+            waveform: static (plot, waveform) => Terms.Of(new WaveformTerms { Width = plot.Width, Height = plot.Height, Luminance = waveform.Working.Luminance }).Called(Calls.Named(waveform)),
+            vectorscope: static (plot, vectorscope) => Terms.Of(new VectorscopeTerms { Width = plot.Width, Height = plot.Height, ToYpbpr = vectorscope.ToYpbpr, Reach = vectorscope.Reach })
+                .Called(Calls.Named(vectorscope)),
+            chromaticity: static (plot, chromaticity) => Terms.Of(new ChromaticityTerms { Width = plot.Width, Height = plot.Height, ToXyz = chromaticity.Signal.Gamut.ToXyz })
+                .Record(Calls.Transferred(chromaticity.Signal.Transfer, inverted: true)).Called(Calls.Named(chromaticity, chromaticity.Signal.Transfer)));
 
     // --- [CLUSTERS]
 
@@ -213,11 +191,11 @@ internal static class Statistics {
          from labels in target.Scratch
          from seeds in target.Scope.Scratch(strip)
          from means in target.Scope.Scratch(strip)
-         from covered in target.Scope.Dispatch(new ColorSamples(region, Stored: 0u), colors, [target.Source])
-         from levelled in target.Scope.Dispatch(LuminanceSamples.Of(region, None), levels, [target.Source])
+         from covered in target.Scope.Dispatch(new ColorSamples { Region = region }, colors, [target.Source])
+         from levelled in target.Scope.Dispatch(Luminance(region, None), levels, [target.Source])
          from picked in target.Scope.Execute(new LevelPicks(target.Extent, count), [colors, levels], [seeds])
          from clustered in CoreImage.Filters.Cluster(target.Scope, colors, target.Extent, seeds, count, means)
-         from labelled in target.Scope.Dispatch(new PaletteLabels(count), labels, [colors, means])
+         from labelled in target.Scope.Dispatch(new PaletteLabels { Count = count }, labels, [colors, means])
          from gathered in target.Scope.Execute(new ClusterMoments(target.Extent, count), [colors, labels], [target.Destination])
          select gathered).Bracket();
 
@@ -236,11 +214,11 @@ internal static class Statistics {
             from palette in target.Scope.Scratch(Strip(clusters, 2))
             let whole = new Target(target.Scope, sample, ranks, bound)
             from shrunk in target.Scope.Dispatch(new LightingSample(), sample, [target.Source])
-            from ranked in Rank(whole, LuminanceSamples.Of(SampleRegion.Of(regions.Subject), lighting.Working), LuminanceBand.Ranks)
+            from ranked in Rank(whole, Luminance(Region(regions.Subject), lighting.Working), LuminanceBand.Ranks)
             from parts in Parts(lighting.Working, regions).TraverseM(call => Part(whole, call, ranks)).As()
             from summed in target.Scope.Execute(new WeightedSums(bound, parts.Count, Mean: false), parts, [sums])
             from extreme in Extreme(whole with { Destination = steepest }, lighting.Working, regions.Subject)
-            from clustered in Cluster(whole with { Destination = palette }, SampleRegion.Of(regions.Subject), clusters)
+            from clustered in Cluster(whole with { Destination = palette }, Region(regions.Subject), clusters)
             from first in target.Scope.Copy(sums, target.Destination, new Rectangle(0, 0, Steepest, 1), Point.Empty)
             from second in target.Scope.Copy(steepest, target.Destination, new Rectangle(0, 0, 1, 1), new Point(Steepest, 0))
             from third in target.Scope.Copy(ranks, target.Destination, new Rectangle(0, 0, LuminanceBand.Ranks.Count, 1), new Point(Steepest + 1, 0))
@@ -248,14 +226,15 @@ internal static class Statistics {
             select unit).Bracket();
     }
 
-    private static Seq<Call> Parts(Gamut working, LightingRegions regions) {
-        (Vector4 weights, SampleRegion subject) = (new Vector4(working.Luminance, 0f), SampleRegion.Of(regions.Subject));
-        return Kernels.Of(new LightingGradients(weights, subject, FrameStatistic.Floor, Steepest: 0u))
-            .Cons(regions.Items.Map(region => Kernels.Of(new LightingLevels(weights, SampleRegion.Of(region), FrameStatistic.Floor))))
-            + LuminanceBand.Items.Map(band => Kernels.Of(new LightingBand(
-                weights, subject, FrameStatistic.Floor, LuminanceBand.Places[band.Low], LuminanceBand.Places[band.High], band.Placed ? 1u : 0u, band.Lifted ? 1u : 0u)))
-            + Seq(Kernels.Of(LuminanceSamples.Of(subject, working) with { Logarithmic = 1u }));
-    }
+    private static Seq<Call> Parts(Gamut working, LightingRegions regions) =>
+        new LightingLevels { Weights = working.Luminance, Region = Region(regions.Subject), Floor = FrameStatistic.Floor } switch {
+            var subject => Kernels.Of(new LightingGradients { Levels = subject })
+                .Cons(regions.Items.Map(region => Kernels.Of(subject with { Region = Region(region) })))
+                + LuminanceBand.Items.Map(band => Kernels.Of(new LightingBand {
+                    Levels = subject, Low = LuminanceBand.Places[band.Low], High = LuminanceBand.Places[band.High], Placed = band.Placed.Flag, Lifted = band.Lifted.Flag,
+                }))
+                + Seq(Kernels.Of(Luminance(subject.Region, working) with { Logarithmic = true.Flag })),
+        };
 
     private static IO<MPSImage> Part(Target sample, Call call, MPSImage ranks) =>
         from values in sample.Scratch
@@ -265,7 +244,7 @@ internal static class Statistics {
     private static IO<Unit> Extreme(Target sample, Gamut working, Rectangle subject) =>
         (from slopes in sample.Scratch
          from sampled in sample.Scope.Dispatch(
-             new LightingGradients(new Vector4(working.Luminance, 0f), SampleRegion.Of(subject), FrameStatistic.Floor, Steepest: 1u), slopes, [sample.Source])
+             new LightingGradients { Levels = new LightingLevels { Weights = working.Luminance, Region = Region(subject), Floor = FrameStatistic.Floor }, Steepest = true.Flag }, slopes, [sample.Source])
          from bounded in sample.Scope.Execute(new Quantiles(sample.Extent, [1f]), [slopes], [sample.Destination])
          select bounded).Bracket();
 
@@ -279,10 +258,9 @@ internal static class Statistics {
             (Vector2.Distance(quad.TopLeft, quad.BottomLeft) + Vector2.Distance(quad.TopRight, quad.BottomRight)) / 2f);
         Vector2 taps = Vector2.Max(Vector2.One, Vector2.Round(patches.Placement.Footprint * sides / new Vector2(chart.Columns, chart.Rows), MidpointRounding.ToEven));
         return patches.Placement.Switch(
-            Terms.Empty.Matrix(quad.Homography).Signed(chart.Columns).Signed(chart.Rows).Signed((int)taps.X).Signed((int)taps.Y).Pair(sides),
-            flat: static (terms, _) => terms,
-            latLong: static (terms, panorama) =>
-                terms.Vector(new Vector4(panorama.View.Rotation.X, panorama.View.Rotation.Y, panorama.View.Rotation.Z, panorama.View.Rotation.W)).Projected(panorama.Lens))
+                new PatchesTerms { Homography = quad.Homography, Columns = chart.Columns, Rows = chart.Rows, TapsAcross = (int)taps.X, TapsDown = (int)taps.Y, Sides = sides },
+                flat: static (terms, _) => Terms.Of(terms),
+                latLong: static (terms, panorama) => Terms.Of(new PatchesLatLongTerms { Patches = terms, Rotation = panorama.View.Rotation, Lens = panorama.Lens.Terms }))
             .Called(Calls.Named(patches, patches.Placement));
     }
 

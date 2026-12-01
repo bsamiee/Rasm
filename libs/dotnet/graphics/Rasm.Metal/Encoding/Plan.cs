@@ -1,5 +1,6 @@
 using Metal;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
@@ -81,6 +82,7 @@ internal static class Plan {
             PixelPass.Image image => new PixelPass.Positional(new PixelPass.Data(image.Source), new PositionalOperation.Premultiply()),
             PixelPass.Point { Transform.Steps.IsEmpty: true } point => Resolved(point.Input),
             PixelPass.Positional { Operation: PositionalOperation.Unpremultiply, Input: PixelPass.Positional { Operation: PositionalOperation.Premultiply } premultiplied } => Resolved(premultiplied.Input),
+            PixelPass.Sorted { Order: SortOrder.Spans { Direction.Transposed: true } spans } sorted => spans.Pass(sorted.Input),
             PixelPass.Quantized { Scheme: QuantizationScheme.Jpeg { Encoding: not Transfer.Linear } jpeg } quantized => new PixelPass.Point(
                 new PixelPass.Quantized(new PixelPass.Point(quantized.Input, jpeg.Encoding.Encode), jpeg with { Encoding = new Transfer.Linear() }), jpeg.Encoding.Decode),
             _ => pass,

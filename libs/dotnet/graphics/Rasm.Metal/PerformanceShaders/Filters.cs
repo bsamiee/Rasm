@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using Metal;
 using MetalPerformanceShaders;
@@ -19,42 +18,15 @@ namespace Rasm.Metal.PerformanceShaders;
 
 internal readonly record struct BloomWeights;
 
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct BloomDownsample(uint Weighted);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct BloomMerge(float Fine, float Coarse);
-
 internal readonly record struct GhostSources;
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct GhostCopies(int Pass, int Iterations, float Modulation);
 
 internal readonly record struct BokehMagnitude;
 
 internal readonly record struct BokehRadii;
 
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct ToneStops(float Spacing, int Slices);
-
 internal readonly record struct StructureTensor;
 
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct EdgeFold(uint Strongest, uint First);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct EdgeSeeds(float Threshold);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct OutlineDisparity(uint Orthographic);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct OutlineClaim(uint First);
-
 internal readonly record struct OutlineSeeds;
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct JumpFlood(int Step);
 
 internal sealed record Target(CommandScope Scope, MPSImage Source, MPSImage Destination, PixelExtent Extent) {
     internal IO<MPSTemporaryImage> Scratch => Scope.Scratch(Extent);
@@ -249,11 +221,11 @@ internal static class Filters {
         CommandScope scope, (PixelExtent Extent, MPSImage Finest, Seq<(PixelExtent Extent, MPSImage Image)> Levels) state, int level) =>
         from half in IO.lift(PixelExtent.Validated((state.Extent.Width + 1) / 2, (state.Extent.Height + 1) / 2))
         from coarse in scope.Scratch(half)
-        from reduced in scope.Dispatch(new BloomDownsample(level is 0 ? 1u : 0u), coarse, [state.Finest])
+        from reduced in scope.Dispatch(new BloomDownsample { Weighted = (level is 0).Flag }, coarse, [state.Finest])
         select (half, (MPSImage)coarse, state.Levels.Add((half, coarse)));
 
     private static IO<MPSImage> Merge(Target target, Seq<(PixelExtent Extent, MPSImage Image)> levels, int level, MPSImage coarse) {
-        BloomMerge weights = new(1f / (levels.Count - level + 1), (float)(levels.Count - level) / (levels.Count - level + 1));
+        BloomMerge weights = new() { Fine = 1f / (levels.Count - level + 1), Coarse = (float)(levels.Count - level) / (levels.Count - level + 1) };
         return level is 0
             ? target.Scope.Dispatch(weights, target.Destination, [target.Source, coarse]).Map(_ => target.Destination)
             : from finer in target.Scope.Scratch(levels[level - 1].Extent)
@@ -272,8 +244,8 @@ internal static class Filters {
                from placed in target.Scope.Dispatch(new GhostSources(), sources, [narrow, wide])
                from chained in toSeq(Range(1, ghosts.Iterations - 2)).Fold(
                    IO.pure(sources),
-                   (held, pass) => held.Bind(prior => target.Scope.Chain(target.Extent, prior, (read, write) => target.Scope.Dispatch(new GhostCopies(pass, ghosts.Iterations, ghosts.Modulation), write, [read]))))
-               from copied in target.Scope.Dispatch(new GhostCopies(ghosts.Iterations - 1, ghosts.Iterations, ghosts.Modulation), target.Destination, [chained])
+                   (held, pass) => held.Bind(prior => target.Scope.Chain(target.Extent, prior, (read, write) => target.Scope.Dispatch(new GhostCopies { Pass = pass, Iterations = ghosts.Iterations, Modulation = ghosts.Modulation }, write, [read]))))
+               from copied in target.Scope.Dispatch(new GhostCopies { Pass = ghosts.Iterations - 1, Iterations = ghosts.Iterations, Modulation = ghosts.Modulation }, target.Destination, [chained])
                select copied).Bracket();
 
     private static IO<Unit> Clear(Target target) =>
@@ -294,7 +266,7 @@ internal static class Filters {
          from strip in IO.lift(PixelExtent.Validated(2, 1))
          from extremes in target.Scope.Scratch(strip)
          from bounded in target.Scope.Encode(new MPSImageStatisticsMinAndMax(target.Scope.Device), radii, extremes)
-         from gathered in target.Dispatch(Terms.Empty.Iris(gather.Iris).Scalar((float)gather.Fringe).Called(Calls.Named(gather)), [target.Source, radii, extremes])
+         from gathered in target.Dispatch(Terms.Of(new BokehGatherTerms { Iris = gather.Iris.Terms, Fringe = (float)gather.Fringe }).Called(Calls.Named(gather)), [target.Source, radii, extremes])
          select gathered).Bracket();
 
     private static IO<MPSImage> Smooth(Target target, MPSImage radius, double sigma) =>
@@ -319,12 +291,13 @@ internal static class Filters {
             from stops in target.Scratch
             from slabs in target.Scope.Scratch(lattice.Grid, 2 * slices)
             from cells in target.Scope.Scratch(lattice.Grid)
-            from logged in target.Scope.Dispatch(LuminanceSamples.Of(SampleRegion.Of(target.Extent), tone.Working) with { Logarithmic = 1u, Stored = 1u }, levels, [target.Source])
+            from logged in target.Scope.Dispatch(Statistics.Luminance(Statistics.Region(target.Extent), tone.Working) with { Logarithmic = true.Flag, Stored = true.Flag }, levels, [target.Source])
             from bounded in target.Scope.Execute(new Quantiles(target.Extent, [0f, 1f]), [levels], [range])
-            from placed in target.Scope.Dispatch(new ToneStops(SliceSpacing, slices), stops, [target.Source, levels, range])
+            from placed in target.Scope.Dispatch(new ToneStops { Spacing = SliceSpacing, Slices = slices }, stops, [target.Source, levels, range])
             from splatted in target.Scope.Execute(lattice, [stops], [slabs, cells])
             from graded in target.Dispatch(
-                Terms.Empty.Scalar(tone.Highlights).Scalar(tone.Shadows).Scalar(tone.Detail).Signed(pitch).Scalar(Metering.MiddleGray).Called(Calls.Named(tone)), [target.Source, stops, slabs, cells])
+                Terms.Of(new LocalToneTerms { Highlights = tone.Highlights, Shadows = tone.Shadows, Detail = tone.Detail, Pitch = pitch, MiddleGray = Metering.MiddleGray }).Called(Calls.Named(tone)),
+                [target.Source, stops, slabs, cells])
             select graded).Bracket();
     }
 
@@ -341,7 +314,7 @@ internal static class Filters {
          })
          from means in Box(target, reach)
          from spreads in Box(target with { Source = squares }, reach)
-         from chosen in target.Dispatch(Terms.Empty.Signed(reach).Called(Calls.Named(quadrants)), [means, spreads])
+         from chosen in target.Dispatch(Terms.Of(new KuwaharaQuadrantsTerms { Reach = reach }).Called(Calls.Named(quadrants)), [means, spreads])
          select chosen).Bracket();
 
     private static IO<MPSTemporaryImage> Box(Target target, int reach) =>
@@ -375,7 +348,8 @@ internal static class Filters {
             from multiplied in target.Scope.Dispatch(new StructureTensor(), tensor, [horizontal, vertical])
             from smoothed in Blur(target with { Source = tensor, Destination = structure }, sectors.Uniformity, WrapMode.Clamp)
             from filtered in target.Dispatch(
-                Terms.Empty.Scalar((float)sectors.Radius).Scalar(sectors.Sharpness).Scalar(sectors.Eccentricity).Called(Calls.Named(sectors)), [target.Source, structure])
+                Terms.Of(new KuwaharaSectorsTerms { Radius = (float)sectors.Radius, Sharpness = sectors.Sharpness, Eccentricity = sectors.Eccentricity }).Called(Calls.Named(sectors)),
+                [target.Source, structure])
             select filtered).Bracket();
     }
 
@@ -386,14 +360,14 @@ internal static class Filters {
              IO.pure(Option<MPSTemporaryImage>.None),
              (held, kernel) => held.Bind(prior => Fold(target, kernel, edges.Operator.Strongest, prior)))
          from total in IO.lift(folded.ToFin(Fault.Of(ImagingReason.Empty, edges.Operator.Key)))
-         from scaled in target.Dispatch(Terms.Empty.Flag(edges.Operator.Strongest).Scalar(edges.Operator.Gain).Called(Calls.Named(edges)), [total])
+         from scaled in target.Dispatch(Terms.Of(new EdgeResponseTerms { Strongest = edges.Operator.Strongest.Flag, Gain = edges.Operator.Gain }).Called(Calls.Named(edges)), [total])
          select scaled).Bracket();
 
     private static IO<Option<MPSTemporaryImage>> Fold(Target target, ImageFilter.Convolution kernel, bool strongest, Option<MPSTemporaryImage> prior) =>
         from response in target.Scratch
         from convolved in Convolve(target with { Destination = response }, kernel)
         from total in target.Scope.Chain(target.Extent, response, (read, write) =>
-            target.Scope.Dispatch(new EdgeFold(strongest ? 1u : 0u, prior.IsNone ? 1u : 0u), write, [read, prior.IfNone(read)]))
+            target.Scope.Dispatch(new EdgeFold { Strongest = strongest.Flag, First = prior.IsNone.Flag }, write, [read, prior.IfNone(read)]))
         from freed in IO.lift(() => prior.Iter(static image => image.Free()))
         select Some(total);
 
@@ -402,9 +376,9 @@ internal static class Filters {
          from under in target.Scope.Image(Calls.Lit(lines.Under))
          from seeds in target.Scope.Scratch(target.Extent, 1)
          from distances in target.Scope.Scratch(target.Extent, 1)
-         from marked in target.Scope.Dispatch(new EdgeSeeds(lines.Threshold), seeds, [target.Source])
+         from marked in target.Scope.Dispatch(new EdgeSeeds { Threshold = lines.Threshold }, seeds, [target.Source])
          from measured in target.Scope.Encode(new MPSImageEuclideanDistanceTransform(target.Scope.Device), seeds, distances)
-         from drawn in target.Dispatch(Terms.Empty.Scalar(lines.Width).Scalar(lines.Floor).Called(Calls.Named(lines)), [distances, line, under])
+         from drawn in target.Dispatch(Terms.Of(new LinesTerms { Width = lines.Width, Floor = lines.Floor }).Called(Calls.Named(lines)), [distances, line, under])
          select drawn).Bracket();
 
     // --- [OUTLINES]
@@ -433,51 +407,56 @@ internal static class Filters {
             (held, source) => held.Bind(prior => target.Scope.Image(source.Guide).Bind(guide => Mark(target, outlines, source.Marks, guide, depth, prior))))
         from marks in IO.lift(found.ToFin(Fault.Of(ImagingReason.Empty, stroke.Sources.Count)))
         from claims in target.Scratch
-        from claimed in target.Scope.Dispatch(new OutlineClaim(state.Claims.IsNone ? 1u : 0u), claims, [marks, state.Claims.IfNone(marks)])
+        from claimed in target.Scope.Dispatch(new OutlineClaim { First = state.Claims.IsNone.Flag }, claims, [marks, state.Claims.IfNone(marks)])
         from freed in IO.lift(() => marks.Free())
         from seeds in target.Scratch
         from seeded in target.Scope.Dispatch(new OutlineSeeds(), seeds, [claims])
         from labels in Steps(target.Extent).Fold(
             IO.pure(seeds),
-            (held, step) => held.Bind(prior => target.Scope.Chain(target.Extent, prior, (read, write) => target.Scope.Dispatch(new JumpFlood(step), write, [read]))))
+            (held, step) => held.Bind(prior => target.Scope.Chain(target.Extent, prior, (read, write) => target.Scope.Dispatch(new JumpFlood { Step = step }, write, [read]))))
         from light in target.Scope.Image(Calls.Lit(stroke.Color))
         from taper in stroke.Width.Taper.Traverse(near => target.Scope.Image(near.Taper)).As()
         from layer in target.Scope.Chain(target.Extent, labels, (read, write) =>
             target.Scope.Dispatch(
-                Widths(Terms.Empty.Scalar(stroke.Alignment).Flag(state.Layer.IsNone), stroke.Width).Called(Calls.Named(outlines)), write,
+                Terms.Of(Widths(stroke, state.Layer.IsNone)).Called(Calls.Named(outlines)), write,
                 [read, claims, light, taper.IfNone(light), state.Layer.Match(Some: static held => (MPSImage)held, None: () => light)]))
         from replaced in IO.lift(() => (state.Claims.ToSeq() + state.Layer.ToSeq()).Iter(static image => image.Free()))
         select (Some(claims), Some(layer));
 
     private static IO<Option<MPSTemporaryImage>> Mark(Target target, ImageFilter.Outlines outlines, ContourMarks marks, MPSImage guide, MPSImage depth, Option<MPSTemporaryImage> prior) {
-        Terms terms = Terms.Empty.Flag(prior.IsNone);
+        uint first = prior.IsNone.Flag;
         MPSImage held = prior.Match(Some: static image => (MPSImage)image, None: () => depth);
         return
             from marked in target.Scratch
             from drawn in marks.Switch(
-                identity: ids => target.Scope.Dispatch(terms.Called(Calls.Named(outlines, ids)), marked, [guide, depth, held]),
-                silhouette: silhouette => Silhouette(target, outlines, silhouette, terms, guide, depth, held, marked),
-                crease: crease => target.Scope.Dispatch(terms.Scalar((float)double.Cos(crease.Angle)).Called(Calls.Named(outlines, crease)), marked, [guide, depth, held]))
+                identity: ids => target.Scope.Dispatch(Terms.Of(new OutlinesIdentityTerms { First = first }).Called(Calls.Named(outlines, ids)), marked, [guide, depth, held]),
+                silhouette: silhouette => Silhouette(target, outlines, silhouette, first, guide, depth, held, marked),
+                crease: crease => target.Scope.Dispatch(
+                    Terms.Of(new OutlinesCreaseTerms { First = first, Cosine = (float)double.Cos(crease.Angle) }).Called(Calls.Named(outlines, crease)), marked, [guide, depth, held]))
             from freed in IO.lift(() => prior.Iter(static image => image.Free()))
             select Some(marked);
     }
 
     private static IO<Unit> Silhouette(
-        Target target, ImageFilter.Outlines outlines, ContourMarks.Silhouette silhouette, Terms terms, MPSImage guide, MPSImage depth, MPSImage prior, MPSImage marked) =>
+        Target target, ImageFilter.Outlines outlines, ContourMarks.Silhouette silhouette, uint first, MPSImage guide, MPSImage depth, MPSImage prior, MPSImage marked) =>
         from disparity in target.Scratch
         from across in target.Scratch
         from down in target.Scratch
-        from inverted in target.Scope.Dispatch(new OutlineDisparity(silhouette.Lens is Projection.Orthographic ? 1u : 0u), disparity, [guide])
+        from inverted in target.Scope.Dispatch(new OutlineDisparity { Orthographic = (silhouette.Lens is Projection.Orthographic).Flag }, disparity, [guide])
         from swept in Convolve(target with { Source = disparity, Destination = across }, new ImageFilter.Convolution(3, 1, [1f, -2f, 1f], WrapMode.Clamp))
         from climbed in Convolve(target with { Source = disparity, Destination = down }, new ImageFilter.Convolution(1, 3, [1f, -2f, 1f], WrapMode.Clamp))
         from drawn in target.Scope.Dispatch(
-            terms.Scalar((float)(silhouette.Step * silhouette.Step)).Called(Calls.Named(outlines, silhouette)), marked, [disparity, depth, prior, across, down])
+            Terms.Of(new OutlinesSilhouetteTerms { First = first, StepSquared = (float)(silhouette.Step * silhouette.Step) }).Called(Calls.Named(outlines, silhouette)), marked,
+            [disparity, depth, prior, across, down])
         from freed in IO.lift(() => Seq(disparity, across, down).Iter(static image => image.Free()))
         select freed;
 
-    private static Terms Widths(Terms terms, ContourWidth width) =>
-        terms.Scalar((float)width.Pixels).Flag(width.Taper.IsSome).Scalar((float)width.Taper.Map(static taper => taper.Near).IfNone(0d)).Flag(width.World.IsSome) switch {
-            var sized => width.World.Match(Some: world => sized.Scalar((float)world.Meters).Camera(world.Camera), None: () => sized),
+    private static OutlinesTerms Widths(ContourLine stroke, bool first) =>
+        new OutlinesTerms {
+            Alignment = stroke.Alignment, First = first.Flag, Pixels = (float)stroke.Width.Pixels, HasTaper = stroke.Width.Taper.IsSome.Flag,
+            Near = (float)stroke.Width.Taper.Map(static taper => taper.Near).IfNone(0d), HasWorld = stroke.Width.World.IsSome.Flag,
+        } switch {
+            var terms => stroke.Width.World.Match(Some: world => terms with { Meters = (float)world.Meters, Camera = world.Camera.Terms }, None: () => terms),
         };
 
     private static Seq<int> Steps(PixelExtent extent) =>

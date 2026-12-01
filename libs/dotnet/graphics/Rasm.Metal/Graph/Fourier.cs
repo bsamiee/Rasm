@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
 using Rasm.Imaging;
@@ -13,12 +12,6 @@ using Rasm.Metal.PerformanceShaders;
 namespace Rasm.Metal.Graph;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct SpectralGain(int Width, int Height, float Exponent, float Scale);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct DiffractionLines(float Airy, float Circumradius, int Grid, int Width, int Height);
 
 internal sealed record PointSpreadProduct(PixelExtent Input, PixelExtent Spread, WrapMode Border) : GraphOperation {
     internal override Seq<TensorImage> Feeds => [new TensorImage(Input, 4), new TensorImage(Spread, 4)];
@@ -107,15 +100,17 @@ internal static class Fourier {
          from gains in scope.Scratch(half)
          from normals in IO.lift(Calls.Generated(new ProceduralField.Normals(spectral.Seed, None)).ToFin(Fault.Of(ImagingReason.Unsupported, Calls.Named(spectral))))
          from drawn in scope.Dispatch(normals, draws, [])
-         from shaped in scope.Dispatch(new SpectralGain(grid.Width, grid.Height, (float)spectral.Exponent, (float)spectral.Scale), gains, [])
+         from shaped in scope.Dispatch(new SpectralGain { Width = grid.Width, Height = grid.Height, Exponent = (float)spectral.Exponent, Scale = (float)spectral.Scale }, gains, [])
          from speckled in scope.Execute(new SpectralNoise(extent, grid, spectral.Density), [draws, gains], [destination])
          select speckled).Bracket();
 
     private static IO<Unit> Diffracted(CommandScope scope, PointSpread.Diffraction diffraction, PixelExtent extent, MPSImage destination) {
         (Arr<(float Wavelength, Vector3 Matching)> rows, int side) = (StandardObserver.Matching(diffraction.Working), 2 * Length((int.Max(extent.Width, extent.Height) + 1) / 2));
         Vector3 total = rows.Fold(Vector3.Zero, static (sum, row) => sum + row.Matching);
-        Call lines = Kernels.Of(new DiffractionLines((float)diffraction.Airy, (float)diffraction.Pupil.Circumradius, side, extent.Width, extent.Height));
-        Terms terms = lines.Terms.Texture(new Table.Texels([.. rows.Map(row => new Vector4(row.Matching / total, row.Wavelength))], rows.Count));
+        Terms terms = Terms.Of(bind => new DiffractionLines {
+            Airy = (float)diffraction.Airy, Circumradius = (float)diffraction.Pupil.Circumradius, Grid = side, Width = extent.Width, Height = extent.Height,
+            Matching = bind(new Table.Texels([.. rows.Map(row => new Vector4(row.Matching / total, row.Wavelength))], rows.Count)),
+        });
         return (
             from grid in IO.lift(PixelExtent.Validated(side, side))
             from half in IO.lift(PixelExtent.Validated((side / 2) + 1, side))
@@ -125,9 +120,9 @@ internal static class Fourier {
             from energy in scope.Scratch(half, 1)
             from swept in scope.Temporary(strip, 1)
             from sums in scope.Temporary(row, 1)
-            from opened in scope.Dispatch(Terms.Empty.Iris(diffraction.Pupil).Signed(side).Called(Calls.Named(diffraction, diffraction.Pupil)), pupil, [])
+            from opened in scope.Dispatch(Terms.Of(new DiffractionIrisTerms { Iris = diffraction.Pupil.Terms, Side = side }).Called(Calls.Named(diffraction, diffraction.Pupil)), pupil, [])
             from transformed in scope.Execute(new PupilEnergy(side), [pupil], [energy])
-            from drawn in scope.Dispatch(terms.Called(lines.Function), swept, [energy])
+            from drawn in scope.Dispatch(terms.Called(Calls.Named(default(DiffractionLines))), swept, [energy])
             from summed in scope.Encode(new MPSImageReduceColumnSum(scope.Device), swept, sums)
             from spread in scope.Dispatch(terms.Called(Calls.Named(diffraction)), destination, [energy, sums])
             select spread).Bracket();
