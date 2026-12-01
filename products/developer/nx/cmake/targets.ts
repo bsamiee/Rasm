@@ -168,7 +168,7 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
     const released = Option.isSome(cpack);
     return projected(member.root, 'cmake', tools, declared, anchor, {
         name: member.name,
-        tags: ['technology:cmake', ...(released ? tagged(context.nxJsonConfiguration) : []), ...head.confined.map((platform) => `os:${platform}`)],
+        tags: [...(member.compiled ? ['technology:cmake'] : []), ...(released ? tagged(context.nxJsonConfiguration) : []), ...head.confined.map((platform) => `os:${platform}`)],
         ...(released && { release: { version: { versionActions: `${plugin.name}/release/version-actions` } } }),
         ...(member.compiled && {
             namedInputs: {
