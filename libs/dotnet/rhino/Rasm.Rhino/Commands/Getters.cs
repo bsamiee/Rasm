@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.Viewport;
 using Rasm.Telemetry;
@@ -10,6 +11,7 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Input;
 using Rhino.Input.Custom;
+using Rhino.Runtime;
 
 namespace Rasm.Rhino.Commands;
 
@@ -105,6 +107,16 @@ public sealed record EntryRequest<TGetter, TValue, T>(string Prompt) : GetterReq
 public sealed record ObjectRequest<T>(string Prompt) : GetterRequest<GetObject, T>(Prompt) {
     public Option<int> Minimum { get; init; } = 1;
     public SelectionEnd End { get; init; } = new SelectionEnd.AtCount(1);
+}
+
+public sealed record EdgeSlide(bool Across, bool Absolute, double Smoothness, double Amount) {
+    internal RasmRhinoSlideDirection Direction => Across ? RasmRhinoSlideDirection.Across : RasmRhinoSlideDirection.Along;
+
+    internal RasmRhinoSlideOffsetMode OffsetMode => Absolute ? RasmRhinoSlideOffsetMode.Absolute : RasmRhinoSlideOffsetMode.Proportional;
+}
+
+public sealed record EdgeSlideRequest<TGeometry, T>(string Prompt, TGeometry Geometry, Seq<ComponentIndex> Components) : GetterRequest<GetPoint, T>(Prompt) where TGeometry : GeometryBase {
+    public EdgeSlide Slide { get; init; } = new(Across: true, Absolute: false, Smoothness: 0d, Amount: 0d);
 }
 
 public sealed record StageKit<TStage, TValue>(
@@ -343,6 +355,93 @@ public static class Getters {
          from filled in fill(list)
          from value in body(list)
          select value).Bracket();
+
+    // --- [SLIDES]
+
+    [SupportedOSPlatform("macos27.0")]
+    public static unsafe IO<T> Slide<TGeometry, T>(RhinoDoc doc, EdgeSlideRequest<TGeometry, T> request, Func<TGeometry, EdgeSlide, IO<T>> slid) where TGeometry : GeometryBase =>
+        (from tolerances in Tolerances.Read(doc, Space.Model)
+         from components in IO.lift(
+             from held in request.Geometry.Within(request.Components)
+             from sorted in Products.Each(held, (component, at) => (component.ComponentIndexType, request.Geometry) switch {
+                 (ComponentIndexType.MeshTopologyEdge or ComponentIndexType.SubdEdge, _) => Fin.Succ((Edge: Some(component.Index), Vertex: Option<int>.None)),
+                 (ComponentIndexType.MeshTopologyVertex or ComponentIndexType.SubdVertex, _) => Fin.Succ((Edge: Option<int>.None, Vertex: Some(component.Index))),
+                 (ComponentIndexType.MeshVertex, Mesh mesh) => Fin.Succ((Edge: Option<int>.None, Vertex: Some(mesh.TopologyVertices.TopologyVertexIndex(component.Index)))),
+                 (var kind, _) => Fault.Of(RhinoReason.Mismatched, kind, at),
+             })
+             select (Edges: sorted.Map(static row => row.Edge).Somes(), Vertices: sorted.Map(static row => row.Vertex).Somes()))
+         from slider in Products.Acquired(
+             Native.Call<nint>(request.Geometry.ObjectType, (_, made) => {
+                 fixed (int* edges = components.Edges.AsSpan(), vertices = components.Vertices.AsSpan()) {
+                     RasmRhinoStatus status = NativeMethods.rasm_rhino_modeling_edge_slider_create(
+                         (void*)Interop.NativeGeometryConstPointer(request.Geometry), edges, (nuint)components.Edges.Count, vertices, (nuint)components.Vertices.Count, tolerances.Absolute,
+                         (RasmRhinoEdgeSlider**)made);
+                     GC.KeepAlive(request.Geometry);
+                     return status;
+                 }
+             }),
+             held => Native.Call<Unit>(request.Geometry.ObjectType, (_, _) => {
+                 NativeMethods.rasm_rhino_modeling_edge_slider_destroy((RasmRhinoEdgeSlider*)held);
+                 return RasmRhinoStatus.Done;
+             }))
+         from value in Sliding(doc, request, slider, slid)
+         select value).Bracket();
+
+    [SupportedOSPlatform("macos27.0")]
+    private static IO<T> Sliding<TGeometry, T>(RhinoDoc doc, EdgeSlideRequest<TGeometry, T> request, nint slider, Func<TGeometry, EdgeSlide, IO<T>> slid) where TGeometry : GeometryBase =>
+        Point(
+            doc,
+            new PointRequest<T>(request.Prompt) {
+                Accept = request.Accept with {
+                    Nothing = request.Accept.Nothing | Some(new NothingEntry<T>(Some(string.Create(LocalText.Culture, $"{request.Slide.Amount}")), Committed(slider, request.Slide, slid))),
+                    Number = request.Accept.Number | Some<NumberEntry<T>>(new NumberEntry<T>.Plain(Zero: true, amount => Committed(slider, request.Slide with { Amount = amount }, slid))),
+                },
+                Options = request.Options + Seq(
+                    OptionSpecs.Of(nameof(EdgeSlide.Direction), OptionType.Toggle(new LabelPair(nameof(RasmRhinoSlideDirection.Along), nameof(RasmRhinoSlideDirection.Across))), request.Slide.Across,
+                        across => Sliding(doc, request with { Slide = request.Slide with { Across = across } }, slider, slid)),
+                    OptionSpecs.Of(nameof(EdgeSlide.OffsetMode), OptionType.Toggle(new LabelPair(nameof(RasmRhinoSlideOffsetMode.Proportional), nameof(RasmRhinoSlideOffsetMode.Absolute))), request.Slide.Absolute,
+                        absolute => Sliding(doc, request with { Slide = request.Slide with { Absolute = absolute } }, slider, slid)),
+                    OptionSpecs.Of(nameof(EdgeSlide.Smoothness), OptionType.Number(Some(0d), Some(1d)), request.Slide.Smoothness,
+                        smoothness => Sliding(doc, request with { Slide = request.Slide with { Smoothness = smoothness } }, slider, slid))),
+                Configure = request.Configure.Add(getter => request.Geometry switch {
+                    Mesh mesh => Products.Accepted(() => getter.Constrain(mesh, allowPickingPointOffObject: true)),
+                    SubD subd => Products.Acquired(Products.Of(() => Mesh.CreateFromSubD(subd))).Bind(limit => Products.Accepted(() => getter.Constrain(limit, allowPickingPointOffObject: true))),
+                    var other => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, other.ObjectType)),
+                }),
+                Handlers = [PointHandler.DynamicDraw(args =>
+                    (from picked in Picked(slider, request.Slide, args.CurrentPoint)
+                     from preview in Products.Acquired(picked.Match(Some: held => Slid<TGeometry>(slider, held.Slide), None: static () => IO.pure(Option<TGeometry>.None)))
+                     from drawn in IO.lift(() => {
+                         picked.Iter(held => args.Display.DrawPoint(held.At, AppearanceSettings.FeedbackColor));
+                         preview.Bind(static geometry => Optional(geometry as Mesh)).Iter(mesh => args.Display.DrawMeshWires(mesh, AppearanceSettings.FeedbackColor));
+                         preview.Bind(static geometry => Optional(geometry as SubD)).Iter(subd => args.Display.DrawSubDWires(subd, AppearanceSettings.FeedbackColor, thickness: 1f));
+                     })
+                     select drawn).Bracket())],
+            },
+            pick =>
+                from picked in Picked(slider, request.Slide, pick.Pick.Point)
+                from slide in IO.lift(picked.Map(static held => held.Slide).ToFin(Fault.Of(RhinoReason.Declined, pick.Pick.Point)))
+                from value in Committed(slider, slide, slid)
+                select value);
+
+    [SupportedOSPlatform("macos27.0")]
+    private static unsafe IO<Option<(Point3d At, EdgeSlide Slide)>> Picked(nint slider, EdgeSlide slide, Point3d point) =>
+        Native.Find<RasmRhinoEdgeSliderPick>(point, (_, pick) => NativeMethods.rasm_rhino_modeling_edge_slider_pick_read((RasmRhinoEdgeSlider*)slider, point, slide.Direction, pick))
+            .Map(found => found.Filter(pick => slide.Absolute || pick.edge_length > 0d).Map(pick => (At: pick.point, Slide: slide with {
+                Amount = double.CopySign(slide.Absolute ? pick.offset : pick.offset / pick.edge_length, pick.side is RasmRhinoSlideSide.Positive ? 1d : -1d),
+            })));
+
+    [SupportedOSPlatform("macos27.0")]
+    private static unsafe IO<Option<TGeometry>> Slid<TGeometry>(nint slider, EdgeSlide slide) where TGeometry : GeometryBase =>
+        Native.Find<nint>(slide, (_, made) => NativeMethods.rasm_rhino_modeling_edge_slider_slide((RasmRhinoEdgeSlider*)slider, slide.Direction, slide.OffsetMode, slide.Amount, slide.Smoothness, (void**)made))
+            .Bind(found => found.Traverse(address => Products.Of(() => Interop.CreateFromNativePointer(address)).Bind(made => IO.lift(Conversions.Cast<TGeometry>(made)))).As());
+
+    [SupportedOSPlatform("macos27.0")]
+    private static IO<T> Committed<TGeometry, T>(nint slider, EdgeSlide slide, Func<TGeometry, EdgeSlide, IO<T>> slid) where TGeometry : GeometryBase =>
+        from found in Slid<TGeometry>(slider, slide)
+        from geometry in IO.lift(found.ToFin(Fault.Of(RhinoReason.Declined, slide)))
+        from value in slid(geometry, slide)
+        select value;
 
     // --- [STAGES]
 
