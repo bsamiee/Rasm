@@ -319,7 +319,7 @@ auto DefinedWidget::GumballHack(const CRhinoDoc&, CRhinoGumball& gumball, bool) 
     const auto at = [values](std::size_t first) { return ON_3dVector{values[first].current, values[first + 1U].current, values[first + 2U].current}; };
     const ON_Plane plane{ON_3dPoint{at(0U)}, at(3U), at(6U)};
     std::array<ON_3dPoint, 8> corners{};
-    if (!plane.IsValid() || !display::bounds_of(*shown->list, std::nullopt).GetCorners(corners.data())) {
+    if (!plane.IsValid() || !display::bounds_of(*shown->list, std::nullopt, display::Clock::now()).GetCorners(corners.data())) {
         return false;
     }
     const ON_BoundingBox local = std::ranges::fold_left(corners, ON_BoundingBox::EmptyBoundingBox, [&plane](ON_BoundingBox box, const ON_3dPoint& corner) {

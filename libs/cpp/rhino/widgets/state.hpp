@@ -153,18 +153,18 @@ public:
                  std::views::indices(static_cast<std::uint32_t>(list.rows.parts.size())) | std::views::filter([&](std::uint32_t index) { return takes(list, inputs, index); })) {
                 display::mark(list, part, {.selected = this->IsSelected() != 0, .locked = false});
             }
-            display::draw(list, *shown->state, pipeline, selection_of(list));
+            display::draw(list, *shown->state, pipeline, selection_of(list), display::Clock::now());
         }
     }
 
     auto BoundingBox() const -> ON_BoundingBox override {
         const std::optional<grips::Shown> shown = this->shown();
-        return shown ? display::bounds_of(*shown->list, std::nullopt) : ON_BoundingBox::EmptyBoundingBox;
+        return shown ? display::bounds_of(*shown->list, std::nullopt, display::Clock::now()) : ON_BoundingBox::EmptyBoundingBox;
     }
 
     auto BoundingBox(const CRhinoViewport* viewport) const -> ON_BoundingBox override {
         const std::optional<grips::Shown> shown = this->shown();
-        return shown ? display::bounds_of(*shown->list, viewport == nullptr ? std::nullopt : std::optional<const CRhinoViewport&>{*viewport}) : ON_BoundingBox::EmptyBoundingBox;
+        return shown ? display::bounds_of(*shown->list, viewport == nullptr ? std::nullopt : std::optional<const CRhinoViewport&>{*viewport}, display::Clock::now()) : ON_BoundingBox::EmptyBoundingBox;
     }
 
     // --- [SELECTION]
@@ -172,7 +172,7 @@ public:
     auto Pick(const CRhinoPickContext& context, CRhinoObjRefArray& picked) const -> int override {
         const std::optional<grips::Shown> shown = this->shown();
         bool inside = false;
-        if (!shown || !context.PickBox(display::bounds_of(*shown->list, std::nullopt), &inside)) {
+        if (!shown || !context.PickBox(display::bounds_of(*shown->list, std::nullopt, display::Clock::now()), &inside)) {
             return 0;
         }
         switch (context.m_pick_style) {
