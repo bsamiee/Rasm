@@ -215,13 +215,13 @@ Code generation runs through `apply_code_action` with the exact title `get_code_
 
 #### [03.4.1]-[ANALYZER_TRUST]
 
-`get_diagnostics` defaults to `includeAnalyzers=false` and returns compiler diagnostics only. Pass `includeAnalyzers=true` for analyzer findings and before `get_code_fixes` for an analyzer diagnostic. `nx run <project>:build` decides whether a project builds.
+`get_diagnostics` defaults to `includeAnalyzers=false` and returns compiler diagnostics only. Pass `includeAnalyzers=true` for analyzer findings and before `get_code_fixes` for an analyzer diagnostic. `dotnet build <project>` decides whether a project builds.
 
 Solutions named on the server's command line are trusted for the session, every other solution needs `trust_solution`. `get_code_fixes` loads the fix providers as analyzer code and answers `SolutionNotTrusted` on an untrusted solution, compiler diagnostics included.
 
 `analyzerPolicy` in the trust file (`roslyn-codelens/trust.json` under the user's application data directory, read at server start) selects the analyzer assemblies that load. `nuget-and-solution-bin`, the default, accepts `~/.nuget/packages`, the SDK directory, and a `bin` or `obj` path under the solution, `strict` drops the solution paths, `all` accepts every path. `nuget-and-solution-bin` spells `~/.nuget/packages` literally and reads no `globalPackagesFolder` from `NuGet.config`. Package analyzers restored to a relocated folder load under `all` alone, and `get_diagnostics` misses their diagnostics under the other policies.
 
-Analyzers run under `.editorconfig` severities with no analyzer option values. Style analyzers that read an option (`IDE0055` formatting) report against Roslyn defaults, their `get_diagnostics` items are no finding. `nx run <project>:check--dotnet-format` or `nx affected -t check--dotnet-format` decides style findings, `nx run <project>:fix--dotnet-format` writes them, and `hk fix <paths>` writes whitespace.
+Analyzers run under `.editorconfig` severities with no analyzer option values. Style analyzers that read an option (`IDE0055` formatting) report against Roslyn defaults, their `get_diagnostics` items are no finding. `dotnet format <project> --verify-no-changes` decides style findings, and `dotnet format <project>` writes them.
 
 Analyzer assemblies built against a newer Roslyn than the server bundles do not load, and `unreliable.loadDiagnostics` in a `get_diagnostics` summary names each one as `ReferencesNewerCompiler`. Under a preview SDK, `get_diagnostics` omits `CodeStyle` (`IDE*`) diagnostics, the build reports them until a server release bundles the SDK's Roslyn.
 

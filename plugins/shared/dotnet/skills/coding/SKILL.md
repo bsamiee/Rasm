@@ -260,7 +260,7 @@ internal static class Workflow {
 
 ### [04.2]-[ERRORS]
 
-Expected failures are data in return types, and exceptions signal developer defects, initialization failures, or third-party calls a boundary converts with `IO.lift` or `Try.lift`. Each raising package declares one reason smart enum of its domain reasons, and the shared `Fault<TReason>` record of `Rasm.Telemetry.Api` holds the rejected value as subject, the reason, and optional index and cause. `Message` derives every fault's text from its subject and reason in one place, subject first, and `Create(string)` holds the text a generator states with no reason. `Fault.Of` and `Fault.Unless` infer the reason type, and call sites pass typed values and spell no phrase:
+Expected failures are data in return types, and exceptions signal developer defects, initialization failures, or third-party calls a boundary converts with `IO.lift` or `Try.lift`. Each raising package declares one reason smart enum of its domain reasons, and one `Fault<TReason>` record every package shares, an `Expected` over `IFaultReason`, holds the rejected value as subject, the reason, and optional index and cause. `Message` derives every fault's text from its subject and reason in one place, subject first, and `Create(string)` holds the text a generator states with no reason. `Fault.Of` and `Fault.Unless` infer the reason type, and call sites pass typed values and spell no phrase:
 
 ```csharp
 [SmartEnum]
