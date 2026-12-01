@@ -41,7 +41,7 @@
         <Exec Command="usvg --stylesheet &quot;%(_ThemedIcon.Stylesheet)&quot; &quot;%(_ThemedIcon.Master)&quot; &quot;%(_ThemedIcon.FullPath)&quot;" LogStandardErrorAsError="true" />
     </Target>
 
-    <Target Name="SelectPlugInNatives">
+    <Target Name="SelectPlugInNatives" Condition="@(RuntimeTargetsCopyLocalItems->AnyHaveMetadataValue('AssetType', 'native'))">
         <ItemGroup>
             <_PlugInRuntimeIdentifier Include="osx-arm64" NativeSubDirectory="lib/" />
             <_PlugInRuntimeIdentifier Include="win-x64;win-arm64" />
@@ -52,7 +52,7 @@
         </SelectRuntimeIdentifierSpecificItems>
     </Target>
 
-    <Target Name="PickPlugInNatives" DependsOnTargets="SelectPlugInNatives" Outputs="%(_PlugInCompatibleNative.TargetRuntimeIdentifier);%(_PlugInCompatibleNative.NuGetPackageId)">
+    <Target Name="PickPlugInNatives" Condition="'@(_PlugInCompatibleNative)' != ''" Outputs="%(_PlugInCompatibleNative.TargetRuntimeIdentifier);%(_PlugInCompatibleNative.NuGetPackageId)">
         <PickBestRid RuntimeGraphPath="$(RuntimeIdentifierGraphPath)" TargetRid="%(_PlugInCompatibleNative.TargetRuntimeIdentifier)" SupportedRids="@(_PlugInCompatibleNative->'%(RuntimeIdentifier)')">
             <Output TaskParameter="MatchingRid" PropertyName="_PlugInNativeRuntimeIdentifier" />
         </PickBestRid>
@@ -61,7 +61,7 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="PlacePlugInNatives" AfterTargets="ResolvePackageAssets" DependsOnTargets="PickPlugInNatives" Condition="'$(TargetExt)' == '.rhp'">
+    <Target Name="PlacePlugInNatives" AfterTargets="ResolvePackageAssets" DependsOnTargets="SelectPlugInNatives;PickPlugInNatives" Condition="'$(TargetExt)' == '.rhp'">
         <ItemGroup>
             <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems->WithMetadataValue('AssetType', 'native'))" />
             <RuntimeTargetsCopyLocalItems Include="@(_PlugInNative->Distinct())" />
