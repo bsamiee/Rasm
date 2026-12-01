@@ -106,7 +106,7 @@
     </Target>
 
     <Target Name="GetNativeAssets" DependsOnTargets="ResolveReferencedNativeAssets" Returns="@(_HostNativeAsset);@(_ReferencedNativeAsset)">
-        <Error Condition="!Exists('%(_HostNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_HostNativeAsset.FullPath), which nx build--cmake %(_HostNativeAsset.NxImplicitDependency) writes" />
+        <Error Condition="'@(_HostNativeAsset)' != '' and !Exists('%(_HostNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_HostNativeAsset.FullPath), which nx build--cmake %(_HostNativeAsset.NxImplicitDependency) writes" />
     </Target>
 
     <Target Name="ResolveReferencedNativeAssets" AfterTargets="ResolveProjectReferences" Condition="'$(BuildingProject)' == 'true' and '@(_MSBuildProjectReferenceExistent)' != ''">
