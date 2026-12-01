@@ -135,7 +135,7 @@ internal sealed class Typeset(Shaping shaping, View.Text text, TextStyle style, 
             runs.Aggregate((Baseline: 0f, Descent: 0f), static (held, run) => {
                 float leading = (((run.Metrics.Descent - run.Metrics.Ascent) * (run.Style.LineHeight - 1f)) + run.Metrics.Leading) / 2f;
                 return (float.MaxNumber(held.Baseline, -run.Metrics.Ascent + run.Rise + leading), float.MaxNumber(held.Descent, run.Metrics.Descent - run.Rise + leading));
-            }) switch { var metrics => (metrics.Baseline, metrics.Baseline + metrics.Descent), };
+            }) switch { var metrics => (metrics.Baseline, metrics.Baseline + metrics.Descent) };
     }
 }
 
@@ -190,7 +190,7 @@ internal static class Typesetting {
     private static TextStyle SpanStyle(Shaping shaping, Cascade cascade, TextStyle face, Span span, int head) =>
         (span.Role.IsNone && span.Conditions.IsEmpty
             ? face
-            : Resolve(shaping, cascade, cascade.Resolve(span.Role.IfNone(cascade.Enclosing.Role), span.Conditions.Union(cascade.Enclosing.Conditions)))) with { Language = span.Language, Span = span.Part.Map(_ => head), };
+            : Resolve(shaping, cascade, cascade.Resolve(span.Role.IfNone(cascade.Enclosing.Role), span.Conditions.Union(cascade.Enclosing.Conditions)))) with { Language = span.Language, Span = span.Part.Map(_ => head) };
 
     private static Option<(TextRange Range, SKColorF Color)> Selected(View.Text text, Cascade cascade) =>
         from range in text.Selected

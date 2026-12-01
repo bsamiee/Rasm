@@ -113,7 +113,7 @@ public sealed partial class Interpolation {
 
     private static Seq<SKPoint> Simplified(Seq<SKPoint> knots, float tolerance, bool closed) =>
         knots.Count < 3 ? knots : toSeq(DouglasPeuckerSimplifier.Simplify(GeometryFactory.Default.CreateLineString((closed ? knots + knots.Take(1) : knots).Coordinates), tolerance).Coordinates)
-            .Map(static at => at.Point) switch { var line => closed && line.Count > 1 ? line.Init : line, };
+            .Map(static at => at.Point) switch { var line => closed && line.Count > 1 ? line.Init : line };
 }
 
 public sealed record Marker(GlyphSource Art, float Size);

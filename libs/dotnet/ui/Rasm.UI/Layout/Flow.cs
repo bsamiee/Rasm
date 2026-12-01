@@ -270,7 +270,7 @@ internal static partial class Layouts {
             var basis when held.Line.IsEmpty => (held.Lines, Seq(child), (double)basis),
             var basis when held.Width + gap + basis + inset <= extent => (held.Lines, held.Line.Add(child), held.Width + gap + basis),
             var basis => (held.Lines.Add(held.Line), Seq(child), (double)basis),
-        }) switch { var held => held.Line.IsEmpty ? held.Lines : held.Lines.Add(held.Line), };
+        }) switch { var held => held.Line.IsEmpty ? held.Lines : held.Lines.Add(held.Line) };
 
     private static Seq<(float Start, float Extent)> Stacked(LayoutNode layout, Seq<Seq<LayoutNode>> lines, PhysicalAxis across) {
         Seq<float> extents = lines.Map(line => Widest(line, across)).Strict();

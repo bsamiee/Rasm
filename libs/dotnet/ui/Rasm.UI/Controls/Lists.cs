@@ -53,7 +53,7 @@ public sealed record Search(Seq<string> Terms) {
     public Seq<Span> Marked(string text, CultureInfo culture) =>
         Hits(text, culture).Match(
             Some: hits => hits.Fold((At: 0, Spans: Seq<Span>()), (held, hit) => (hit.End.Value, held.Spans + Plain(text[held.At..hit.Start.Value]).Add(new Span(text[hit]) { Role = StyleRole.Mark })))
-                switch { var held => held.Spans + Plain(text[held.At..]), },
+                switch { var held => held.Spans + Plain(text[held.At..]) },
             None: () => [text]);
 
     internal Option<Seq<System.Range>> Hits(string text, CultureInfo culture) =>
