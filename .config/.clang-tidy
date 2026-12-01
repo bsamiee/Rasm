@@ -33,6 +33,8 @@ Checks:
     - -readability-redundant-parentheses
     # A class-type field initialized by `{}` is the default member initializer a designated initializer omitting it reads
     - -readability-redundant-member-init
+    # An asm label binds a declaration to the link name a host library exports, and emits no assembly
+    - -portability-no-assembler
     # libc++ hardening checks container subscript bounds
     - -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access
     # `std::from_chars` and `std::to_chars` report success with `std::errc{}`
