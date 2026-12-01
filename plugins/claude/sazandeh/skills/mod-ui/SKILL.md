@@ -7,7 +7,7 @@ description: "Use when building, changing, or reviewing a Claude Code mod's inte
 
 Mods are hooks modules the engine loads from a plugin, written as Effect programs on `@rasm/claude-code`: `host(on, mod, ...mods)` takes data and Effects, and the library lowers them through the engine's `$`, which a mod never sees. The engine's own `plugin-authoring` skill holds the raw `$` API, its JSX examples, and colors; translate its examples to `Element` values and library services before using one.
 
-Owner rules bind every mod this skill builds:
+Rules binding every mod this skill builds:
 - Every engine call goes through `@rasm/claude-code`, and a mod holds no `$`
 - Faults go to the debug log through `Effect.logWarning`, never a toast, status line, or transcript row
 - No plugin status line: no `StatusLine` row of the mod's facts and no `$.ui.status`

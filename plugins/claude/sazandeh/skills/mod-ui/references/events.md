@@ -9,6 +9,7 @@ Hooks, declared tools, and agent types share one `host` call and one runtime. Te
 - `next({ ...e, field })` rewrites what the rest of the chain sees, and an answer without `next` answers for the chain
 - `tool.call` and `agent.register` hear the model's and other plugins' calls; calls the mod raised itself pass by, so an `ask` inside a `tool.call` hook never reenters it
 - `ui.press`, `ui.input`, and `ui.select` hear every plugin's controls to route or audit them, and a mod's own controls run their element handlers without them
+- `classic.PreToolUse` runs mod hooks above the command hooks of settings files, so a mod's `next(e)` reaches them, and a failing command hook draws the engine's red hook line
 - `classic.Stop` and `classic.SubagentStop` hooks pass every later stop of a chain once `stop_hook_active`, and a block already made for one agent and text passes on the second try
 - `turn.step` takes a `Channel` of the engine's chunks ending in the step's result, the one streaming event, and `reply(e, { answer, toolUses })` answers a step with no model request
 - Hook failures log `<event>[:<tool>] hook failed: throw|timeout[: <message>]` to the debug log and pass the event on, and an Escape-interrupted hook settles with the abort reason, logging nothing

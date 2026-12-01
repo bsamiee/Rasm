@@ -12,7 +12,7 @@ Templates and draft modules become mod bundles in a scratch kit `<kit>`, a folde
 5. Preview: `uv run --locked --script scripts/preview.py <kit>/dist [--step KIND:VALUE]...`
 6. Delete the kit once the report is read
 
-Bundles emit ES modules with `claude-code` external, modules preserved, and names unmangled, each file under 1 MiB, as `claude plugin validate` reads the bundled source.
+Bundles emit ES modules with `claude-code` external, modules preserved, and names unmangled, each file under 1 MiB, as `claude plugin validate` reads the bundled source. Mods importing `@rasm/claude-code/bash` copy `sh-syntax/main.wasm` into the bundle as `hooks/main.wasm`, the module `exec` compiles.
 
 States reached only past auto mode take a kit `hooks/register.ts` wrapping the template in `template.ts`, one matched allow per tool, as validate refuses an unmatched `tool.check` beside another hook on it in one bundle:
 
