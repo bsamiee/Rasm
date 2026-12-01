@@ -413,6 +413,8 @@ public static class Calls {
 
     // --- [WRITERS]
 
+    private static readonly LogCurve Uncurved = new(0f, Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero);
+
     extension(Terms terms) {
         private Terms Bound(Option<(float In, float Out)> bound) =>
             terms.Flag(bound.IsSome).Pair(bound.Map(static held => new Vector2(held.In, held.Out)).IfNone(Vector2.Zero));
@@ -434,7 +436,7 @@ public static class Calls {
                         power: static (segment, power) => segment.Scalar(power.Joint).Scalar(power.Scale).Scalar(power.Shift).Scalar(power.Exponent)),
                     None: () => written.Curve(log.Curve).Flag(false)));
 
-        internal Terms Styled(GradingStyle style) => style.Encoding.Match(Some: curve => terms.Scalar(style.SaturationScale).Flag(true).Curve(curve), None: () => terms.Scalar(style.SaturationScale).Flag(false));
+        internal Terms Styled(GradingStyle style) => terms.Scalar(style.SaturationScale).Flag(style.Encoding.IsSome).Curve(style.Encoding.IfNone(Uncurved));
 
         private Terms Wheel(GradingRgbm wheel) => terms.Vector(new Vector4(wheel.Red, wheel.Green, wheel.Blue, wheel.Master));
 

@@ -39,6 +39,8 @@ public sealed partial class MetalReason : IFaultReason {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class PassEncoder {
+    private const int ShaperSide = 256;
+
     private static readonly AtomHashMap<ulong, PassEncoder> Encoders = AtomHashMap<ulong, PassEncoder>();
 
     private PassEncoder(IMTLDevice device, IMTLCommandQueue queue) =>
@@ -99,7 +101,16 @@ public sealed class PassEncoder {
         let lattice = new PixelPass.Point(new PixelPass.Data(new ImageSource.Frame(Lattice(extent))), ColorTransform.Of([space.Back, space.Encoding.To(linear)]))
         from read in ReadBack(new PixelPass.Point(chain(lattice), linear.To(target)), reporting)
         from table in IO.lift(Lut3D.From(size, Samples(read.Texels), Vector3.Zero, Vector3.One))
-        select ColorTransform.Of([space.Into, new ColorTransform.Cube(table, LutInterpolation.Tetrahedral)]);
+        from shaper in space.Into.Steps.IsEmpty ? IO.pure(Seq<ColorTransform>()) : Shaper(space, reporting).Map(static curve => Seq(curve))
+        select ColorTransform.Of(shaper.Add(new ColorTransform.Cube(table, LutInterpolation.Tetrahedral)));
+
+    private static IO<ColorTransform> Shaper(LutSpace space, Reporting reporting) =>
+        from ends in IO.lift(PixelExtent.Validated(2, 1))
+        from bounds in ReadBack(new PixelPass.Point(Ramp(ends, Vector4.UnitW, Vector4.One), space.Back), reporting)
+        from extent in IO.lift(PixelExtent.Validated(ShaperSide, ShaperSide))
+        from curve in ReadBack(new PixelPass.Point(Ramp(extent, bounds.Texels.Span[0], bounds.Texels.Span[1]), space.Into), reporting)
+        from table in IO.lift(Lut1D.From(Samples(curve.Texels), bounds.Texels.Span[0].AsVector3(), bounds.Texels.Span[1].AsVector3()))
+        select (ColorTransform)new ColorTransform.ChannelCurve(table);
 
     private static IO<(PixelExtent Extent, ReadOnlyMemory<Vector4> Texels)> ReadBack(PixelPass pass, Reporting reporting) =>
         from device in IO.lift(() => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault))))
@@ -122,6 +133,13 @@ public sealed class PassEncoder {
             ? new ReadOnlyMemory<Vector4>(new ReadOnlySpan<Vector4>((void*)shared.Contents, extent.Width * extent.Height).ToArray())
             : CommandSegments.Refused(buffer);
     }
+
+    private static PixelPass.Data Ramp(PixelExtent extent, Vector4 low, Vector4 high) =>
+        new(new ImageSource.Frame(new PixelFrame(default, extent, extent, block => {
+            Span<Vector4> texels = MemoryMarshal.Cast<float, Vector4>(block);
+            for (int x = 0; x < texels.Length; x++)
+                texels[x] = Vector4.Lerp(low, high, (float)x / (texels.Length - 1));
+        })));
 
     private static PixelFrame Lattice(PixelExtent extent) =>
         new(default, extent, extent, block => {

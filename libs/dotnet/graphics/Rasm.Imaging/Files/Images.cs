@@ -135,9 +135,9 @@ public abstract partial record ImageFile {
     }
 
     private static void Unassociated(Span<Vector4> pixels) {
-        foreach (ref Vector4 pixel in pixels) {
-            (Vector128<float> lanes, Vector128<float> alpha, Vector128<float> partial) = Partial(pixel);
-            pixel = Vector128.ConditionalSelect(partial, lanes / alpha, lanes).AsVector4();
+        for (int x = 0; x < pixels.Length; x++) {
+            (Vector128<float> lanes, Vector128<float> alpha, Vector128<float> partial) = Partial(pixels[x]);
+            pixels[x] = Vector128.ConditionalSelect(partial, lanes / alpha, lanes).AsVector4();
         }
     }
 
