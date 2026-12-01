@@ -111,7 +111,7 @@ Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.cspro
 |  [10]   | `--generate macro-bindings`                            | Writes `RASM_RHINO_ABI` as a C# constant typed by its value                     |
 |  [11]   | `--generate enum-member-type-name=false`               | Strips its enumeration's name from each enumerator (`RasmRhinoStatus.Done`)     |
 |  [12]   | `--generate file-scoped-namespaces`                    | Writes the namespace form `.editorconfig` requires                              |
-|  [13]   | `--exclude <Aggregate> --remap <Aggregate>=<Type>`     | Binds a face aggregate to its RhinoCommon value type, one per `_FaceRemap`      |
+|  [13]   | `--exclude <Name> --remap <Name>=<Type>`               | Binds a face aggregate or flag mask to its C# type, one per `_FaceRemap`        |
 |  [14]   | `--namespace`, `--method-class-name`, `--library-path` | Names the namespace, the class `NativeMethods` holding entries, the dylib       |
 |  [15]   | `--with-access-specifier *=Internal`                   | Declares every generated member `internal`                                      |
 |  [16]   | `--output NativeMethods.g.cs.tmp`                      | Writes a file the target moves over `NativeMethods.g.cs` once generation passes |
@@ -125,6 +125,7 @@ Generation reads one LLVM and keeps its inputs:
 - Code generation keeps the generator's default .NET release, the one the repository builds, as `--config codegen=latest` names a newer one
 - Native code writes the fields of each generated struct, so a `[NativeMethods.g.cs]` section of `.editorconfig` sets CS0649 to none
 - `_FaceRemap` rows bind aggregates matching a RhinoCommon value type in every release a product loads in, and C# passes the value unconverted
+- `_FaceRemap` rows bind each `uint32_t` flag mask to its `FlagBits` enumeration, which the generator declares over `uint`, so C# fields and parameters hold typed bits
 - Projects referencing Rasm.Rhino copy each `NativeAsset` row of their `RuntimeIdentifier`, else the SDK's, through root `Directory.Build.targets`
 - `librasm-rhino.dylib` sits beside `Rasm.Rhino.dll` in a `.rhp`'s `lib/` and a test project's output, and packs at `runtimes/osx-arm64/native/`
 

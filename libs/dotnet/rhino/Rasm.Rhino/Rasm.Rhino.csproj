@@ -107,6 +107,7 @@
         <_FaceHeader Include="$(_NativeRoot)*/*.h" />
         <_FaceRemap Include="RasmRhinoUuid" Type="Guid" />
         <_FaceRemap Include="RasmRhinoPoint" Type="Point3d" />
+        <_FaceRemap Include="RasmRhinoPoint2f" Type="Point2f" />
         <_FaceRemap Include="RasmRhinoVector" Type="Vector3d" />
         <_FaceRemap Include="RasmRhinoInterval" Type="Interval" />
         <_FaceRemap Include="RasmRhinoLine" Type="Line" />
@@ -117,6 +118,14 @@
         <_FaceRemap Include="RasmRhinoSphere" Type="Sphere" />
         <_FaceRemap Include="RasmRhinoCylinder" Type="Cylinder" />
         <_FaceRemap Include="RasmRhinoXform" Type="Transform" />
+        <_FaceRemap Include="RasmRhinoHeadlessFlags" Type="RasmRhinoHeadlessFlagBits" />
+        <_FaceRemap Include="RasmRhinoPickFlags" Type="RasmRhinoPickFlagBits" />
+        <_FaceRemap Include="RasmRhinoGripFlags" Type="RasmRhinoGripFlagBits" />
+        <_FaceRemap Include="RasmRhinoDirectionGripFlags" Type="RasmRhinoDirectionGripFlagBits" />
+        <_FaceRemap Include="RasmRhinoRotationGripFlags" Type="RasmRhinoRotationGripFlagBits" />
+        <_FaceRemap Include="RasmRhinoTextBoxFlags" Type="RasmRhinoTextBoxFlagBits" />
+        <_FaceRemap Include="RasmRhinoUserInterfaceFlags" Type="RasmRhinoUserInterfaceFlagBits" />
+        <_FaceRemap Include="RasmRhinoUserInterfaceStateFlags" Type="RasmRhinoUserInterfaceStateFlagBits" />
         <NxRuntimeInput Include="mise current dotnet:ClangSharpPInvokeGenerator" />
         <NxRuntimeInput Include="clang++ -dumpversion" />
     </ItemGroup>
