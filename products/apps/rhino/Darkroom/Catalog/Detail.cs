@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Text.Json.Serialization;
 using Darkroom.Chain;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filtering;
@@ -30,9 +29,7 @@ internal sealed partial class GuidePrefilter {
     public partial DenoiseGuides Cleaned(DenoiseGuides guides, DenoiseQuality quality);
 }
 
-internal sealed record Denoise(
-    DenoisePasses Guides, GuidePrefilter Prefilter,
-    [property: JsonConverter(typeof(JsonNumberEnumConverter<DenoiseQuality>))] DenoiseQuality Quality) : IPixelStage<Denoise> {
+internal sealed record Denoise(DenoisePasses Guides, GuidePrefilter Prefilter, DenoiseQuality Quality) : IPixelStage<Denoise> {
     public static Denoise Default { get; } = new(DenoisePasses.AlbedoNormal, GuidePrefilter.Accurate, DenoiseQuality.High);
 
     static Seq<GuideRole> IPixelStage<Denoise>.Guides(Denoise state) => state.Guides.Roles;

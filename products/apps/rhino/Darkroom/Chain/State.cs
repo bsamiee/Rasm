@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Text.Json;
 using Darkroom.Catalog;
+using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
@@ -98,6 +99,8 @@ internal static class StoredStates {
 
     private static readonly FrozenDictionary<(Type State, string Field), Func<string, Option<string>>> Retyped = new Dictionary<(Type State, string Field), Func<string, Option<string>>> {
         [(typeof(SceneExposure), "Meter")] = static _ => None,
+        [(typeof(Denoise), nameof(Denoise.Quality))] = Renamed([
+            (0, nameof(DenoiseQuality.Default)), (4, nameof(DenoiseQuality.Fast)), (5, nameof(DenoiseQuality.Balanced)), (6, nameof(DenoiseQuality.High))]),
         [(typeof(OutputDither), nameof(OutputDither.Method))] = Renamed([("bayer", Dither.Bayer8.Key)]),
         [(typeof(GlyphCells), nameof(GlyphCells.Font))] = Renamed([
             ("simplex", GlyphFont.Menlo.Key), ("plain", GlyphFont.Menlo.Key), ("duplex", GlyphFont.Menlo.Key),
@@ -129,10 +132,10 @@ internal static class StoredStates {
             .Map(depth => key with { Path = key.Path.Take(depth) + nameof(NoiseBasis.Voronoi.Noise).Cons(key.Path.Skip(depth)) })
             .IfNone(key);
 
-    private static Func<string, Option<string>> Renamed(Seq<(string Stored, string Key)> keys) =>
+    private static Func<string, Option<string>> Renamed<T>(Seq<(T Stored, string Key)> keys) =>
         toHashMap(keys.Map(static key => (Text(key.Stored), Text(key.Key)))) switch {
             var texts => text => texts.Find(text) | Some(text),
         };
 
-    private static string Text(string key) => JsonSerializer.Serialize(key);
+    private static string Text<T>(T key) => JsonSerializer.Serialize(key);
 }
