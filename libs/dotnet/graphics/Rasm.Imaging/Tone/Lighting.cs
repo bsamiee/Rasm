@@ -39,17 +39,13 @@ public sealed record PaletteEntry(Vector3 Color, Vector2 Position, float Share) 
 }
 
 public sealed record LightingReading {
-    public LightingReading(Gamut working, MeasuredValue.Lighting measured) =>
-        (Key, Palette, Gels) = PaletteEntry.Merge(measured.Clusters, working) switch {
-            var palette => (
-                LightingKey.Items.First(key => key.Holds(measured)),
-                palette,
-                toSeq(palette.Take(2)
-                    .Filter(static entry => new Unicolour(ColourSpace.Rgb, entry.Color.X, entry.Color.Y, entry.Color.Z).Hsb.S >= 0.18d)
-                    .OrderByDescending(entry => Vector2.Dot(entry.Position * new Vector2(1f, -1f), measured.Direction)))),
-        };
+    public LightingReading(MeasuredValue.Lighting measured) =>
+        (Key, Gels) = (
+            LightingKey.Items.First(key => key.Holds(measured)),
+            toSeq(measured.Clusters.Take(2)
+                .Filter(static entry => new Unicolour(ColourSpace.Rgb, entry.Color.X, entry.Color.Y, entry.Color.Z).Hsb.S >= 0.18d)
+                .OrderByDescending(entry => Vector2.Dot(entry.Position * new Vector2(1f, -1f), measured.Direction))));
 
     public LightingKey Key { get; }
-    public Seq<PaletteEntry> Palette { get; }
     public Seq<PaletteEntry> Gels { get; }
 }

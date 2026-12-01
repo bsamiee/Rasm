@@ -1,7 +1,14 @@
 #pragma once
 
-#include <Projections.h>
 #include <ShaderTypes.h>
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum Reduction {
+    ReductionMean,
+    ReductionMinimum,
+    ReductionMaximum,
+} Reduction;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -16,6 +23,7 @@ typedef struct LuminanceSamples {
     packed_float3 Weights;
     SampleRegion Region;
     float Floor;
+    float Uncovered;
     uint32_t Greatest;
     uint32_t Logarithmic;
     uint32_t Stored;
@@ -25,6 +33,10 @@ typedef struct ColorSamples {
     SampleRegion Region;
     uint32_t Stored;
 } ColorSamples;
+
+typedef struct StatisticTexel {
+    Reduction Reduced;
+} StatisticTexel;
 
 typedef struct MeteringSamples {
     SampleRegion Center;
@@ -37,23 +49,17 @@ typedef struct ClippingSamples {
     uint32_t Above;
 } ClippingSamples;
 
-typedef struct PaletteLabels {
-    int32_t Count;
-} PaletteLabels;
-
 typedef struct LightingLevels {
     packed_float3 Weights;
-    SampleRegion Region;
     float Floor;
 } LightingLevels;
 
 typedef struct LightingGradients {
-    LightingLevels Levels;
     uint32_t Steepest;
 } LightingGradients;
 
 typedef struct LightingBand {
-    LightingLevels Levels;
+    float Floor;
     int32_t Low;
     int32_t High;
     uint32_t Placed;
@@ -61,8 +67,6 @@ typedef struct LightingBand {
 } LightingBand;
 
 typedef struct HistogramTerms {
-    int32_t Width;
-    int32_t Height;
     packed_float3 Luminance;
     int32_t BinsPerStop;
     int32_t TopStop;
@@ -87,17 +91,10 @@ typedef struct ChromaticityTerms {
     packed_float4x4 ToXyz;
 } ChromaticityTerms;
 
-typedef struct PatchesTerms {
+typedef struct ChartPatches {
     packed_float4x4 Homography;
     int32_t Columns;
-    int32_t Rows;
     int32_t TapsAcross;
     int32_t TapsDown;
     packed_float2 Sides;
-} PatchesTerms;
-
-typedef struct PatchesLatLongTerms {
-    PatchesTerms Patches;
-    packed_quaternion Rotation;
-    ProjectionTerms Lens;
-} PatchesLatLongTerms;
+} ChartPatches;
