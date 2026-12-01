@@ -43,4 +43,6 @@ typedef struct RasmRhinoPickFilterCallbacks {
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_pick_filter_register(RasmRhinoSession* session, RasmRhinoPickFilterCallbacks callbacks, RasmRhinoHandle* filter);
 
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_input_list_drag(RasmRhinoSession* session, RasmRhinoHandle handle, uint32_t document);
+
 RASM_RHINO_END

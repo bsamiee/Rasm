@@ -28,6 +28,7 @@
 #include "rhino/display/lists.h"
 #include "rhino/display/lists.hpp"
 #include "rhino/display/state.hpp"
+#include "rhino/input/input.h"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/interop.hpp"
@@ -1007,7 +1008,7 @@ auto drag(display::State& state, const std::shared_ptr<display::List>& list, std
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus rasm_rhino_display_list_drag(RasmRhinoSession* session, RasmRhinoHandle handle, uint32_t document) noexcept {
+extern "C" RasmRhinoStatus rasm_rhino_input_list_drag(RasmRhinoSession* session, RasmRhinoHandle handle, uint32_t document) noexcept {
     if (!::RhinoIsMainThread()) {
         return RasmRhinoStatusDeclined;
     }

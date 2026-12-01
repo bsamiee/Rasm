@@ -394,7 +394,7 @@ public static unsafe class Hosts {
              new WidgetBinding<T>(IO.lift(() => held.Value), edit => edit.Held.Traverse(change => IO.lift(() => atomic(() => change(held.Value).Map(next => held.Value = next)))).As().Map(static _ => unit)),
              definition,
              new WidgetHost.Overlay { Document = Some(doc) })
-         from dragged in Native.Find<Unit>(doc.RuntimeSerialNumber, (session, _) => NativeMethods.rasm_rhino_display_list_drag(session, shown.Handle, doc.RuntimeSerialNumber))
+         from dragged in Native.Find<Unit>(doc.RuntimeSerialNumber, (session, _) => NativeMethods.rasm_rhino_input_list_drag(session, shown.Handle, doc.RuntimeSerialNumber))
          from value in dragged.Match(Some: _ => IO.lift(() => held.Value), None: static () => IO.fail<T>(Errors.Cancelled))
          select value).Bracket();
 

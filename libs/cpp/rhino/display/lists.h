@@ -776,8 +776,6 @@ rasm_rhino_display_list_values_set(RasmRhinoSession* session, RasmRhinoHandle ha
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_bounds_read(RasmRhinoSession* session, RasmRhinoHandle handle, RasmRhinoBoundingBox* bounds);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_drag(RasmRhinoSession* session, RasmRhinoHandle handle, uint32_t document);
-
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_draw(RasmRhinoSession* session, RasmRhinoHandle handle, void* pipeline);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_conduit_add(RasmRhinoSession* session, RasmRhinoHandle list, const RasmRhinoConduit* conduit, RasmRhinoHandle* host);
