@@ -110,14 +110,14 @@ struct Blur {
 
 using Pass = std::variant<Exposure, Blur>;
 
-constexpr auto apron(const Pass& pass) -> std::uint32_t {
+constexpr auto apron(const Pass& pass) noexcept -> std::uint32_t {
     return pass.visit(Overloaded{
         [](const Exposure&) { return 0U; },
         [](const Blur& blur) { return static_cast<std::uint32_t>(3.0F * blur.sigma) + 1U; },
     });
 }
 
-constexpr auto scale(const Pass& pass, float factor) -> Pass {
+constexpr auto scale(const Pass& pass, float factor) noexcept -> Pass {
     return pass.visit<Pass>(Overloaded{
         [](const Exposure& exposure) { return exposure; },
         [factor](const Blur& blur) { return Blur{.sigma = blur.sigma * factor}; },
@@ -134,7 +134,7 @@ constexpr auto scale(const Pass& pass, float factor) -> Pass {
 - `std::get`, `std::get_if`, `std::holds_alternative`, and a switch over `index()` restate a visit without its exhaustiveness
 - Folds over more than one variant take `std::visit(arms, first, second)` with an arm per combination, which member `visit` cannot state
 - Member `visit` forwards its object's value category, so `std::move(edit).visit(arms)` hands each arm an rvalue to move from
-- Visiting functions omit `noexcept`, as `visit` keeps its `std::bad_variant_access` throw over nothrow alternatives (`bugprone-exception-escape`)
+- Visiting functions are `noexcept` where no alternative's construction throws, as `visit` throws `std::bad_variant_access` on a valueless variant
 
 ## [04]-[BINDINGS]
 

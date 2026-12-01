@@ -38,7 +38,7 @@ One `row` returns `std::span<const std::array<float, 4>>` from a `const` raster 
 
 ## [02]-[OPTIONAL_BORROWS]
 
-Lookups that can miss return `std::optional<T&>` from a lending member, and a lookup reading an earlier one tests each optional before reading it through `->` or `*`:
+Lookups that can miss return `std::optional<T&>` from a lending member, and a lookup reading an earlier one chains through `and_then`:
 
 ```cpp
 #include <cstdint>
@@ -77,9 +77,7 @@ public:
     }
 
     auto opposite(this auto& self [[clang::lifetimebound]], std::uint32_t index) noexcept {
-        const auto grip = self.grip(index);
-        const auto other = grip ? grip->opposite : std::nullopt;
-        return other ? self.grip(*other) : std::nullopt;
+        return self.grip(index).and_then(&WidgetGrip::opposite).and_then([&self](std::uint32_t other) { return self.grip(other); });
     }
 
 private:
@@ -102,7 +100,6 @@ inline auto mirror_drag(WidgetDefinition& definition, std::uint32_t dragged, con
 - Construction from a temporary is deleted (`reference_constructs_from_temporary_v`), and `std::optional{element}` deduces `std::optional<T>`, a copy
 - `value_or` returns a copy of its referent, and `*` on an empty borrow traps under every hardening mode
 - `transform` takes a callable returning an object, as Xcode's libc++ refuses a reference result that LLVM 23's accepts
-- `and_then` and `transform` pass `value()` to their callable in both libc++ releases, and `bugprone-exception-escape` reports its throw in a `noexcept` caller
 - Iteration over an optional needs `-fexperimental-library` in both releases, which no family passes, so an effect binds a borrow in an `if`
 - Lookups refusing with a reason return `std::expected<std::reference_wrapper<T>, Refusal>`, as `std::expected` refuses a reference type
 

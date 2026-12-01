@@ -307,20 +307,18 @@ Packages name their failures once and print them from typed values:
 
 ### [06.3]-[ANTI_PATTERNS]
 
-| [INDEX] | [WRONG_FORM]                                                      | [CORRECT_FORM]                                |
-| :-----: | :---------------------------------------------------------------- | :-------------------------------------------- |
-|  [01]   | `has_value()` test, then `*result`, between `std::expected` steps | `transform`, `and_then`, one test at an entry |
-|  [02]   | `if (!step) return std::unexpected{step.error()};` per step       | `and_then` chain                              |
-|  [03]   | `bool` return beside an output parameter                          | `std::expected<T, E>`                         |
-|  [04]   | `value_or` with an arbitrary default hiding absence               | `std::expected` naming the refusal            |
-|  [05]   | Message text built at the failing call                            | Refusal value, text from its `std::formatter` |
-|  [06]   | Separate result and error fields, or a default on failure         | One `std::expected`                           |
-|  [07]   | Fields meaningful together under one flag                         | `std::optional` of an aggregate, or a variant |
-|  [08]   | Error code compared against an integer or message text            | `std::errc` or the refusal enumerator         |
+| [INDEX] | [WRONG_FORM]                                                | [CORRECT_FORM]                                |
+| :-----: | :---------------------------------------------------------- | :-------------------------------------------- |
+|  [01]   | `has_value()` test, then `*result`, between pipeline steps  | `transform`, `and_then`, one test at an entry |
+|  [02]   | `if (!step) return std::unexpected{step.error()};` per step | `and_then` chain                              |
+|  [03]   | `bool` return beside an output parameter                    | `std::expected<T, E>`                         |
+|  [04]   | `value_or` with an arbitrary default hiding absence         | `std::expected` naming the refusal            |
+|  [05]   | Message text built at the failing call                      | Refusal value, text from its `std::formatter` |
+|  [06]   | Separate result and error fields, or a default on failure   | One `std::expected`                           |
+|  [07]   | Fields meaningful together under one flag                   | `std::optional` of an aggregate, or a variant |
+|  [08]   | Error code compared against an integer or message text      | `std::errc` or the refusal enumerator         |
 
 Entry points (`main`, a C face entry, a host callback) test an outcome once and read `*result` or `error()` to translate it to their caller's vocabulary, as imperative code at the boundary.
-
-Optional lookups inside a `noexcept` function test the optional and read it through `->` or `*`, as `std::optional`'s `and_then` and `transform` pass the throwing `value()` to their callable in both libraries (`bugprone-exception-escape`).
 
 ## [07]-[EFFECTS]
 
