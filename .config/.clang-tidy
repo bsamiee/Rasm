@@ -31,6 +31,8 @@ Checks:
     - -portability-template-virtual-member-function
     # An Objective-C boxed expression `@(...)` takes its parentheses as syntax
     - -readability-redundant-parentheses
+    # A class-type field initialized by `{}` is the default member initializer a designated initializer omitting it reads
+    - -readability-redundant-member-init
     # libc++ hardening checks container subscript bounds
     - -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access
     # `std::from_chars` and `std::to_chars` report success with `std::errc{}`
