@@ -66,7 +66,6 @@
 
     <PropertyGroup Label="Rhino">
         <RhinoVersion>9.0.26300.9401</RhinoVersion>
-        <RhinoEnableWindowsFormsTargeting>false</RhinoEnableWindowsFormsTargeting> <!-- RhinoCommon otherwise adds CA1416 to NoWarn for every Rhino project, and no project here uses Windows Forms -->
     </PropertyGroup>
 
     <PropertyGroup Label="Runtime Lines">
