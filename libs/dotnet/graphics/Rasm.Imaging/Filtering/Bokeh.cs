@@ -9,8 +9,6 @@ namespace Rasm.Imaging.Filtering;
 [ComplexValueObject]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class Iris {
-    public static Iris Circular { get; } = new(3, 0d, 1d, 0d, 1d);
-
     public int Blades { get; }
     public double Rotation { get; }
     public double Roundness { get; }
@@ -18,12 +16,12 @@ public sealed partial class Iris {
     public double Squeeze { get; }
 
     public double Circumradius =>
-        double.Asin(Roundness * double.SinPi(1d / Blades)) switch {
-            var beta => double.Sqrt(double.Pi / (Blades / 2d * (double.Sin(double.Tau / Blades) + (Roundness is 0d ? 0d : ((2d * beta) - double.Sin(2d * beta)) / (Roundness * Roundness))))),
+        (2d * double.Asin(Roundness * double.SinPi(1d / Blades))) switch {
+            var arc => double.Sqrt(double.Tau / (Blades * (double.SinPi(2d / Blades) + (arc - double.Sin(arc) is > 0d and var segment ? segment / (Roundness * Roundness) : 0d)))),
         };
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref int blades, ref double rotation, ref double roundness, ref double obstruction, ref double squeeze) =>
-        validationError = blades >= 3 && double.IsFinite(rotation) && roundness is >= 0d and <= 1d && obstruction is >= 0d and <= 1d && double.IsFinite(squeeze) && squeeze > 0d ? null
+        validationError = blades >= 3 && double.IsFinite(rotation) && roundness is >= 0d and <= 1d && obstruction is >= 0d and <= 1d && squeeze is > 0d and < double.PositiveInfinity ? null
             : Fault.Of(ImagingReason.Range, (blades, rotation, roundness, obstruction, squeeze));
 }
 
@@ -31,7 +29,7 @@ public sealed partial class Iris {
 
 public static class Bokeh {
     public static Option<PixelPass> Depth(PixelPass input, PixelPass depth, Iris iris, double fringe, Camera camera, double cap) =>
-        camera.Focus.IsSome && camera.Lens is Projection.Rectilinear
+        camera is { Focus.IsSome: true, Lens: Projection.Rectilinear }
             ? Some<PixelPass>(new PixelPass.Filtered(input,
                 new ImageFilter.BokehGather(iris, fringe, new PixelPass.Positional(depth, new PositionalOperation.BokehDepth(camera, cap)), cap / 3d)))
             : None;
