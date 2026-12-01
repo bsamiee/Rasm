@@ -93,7 +93,7 @@ public sealed record ConduitChannel {
 
     [SupportedOSPlatform("macos27.0")]
     private static unsafe IO<RasmRhinoHandle> Hosted(ShownWidget shown, RasmRhinoConduit row, Option<(Seq<Light> Lights, DisplayPipelineAttributes.LightingSchema Scheme)> lighting) =>
-        Native.Acquire(shown, (session, handle) => {
+        Native.Acquire((row.document, row.viewport), (session, handle) => {
             using SimpleArrayGeometryPointer listed = new(lighting.Map(static held => held.Lights).IfNone([]));
             RasmRhinoConduit conduit = lighting.Map(held => row with { lights = (void*)listed.ConstPointer(), lighting = held.Scheme }).IfNone(row);
             return NativeMethods.rasm_rhino_display_conduit_add(session, shown.Handle, &conduit, handle);

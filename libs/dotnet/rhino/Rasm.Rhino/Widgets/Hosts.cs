@@ -49,7 +49,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds) {
 
     [SupportedOSPlatform("macos27.0")]
     public unsafe IO<Unit> Draw(DisplayPipeline pipeline) =>
-        Native.Call<Unit>(this, (session, _) => NativeMethods.rasm_rhino_display_list_draw(session, Handle, (void*)Interop.NativeNonConstPointer(pipeline)));
+        Native.Call<Unit>(pipeline.Viewport.Id, (session, _) => NativeMethods.rasm_rhino_display_list_draw(session, Handle, (void*)Interop.NativeNonConstPointer(pipeline)));
 }
 
 public sealed record DeclaredProperty<T>(string Caption, Measure Measure, T State, Seq<double> Values, Action<T, Span<double>> Read, Func<T, ReadOnlySpan<double>, Fin<T>> Set) {
@@ -221,7 +221,7 @@ internal sealed unsafe class WidgetPeer<T>(
 
     private sealed record Accepted(T State, Declarations<T> Declared, Option<Error> Refused);
 
-    internal ShownWidget Widget => new(Native.Call<BoundingBox>(this, (session, bounds) => NativeMethods.rasm_rhino_display_list_bounds_read(session, handle, bounds))) { Handle = handle };
+    internal ShownWidget Widget => new(Native.Call<BoundingBox>(typeof(T), (session, bounds) => NativeMethods.rasm_rhino_display_list_bounds_read(session, handle, bounds))) { Handle = handle };
 
     private IO<Accepted> Current => IO.lift(() => shown.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))));
 
@@ -358,11 +358,11 @@ internal sealed unsafe class WidgetPeer<T>(
 
     // --- [CROSSING]
 
-    private IO<Option<Unit>> Defined => Native.Find<Unit>(this, (session, _) => candidate.Define(session, handle, accepted));
+    private IO<Option<Unit>> Defined => Native.Find<Unit>(typeof(T), (session, _) => candidate.Define(session, handle, accepted));
 
     private IO<Option<Unit>> Changed(Declarations<T> fresh) =>
         pressed.IsNone && candidate.Shaped(accepted) && !candidate.Same(accepted)
-            ? Native.Find<Unit>(this, (session, _) => {
+            ? Native.Find<Unit>(typeof(T), (session, _) => {
                 fixed (double* values = candidate.Values.Rows)
                     return NativeMethods.rasm_rhino_display_list_values_set(session, handle, 0u, values, (nuint)fresh.Width, candidate.Transition);
             })
@@ -385,7 +385,7 @@ public static unsafe class Hosts {
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<Unit> Focus(RhinoDoc doc) =>
-        Native.Call<Unit>(doc, (session, _) => NativeMethods.rasm_rhino_ui_object_focus(session, doc.RuntimeSerialNumber));
+        Native.Call<Unit>(doc.RuntimeSerialNumber, (session, _) => NativeMethods.rasm_rhino_ui_object_focus(session, doc.RuntimeSerialNumber));
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<T> Edit<T>(RhinoDoc doc, T initial, Func<WidgetState<T>, Widget> definition) where T : notnull =>
@@ -394,7 +394,7 @@ public static unsafe class Hosts {
              new WidgetBinding<T>(IO.lift(() => held.Value), edit => edit.Held.Traverse(change => IO.lift(() => atomic(() => change(held.Value).Map(next => held.Value = next)))).As().Map(static _ => unit)),
              definition,
              new WidgetHost.Overlay { Document = Some(doc) })
-         from dragged in Native.Find<Unit>(shown, (session, _) => NativeMethods.rasm_rhino_display_list_drag(session, shown.Handle, doc.RuntimeSerialNumber))
+         from dragged in Native.Find<Unit>(doc.RuntimeSerialNumber, (session, _) => NativeMethods.rasm_rhino_display_list_drag(session, shown.Handle, doc.RuntimeSerialNumber))
          from value in dragged.Match(Some: _ => IO.lift(() => held.Value), None: static () => IO.fail<T>(Errors.Cancelled))
          select value).Bracket();
 
@@ -438,7 +438,7 @@ public static unsafe class Hosts {
     private static IO<RasmRhinoHandle> Attached(ShownWidget shown, WidgetHost host) =>
         host.Switch(
             shown,
-            overlay: static (list, held) => Native.Acquire(list, (session, attached) => {
+            overlay: static (list, held) => Native.Acquire((held.Owner, held.Viewport, held.Document.Map(static doc => doc.RuntimeSerialNumber)), (session, attached) => {
                 RasmRhinoOverlay row = new() {
                     viewport = held.Viewport.IfNone(Guid.Empty),
                     owner = held.Owner.IfNone(Guid.Empty),
@@ -451,7 +451,7 @@ public static unsafe class Hosts {
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<RasmRhinoHandle> Grips(ShownWidget shown, RhinoObject owner) =>
-        Native.Acquire(shown, (session, attached) =>
+        Native.Acquire(owner.Id, (session, attached) =>
             NativeMethods.rasm_rhino_grips_enable(session, shown.Handle, new RasmRhinoObject { document = owner.Document.RuntimeSerialNumber, id = owner.Id }, attached));
 
     [SupportedOSPlatform("macos27.0")]
@@ -461,7 +461,7 @@ public static unsafe class Hosts {
         Seq<Guid> associated,
         bool follows,
         delegate*<RasmRhinoSession*, RasmRhinoHandle, RasmRhinoObjectHost*, RasmRhinoHandle*, RasmRhinoStatus> add) =>
-        Native.Acquire(shown, (session, attached) => {
+        Native.Acquire(document.RuntimeSerialNumber, (session, attached) => {
             fixed (Guid* ids = associated.ToArray()) {
                 RasmRhinoObjectHost row = new() {
                     associated = ids,
