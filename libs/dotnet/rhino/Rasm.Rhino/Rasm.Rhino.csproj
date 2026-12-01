@@ -145,11 +145,8 @@
         <Exec Command="cmake -P &quot;$(RepositoryRoot)$(_NativeMember)digest.cmake&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" PropertyName="_FaceDigest" />
         </Exec>
-        <ReadLinesFromFile File="%(BindingHeader.Identity)">
-            <Output TaskParameter="Lines" ItemName="_FaceLine" />
-        </ReadLinesFromFile>
         <ItemGroup>
-            <_FaceMask Include="$([System.Text.RegularExpressions.Regex]::Match('%(_FaceLine.Identity)', '(?&lt;=^typedef uint32_t )RasmRhino\w+(?=Flags\b)'))" />
+            <_FaceMask Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(BindingHeader.FullPath)')), '(?m)^(?:typedef uint32_t (RasmRhino\w+)Flags\b)?.*\n?', '$1;'))))" Condition="'%(BindingHeader.MethodClassName)' == 'NativeMethods'" />
             <BindingRemap Include="@(_FaceMask->'%(Identity)FlagBits')" Declaration="%(_FaceMask.Identity)Flags" Attribute="System.Flags" />
         </ItemGroup>
         <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.FaceDigest.g.cs" Lines="namespace $(RootNamespace)%3B;internal static partial class NativeMethods { public const ulong FaceDigest = 0x$(_FaceDigest)UL%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
