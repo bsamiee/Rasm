@@ -6,6 +6,7 @@ using System.Text.Json;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -104,7 +105,7 @@ public abstract partial record PixelPass {
     public sealed record Convolved(PixelPass Input, PixelPass Spread, WrapMode Border) : PixelPass;
     public sealed record Composited(PixelPass Backdrop, PixelPass Layer, Compositing Compositing) : PixelPass;
     public sealed record Measured(PixelPass Input, Measurement Measurement) : PixelPass;
-    public sealed record Quantized(PixelPass Input, Quantization.Quantization Quantization) : PixelPass;
+    public sealed record Quantized(PixelPass Input, QuantizationScheme Scheme) : PixelPass;
     public sealed record Sorted(PixelPass Input, SortOrder Order) : PixelPass;
     public sealed record Denoised(PixelPass Color, Option<DenoiseGuides> Guides, DenoiseFilter Filter, DenoiseQuality Quality) : PixelPass;
     public sealed record Kernel(PixelKernel Function, Seq<PixelPass> Inputs, PixelExtent Extent) : PixelPass;

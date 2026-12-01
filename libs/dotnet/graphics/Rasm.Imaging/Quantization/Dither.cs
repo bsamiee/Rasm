@@ -68,13 +68,13 @@ public sealed partial class Dither {
 
     public Dithering Dithering { get; }
 
-    public Quantization Quantized(Quantizer levels, float amount) =>
+    public QuantizationScheme Quantized(Quantizer levels, float amount) =>
         Dithering.Map(rounding: false, ordered: false, whiteNoise: false, blueNoise: false, errorDiffusion: true)
-            ? new Quantization.Diffused(levels, this, amount)
-            : new Quantization.Threshold(levels, this, amount, 0f, 1f);
+            ? new QuantizationScheme.Diffused(levels, this, amount)
+            : new QuantizationScheme.Threshold(levels, this, amount, 0f, 1f);
 
-    public static Fin<Quantization> Posterized(Quantizer levels, float amount, float preserveHue, float cell) =>
-        Fault.Unless(float.IsFinite(cell) && cell > 0f, ImagingReason.Range, cell).Map(Quantization (_) => new Quantization.Threshold(levels, Bayer, amount, preserveHue, cell));
+    public static Fin<QuantizationScheme> Posterized(Quantizer levels, float amount, float preserveHue, float cell) =>
+        Fault.Unless(float.IsFinite(cell) && cell > 0f, ImagingReason.Range, cell).Map(QuantizationScheme (_) => new QuantizationScheme.Threshold(levels, Bayer, amount, preserveHue, cell));
 }
 
 [SmartEnum<string>]
@@ -104,9 +104,9 @@ public abstract partial record PaletteSource {
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record Quantization {
-    public sealed record Threshold(Quantizer Levels, Dither Method, float Amount, float PreserveHue, float Cell) : Quantization;
-    public sealed record Diffused(Quantizer Levels, Dither Method, float Amount) : Quantization;
-    public sealed record Palette(PaletteSource Source, PaletteDither Dither, float Strength) : Quantization;
-    public sealed record Jpeg(RasterCodec.Jpeg Codec, int Generations, Option<PixelExtent> Coded, Transfer Encoding) : Quantization;
+public abstract partial record QuantizationScheme {
+    public sealed record Threshold(Quantizer Levels, Dither Method, float Amount, float PreserveHue, float Cell) : QuantizationScheme;
+    public sealed record Diffused(Quantizer Levels, Dither Method, float Amount) : QuantizationScheme;
+    public sealed record Palette(PaletteSource Source, PaletteDither Dither, float Strength) : QuantizationScheme;
+    public sealed record Jpeg(RasterCodec.Jpeg Codec, int Generations, Option<PixelExtent> Coded, Transfer Encoding) : QuantizationScheme;
 }
