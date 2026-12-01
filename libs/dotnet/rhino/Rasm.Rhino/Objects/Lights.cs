@@ -107,24 +107,19 @@ public abstract partial record LightPower {
     internal abstract void Write(Light light);
 
     public sealed record Watts(Power Value) : LightPower {
-        internal override void Write(Light light) => (light.PowerWatts, light.PowerLumens, light.PowerCandela) = (Value.Watts.ToDouble(), 0d, 0d);
+        internal override void Write(Light light) => light.PowerWatts = Value.Watts.ToDouble();
     }
 
     public sealed record Lumens(LuminousFlux Value) : LightPower {
-        internal override void Write(Light light) => (light.PowerWatts, light.PowerLumens, light.PowerCandela) = (0d, Value.Lumens.ToDouble(), 0d);
+        internal override void Write(Light light) => light.PowerLumens = Value.Lumens.ToDouble();
     }
 
     public sealed record Candela(LuminousIntensity Value) : LightPower {
-        internal override void Write(Light light) => (light.PowerWatts, light.PowerLumens, light.PowerCandela) = (0d, 0d, Value.Candela.ToDouble());
+        internal override void Write(Light light) => light.PowerCandela = Value.Candela.ToDouble();
     }
 
     public static Option<LightPower> Of(Light light) =>
-        light switch {
-            { PowerWatts: > 0d } => new Watts(Power.FromWatts(Quantities.Exact(light.PowerWatts))),
-            { PowerLumens: > 0d } => new Lumens(LuminousFlux.FromLumens(Quantities.Exact(light.PowerLumens))),
-            { PowerCandela: > 0d } => new Candela(LuminousIntensity.FromCandela(Quantities.Exact(light.PowerCandela))),
-            _ => None,
-        };
+        Conversions.Present(light.PowerWatts > 0d, (LightPower)new Watts(Power.FromWatts(Quantities.Exact(light.PowerWatts))));
 }
 
 public sealed record LightSpec(Option<string> Name, bool Enabled, LightShape Shape, LightColor Color, double Intensity, Option<LightPower> Power, double ShadowIntensity, Vector3d AttenuationVector);
@@ -178,8 +173,8 @@ public static class Lights {
         Steps.Then<Light>(staged => Written(staged, spec, spec.Color.Emitted(gamma)));
 
     private static Light Written(Light light, LightSpec spec, (Color Diffuse, double Gain) emitted) {
-        (light.LightStyle, light.Name, light.IsEnabled, light.Diffuse, light.Intensity, light.ShadowIntensity, light.AttenuationVector) =
-            (spec.Shape.Style, Conversions.Unset(spec.Name), spec.Enabled, emitted.Diffuse, spec.Intensity * emitted.Gain, spec.ShadowIntensity, spec.AttenuationVector);
+        (light.LightStyle, light.Name, light.IsEnabled, light.Diffuse, light.Intensity, light.PowerWatts, light.ShadowIntensity, light.AttenuationVector) =
+            (spec.Shape.Style, Conversions.Unset(spec.Name), spec.Enabled, emitted.Diffuse, spec.Intensity * emitted.Gain, 0d, spec.ShadowIntensity, spec.AttenuationVector);
         spec.Shape.Write(light);
         spec.Power.Iter(power => power.Write(light));
         return light;
