@@ -168,7 +168,7 @@ Interface headers of the package take one form per decision:
 |  [13]   | Version                     | Digest of every interface header, compared by `rasm_rhino_open`                       |
 |  [14]   | SDK booleans                | `uint8_t`, nonzero for true, as C states no `bool` width a binding reads              |
 
-- `RasmRhinoStatus` holds `Done`, `Declined`, `Missing`, `Invalid`, `Outside`, `Mismatched`, and `Unsupported`, and `Refusal` and C#'s `RhinoReason` hold every one but `Done` by its name
+- `RasmRhinoStatus` holds `Done`, `Declined`, `Missing`, `Invalid`, `OutOfRange`, `Mismatched`, and `Unsupported`, and `Refusal` and C#'s `RhinoReason` hold every one but `Done` by its name
 - `Declined` states that Rhino refused the operation, or that a handler leaves its event to Rhino's own handling
 - `RasmRhinoSession` owns every concept's state, and `rasm_rhino_open` refuses `Declined` off Rhino's main thread, `Unsupported` unless the interface digest and the SDK release match, and `Invalid` for a nil product id
 - Interface digests are the first 64 bits of the SHA-256 `digest.cmake` takes over each header's sorted `<sha256>  <path>` line, and both builds run it
