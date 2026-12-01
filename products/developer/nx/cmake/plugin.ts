@@ -3,21 +3,13 @@ import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, D
 import { combineGlobPatterns, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { type Anchor, anchored, inferring, linking, manifested } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, Function, Record, Schema } from 'effect';
-import { memberProject } from '#/targets';
+import { Array, Cause, Effect, Function, Record } from 'effect';
+import { memberProject, Options } from '#/targets';
 import { MANIFEST, PRESETS, REGISTRY, readTree, type Tree } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LISTED = new Intl.ListFormat('en', { type: 'conjunction' });
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({ outputPath: Schema.optionalKey(Schema.String) }).annotate({
-        description: 'outputPath: workspace folder each member writes its CPack archives under as <outputPath>/cpack, {projectName} naming the member, absent writes archives under packages in the member build folder',
-    }),
-) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,7 +26,7 @@ const inferred = Effect.fnUntraced(function* (context: CreateNodesContext, ancho
                 },
             );
             const declared = yield* manifested(context.workspaceRoot, member.root);
-            return { root: member.root, name: member.name, metadata: { technologies: ['cmake'] }, ...memberProject(tree, member, settings, workflows, declared, context, anchor) };
+            return memberProject(tree, member, settings, workflows, declared, context, anchor);
         }),
         { concurrency: 'unbounded' },
     );

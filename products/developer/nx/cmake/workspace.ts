@@ -1,7 +1,6 @@
 import { type } from 'node:os';
-import { basename, delimiter, isAbsolute, join, posix, relative, win32 } from 'node:path';
+import { basename, delimiter, isAbsolute, join, posix, win32 } from 'node:path';
 import process from 'node:process';
-import { fileURLToPath } from 'node:url';
 import { normalizePath } from '@nx/devkit';
 import { above, below, inside } from '@rasm/nx/inference';
 import { Array, Boolean, Cause, Combiner, Effect, Equal, FileSystem, Filter, Function, Graph, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, SemVer } from 'effect';
@@ -14,10 +13,8 @@ type Condition = (typeof comparisons)[number]['Type'] | { readonly type: 'anyOf'
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const IDENTIFIER = fileURLToPath(import.meta.resolve('#/compiler.cmake'));
 const MANIFEST = 'CMakeLists.txt';
 const PRESETS = 'CMakePresets.json';
-const PACKAGING = 'CPackConfig.cmake';
 const REGISTRY = { manifest: 'vcpkg.json', configuration: 'vcpkg-configuration.json' } as const;
 const VENDOR = 'rasm.dev/nx-cmake';
 const DEFINING = new Set(['add_library', 'add_executable', 'add_custom_target']);
@@ -187,8 +184,6 @@ const graph = <N>(nodes: readonly N[], key: (node: N) => string, successors: (no
     });
 };
 
-const configured = (configure: string, defines: Readonly<Record<string, string>> = {}): Array.NonEmptyReadonlyArray<string> => ['cmake', '--preset', configure, '-S', '.', ...Record.collect(defines, (name, value) => `-D${name}=${value}`)];
-
 const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: string, matched: ReadonlySet<string>) {
     const fs = yield* FileSystem.FileSystem;
     const root = posix.dirname(presets);
@@ -322,9 +317,9 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
         ),
         registries: registries.get(folder) ?? [],
     }));
-    return { root, workflows, packages, members, inputs, identifier: normalizePath(relative(workspaceRoot, IDENTIFIER)) };
+    return { root, workflows, packages, members, inputs };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { configured, findVersion, MACRO, MANIFEST, PACKAGING, PRESETS, readTree, REGISTRY, type Tree, WORKING, type Workflow, writeVersion };
+export { findVersion, MACRO, MANIFEST, PRESETS, readTree, REGISTRY, type Tree, WORKING, type Workflow, writeVersion };
