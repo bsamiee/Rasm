@@ -1,4 +1,7 @@
 using System.Drawing;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Rasm.Rhino.Document.Tables;
 using Rasm.Rhino.Viewport;
 using Rhino;
@@ -18,6 +21,32 @@ public abstract partial record PickRegion {
 }
 
 public sealed record PickRequest(ViewportTarget Viewport, PickRegion Region, PickMode PickMode, bool PickGroupsEnabled, bool SubObjectSelectionEnabled);
+
+public sealed class PickCandidate {
+    internal PickCandidate(RasmRhinoPickFilterEvent candidate) => this.candidate = candidate;
+
+    private readonly RasmRhinoPickFilterEvent candidate;
+
+    public RhinoObject Object => RhinoObject.FromRuntimeSerialNumber(candidate.@object);
+
+    public ObjectType ObjectType => (ObjectType)candidate.object_type;
+
+    public Option<RhinoView> View => Optional(RhinoView.FromRuntimeSerialNumber(candidate.view));
+
+    public PickStyle PickStyle => candidate.style;
+
+    public PickMode PickMode => candidate.mode;
+
+    public bool PickGroupsEnabled => candidate.flags.HasFlag(RasmRhinoPickFlagBits.PickGroups);
+
+    public bool SubObjectSelectionEnabled => candidate.flags.HasFlag(RasmRhinoPickFlagBits.SubObjectSelection);
+}
+
+public sealed record PickFilterDefinition {
+    public GeometryAttributeFilter GeometryAttributeFilter { get; init; }
+
+    public Func<PickCandidate, bool> IsAcceptableCandidate { get; init; } = static _ => true;
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -72,4 +101,24 @@ public static class Selections {
             Fault.Unless(call(reference) is not 0, RhinoReason.Declined, reference.ObjectId, index)))).As()
         from captures in references.TraverseM(PickCapture.Of).As()
         select captures;
+
+    // --- [FILTERS]
+
+    [SupportedOSPlatform("macos27.0")]
+    public static unsafe IO<Unit> Filter(PickFilterDefinition definition) =>
+        Native.Register(definition, definition, static (session, context, filter) =>
+            NativeMethods.rasm_rhino_input_pick_filter_register(session, new RasmRhinoPickFilterCallbacks { on = &Decide, released = &Native.Released, context = context }, filter)).Map(static _ => unit);
+
+    [SupportedOSPlatform("macos27.0")]
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe RasmRhinoStatus Decide(void* context, RasmRhinoPickFilterEvent* candidate) =>
+        Native.Dispatch<PickFilterDefinition>(context, definition =>
+            from picked in IO.pure(new PickCandidate(*candidate))
+            from attributed in definition.GeometryAttributeFilter is 0
+                ? IO.pure(true)
+                : (from getter in use(() => new GetObject { GeometryAttributeFilter = definition.GeometryAttributeFilter })
+                   select picked.Object switch { var target => getter.PassesGeometryAttributeFilter(target, target.Geometry, ComponentIndex.Unset) }).Bracket()
+            from accepted in IO.lift(() => attributed && definition.IsAcceptableCandidate(picked))
+            from _ in IO.lift(() => { *candidate->accepted = accepted ? 1U : 0U; })
+            select RasmRhinoStatus.Done);
 }
