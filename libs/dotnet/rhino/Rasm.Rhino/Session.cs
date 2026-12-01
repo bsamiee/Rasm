@@ -48,7 +48,7 @@ public static class Session {
 
     public static EnvIO Scope => Read(static bound => bound.Scope);
 
-    internal static Fin<NativeSession> Native => Read(static bound => bound.Native);
+    internal static Fin<NativeSession> Native => State.Value.ToFin(Fault.Of(RhinoReason.Missing, typeof(NativeSession))).Bind(static bound => bound.Native);
 
     private static T Read<T>(Func<Bound, T> read) =>
         State.Value.Map(read).IfNone(static () => throw new InvalidOperationException($"{typeof(Session).Assembly.GetName().Name} holds no bound session"));
@@ -82,12 +82,12 @@ public static class Session {
         from taken in unless(bound.Exists(held => ReferenceEquals(held, fresh)), Release(fresh) >> IO.fail<Unit>(Fault.Of(RhinoReason.Taken, category))).As()
         select unit;
 
-    private static unsafe IO<Unit> Release(Bound bound) =>
+    private static IO<Unit> Release(Bound bound) =>
         (Products.Each(Seq(
                 IO.liftAsync(() => bound.Scope.Source.CancelAsync().ToUnit()),
                 IO.liftAsync(() => bound.Pending.JoinTillEmptyAsync(CancellationToken.None).ToUnit()),
                 IO.lift(bound.Scope.DisposeResources),
-                bound.Native.Traverse(static native => IO.lift(() => NativeMethods.rasm_rhino_close(native.Value)).OnUiThread()).As().Map(unit),
+                bound.Native.Traverse(static native => IO.lift(native.Dispose).OnUiThread()).As().Map(unit),
                 IO.lift(bound.Scope.DisposeNonResources),
                 IO.lift(bound.Activities.Dispose))).Map(unit)
             | @catch(error => IO.lift(() => bound.Logger.Value.IfSucc(logger => logger.Failed(error, nameof(Close)))) >> IO.fail<Unit>(error)))

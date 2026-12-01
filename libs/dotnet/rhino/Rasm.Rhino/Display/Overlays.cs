@@ -38,19 +38,19 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
 
     [SupportedOSPlatform("macos27.0")]
     public static unsafe Fin<RenderState> Attributes(Action<DisplayPipelineAttributes> edit) =>
-        Session.Native.Map(session => new RenderState((pipeline, draw) => {
+        Session.Native.Map(session => new RenderState((pipeline, draw) => session.Invoke<RasmRhinoDisplayAttributes>((native, saved) => {
             void* pointer = (void*)Interop.NativeNonConstPointer(pipeline);
-            RasmRhinoDisplayAttributes saved = default;
-            NativeMethods.rasm_rhino_display_attributes_save(session.Value, pointer, &saved).ToFin(pipeline, unit).ThrowIfFail();
-            Fin<Unit> restored;
+            RasmRhinoStatus status = NativeMethods.rasm_rhino_display_attributes_save(native, pointer, saved);
+            if (status is not RasmRhinoStatus.Done)
+                return status;
             try {
                 edit(pipeline.DisplayPipelineAttributes);
                 draw(pipeline);
             } finally {
-                restored = NativeMethods.rasm_rhino_display_attributes_restore(session.Value, pointer, saved).ToFin(pipeline, unit);
+                status = NativeMethods.rasm_rhino_display_attributes_restore(native, pointer, *saved);
             }
-            restored.ThrowIfFail();
-        }));
+            return status;
+        }).Status.ToFin(pipeline, unit).ThrowIfFail()));
 
     // --- [DRAWING]
 
