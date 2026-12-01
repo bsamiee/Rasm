@@ -371,19 +371,6 @@ const signatures: readonly Row[] = [
     { name: 'command', flags: flag('none', '-p', '-v', '-V'), operands: toggle(command, words, '-v', '-V'), interspersed: false },
     { name: 'lockf', flags: [['one', '-t'], ...flag('none', '-k', '-n', '-s')], operands: [{ ...target, count: 'one' }, command], interspersed: false },
     {
-        name: 'swift',
-        commands: ['build', 'test', 'run', 'package'].map(
-            (name) =>
-                ({
-                    name,
-                    flags: [
-                        ['one', '--package-path'],
-                        ['none', '-q', '--quiet'],
-                    ],
-                }) as const,
-        ),
-    },
-    {
         name: 'xcodebuild',
         flags: [
             ...flag(
