@@ -265,6 +265,7 @@ extension AppleEventValue {
     }
 
     func descriptor(as types: Set<String>, in dictionary: ScriptingDictionary) throws(AggregateError<AppleEventFailure>) -> NSAppleEventDescriptor {
+        let primitives: Set<ScriptingDictionary.Primitive> = Set(types.compactMap(ScriptingDictionary.Primitive.init(rawValue:)))
         func makeDescriptor(_ value: Self, as types: Set<String> = []) -> Result<NSAppleEventDescriptor, AggregateError<AppleEventFailure>> {
             Result { () throws(AggregateError<AppleEventFailure>) in try value.descriptor(as: types, in: dictionary) }
         }
@@ -272,7 +273,7 @@ extension AppleEventValue {
             AggregateError(first: AppleEventFailure(subject: subject, reason: .unencodable))
         }
         func makeFileDescriptor(_ url: URL) throws(AggregateError<AppleEventFailure>) -> NSAppleEventDescriptor {
-            guard types.contains("alias") else { return NSAppleEventDescriptor(fileURL: url) }
+            guard primitives.contains(.alias) else { return NSAppleEventDescriptor(fileURL: url) }
             let path = url.path(percentEncoded: false)
             let bookmark = try Result { try url.bookmarkData() }.aggregated { error in AppleEventFailure(subject: path, reason: .foundation(error as NSError)) }.get()
             guard let alias = NSAppleEventDescriptor(descriptorType: DescType(typeBookmarkData), data: bookmark)?.coerce(toDescriptorType: DescType(typeAlias)) else {
@@ -286,14 +287,14 @@ extension AppleEventValue {
             case .bool(let value):
                 return NSAppleEventDescriptor(boolean: value)
             case .number(let value):
-                return (types.contains("integer") ? Int32(exactly: value) : nil).map(NSAppleEventDescriptor.init(int32:)) ?? NSAppleEventDescriptor(double: value)
+                return (primitives.contains(.integer) ? Int32(exactly: value) : nil).map(NSAppleEventDescriptor.init(int32:)) ?? NSAppleEventDescriptor(double: value)
             case .text(let text):
                 let enumerators = dictionary.enumerators(of: types)
                 let enumerated = enumerators.byName[text] != nil || FourCharCode(sdef: text).flatMap { code in enumerators.byCode[code] } != nil
-                return switch types.isDisjoint(with: ["file", "alias", "file specification"]) ? nil : URL(string: text) {
+                return switch primitives.isDisjoint(with: [.file, .alias, .fileSpecification]) ? nil : URL(string: text) {
                     case _ where enumerated: try NSAppleEventDescriptor(enumCode: ScriptingDictionary.resolve(text, in: [enumerators]).get().code)
-                    case _ where types.contains("type"): try Self.type(text).descriptor(as: types, in: dictionary)
-                    case _ where types.contains("date"):
+                    case _ where primitives.contains(.type): try Self.type(text).descriptor(as: types, in: dictionary)
+                    case _ where primitives.contains(.date):
                         try NSAppleEventDescriptor(
                             date: Result { try Date(text, strategy: .iso8601) }.aggregated { error in AppleEventFailure(subject: text, reason: .foundation(error as NSError)) }.get()
                         )
@@ -350,7 +351,7 @@ extension AppleEventValue {
                             Int32(exactly: value).map { offset in .success(NSAppleEventDescriptor(int32: offset)) }
                                 ?? .failure(unencodable("the index \(value), as an index is a whole number of 32 bits"))
                         default:
-                            makeDescriptor(seld, as: ["integer"])
+                            makeDescriptor(seld, as: [ScriptingDictionary.Primitive.integer.rawValue])
                     }
                 let (desiredClass, data, container) = try AggregateError.combine(desired, key, makeDescriptor(from)).get()
                 guard let specifier = NSAppleEventDescriptor.specifier(desiredClass, form: form, key: data, in: container) else { throw unencodable("the object specifier of \(want)") }

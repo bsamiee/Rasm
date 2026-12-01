@@ -44,6 +44,18 @@ package final class ScriptingDictionary: Encodable, Sendable {
         static let yes = "yes"
     }
 
+    enum Primitive: String {
+        case any
+        case alias
+        case date
+        case file
+        case fileSpecification = "file specification"
+        case integer
+        case specifier
+        case text
+        case type
+    }
+
     package struct Term: Encodable, Hashable, Sendable {
         let name: String
         package let code: FourCharCode
@@ -59,7 +71,9 @@ package final class ScriptingDictionary: Encodable, Sendable {
 
         var isDirect: Bool { code == AEKeyword(keyDirectObject) }
 
-        var acceptsText: Bool { !types.isDisjoint(with: ["text", "any"]) }
+        var primitives: Set<Primitive> { Set(types.compactMap(Primitive.init(rawValue:))) }
+
+        var acceptsText: Bool { !primitives.isDisjoint(with: [.text, .any]) }
 
         private enum Key: CodingKey {
             case name, code
@@ -86,12 +100,12 @@ package final class ScriptingDictionary: Encodable, Sendable {
         }
 
         static let language: [Self] = [
-            Self(name: "get", eventClass: AEEventClass(kAECoreSuite), eventID: AEEventID(kAEGetData), parameters: [.direct((["specifier"], false))]),
+            Self(name: "get", eventClass: AEEventClass(kAECoreSuite), eventID: AEEventID(kAEGetData), parameters: [.direct(([Primitive.specifier.rawValue], false))]),
             Self(
                 name: "set",
                 eventClass: AEEventClass(kAECoreSuite),
                 eventID: AEEventID(kAESetData),
-                parameters: [.direct((["specifier"], false)), Term(name: "to", code: AEKeyword(keyAEData), types: ["any"], list: false, members: [])],
+                parameters: [.direct(([Primitive.specifier.rawValue], false)), Term(name: "to", code: AEKeyword(keyAEData), types: [Primitive.any.rawValue], list: false, members: [])],
             ),
         ]
 
@@ -471,7 +485,7 @@ extension ScriptingDictionary {
             let numbered: String? = cocoa.flatMap { spelled in numberCodes[spelled] }.flatMap(typeName)
             let tagged: String? = tag.flatMap { tag in enumerationCodes[tag] ?? valueTypes[tag].flatMap(typeName) }
             let classed: String? = base.flatMap { base in classNames[base] ?? cocoaTypes[base] }
-            return (type: numbered ?? tagged ?? classed ?? "any", list: base == "NSArray")
+            return (type: numbered ?? tagged ?? classed ?? Primitive.any.rawValue, list: base == "NSArray")
         }
         func typed(_ kind: Kind, _ cocoa: String?, _ attributes: KeyValuePairs<Attribute, String?>) -> XMLElement {
             let (type, list) = resolved(cocoa)

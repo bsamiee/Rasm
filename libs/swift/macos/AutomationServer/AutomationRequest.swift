@@ -149,16 +149,17 @@ extension AutomationRequest {
                     matching().evaluate(bundleIdentifier: application.bundleIdentifier, displayName: application.localizedName, bundle: application.bundleURL)
                 }
                 let listings = await Installation.search(predicate, in: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)).map(Pushed.installations)
-                let instances = watches.states(of: claimed).map { states in
+                let followed = watches.follow(claimed)
+                let instances = watches.states(of: claimed, following: followed).map { states in
                     Pushed.instances(read: EncodedResult(states.map { states in states.compactMap { instance, state in try? InstanceSnapshot(instance, state: state) } }))
                 }
-                let changes = watches.events(of: claimed).compactMap { (event: Result<InstanceEvent, ApplicationFailure>) -> Pushed? in
+                let changes = watches.events(from: followed).compactMap { (event: Result<InstanceEvent, ApplicationFailure>) -> Pushed? in
                     switch event.map(\.isPushed) {
                         case .success(false): nil
                         case .success(true), .failure: .changed(read: EncodedResult(event))
                     }
                 }
-                let reads = watches.observations(of: claimed).map(Pushed.observed)
+                let reads = watches.observations(from: followed).map(Pushed.observed)
                 let sessions = LoginSession.changes(from: watches).map { session in Pushed.session(read: EncodedResult(session)) }
                 let pressures = SystemPressure.changes().map { pressure in Pushed.pressure(read: EncodedResult(pressure)) }
                 return .stream(merge(merge(listings, instances, changes), merge(reads, sessions, pressures)).map(\.self))

@@ -15,6 +15,11 @@ import System
 // --- [SERVICES] ------------------------------------------------------------------------
 
 package actor InstanceObservers {
+    package struct Followed: Sendable {
+        let instance: Instance
+        let message: InstanceObserver.Message?
+    }
+
     private enum Change: Sendable {
         case listed(Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>)
         case watched(instance: Instance, state: InstanceState)
@@ -144,26 +149,27 @@ package actor InstanceObservers {
         return stream
     }
 
-    private nonisolated func follow(_ matching: @escaping @Sendable (NSRunningApplication) -> Bool) -> AsyncStream<(instance: Instance, message: InstanceObserver.Message?)> {
-        let (output, delivery) = AsyncStream<(instance: Instance, message: InstanceObserver.Message?)>.makeStream()
+    package nonisolated func follow(_ matching: @escaping @Sendable (NSRunningApplication) -> Bool) -> some AsyncSequence<Followed, Never> & Sendable {
+        let (output, delivery) = AsyncStream<Followed>.makeStream()
         let following = Task {
             let requested = await self.watched().filter { watch in matching(watch.instance.application) }
             await withDiscardingTaskGroup { group in
                 var followed: [ProcessInstance: InstanceObserver] = [:]
                 for await watch in requested where followed.updateValue(watch, forKey: watch.instance.process) !== watch {
                     group.addTask {
-                        for await message in await watch.messages() { delivery.yield((watch.instance, message)) }
-                        delivery.yield((watch.instance, nil))
+                        for await message in await watch.messages() { delivery.yield(Followed(instance: watch.instance, message: message)) }
+                        delivery.yield(Followed(instance: watch.instance, message: nil))
                     }
                 }
             }
         }
         delivery.onTermination = { _ in following.cancel() }
-        return output
+        return output.share(bufferingPolicy: .unbounded)
     }
 
     package nonisolated func states(
-        of matching: @escaping @Sendable (NSRunningApplication) -> Bool
+        of matching: @escaping @Sendable (NSRunningApplication) -> Bool,
+        following followed: some AsyncSequence<Followed, Never> & Sendable,
     ) -> some AsyncSequence<Result<OrderedDictionary<Instance, InstanceState>, ApplicationFailure>, Never> & Sendable {
         let (recounts, recount) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let (relists, relist) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -240,7 +246,7 @@ package actor InstanceObservers {
             )
         }
         .map(\.change)
-        let driven = follow(matching).compactMap { (followed: (instance: Instance, message: InstanceObserver.Message?)) -> Change? in
+        let driven = followed.compactMap { (followed: Followed) -> Change? in
             guard let message = followed.message else { return .released(followed.instance) }
             return message[case: \.state].map { state in .watched(instance: followed.instance, state: state) }
         }
@@ -266,8 +272,8 @@ package actor InstanceObservers {
         .removeDuplicates()
     }
 
-    package nonisolated func events(of matching: @escaping @Sendable (NSRunningApplication) -> Bool) -> some AsyncSequence<Result<InstanceEvent, ApplicationFailure>, Never> & Sendable {
-        follow(matching).compactMap { (followed: (instance: Instance, message: InstanceObserver.Message?)) -> Result<InstanceEvent, ApplicationFailure>? in
+    package nonisolated func events(from followed: some AsyncSequence<Followed, Never> & Sendable) -> some AsyncSequence<Result<InstanceEvent, ApplicationFailure>, Never> & Sendable {
+        followed.compactMap { (followed: Followed) -> Result<InstanceEvent, ApplicationFailure>? in
             switch followed.message {
                 case .event(let event): .success(event)
                 case .failure(let failure): .failure(failure)
@@ -276,7 +282,7 @@ package actor InstanceObservers {
         }
     }
 
-    package nonisolated func observations(of matching: @escaping @Sendable (NSRunningApplication) -> Bool) -> some AsyncSequence<InstanceObserver.Report, Never> & Sendable {
-        follow(matching).compactMap { (followed: (instance: Instance, message: InstanceObserver.Message?)) -> InstanceObserver.Report? in followed.message?[case: \.observation] }
+    package nonisolated func observations(from followed: some AsyncSequence<Followed, Never> & Sendable) -> some AsyncSequence<InstanceObserver.Report, Never> & Sendable {
+        followed.compactMap { (followed: Followed) -> InstanceObserver.Report? in followed.message?[case: \.observation] }
     }
 }
