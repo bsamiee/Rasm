@@ -1,5 +1,6 @@
 using System.Numerics;
-using MathNet.Numerics.LinearAlgebra;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Processing;
 using UnitsNet;
 
 namespace Rasm.Imaging.Pixels;
@@ -19,12 +20,23 @@ public sealed partial class FrameQuad {
     public bool Mirrored => Turn(BottomLeft, TopLeft, TopRight) < 0f;
 
     public static Fin<FrameQuad> Validated(Vector2 topLeft, Vector2 topRight, Vector2 bottomRight, Vector2 bottomLeft) =>
-        Fault.Unless(Seq(topLeft, topRight, bottomRight, bottomLeft).ForAll(static corner => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(corner)))
-            && (Turn(bottomLeft, topLeft, topRight), Turn(topLeft, topRight, bottomRight), Turn(topRight, bottomRight, bottomLeft), Turn(bottomRight, bottomLeft, topLeft))
-            is ( > 0f, > 0f, > 0f, > 0f) or ( < 0f, < 0f, < 0f, < 0f), ImagingReason.Degenerate, (topLeft, topRight, bottomRight, bottomLeft))
-            .Map(_ => Solved([(Vector2.Zero, topLeft), (Vector2.UnitX, topRight), (Vector2.One, bottomRight), (Vector2.UnitY, bottomLeft)]) switch {
-                var map => new FrameQuad(topLeft, topRight, bottomRight, bottomLeft, Planar(map), Planar(map.Inverse())),
-            });
+        (topLeft, topRight, bottomRight, bottomLeft) switch {
+            var corners =>
+                from _ in Fault.Unless(
+                    Seq(topLeft, topRight, bottomRight, bottomLeft).ForAll(static corner => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(corner)))
+                    && (Turn(bottomLeft, topLeft, topRight), Turn(topLeft, topRight, bottomRight), Turn(topRight, bottomRight, bottomLeft), Turn(bottomRight, bottomLeft, topLeft))
+                    is ( > 0f, > 0f, > 0f, > 0f) or ( < 0f, < 0f, < 0f, < 0f),
+                    ImagingReason.Degenerate, corners)
+                from relative in Try.lift(() => new ProjectiveTransformBuilder()
+                        .AppendQuadDistortion(Vector2.Zero, topRight - topLeft, bottomRight - topLeft, bottomLeft - topLeft)
+                        .BuildMatrix(new Size(1, 1)))
+                    .Run()
+                    .MapFail(error => Fault.Of(ImagingReason.Degenerate, corners, inner: error))
+                from inverse in float.IsNormal(relative.GetDeterminant()) && Matrix4x4.Invert(relative, out Matrix4x4 inverted) ? Fin.Succ(inverted) : Fault.Of(ImagingReason.Degenerate, corners)
+                select new FrameQuad(
+                    topLeft, topRight, bottomRight, bottomLeft,
+                    relative * Matrix4x4.CreateTranslation(new Vector3(topLeft, 0f)), Matrix4x4.CreateTranslation(new Vector3(-topLeft, 0f)) * inverse),
+        };
 
     private static float Turn(Vector2 previous, Vector2 corner, Vector2 next) => Vector2.Cross(corner - previous, next - corner);
 
@@ -32,21 +44,6 @@ public sealed partial class FrameQuad {
 
     public Matrix4x4 Homography { get; }
     public Matrix4x4 Inverse { get; }
-
-    private static Matrix<double> Solved(Seq<(Vector2 Unit, Vector2 Corner)> pairs) {
-        Matrix<double> system = Matrix<double>.Build.DenseOfRowArrays(pairs.Bind(static pair => Seq<double[]>(
-            [pair.Unit.X, pair.Unit.Y, 1d, 0d, 0d, 0d, -pair.Unit.X * pair.Corner.X, -pair.Unit.Y * pair.Corner.X],
-            [0d, 0d, 0d, pair.Unit.X, pair.Unit.Y, 1d, -pair.Unit.X * pair.Corner.Y, -pair.Unit.Y * pair.Corner.Y])));
-        Matrix<double> corners = Matrix<double>.Build.Dense(8, 1, [.. pairs.Bind(static pair => Seq<double>(pair.Corner.X, pair.Corner.Y))]);
-        return Matrix<double>.Build.DenseOfRowMajor(3, 3, [.. system.Solve(corners).Column(0), 1d]);
-    }
-
-    private static Matrix4x4 Planar(Matrix<double> map) =>
-        new(
-            (float)map[0, 0], (float)map[1, 0], 0f, (float)map[2, 0],
-            (float)map[0, 1], (float)map[1, 1], 0f, (float)map[2, 1],
-            0f, 0f, 1f, 0f,
-            (float)map[0, 2], (float)map[1, 2], 0f, (float)map[2, 2]);
 }
 
 public sealed record PanoramaView(Angle Heading, Angle Elevation, Angle Roll) {
