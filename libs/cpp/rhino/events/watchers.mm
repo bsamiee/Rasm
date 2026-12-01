@@ -781,11 +781,9 @@ auto start_notified(RasmRhinoEventKind kind, const ON_UUID& product, RasmRhinoHe
             if constexpr (std::constructible_from<Defined, ON_UUID, bool, bool>) {
                 return std::make_unique<Defined>(product, has_flag(headless, RasmRhinoHeadlessFlagBitsDocuments), has_flag(headless, RasmRhinoHeadlessFlagBitsApplication));
             } else if constexpr (std::constructible_from<Defined, ON_UUID, ON_UUID>) {
-                return require(headless == 0U, Refusal::Unsupported).and_then([kind] { return identities().decode(kind); }).transform([&product](const ON_UUID& event) {
-                    return std::make_unique<Defined>(product, event);
-                });
+                return identities().decode(kind).transform([&product](const ON_UUID& event) { return std::make_unique<Defined>(product, event); });
             } else {
-                return require(headless == 0U, Refusal::Unsupported).transform([&product] { return std::make_unique<Defined>(product); });
+                return std::make_unique<Defined>(product);
             }
         })
         .and_then([kind](std::unique_ptr<Defined> made) {
@@ -795,20 +793,16 @@ auto start_notified(RasmRhinoEventKind kind, const ON_UUID& product, RasmRhinoHe
         });
 }
 
-auto start_rendering(RasmRhinoEventKind kind, const ON_UUID&, RasmRhinoHeadlessFlags headless, const ON_UUID& subject) -> std::expected<std::reference_wrapper<Watcher>, Refusal> {
-    return require(headless == 0U, Refusal::Unsupported).and_then([&subject] { return require(ON_UuidIsNil(subject), Refusal::Invalid); }).transform([kind] {
-        return std::reference_wrapper<Watcher>{*std::make_unique<Rendering>(kind).release()};
-    });
+auto start_rendering(RasmRhinoEventKind kind, const ON_UUID&, RasmRhinoHeadlessFlags, const ON_UUID& subject) -> std::expected<std::reference_wrapper<Watcher>, Refusal> {
+    return require(ON_UuidIsNil(subject), Refusal::Invalid).transform([kind] { return std::reference_wrapper<Watcher>{*std::make_unique<Rendering>(kind).release()}; });
 }
 
-auto start_window(RasmRhinoEventKind kind, const ON_UUID&, RasmRhinoHeadlessFlags headless, const ON_UUID& subject) -> std::expected<std::reference_wrapper<Watcher>, Refusal> {
-    return require(headless == 0U, Refusal::Unsupported)
-        .and_then([&subject] { return present(::RhRdkFindRenderWindow(subject), Refusal::Missing); })
-        .transform([kind, &subject](IRhRdkRenderWindow& window) {
-            auto made = std::make_unique<Window>(kind, subject);
-            window.RegisterEventWatcher(*made);
-            return std::reference_wrapper<Watcher>{*made.release()};
-        });
+auto start_window(RasmRhinoEventKind kind, const ON_UUID&, RasmRhinoHeadlessFlags, const ON_UUID& subject) -> std::expected<std::reference_wrapper<Watcher>, Refusal> {
+    return present(::RhRdkFindRenderWindow(subject), Refusal::Missing).transform([kind, &subject](IRhRdkRenderWindow& window) {
+        auto made = std::make_unique<Window>(kind, subject);
+        window.RegisterEventWatcher(*made);
+        return std::reference_wrapper<Watcher>{*made.release()};
+    });
 }
 
 // --- [SOURCES]
