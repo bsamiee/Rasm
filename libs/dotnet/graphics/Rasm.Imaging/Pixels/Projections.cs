@@ -84,13 +84,39 @@ public abstract partial record Projection {
 
     public sealed record Cylindrical(PixelExtent Extent, ViewWindow Window) : Projection(Extent);
 
-    public sealed record Equidistant(PixelExtent Extent, Angle Sweep) : Projection(Extent);
+    public sealed record Equidistant : Projection {
+        private Equidistant(PixelExtent extent, Angle sweep) : base(extent) => Sweep = sweep;
+
+        public Angle Sweep { get; }
+
+        public static Fin<Equidistant> Validated(PixelExtent extent, Angle sweep) =>
+            Fault.Unless(Opening(sweep, double.PositiveInfinity), ImagingReason.Range, sweep).Map(_ => new Equidistant(extent, sweep));
+    }
 
     public sealed record Equisolid(PixelExtent Extent, Angle Sweep, double FocalRatio) : Projection(Extent) {
         public static Equisolid MirrorBall(PixelExtent extent) => new(extent, Angle.FromRadians(double.Tau), (double)extent.ShortSide / extent.Width / 4d);
     }
 
-    public sealed record Stereographic(PixelExtent Extent, Angle Sweep) : Projection(Extent);
+    public sealed record Stereographic : Projection {
+        private Stereographic(PixelExtent extent, Angle sweep) : base(extent) => Sweep = sweep;
 
-    public sealed record Panini(PixelExtent Extent, Angle Field, float Distance, float Compression) : Projection(Extent);
+        public Angle Sweep { get; }
+
+        public static Fin<Stereographic> Validated(PixelExtent extent, Angle sweep) =>
+            Fault.Unless(Opening(sweep, double.Tau), ImagingReason.Range, sweep).Map(_ => new Stereographic(extent, sweep));
+    }
+
+    public sealed record Panini : Projection {
+        private Panini(PixelExtent extent, Angle field, float distance, float compression) : base(extent) => (Field, Distance, Compression) = (field, distance, compression);
+
+        public Angle Field { get; }
+        public float Distance { get; }
+        public float Compression { get; }
+
+        public static Fin<Panini> Validated(PixelExtent extent, Angle field, float distance, float compression) =>
+            Fault.Unless(Opening(field, double.Tau) && distance >= 0f && float.IsFinite(distance) && float.IsFinite(compression), ImagingReason.Range, (field, distance, compression))
+                .Map(_ => new Panini(extent, field, distance, compression));
+    }
+
+    private static bool Opening(Angle angle, double limit) => (double)angle.Radians is > 0d and var radians && radians < limit;
 }

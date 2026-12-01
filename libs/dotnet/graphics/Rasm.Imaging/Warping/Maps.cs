@@ -46,9 +46,9 @@ public sealed partial class PoseShake {
 
     public static Fin<PoseShake> Validated(float rate, Vector2 amplitude, float rotation, float zoom, Octaves octaves, HashSeed seed) =>
         Fault.Unless(
-                Seq(rate, rotation, octaves.Detail, octaves.Roughness, octaves.Lacunarity).ForAll(float.IsFinite) && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(amplitude))
+                float.IsFinite(rate) && float.IsFinite(rotation) && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(amplitude))
                 && zoom > 0f && float.IsNormal(zoom),
-                ImagingReason.Range, (rate, amplitude, rotation, zoom, octaves))
+                ImagingReason.Range, (rate, amplitude, rotation, zoom))
             .Map(_ => new PoseShake(rate, amplitude, rotation, zoom, octaves, seed));
 }
 

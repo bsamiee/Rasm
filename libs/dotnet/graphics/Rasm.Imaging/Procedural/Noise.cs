@@ -14,9 +14,20 @@ namespace Rasm.Imaging.Procedural;
 [StructLayout(LayoutKind.Sequential)]
 public readonly record struct HashSeed(int Seed, uint Period, uint Stream);
 
-[StructLayout(LayoutKind.Sequential)]
-[method: JsonConstructor]
-public readonly record struct Octaves(float Detail, float Roughness, float Lacunarity);
+[ComplexValueObject]
+[ValidationError<Fault<ImagingReason>>]
+public sealed partial class Octaves {
+    private const float MostDetail = 15f;
+
+    public float Detail { get; }
+    public float Roughness { get; }
+    public float Lacunarity { get; }
+
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float detail, ref float roughness, ref float lacunarity) =>
+        validationError = float.IsFinite(detail) && detail <= MostDetail && roughness >= 0f && float.IsFinite(roughness) && lacunarity >= 0f && float.IsFinite(lacunarity)
+            ? null
+            : Fault.Of(ImagingReason.Range, (detail, roughness, lacunarity));
+}
 
 [SmartEnum<int>]
 public sealed partial class NoiseDimensions {
@@ -81,8 +92,7 @@ public sealed partial class VoronoiNoise {
         ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness) {
         bool spaced = randomness is not -1f && octaves is not { Lacunarity: 0f, Detail: > 0f, Roughness: > 0f };
         bool averaged = spaced && octaves.Detail > -1f && exponent > 0f;
-        validationError = float.IsFinite(octaves.Detail) && float.IsFinite(octaves.Roughness) && float.IsFinite(octaves.Lacunarity) && float.IsFinite(randomness) && float.IsFinite(smoothness)
-            && !float.IsNaN(exponent) && feature.Map(f1: averaged, f2: averaged, distanceToEdge: spaced, nSphereRadius: true)
+        validationError = float.IsFinite(randomness) && smoothness >= 0f && float.IsFinite(smoothness) && !float.IsNaN(exponent) && feature.Map(f1: averaged, f2: averaged, distanceToEdge: spaced, nSphereRadius: true)
                 ? null
                 : Fault.Of(ImagingReason.Degenerate, (feature, octaves, exponent, randomness, smoothness));
     }
@@ -97,8 +107,8 @@ public sealed partial class VoronoiNoise {
 [JsonDerivedType(typeof(White), nameof(White))]
 public abstract partial record NoiseBasis {
     public sealed record Perlin(NoiseDimensions Dimensions, Octaves Octaves, float Distortion, Fractal Fractal, float Offset, float Gain) : NoiseBasis {
-        public static Perlin Default { get; } = new(NoiseDimensions.Three, new Octaves(2f, 0.5f, 2f), 0f, Fractal.Fbm, 0f, 1f);
-        public static Perlin Plain { get; } = Default with { Octaves = Default.Octaves with { Detail = 0f } };
+        public static Perlin Default { get; } = new(NoiseDimensions.Three, Octaves.Create(2f, 0.5f, 2f), 0f, Fractal.Fbm, 0f, 1f);
+        public static Perlin Plain { get; } = Default with { Octaves = Octaves.Create(0f, Default.Octaves.Roughness, Default.Octaves.Lacunarity) };
     }
 
     public sealed record Voronoi(VoronoiNoise Noise) : NoiseBasis {
