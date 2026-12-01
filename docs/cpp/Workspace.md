@@ -50,7 +50,8 @@ Families are configure presets of `CMakePresets.json` whose vcpkg triplet `.conf
 |  [06]   | `lint`       | `llvm`   | `Debug`          | `clang-tidy` launchers, header-set checks     |
 |  [07]   | `unreal`     | `unreal` | `Release`        | C++20, a build folder per engine root         |
 |  [08]   | `xcode`      | `xcode`  | `RelWithDebInfo` | Package `rhino_sdk_cpp`, consumer tests       |
-|  [09]   | `xcode-lint` | `xcode`  | `Debug`          | `rhino_sdk_cpp`, launchers, header-set checks |
+|  [09]   | `xcode-asan` | `xcode`  | `RelWithDebInfo` | `address;undefined;nullability;local-bounds`  |
+|  [10]   | `xcode-lint` | `xcode`  | `Debug`          | `rhino_sdk_cpp`, launchers, header-set checks |
 
 Each family builds what its toolchain serves:
 - `llvm` builds portable packages, suites, fuzz targets, and named modules
@@ -67,7 +68,8 @@ Each family builds what its toolchain serves:
 - `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp` and `xcode` clears it, so a member requiring the Rhino SDK builds in `xcode` alone under tag `os:darwin`, and a portable member builds in every family, `default` first
 - `xcode` and `unreal` set `CMAKE_DISABLE_FIND_PACKAGE_Catch2`, so Catch2 suites build in `llvm` alone, and `xcode` runs the consumer test of a package requiring `rhino_sdk_cpp`
 - `xcode` disables Catch2 until Xcode's libc++ accepts a Catch2 comparison of two non-void `std::expected` values, where its `operator==` constraint recurses
-- `xcode` has no sanitizer preset, as none of its tests runs package code
+- `xcode-asan` builds `librasm-rhino.dylib` for Rhino's own .NET host and takes no test step, as no suite of `xcode` runs package code
+- `xcode-asan` leaves out `implicit-conversion` and `float-divide-by-zero`, as inline code of SDK headers compiles into the library
 - `tree` sets `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, in code `llvm` alone builds (suites, fuzz harnesses, tools)
 - `tidy` sets `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS`, and `package.cmake` adds `<target>_verify_header_sets` to `all`, so `lint` and `xcode-lint` compile each header of a member's file sets alone
 - C faces state source property `LANGUAGE` `C`, so verification compiles each as C17 (`CMAKE_C_STANDARD` of `tree`) and units include it as Objective-C++
@@ -169,7 +171,8 @@ Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.cspro
 - Section `[NativeMethods.g.cs]` of `.editorconfig` disables CS0649, and `.config/.globalconfig` disables CS8524
 - `_FaceRemap` rows bind each aggregate to its RhinoCommon value type and each flag mask to its `FlagBits` enumeration
 - Projects copying package files copy each `NativeAsset` row of the SDK's runtime identifier and their `NativePreset`, through root `Directory.Build.targets`
-- Builds with `DebugSymbols` copy each native library's dSYM beside it through target `ResolveReferencedNativeSymbols`, and `Release` builds and packs take the library alone
+- `NativeAsset` rows with `Preset` metadata hold a build a project takes through property `NativePreset`, and none packs
+- Builds with `DebugSymbols` copy each native library's dSYM beside it, and `Release` builds and packs take the library alone
 - `librasm-rhino.dylib` sits beside `Rasm.Rhino.dll` in a `.rhp`'s `lib/` and a test project's output, and packs at `runtimes/osx-arm64/native/`
 
 `Rasm.Rhino/Native.cs` holds the managed side of every entry:
@@ -211,7 +214,39 @@ Every finding fails its run, and `.config/.clang-tidy` states each check, option
 - `nx test <project> -c <workflow>` runs a package's suites under sanitizer workflow `asan`, `tsan`, or `fuzz`
 - Hidden test preset `sanitizers` sets the runtime options of `asan` and `fuzz`, and test preset `tsan` sets its own
 
-## [09]-[DEBUGGING]
+## [09]-[MEMORY_CHECKS]
+
+`nx test Rasm.Rhino.Tests -c <configuration>` boots Rhino's .NET host under one memory checker per configuration, on macOS alone:
+
+| [INDEX] | [CONFIGURATION] | [LIBRARY]    | [REPORTS]                                                                       |
+| :-----: | :-------------- | :----------- | :------------------------------------------------------------------------------ |
+|  [01]   | `xcode-asan`    | Instrumented | Memory error and undefined behavior of the library, with access and free stacks |
+|  [02]   | `guard-malloc`  | Plain        | Access of freed memory or past an allocation, in Rhino's code too               |
+
+Configuration `xcode-asan` of each project under `RhinoHost` takes the instrumented library:
+- Nx passes a configuration by name to each task it plans, so one name selects preset `xcode-asan` and the configuration of every project loading the library
+- `Rasm.Rhino.Tests` inserts the sanitizer runtime, Main Thread Checker, and `libbackground.dylib` in order through `DYLD_INSERT_LIBRARIES`
+- `strip_env=0` and `MTC_RESET_INSERT_LIBRARIES=0` keep both inserted in the child process Microsoft.Testing.Platform's dump options run tests in
+- CoreCLR sets and unmaps each thread's signal stack, so `use_sigaltstack=0` keeps the sanitizer from unmapping it a second time
+- CoreCLR catches a managed null reference first and passes a native fault to the sanitizer's handler, which prints its stack
+- `max_free_fill_size` fills freed memory, as reads and writes of an uninstrumented library (`RhCore`, AppKit) pass unchecked
+- OpenNURBS `onmalloc` calls `malloc` and `onfree` calls `free`, so Rhino's allocations reach both checkers, fixed-size pools aside
+- SDK functions the package calls take `std::vector` by `const` reference alone, so no container annotation goes stale in `RhCore`
+- `-fno-sanitize-recover=all` leaves UBSan suppressions without effect, as a suppression applies to a recoverable check alone
+- `NSZombieEnabled` names the class and selector of a message to a freed Objective-C object
+- Main Thread Checker prints each AppKit call off the main thread and ends no run, and needs AppKit loaded at launch, which `libbackground.dylib` links
+- Reports end the host through `abort`, which writes the dump the test options name, and print managed frames as unknown modules
+
+Work both configurations leave to another tool:
+- Apple's sanitizer runtime detects no leak, so `leaks <pid>` and `heap <pid> -addresses '<class pattern>'` read a host of another configuration
+- `leaks -atExit` is a system binary whose environment loses `DYLD_INSERT_LIBRARIES`, so the host it starts misses `libbackground.dylib`
+- Thread Sanitizer reports a race in a library CoreCLR calls, and no preset builds it until a run shows `RhCore` boots under it
+- `-Wlifetime-safety` runs on C++ alone, and SDK headers parse as Objective-C++ alone, so `xcode-asan` reports views that outlive a local or a reallocation
+- `-Wdangling` with `[[clang::lifetimebound]]` and `[[clang::lifetime_capture_by]]` reports a temporary in Objective-C++ units, in both compilers
+- Xcode's analyzer holds no checker of C++ or Objective-C memory that clang-tidy's `clang-analyzer-*` lacks
+- CI runs neither configuration, as Rhino for Mac licenses through a signed-in account alone
+
+## [10]-[DEBUGGING]
 
 Native stops run through the `debugger` MCP server (`mcp-debugger`, language `cpp`):
 - `CODELLDB_PATH` of mise `[env]` names the adapter of row `github:vadimcn/codelldb`, which `mcp-debugger` runs in place of the CodeLLDB it bundles
@@ -219,13 +254,13 @@ Native stops run through the `debugger` MCP server (`mcp-debugger`, language `cp
 - Breakpoints take a unit's checkout path (`libs/cpp/rhino/runtime/library.mm`) or an exported `rasm_rhino_*` entry, in a session skill `rhino:host` describes
 - `rasm_rhino_open` runs once per product, as `Session.Bind` runs in its plug-in's load, and `rasm_rhino_close` as Rhino quits
 
-## [10]-[CI]
+## [11]-[CI]
 
 Workflow `ci.yml` builds C++ projects in rows `Linux`, `macOS`, and `Windows`, and tests them under sanitizers in row `Linux`:
 - Action `.github/actions/tools` installs the Metal toolchain of the selected Xcode on macOS rows where the repository tracks a `.metal` file
 - Use `docs/Workflows.md` for the targets, runners, mise environments, and uploaded logs of each row, and for job `cmake` of `release.yml`
 
-## [11]-[UNREAL]
+## [12]-[UNREAL]
 
 Unreal plug-ins build their C++ packages with the engine's compiler, through preset `unreal`, its toolchain and triplet, and `@rasm/nx-distribution`:
 - `.uproject` `EngineAssociation` names an engine `engine.ts` finds in the enclosing tree, `Install.ini`, or `LauncherInstalled.dat`
