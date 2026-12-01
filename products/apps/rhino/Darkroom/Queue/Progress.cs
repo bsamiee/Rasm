@@ -173,6 +173,7 @@ internal static partial class QueueRuns {
 
         public Option<long> Began { get; init; }
         public Option<(Guid Session, long At)> Saved { get; init; }
+        public Option<bool> Succeeded { get; init; }
         public Option<Result> Ended { get; init; }
     }
 
@@ -181,15 +182,19 @@ internal static partial class QueueRuns {
     private static IO<Unit> Frames(QueueContext context, RhinoDoc doc, RenderBatch batch, Atom<QueueProgress> held, bool sampled) =>
         (from render in IO.lift(static () => Conversions.Required(Conversions.Present(Command.LookupCommandId(RenderCommand, searchForEnglishName: true)))).OnUiThread()
          from heard in atomIO(Heard.Empty)
-         from listened in Listened(render, heard, context.Clock).OnUiThread()
+         from listened in Listened(render, doc, heard, context.Clock).OnUiThread()
          from ran in Mailed(new RunScope(context, doc, batch, held, heard), sampled)
          select ran).Bracket();
 
-    private static IO<Unit> Listened(Guid render, Atom<Heard> heard, TimeProvider clock) =>
+    private static IO<Unit> Listened(Guid render, RhinoDoc doc, Atom<Heard> heard, TimeProvider clock) =>
         from began in Subscriptions.Inline<CommandEventArgs>(static h => Command.BeginCommand += h, static h => Command.BeginCommand -= h).Attach(args => when(args.CommandId == render,
             IO.lift(clock.GetTimestamp).Bind(at => heard.SwapIO(_ => Heard.Empty with { Began = Some(at) })).Map(unit)).As())
         from saved in Subscriptions.Inline<ImageFileEventArgs>(static h => ImageFile.Saved += h, static h => ImageFile.Saved -= h).Attach(args =>
             IO.lift(clock.GetTimestamp).Bind(at => heard.SwapIO(was => was with { Saved = Some((args.SessionId, at)) })).Map(unit))
+        from finished in OperatingSystem.IsMacOSVersionAtLeast(27)
+            ? Subscriptions.Rendering.Of<RenderingEvent.Finished>().Attach(args => when(args.Document.Exists(held => held.RuntimeSerialNumber == doc.RuntimeSerialNumber),
+                heard.SwapIO(was => was with { Succeeded = Some(args.Succeeded) }).Map(unit)).As())
+            : IO.pure(unit)
         from ended in Subscriptions.Inline<CommandEventArgs>(static h => Command.EndCommand += h, static h => Command.EndCommand -= h).Attach(args => when(args.CommandId == render,
             heard.SwapIO(was => was with { Ended = Some(args.CommandResult) }).Map(unit)).As())
         select unit;
@@ -268,6 +273,7 @@ internal static partial class QueueRuns {
         from heard in scope.Heard.ValueIO
         let lost = Fault.Of(DarkroomReason.Unsaved, frame)
         from ended in IO.lift(heard.Ended.ToFin(lost).Bind(result => Results.Ended(result).MapFail(error => Stopping(error) ? error : lost + error)))
+        from succeeded in IO.lift(Fault.Unless(heard.Succeeded.ForAll(static held => held), DarkroomReason.Unrenderable, frame))
         from began in IO.lift(heard.Began.ToFin(lost))
         from saved in IO.lift(heard.Saved.ToFin(lost))
         from metadata in SaveSource.Metadata(scope.Doc, scope.Context.Clock)
