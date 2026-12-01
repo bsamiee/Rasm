@@ -39,15 +39,10 @@ describe('targets', () => {
         expect(reported(await checked(lib, app), rows)).toStrictEqual(rows);
     });
 
-    it('reports dependsOn entries naming a target their own project, their named projects, the projects a pattern selects, or every project lacks', async () => {
+    it('reports dependsOn entries naming a target their own project, their named projects, or the projects a pattern selects lack, and a pattern no target matches, beside exact ^ entries no project holds', async () => {
         const rows = [
             'lib | lib:test--vitest dependsOn "install--docker" names no target',
-            'lib | lib:test--vitest dependsOn "^build--dotnet" names no target',
-            'lib | lib:test--vitest dependsOn "^check--clipy" names no target',
-            'lib | lib:test--vitest dependsOn "^compile" names no target',
-            'lib | lib:test--vitest dependsOn "^compile--tsc" names no target',
             'lib | lib:test--vitest dependsOn "missing--*" names no target',
-            'lib | lib:test--vitest dependsOn {"dependencies":true,"target":"install--docker"} names no target',
             'lib | lib:test--vitest dependsOn {"projects":["app"],"target":"build--tsc"} names no target',
             'lib | lib:test--vitest dependsOn {"projects":"*","target":"install--docker"} names no target',
         ];
