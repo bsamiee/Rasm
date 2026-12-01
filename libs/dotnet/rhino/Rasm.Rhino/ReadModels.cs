@@ -33,14 +33,12 @@ public sealed class LiveModel<TState> where TState : notnull {
         select unit;
 
     internal IO<Unit> Refresh(IO<TState> read) =>
-        atomicIO(() => Some(state.Value).Filter(static held => !held.Stale).Map(held => state.Value = held with { Stale = true }).Exists(static held => held.Shown > 0))
-            .Bind(shown => when(shown, read.Bind(Publish)).As());
+        state.Exchange(static held => held with { Stale = true }).Bind(held => when(held is { Stale: false, Shown: > 0 }, read.Bind(Publish)).As());
 
     private IO<Unit> Publish(TState next) =>
-        atomicIO(() => state.Value = state.Value switch {
-            var held when EqualityComparer<TState>.Default.Equals(held.After, next) => held with { Stale = false },
-            var held => held with { Before = held.After, After = next, Stale = false, Revision = held.Revision + 1 },
-        }).Map(unit);
+        state.Exchange(held => EqualityComparer<TState>.Default.Equals(held.After, next)
+            ? held with { Stale = false }
+            : held with { Before = held.After, After = next, Stale = false, Revision = held.Revision + 1 }).Map(unit);
 }
 
 public sealed class ReadModel<TState>(Seq<HostEvent<Option<uint>>> marks, Func<RhinoDoc, IO<TState>> read) where TState : notnull {
@@ -52,13 +50,15 @@ public sealed class ReadModel<TState>(Seq<HostEvent<Option<uint>>> marks, Func<R
         select unit;
 
     public IO<LiveModel<TState>> Watch(RhinoDoc doc) =>
-        from found in IO.lift(() => Optional(doc.RuntimeData.TryGetValue<LiveModel<TState>>(this)))
-        from live in found.Match(Some: static held => IO.pure(held), None: () => Registered(doc))
+        from found in Held(doc)
+        from live in found.Match(Some: IO.pure, None: () => Registered(doc))
         from shown in live.Show(read(doc))
         select live;
 
     public HostEvent<Transition<TState>> Changed(RhinoDoc doc) =>
         new(Label, deliver => Watch(doc).Bind(live => live.Changed.Attach(deliver)));
+
+    private IO<Option<LiveModel<TState>>> Held(RhinoDoc doc) => IO.lift(() => Optional(doc.RuntimeData.TryGetValue<LiveModel<TState>>(this)));
 
     private IO<LiveModel<TState>> Registered(RhinoDoc doc) =>
         read(doc).Bind(initial => IO.lift(() => doc.RuntimeData.GetValue(this, _ => new LiveModel<TState>(initial))));
@@ -67,9 +67,7 @@ public sealed class ReadModel<TState>(Seq<HostEvent<Option<uint>>> marks, Func<R
         from docs in IO.lift(() => toSeq(marked.Keys).Exists(static serial => serial.IsNone)
             ? Conversions.Rows(RhinoDoc.OpenDocuments())
             : toSeq(marked.Keys).Somes().Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).Strict())
-        from refreshed in Products.Each(docs.Map(doc =>
-            IO.lift(() => Optional(doc.RuntimeData.TryGetValue<LiveModel<TState>>(this)))
-                .Bind(found => found.Match(Some: live => live.Refresh(read(doc)), None: static () => IO.pure(unit)))))
+        from refreshed in Products.Each(docs.Map(doc => Held(doc).Bind(found => found.Match(Some: live => live.Refresh(read(doc)), None: static () => IO.pure(unit)))))
         select unit;
 }
 

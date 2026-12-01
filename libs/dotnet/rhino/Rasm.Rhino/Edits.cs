@@ -15,20 +15,18 @@ public static class Steps {
     // --- [STEPS]
 
     public static Step<T> Of<T>(Func<T, bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
-        new(target => IO.lift(() => call(target) ? Fin.Succ(target) : Fault.Of(RhinoReason.Declined, (member, line))), (member, line));
+        Derived<T>(target => Products.Accepted(() => call(target), member, line).Map(_ => target), member, line);
 
     public static Step<T> Then<T>(Func<T, T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
-        new(target => Products.Of(() => call(target), member, line), (member, line));
+        Derived<T>(target => Products.Of(() => call(target), member, line), member, line);
 
     public static Step<T> Derived<T>(Func<T, IO<T>> run, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class => new(run, (member, line));
 
     public static Step<T> Count<T>(Func<T, long> call, Func<long, bool> accepts, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
-        new(target => IO.lift(() => call(target) switch {
-            var count => Fault.Unless(accepts(count), RhinoReason.Declined, count).Map(_ => target),
-        }), (member, line));
+        Derived<T>(target => IO.lift(() => call(target) switch { var count => Fault.Unless(accepts(count), RhinoReason.Declined, count).Map(_ => target) }), member, line);
 
     public static Step<T> At<T>(ComponentIndexType kind, Seq<int> indices, Func<T, Seq<int>, bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : GeometryBase =>
-        new(target => IO.lift(() => target.Within(kind, indices).Bind(held => call(target, held) ? Fin.Succ(target) : Fault.Of(RhinoReason.Declined, (member, line)))), (member, line));
+        Derived<T>(target => IO.lift(() => target.Within(kind, indices).Bind(held => Fault.Unless(call(target, held), RhinoReason.Declined, (member, line))).Map(_ => target)), member, line);
 
     // --- [COMPONENTS]
 
@@ -102,9 +100,10 @@ public static class Stages {
                 select copy,
             Unchanged: static (_, _) => false,
             Commit: static (_, staged) =>
-                from subd in IO.pure(Optional(staged as SubD))
-                from tagged in IO.lift(() => subd.Map(static held => held.UpdateAllTagsAndSectorCoefficients()))
-                from cleared in IO.lift(() => subd.Iter(static held => held.ClearEvaluationCache()))
+                from settled in IO.lift(() => Optional(staged as SubD).Iter(static subd => {
+                    subd.UpdateAllTagsAndSectorCoefficients();
+                    subd.ClearEvaluationCache();
+                }))
                 from valid in IO.lift(staged.IsValidWithLog(out string log) ? Fin.Succ(staged) : Fault.Of(RhinoReason.Invalid, staged.ObjectType, inner: Error.New(log)))
                 select valid);
 }

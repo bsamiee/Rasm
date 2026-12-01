@@ -29,36 +29,37 @@ public static class Conversions {
 
     public static Color Unset(Option<Color> color) => color.IfNone(Color.Empty);
 
-    public static Option<Guid> Present(Guid id) => Some(id).Filter(static value => value != Guid.Empty);
+    public static Option<T> Present<T>(bool present, T value) => present ? Some(value) : None;
 
-    public static Option<int> Present(int index) => Some(index).Filter(static value => value >= 0);
+    public static Option<Guid> Present(Guid id) => Present(id != Guid.Empty, id);
 
-    public static Option<uint> Present(uint serial) => Some(serial).Filter(static value => value is not 0u);
+    public static Option<int> Present(int index) => Present(index >= 0, index);
 
-    public static Option<string> Present(string? text) => Optional(text).Filter(static value => !string.IsNullOrEmpty(value));
+    public static Option<uint> Present(uint serial) => Present(serial is not 0u, serial);
 
-    public static Option<double> Present(double scalar) => Some(scalar).Filter(RhinoMath.IsValidDouble);
+    public static Option<string> Present(string? text) => Optional(text).Filter(static value => value.Length > 0);
 
-    public static Option<Point3d> Present(Point3d point) => Some(point).Filter(static value => value.IsValid);
+    public static Option<double> Present(double scalar) => Present(RhinoMath.IsValidDouble(scalar), scalar);
 
-    public static Option<Vector3d> Present(Vector3d vector) => Some(vector).Filter(static value => value.IsValid);
+    public static Option<Point3d> Present(Point3d point) => Present(point.IsValid, point);
 
-    public static Option<Plane> Present(Plane plane) => Some(plane).Filter(static value => value.IsValid);
+    public static Option<Vector3d> Present(Vector3d vector) => Present(vector.IsValid, vector);
 
-    public static Option<Line> Present(Line line) => Some(line).Filter(static value => value.IsValid);
+    public static Option<Plane> Present(Plane plane) => Present(plane.IsValid, plane);
 
-    public static Option<BoundingBox> Present(BoundingBox box) => Some(box).Filter(static value => value.IsValid);
+    public static Option<Line> Present(Line line) => Present(line.IsValid, line);
 
-    public static Option<ComponentIndex> Present(ComponentIndex index) => Some(index).Filter(static value => !value.IsUnset());
+    public static Option<BoundingBox> Present(BoundingBox box) => Present(box.IsValid, box);
 
-    public static Option<Color> Present(Color color) => Some(color).Filter(static value => !value.IsEmpty);
+    public static Option<ComponentIndex> Present(ComponentIndex index) => Present(!index.IsUnset(), index);
+
+    public static Option<Color> Present(Color color) => Present(!color.IsEmpty, color);
 
     public static Option<uint> Serial(RhinoDoc? document) => Optional(document).Map(static value => value.RuntimeSerialNumber);
 
     // --- [SEQUENCES]
 
-    public static Seq<T> Rows<T>(IEnumerable<T?>? rows) =>
-        Optional(rows).ToSeq().Bind(static held => held.AsIterable().Choose(static row => Optional(row)).ToSeq()).Strict();
+    public static Seq<T> Rows<T>(IEnumerable<T?>? rows) => toSeq(rows).Choose(static row => Optional(row)).Strict();
 
     public static Fin<Seq<TRow>> Unique<TRow, TKey>(Seq<TRow> rows, Func<TRow, TKey> key, IEqualityComparer<TKey>? comparer = null)
         where TKey : notnull =>
@@ -70,7 +71,7 @@ public static class Conversions {
 
     // --- [TIME]
 
-    public static Option<LocalDateTime> Present(DateTime value) => Some(value).Filter(static held => held != DateTime.MinValue).Map(LocalDateTime.FromDateTime);
+    public static Option<LocalDateTime> Present(DateTime value) => Present(value != DateTime.MinValue, value).Map(LocalDateTime.FromDateTime);
 
     public static Option<LocalDateTime> Present(DateTime? value) => Optional(value).Bind(Present);
 
@@ -81,8 +82,7 @@ public static class Conversions {
 
     // --- [BOUNDS]
 
-    public static Fin<Unit> Within(int index, int itemCount) =>
-        index >= 0 && index < itemCount ? unit : Fault.Of(RhinoReason.Outside, itemCount, index);
+    public static Fin<Unit> Within(int index, int itemCount) => Fault.Unless(index >= 0 && index < itemCount, RhinoReason.Outside, itemCount, index);
 
     public static Fin<double> Within(Interval domain, double parameter) =>
         domain.IncludesParameter(parameter) ? parameter : Fault.Of(RhinoReason.Outside, (domain, parameter));
@@ -93,8 +93,6 @@ public static class Conversions {
         value is T typed ? typed : Fault.Of(RhinoReason.Mismatched, subject is null ? (value?.GetType(), typeof(T)) : (subject, value?.GetType(), typeof(T)));
 
     // --- [VALUES]
-
-    public static Option<T> Present<T>(bool present, T value) => present ? Some(value) : None;
 
     public static Fin<T> Required<T>(T? value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
         value is { } held ? held : Fault.Of(RhinoReason.Missing, subject ?? (member, line), index);
