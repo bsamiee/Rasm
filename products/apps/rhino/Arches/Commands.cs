@@ -28,28 +28,25 @@ internal abstract partial record ArchStage {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class ArchPrompts {
-
-    // --- [OPTIONS]
-
-    public const string Type = "Type";
-    public const string BothSides = "BothSides";
+internal static class ArchCommand {
 
     // --- [COMMANDS]
 
-    public static IO<Unit> Run(RhinoDoc doc, ArchFamily family) =>
+    public static CommandDefinition<CommandInput.Run> Definition { get; } = new(nameof(Arch), new CommandInput.Run(static (doc, _, _) => Run(doc)));
+
+    private static IO<Unit> Run(RhinoDoc doc) =>
         Tolerances.Read(doc, Space.Model).Bind(tolerances =>
-            Getters.Stages<ArchStage, Unit>(new ArchStage.Starting(ArchChoice.First(family.Choices[0]), BothSides: false), (stage, kit) => Prompt(doc, family, tolerances, stage, kit)));
+            Getters.Stages<ArchStage, Unit>(new ArchStage.Starting(ArchChoice.First(Arch.Items[0]), BothSides: false), (stage, kit) => Prompt(doc, tolerances, stage, kit)));
 
     // --- [STAGES]
 
-    private static IO<StageStep<ArchStage, Unit>> Prompt(RhinoDoc doc, ArchFamily family, Tolerances tolerances, ArchStage stage, StageKit<ArchStage, Unit> kit) =>
-        stage.Switch((Doc: doc, Family: family, Tolerances: tolerances, Kit: kit),
+    private static IO<StageStep<ArchStage, Unit>> Prompt(RhinoDoc doc, Tolerances tolerances, ArchStage stage, StageKit<ArchStage, Unit> kit) =>
+        stage.Switch((Doc: doc, Tolerances: tolerances, Kit: kit),
             starting: static (at, start) => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>(start.BothSides ? "Middle of span" : "Start of span") {
                 Accept = at.Kit.Accept,
                 Options = Seq(
-                    OptionSpecs.Of(Type, OptionType.List(at.Family.Choices, static arch => arch.Key), start.Choice.Arch, arch => at.Kit.Replace(start with { Choice = ArchChoice.First(arch) })),
-                    Toggle(at.Kit, BothSides, LabelPair.NoYes, start.BothSides, both => start with { BothSides = both })),
+                    OptionSpecs.Of(nameof(ArchChoice.Type), OptionType.List(toSeq(Arch.Items), static type => type.Key), start.Choice.Type, type => at.Kit.Replace(start with { Choice = ArchChoice.First(type) })),
+                    Toggle(at.Kit, nameof(ArchStage.Starting.BothSides), LabelPair.NoYes, start.BothSides, both => start with { BothSides = both })),
             }, pick => Conversions.Required(pick.Pick.View).Match(
                 Succ: view => at.Kit.Advance(new ArchStage.Ending(start.Choice, start.BothSides, pick.Pick.Point, view.ConstructionPlane.Normal, Flip: false)),
                 Fail: at.Kit.Retry)),
@@ -58,10 +55,10 @@ internal static class ArchPrompts {
                     Accept = at.Kit.Accept,
                     Configure = [getter => IO.lift(() => getter.SetBasePoint(end.Start, showDistanceInStatusBar: true))],
                     Options = Seq(
-                            Toggle(at.Kit, BothSides, LabelPair.NoYes, end.BothSides, both => end with { BothSides = both }),
-                            Toggle(at.Kit, "Flip", LabelPair.NoYes, end.Flip, flip => end with { Flip = flip }))
-                        + Varied(at.Kit, end, nameof(ArchChoice.Crown), end.Choice.Arch.Crowns, static crowns => OptionType.List(crowns, static crown => crown.Key), static choice => choice.Crown, static (choice, crown) => ArchChoice.Validated(choice.Arch, crown, choice.Lobes))
-                        + Varied(at.Kit, end, nameof(ArchChoice.Lobes), end.Choice.Arch.Lobes, static counts => OptionType.Integer(counts.Head, counts.Last), static choice => choice.Lobes, static (choice, lobes) => ArchChoice.Validated(choice.Arch, choice.Crown, lobes)),
+                            Toggle(at.Kit, nameof(ArchStage.Ending.BothSides), LabelPair.NoYes, end.BothSides, both => end with { BothSides = both }),
+                            Toggle(at.Kit, nameof(ArchStage.Ending.Flip), LabelPair.NoYes, end.Flip, flip => end with { Flip = flip }))
+                        + Varied(at.Kit, end, nameof(ArchChoice.Crown), end.Choice.Type.Crowns, static crowns => OptionType.List(crowns, static crown => crown.Key), static choice => choice.Crown, static (choice, crown) => ArchChoice.Validated(choice.Type, crown, choice.Lobes))
+                        + Varied(at.Kit, end, nameof(ArchChoice.Lobes), end.Choice.Type.Lobes, static counts => OptionType.Integer(counts.Head, counts.Last), static choice => choice.Lobes, static (choice, lobes) => ArchChoice.Validated(choice.Type, choice.Crown, lobes)),
                     Handlers = handlers,
                 }, pick => end.Spanned(pick.Pick.Point).Match(
                     Succ: arch => end.Choice.Construction.Ratios.IsSingleton ? Finished(at.Doc, at.Kit, arch) : at.Kit.Advance(new ArchStage.Rising(arch)),

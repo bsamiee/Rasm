@@ -59,7 +59,7 @@ internal sealed record ArchState(ArchChoice Choice, ArchSpan Span, double Rise, 
 
     // --- [DOCUMENTS]
 
-    public static DictionaryCodec<ArchState> Codec { get; } = ArchivableDictionaries.Json<ArchState>(nameof(ArchState), version: 0);
+    public static DictionaryCodec<ArchState> Codec { get; } = ArchivableDictionaries.Json<ArchState>(nameof(ArchState), version: 1);
 
     // --- [RISE]
 

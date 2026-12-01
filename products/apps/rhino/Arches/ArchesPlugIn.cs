@@ -15,20 +15,19 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
         Load = [Hosts.Follow(ArchObjects.Definition, ArchHandles.Of)],
-        Commands = toSeq(ArchFamily.Items).Map(static family =>
-            (PlugInCommand)new CommandDefinition<CommandInput.Run>(family.Command, new CommandInput.Run((doc, _, _) => ArchPrompts.Run(doc, family)))),
+        Commands = [ArchCommand.Definition],
         Toolbars = new CommandFace(nameof(Arches), nameof(Arches)) switch {
             var face => new RuiFile {
                 Groups = [new ToolbarGroupRow(face, IterableNE.create(new ToolbarTab(new ToolbarRow(
                     face,
                     from family in toSeq(ArchFamily.Items)
-                    select (from arch in family.Choices
-                            let button = new CommandFace(arch.Key, arch.Caption) { Help = arch.Help, Icon = new IconResource(typeof(ArchesPlugIn).Assembly, $"{arch.Key}.svg") }
-                            let macro = new Macro(family.Command, [new ScriptStep.Assign(ArchPrompts.Type, new ScriptValue.Named(arch.Key))])
+                    select (from type in family.Types
+                            let button = new CommandFace(type.Key, type.Caption) { Help = type.Help, Icon = new IconResource(typeof(ArchesPlugIn).Assembly, $"{type.Key}.svg") }
+                            let macro = new Macro(ArchCommand.Definition.EnglishName, [new ScriptStep.Assign(nameof(ArchChoice.Type), new ScriptValue.Named(type.Key))])
                             select (Command<Macro>)new Command<Macro>.Run(button, macro) {
                                 Alternate = new Command<Macro>.Run(
-                                    button with { Help = $"{arch.Help}, both sides from the middle" },
-                                    macro with { Steps = macro.Steps.Add(new ScriptStep.Assign(ArchPrompts.BothSides, new ScriptValue.Named(LabelPair.NoYes.On))) }),
+                                    button with { Help = $"{type.Help}, both sides from the middle" },
+                                    macro with { Steps = macro.Steps.Add(new ScriptStep.Assign(nameof(ArchStage.Starting.BothSides), new ScriptValue.Named(LabelPair.NoYes.On))) }),
                             })))))],
             },
         },

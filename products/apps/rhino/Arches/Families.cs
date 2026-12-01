@@ -74,22 +74,6 @@ internal sealed partial class ArchCrown {
     public double Sweep { get; }
 }
 
-[SmartEnum]
-internal sealed partial class ArchFamily {
-    public static readonly ArchFamily Circular = new("CircularArch");
-    public static readonly ArchFamily Horseshoe = new("HorseshoeArch");
-    public static readonly ArchFamily Gothic = new("GothicArch");
-    public static readonly ArchFamily Ogee = new("OgeeArch");
-    public static readonly ArchFamily ThreeCentered = new("ThreeCenteredArch");
-    public static readonly ArchFamily FourCentered = new("FourCenteredArch");
-    public static readonly ArchFamily Multifoil = new("MultifoilArch");
-    public static readonly ArchFamily Conic = new("ConicArch");
-
-    public string Command { get; }
-
-    public Seq<Arch> Choices => toSeq(Arch.Items).Filter(arch => arch.Family == this);
-}
-
 [SmartEnum<string>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
@@ -104,54 +88,53 @@ internal sealed partial class Arch {
 
     // --- [ARCHES]
 
-    public static readonly Arch Semicircular = new(nameof(Semicircular), "Semicircular", "Semicircular arch: half circle on the span", ArchFamily.Circular, ArchCrown.Rounded, Fixed([Centered(0d, 0.5)]));
-    public static readonly Arch Segmental = new(nameof(Segmental), "Segmental", "Segmental arch: circle segment rising less than half the span", ArchFamily.Circular, ArchCrown.Rounded,
+    public static readonly Arch Semicircular = new(nameof(Semicircular), "Semicircular", "Semicircular arch: half circle on the span", ArchCrown.Rounded, Fixed([Centered(0d, 0.5)]));
+    public static readonly Arch Segmental = new(nameof(Segmental), "Segmental", "Segmental arch: circle segment rising less than half the span", ArchCrown.Rounded,
         Rising(0d, 0.5, static rise => [Centered(0d, rise)]));
-    public static readonly Arch Rounded = new(nameof(Rounded), "Rounded", "Horseshoe arch: circle arc reaching wider than the span", ArchFamily.Horseshoe, ArchCrown.Rounded,
+    public static readonly Arch Horseshoe = new(nameof(Horseshoe), "Horseshoe", "Horseshoe arch: circle arc reaching wider than the span", ArchCrown.Rounded,
         Rising(0.5, double.PositiveInfinity, static rise => [Centered(0d, rise)]));
-    public static readonly Arch PointedHorseshoe = new("Pointed", "Pointed", "Pointed horseshoe arch: two arcs reaching wider than the span and meeting in a point", ArchFamily.Horseshoe, ArchCrown.Pointed,
+    public static readonly Arch PointedHorseshoe = new(nameof(PointedHorseshoe), "Pointed Horseshoe", "Pointed horseshoe arch: two arcs reaching wider than the span and meeting in a point", ArchCrown.Pointed,
         Rising(double.Sqrt(5d / 12d), double.PositiveInfinity, static rise => [Centered(1d / 6d, rise)]));
-    public static readonly Arch Equilateral = new(nameof(Equilateral), "Equilateral", "Equilateral arch: two arcs with radius equal to the span", ArchFamily.Gothic, ArchCrown.Pointed, Fixed([Gothic(EquilateralRise)]));
-    public static readonly Arch Lancet = new(nameof(Lancet), "Lancet", "Lancet arch: pointed arch with radius longer than the span", ArchFamily.Gothic, ArchCrown.Pointed,
+    public static readonly Arch Equilateral = new(nameof(Equilateral), "Equilateral", "Equilateral arch: two arcs with radius equal to the span", ArchCrown.Pointed, Fixed([Gothic(EquilateralRise)]));
+    public static readonly Arch Lancet = new(nameof(Lancet), "Lancet", "Lancet arch: pointed arch with radius longer than the span", ArchCrown.Pointed,
         Rising(EquilateralRise, double.PositiveInfinity, static rise => [Gothic(rise)]));
-    public static readonly Arch Drop = new(nameof(Drop), "Drop", "Drop arch: pointed arch with radius shorter than the span", ArchFamily.Gothic, ArchCrown.Pointed, Rising(0.5, EquilateralRise, static rise => [Gothic(rise)]));
+    public static readonly Arch Drop = new(nameof(Drop), "Drop", "Drop arch: pointed arch with radius shorter than the span", ArchCrown.Pointed, Rising(0.5, EquilateralRise, static rise => [Gothic(rise)]));
     public static readonly Arch ThreeCenteredOgee = new(nameof(ThreeCenteredOgee), "Three-Centered Ogee", "Three-centered ogee arch: semicircle haunches reversing into concave arcs meeting in a point",
-        ArchFamily.Ogee, ArchCrown.Pointed, Rising(0.5, OgeeRise, static rise => Ogee(rise, 1d / 2d)));
+        ArchCrown.Pointed, Rising(0.5, OgeeRise, static rise => Ogee(rise, 1d / 2d)));
     public static readonly Arch ReverseOgee = new(nameof(ReverseOgee), "Reverse Ogee", "Reverse ogee arch: concave then convex arcs meeting in a rounded crown at a chosen rise below half the span",
-        ArchFamily.Ogee, ArchCrown.Rounded, Rising(0d, 0.5, static rise => [
+        ArchCrown.Rounded, Rising(0d, 0.5, static rise => [
             new(new(-0.5, (rise / 4d) + (1d / (16d * rise))), new(-0.25, rise / 2d)),
             new(new(0d, (3d * rise / 4d) - (1d / (16d * rise))), new(0d, rise))]));
-    public static readonly Arch Tented = new(nameof(Tented), "Tented", "Tented arch: four concave arcs rising to a point", ArchFamily.Ogee, ArchCrown.Pointed, Fixed([
+    public static readonly Arch Tented = new(nameof(Tented), "Tented", "Tented arch: four concave arcs rising to a point", ArchCrown.Pointed, Fixed([
         new(new(-0.75, EquilateralRise / 2d), new(-0.25, EquilateralRise / 2d)),
         new(new(-0.5, EquilateralRise), new(0d, EquilateralRise))]));
     public static readonly Arch FourCenteredOgee = new(nameof(FourCenteredOgee), "Four-Centered Ogee", "Four-centered ogee arch: haunch arcs of a third of the span reversing into concave arcs meeting in a point",
-        ArchFamily.Ogee, ArchCrown.Pointed, Rising(0.5, OgeeRise, static rise => Ogee(rise, 1d / 3d)));
-    public static readonly Arch BasketHandle = new(nameof(BasketHandle), "Basket Handle", "Basket-handle arch: three 60° arcs rising about a third of the span", ArchFamily.ThreeCentered, ArchCrown.Rounded,
+        ArchCrown.Pointed, Rising(0.5, OgeeRise, static rise => Ogee(rise, 1d / 3d)));
+    public static readonly Arch BasketHandle = new(nameof(BasketHandle), "Basket Handle", "Basket-handle arch: three 60° arcs rising about a third of the span", ArchCrown.Rounded,
         Fixed(Haunched(new(-0.25, 0d), new(0d, -EquilateralRise / 2d))));
-    public static readonly Arch Depressed = new(nameof(Depressed), "Depressed", "Depressed three-centered arch: three arcs at a chosen rise below half the span", ArchFamily.ThreeCentered, ArchCrown.Rounded,
+    public static readonly Arch Depressed = new(nameof(Depressed), "Depressed", "Depressed three-centered arch: three arcs at a chosen rise below half the span", ArchCrown.Rounded,
         Rising(0d, 0.5, ThreeCentered));
     public static readonly Arch Tudor = new(nameof(Tudor), "Tudor", "Tudor arch: four arcs, quarter-span haunches turning into a flat pointed crown at a chosen rise up to the Persian rise",
-        ArchFamily.FourCentered, ArchCrown.Pointed, Rising(0.25, TurnedHaunches.Ratios.T1, FourCentered));
-    public static readonly Arch Persian = new(nameof(Persian), "Persian", "Persian arch: four arcs, haunches turning 45° into a pointed crown rising just under half the span", ArchFamily.FourCentered, ArchCrown.Pointed, TurnedHaunches);
-    public static readonly Arch Keel = new(nameof(Keel), "Keel", "Keel arch: flared springing and convex arcs meeting in a point", ArchFamily.FourCentered, ArchCrown.Pointed, Fixed([
+        ArchCrown.Pointed, Rising(0.25, TurnedHaunches.Ratios.T1, FourCentered));
+    public static readonly Arch Persian = new(nameof(Persian), "Persian", "Persian arch: four arcs, haunches turning 45° into a pointed crown rising just under half the span", ArchCrown.Pointed, TurnedHaunches);
+    public static readonly Arch Keel = new(nameof(Keel), "Keel", "Keel arch: flared springing and convex arcs meeting in a point", ArchCrown.Pointed, Fixed([
         new(new(-0.5, 0.25), new(-0.25, 0.25)),
         new(new(0.25, 0.25), ArchArc.Crown(new(0.25, 0.25), 0.5))]));
-    public static readonly Arch Cinquefoil = new(nameof(Cinquefoil), "Cinquefoil", "Cinquefoil arch: five lobes", ArchFamily.Multifoil, EitherCrown, IterableNE.create(5),
+    public static readonly Arch Cinquefoil = new(nameof(Cinquefoil), "Cinquefoil", "Cinquefoil arch: five lobes", EitherCrown, IterableNE.create(5),
         static choice => Foils(choice, pointed: choice.Crown == ArchCrown.Pointed));
-    public static readonly Arch Trefoil = new(nameof(Trefoil), "Trefoil", "Trefoil arch: three lobes", ArchFamily.Multifoil, EitherCrown, IterableNE.create(3), QuarterFoils);
-    public static readonly Arch Multifoil = new(nameof(Multifoil), "Multifoil", "Multifoil arch: an odd number of lobes keying a lobe at the crown", ArchFamily.Multifoil, EitherCrown, IterableNE.create(7, 9, 11, 13, 15, 17),
+    public static readonly Arch Trefoil = new(nameof(Trefoil), "Trefoil", "Trefoil arch: three lobes", EitherCrown, IterableNE.create(3), QuarterFoils);
+    public static readonly Arch Multifoil = new(nameof(Multifoil), "Multifoil", "Multifoil arch: an odd number of lobes keying a lobe at the crown", EitherCrown, IterableNE.create(7, 9, 11, 13, 15, 17),
         static choice => Foils(choice, pointed: false));
-    public static readonly Arch Parabolic = new(nameof(Parabolic), "Parabolic", "Parabolic arch: parabola at a chosen rise", ArchFamily.Conic, ArchCrown.Rounded, new ArchConstruction(new Interval(0d, double.PositiveInfinity), static rise =>
+    public static readonly Arch Parabolic = new(nameof(Parabolic), "Parabolic", "Parabolic arch: parabola at a chosen rise", ArchCrown.Rounded, new ArchConstruction(new Interval(0d, double.PositiveInfinity), static rise =>
         new Intrados.Conic(frame => Products.Of(() => NurbsCurve.CreateParabolaFromVertex(frame.At(new(0d, rise)), frame.At(ArchArc.Springing), frame.At(-ArchArc.Springing))))));
-    public static readonly Arch Elliptical = new(nameof(Elliptical), "Elliptical", "Elliptical arch: half ellipse at a chosen rise", ArchFamily.Conic, ArchCrown.Rounded, new ArchConstruction(new Interval(0d, double.PositiveInfinity), static rise =>
+    public static readonly Arch Elliptical = new(nameof(Elliptical), "Elliptical", "Elliptical arch: half ellipse at a chosen rise", ArchCrown.Rounded, new ArchConstruction(new Interval(0d, double.PositiveInfinity), static rise =>
         new Intrados.Conic(frame => new Ellipse(frame.At(Complex.Zero), frame.At(ArchArc.Springing), frame.At(new(0d, rise))).ToNurbs(new Interval(0d, double.Pi)))));
 
-    private Arch(string key, string caption, string help, ArchFamily family, ArchCrown crown, ArchConstruction construction)
-        : this(key, caption, help, family, IterableNE.create(crown), IterableNE.create(1), _ => construction) { }
+    private Arch(string key, string caption, string help, ArchCrown crown, ArchConstruction construction)
+        : this(key, caption, help, IterableNE.create(crown), IterableNE.create(1), _ => construction) { }
 
     public string Caption { get; }
     public string Help { get; }
-    public ArchFamily Family { get; }
     public IterableNE<ArchCrown> Crowns { get; }
     public IterableNE<int> Lobes { get; }
 
@@ -223,24 +206,38 @@ internal sealed partial class Arch {
         Fixed(Drawn(strokes) with { Enclosure = ArchArc.Struck(ArchArc.Springing, [Gothic(enclosure)]) });
 }
 
+[SmartEnum]
+internal sealed partial class ArchFamily {
+    public static readonly ArchFamily Circular = new([Arch.Semicircular, Arch.Segmental]);
+    public static readonly ArchFamily Horseshoe = new([Arch.Horseshoe, Arch.PointedHorseshoe]);
+    public static readonly ArchFamily Gothic = new([Arch.Equilateral, Arch.Lancet, Arch.Drop]);
+    public static readonly ArchFamily Ogee = new([Arch.ThreeCenteredOgee, Arch.ReverseOgee, Arch.Tented, Arch.FourCenteredOgee]);
+    public static readonly ArchFamily ThreeCentered = new([Arch.BasketHandle, Arch.Depressed]);
+    public static readonly ArchFamily FourCentered = new([Arch.Tudor, Arch.Persian, Arch.Keel]);
+    public static readonly ArchFamily Multifoil = new([Arch.Cinquefoil, Arch.Trefoil, Arch.Multifoil]);
+    public static readonly ArchFamily Conic = new([Arch.Parabolic, Arch.Elliptical]);
+
+    public Seq<Arch> Types { get; }
+}
+
 [ComplexValueObject]
 [ValidationError<Fault<ArchReason>>]
 internal sealed partial class ArchChoice {
-    public Arch Arch { get; }
+    public Arch Type { get; }
     public ArchCrown Crown { get; }
     public int Lobes { get; }
 
-    public ArchConstruction Construction => Arch.Construction(this);
+    public ArchConstruction Construction => Type.Construction(this);
 
-    public static ArchChoice First(Arch arch) => new(arch, arch.Crowns.Head, arch.Lobes.Head);
+    public static ArchChoice First(Arch type) => new(type, type.Crowns.Head, type.Lobes.Head);
 
-    public static Fin<ArchChoice> Validated(Arch arch, ArchCrown crown, int lobes) =>
-        TryCreate(arch, crown, lobes, out ArchChoice? choice, out Fault<ArchReason>? fault) ? choice : fault;
+    public static Fin<ArchChoice> Validated(Arch type, ArchCrown crown, int lobes) =>
+        TryCreate(type, crown, lobes, out ArchChoice? choice, out Fault<ArchReason>? fault) ? choice : fault;
 
-    static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref Arch arch, ref ArchCrown crown, ref int lobes) {
+    static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref Arch type, ref ArchCrown crown, ref int lobes) {
         (ArchCrown shape, int count) = (crown, lobes);
-        validationError = !toSeq(arch.Crowns).Exists(held => held == shape) ? Fault.Of(ArchReason.CrownOutside, (arch, shape))
-            : !toSeq(arch.Lobes).Exists(held => held == count) ? Fault.Of(ArchReason.LobesOutside, (arch, count))
+        validationError = !toSeq(type.Crowns).Exists(held => held == shape) ? Fault.Of(ArchReason.CrownOutside, (type, shape))
+            : !toSeq(type.Lobes).Exists(held => held == count) ? Fault.Of(ArchReason.LobesOutside, (type, count))
             : null;
     }
 }

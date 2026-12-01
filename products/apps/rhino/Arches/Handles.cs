@@ -17,10 +17,10 @@ internal static class ArchHandles {
         double resolution = Quantities.As(arch.Tolerances.Resolution, arch.Tolerances.LengthUnit);
         Plane frame = arch.Value.Span.Frame;
         Plane side = arch.Value.Frame.Plane;
-        Arch kind = arch.Value.Choice.Arch;
+        Arch kind = arch.Value.Choice.Type;
         WidgetState<ArchState> fitted = arch.Zoom(static held => held, (_, next) =>
             next.Form == ArchForm.Body ? next.Intrados(tolerances).Fits(next.Span.Baseline.Length, next.Body.Rings).Map(_ => next) : next);
-        Parameter<Arch> type = fitted.Parameter(ArchPrompts.Type, Measures.Choice(kind.Family.Choices, static held => held.Caption), static held => held.Choice.Arch,
+        Parameter<Arch> type = fitted.Parameter(nameof(ArchChoice.Type), Measures.Choice(toSeq(Arch.Items), static held => held.Caption), static held => held.Choice.Type,
             static (held, picked) => held with { Choice = ArchChoice.First(picked) });
         Parameter<Point3d> start = fitted.Parameter("Start", Measures.Point, static held => held.Span.Start,
             static (held, at) => ArchSpan.Validated(at, held.Span.End, held.Span.Normal).Map(span => held with { Span = span }));
@@ -31,12 +31,12 @@ internal static class ArchHandles {
         Parameter<ArchForm> form = fitted.Parameter("Form", Measures.Choice(toSeq(ArchForm.Items), static held => held.Key), static held => held.Form, static (held, chosen) => held with { Form = chosen });
         Option<Parameter<ArchCrown>> crown = toSeq(kind.Crowns) switch {
             { Count: > 1 } crowns => Some(fitted.Parameter(nameof(ArchChoice.Crown), Measures.Choice(crowns, static held => held.Key), static held => held.Choice.Crown,
-                static (held, chosen) => ArchChoice.Validated(held.Choice.Arch, chosen, held.Choice.Lobes).Map(choice => held with { Choice = choice }))),
+                static (held, chosen) => ArchChoice.Validated(held.Choice.Type, chosen, held.Choice.Lobes).Map(choice => held with { Choice = choice }))),
             _ => None,
         };
         Option<Parameter<int>> lobes = toSeq(kind.Lobes) switch {
             { Count: > 1 } counts => Some(fitted.Parameter(nameof(ArchChoice.Lobes), Measures.Choice(counts, static count => count.ToString(LocalText.Culture)), static held => held.Choice.Lobes,
-                static (held, chosen) => ArchChoice.Validated(held.Choice.Arch, held.Choice.Crown, chosen).Map(choice => held with { Choice = choice }))),
+                static (held, chosen) => ArchChoice.Validated(held.Choice.Type, held.Choice.Crown, chosen).Map(choice => held with { Choice = choice }))),
             _ => None,
         };
         Motion atCrown = new Motion.Translate(rise, side, Axes.Y);
