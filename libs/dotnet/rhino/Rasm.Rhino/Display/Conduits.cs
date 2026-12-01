@@ -1,10 +1,13 @@
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Rasm.Rhino.Document;
 using Rasm.Rhino.Viewport;
+using Rasm.Rhino.Widgets;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.Rhino.Display;
 
@@ -14,9 +17,11 @@ public sealed record ConduitChannel {
 
     // --- [STATE]
 
-    private ConduitChannel(Func<ConduitDefinition, Func<RhinoViewport, bool>, IO<Option<DisplayConduit>>> attach) => Attach = attach;
+    private ConduitChannel() { }
 
-    internal Func<ConduitDefinition, Func<RhinoViewport, bool>, IO<Option<DisplayConduit>>> Attach { get; }
+    internal Func<ConduitDefinition, Func<RhinoViewport, bool>, IO<Option<DisplayConduit>>> Attach { get; private init; } = static (_, _) => IO.pure(Option<DisplayConduit>.None);
+
+    internal Func<ConduitDefinition, Option<Seq<Guid>>, IO<Unit>> Bind { get; private init; } = static (_, _) => IO.pure(unit);
 
     // --- [CONDUITS]
 
@@ -49,19 +54,48 @@ public sealed record ConduitChannel {
     public static ConduitChannel InitFrameBuffer(Action<InitFrameBufferEventArgs> draw) =>
         Event(static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h, static _ => null, static _ => null, draw);
 
-    private static ConduitChannel Conduit(Func<DisplayConduit> made) => new((_, _) => IO.lift(() => Some(made())));
+    private static ConduitChannel Conduit(Func<DisplayConduit> made) => new() { Attach = (_, _) => IO.lift(() => Some(made())) };
 
     private static ConduitChannel Event<TArgs>(
         Action<EventHandler<TArgs>> add, Action<EventHandler<TArgs>> remove, Func<TArgs, RhinoViewport?> viewport, Func<TArgs, RhinoObject?> drawn, Action<TArgs> draw) =>
-        new((definition, shows) => use(() => {
-            HashSet<Guid> ids = toHashSet(definition.Objects);
-            EventHandler<TArgs> handler = (_, args) => {
-                if ((viewport(args) is not { } port || (shows(port) && definition.Holds(port))) && (drawn(args) is not { } obj || definition.Holds(obj, ids)))
-                    draw(args);
-            };
-            add(handler);
-            return handler;
-        }, remove).Map(static _ => Option<DisplayConduit>.None));
+        new() {
+            Attach = (definition, shows) => use(() => {
+                HashSet<Guid> ids = toHashSet(definition.Objects);
+                EventHandler<TArgs> handler = (_, args) => {
+                    if ((viewport(args) is not { } port || (shows(port) && definition.Holds(port))) && (drawn(args) is not { } obj || definition.Holds(obj, ids)))
+                        draw(args);
+                };
+                add(handler);
+                return handler;
+            }, remove).Map(static _ => Option<DisplayConduit>.None),
+        };
+
+    // --- [LISTS]
+
+    [SupportedOSPlatform("macos27.0")]
+    public static ConduitChannel List(ShownWidget shown, bool extents = false, Option<(Seq<Light> Lights, DisplayPipelineAttributes.LightingSchema Scheme)> lighting = default) =>
+        new() {
+            Bind = (definition, viewports) =>
+                viewports
+                    .Match(None: static () => Seq(new RasmRhinoConduit()), Some: static ports => ports.Map(static port => new RasmRhinoConduit { viewport = port }))
+                    .Map(row => definition.Binding.Switch(row, everywhere: static (held, _) => held, bound: static (held, bound) => held with {
+                        document = bound.Document.RuntimeSerialNumber,
+                        exclusive = Convert.ToByte(bound.Exclusive),
+                    }))
+                    .Map(row => row with { space = definition.Space, extents = Convert.ToByte(extents) })
+                    .Map(row => lighting.Map(held => row with { lighting = held.Scheme }).IfNone(row))
+                    .TraverseM(row => Hosted(shown, row, lighting.Map(static held => held.Lights)))
+                    .As()
+                    .Map(unit),
+        };
+
+    [SupportedOSPlatform("macos27.0")]
+    private static unsafe IO<RasmRhinoHandle> Hosted(ShownWidget shown, RasmRhinoConduit row, Option<Seq<Light>> lights) =>
+        Native.Acquire(shown, (session, handle) => {
+            using SimpleArrayGeometryPointer? listed = lights.Map(static held => new SimpleArrayGeometryPointer(held)).ValueUnsafe();
+            RasmRhinoConduit conduit = row with { lights = (void*)(listed?.ConstPointer() ?? nint.Zero) };
+            return NativeMethods.rasm_rhino_display_conduit_add(session, shown.Handle, &conduit, handle);
+        });
 }
 
 [Union]
@@ -148,18 +182,21 @@ public static class Conduits {
         let conduits = made.Somes().Map(conduit => Filtered(conduit, definition)).Strict()
         from released in Products.Released(() => conduits.Iter(static conduit => conduit.Enabled = false))
         from enabled in Redrawn(definition.Binding, redraw, definition.Binding.Switch(
-            (Conduits: conduits, Shown: shown, Scope: scope),
-            everywhere: static (state, _) => IO.lift(() => state.Conduits.Iter(static conduit => conduit.Enabled = true)),
+            (Definition: definition, Conduits: conduits, Shown: shown, Scope: scope),
+            everywhere: static (state, _) =>
+                from opened in IO.lift(() => state.Conduits.Iter(static conduit => conduit.Enabled = true))
+                from hosted in state.Definition.Channels.TraverseM(channel => channel.Bind(state.Definition, None)).As()
+                select unit,
             bound: static (state, bound) =>
                 from rows in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-                from first in Rebound(state.Conduits, state.Shown, bound, rows)
+                from first in Rebound(state.Definition, state.Conduits, state.Shown, bound, rows)
                 from watched in Subscriptions.Merged(
                         Subscriptions.On<ViewEventArgs>(static h => RhinoView.Create += h, static h => RhinoView.Create -= h),
                         Subscriptions.On<ViewEventArgs>(static h => RhinoView.Destroy += h, static h => RhinoView.Destroy -= h),
                         Subscriptions.On<ViewEventArgs>(static h => RhinoView.SetActive += h, static h => RhinoView.SetActive -= h),
                         Subscriptions.On<ViewEventArgs>(static h => RhinoView.Rename += h, static h => RhinoView.Rename -= h))
                     .Documents(static args => args.View.Document).In(bound.Document.RuntimeSerialNumber)
-                    .Attach(_ => Rebound(state.Conduits, state.Shown, bound, rows).Scoped(state.Scope))
+                    .Attach(_ => Rebound(state.Definition, state.Conduits, state.Shown, bound, rows).Scoped(state.Scope))
                 select unit))
         select unit;
 
@@ -178,16 +215,18 @@ public static class Conduits {
         return conduit;
     }
 
-    private static IO<Unit> Rebound(Seq<DisplayConduit> conduits, Atom<HashSet<Guid>> shown, ConduitBinding.Bound bound, Ref<Option<Owned<Unit>>> rows) =>
+    private static IO<Unit> Rebound(ConduitDefinition definition, Seq<DisplayConduit> conduits, Atom<HashSet<Guid>> shown, ConduitBinding.Bound bound, Ref<Option<Owned<Unit>>> rows) =>
         Products.Replace(rows,
             from resolved in toSeq(bound.Sets).TraverseM(set => Viewports.Resolve(bound.Document, set)).As().Map(static sets => sets.Flatten())
-            from marked in IO.lift(() => shown.Swap(_ => toHashSet(resolved.Map(static row => row.Viewport.Id))))
+            let ids = resolved.Map(static row => row.Viewport.Id).Strict()
+            from marked in IO.lift(() => shown.Swap(_ => toHashSet(ids)))
             from rebound in IO.lift(() => conduits.Iter(conduit => {
                 conduit.UnbindAll();
                 resolved.Iter(row => (bound.Exclusive ? (Action<RhinoViewport>)conduit.ExclusiveBind : conduit.Bind)(row.Viewport));
                 conduit.Enabled = !resolved.IsEmpty;
             }))
-            select rebound);
+            from hosted in definition.Channels.TraverseM(channel => channel.Bind(definition, Some(ids))).As()
+            select unit);
 
     private static IO<Unit> Redrawn(ConduitBinding binding, RedrawPolicy redraw, IO<Unit> change) =>
         binding.Documents.Bind(docs => docs.Fold(change, (body, doc) => Commits.WithinRedraw(doc, redraw, body)));
