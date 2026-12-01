@@ -74,7 +74,7 @@ const memberProject = (
             ),
             root,
         );
-    const manifests = Array.dedupe(configurations.flatMap(({ inputs }) => inputs.filter((file) => posix.basename(file) === REGISTRY.manifest && owners(file))));
+    const manifests = Array.dedupe(configurations.flatMap(({ manifest }) => Array.fromNullishOr(manifest))).filter(owners);
     const configures = root === tree ? Array.dedupe(planned.map(Struct.get('configure'))) : [];
     const packing = Array.dedupeWith(
         building.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset }))),
@@ -104,7 +104,9 @@ const memberProject = (
                     cache: true,
                     parallelism: false,
                     inputs: SOURCES,
-                    metadata: { description: `Configures the tree of its configure preset with cmake --preset, then builds the targets of ${name} there with cmake --build`, help: { command: 'cmake --build', example: { args: ['--verbose'] } } },
+                    metadata: building.some(({ member }) => Array.isReadonlyArrayNonEmpty(member.targets))
+                        ? { description: `Configures the tree of its configure preset with cmake --preset, then builds the targets of ${name} there with cmake --build`, help: { command: 'cmake --build', example: { args: ['--verbose'] } } }
+                        : { description: `Configures the tree of its configure preset with cmake --preset, whose vcpkg install builds port ${name} and installs the files vcpkg lists for it`, help: { command: 'cmake --help', example: { args: ['--fresh'] } } },
                 }),
             ),
         }),

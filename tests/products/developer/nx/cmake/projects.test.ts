@@ -40,8 +40,10 @@ describe('inferred projects', () => {
         expect(graph.nodes['single']?.data.targets?.['build--cmake']?.options).toMatchObject({ targets: ['single'], outputs: ['build/default/single'] });
     });
 
-    it('gives upgrade--vcpkg to the project owning a vcpkg.json the configure reads', async ({ workspace }) => {
-        const graph = await configuredGraph(workspace.write({ ...configured, 'CMakeLists.txt': `${configured['CMakeLists.txt']}set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS vcpkg.json)\n`, 'vcpkg.json': '{ "name": "fixture", "dependencies": [] }\n' }));
+    it('gives upgrade--vcpkg to the project owning the vcpkg.json of VCPKG_MANIFEST_DIR the configure reads', async ({ workspace }) => {
+        const graph = await configuredGraph(
+            workspace.write({ ...configured, 'CMakeLists.txt': `${configured['CMakeLists.txt']}set(VCPKG_MANIFEST_DIR "\${CMAKE_CURRENT_SOURCE_DIR}" CACHE PATH "")\nset_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS vcpkg.json)\n`, 'vcpkg.json': '{ "name": "fixture", "dependencies": [] }\n' }),
+        );
 
         expect(graph.nodes['Fixture']?.data.targets?.['upgrade--vcpkg']).toMatchObject({ options: { cwd: '.', commands: [{ apply: ['vcpkg', 'x-update-baseline', '--x-manifest-root=.'], preview: ['vcpkg', 'x-update-baseline', '--x-manifest-root=.', '--dry-run', '--quiet'] }] } });
     });
@@ -50,7 +52,8 @@ describe('inferred projects', () => {
         const refused = typegens(workspace, await workspace.write({ ...configured, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "fixture refusal")\n' }).graph(cmake));
 
         await expect(refused).rejects.toThrow(/^cmake --preset default exited/u);
-        expect(Record.keys((await workspace.graph(cmake)).nodes)).toStrictEqual(['Fixture']);
+        const kept = await workspace.graph(cmake);
+        expect(Record.keys(kept.nodes)).toStrictEqual(['Fixture']);
     });
 
     it('infers nothing from a CMakePresets.json with no CMakeLists.txt beside it', async ({ workspace }) => {

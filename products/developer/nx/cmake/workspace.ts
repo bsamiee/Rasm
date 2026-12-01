@@ -86,6 +86,12 @@ const Inputs = Schema.fromJsonString(
 const Toolchains = Schema.fromJsonString(Schema.Struct({ toolchains: Schema.Array(Schema.Struct({ compiler: Schema.Struct({ path: Schema.optionalKey(Schema.String) }) })) }));
 const Cache = Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })) }));
 const Tests = Schema.fromJsonString(Schema.Struct({ backtraceGraph: Backtraced, tests: Schema.Array(Schema.Struct({ backtrace: Schema.optionalKey(Schema.Int) })) }));
+const Overlays = Schema.Struct({ 'overlay-ports': Schema.String.pipe(Schema.Array, Schema.optionalKey) });
+const Manifest = Schema.fromJsonString(Schema.Struct({ 'vcpkg-configuration': Schema.optionalKey(Overlays) }));
+const Settings = Schema.fromJsonString(Overlays);
+const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String }));
+const Installed = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ package_name: Schema.String, triplet: Schema.String })));
+const Owned = Schema.fromJsonString(Schema.Struct({ results: Schema.Record(Schema.String, Schema.Struct({ owns: Schema.Array(Schema.String) })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -180,6 +186,57 @@ const configure = Effect.fnUntraced(function* (workspaceRoot: string, tree: stri
     return folder;
 });
 
+const overlaid = Effect.fnUntraced(function* (manifest: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const read = <S extends Schema.Decoder<unknown>>(schema: S, file: string) =>
+        fs.readFileString(join(manifest, file)).pipe(
+            Effect.flatMap((text) => decoded(schema, join(manifest, file), text)),
+            Effect.asSome,
+            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+        );
+    const [embedded, separate] = yield* Effect.all([read(Manifest, REGISTRY.manifest), read(Settings, REGISTRY.configuration)], { concurrency: 'unbounded' });
+    return [...Option.toArray(Option.flatMapNullishOr(embedded, (stated) => stated['vcpkg-configuration']?.['overlay-ports'])), ...Option.toArray(Option.flatMapNullishOr(separate, Struct.get('overlay-ports')))].flat().map((at) => resolve(manifest, at));
+});
+
+const portOf = (name: string) => (folder: string) =>
+    FileSystem.FileSystem.use((fs) => fs.readFileString(join(folder, REGISTRY.manifest))).pipe(
+        Effect.flatMap((text) => decoded(Port, join(folder, REGISTRY.manifest), text)),
+        Effect.map((port) => (port.name === name ? Result.succeed({ name, root: folder }) : Result.failVoid)),
+        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
+    );
+
+const ported = Effect.fnUntraced(function* ({ manifest, installed, triplet, overlays }: { readonly manifest: string; readonly installed: string; readonly triplet: string; readonly overlays: readonly string[] }, cwd: string) {
+    const searched = [...overlays.map((at) => resolve(cwd, at)), ...(yield* overlaid(manifest))];
+    const listed = yield* Effect.flatMap(spawned(['vcpkg', 'list', '--x-json', `--x-install-root=${installed}`], { cwd }), (printed) => decoded(Installed, `vcpkg list --x-install-root=${installed}`, printed));
+    const found = yield* Effect.filterMapEffect(
+        Array.dedupe(
+            Record.values(listed)
+                .filter((spec) => spec.triplet === triplet)
+                .map(Struct.get('package_name')),
+        ),
+        (name) =>
+            Effect.map(
+                Effect.findFirstFilter(
+                    searched.flatMap((overlay) => [overlay, join(overlay, name)]),
+                    portOf(name),
+                ),
+                Result.fromOption(Function.constVoid),
+            ),
+    );
+    const owned = yield* Array.match(found, {
+        onEmpty: () => Effect.succeed(Record.empty<string, { readonly owns: readonly string[] }>()),
+        onNonEmpty: (ports) =>
+            spawned(['vcpkg', 'x-package-info', '--x-installed', '--x-json', `--x-install-root=${installed}`, ...ports.map(({ name }) => `${name}:${triplet}`)], { cwd }).pipe(
+                Effect.flatMap((printed) => decoded(Owned, `vcpkg x-package-info --x-install-root=${installed}`, printed)),
+                Effect.map(Struct.get('results')),
+            ),
+    });
+    return {
+        installed,
+        ports: found.map(({ name, root }) => ({ name, root, artifacts: (owned[`${name}:${triplet}`]?.owns ?? []).filter((entry) => !entry.endsWith('/')).map((entry) => join(installed, entry)) })),
+    };
+});
+
 const rooted =
     (nodes: typeof Backtraced.Type.nodes) =>
     (at: number): number =>
@@ -210,7 +267,20 @@ const replied = Effect.fnUntraced(function* ({ folder, reply, root, kinds }: { r
     );
     const targets = new Map(yield* Effect.forEach(reached, ({ jsonFile }) => Effect.map(decoded(Target, join(reply, jsonFile)), (target) => [jsonFile, target] as const), { concurrency: 'unbounded' }));
     const tested = Array.dedupe(Array.getSomes(tests.tests.map(({ backtrace }) => traced(tests.backtraceGraph)(backtrace))).map(dirname));
-    return { root, codemodel, files, toolchains, cache, targets, tested };
+    const variable = (name: string) =>
+        Option.map(
+            Array.findFirst(cache.entries, (entry) => entry.name === name),
+            Struct.get('value'),
+        );
+    const manifest = variable('VCPKG_MANIFEST_DIR');
+    const stated = Option.all({
+        manifest,
+        installed: variable('VCPKG_INSTALLED_DIR'),
+        triplet: variable('VCPKG_TARGET_TRIPLET'),
+        overlays: Option.some(Option.match(variable('VCPKG_OVERLAY_PORTS'), { onNone: Array.empty<string>, onSome: (listed) => listed.split(';').filter((at) => at !== '') })),
+    });
+    const vcpkg = yield* Effect.transposeOption(Option.map(stated, (read) => ported(read, cwd)));
+    return { root, codemodel, files, toolchains, cache, targets, tested, manifest, vcpkg };
 });
 
 const commanded = ({ isGeneratorProvided, imported, backtrace, backtraceGraph }: typeof Target.Type) => isGeneratorProvided !== true && imported !== true && (backtrace === undefined || backtraceGraph.nodes[backtrace]?.command !== undefined);
@@ -227,11 +297,6 @@ const scoped = (workspaceRoot: string, { codemodel, targets }: Reading) => {
         first,
         others,
         read,
-        installed: (listed: typeof Listed.Type) =>
-            Option.fromUndefinedOr(targets.get(listed.jsonFile)).pipe(
-                Option.filter(({ imported }) => imported === true),
-                Option.map(({ artifacts = [] }) => artifacts.map(({ path }) => built(path)).filter(inside(folder))),
-            ),
         owned: (at: string) => inside('.')(at) && !inside(folder)(at),
         ids: new Map([...first.targets, ...(first.abstractTargets ?? [])].map((listed) => [listed.id, listed] as const)),
         closures: new Map(first.targets.map((listed) => [listed.id, new Set(Option.toArray(read(listed)).flatMap(({ dependencies = [] }) => dependencies.flatMap(({ id }) => Array.fromNullishOr(id))))] as const)),
@@ -278,11 +343,6 @@ const member = (scope: Scope, tested: ReadonlySet<string>) => (project: typeof P
             const abstract = (project.abstractTargetIndexes ?? []).flatMap((at) => Array.fromNullishOr(scope.first.abstractTargets?.[at]));
             const made = [...own, ...abstract].flatMap((listed) => Option.toArray(scope.read(listed)).map((target) => ({ listed, target })));
             const buildable = new Set(made.filter(({ listed }) => own.includes(listed)).map(({ listed }) => listed.id));
-            const installed = Option.all(abstract.map(scope.installed)).pipe(
-                Option.filter(() => Array.isReadonlyArrayEmpty(own)),
-                Option.map(Array.flatten),
-                Option.getOrElse(Array.empty<string>),
-            );
             const linked = made.flatMap(({ target }) => referenced(scope, index)(target));
             const routes = linked.flatMap(({ other, file }) =>
                 Array.get(scope.tops, other.projectIndex).pipe(
@@ -296,7 +356,7 @@ const member = (scope: Scope, tested: ReadonlySet<string>) => (project: typeof P
                 root,
                 directory,
                 targets: Array.dedupe(own.filter(({ id }) => buildable.has(id)).map(Struct.get('name'))),
-                artifacts: Array.dedupe([...produced(scope, buildable), ...installed]),
+                artifacts: Array.dedupe(produced(scope, buildable)),
                 install: project.directoryIndexes.some((at) => scope.first.directories[at]?.hasInstallRule === true),
                 tested: project.directoryIndexes.some((at) => Option.exists(Array.get(scope.first.directories, at), (folder) => tested.has(scope.source(folder.source)) || tested.has(scope.built(folder.build)))),
                 inputs: Array.dedupe([...made.flatMap(({ target }) => [...sourced(scope, target.sources), ...sourced(scope, target.interfaceSources), ...target.backtraceGraph.files.map(scope.source)]), ...linked.flatMap(({ found }) => sourced(scope, found.interfaceSources))]).filter(
@@ -312,12 +372,33 @@ const configured = Effect.fnUntraced(function* (workspaceRoot: string, plan: { r
     const scope = scoped(workspaceRoot, reading);
     const members = Array.getSomes(scope.first.projects.map(member(scope, new Set(plan.test === undefined ? [] : reading.tested.map((at) => located(workspaceRoot)(at)('.'))))));
     const packed = new Set(yield* Effect.filter(members.map(Struct.get('directory')), (directory) => fs.exists(join(workspaceRoot, directory, 'CPackConfig.cmake')), { concurrency: 'unbounded' }));
+    const inputs = Array.dedupe(reading.files.inputs.filter(({ isGenerated, isExternal, isCMake }) => isGenerated !== true && isExternal !== true && isCMake !== true).map(({ path }) => scope.source(path))).filter(scope.owned);
+    const ports = Option.toArray(reading.vcpkg).flatMap(({ installed, ports: listed }) =>
+        listed.map(({ name, root, artifacts }) => ({
+            name,
+            root: scope.source(root),
+            directory: scope.source(installed),
+            targets: Array.empty<string>(),
+            artifacts: artifacts.map(scope.source),
+            install: false,
+            tested: false,
+            inputs: Array.empty<string>(),
+            links: Array.empty<{ readonly root: string; readonly file: string | undefined }>(),
+            packed: false,
+        })),
+    );
     return {
         ...plan,
         folder: scope.folder,
         tidy: reading.cache.entries.filter(({ name, value }) => TIDY.test(name) && value !== '').map(({ name, value }) => ({ variable: name, launcher: value.split(';') })),
-        inputs: Array.dedupe(reading.files.inputs.filter(({ isGenerated, isExternal, isCMake }) => isGenerated !== true && isExternal !== true && isCMake !== true).map(({ path }) => scope.source(path))).filter(scope.owned),
-        members: members.map((listed) => ({ ...listed, packed: packed.has(listed.directory) })),
+        inputs,
+        manifest: Option.getOrUndefined(
+            Option.filter(
+                Option.map(reading.manifest, (folder) => scope.source(join(folder, REGISTRY.manifest))),
+                (at) => inputs.includes(at),
+            ),
+        ),
+        members: [...members.map((listed) => ({ ...listed, packed: packed.has(listed.directory) })), ...ports.filter(({ root }) => scope.owned(root))],
     };
 });
 
@@ -352,7 +433,8 @@ const evaluated = Effect.fnUntraced(function* (workspaceRoot: string, file: stri
     const cwd = join(workspaceRoot, tree);
     const [user, manifest] = [posix.join(tree, 'CMakeUserPresets.json'), posix.join(tree, MANIFEST)];
     const read = Array.dedupeWith((yield* Effect.forEach([file, ...((yield* fs.exists(join(workspaceRoot, user))) ? [user] : [])], (at) => included(workspaceRoot, tree, at))).flat(), (left, right) => left.file === right.file);
-    const named = (key: 'buildPresets' | 'testPresets' | 'packagePresets', configurePreset: string) => Option.getOrUndefined(Array.findFirst(read, ({ presets }) => Array.findFirst(presets[key] ?? [], (preset) => (preset.hidden !== true && preset.configurePreset === configurePreset ? Option.some(preset.name) : Option.none()))));
+    const named = (key: 'buildPresets' | 'testPresets' | 'packagePresets', configurePreset: string) =>
+        Option.getOrUndefined(Array.findFirst(read, ({ presets }) => Array.findFirst(presets[key] ?? [], (preset) => (preset.hidden !== true && preset.configurePreset === configurePreset ? Option.some(preset.name) : Option.none()))));
     const workflows = read.flatMap(({ presets }) => presets.workflowPresets ?? []);
     const shown = new Set((yield* spawned(['cmake', `--list-presets=${Array.isReadonlyArrayNonEmpty(workflows) ? 'workflow' : 'configure'}`], { cwd })).matchAll(QUOTED).flatMap(({ groups }) => Array.fromNullishOr(groups?.['name'])));
     const planned = Array.isReadonlyArrayNonEmpty(workflows)

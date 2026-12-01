@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx-cmake",
     "version": "0.1.0",
-    "description": "Nx plugin inferring CMake projects, their targets, and dependencies from CMake's File API reply of each available preset, with CTest, CPack, clang-tidy, and vcpkg targets",
+    "description": "Nx plugin inferring CMake projects, their targets, and dependencies from CMake's File API reply of each available preset, with CTest, CPack, clang-tidy, and vcpkg targets, and a project per vcpkg overlay port a preset installs",
     "license": "MIT",
     "repository": {
         "type": "git",

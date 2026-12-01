@@ -39,10 +39,14 @@ describe('test--ctest', () => {
         const graph = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': presets({ default: {} }, { testPresets: [{ name: 'default', configurePreset: 'default', ...tests }] }) }));
         const built = await ran(workspace, graph, member, 'build--cmake');
 
-        const success = await ran(workspace, graph, member, 'test--ctest').then(
-            (result) => result.success,
-            (error: unknown) => (Error.isError(error) && error.message.startsWith('ctest ') ? false : Promise.reject(error)),
-        );
+        const success = await ran(workspace, graph, member, 'test--ctest')
+            .then((result) => result.success)
+            .catch((error: unknown) => {
+                if (Error.isError(error) && error.message.startsWith('ctest ')) {
+                    return false;
+                }
+                throw error;
+            });
 
         expect([built.success, success]).toStrictEqual([true, passed]);
     });

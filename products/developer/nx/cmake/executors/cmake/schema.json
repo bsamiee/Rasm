@@ -17,14 +17,14 @@
         },
         "targets": {
             "type": "array",
-            "description": "Targets cmake --build builds, none where absent or empty, as for a project importing the packages its configure installs",
+            "description": "Targets cmake --build builds, none where absent or empty, as for a vcpkg port the configure installs",
             "items": {
                 "type": "string"
             }
         },
         "outputs": {
             "type": "array",
-            "description": "Artifacts the targets write, or the configure installs for a project building nothing, which the target's outputs name through {options.outputs.<n>}",
+            "description": "Artifacts the targets write, or the files vcpkg lists for a port the configure installs, which the target's outputs name through {options.outputs.<n>}",
             "items": {
                 "type": "string"
             }

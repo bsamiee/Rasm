@@ -12,8 +12,8 @@ const Cmake = Schema.Struct({
     tree: Schema.String.annotate({ description: 'Folder holding the presets file, relative to the workspace root, where cmake, ctest, and cpack run' }),
     configure: Schema.String.annotate({ description: 'Configure preset cmake --preset runs before every other command, recording the tree it writes for the graph' }),
     build: Schema.optionalKey(Schema.String).annotate({ description: 'Build preset cmake --build runs under, the build folder of the configure preset alone where absent' }),
-    targets: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Targets cmake --build builds, none where absent or empty, as for a project importing the packages its configure installs' }),
-    outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Artifacts the targets write, or the configure installs for a project building nothing, which the target's outputs name through {options.outputs.<n>}" }),
+    targets: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Targets cmake --build builds, none where absent or empty, as for a vcpkg port the configure installs' }),
+    outputs: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: "Artifacts the targets write, or the files vcpkg lists for a port the configure installs, which the target's outputs name through {options.outputs.<n>}" }),
     test: Schema.optionalKey(
         Schema.Struct({
             preset: Schema.String.annotate({ description: 'Test preset ctest runs under' }),
@@ -50,18 +50,28 @@ const execute = executor(Cmake, function* ({ tree, configure: preset, build, tar
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const cwd = path.join(context.root, tree);
     const ran = (argv: Array.NonEmptyReadonlyArray<string>, last: boolean) => spawned(Array.appendAll(argv, last ? words : []), { cwd, stdout: 'inherit', stderr: 'inherit' });
+    const steps: readonly ((folder: string) => Array.NonEmptyReadonlyArray<string>)[] = [
+        ...Array.match(targets, { onEmpty: () => [], onNonEmpty: (named) => [(folder: string) => ['cmake', '--build', ...(build === undefined ? [folder] : ['--preset', build]), '--target', ...named] as const] }),
+        ...Array.fromNullishOr(test).map(
+            ({ preset: tested, directory }) =>
+                () =>
+                    ['ctest', '--preset', tested, '--test-dir', path.join(context.root, directory)] as const,
+        ),
+        ...Array.fromNullishOr(install).map(
+            ({ directory }) =>
+                () =>
+                    ['cmake', '--install', path.join(context.root, directory)] as const,
+        ),
+        ...Array.fromNullishOr(packed).map(
+            ({ preset: named, config, archives }) =>
+                () =>
+                    ['cpack', '--preset', named, '--config', path.join(context.root, config), '-B', path.dirname(path.join(context.root, config)), '-D', `CPACK_OUTPUT_FILE_PREFIX=${path.join(context.root, archives)}`] as const,
+        ),
+    ];
     yield* Effect.forEach(Array.fromNullishOr(packed), ({ archives }) => fs.remove(path.join(context.root, archives), { recursive: true, force: true }), { discard: true });
-    const folder = yield* configure(context.root, tree, preset, []);
+    const folder = yield* configure(context.root, tree, preset, fixes === undefined && Array.isReadonlyArrayEmpty(steps) ? words : []);
     yield* Option.match(Option.fromUndefinedOr(fixes), {
-        onNone: () => {
-            const steps = [
-                ...Array.match(targets, { onEmpty: () => [], onNonEmpty: (named) => [['cmake', '--build', ...(build === undefined ? [folder] : ['--preset', build]), '--target', ...named] as const] }),
-                ...Array.fromNullishOr(test).map(({ preset: tested, directory }) => ['ctest', '--preset', tested, '--test-dir', path.join(context.root, directory)] as const),
-                ...Array.fromNullishOr(install).map(({ directory }) => ['cmake', '--install', path.join(context.root, directory)] as const),
-                ...Array.fromNullishOr(packed).map(({ preset: named, config, archives }) => ['cpack', '--preset', named, '--config', path.join(context.root, config), '-B', path.dirname(path.join(context.root, config)), '-D', `CPACK_OUTPUT_FILE_PREFIX=${path.join(context.root, archives)}`] as const),
-            ];
-            return Effect.forEach(steps, (argv, index) => ran(argv, index === steps.length - 1), { discard: true });
-        },
+        onNone: () => Effect.forEach(steps, (step, index) => ran(step(folder), index === steps.length - 1), { discard: true }),
         onSome: Effect.fnUntraced(function* ({ variables, style }) {
             const [fixing, exported] = [path.join(folder, FIXES), path.join(folder, FIXES, 'fixes')];
             const launchers = (yield* cached(folder)).filter(({ name }) => variables.includes(name));
