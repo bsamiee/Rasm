@@ -146,11 +146,12 @@ private:
 
     auto vacate(std::uint32_t index) noexcept -> void {
         Slot& slot = slots_[index];
-        const std::optional<Value> taken = std::exchange(slot.value, std::nullopt);
+        std::optional<Value> taken = std::exchange(slot.value, std::nullopt);
         slot.generation += 1U;
         if (slot.generation != std::numeric_limits<std::uint32_t>::max()) {
             slot.next = std::exchange(free_, index);
         }
+        taken.reset();
     }
 
     std::vector<Slot> slots_;
