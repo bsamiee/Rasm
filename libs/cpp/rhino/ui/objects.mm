@@ -76,9 +76,7 @@ auto owns(const display::Rows& rows, const Target& target, std::uint32_t part) -
     return target.cell ? display::contains(target.parts, part) : rows.parts[part].frame_kind != RasmRhinoFrameKindScreen && !rows.facts[part].in_cell;
 }
 
-auto selection_of(const Target& target, std::optional<ON_4iRect> port) -> display::Selection {
-    return {.port = target.cell ? port : std::nullopt, .inputs = std::nullopt, .parts = target.parts, .depth = display::Depth::Every};
-}
+auto selection_of(const Target& target, std::optional<ON_4iRect> port) -> display::Selection { return {.port = target.cell ? port : std::nullopt, .parts = target.parts}; }
 
 auto actionable(const display::List& list, std::uint32_t part) -> bool {
     const RasmRhinoPart& row = list.rows.parts[part];
