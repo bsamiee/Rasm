@@ -954,7 +954,6 @@ debug = "line-tables-only" # Release frames show function, file, and line, read 
 [profile.release.package.rasm-lints]
 debug           = "full"     # Lint passes Dylint loads from its release build stop with their variables
 split-debuginfo = "unpacked" # Dylint loads a renamed copy, whose debug map still names the build folder's objects
-strip           = "none"
 
 [profile.dist]
 inherits        = "release" # `cargo dylint` builds lint libraries under unwinding `release`
