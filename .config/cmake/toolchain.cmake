@@ -39,5 +39,7 @@ foreach(
     IN
     ITEMS FLAGS FLAGS_DEBUG FLAGS_RELEASE FLAGS_RELWITHDEBINFO FLAGS_MINSIZEREL STANDARD_LIBRARIES
 )
-    set(CMAKE_OBJCXX_${variable}_INIT "${CMAKE_CXX_${variable}_INIT}")
+    if(DEFINED CMAKE_CXX_${variable}_INIT)
+        set(CMAKE_OBJCXX_${variable}_INIT "${CMAKE_CXX_${variable}_INIT}")
+    endif()
 endforeach()
