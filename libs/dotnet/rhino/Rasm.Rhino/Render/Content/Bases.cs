@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Drawing;
+using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.PlugIns;
@@ -18,6 +19,10 @@ public sealed record ContentPreviewRow(
 
 public sealed record ContentDefinition<TState>(string Caption, string Help, string Svg, TState Default) where TState : notnull {
     public Seq<ContentField<TState>> Fields { get; init; }
+    public Option<Func<TState, LengthUnit, LengthUnit, TState>> ConvertUnits { get; init; }
+    public Option<Func<Guid, string, bool>> AcceptsChild { get; init; }
+    public Option<Func<Guid, bool>> Compatible { get; init; }
+    public Option<IO<bool>> Defaults { get; init; }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -55,6 +60,16 @@ internal sealed class ContentBody<TState> where TState : notnull {
     public void Sections() =>
         Session.Run(when(definition.Fields.Exists(static field => field.Prompt.IsSome), Products.Accepted(() => content.AddAutomaticUserInterfaceSection(TypeName, 0))).As());
 
+    public void ConvertUnits(LengthUnit from, LengthUnit to) => definition.ConvertUnits.Iter(convert => Session.Run(Changed(state => convert(state, from, to))));
+
+    public Option<bool> AcceptsChild(Guid type, string slot) => definition.AcceptsChild.Map(accepts => Session.Run(IO.lift(() => accepts(type, slot)), failed: false));
+
+    public Option<bool> Compatible(Guid engine) => definition.Compatible.Map(compatible => Session.Run(IO.lift(() => compatible(engine)), failed: false));
+
+    public bool Defaults() => Session.Run(definition.Defaults.IfNone(IO.pure(value: true)), failed: false);
+
+    public Option<string> SlotName(RenderMaterial.StandardChildSlots slot) => definition.Fields.Find(field => field.Slot == Some(slot)).Map(static field => field.Key);
+
     public string[] Excluded(string[] names) => [.. names, .. definition.Fields.Filter(static field => !field.Hashed).Map(static field => field.Key)];
 }
 
@@ -80,7 +95,17 @@ public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial
 
     protected sealed override void OnAddUserInterfaceSections() => body.Sections();
 
+    public sealed override void ConvertUnits(LengthUnit from, LengthUnit to) => body.ConvertUnits(from, to);
+
+    public sealed override bool IsContentTypeAcceptableAsChild(Guid type, string childSlotName) => body.AcceptsChild(type, childSlotName).IfNone(() => base.IsContentTypeAcceptableAsChild(type, childSlotName));
+
+    public sealed override bool IsCompatible(Guid renderEngineId) => body.Compatible(renderEngineId).IfNone(() => base.IsCompatible(renderEngineId));
+
+    protected sealed override bool OnGetDefaultsInteractive() => body.Defaults();
+
     protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, body.Excluded(excludeParameterNames));
+
+    public sealed override string TextureChildSlotName(StandardChildSlots slot) => body.SlotName(slot).IfNone(() => base.TextureChildSlotName(slot));
 
     public sealed override void SimulateMaterial(ref Material simulation, RenderTexture.TextureGeneration tg) {
         Material target = simulation;
@@ -110,6 +135,14 @@ public abstract class DefinedTexture<TSelf, TState> : RenderTexture
     public sealed override bool VirtualIcon(Size size, out Bitmap? bitmap) => body.Icon(size, out bitmap);
 
     protected sealed override void OnAddUserInterfaceSections() => body.Sections();
+
+    public sealed override void ConvertUnits(LengthUnit from, LengthUnit to) => body.ConvertUnits(from, to);
+
+    public sealed override bool IsContentTypeAcceptableAsChild(Guid type, string childSlotName) => body.AcceptsChild(type, childSlotName).IfNone(() => base.IsContentTypeAcceptableAsChild(type, childSlotName));
+
+    public sealed override bool IsCompatible(Guid renderEngineId) => body.Compatible(renderEngineId).IfNone(() => base.IsCompatible(renderEngineId));
+
+    protected sealed override bool OnGetDefaultsInteractive() => body.Defaults();
 
     protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, body.Excluded(excludeParameterNames));
 
@@ -142,6 +175,14 @@ public abstract class DefinedEnvironment<TSelf, TState> : RenderEnvironment
     public sealed override bool VirtualIcon(Size size, out Bitmap? bitmap) => body.Icon(size, out bitmap);
 
     protected sealed override void OnAddUserInterfaceSections() => body.Sections();
+
+    public sealed override void ConvertUnits(LengthUnit from, LengthUnit to) => body.ConvertUnits(from, to);
+
+    public sealed override bool IsContentTypeAcceptableAsChild(Guid type, string childSlotName) => body.AcceptsChild(type, childSlotName).IfNone(() => base.IsContentTypeAcceptableAsChild(type, childSlotName));
+
+    public sealed override bool IsCompatible(Guid renderEngineId) => body.Compatible(renderEngineId).IfNone(() => base.IsCompatible(renderEngineId));
+
+    protected sealed override bool OnGetDefaultsInteractive() => body.Defaults();
 
     protected sealed override uint CalculateRenderHash2(CrcRenderHashFlags flags, string[] excludeParameterNames) => base.CalculateRenderHash2(flags, body.Excluded(excludeParameterNames));
 

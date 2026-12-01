@@ -8,7 +8,34 @@ namespace Rasm.Rhino.Render.Content;
 
 [Union(MapMethods = SwitchMapMethodsGeneration.None)]
 public abstract partial record MappingPrimitive {
-    public sealed record Framed(Plane Plane, Interval Dx, Interval Dy, Interval Dz, bool Capped) : MappingPrimitive;
+    public static IO<Option<MappingPrimitive>> Of(TextureMapping mapping) =>
+        IO.lift(() => mapping.MappingType).Bind(kind => kind switch {
+            TextureMappingType.PlaneMapping or TextureMappingType.OcsMapping => Read(() =>
+                (mapping.TryGetMappingPlane(out Plane plane, out Interval dx, out Interval dy, out Interval dz, out bool capped), new Framed(plane, dx, dy, dz, capped, Box: false))),
+            TextureMappingType.BoxMapping => Read(() =>
+                (mapping.TryGetMappingBox(out Plane plane, out Interval dx, out Interval dy, out Interval dz, out bool capped), new Framed(plane, dx, dy, dz, capped, Box: true))),
+            TextureMappingType.CylinderMapping => Read(() => (mapping.TryGetMappingCylinder(out Cylinder cylinder, out bool capped), new Cylindrical(cylinder, capped))),
+            TextureMappingType.SphereMapping => Read(() => (mapping.TryGetMappingSphere(out Sphere sphere), new Spherical(sphere))),
+            TextureMappingType.MeshMappingPrimitive => Read(() => (mapping.TryGetMappingMesh(out Mesh mesh), new CustomMesh(mesh))),
+            TextureMappingType.None or TextureMappingType.SurfaceParameters or TextureMappingType.SurfaceMappingPrimitive
+                or TextureMappingType.BrepMappingPrimitive or TextureMappingType.FalseColors => IO.pure(Option<MappingPrimitive>.None),
+        });
+
+    public IO<ChannelMapping> On(int channel) =>
+        Products.Of(() => Switch(
+                channel == ObjectAttributes.OCSMappingChannelId,
+                framed: static (ocs, held) => ocs ? TextureMapping.CreateOcsMapping(held.Plane)
+                    : held.Box ? TextureMapping.CreateBoxMapping(held.Plane, held.Dx, held.Dy, held.Dz, held.Capped)
+                    : TextureMapping.CreatePlaneMapping(held.Plane, held.Dx, held.Dy, held.Dz, held.Capped),
+                cylindrical: static (_, held) => TextureMapping.CreateCylinderMapping(held.Cylinder, held.Capped),
+                spherical: static (_, held) => TextureMapping.CreateSphereMapping(held.Sphere),
+                customMesh: static (_, held) => TextureMapping.CreateCustomMeshMapping(held.Mesh)))
+            .Map(mapping => new ChannelMapping(channel, mapping));
+
+    private static IO<Option<MappingPrimitive>> Read<T>(Func<(bool Accepted, T Primitive)> host, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : MappingPrimitive =>
+        Products.Accepted(host, member, line).Map(static primitive => Some<MappingPrimitive>(primitive));
+
+    public sealed record Framed(Plane Plane, Interval Dx, Interval Dy, Interval Dz, bool Capped, bool Box) : MappingPrimitive;
 
     public sealed record Cylindrical(Cylinder Cylinder, bool Capped) : MappingPrimitive;
 
@@ -17,81 +44,45 @@ public abstract partial record MappingPrimitive {
     public sealed record CustomMesh(Mesh Mesh) : MappingPrimitive;
 }
 
-public sealed record ChannelMapping(int Channel, Transform Local, TextureMapping Mapping);
+public sealed record ChannelMapping(int Channel, TextureMapping Mapping) {
+    public Option<Transform> Local { get; init; }
 
-public sealed record MappingFrame(Vector3d Position, Vector3d Scale, Vector3d Rotation, Vector3d UvwOffset, Vector3d UvwRepeat, Vector3d UvwRotation);
+    // --- [OBJECTS]
 
-public sealed record MappingSample(Point3d Point, Vector3d Normal);
-
-public sealed record MappedPoint(Point3d Texture, int Side);
-
-public sealed record MeshTextureCoordinates(int Dimension, Seq<Point3d> Points);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Mappings {
-
-    // --- [DECODING]
-
-    public static IO<Option<MappingPrimitive>> Primitive(TextureMapping mapping) =>
-        IO.lift(() => mapping.MappingType).Bind(kind => kind switch {
-            TextureMappingType.PlaneMapping or TextureMappingType.OcsMapping => Read(() =>
-                (mapping.TryGetMappingPlane(out Plane plane, out Interval dx, out Interval dy, out Interval dz, out bool capped), new MappingPrimitive.Framed(plane, dx, dy, dz, capped))),
-            TextureMappingType.BoxMapping => Read(() =>
-                (mapping.TryGetMappingBox(out Plane plane, out Interval dx, out Interval dy, out Interval dz, out bool capped), new MappingPrimitive.Framed(plane, dx, dy, dz, capped))),
-            TextureMappingType.CylinderMapping => Read(() =>
-                (mapping.TryGetMappingCylinder(out Cylinder cylinder, out bool capped), new MappingPrimitive.Cylindrical(cylinder, capped))),
-            TextureMappingType.SphereMapping => Read(() => (mapping.TryGetMappingSphere(out Sphere sphere), new MappingPrimitive.Spherical(sphere))),
-            TextureMappingType.MeshMappingPrimitive => Read(() => (mapping.TryGetMappingMesh(out Mesh mesh), new MappingPrimitive.CustomMesh(mesh))),
-            TextureMappingType.None or TextureMappingType.SurfaceParameters or TextureMappingType.SurfaceMappingPrimitive
-                or TextureMappingType.BrepMappingPrimitive or TextureMappingType.FalseColors => IO.pure(Option<MappingPrimitive>.None),
-        });
-
-    public static IO<MappingFrame> Decompose(TextureMapping mapping, Transform localTransform) =>
-        IO.lift(() => {
-            mapping.Decompose(localTransform, out Vector3d position, out Vector3d scale, out Vector3d rotation, out Vector3d offset, out Vector3d repeat, out Vector3d uvwRotation);
-            return new MappingFrame(position, scale, rotation, offset, repeat, uvwRotation);
-        });
-
-    private static IO<Option<MappingPrimitive>> Read<T>(Func<(bool Accepted, T Primitive)> host, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : MappingPrimitive =>
-        Products.Accepted(host, member, line).Map(static primitive => Some<MappingPrimitive>(primitive));
-
-    // --- [EVALUATION]
-
-    public static IO<Seq<MappedPoint>> Evaluate(TextureMapping mapping, Seq<MappingSample> samples, Transform objectTransform) =>
-        from inverse in Products.Accepted(() => (objectTransform.TryGetInverse(out Transform points), points))
-        let normals = objectTransform.Transpose()
-        from result in IO.lift(Products.Each(samples, (sample, index) => mapping.Evaluate(sample.Point, sample.Normal, out Point3d texture, inverse, normals) switch {
-            var side => Fault.Unless(side is not 0, RhinoReason.Declined, sample.Point, index).Map(_ => new MappedPoint(texture, side)),
-        }))
-        select result;
-
-    // --- [CHANNELS]
-
-    public static IO<Seq<ChannelMapping>> Channels(RhinoObject rhinoObject) =>
+    public static IO<Seq<ChannelMapping>> Of(RhinoObject rhinoObject) =>
         from channels in IO.lift(() => toSeq(rhinoObject.GetTextureChannels()))
-        from held in channels.TraverseM(channel => Products.Of(() => (rhinoObject.GetTextureMapping(channel, out Transform objectTransform), objectTransform))
-            .Map(mapping => new ChannelMapping(channel, mapping.Out, mapping.Value))).As()
+        from held in channels.TraverseM(channel => Products.Of(() => (rhinoObject.GetTextureMapping(channel, out Transform local), local))
+            .Map(read => new ChannelMapping(channel, read.Value) { Local = Some(read.Out) })).As()
         select held;
 
-    public static IO<Unit> Assign(RhinoObject rhinoObject, int channel, TextureMapping mapping, Option<Transform> objectTransform = default) =>
-        from accepted in IO.lift(() => Fault.Unless((mapping.MappingType is TextureMappingType.OcsMapping) == (channel == ObjectAttributes.OCSMappingChannelId), RhinoReason.Mismatched, (mapping.MappingType, channel)))
-        from assigned in Products.Accepted(() => objectTransform.Match(
-            Some: local => rhinoObject.SetTextureMapping(channel, mapping, local),
-            None: () => rhinoObject.SetTextureMapping(channel, mapping)) is not 0)
+    public IO<Unit> Assign(RhinoObject rhinoObject) =>
+        from accepted in IO.lift(() => Fault.Unless((Mapping.MappingType is TextureMappingType.OcsMapping) == (Channel == ObjectAttributes.OCSMappingChannelId), RhinoReason.Mismatched, (Mapping.MappingType, Channel)))
+        from assigned in Products.Accepted(() => Local.Match(
+            Some: local => rhinoObject.SetTextureMapping(Channel, Mapping, local),
+            None: () => rhinoObject.SetTextureMapping(Channel, Mapping)) is not 0)
         select assigned;
 
     // --- [COORDINATES]
 
-    public static IO<Option<MeshTextureCoordinates>> Coordinates(Mesh mesh, Guid mappingId) =>
-        IO.lift(() => Copied(mesh.GetCachedTextureCoordinates(mappingId)));
+    public IO<Seq<(Point3d Texture, int Side)>> Evaluate(Seq<(Point3d Point, Vector3d Normal)> samples) =>
+        from inverse in Products.Accepted(() => (Local.IfNone(Transform.Identity).TryGetInverse(out Transform points), points))
+        let normals = Local.IfNone(Transform.Identity).Transpose()
+        from result in IO.lift(Products.Each(samples, (sample, index) => Mapping.Evaluate(sample.Point, sample.Normal, out Point3d texture, inverse, normals) switch {
+            var side => Fault.Unless(side is not 0, RhinoReason.Declined, sample.Point, index).Map(_ => (Texture: texture, Side: side)),
+        }))
+        select result;
 
-    public static IO<Option<MeshTextureCoordinates>> Coordinates(Mesh mesh, RhinoObject rhinoObject, Material material, Texture texture) =>
+    public IO<Option<Either<Seq<Point2d>, Seq<Point3d>>>> Coordinates(Mesh mesh) => IO.lift(() => Copied(mesh.GetCachedTextureCoordinates(Mapping.Id)));
+
+    public static IO<Option<Either<Seq<Point2d>, Seq<Point3d>>>> Coordinates(Mesh mesh, RhinoObject rhinoObject, Material material, Texture texture) =>
         IO.lift(() => {
             mesh.SetCachedTextureCoordinatesFromMaterial(rhinoObject, material);
             return Copied(mesh.GetCachedTextureCoordinates(rhinoObject, texture));
         });
 
-    private static Option<MeshTextureCoordinates> Copied(CachedTextureCoordinates? cached) =>
-        Optional(cached).Map(static held => new MeshTextureCoordinates(held.Dim, Conversions.Rows(held)));
+    private static Fin<Option<Either<Seq<Point2d>, Seq<Point3d>>>> Copied(CachedTextureCoordinates? cached) =>
+        Optional(cached).Traverse(static held => Fault.Unless(held.Dim is 2 or 3, RhinoReason.Unsupported, held.Dim).Map(_ => Conversions.Rows(held) switch {
+            var points when held.Dim is 2 => (Either<Seq<Point2d>, Seq<Point3d>>)new Either<Seq<Point2d>, Seq<Point3d>>.Left(points.Map(static point => new Point2d(point.X, point.Y))),
+            var points => new Either<Seq<Point2d>, Seq<Point3d>>.Right(points),
+        })).As();
 }

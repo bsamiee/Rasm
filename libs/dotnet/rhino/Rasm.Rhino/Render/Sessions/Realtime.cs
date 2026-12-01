@@ -33,9 +33,9 @@ public sealed record RealtimeSession(RealtimeTarget Target, Instant Started, int
 
     public Option<double> Progress => Limit.Map(limit => Pass >= limit ? 1d : (double)Pass / limit);
 
-    public RealtimeSession Restarted(Instant now) => this with { Started = now, Pass = 0, Frame = None };
+    internal RealtimeSession Restarted(Instant now) => this with { Started = now, Pass = 0, Frame = None };
 
-    public RealtimeSession Resumed(Instant now) =>
+    internal RealtimeSession Resumed(Instant now) =>
         PausedAt.Match(Some: at => this with { Started = Started + (now - at), PausedAt = None }, None: () => this);
 }
 
@@ -101,7 +101,7 @@ public sealed partial class HudControl {
     internal Func<RealtimeDisplayMode, HostEvent<EventArgs>> DoubleClicked { get; }
 
     [IgnoreMember]
-    public Func<RealtimeSession, Instant, RealtimeSession> Act { get; private init; } = static (session, _) => session;
+    internal Func<RealtimeSession, Instant, RealtimeSession> Act { get; private init; } = static (session, _) => session;
 
     private static HostEvent<EventArgs> Hud(Action<EventHandler> add, Action<EventHandler> remove, [CallerArgumentExpression(nameof(add))] string label = "") =>
         Subscriptions.On<EventHandler, EventArgs>(add, remove, static handler => (sender, args) => handler(sender, args), label);

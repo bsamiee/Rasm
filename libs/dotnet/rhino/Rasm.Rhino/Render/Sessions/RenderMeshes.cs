@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using Rasm.Rhino.Render.Content;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -10,7 +9,27 @@ namespace Rasm.Rhino.Render.Sessions;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport, RenderMeshProvider.Flags Flags, Option<PlugIn> Requester, Option<DisplayPipelineAttributes> Display);
+public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
+    public RenderMeshProvider.Flags Flags { get; init; }
+    public Option<PlugIn> Requester { get; init; }
+    public Option<DisplayPipelineAttributes> Display { get; init; }
+
+    public IO<RenderMeshes> Meshes(RhinoObject rhinoObject, Seq<InstanceObject> ancestry = default) =>
+        (from read in Products.Of(() => Read(rhinoObject, ancestry))
+         let cancelled = read.Out.HasFlag(RenderMeshProvider.Flags.Canceled)
+         let incomplete = read.Out.HasFlag(RenderMeshProvider.Flags.Incomplete)
+         from released in when(cancelled || incomplete, IO.lift(read.Value.Dispose)).As()
+         from refused in when(cancelled, IO.fail<Unit>(Errors.Cancelled)).As()
+         from waited in when(incomplete, IO.lift(static () => RhinoApp.Wait())).As()
+         select (read.Value, Incomplete: incomplete))
+        .RepeatUntil(static read => !read.Incomplete)
+        .Map(static read => read.Value);
+
+    private (RenderMeshes? Value, RenderMeshProvider.Flags Out) Read(RhinoObject rhinoObject, Seq<InstanceObject> ancestry) {
+        RenderMeshProvider.Flags flags = Flags;
+        return (rhinoObject.RenderMeshes(Type, Viewport, [.. ancestry], ref flags, Requester.ValueUnsafe(), Display.ValueUnsafe()), flags);
+    }
+}
 
 public sealed record MeshBuild(Seq<Instance> Instances, UInt128 Inputs, RenderMeshProvider.Flags Flags);
 
@@ -27,7 +46,7 @@ public abstract class DefinedMeshProvider(string name) : RenderMeshProvider {
     public sealed override List<Guid> NonObjectIds => [.. Session.Run(ProvidedIds, failed: Seq<Guid>())];
 
     public sealed override bool HasCustomRenderMeshes(MeshType mt, ViewportInfo vp, RhinoDoc doc, Guid objectId, ref Flags flags, PlugIn plugin, DisplayPipelineAttributes attrs) {
-        MeshRequest request = new(mt, vp, flags, Optional(plugin), Optional(attrs));
+        MeshRequest request = new(mt, vp) { Flags = flags, Requester = Optional(plugin), Display = Optional(attrs) };
         (bool Provides, Flags Flags) answer = Session.Run(Provides(request, doc, objectId), failed: (Provides: false, request.Flags));
         flags = answer.Flags;
         return answer.Provides;
@@ -35,7 +54,7 @@ public abstract class DefinedMeshProvider(string name) : RenderMeshProvider {
 
     public sealed override RenderMeshes? RenderMeshes(
         MeshType mt, ViewportInfo vp, RhinoDoc doc, Guid objectId, List<InstanceObject> ancestry, ref Flags flags, RenderMeshes previousPrimitives, PlugIn plugin, DisplayPipelineAttributes attrs) {
-        MeshRequest request = new(mt, vp, flags, Optional(plugin), Optional(attrs));
+        MeshRequest request = new(mt, vp) { Flags = flags, Requester = Optional(plugin), Display = Optional(attrs) };
         (Option<RenderMeshes> Meshes, Flags Flags) answer = Session.Run(
             from previous in IO.lift(() => toSeq(previousPrimitives).Strict())
             from built in Build(request, doc, objectId, Conversions.Rows(ancestry), previous)
@@ -82,32 +101,4 @@ public abstract class DefinedMeshProvider(string name) : RenderMeshProvider {
         from provider in use(create)
         from accepted in Products.Accepted(() => RegisterProvider(provider, Session.PlugIn))
         select accepted;
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Meshing {
-
-    // --- [CUSTOM_MESHES]
-
-    public static IO<RenderMeshes> RenderMeshes(RhinoObject rhinoObject, MeshRequest request, Seq<InstanceObject> ancestry) =>
-        (from read in Products.Of(() => Rendered(rhinoObject, request, ancestry))
-         let cancelled = read.Out.HasFlag(RenderMeshProvider.Flags.Canceled)
-         let incomplete = read.Out.HasFlag(RenderMeshProvider.Flags.Incomplete)
-         from released in when(cancelled || incomplete, IO.lift(read.Value.Dispose)).As()
-         from refused in when(cancelled, IO.fail<Unit>(Errors.Cancelled)).As()
-         from waited in when(incomplete, IO.lift(static () => RhinoApp.Wait())).As()
-         select (read.Value, Incomplete: incomplete))
-        .RepeatUntil(static read => !read.Incomplete)
-        .Map(static read => read.Value);
-
-    private static (RenderMeshes? Value, RenderMeshProvider.Flags Out) Rendered(RhinoObject rhinoObject, MeshRequest request, Seq<InstanceObject> ancestry) {
-        RenderMeshProvider.Flags flags = request.Flags;
-        return (rhinoObject.RenderMeshes(request.Type, request.Viewport, [.. ancestry], ref flags, request.Requester.ValueUnsafe(), request.Display.ValueUnsafe()), flags);
-    }
-
-    // --- [PARAMETERS]
-
-    public static IO<Option<T>> GetCustomRenderMeshParameter<T>(RhinoObject rhinoObject, Guid providerId, string parameterName) where T : notnull =>
-        ContentFields.Unwrapped<T>(() => rhinoObject.GetCustomRenderMeshParameter(providerId, parameterName), parameterName);
 }

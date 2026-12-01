@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.CompilerServices;
+using Rhino.DocObjects;
 using Rhino.Render;
 using Rhino.Render.Fields;
 
@@ -15,6 +16,7 @@ public sealed record ContentField<TState> where TState : notnull {
     public string Key { get; }
     public Option<string> Prompt { get; init; }
     public bool Hashed { get; init; } = true;
+    public Option<RenderMaterial.StandardChildSlots> Slot { get; init; }
 
     internal Func<FieldDictionary, string, TState, Field> Add { get; }
     internal Func<Field, TState, TState> Read { get; }
@@ -73,6 +75,9 @@ public static class ContentFields {
 
     public static IO<Option<T>> GetParameter<T>(RenderContent content, string parameter, Option<string> requirement = default) where T : notnull =>
         Unwrapped<T>(() => requirement.Match(Some: extra => content.GetExtraRequirementParameter(parameter, extra), None: () => content.GetParameter(parameter)), parameter);
+
+    public static IO<Option<T>> GetParameter<T>(RhinoObject rhinoObject, Guid meshProvider, string parameter) where T : notnull =>
+        Unwrapped<T>(() => rhinoObject.GetCustomRenderMeshParameter(meshProvider, parameter), parameter);
 
     public static IO<Unit> SetParameter(
         RenderContent content, string parameter, object value, Option<string> requirement = default,

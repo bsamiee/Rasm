@@ -12,20 +12,19 @@ public sealed record SerializerRow(FileExtension FileExtension, RenderContentKin
     public Option<Func<string, RenderContent?>> Read { get; init; }
     public Option<Func<string, RenderContent, Option<CreatePreviewEventArgs>, IO<Unit>>> Write { get; init; }
     public Option<Func<string, RenderContentKind, Option<RhinoDoc>, Seq<Func<RenderContent?>>>> Load { get; init; }
+
+    public IO<Unit> Register => IO.lift(() => new DefinedContentSerializer(this)).Bind(static serializer => serializer.Registered);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class DefinedContentSerializer(SerializerRow row)
+internal sealed class DefinedContentSerializer(SerializerRow row)
     : RenderContentSerializer(((string)row.FileExtension).TrimStart(Document.Files.FileExtension.Mark), row.ContentKind, row.Read.IsSome, row.Write.IsSome) {
 
     // --- [REGISTRATION]
 
-    public static IO<Unit> Register(SerializerRow row) =>
-        from serializer in IO.lift(() => new DefinedContentSerializer(row))
-        from registered in Products.Accepted(() => serializer.RegisterSerializer(Session.PlugIn.Id))
-            .Catch(error => IO.lift(() => Destroy(serializer)) >> IO.fail<Unit>(error))
-        select registered;
+    public IO<Unit> Registered =>
+        Products.Accepted(() => RegisterSerializer(Session.PlugIn.Id)).Catch(error => IO.lift(() => Destroy(this)) >> IO.fail<Unit>(error)).As();
 
     // --- [DESCRIPTIONS]
 
