@@ -18,7 +18,7 @@ namespace Rasm.Imaging.Metal.Encoding;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class PassGraph(Func<ImageSource, UInt128> content) {
-    private readonly Dictionary<PixelPass, UInt128> digests = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<PixelPass, UInt128> digests = new();
     private readonly Dictionary<UInt128, Lowered> lowered = new();
 
     internal UInt128 Digest(PixelPass pass) {
@@ -190,13 +190,14 @@ internal static class Parameters {
                 bokeh: static (written, _) => written),
             surface: static (terms, _) => terms,
             glyphs: static (terms, glyphs) => terms.Text(glyphs.Characters).Choice(GlyphFont.Items, glyphs.Font).Double(glyphs.Cell),
-            noise: static (terms, _) => terms);
+            noise: static (terms, _) => terms,
+            stMap: static (terms, _) => terms);
 
     // --- [DENOISING]
 
     internal static Terms Denoised(PixelPass.Denoised denoised) =>
-        denoised switch {
-            (_, var guides, var filter, var quality) => guides.Match(
+        (denoised.Guides, denoised.Filter, denoised.Quality) switch {
+            (var guides, var filter, var quality) => guides.Match(
                 Some: held => held switch {
                     (var albedo, var normal, var clean) => Terms.Empty.Flag(true).Texture(new Table.Pass(albedo)).Flag(normal.IsSome).Texture(normal.Map(static pass => (Table)new Table.Pass(pass))).Flag(clean),
                 },

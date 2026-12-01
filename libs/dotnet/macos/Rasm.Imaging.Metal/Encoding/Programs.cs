@@ -262,8 +262,9 @@ public static class Calls {
                 .Vector(snow.Luma).Seeded(snow.Seed).Called(Named(snow)),
             crossColor: static cross => Terms.Empty.Texture(new Table.Pass(cross.Lowpass)).Signed(cross.Standard.Lines).Scalar((float)cross.Standard.LineRate)
                 .Scalar((float)cross.Standard.Subcarrier(1)).Flag(cross.Standard.Alternates).Signed(cross.Lines).Long(cross.Count).Scalar(cross.Amount).Called(Named(cross)),
-            channels: static channels => Terms.Empty.Texture(channels.Source.Map(static source => (Table)new Table.Pass(source))).Signed(channels.Map[0]).Signed(channels.Map[1]).Signed(channels.Map[2]).Signed(channels.Map[3])
+            channels: static channels => Terms.Empty.Texture(new Table.Pass(channels.Source)).Signed(channels.Map[0]).Signed(channels.Map[1]).Signed(channels.Map[2]).Signed(channels.Map[3])
                 .Called(Named(channels)),
+            opaque: static opaque => Terms.Empty.Called(Named(opaque)),
             unpremultiply: static unpremultiply => Terms.Empty.Called(Named(unpremultiply)),
             premultiply: static premultiply => Terms.Empty.Called(Named(premultiply)),
             edgeSource: static edge => edge.Source.Switch(Terms.Empty,
@@ -332,6 +333,7 @@ public static class Calls {
                 frosted: static (terms, frosted) => terms.Octaves(frosted.Octaves),
                 tinyLens: static (terms, _) => terms).Called(Named(surface, surface.Glass)),
             glyphs: static _ => None,
+            stMap: static stMap => Terms.Empty.Mapped(stMap.Map).Signed(stMap.Source.Width).Signed(stMap.Source.Height).Called(Named(stMap)),
             noise: static noise => Terms.Empty.Noise(noise.Source).Matrix(new Matrix4x4(noise.Frame)).Scalar(noise.Time).Seeded(noise.Seed).Called(Named(noise, noise.Source.Basis)));
 
     // --- [TABLES]
