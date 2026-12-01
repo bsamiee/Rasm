@@ -221,7 +221,7 @@ auto space_of(RasmRhinoActiveSpace face) -> std::expected<ON::active_space, Refu
 }
 
 auto conduit_of(const std::shared_ptr<State>& state, RasmRhinoHandle list, const RasmRhinoConduit& face) -> std::expected<std::unique_ptr<Host>, Refusal> {
-    const ON_UUID viewport = std::bit_cast<ON_UUID>(face.viewport);
+    const auto viewport = std::bit_cast<ON_UUID>(face.viewport);
     return build_from(
         [&state, list](std::optional<const CRhinoViewport&> bound, std::optional<unsigned int> document, std::optional<Lighting> lighting, ON::active_space space, RasmRhinoConduitFlags flags)
             -> std::unique_ptr<Host> {
