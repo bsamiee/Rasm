@@ -80,12 +80,12 @@
     "explorer.fileNesting.patterns": {
         "*.csproj": "AnalyzerReleases.*.md, packages*.lock.json",
         "*.py": "${capture}.py.lock",
-        ".clang-tidy": ".clang-format, gersemi.yaml",
+        ".clang-tidy": "gersemi.yaml",
         ".gitignore": ".gitattributes, .gitmodules",
         "Cargo.toml": "Cargo.lock, rust-toolchain.toml",
         "CLAUDE.md": "AGENTS.md",
         "clippy.toml": "deny.toml, nextest.toml, rustfmt.toml",
-        "CMakeLists.txt": ".clangd, *.cmake, CMakePresets.json, vcpkg.json",
+        "CMakeLists.txt": ".clang-format, .clangd, *.cmake, CMakePresets.json, vcpkg.json",
         "Directory.Build.props": "Directory.Build.targets, Directory.Packages.props, global.json, NuGet.config, Workspace.slnx",
         "hk.pkl": ".globalconfig, jscpd.json, knip.json, pmd.xml, ryl.toml, shellcheckrc, stylelint.config.ts",
         "Info.plist": "*.entitlements",
@@ -101,7 +101,7 @@
 
     // --- [CLANGD] ----------------------------------------------------------------------
 
-    "clangd.arguments": ["--clang-tidy=false", "--fallback-style=none"],
+    "clangd.arguments": ["--clang-tidy=false"],
 
     // --- [CMAKE] -----------------------------------------------------------------------
 

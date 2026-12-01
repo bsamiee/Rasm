@@ -146,7 +146,7 @@ Every finding fails its run:
 - `WarningsAsErrors: '*'` raises each check, each compiler warning clang-tidy reports as `clang-diagnostic-<flag>`, and a query check failing to parse (`clang-tidy-config`)
 - Every header outside a system include directory reports its findings under clang-tidy's default header filter, and SDK headers stay silent
 - `nx fix <project>` runs the lint build with findings as warnings, exports each fix-it, and applies them through `clang-apply-replacements --format`
-- `hk fix <paths>` formats C++, Objective-C++, and Metal units through clang-format and `.config/.clang-format`, and runs no clang-tidy
+- `hk fix <paths>` formats C++, Objective-C++, and Metal units through clang-format and root `.clang-format`, and runs no clang-tidy
 - Findings are fixed at their cause, so `NOLINT` comments and `#pragma clang diagnostic` suppressions stay out
 
 Options of `.config/.clang-tidy` that depart from each check's default:

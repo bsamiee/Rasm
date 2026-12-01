@@ -57,6 +57,7 @@ Rasm/
 ├── CMakeLists.txt            # C++ workspace
 ├── CMakePresets.json         # C++
 ├── vcpkg.json                # C++ central package catalog
+├── .clang-format             # C-family style
 ├── .clangd                   # C++ compile database scope
 ├── sgconfig.yml              # ast-grep
 ├── .editorconfig

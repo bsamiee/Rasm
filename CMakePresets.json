@@ -28,8 +28,8 @@
             "name": "tidy",
             "hidden": true,
             "cacheVariables": {
-                "CMAKE_CXX_CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.config/.clang-tidy;--format-style=file:${sourceDir}/.config/.clang-format",
-                "CMAKE_OBJCXX_CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.config/.clang-tidy;--format-style=file:${sourceDir}/.config/.clang-format",
+                "CMAKE_CXX_CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.config/.clang-tidy;--format-style=file",
+                "CMAKE_OBJCXX_CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--config-file=${sourceDir}/.config/.clang-tidy;--format-style=file",
                 "CMAKE_DISABLE_PRECOMPILE_HEADERS": true,
                 "CMAKE_VERIFY_INTERFACE_HEADER_SETS": true,
                 "CMAKE_VERIFY_PRIVATE_HEADER_SETS": true
