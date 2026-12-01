@@ -166,9 +166,9 @@ triggers:
 ```
 
 Triggers pass these tests, and a trigger failing one goes:
-- Act: names the identifier a call carries when the memory changes that call (program, file, tool, error text), never one most calls share (`libs/**`, `**/*.ts`)
+- Act: names the identifier a call carries when the memory changes that call (program, file, tool, error text), never one most calls share (`src/**`, `**/*.ts`)
 - Behavior: a memory with no tool, path, or program to key on (briefing, naming, cause-proving) takes none and works through its index line
-- Parser: a rule a command parser checks before the call (a foreground build, a missing flag) is a function-hooks rule, and its memory keeps the cause
+- Parser: a rule a command parser checks before the call (a foreground build, a missing flag) belongs to a `PreToolUse` hook, and its memory keeps the cause
 - Refusal: only a first wrong call doing damage a later read cannot undo (`rsync --delete`, an app launch pulling focus) takes `refuse`, as pointers arrive after the call ran
 - Output: text a failing call prints (`fork: retry`), since results of read-only calls (`rg`, `cat`, `Read`) quoting memory and research text never match
 - Validation: `scripts/index.py` refuses a relative glob matching no tracked file, an absolute one whose fixed folder is missing, an unknown key, and a tool outside `mcp__`

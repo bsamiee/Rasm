@@ -29,7 +29,7 @@ Signals point at a cause and its remedy:
 |  [06]   | Identifier shared across files               | One fact stated twice                   | Cluster edge                                 |
 |  [07]   | Fact restated across siblings                | Cross-cutting fact held twice           | Extraction into a general memory             |
 |  [08]   | Body naming a program, tool, or error text   | No call brings the file to an agent     | `triggers` added by `SKILL.md` `[08]`        |
-|  [09]   | Trigger most calls share, or a parsed rule   | Noise, or recall where a check fits     | Trigger cut, or a function-hooks rule        |
+|  [09]   | Trigger most calls share, or a parsed rule   | Noise, or recall where a check fits     | Trigger cut, or a `PreToolUse` hook rule     |
 
 Rule files whose index line carries the rule draw sessions to act on the line and never open the body. Reading the file's requests against the body decides the fix:
 - Body answers what the line cannot -> description names that content (cases, scope, `Not:` lines) after the rule
