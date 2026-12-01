@@ -73,7 +73,7 @@ public sealed class PassEncoder {
     private IO<MPSImage> Encoded(CommandSegments buffer, Option<FrameTextures> frame, PixelPass pass, Output output, Reporting reporting) =>
         (from graph in IO.lift(() => new PassGraph(Contents))
          from nodes in IO.lift(() => Plan.Of(graph, pass, buffer.Lease.Constant))
-         from recording in IO.lift(() => Timings.Begin(reporting, Calls.Named(output), nodes.Count, output.Switch(nodes.Count, frame: static (_, frame) => (int)frame.Target.Height, readBack: static (stages, _) => stages)))
+         from recording in IO.lift(() => Timings.Begin(buffer, reporting, Calls.Named(output), nodes.Count, output.Switch(nodes.Count, frame: static (_, frame) => (int)frame.Target.Height, readBack: static (stages, _) => stages)))
          let scope = new CommandScope(this, buffer, frame, recording, graph)
          from root in scope.Encoded(nodes, output).Bracket().MapFail(recording.Abandon)
          from joined in IO.lift(buffer.Joined().MapFail(recording.Abandon))
@@ -168,6 +168,8 @@ internal sealed class CommandSegments(IMTLCommandBuffer first, TextureLease leas
 
     internal TextureLease Lease { get; } = lease;
 
+    internal event Action? Dropped;
+
     public override void Commit() {
         ignore(Lease.Began());
         base.Commit();
@@ -211,7 +213,8 @@ internal sealed class CommandSegments(IMTLCommandBuffer first, TextureLease leas
     protected override void Dispose(bool disposing) {
         if (disposing)
             ignore(Joined());
-        ignore(Lease.Dropped(joined: disposing));
+        if (Lease.Dropped(joined: disposing) && disposing)
+            Dropped?.Invoke();
         base.Dispose(disposing);
     }
 
@@ -257,7 +260,7 @@ internal sealed class CommandScope {
     internal Unit Finished(Seq<Node> nodes) {
         TextureLease leased = lease;
         Buffer.AddScheduledHandler(_ => leased.Began());
-        return recording.Finish(Buffer, nodes, done => leased.Completed(done.Status is MTLCommandBufferStatus.Completed));
+        return recording.Finish(nodes, done => leased.Completed(done.Status is MTLCommandBufferStatus.Completed));
     }
 
     private IO<MPSImage> Encoded(Node node, int stage, Option<Output> output, Seq<MPSImage> inputs) =>
@@ -337,7 +340,7 @@ internal sealed class CommandScope {
 
     private MPSImage Recorded(UInt128 digest, MPSImage image, int stage) {
         encoded = encoded.AddOrUpdate(digest, image);
-        recording.Signal(Buffer, stage);
+        recording.Signal(stage);
         return image;
     }
 
@@ -447,7 +450,7 @@ internal sealed class CommandScope {
         foreach ((int index, MTLRegion region) in regions.Index()) {
             GridOrigin origin = new() { X = (uint)region.Origin.X, Y = (uint)region.Origin.Y };
             ignore(Buffer.Spent(region.Size.Width * region.Size.Height * taps));
-            using IMTLComputeCommandEncoder pass = recording.Pass(Buffer, name, node, opens: index is 0, closes: index == regions.Count - 1);
+            using IMTLComputeCommandEncoder pass = recording.Pass(name, node, opens: index is 0, closes: index == regions.Count - 1);
             pass.SetComputePipelineState(pipeline);
             pass.SetTexture(destination.Texture, 0);
             foreach ((int at, MPSImage image) in textures.Index())

@@ -40,9 +40,11 @@ internal sealed class Timings {
 
     // --- [RECORDING]
 
-    internal Recording Begin(Reporting reporting, string name, int stages, int rows) {
+    internal Recording Begin(CommandSegments buffer, Reporting reporting, string name, int stages, int rows) {
         Option<Origin> origin = reporting.Activities.HasListeners() ? Some(Now(reporting)) : None;
-        return new Recording(this, reporting, name, stages, rows, origin, origin.Bind(_ => timestamps), reporting.Progress.Bind(_ => Optional(device.CreateSharedEvent())));
+        Recording recording = new(this, buffer, reporting, name, stages, rows, origin, origin.Bind(_ => timestamps), reporting.Progress.Bind(_ => Optional(device.CreateSharedEvent())));
+        buffer.Dropped += recording.Drop;
+        return recording;
     }
 
     private unsafe Origin Now(Reporting reporting) {
@@ -52,7 +54,7 @@ internal sealed class Timings {
     }
 
     internal sealed class Recording(
-        Timings timings, Reporting reporting, string name, int stages, int rows, Option<Origin> origin, Option<IMTLCounterSet> counters, Option<IMTLSharedEvent> signal) {
+        Timings timings, CommandSegments buffer, Reporting reporting, string name, int stages, int rows, Option<Origin> origin, Option<IMTLCounterSet> counters, Option<IMTLSharedEvent> signal) {
         private Option<IMTLCounterSet> counters = counters;
         private Option<NSError> refusal;
         private Seq<IMTLCounterSampleBuffer> buffers = [];
@@ -63,20 +65,20 @@ internal sealed class Timings {
 
         // --- [ENCODING]
 
-        internal IMTLComputeCommandEncoder Pass(IMTLCommandBuffer buffer, string stage, Option<UInt128> node, bool opens, bool closes) {
+        internal IMTLComputeCommandEncoder Pass(string stage, Option<UInt128> node, bool opens, bool closes) {
             Option<(IMTLCounterSampleBuffer Samples, nuint Start)> held = opens ? Sample(new Stage(stage, node)) : spanning;
             spanning = closes ? None : held;
             return (opens || closes ? held : None).Match(
-                Some: pair => Boundary(buffer, pair.Samples, opens ? pair.Start : CounterDontSample, closes ? pair.Start + 1 : CounterDontSample),
+                Some: pair => Boundary(pair.Samples, opens ? pair.Start : CounterDontSample, closes ? pair.Start + 1 : CounterDontSample),
                 None: () => buffer.ComputeCommandEncoder);
         }
 
-        internal Unit Signal(IMTLCommandBuffer buffer, int node) =>
+        internal Unit Signal(int node) =>
             ignore(from shared in signal
                    from progress in reporting.Progress
-                   select Signal(buffer, shared, progress, (ulong)(node + 1), (int)((long)rows * (node + 1) / stages)));
+                   select Signal(shared, progress, (ulong)(node + 1), (int)((long)rows * (node + 1) / stages)));
 
-        internal Unit Finish(CommandSegments buffer, Seq<Node> nodes, Action<IMTLCommandBuffer> completed) {
+        internal Unit Finish(Seq<Node> nodes, Action<IMTLCommandBuffer> completed) {
             (IMTLCommandBuffer first, Seq<Stage> passes, Seq<IMTLCounterSampleBuffer> samples, Option<NSError> refused) = (buffer.First, recorded, buffers, refusal);
             buffer.AddCompletedHandler(done => {
                 completed(done);
@@ -91,8 +93,12 @@ internal sealed class Timings {
 
         internal Error Abandon(Error error) {
             abandoned = true;
-            ignore(Release(buffers));
             return error;
+        }
+
+        internal void Drop() {
+            abandoned = true;
+            ignore(Release(buffers));
         }
 
         private Option<(IMTLCounterSampleBuffer Samples, nuint Start)> Sample(Stage stage) {
@@ -115,7 +121,7 @@ internal sealed class Timings {
             return Some((samples, (nuint)0));
         }
 
-        private static IMTLComputeCommandEncoder Boundary(IMTLCommandBuffer buffer, IMTLCounterSampleBuffer samples, nuint start, nuint end) {
+        private IMTLComputeCommandEncoder Boundary(IMTLCounterSampleBuffer samples, nuint start, nuint end) {
             using MTLComputePassDescriptor pass = MTLComputePassDescriptor.Create();
             MTLComputePassSampleBufferAttachmentDescriptor attachment = pass.SampleBufferAttachments[0];
             attachment.SampleBuffer = samples;
@@ -124,7 +130,7 @@ internal sealed class Timings {
             return buffer.CreateComputeCommandEncoder(pass);
         }
 
-        private Unit Signal(IMTLCommandBuffer buffer, IMTLSharedEvent shared, IProgress<int> progress, ulong value, int completedRows) {
+        private Unit Signal(IMTLSharedEvent shared, IProgress<int> progress, ulong value, int completedRows) {
             shared.NotifyListener(timings.listener, value, (_, _) => {
                 if (!abandoned)
                     progress.Report(completedRows);

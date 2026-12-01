@@ -56,8 +56,12 @@ internal sealed class TextureLease(Textures textures) {
     internal Unit Completed(bool succeeded) =>
         Interlocked.Exchange(ref state, LeaseState.Released) is LeaseState.Released ? unit : textures.Released(toSeq(held.Keys), made, succeeded);
 
-    internal Unit Dropped(bool joined) =>
-        Interlocked.CompareExchange(ref state, LeaseState.Released, LeaseState.Open) is LeaseState.Open ? textures.Released(toSeq(held.Keys), joined ? made : [], succeeded: false) : unit;
+    internal bool Dropped(bool joined) {
+        bool open = Interlocked.CompareExchange(ref state, LeaseState.Released, LeaseState.Open) is LeaseState.Open;
+        if (open)
+            ignore(textures.Released(toSeq(held.Keys), joined ? made : [], succeeded: false));
+        return open;
+    }
 }
 
 internal sealed class Textures(IMTLDevice device) {
