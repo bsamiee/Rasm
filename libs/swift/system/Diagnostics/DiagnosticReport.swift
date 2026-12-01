@@ -112,14 +112,24 @@ package struct DiagnosticReport: Encodable, Hashable, Sendable {
         return decoder
     }()
     private static let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey, .isHiddenKey]
-    private static let dateTime = Date.ParseStrategy(
-        format: """
-            \(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \
-            \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits).\(secondFraction: .fractional(4)) \
-            \(timeZone: .iso8601(.short))
-            """,
-        timeZone: .gmt,
-    )
+    private static let dateTimes: [Date.ParseStrategy] = [
+        Date.ParseStrategy(
+            format: """
+                \(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \
+                \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits).\(secondFraction: .fractional(4)) \
+                \(timeZone: .iso8601(.short))
+                """,
+            timeZone: .gmt,
+        ),
+        Date.ParseStrategy(
+            format: """
+                \(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \
+                \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \
+                \(timeZone: .iso8601(.short))
+                """,
+            timeZone: .gmt,
+        ),
+    ]
 
     package let url: URL
     package let kind: Kind
@@ -303,7 +313,11 @@ extension DiagnosticReport {
     }
 
     private static func date(_ text: String, at path: [any CodingKey]) throws(DecodingError) -> Date {
-        do { return try dateTime.parse(text) } catch { throw .dataCorrupted(DecodingError.Context(codingPath: path, debugDescription: "", underlyingError: error)) }
+        let parsed: [Result<Date, any Error>] = dateTimes.map { strategy in Result { try strategy.parse(text) } }
+        guard let date = parsed.lazy.compactMap({ read in read[case: \.success] }).first else {
+            throw .dataCorrupted(DecodingError.Context(codingPath: path, debugDescription: "", underlyingError: parsed.last?[case: \.failure]))
+        }
+        return date
     }
 
     private static func read(_ file: URL, since earliest: Date) -> Result<Self, ProcessFailure>? {
