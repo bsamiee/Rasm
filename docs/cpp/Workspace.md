@@ -43,7 +43,7 @@ Families are configure presets of `CMakePresets.json` whose vcpkg triplet `.conf
 | :-----: | :----------- | :------- | :--------------- | :-------------------------------------------- |
 |  [01]   | `default`    | `llvm`   | `Debug`          | `ctest` suites                                |
 |  [02]   | `release`    | `llvm`   | `Release`        | Suites, `bench` benchmarks, `TXZ` package     |
-|  [03]   | `asan`       | `llvm`   | `RelWithDebInfo` | Sanitizers `address;undefined`                |
+|  [03]   | `asan`       | `llvm`   | `RelWithDebInfo` | `address;undefined`, four more UBSan groups   |
 |  [04]   | `tsan`       | `llvm`   | `RelWithDebInfo` | Sanitizer `thread`, Darwin and Linux alone    |
 |  [05]   | `fuzz`       | `llvm`   | `RelWithDebInfo` | Sanitizers `fuzzer-no-link;address;undefined` |
 |  [06]   | `lint`       | `llvm`   | `Debug`          | `clang-tidy` launchers, header-set checks     |
