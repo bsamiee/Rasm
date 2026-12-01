@@ -178,6 +178,11 @@ const readSteps = Effect.fnUntraced(function* (root: string) {
     );
 });
 const argvOf = (mode: Steps[string]['check']): readonly string[] => (mode === null || mode === undefined || Predicate.isString(mode.command) ? [] : mode.command.argv);
+const spellingsOf = (invocation: Invocation, word: string): readonly string[] =>
+    Option.match(
+        Array.findFirst(invocation.flags, ({ flag, spelled }) => spelled.spells(word) && flag.spells(word)),
+        { onNone: () => [word], onSome: ({ flag }) => flag.spellings },
+    );
 const matchSteps = (steps: Steps, invocation: Invocation, asked: readonly string[]) =>
     Array.dedupeWith(
         Record.toEntries(steps).flatMap(([step, modes]) => {
@@ -187,21 +192,55 @@ const matchSteps = (steps: Steps, invocation: Invocation, asked: readonly string
                 const [program = '', ...given] = own;
                 const words = given.filter((word) => word !== '{{files}}');
                 const distinct = other.length === 0 ? [] : words.filter((word) => !other.includes(word));
-                return invocation.runs(program) && own.includes('{{files}}') && asked.every((word) => words.includes(word)) && distinct.every((word) => asked.includes(word)) ? [{ step, mode }] : [];
+                const isStep = (word: string) => spellingsOf(invocation, word).some((spelling) => words.includes(spelling));
+                const isAsked = (word: string) => asked.some((stated) => spellingsOf(invocation, stated).includes(word));
+                return invocation.runs(program) && own.includes('{{files}}') && asked.every(isStep) && distinct.every(isAsked) ? [{ step, mode }] : [];
             });
         }),
         (left, right) => left.step === right.step && left.mode === right.mode,
     );
+const stepsRunning = (steps: Steps, invocation: Invocation, command: string) =>
+    Record.toEntries(steps).flatMap(([step, { check, check_diff, check_list_files, fix }]) => {
+        const subcommand = (argv: readonly string[]) => Array.takeWhile(argv.slice(1), (word) => !word.startsWith('-') && word !== '{{files}}').join(' ');
+        const argv = [check, check_diff, check_list_files, fix].map(argvOf).find((own) => invocation.runs(own[0] ?? '') && own.includes('{{files}}') && subcommand(own) === command);
+        return argv === undefined ? [] : [{ step, argv, fixes: Predicate.isNotNullish(fix) }];
+    });
+const plansFiles = Effect.fnUntraced(function* (step: string, mode: 'check' | 'fix', files: readonly string[], cwd: string) {
+    const { stdout } = yield* execute(cwd)(['hk', mode, '--step', step, '--plan', '--json', ...files]);
+    return Option.exists(Schema.decodeOption(Plan)(stdout), ({ steps: planned }) => planned.some(({ status, fileCount }) => status === 'included' && fileCount === files.length));
+});
 const routeStep = Effect.fnUntraced(function* (invocation: Invocation, steps: Steps, root: string, cwd: string) {
-    const path = yield* Path.Path;
+    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const words = yield* locate(invocation.words.slice(1), cwd, root);
-    const files = Array.getSomes(words.map(({ file }) => file)).map((file) => path.relative(cwd, file) || '.');
+    const located = Array.getSomes(words.map(({ file }) => file));
+    const files = located.map((file) => path.relative(cwd, file) || '.');
     const asked = Option.all(words.filter(({ file }) => Option.isNone(file)).map(({ word }) => word.text));
     const matches = Option.match(asked, { onNone: () => [], onSome: (given) => matchSteps(steps, invocation, given) });
     const match = Option.filter(Array.head(matches), () => matches.length === 1 && Array.isReadonlyArrayNonEmpty(files));
-    const plan = yield* Option.match(match, { onNone: () => Effect.succeed(''), onSome: ({ mode, step }) => Effect.map(execute(cwd)(['hk', mode, '--step', step, '--plan', '--json', ...files]), ({ stdout }) => stdout) });
-    const included = Option.exists(Schema.decodeOption(Plan)(plan), ({ steps: planned }) => planned.some(({ status, fileCount }) => status === 'included' && fileCount === files.length));
-    return Option.toArray(Option.filter(Option.all([match, extentOf(invocation)]), () => included)).map(([{ step, mode }, span]): Verdict<'Shell'> => ({ edit: (editor) => [editor.replace(span, Array.make('hk', mode, '--step', step, ...files))] }));
+    const routed = yield* Option.match(match, { onNone: () => Effect.succeed(false), onSome: ({ mode, step }) => plansFiles(step, mode, files, cwd) });
+    const rewrites = Option.toArray(Option.filter(Option.all([match, extentOf(invocation)]), () => routed)).map(([{ step, mode }, span]): Verdict<'Shell'> => ({ edit: (editor) => [editor.replace(span, Array.make('hk', mode, '--step', step, ...files))] }));
+    const leading = Option.all(Array.takeWhile(words, ({ word, file }) => Option.isNone(file) && !word.test(/^-/u)).map(({ word }) => word.text));
+    const command = Option.filter(
+        Option.map(leading, (given) => given.join(' ')),
+        () => Array.isReadonlyArrayEmpty(rewrites) && Array.isReadonlyArrayNonEmpty(files),
+    );
+    const owners = Option.match(command, { onNone: () => [], onSome: (given) => stepsRunning(steps, invocation, given) });
+    const denials = yield* Effect.forEach(
+        owners,
+        Effect.fnUntraced(function* ({ step, argv, fixes }) {
+            const passed = yield* Effect.filter(argv.slice(1), (word) =>
+                Effect.orElseSucceed(
+                    Effect.map(fs.stat(path.resolve(root, word)), ({ type }) => type === 'File'),
+                    () => false,
+                ),
+            );
+            const missing = passed.filter((word) => !located.includes(path.resolve(root, word)));
+            const mode = fixes && Array.isReadonlyArrayNonEmpty(invocation.writes) ? 'fix' : 'check';
+            const planned = Array.isReadonlyArrayNonEmpty(missing) && (yield* plansFiles(step, mode, files, cwd));
+            return planned ? [{ subject: invocation.label, deny: `runs without ${missing.join(', ')}`, next: new Call({ tool: 'Bash', given: { command: ['hk', mode, '--step', step, ...files].join(' ') } }) }] : [];
+        }),
+    );
+    return [...rewrites, ...denials.flat()];
 });
 const resolveCrates = Effect.fnUntraced(function* (cargo: Invocation, cwd: string) {
     const path = yield* Path.Path;
@@ -330,6 +369,28 @@ const tasks: Table = {
                 Match.when({ step: Match.defined }, (): readonly Verdict<'Shell'>[] => [{ subject: 'cargo fmt', deny: 'resolves no crate here', values: { instead: 'pass --package <crate>, or run it in the crate folder' } }]),
                 Match.orElse((): readonly Verdict<'Shell'>[] => []),
             );
+        }),
+    },
+    'clang-tidy.target': {
+        program: 'clang-tidy',
+        decide: Effect.fnUntraced(function* (tidy, call) {
+            const cwd = Option.getOrElse(tidy.cwd, Function.constant(call.cwd));
+            const graph = Array.isReadonlyArrayNonEmpty(tidy.operands) ? yield* readGraph(cwd) : Option.none();
+            const operands = yield* Option.match(graph, {
+                onNone: () => Effect.succeed([]),
+                onSome: ({ root }) =>
+                    locate(
+                        tidy.operands.map(({ word }) => word),
+                        cwd,
+                        root,
+                    ),
+            });
+            const target = `${Array.isReadonlyArrayEmpty(tidy.writes) ? 'check' : 'fix'}--${Option.getOrElse(tidy.name, Function.constant(''))}`;
+            return Option.toArray(graph).flatMap((found): readonly Verdict<'Shell'>[] => {
+                const owners = Array.dedupe(Array.getSomes(operands.map(({ file }) => Option.flatMap(file, found.owner))));
+                const rows = owners.flatMap((owner) => Array.fromNullishOr(found.tasks.get(`${owner}:${target}`)));
+                return Array.isArrayNonEmpty(rows) ? [{ subject: tidy.label, deny: `skips the configuration ${target} passes`, next: new Call({ tool: 'Bash', given: { command: restate(found, rows, [], false).join(' ') } }) }] : [];
+            });
         }),
     },
     'pulumi.deploy': {
