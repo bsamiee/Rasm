@@ -16,21 +16,22 @@ public sealed class WidgetState<T> {
 
     private readonly Func<Measure, Action<T, Span<double>>, Func<T, ReadOnlySpan<double>, Fin<T>>, uint> declare;
     private readonly Func<Func<T, EditArgument, IO<T>>, StateEdit> edit;
+    private readonly Func<bool> held;
 
     internal WidgetState(
         T value,
         UnitsAndTolerances tolerances,
-        bool held,
+        Func<bool> held,
         Option<Error> refused,
         Func<Measure, Action<T, Span<double>>, Func<T, ReadOnlySpan<double>, Fin<T>>, uint> declare,
         Func<Func<T, EditArgument, IO<T>>, StateEdit> edit) =>
-        (Value, Tolerances, Held, Refused, this.declare, this.edit) = (value, tolerances, held, refused, declare, edit);
+        (Value, Tolerances, this.held, Refused, this.declare, this.edit) = (value, tolerances, held, refused, declare, edit);
 
     public T Value { get; }
 
     public UnitsAndTolerances Tolerances { get; }
 
-    public bool Held { get; }
+    public bool Held => held();
 
     public Option<Error> Refused { get; }
 
@@ -63,7 +64,7 @@ public sealed class WidgetState<T> {
         get(Value).Map(item => Zoomed(item, state => get(state).IfNone(item), (state, changed) => set(state, Some(changed))));
 
     private WidgetState<A> Zoomed<A>(A value, Func<T, A> get, Func<T, A, Fin<T>> set) =>
-        new(value, Tolerances, Held, Refused,
+        new(value, Tolerances, held, Refused,
             (measure, read, change) => declare(measure, (state, values) => read(get(state), values), (state, values) => change(get(state), values).Bind(part => set(state, part))),
             run => edit((state, given) => run(get(state), given).Bind(part => IO.lift(set(state, part)))));
 }
