@@ -169,7 +169,7 @@ public static class Calls {
     // --- [COLOR]
 
     public static Seq<Call> Color(ColorTransform transform, PixelPass input) =>
-        transform.Switch<PixelPass, Seq<Call>>(input,
+        transform.Switch(input,
             cube: static (_, cube) => [Terms.Of(bind => new CubeTerms {
                 Interpolation = cube.Interpolation.Code(), Size = (uint)cube.Lattice.Size, DomainMinimum = cube.Lattice.DomainMinimum, DomainMaximum = cube.Lattice.DomainMaximum,
                 Lattice = bind(new Table.Lattice(cube.Lattice)),
@@ -445,7 +445,7 @@ public static class Calls {
     // --- [GENERATED]
 
     public static Option<Call> Generated(ProceduralField field) =>
-        field.Switch<Option<Call>>(
+        field.Switch(
             normals: static normals => Terms.Of(new NormalsTerms { Seed = normals.Seed.Terms, HasLines = normals.Lines.IsSome.Flag, Lines = normals.Lines.IfNone(0) }).Called(Named(normals)),
             tiled: static tiled => Terms.Of(bind => new TiledTerms {
                 Tile = bind(new Table.Pass(tiled.Tile)), Frame = tiled.Frame, HasSeed = tiled.Seed.IsSome.Flag, Seed = tiled.Seed.Map(static seed => seed.Terms).IfNone(new SeedTerms()),

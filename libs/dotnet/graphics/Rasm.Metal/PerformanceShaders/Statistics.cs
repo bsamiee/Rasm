@@ -107,7 +107,7 @@ internal static class Statistics {
     internal static IO<Unit> Encode(CommandScope scope, Measurement measurement, MPSImage source, MPSImage destination) =>
         from extent in source.Colored
         from written in destination.Colored
-        from encoded in measurement.Switch<Target, IO<Unit>>(new Target(scope, source, destination, extent),
+        from encoded in measurement.Switch(new Target(scope, source, destination, extent),
             luminance: static (target, luminance) => Summarize(target, luminance.Statistic, luminance.Working),
             percentiles: static (target, percentiles) => Rank(target, Luminance(Region(target.Extent), percentiles.Working), [percentiles.Low, percentiles.High]),
             metering: static (target, metering) => Meter(target, metering.Meter, metering.Working),
@@ -213,7 +213,7 @@ internal static class Statistics {
     // --- [SCOPES]
 
     private static IO<Unit> Scoped(Target target, Scope kind) =>
-        kind.Switch<Target, IO<Unit>>(target,
+        kind.Switch(target,
             histogram: Binned,
             waveform: static (held, waveform) => Tallied(held, waveform,
                 plot => Terms.Of(new WaveformTerms { Width = plot.Width, Height = plot.Height, Luminance = waveform.Working.Luminance }).Called(Calls.Named(waveform))),
