@@ -117,6 +117,13 @@
         </ItemGroup>
     </Target>
 
+    <Target Name="ResolveReferencedNativeSymbols" AfterTargets="ResolveReferencedNativeAssets" Condition="'$(DebugSymbols)' == 'true' and '@(_RuntimeNativeAsset)' != ''">
+        <ItemGroup>
+            <ReferenceCopyLocalPaths Include="%(_RuntimeNativeAsset.FullPath).dSYM/**" SymbolsBundle="%(_RuntimeNativeAsset.Filename)%(_RuntimeNativeAsset.Extension).dSYM/" />
+            <ReferenceCopyLocalPaths Update="@(ReferenceCopyLocalPaths)" DestinationSubDirectory="%(ReferenceCopyLocalPaths.DestinationSubDirectory)%(ReferenceCopyLocalPaths.SymbolsBundle)%(ReferenceCopyLocalPaths.RecursiveDir)" Condition="'%(ReferenceCopyLocalPaths.SymbolsBundle)' != ''" />
+        </ItemGroup>
+    </Target>
+
     <Target Name="PackNativeAssets" Condition="'@(NativeAsset)' != ''">
         <Error Condition="'%(NativeAsset.RuntimeIdentifier)' != '$(NETCoreSdkRuntimeIdentifier)'" Text="$(MSBuildProjectName) packs %(NativeAsset.Filename)%(NativeAsset.Extension) for %(NativeAsset.RuntimeIdentifier), which a $(NETCoreSdkRuntimeIdentifier) host does not build" />
         <Error Condition="!Exists('%(NativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(NativeAsset.FullPath), which nx build--cmake %(NativeAsset.NxImplicitDependency) writes" />
