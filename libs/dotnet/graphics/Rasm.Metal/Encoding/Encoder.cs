@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
+using CoreImage;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
@@ -48,13 +49,18 @@ public sealed class PassEncoder {
     private static readonly AtomHashMap<ulong, PassEncoder> Encoders = AtomHashMap<ulong, PassEncoder>();
 
     private PassEncoder(IMTLDevice device, IMTLCommandQueue queue) =>
-        (Device, Queue, Programs, Textures, Timings) = (device, queue, new Programs(device), new Textures(device), new Timings(device));
+        (Device, Queue, Programs, Textures, Timings, Executables, Context, Oidn) = (
+            device, queue, new Programs(device), new Textures(device), new Timings(device), new Graph.Executables(device),
+            new Lazy<Fin<CIContext>>(() => CoreImage.Filters.Context(device)), new Denoising.OidnDevice(queue));
 
     public IMTLDevice Device { get; }
     public IMTLCommandQueue Queue { get; }
     internal Programs Programs { get; }
     internal Textures Textures { get; }
     internal Timings Timings { get; }
+    internal Graph.Executables Executables { get; }
+    internal Lazy<Fin<CIContext>> Context { get; }
+    internal Denoising.OidnDevice Oidn { get; }
 
     // --- [FRAMES]
 
@@ -241,7 +247,6 @@ internal sealed class CommandSegments(IMTLCommandBuffer first, TextureLease leas
 internal sealed class CommandScope {
     private const int Pinned = int.MaxValue;
 
-    private readonly PassEncoder encoder;
     private readonly Option<FrameTextures> frame;
     private readonly Timings.Recording recording;
     private readonly PassGraph graph;
@@ -250,10 +255,11 @@ internal sealed class CommandScope {
     private Seq<MPSTemporaryImage> held = [];
 
     internal CommandScope(PassEncoder encoder, CommandSegments buffer, Option<FrameTextures> frame, Timings.Recording recording, PassGraph graph) =>
-        (this.encoder, Buffer, this.frame, this.recording, this.graph, lease) = (encoder, buffer, frame, recording, graph, buffer.Lease);
+        (Encoder, Buffer, this.frame, this.recording, this.graph, lease) = (encoder, buffer, frame, recording, graph, buffer.Lease);
 
-    public IMTLDevice Device => encoder.Device;
+    public IMTLDevice Device => Encoder.Device;
     public CommandSegments Buffer { get; }
+    internal PassEncoder Encoder { get; }
 
     // --- [IMAGES]
 
@@ -266,7 +272,7 @@ internal sealed class CommandScope {
         });
 
     public IO<Unit> Dispatch(Call call, MPSImage destination, Seq<MPSImage> inputs) =>
-        encoder.Programs.Kernel(call.Library, call.Function).Bind(pipeline => Dispatched(None, pipeline, call, destination, inputs));
+        Encoder.Programs.Kernel(call.Library, call.Function).Bind(pipeline => Dispatched(None, pipeline, call, destination, inputs));
 
     // --- [NODES]
 
@@ -299,7 +305,7 @@ internal sealed class CommandScope {
                 from source in Image(program.Source)
                 from extent in Extent(source)
                 from destination in Destination(node, output, extent)
-                from pipeline in encoder.Programs.Run(program.Steps.Map(static step => step.Function))
+                from pipeline in Encoder.Programs.Run(program.Steps.Map(static step => step.Function))
                 from _ in Dispatched(
                     Some(node.Digest), pipeline, program.Steps.Fold(Terms.Empty, static (terms, step) => terms.Record(step.Terms)).Called(string.Join(' ', program.Steps.Map(static step => step.Function))),
                     destination, [source])
@@ -308,7 +314,7 @@ internal sealed class CommandScope {
                 from textures in kernel.Textures.TraverseM(pass => Image(pass)).As()
                 from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => Extent(textures[0]))
                 from destination in Destination(node, output, extent)
-                from pipeline in encoder.Programs.Kernel(kernel.Call.Library, kernel.Call.Function)
+                from pipeline in Encoder.Programs.Kernel(kernel.Call.Library, kernel.Call.Function)
                 from _ in Dispatched(Some(node.Digest), pipeline, kernel.Call, destination, textures)
                 select destination,
             filtered: filtered =>
@@ -395,7 +401,7 @@ internal sealed class CommandScope {
             None: () => node.Constant ? Leased(node, shape) : Temporary(shape.Extent, node.Readers, shape.Channels).Map(static image => (MPSImage)image));
 
     private IO<MPSImage> Leased(Node node, Graph.TensorImage shape) =>
-        IO.lift(() => encoder.Textures.Persistent(shape.Extent, shape.Channels).Map(texture => lease.Made(TextureKey.Pass(node.Digest), texture))).Bind(static texture => texture.Wrap());
+        IO.lift(() => Encoder.Textures.Persistent(shape.Extent, shape.Channels).Map(texture => lease.Made(TextureKey.Pass(node.Digest), texture))).Bind(static texture => texture.Wrap());
 
     private static IO<MPSImage> Matched(MPSImage target, PixelExtent extent) =>
         target.Colored.Bind(bound => IO.lift(Fault.Unless(bound == extent, MetalReason.Mismatch, (bound, extent)).Map(_ => target)));
@@ -424,8 +430,8 @@ internal sealed class CommandScope {
 
     private IO<IMTLTexture> Uploaded(UInt128 digest, ImageSource source) =>
         Content(TextureKey.Pass(digest), source.Switch(
-            frame: held => IO.lift(() => encoder.Textures.Uploaded(held.Data)),
-            file: file => Decoded(file).Bind(decoded => IO.lift(encoder.Textures.Uploaded(decoded)))));
+            frame: held => IO.lift(() => Encoder.Textures.Uploaded(held.Data)),
+            file: file => Decoded(file).Bind(decoded => IO.lift(Encoder.Textures.Uploaded(decoded)))));
 
     private IO<PixelFrame> Decoded(ImageSource.File file) =>
         ImageFile.Read(file.Path, file.Layer)
@@ -436,9 +442,9 @@ internal sealed class CommandScope {
     private IO<MPSImage> Handle(Table source) =>
         source.Switch(
             pass: held => Image(held.Source),
-            texels: texels => Content(new TextureKey(typeof(Table.Texels), Textures.Digest(texels)), IO.lift(() => encoder.Textures.Uploaded(texels))).Bind(static texture => texture.Wrap()),
-            lattice: lattice => Content(new TextureKey(typeof(Table.Lattice), Textures.Digest(lattice)), IO.lift(() => encoder.Textures.Uploaded(lattice))).Bind(static texture => texture.Wrap()),
-            curve: curve => Content(new TextureKey(typeof(Table.Curve), Textures.Digest(curve)), IO.lift(() => encoder.Textures.Uploaded(curve))).Bind(static texture => texture.Wrap()));
+            texels: texels => Content(new TextureKey(typeof(Table.Texels), Textures.Digest(texels)), IO.lift(() => Encoder.Textures.Uploaded(texels))).Bind(static texture => texture.Wrap()),
+            lattice: lattice => Content(new TextureKey(typeof(Table.Lattice), Textures.Digest(lattice)), IO.lift(() => Encoder.Textures.Uploaded(lattice))).Bind(static texture => texture.Wrap()),
+            curve: curve => Content(new TextureKey(typeof(Table.Curve), Textures.Digest(curve)), IO.lift(() => Encoder.Textures.Uploaded(curve))).Bind(static texture => texture.Wrap()));
 
     // --- [ENCODING]
 

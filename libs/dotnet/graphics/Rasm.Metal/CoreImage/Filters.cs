@@ -121,13 +121,12 @@ internal static class Filters {
     // --- [RENDERING]
 
     private static readonly nint Symbols = Dlfcn.dlopen(Constants.CoreImageLibrary, 0);
-    private static readonly AtomHashMap<ulong, Fin<CIContext>> Contexts = AtomHashMap<ulong, Fin<CIContext>>();
 
-    private static Fin<CIContext> Context(IMTLDevice device) =>
-        Contexts.FindOrAdd(device.RegistryId, () => Options([
+    internal static Fin<CIContext> Context(IMTLDevice device) =>
+        Options([
             ("kCIContextWorkingColorSpace", NSNull.Null), ("kCIContextOutputColorSpace", NSNull.Null),
             ("kCIContextWorkingFormat", NSNumber.FromInt32(CIImage.FormatRGBAf)), ("kCIContextCacheIntermediates", NSNumber.FromBoolean(false)),
-        ]).Map(options => CIContext.FromMetalDevice(device, options)));
+        ]).Map(options => CIContext.FromMetalDevice(device, options));
 
     private static Fin<CIImage> Textured(MPSImage image) =>
         Options([("kCIImageColorSpace", NSNull.Null)]).Bind(options => Optional(CIImage.FromMetalTexture(image.Texture, options)).ToFin(Fault.Of(MetalReason.Refused, image.PixelFormat)));
@@ -138,7 +137,7 @@ internal static class Filters {
 
     private static IO<Unit> Render(CommandScope scope, Func<CIImage?> output, MPSImage destination, bool flipped) =>
         from extent in destination.Colored
-        from context in IO.lift(() => Context(scope.Device))
+        from context in IO.lift(() => scope.Encoder.Context.Value)
         from image in IO.lift(() => Optional(output()).ToFin(Fault.Of(MetalReason.Refused, (extent.Width, extent.Height))))
         from started in IO.lift(() => {
             using CIRenderDestination target = new(destination.Texture, scope.Buffer.RootCommandBuffer) {

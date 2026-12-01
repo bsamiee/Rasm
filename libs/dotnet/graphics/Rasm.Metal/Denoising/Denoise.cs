@@ -18,11 +18,42 @@ internal sealed record OidnFilter(ImmutableArray<byte> Type, ImmutableArray<byte
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) {
+    private readonly Lock gate = new();
+    private Option<nint> opened;
+
+    internal Fin<nint> Open() {
+        lock (gate) {
+            Fin<nint> device = opened.Case is nint held ? held : Opened();
+            device.IfSucc(handle => opened = handle);
+            return device;
+        }
+    }
+
+    private Fin<nint> Opened() =>
+        from supported in Try.lift(() => NativeMethods.oidnIsMetalDeviceSupported((void*)queue.Device.Handle)).Run()
+            .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: Some(error)) : error)
+        from metal in Fault.Unless(supported, MetalReason.Missing, queue.Device.Name)
+        from created in Created()
+        select created;
+
+    private Fin<nint> Created() {
+        nint queued = queue.Handle;
+        nint created = (nint)NativeMethods.oidnNewMetalDevice((void**)&queued, 1);
+        NativeMethods.oidnCommitDevice((OIDNDeviceImpl*)created);
+        return Denoise.Status(created).Map(_ => created).MapFail(fault => {
+            if (created is not 0)
+                NativeMethods.oidnReleaseDevice((OIDNDeviceImpl*)created);
+            return fault;
+        });
+    }
+}
+
 internal static unsafe class Denoise {
 
     // --- [STATUS]
 
-    private static Fin<Unit> Status(nint device) {
+    internal static Fin<Unit> Status(nint device) {
         sbyte* message = null;
         return NativeMethods.oidnGetDeviceError((OIDNDeviceImpl*)device, &message) switch {
             OIDNError.OIDN_ERROR_NONE => unit,
@@ -30,36 +61,6 @@ internal static unsafe class Denoise {
             (OIDNError.OIDN_ERROR_UNKNOWN or OIDNError.OIDN_ERROR_INVALID_ARGUMENT or OIDNError.OIDN_ERROR_INVALID_OPERATION or OIDNError.OIDN_ERROR_OUT_OF_MEMORY or OIDNError.OIDN_ERROR_UNSUPPORTED_HARDWARE) and var error =>
                 Fault.Of(MetalReason.Refused, (error, Marshal.PtrToStringUTF8((nint)message))),
         };
-    }
-
-    // --- [DEVICES]
-
-    private static readonly Lock Gate = new();
-    private static readonly Dictionary<ulong, nint> Devices = [];
-
-    private static Fin<nint> Device(IMTLCommandQueue queue) {
-        lock (Gate) {
-            Fin<nint> device = Devices.TryGetValue(queue.Device.RegistryId, out nint held)
-                ? held
-                : from supported in Try.lift(() => NativeMethods.oidnIsMetalDeviceSupported((void*)queue.Device.Handle)).Run()
-                      .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: Some(error)) : error)
-                  from metal in Fault.Unless(supported, MetalReason.Missing, queue.Device.Name)
-                  from opened in Opened(queue)
-                  select opened;
-            device.IfSucc(opened => Devices.TryAdd(queue.Device.RegistryId, opened));
-            return device;
-        }
-    }
-
-    private static Fin<nint> Opened(IMTLCommandQueue queue) {
-        nint queued = queue.Handle;
-        nint created = (nint)NativeMethods.oidnNewMetalDevice((void**)&queued, 1);
-        NativeMethods.oidnCommitDevice((OIDNDeviceImpl*)created);
-        return Status(created).Map(_ => created).MapFail(fault => {
-            if (created is not 0)
-                NativeMethods.oidnReleaseDevice((OIDNDeviceImpl*)created);
-            return fault;
-        });
     }
 
     // --- [EXECUTION]
@@ -78,7 +79,7 @@ internal static unsafe class Denoise {
         from extent in source.Colored
         from written in destination.Colored
         from matched in IO.lift(Fault.Unless(written == extent, MetalReason.Mismatch, (written, extent)))
-        from device in IO.lift(() => Device(scope.Buffer.CommandQueue))
+        from device in IO.lift(() => scope.Encoder.Oidn.Open())
         let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
         from shared in use(IO.lift(() => Optional(scope.Device.CreateBuffer(row * (nuint)extent.Height, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, (extent.Width, extent.Height)))))
         from stored in IO.lift(() => {
