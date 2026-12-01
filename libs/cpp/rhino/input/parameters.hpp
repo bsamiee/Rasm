@@ -211,7 +211,7 @@ auto apply(const Settings& settings, CRhinoGripUserInterfaceObject& grip) -> voi
 
 auto raise(const display::List& list, RasmRhinoDisplayEvent event) -> RasmRhinoStatus;
 
-auto drop(display::List& list, Held held) -> RasmRhinoStatus;
+auto drop(display::List& list, std::span<Held> held, std::optional<void*&> replacement) -> RasmRhinoStatus;
 
 auto cancel(display::List& list, Held held) -> void;
 

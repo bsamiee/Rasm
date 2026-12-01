@@ -570,7 +570,8 @@ auto changed_by(Gesture& gesture, const std::shared_ptr<display::List>& list, st
         static_cast<void>(move(*list, *gesture.held, component, std::invoke(next, list->values[component].current)));
     }
     if (ended_with(event, NSEventPhaseEnded)) {
-        static_cast<void>(drop(*list, *std::exchange(gesture.held, std::nullopt)));
+        std::array dropped{*std::exchange(gesture.held, std::nullopt)};
+        static_cast<void>(drop(*list, dropped, std::nullopt));
     } else if (ended_with(event, NSEventPhaseCancelled)) {
         cancel(*list, *std::exchange(gesture.held, std::nullopt));
     }
@@ -752,11 +753,18 @@ auto raise(const display::List& list, RasmRhinoDisplayEvent event) -> RasmRhinoS
     return list.registration.ask(event);
 }
 
-auto drop(display::List& list, Held held) -> RasmRhinoStatus {
-    stop(std::move(held.lowering));
-    const RasmRhinoStatus status = raise(list, event_of(RasmRhinoDisplayEventKindDropped, nameless(held.document), ON_3dPoint::Origin, 0U));
+auto drop(display::List& list, std::span<Held> held, std::optional<void*&> replacement) -> RasmRhinoStatus {
+    if (held.empty()) {
+        __builtin_verbose_trap("rasm-rhino", "a drop names no held gesture");
+    }
+    for (Held& gesture : held) {
+        stop(std::move(gesture.lowering));
+    }
+    RasmRhinoDisplayEvent event = event_of(RasmRhinoDisplayEventKindDropped, nameless(held.front().document), ON_3dPoint::Origin, 0U);
+    event.replacement = replacement ? &*replacement : nullptr;
+    const RasmRhinoStatus status = raise(list, event);
     display::hold(list);
-    finish(list, held.part);
+    finish(list, held.front().part);
     return status;
 }
 
@@ -787,7 +795,8 @@ auto pointer_of(const CRhinoMouseEventArgs& mouse) -> Pointer {
 
 auto ended(display::List& list, Dragged& subject, CRhinoGet::result result) -> void {
     if (std::optional<Held> held = subject.release(); held && (result == CRhinoGet::point || result == CRhinoGet::number || result == CRhinoGet::nothing)) {
-        static_cast<void>(drop(list, *std::move(held)));
+        std::array dropped{*std::move(held)};
+        static_cast<void>(drop(list, dropped, std::nullopt));
     } else if (held) {
         cancel(list, *std::move(held));
     }
@@ -887,7 +896,8 @@ auto enclose(const std::shared_ptr<display::List>& list, std::uint32_t part, CRh
         const bool inside = context->PickPoint(at, &depth, &distance);
         static_cast<void>(move(*list, *pressed, join.component, chosen(selecting, display::equal(list->values[join.component].current, 1.0), inside) ? 1.0 : 0.0));
     }
-    static_cast<void>(drop(*list, *std::move(pressed)));
+    std::array dropped{*std::move(pressed)};
+    static_cast<void>(drop(*list, dropped, std::nullopt));
     return getter.CommandResult();
 }
 
@@ -896,7 +906,8 @@ auto entered(const std::shared_ptr<display::List>& list, double number, std::uin
     const std::array<std::uint32_t, 1> components{component.value_or(0U)};
     std::expected<Held, Refusal> pressed = component ? press(list, components, document) : std::unexpected{Refusal::Declined};
     if (pressed && move(*list, *pressed, *component, input::typed(format_of(*list, *component), number))) {
-        static_cast<void>(drop(*list, *std::move(pressed)));
+        std::array dropped{*std::move(pressed)};
+        static_cast<void>(drop(*list, dropped, std::nullopt));
     } else if (pressed) {
         cancel(*list, *std::move(pressed));
     }
@@ -928,7 +939,8 @@ auto gizmo(display::State& state, std::shared_ptr<display::List> list, CRhinoDoc
         const bool accepted = result == CRhinoGet::point || result == CRhinoGet::number || result == CRhinoGet::nothing;
         std::optional<Held> held = subject.release();
         if (held && accepted) {
-            static_cast<void>(drop(*list, *std::move(held)));
+            std::array dropped{*std::move(held)};
+            static_cast<void>(drop(*list, dropped, std::nullopt));
         } else if (held) {
             stop(std::move(held->lowering));
             finish(*list, held->part);
