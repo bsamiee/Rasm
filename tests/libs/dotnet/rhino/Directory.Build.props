@@ -15,8 +15,10 @@
 
     <PropertyGroup Label="Configurations">
         <Configurations>Interface;Headless</Configurations>
+        <Configurations Condition="$([MSBuild]::IsOSPlatform(`OSX`))">$(Configurations);xcode-asan;guard-malloc</Configurations>
         <Configuration>Interface</Configuration>
         <RhinoMode>Interface</RhinoMode>
         <RhinoMode Condition="'$(Configuration)' == 'Headless'">Headless</RhinoMode>
+        <DebugSymbols Condition="'$(Configuration)' == 'guard-malloc'">true</DebugSymbols>
     </PropertyGroup>
 </Project>

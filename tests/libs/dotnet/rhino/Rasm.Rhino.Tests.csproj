@@ -68,12 +68,24 @@
         <RuntimeHostConfigurationOption Include="RhinoVersion" Value="$(RhinoVersion)" />
         <RuntimeHostConfigurationOption Include="RhinoMode" Value="$(RhinoMode)" />
         <Using Include="Rasm.Rhino.Tests.Host" />
+        <NxRuntimeInput Include="xcrun clang --version" /> <!-- Release whose sanitizer runtime and Main Thread Checker the host inserts -->
         <NxTag Include="host:rhino" /> <!-- Runs where a licensed Rhino is installed, which CI provides on Windows runners alone -->
     </ItemGroup>
 
     <ItemGroup Label="Rhino Test Host" Condition="'$(_RhinoBoot)' == ''">
         <Compile Remove="Host/Windows.cs" />
         <UpToDateCheckInput Include="$(RhinoApplication)/Contents/Info.plist" />
+    </ItemGroup>
+
+    <ItemGroup Label="Address Sanitizer" Condition="'$(Configuration)' == 'xcode-asan'">
+        <RuntimeEnvironmentVariable Include="ASAN_OPTIONS" Value="strip_env=0:use_sigaltstack=0:detect_stack_use_after_return=1:max_free_fill_size=1048576" /> <!-- Test process is a child that inherits the runtime, CoreCLR owns each thread's signal stack, and freed memory is filled, as Rhino's own code carries no checks -->
+        <RuntimeEnvironmentVariable Include="UBSAN_OPTIONS" Value="print_stacktrace=1" />
+        <RuntimeEnvironmentVariable Include="MTC_RESET_INSERT_LIBRARIES" Value="0" />
+        <RuntimeEnvironmentVariable Include="NSZombieEnabled" Value="YES" />
+    </ItemGroup>
+
+    <ItemGroup Label="Guard Malloc" Condition="'$(Configuration)' == 'guard-malloc'">
+        <_CheckerLibrary Include="/usr/lib/libgmalloc.dylib" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Test Host" Condition="'$(_RhinoBoot)' == 'windows'">
@@ -92,8 +104,12 @@
             <_RhinoResources>$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/</_RhinoResources>
             <RunCommand>$(_RhinoResources)dotnet/$(_RhinoArchitecture)/dotnet</RunCommand>
         </PropertyGroup>
+        <Exec Command="xcrun clang -print-file-name=libclang_rt.asan_osx_dynamic.dylib &amp;&amp; echo &quot;`xcode-select --print-path`/usr/lib/libMainThreadChecker.dylib&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low" Condition="'$(Configuration)' == 'xcode-asan'">
+            <Output TaskParameter="ConsoleOutput" ItemName="_CheckerLibrary" />
+        </Exec>
         <ItemGroup Condition="'$(_RhinoBoot)' == ''">
-            <RuntimeEnvironmentVariable Include="DYLD_INSERT_LIBRARIES" Value="$(TargetDir)libbackground.dylib" />
+            <_InsertedLibrary Include="@(_CheckerLibrary);$(TargetDir)libbackground.dylib" />
+            <RuntimeEnvironmentVariable Include="DYLD_INSERT_LIBRARIES" Value="@(_InsertedLibrary, ':')" />
         </ItemGroup>
         <PropertyGroup Condition="'$(_RhinoBoot)' == 'windows'">
             <_RhinoResources>$([System.IO.Path]::GetDirectoryName('$(RhinoApplication)'))\netcore\</_RhinoResources>
