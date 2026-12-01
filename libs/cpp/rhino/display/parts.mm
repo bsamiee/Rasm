@@ -985,24 +985,6 @@ auto aligned_of(const Run& run, const RasmRhinoLabel& label) -> ON_2dVector {
     return ON_2dVector{across, up};
 }
 
-auto candidate_of(
-    ON_2dPoint at, const ON_BoundingBox& box, double angle, double depth, std::uint32_t part, Claim claim, std::uint32_t primitive, std::uint32_t run, std::int32_t priority, bool accepted)
-    -> Candidate {
-    return {
-        .at = at,
-        .min = ON_2dPoint{box.m_min.x, box.m_min.y},
-        .max = ON_2dPoint{box.m_max.x, box.m_max.y},
-        .angle = angle,
-        .depth = depth,
-        .part = part,
-        .primitive = primitive,
-        .run = run,
-        .priority = priority,
-        .claim = claim,
-        .accepted = accepted,
-    };
-}
-
 auto label_of(List& list, Evaluation& evaluation, std::uint32_t index, std::uint32_t primitive, const ON_Xform& device, double depth, bool accepted) -> void {
     const RasmRhinoLabel& label = list.rows.primitives[primitive].data.label;
     const RasmRhinoStyle& row = style_of(list, evaluation, list.rows.parts[index].style);
@@ -1011,16 +993,20 @@ auto label_of(List& list, Evaluation& evaluation, std::uint32_t index, std::uint
     for (const auto [run, lettered] : std::views::zip(std::views::iota(0U), list.built[primitive].runs)) {
         const ON_2dVector aligned = aligned_of(lettered, label);
         const ON_2dPoint at{anchor.x + (static_cast<double>(label.offset.width) * dpi) + aligned.x, anchor.y - (static_cast<double>(label.offset.height) * dpi) - aligned.y};
-        evaluation.candidates.push_back(candidate_of(at,
-                                                     turned_of(lettered, at, 0.0, static_cast<double>(row.inset_x) * dpi, static_cast<double>(row.inset_y) * dpi),
-                                                     0.0,
-                                                     depth,
-                                                     index,
-                                                     Claim::Label,
-                                                     primitive,
-                                                     run,
-                                                     label.priority,
-                                                     accepted));
+        const ON_BoundingBox box = turned_of(lettered, at, 0.0, static_cast<double>(row.inset_x) * dpi, static_cast<double>(row.inset_y) * dpi);
+        evaluation.candidates.push_back(Candidate{
+            .at = at,
+            .min = box.m_min,
+            .max = box.m_max,
+            .angle = 0.0,
+            .depth = depth,
+            .part = index,
+            .primitive = primitive,
+            .run = run,
+            .priority = label.priority,
+            .claim = Claim::Label,
+            .accepted = accepted,
+        });
     }
 }
 
@@ -1029,16 +1015,20 @@ auto ruler_of(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipelin
     const Marks& marks = marks_of(list, evaluation, primitive, look, pipeline);
     const double dpi = evaluation.dpi;
     for (const auto [label, mark] : std::views::zip(std::views::iota(0U), marks.labels)) {
-        evaluation.candidates.push_back(candidate_of(mark.at,
-                                                     turned_of(marks.runs[mark.run], mark.at, mark.angle, static_cast<double>(row.inset_x) * dpi, static_cast<double>(row.inset_y) * dpi),
-                                                     mark.angle,
-                                                     depth,
-                                                     index,
-                                                     Claim::Tick,
-                                                     primitive,
-                                                     label,
-                                                     0,
-                                                     accepted));
+        const ON_BoundingBox box = turned_of(marks.runs[mark.run], mark.at, mark.angle, static_cast<double>(row.inset_x) * dpi, static_cast<double>(row.inset_y) * dpi);
+        evaluation.candidates.push_back(Candidate{
+            .at = mark.at,
+            .min = box.m_min,
+            .max = box.m_max,
+            .angle = mark.angle,
+            .depth = depth,
+            .part = index,
+            .primitive = primitive,
+            .run = label,
+            .priority = 0,
+            .claim = Claim::Tick,
+            .accepted = accepted,
+        });
     }
 }
 
@@ -1083,7 +1073,32 @@ auto readout_candidate(const List& list, Evaluation& evaluation, std::uint32_t i
                 return ON_2dPoint{left + (0.5 * width), 0.5 * (box.m_min.y + box.m_max.y)};
             }());
     const ON_2dPoint at{center.x - (0.5 * width) + inset_x - run.min.x, center.y + (0.5 * (run.max.y + run.min.y))};
-    return candidate_of(at, turned_of(run, at, 0.0, inset_x, inset_y), 0.0, depth, index, Claim::Readout, 0U, 0U, foremost, accepted);
+    const ON_BoundingBox drawn = turned_of(run, at, 0.0, inset_x, inset_y);
+    return {
+        .at = at,
+        .min = drawn.m_min,
+        .max = drawn.m_max,
+        .angle = 0.0,
+        .depth = depth,
+        .part = index,
+        .primitive = 0U,
+        .run = 0U,
+        .priority = foremost,
+        .claim = Claim::Readout,
+        .accepted = accepted,
+    };
+}
+
+auto enlist(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, std::uint32_t index, const ON_Xform& placed, const ON_Xform& device, const Look& look, double depth, bool accepted)
+    -> void {
+    for (const std::uint32_t primitive : indices_of(list.rows.parts[index].primitives)) {
+        if (list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindLabel) {
+            label_of(list, evaluation, index, primitive, device, depth, accepted);
+        } else if (list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler) {
+            const PushedTransform pushed{pipeline, placed};
+            ruler_of(list, evaluation, pipeline, index, primitive, look, depth, accepted);
+        }
+    }
 }
 
 auto order_of(const Candidate& candidate) noexcept [[clang::nonallocating]] {
@@ -1102,41 +1117,25 @@ auto collect(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline
         const Look look = look_of(list, evaluation, index, now);
         const double depth = -(view.camera * placement.origin).z;
         const bool active = placement.state == RasmRhinoStyleStatePressed || placement.state == RasmRhinoStyleStateHover || list.interaction.focused == index;
-        for (const std::uint32_t primitive : indices_of(part.primitives)) {
-            switch (list.rows.primitives[primitive].kind) {
-            case RasmRhinoPrimitiveKindPoint:
-                if (active) {
-                    const ON_3dPoint at = device * placement.sized * place_of(list, evaluation, index, list.rows.primitives[primitive].data.point);
-                    const double half = 0.5 * look.extent * view.dpi;
-                    evaluation.candidates.push_back(candidate_of(ON_2dPoint{at.x, at.y},
-                                                                 ON_BoundingBox{ON_3dPoint{at.x - half, at.y - half, 0.0}, ON_3dPoint{at.x + half, at.y + half, 0.0}},
-                                                                 0.0,
-                                                                 depth,
-                                                                 index,
-                                                                 Claim::Handle,
-                                                                 primitive,
-                                                                 0U,
-                                                                 foremost,
-                                                                 true));
-                }
-                break;
-            case RasmRhinoPrimitiveKindLabel:
-                label_of(list, evaluation, index, primitive, device, depth, false);
-                break;
-            case RasmRhinoPrimitiveKindRuler: {
-                const PushedTransform pushed{pipeline, placement.sized};
-                ruler_of(list, evaluation, pipeline, index, primitive, look, depth, false);
-                break;
-            }
-            case RasmRhinoPrimitiveKindGeometry:
-            case RasmRhinoPrimitiveKindSector:
-            case RasmRhinoPrimitiveKindPath:
-            case RasmRhinoPrimitiveKindShape:
-            case RasmRhinoPrimitiveKindImage:
-            case RasmRhinoPrimitiveKindObject:
-                break;
-            }
+        const auto handle = [&list, active](std::uint32_t primitive) { return active && list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindPoint; };
+        for (const std::uint32_t primitive : indices_of(part.primitives) | std::views::filter(handle)) {
+            const ON_3dPoint at = device * placement.sized * place_of(list, evaluation, index, list.rows.primitives[primitive].data.point);
+            const double half = 0.5 * look.extent * view.dpi;
+            evaluation.candidates.push_back(Candidate{
+                .at = at,
+                .min = ON_2dPoint{at.x - half, at.y - half},
+                .max = ON_2dPoint{at.x + half, at.y + half},
+                .angle = 0.0,
+                .depth = depth,
+                .part = index,
+                .primitive = primitive,
+                .run = 0U,
+                .priority = foremost,
+                .claim = Claim::Handle,
+                .accepted = true,
+            });
         }
+        enlist(list, evaluation, pipeline, index, placement.sized, device, look, depth, false);
         if (const std::optional<Run>& run = evaluation.readouts[index]) {
             evaluation.candidates.push_back(readout_candidate(list, evaluation, index, *run, device, view.port, depth, active));
         }
@@ -1282,17 +1281,6 @@ auto draw_primitives(List& list, State& state, Evaluation& evaluation, CRhinoDis
     }
 }
 
-auto enlist(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, std::uint32_t index, const ON_Xform& placed, const ON_Xform& device, const Look& look) -> void {
-    for (const std::uint32_t primitive : indices_of(list.rows.parts[index].primitives)) {
-        if (list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindLabel) {
-            label_of(list, evaluation, index, primitive, device, 0.0, true);
-        } else if (list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler) {
-            const PushedTransform pushed{pipeline, placed};
-            ruler_of(list, evaluation, pipeline, index, primitive, look, 0.0, true);
-        }
-    }
-}
-
 auto draw_part(List& list,
                State& state,
                Evaluation& evaluation,
@@ -1329,7 +1317,7 @@ auto draw_part(List& list,
         draw_primitives(list, state, evaluation, pipeline, index, placed, look_with(list, evaluation, index, part.style, RasmRhinoStyleStateFocused, now), batch);
     }
     if (primary && cell) {
-        enlist(list, evaluation, pipeline, index, placed, *device * evaluation.placements[index].sized, look);
+        enlist(list, evaluation, pipeline, index, placed, *device, look, 0.0, true);
     }
     draw_primitives(list, state, evaluation, pipeline, index, placed, look, batch);
     if (cell) {
