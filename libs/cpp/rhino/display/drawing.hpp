@@ -482,7 +482,7 @@ auto color_at(const List& list, Evaluation& evaluation, std::uint32_t part, Rasm
 
 auto paint_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPaint& paint) noexcept -> ON_Color;
 
-auto evaluation_of(List& list [[clang::lifetimebound]], CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> Evaluation&;
+auto evaluation_of(List& list [[clang::lifetimebound]], const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> Evaluation&;
 
 auto viewless(List& list [[clang::lifetimebound]], Clock::time_point now) -> Evaluation&;
 

@@ -3,6 +3,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -59,6 +60,16 @@ struct Framed {
     ON_Xform sized;
     ON_3dPoint origin;
     bool ahead;
+};
+
+struct Order {
+    std::int64_t precedence;
+    double depth;
+    std::uint32_t part;
+    std::uint32_t primitive;
+    std::uint32_t run;
+
+    auto operator<=>(const Order&) const = default;
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -149,9 +160,9 @@ auto held_by_cell(const Rows& rows, std::uint32_t part) noexcept -> bool {
 // --- [SCALARS]
 
 auto applied(const ON_Xform& xform, std::array<double, 3> point) noexcept [[clang::nonallocating]] -> std::array<double, 3> {
-    const std::span<const double[4], 4> rows{xform.m_xform};
-    const auto row = [rows, point](std::size_t index) noexcept {
-        const std::span<const double, 4> entries{rows[index]};
+    const auto rows = std::bit_cast<std::array<std::array<double, 4>, 4>>(xform.m_xform);
+    const auto row = [&rows, point](std::size_t index) noexcept {
+        const std::array<double, 4>& entries = rows[index];
         return (entries[0] * point[0]) + (entries[1] * point[1]) + (entries[2] * point[2]) + entries[3];
     };
     const double weight = row(3U);
@@ -290,7 +301,7 @@ auto running(const RasmRhinoTransition& transition, Clock::time_point since, Clo
 auto eased(const RasmRhinoTransition& transition, double time) -> double {
     std::array<double, 3> roots{};
     const int count =
-        ON_SolveCubicEquation(1.0 + (3.0 * transition.x1) - (3.0 * transition.x2), (3.0 * transition.x2) - (6.0 * transition.x1), 3.0 * transition.x1, -time, &roots[0], &roots[1], &roots[2]);
+        ON_SolveCubicEquation(1.0 + (3.0 * transition.x1) - (3.0 * transition.x2), (3.0 * transition.x2) - (6.0 * transition.x1), 3.0 * transition.x1, -time, roots.data(), &roots[1], &roots[2]);
     const std::span<const double> real = std::span{roots}.first(static_cast<std::size_t>(std::clamp(count, 0, 3)));
     const auto inside = std::ranges::find_if(real, [](double root) { return root >= 0.0 && root <= 1.0; });
     const std::array<double, 4> heights{0.0, transition.y1, transition.y2, 1.0};
@@ -433,7 +444,7 @@ auto faint(Look look, float ghost) -> Look {
 
 // --- [PROJECTIONS]
 
-auto ground_of(const CDisplayPipelineAttributes& attributes, const CRhinoView* view) -> ON_Color {
+auto ground_of(const CDisplayPipelineAttributes& attributes, std::optional<const CRhinoView&> view) -> ON_Color {
     switch (attributes.m_eFillMode) {
     case FBFM_SOLID_COLOR:
         return attributes.m_SolidColor;
@@ -444,7 +455,7 @@ auto ground_of(const CDisplayPipelineAttributes& attributes, const CRhinoView* v
     case FBFM_BITMAP:
     case FBFM_RENDERER:
     case FBFM_TRANSPARENT:
-        return view != nullptr && view->IsPageView() ? RhinoApp().AppSettings().AppearanceSettings().m_pageview_paper_color : RhinoApp().AppSettings().ViewportBackgroundColor();
+        return view && view->IsPageView() ? RhinoApp().AppSettings().AppearanceSettings().m_pageview_paper_color : RhinoApp().AppSettings().ViewportBackgroundColor();
     }
     __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
 }
@@ -593,7 +604,7 @@ auto copies_of(double count) -> std::uint32_t {
 }
 
 auto copy_of(const Placement& placement, std::uint32_t copy) -> ON_Xform {
-    const double times = static_cast<double>(copy);
+    const auto times = static_cast<double>(copy);
     return ON_Xform::TranslationTransformation(times * placement.offset) * ON_Xform::RotationTransformationFromAngleRadians(times * placement.turn, ON_3dVector::ZAxis, ON_3dPoint::Origin);
 }
 
@@ -878,7 +889,7 @@ auto label_of(List& list, Evaluation& evaluation, std::uint32_t index, std::uint
     }
 }
 
-auto ruler_of(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, std::uint32_t index, std::uint32_t primitive, const Look& look, double depth, Verdict verdict) -> void {
+auto ruler_of(List& list, Evaluation& evaluation, const CRhinoDisplayPipeline& pipeline, std::uint32_t index, std::uint32_t primitive, const Look& look, double depth, Verdict verdict) -> void {
     const RasmRhinoStyle& row = style_of(list, evaluation, list.rows.primitives[primitive].data.ruler.label_style);
     const Marks& marks = marks_of(list, evaluation, primitive, look, pipeline);
     const double dpi = evaluation.dpi;
@@ -993,8 +1004,8 @@ auto enlist(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline,
     }
 }
 
-auto order_of(const Candidate& candidate) noexcept [[clang::nonallocating]] {
-    return std::tuple{-static_cast<std::int64_t>(candidate.priority), candidate.depth, candidate.part, candidate.primitive, candidate.run};
+auto order_of(const Candidate& candidate) noexcept [[clang::nonallocating]] -> Order {
+    return Order{.precedence = -static_cast<std::int64_t>(candidate.priority), .depth = candidate.depth, .part = candidate.part, .primitive = candidate.primitive, .run = candidate.run};
 }
 
 auto collect(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const View& view, Clock::time_point now) -> void {
@@ -1078,7 +1089,7 @@ auto shows(const State& state, RasmRhinoHandle list, const CRhinoViewport& viewp
     return std::ranges::any_of(hosts_of(state, list), [&viewport](const auto host) { return host.value.get()->shows(viewport); });
 }
 
-auto labels(State& state, List& drawing, CRhinoDisplayPipeline& pipeline, const CRhinoViewport& viewport, const View& view, Clock::time_point now, unsigned int frame) -> void {
+auto labels(const State& state, List& drawing, CRhinoDisplayPipeline& pipeline, const CRhinoViewport& viewport, const View& view, Clock::time_point now, unsigned int frame) -> void {
     for (const auto entry : state.lists.entries()) {
         List& list = *entry.value.get();
         if (&list == &drawing || shows(state, entry.handle, viewport)) {
@@ -1304,7 +1315,7 @@ auto hit_of(const List& list, Evaluation& evaluation, const CRhinoViewport& view
                                       })
             .transform([&](double distance) { return Hit{.distance = distance, .depth = -(camera * placement.origin).z, .part = index}; });
     }
-    const double reach = static_cast<double>(style_of(list, evaluation, part.style).reach);
+    const auto reach = static_cast<double>(style_of(list, evaluation, part.style).reach);
     return cell_device_of(list, evaluation, viewport, part, selection.port).and_then([&](const ON_Xform& transform) -> std::optional<Hit> {
         const ON_BoundingBox box = screen_box_of(list, evaluation, index, transform);
         const double distance =
@@ -1353,6 +1364,7 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
     const CRhinoViewport* const rhino = pipeline.GetRhinoVP();
     const CDisplayPipelineAttributes* const attributes = pipeline.DisplayAttrs();
     const CRhinoDoc* const document = pipeline.GeometrySource();
+    const CRhinoView* const window = pipeline.GetRhinoView();
     const ON_Viewport& viewport = pipeline.VP();
     ON_Xform camera;
     ON_Xform device;
@@ -1371,7 +1383,7 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
                        .dpi = static_cast<double>(pipeline.DpiScale()),
                        .point_size = static_cast<double>(attributes->m_nPointSize),
                        .serial = rhino->RuntimeSerialNumber(),
-                       .dark = dark_of(ground_of(*attributes, pipeline.GetRhinoView())),
+                       .dark = dark_of(ground_of(*attributes, window == nullptr ? std::nullopt : std::optional<const CRhinoView&>{*window})),
                    }}
                  : std::nullopt;
 }
@@ -1478,7 +1490,7 @@ auto paint_of(const List& list, Evaluation& evaluation, std::uint32_t part, cons
                                     }();
 }
 
-auto evaluation_of(List& list, CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> Evaluation& { return prepare(list, view_of(pipeline).value_or(unviewed()), now); }
+auto evaluation_of(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> Evaluation& { return prepare(list, view_of(pipeline).value_or(unviewed()), now); }
 
 auto viewless(List& list, Clock::time_point now) -> Evaluation& { return prepare(list, unviewed(), now); }
 
