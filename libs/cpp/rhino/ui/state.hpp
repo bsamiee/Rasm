@@ -24,10 +24,10 @@ using FocusReason = CRhinoUserInterfaceObject::FocusReason;
 class Focusable {
 public:
     Focusable() = default;
-    Focusable(const Focusable&) = delete("a focusable object is a UI object Rhino holds at its address");
-    Focusable(Focusable&&) = delete("a focusable object is a UI object Rhino holds at its address");
-    auto operator=(const Focusable&) -> Focusable& = delete("a focusable object is a UI object Rhino holds at its address");
-    auto operator=(Focusable&&) -> Focusable& = delete("a focusable object is a UI object Rhino holds at its address");
+    Focusable(const Focusable&) = delete("focusable object is a UI object Rhino holds at its address");
+    Focusable(Focusable&&) = delete("focusable object is a UI object Rhino holds at its address");
+    auto operator=(const Focusable&) -> Focusable& = delete("focusable object is a UI object Rhino holds at its address");
+    auto operator=(Focusable&&) -> Focusable& = delete("focusable object is a UI object Rhino holds at its address");
     virtual ~Focusable() = default;
 
     virtual auto enter(CRhinoDoc& document, bool forward, FocusReason reason, display::Clock::time_point now) -> bool = 0;
@@ -64,7 +64,7 @@ struct Focus {
     FocusReason reason;
 };
 
-struct Tracked {
+struct PointerPosition {
     unsigned int viewport;
     ON_2fPoint at;
 };
@@ -214,7 +214,7 @@ public:
     std::shared_ptr<CRhinoUserInterfaceTextBox> typed;
     Gesture gesture;
     std::optional<Focus> focus;
-    std::optional<Tracked> pointer;
+    std::optional<PointerPosition> pointer;
 };
 
 // --- [HOSTS]
@@ -222,10 +222,10 @@ public:
 class Attachment final : public display::Host {
 public:
     Attachment(RasmRhinoHandle list, std::shared_ptr<Overlay> overlay, input::Now& clock) noexcept;
-    Attachment(const Attachment&) = delete("an attachment detaches its list once");
-    Attachment(Attachment&&) = delete("an attachment detaches its list once");
-    auto operator=(const Attachment&) -> Attachment& = delete("an attachment detaches its list once");
-    auto operator=(Attachment&&) -> Attachment& = delete("an attachment detaches its list once");
+    Attachment(const Attachment&) = delete("attachment detaches its list once");
+    Attachment(Attachment&&) = delete("attachment detaches its list once");
+    auto operator=(const Attachment&) -> Attachment& = delete("attachment detaches its list once");
+    auto operator=(Attachment&&) -> Attachment& = delete("attachment detaches its list once");
     ~Attachment() override;
 
     auto shows(const CRhinoViewport& viewport) const -> bool override;
