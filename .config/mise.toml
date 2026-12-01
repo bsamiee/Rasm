@@ -188,18 +188,14 @@ usvg       = "github:linebender/resvg"
 
 ast-grep                  = "latest"
 carapace                  = "latest"
-duckdb                    = "latest"
 fd                        = "latest"
 "github:harehare/mq"      = "latest"
 "http:tree-sitter-python" = { depends = ["node", "tree-sitter"], format = "tar.gz", os = ["unix"], postinstall = { run = "{{ vars.tree_sitter_parser }}", when = "always" }, strip_components = 1, url = "https://static.crates.io/crates/tree-sitter-python/tree-sitter-python-{{ version }}.crate", version = "latest", version_json_path = ".versions[].num", version_list_url = "https://crates.io/api/v1/crates/tree-sitter-python/versions", version_order = "semver" }
 "http:tree-sitter-rust"   = { depends = ["node", "tree-sitter"], format = "tar.gz", os = ["unix"], postinstall = { run = "{{ vars.tree_sitter_parser }}", when = "always" }, strip_components = 1, url = "https://static.crates.io/crates/tree-sitter-rust/tree-sitter-rust-{{ version }}.crate", version = "latest", version_json_path = ".versions[].num", version_list_url = "https://crates.io/api/v1/crates/tree-sitter-rust/versions", version_order = "semver" }
 "http:tree-sitter-swift"  = { depends = ["tree-sitter"], format = "tar.gz", os = ["unix"], postinstall = { run = "{{ vars.tree_sitter_parser }}", when = "always" }, strip_components = 1, url = "https://static.crates.io/crates/tree-sitter-swift/tree-sitter-swift-{{ version }}.crate", version = "latest", version_json_path = ".versions[].num", version_list_url = "https://crates.io/api/v1/crates/tree-sitter-swift/versions", version_order = "semver" }
-hyperfine                 = "latest"
 jq                        = "latest"
-ripgrep                   = "latest"
 sd                        = "latest"
 tree-sitter               = "latest"
-xh                        = "latest"
 yq                        = "latest"
 
 # --- [CHECKERS]
@@ -209,7 +205,7 @@ editorconfig-checker           = "latest"
 "github:BlankSpruce/gersemi"   = { depends = ["sd"], postinstall = { run = '''{% if os() != "windows" %}sd 'gersemi/[^/]+/gersemi/' "gersemi/$MISE_TOOL_VERSION/gersemi/" "$MISE_CONFIG_ROOT/.config/gersemi.yaml"{% endif %}''', when = "always" }, version = "latest" }
 "github:Boshen/cargo-shear"    = "latest"
 "github:fonttools/fontspector" = { version = "latest", version_prefix = "fontspector-v" }
-"github:pmd/pmd"               = { version = "latest", version_prefix = "pmd_releases/", version_regex = '^pmd_releases/\d+\.\d+\.\d+(-rc\d+)?$' }
+"github:pmd/pmd"               = { version = "latest", version_prefix = "pmd_releases/", version_regex = '^pmd_releases/\d+\.\d+\.\d+(-rc\d+|-SNAPSHOT)?$' }
 "github:trailofbits/dylint"    = { matching = "cargo-dylint-", os = ["unix"], version = "latest" }
 google-java-format             = "latest"
 hk                             = { depends = ["sd"], postinstall = { run = '''{% if os() != "windows" %}sd 'download/v[^/]+/hk@[^#]+#' "download/v$MISE_TOOL_VERSION/hk@$MISE_TOOL_VERSION#" "$MISE_CONFIG_ROOT/.config/hk.pkl"{% endif %}''', when = "always" }, version = "latest" }
@@ -233,7 +229,6 @@ tombi                          = "latest"
 cargo-deny                          = "latest"
 cargo-insta                         = "latest"
 cargo-nextest                       = "latest"
-"cargo:cargo-edit"                  = "latest"
 cmake                               = "latest"
 "conda:clang-format"                = { os = ["macos"], version = "latest" }
 "conda:clang-tools"                 = { depends = ["conda:clangxx"], os = ["macos"], postinstall = { run = 'resources="$(clang++ -print-resource-dir)" && mkdir -p "$MISE_TOOL_INSTALL_PATH/lib/clang" && ln -sfn "$resources" "$MISE_TOOL_INSTALL_PATH/lib/clang/${resources##*/}"', when = "always" }, version = "latest" }
