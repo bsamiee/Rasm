@@ -272,7 +272,7 @@ CustomChecks:
     # A variable the loop condition reads controls the loop, and one read outside the fold performs an effect per element
     - Name: loop-accumulator
       Query: |-
-          let accumulator declRefExpr(to(varDecl(hasLocalStorage(), unless(hasAncestor(stmt(equalsBoundNode("loop"))))).bind("accumulator")))
+          let accumulator declRefExpr(to(varDecl(hasLocalStorage(), unless(parmVarDecl()), unless(hasType(hasCanonicalType(hasDeclaration(cxxRecordDecl(unless(isInStdNamespace())))))), unless(hasAncestor(stmt(equalsBoundNode("loop"))))).bind("accumulator")))
           let accumulated declRefExpr(to(varDecl(equalsBoundNode("accumulator"))))
           let reread hasDescendant(accumulated)
           let control anyOf(forStmt(equalsBoundNode("loop"), hasCondition(reread)), whileStmt(equalsBoundNode("loop"), hasCondition(reread)), doStmt(equalsBoundNode("loop"), hasCondition(reread)))
