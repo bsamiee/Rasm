@@ -5,7 +5,7 @@
     "properties": {
         "outputPath": {
             "type": "string",
-            "description": "Workspace-relative folder holding the BuildPlugin packages under package, the source archive of each engine under archive, and automation reports under report"
+            "description": "Workspace-relative folder holding the BuildPlugin packages under package, the source archive of each engine under archive, and automation reports with the editor log of each run under report"
         },
         "descriptor": {
             "type": "string",
@@ -75,5 +75,5 @@
     "required": ["outputPath", "descriptor", "hosts", "dependencies", "users", "operation"],
     "additionalProperties": true,
     "title": "Unreal",
-    "description": "Builds a .uproject's editor target through UnrealBuildTool, with its Clang static analyzer, unity builds off, and no precompiled headers for a check, or writes its compile_commands.json through mode GenerateClangDatabase beside the .uproject and into each AdditionalPluginDirectories folder outside the project folder, or for a .uplugin packages it through AutomationTool's BuildPlugin with strict includes once per engine on this machine its hosts name, skipping a host whose engine is absent, after each package its descriptor maps to a folder installs there under a .gitignore holding *, runs the automation tests named after it through UnrealEditor-Cmd in each host and reads their result from the exported report, zips the tracked sources with those installed packages and the engine's EngineVersion once per engine after the Fab store checks pass, or copies the package into the Plugins folder of each user project, swapped in for the one installed there"
+    "description": "Builds a .uproject's editor target through UnrealBuildTool, with its Clang static analyzer, unity builds off, and no precompiled headers for a check, or writes its compile_commands.json through mode GenerateClangDatabase beside the .uproject and into each AdditionalPluginDirectories folder outside the project folder, or for a .uplugin packages it through AutomationTool's BuildPlugin with strict includes once per engine on this machine its hosts name, skipping a host whose engine is absent, after each package its descriptor maps to a folder installs there under a .gitignore holding *, runs the automation tests named after it through UnrealEditor-Cmd in each host and reads their result from the exported report, which the run logs beside, zips the tracked sources with those installed packages and the engine's EngineVersion once per engine after the Fab store checks pass, or copies the package into the Plugins folder of each user project, swapped in for the one installed there"
 }

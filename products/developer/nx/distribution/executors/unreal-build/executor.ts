@@ -4,7 +4,7 @@ import { globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
 import { inside } from '@rasm/nx/inference';
 import { installed } from '@rasm/nx/release';
 import { executor, spawned, Words } from '@rasm/nx/runtime';
-import { Array, Cause, Effect, Equivalence, FileSystem, Function, Option, Path, Predicate, pipe, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Effect, Equivalence, FileSystem, Function, Glob, Option, Path, Predicate, pipe, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { applyEdits, modify } from 'jsonc-parser';
 import { engine } from '#/engine';
 import { ANALYSIS, FOLDERS, Linked, Project, zipped } from '#/host-packages';
@@ -28,7 +28,7 @@ const STORE = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Unreal = Schema.Struct({
-    outputPath: Schema.String.annotate({ description: `Workspace-relative folder holding the BuildPlugin packages under ${FOLDERS.build}, the source archive of each engine under ${FOLDERS.pack}, and automation reports under ${FOLDERS.test}` }),
+    outputPath: Schema.String.annotate({ description: `Workspace-relative folder holding the BuildPlugin packages under ${FOLDERS.build}, the source archive of each engine under ${FOLDERS.pack}, and automation reports with the editor log of each run under ${FOLDERS.test}` }),
     descriptor: Schema.String.annotate({ description: 'Project .uproject or .uplugin, relative to the workspace root' }),
     hosts: Schema.Array(Schema.String).annotate({ description: '.uproject files loading a plug-in, whose engine associations name each engine it builds, tests, and packs on' }),
     dependencies: Schema.Array(Schema.String).annotate({ description: 'Workspace plug-ins a .uplugin names, passed to BuildPlugin as -Dependencies' }),
@@ -44,7 +44,7 @@ const Unreal = Schema.Struct({
 }).annotate({
     title: 'Unreal',
     description:
-        "Builds a .uproject's editor target through UnrealBuildTool, with its Clang static analyzer, unity builds off, and no precompiled headers for a check, or writes its compile_commands.json through mode GenerateClangDatabase beside the .uproject and into each AdditionalPluginDirectories folder outside the project folder, or for a .uplugin packages it through AutomationTool's BuildPlugin with strict includes once per engine on this machine its hosts name, skipping a host whose engine is absent, after each package its descriptor maps to a folder installs there under a .gitignore holding *, runs the automation tests named after it through UnrealEditor-Cmd in each host and reads their result from the exported report, zips the tracked sources with those installed packages and the engine's EngineVersion once per engine after the Fab store checks pass, or copies the package into the Plugins folder of each user project, swapped in for the one installed there",
+        "Builds a .uproject's editor target through UnrealBuildTool, with its Clang static analyzer, unity builds off, and no precompiled headers for a check, or writes its compile_commands.json through mode GenerateClangDatabase beside the .uproject and into each AdditionalPluginDirectories folder outside the project folder, or for a .uplugin packages it through AutomationTool's BuildPlugin with strict includes once per engine on this machine its hosts name, skipping a host whose engine is absent, after each package its descriptor maps to a folder installs there under a .gitignore holding *, runs the automation tests named after it through UnrealEditor-Cmd in each host and reads their result from the exported report, which the run logs beside, zips the tracked sources with those installed packages and the engine's EngineVersion once per engine after the Fab store checks pass, or copies the package into the Plugins folder of each user project, swapped in for the one installed there",
 });
 const Report = Schema.fromJsonString(Schema.Struct({ tests: Schema.NonEmptyArray(Schema.Struct({ fullTestPath: Schema.String, state: Schema.String })) }));
 const Listed = Schema.fromJsonString(Schema.Struct({ FabURL: Schema.optionalKey(Schema.String), Modules: Schema.Array(Schema.Struct({ Name: Schema.String, PlatformAllowList: Schema.String.pipe(Schema.Array, Schema.optionalKey), PlatformDenyList: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) }));
@@ -98,17 +98,26 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
             { discard: true },
         );
     const tested = Effect.fnUntraced(function* (each: Loading) {
-        const report = placed('test', path.basename(each.project, path.extname(each.project)));
+        const host = path.basename(each.project, path.extname(each.project));
+        const report = placed('test', host);
+        const log = path.join(report, `${host}.log`);
+        const crashes = Effect.map(
+            Effect.forEach([path.join(each.saved, 'Crashes'), path.join(path.dirname(each.project), 'Saved', 'Crashes')], (folder) => fs.glob(path.join(Glob.escape(folder), '*'))),
+            Array.flatten,
+        );
         yield* edited(each, ['Development'], []);
         yield* fs.remove(report, { recursive: true, force: true });
-        const exited = yield* Effect.result(tool(path.join(each.binaries, 'UnrealEditor-Cmd'), [each.project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${report}`], ['test']));
+        const before = yield* crashes;
+        const exited = yield* Effect.result(tool(path.join(each.binaries, 'UnrealEditor-Cmd'), [each.project, `-ExecCmds=Automation RunTests ^${name}.;Quit`, '-nullrhi', '-unattended', '-nosplash', `-ReportExportPath=${report}`, `-abslog=${log}`], ['test']));
+        const left = Array.difference(yield* crashes, before);
+        const evidenced = (failure: unknown) => new Cause.UnknownError(failure, Array.match(left, { onEmpty: () => `${host} logged its ${name} automation run to ${log}`, onNonEmpty: (folders) => `${host} logged its ${name} automation run to ${log} and left crash folders ${folders.join(', ')}` }));
         const { tests } = yield* Effect.mapError(
             Effect.flatMap(fs.readFileString(path.join(report, 'index.json')), (text) => Schema.decodeEffect(Report)(text.replace(MARK, ''))),
-            (unread) => Result.match(exited, { onFailure: Function.identity, onSuccess: () => new Cause.UnknownError(unread, `${report} holds no automation test named ${name}`) }),
+            (unread) => evidenced(Result.match(exited, { onFailure: Function.identity, onSuccess: () => new Cause.UnknownError(unread, `${report} holds no automation test named ${name}`) })),
         );
         yield* Array.match(
             tests.filter(({ state }) => state !== 'Success'),
-            { onEmpty: () => Effect.fromResult(exited), onNonEmpty: (failed) => new Cause.UnknownError(failed, `${name} automation tests ended without success: ${failed.map(({ fullTestPath, state }) => [fullTestPath, state].join(' ')).join(', ')}`) },
+            { onEmpty: () => Effect.mapError(Effect.fromResult(exited), evidenced), onNonEmpty: (failed) => evidenced(new Cause.UnknownError(failed, `${name} automation tests ended without success: ${failed.map(({ fullTestPath, state }) => [fullTestPath, state].join(' ')).join(', ')}`)) },
         );
     });
     const unnoticed = (file: string) => Effect.map(fs.readFileString(absolute(file)), (code) => !STORE.notice.test(code));
