@@ -10,7 +10,7 @@ import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Handle, Handles } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { Unmatched } from '@rasm/search/unmatched';
-import { Array, ByteSize, Cause, Context, DateTime, Duration, Effect, Equivalence, Formatter, HashSet, Option, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
+import { Array, ByteSize, Cause, Context, DateTime, Duration, Effect, Equivalence, HashSet, Option, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Act } from '#/act';
 import { Address } from '#/address';
@@ -55,7 +55,7 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
     });
     const [own, driven] = Array.partition(
         scope.map((each) => ({ ...each, matched: runs(each.row).matched })).filter(({ opens, matched }) => Array.isReadonlyArrayNonEmpty(opens) || Array.isReadonlyArrayNonEmpty(matched)),
-        (each) => Option.match(each.row.claim, { onNone: () => Result.succeed(each), onSome: ({ server: owner }) => Result.fail({ owner, row: each.row }) }),
+        (each) => Option.match(each.row.drivenBy, { onNone: () => Result.succeed(each), onSome: ({ server: owner }) => Result.fail({ owner, row: each.row }) }),
     );
     const shown = new Set([...own, ...driven].map(({ row }) => row.url.href));
     const top = entries.filter(({ url }) => !Array.unfold(new URL('..', url), (at) => (at.pathname === '/' ? Option.none() : Option.some([at.href, new URL('..', at)] as const))).some((href) => Record.has(bundles, href)));
@@ -74,26 +74,27 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
 });
 const describe = Effect.fnUntraced(function* (given: string) {
     const [server, maps, handle, row] = yield* Effect.all([AutomationClient, InterfaceMap.Store, Handle, Target.find(given)]);
-    const [installation, dictionary, mapped, instances, target, now] = yield* Effect.all([server.installation({ url: row.url }), Effect.result(server.dictionary({ url: row.url })), Effect.result(maps.read(row.identifier)), SubscriptionRef.get(server.running), handle.get(Target), DateTime.now]);
+    const [dictionary, mapped, instances, target, now] = yield* Effect.all([Effect.result(server.dictionary({ url: row.url })), Effect.result(maps.read(row.identifier)), SubscriptionRef.get(server.running), handle.get(Target), DateTime.now]);
+    const identity = Record.getSomes({ product: Option.liftPredicate(row.product, (code) => code !== row.identifier), channel: row.channel, version: row.version, build: Option.filter(row.build, (build) => !Option.contains(row.version, build)) });
     const facts = Record.map<string, Option.Option<unknown>, unknown>(
         {
-            path: Option.some(Format.path(installation.url)),
-            activationPolicy: Option.liftPredicate(installation.activationPolicy, (policy) => policy !== 'regular'),
-            ...Struct.pick(installation, ['scriptable', 'multipleInstancesProhibited', 'urlSchemes', 'quarantine']),
-            documents: Option.map(installation.documentTypes, (types) => types.flatMap(Struct.get('extensions'))),
+            path: Option.some(Format.path(row.url)),
+            activationPolicy: Option.liftPredicate(row.activationPolicy, (policy) => policy !== 'regular'),
+            ...Struct.pick(row, ['scriptable', 'multipleInstancesProhibited', 'urlSchemes', 'quarantine']),
+            documents: Option.map(row.documentTypes, (types) => types.flatMap(Struct.get('extensions'))),
             openTakes: Option.map(Option.flatMap(Result.getSuccess(dictionary), Struct.get('open')), ({ parameters }) => parameters.map(Struct.get('name'))),
-            appIntents: Option.map(installation.appIntents, (intents) =>
+            appIntents: Option.map(row.appIntents, (intents) =>
                 intents.map(({ identifier, title = identifier, openAppWhenRun, parameters }) => ({ intent: title, opensApplication: openAppWhenRun, takes: parameters.map(Struct.get('name')), optional: parameters.filter(Struct.get('isOptional')).map(Struct.get('name')) })),
             ),
         },
         Option.getOrUndefined,
     );
-    const failures = { installation: installation.unread ?? [], 'scripting dictionary': Option.toArray(Option.filter(Result.getFailure(dictionary), () => Option.contains(installation.scriptable, true))), map: mapped.pipe(Result.getFailure, Option.toArray) };
+    const failures = { installation: row.unread ?? [], 'scripting dictionary': Option.toArray(Option.filter(Result.getFailure(dictionary), () => Option.contains(row.scriptable, true))), map: mapped.pipe(Result.getFailure, Option.toArray) };
     const languages = Result.getOrElse(mapped, Record.empty<string, InterfaceMap>);
     const { matched } = Entry.instancesOf(instances, target)(row);
     return new Report({
         rows: [
-            new Row({ head: [row.name], facts: [...Record.toEntries(row.facts).flatMap(([key, value]) => (value === row.identifier ? [] : [`${key} ${Predicate.isString(value) ? value : Formatter.format(value)}`])), ...Option.toArray(row.claim).map(({ server: owner }) => `driven by ${owner}`)] }),
+            new Row({ head: [row.name], facts: [...Record.collect(identity, (key, value) => `${key} ${value}`), ...Option.toArray(row.drivenBy).map(({ server: owner }) => `driven by ${owner}`)] }),
             ...Report.of(facts).rows,
             ...Record.collect(failures, (reading, failed) => failed.map((failure) => new Row({ head: [unread(reading, failure)] }))).flat(),
             ...Record.collect(languages, (language, { coverage: { containers, earlier, openers } }) => {
@@ -215,7 +216,7 @@ const close = Effect.fnUntraced(function* (application: string | undefined, { wa
 const Applications = {
     run: Effect.fnUntraced(function* ({ action = 'list', application, ...given }: Tool.Parameters<typeof Tools.applications>) {
         const [{ attached }, entries] = yield* Effect.all([Handle.use((handle) => handle.get(Target)), Installed.use(Struct.get('entries'))]);
-        const [named = application] = Record.keys(Record.filter(Entry.byBundle(entries), (row, bundle) => HashSet.has(attached, bundle) && application !== undefined && Array.containsWith(Unmatched.named)([row.name, row.identifier, ...row.aliases], application)));
+        const [named = application] = Record.keys(Record.filter(Entry.byBundle(entries), (row, bundle) => HashSet.has(attached, bundle) && application !== undefined && Array.containsWith(Unmatched.named)([row.name, row.identifier, ...Option.toArray(row.bundleName)], application)));
         return yield* { open: () => open(named, given), close: () => close(named, given), list: () => UndefinedOr.match(named, { onDefined: describe, onUndefined: () => list(given) }) }[action]();
     }),
 };

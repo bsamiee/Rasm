@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { InstalledProduct, ProductRegistry } from '@rasm/creative-cloud-installation/registry.node';
+import { ProductRegistry } from '@rasm/creative-cloud-installation/registry.node';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import { Effect, FileSystem, Option, Path } from 'effect';
 
@@ -70,37 +70,37 @@ const listed = Effect.fnUntraced(
             }),
             Effect.succeed(registered),
         );
-        return yield* Effect.provideService(InstalledProduct.fromInstallations(offered), ProductRegistry, file);
+        return yield* Effect.provideService(ProductRegistry.fromInstallations(offered), ProductRegistry, file);
     },
     Effect.scoped,
     Effect.provide(layer),
 );
-const facts = (products: readonly InstalledProduct[]) => products.map(({ url, product, channel, version, build, urlSchemes }) => [url.pathname, product, channel, version, Option.getOrUndefined(build), urlSchemes]);
+const facts = (products: Effect.Success<ReturnType<typeof listed>>) => products.map(({ url, product, channel, version, build, urlSchemes }) => [url.pathname, product, Option.getOrUndefined(channel), Option.getOrUndefined(version), Option.getOrUndefined(build), Option.getOrUndefined(urlSchemes)]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('InstalledProduct.fromInstallations', () => {
+describe('ProductRegistry.fromInstallations', () => {
     it.effect.each([
         {
             registry: 'the registry row whose AppLaunch names its executable, a BETA code naming the Beta of its product',
             registered: true,
             expected: [
-                ['/Volumes/Archive/Adobe%20Acrobat.app/', 'com.adobe.Acrobat.Pro', 'release', '26.10.0', undefined, []],
-                ['/Applications/Adobe%20Acrobat%20DC/Adobe%20Acrobat.app/', 'com.adobe.Acrobat.Pro', 'release', '26.3.0', undefined, []],
+                ['/Volumes/Archive/Adobe%20Acrobat.app/', 'com.adobe.Acrobat.Pro', undefined, '26.10.0', undefined, undefined],
+                ['/Applications/Adobe%20Acrobat%20DC/Adobe%20Acrobat.app/', 'com.adobe.Acrobat.Pro', undefined, '26.3.0', undefined, undefined],
                 ['/Applications/Adobe%20Illustrator%20(Beta)/Adobe%20Illustrator.app/', 'ILST', 'beta', '31.1.0', '31.1.0.127', ['adbai', 'adobe+ilst']],
-                ['/Applications/Adobe%20Illustrator%202027/Adobe%20Illustrator.app/', 'ILST', 'release', '31.0.0', '31.0.0.84', []],
+                ['/Applications/Adobe%20Illustrator%202027/Adobe%20Illustrator.app/', 'ILST', 'release', '31.0.0', '31.0.0.84', undefined],
                 ['/Applications/Adobe%20Photoshop%20(Beta)/Adobe%20Photoshop%20(Beta).app/', 'PHSP', 'beta', '28.2.0', '28.2.0.3749', ['adbps', 'adobe+phxs', 'adbps+beta']],
             ],
         },
         {
-            registry: 'no registry, each a release under its bundle identifier',
+            registry: 'no registry, each under its bundle identifier with no channel',
             registered: false,
             expected: [
-                ['/Volumes/Archive/Adobe%20Acrobat.app/', 'com.adobe.Acrobat.Pro', 'release', '26.10.0', undefined, []],
-                ['/Applications/Adobe%20Acrobat%20DC/Adobe%20Acrobat.app/', 'com.adobe.Acrobat.Pro', 'release', '26.3.0', undefined, []],
-                ['/Applications/Adobe%20Illustrator%202027/Adobe%20Illustrator.app/', 'com.adobe.illustrator', 'release', '31.0.0', undefined, []],
-                ['/Applications/Adobe%20Illustrator%20(Beta)/Adobe%20Illustrator.app/', 'com.adobe.illustratorBeta', 'release', '31.1.0', undefined, ['adbai', 'adobe+ilst']],
-                ['/Applications/Adobe%20Photoshop%20(Beta)/Adobe%20Photoshop%20(Beta).app/', 'com.adobe.Photoshop', 'release', '28.2.0', undefined, ['adbps', 'adobe+phxs', 'adbps+beta']],
+                ['/Volumes/Archive/Adobe%20Acrobat.app/', 'com.adobe.Acrobat.Pro', undefined, '26.10.0', undefined, undefined],
+                ['/Applications/Adobe%20Acrobat%20DC/Adobe%20Acrobat.app/', 'com.adobe.Acrobat.Pro', undefined, '26.3.0', undefined, undefined],
+                ['/Applications/Adobe%20Illustrator%202027/Adobe%20Illustrator.app/', 'com.adobe.illustrator', undefined, '31.0.0', undefined, undefined],
+                ['/Applications/Adobe%20Illustrator%20(Beta)/Adobe%20Illustrator.app/', 'com.adobe.illustratorBeta', undefined, '31.1.0', undefined, ['adbai', 'adobe+ilst']],
+                ['/Applications/Adobe%20Photoshop%20(Beta)/Adobe%20Photoshop%20(Beta).app/', 'com.adobe.Photoshop', undefined, '28.2.0', undefined, ['adbps', 'adobe+phxs', 'adbps+beta']],
             ],
         },
     ])('joins each versioned installation to $registry with the URL schemes its bundle declares, newest form of a product first', ({ registered, expected }) => Effect.map(listed(registered), (products) => assert.deepStrictEqual(facts(products), expected)));

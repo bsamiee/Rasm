@@ -1,6 +1,6 @@
 import { PreferencesFolder } from '@rasm/creative-cloud-installation/preferences.node';
-import type { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
 import { ShortcutNotation } from '@rasm/creative-cloud-installation/shortcut-notation';
+import type { Entry } from '@rasm/macos-automation/application/installed';
 import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
 import { readVersionAndDescriptor } from 'ag-psd/dist/descriptor.js';
 import { createReader, readSignature, readUint16 } from 'ag-psd/dist/psdReader.js';
@@ -41,7 +41,7 @@ const Toolbar = Schema.Uint8Array.pipe(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readShortcuts = Effect.fnUntraced(function* (product: Pick<InstalledProduct, 'url' | 'channel'>) {
+const readShortcuts = Effect.fnUntraced(function* (product: Pick<Entry, 'url' | 'channel'>) {
     const files = yield* FileSystem.FileSystem;
     const [sets, toolbars] = yield* Effect.all([PreferencesFolder.files(product, 'Keyboard Shortcuts.psp'), PreferencesFolder.files(product, 'Toolbar Customization.psp')]);
     const listed = yield* Effect.forEach(sets, (file) => files.stream(file).pipe(Stream.pipeThroughChannel(Xml.decode()), Stream.pipeThroughChannel(Xml.elements(['photoshop-keyboard-shortcuts', 'tool'])), Stream.runCollect));

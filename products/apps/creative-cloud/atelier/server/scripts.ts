@@ -2,12 +2,13 @@ import { Buffer } from 'node:buffer';
 import { AcrobatEnvelope } from '@rasm/acrobat/scripting/envelope.node';
 import { Report, Row } from '@rasm/agent-report';
 import type { Target } from '@rasm/application-tools/target';
-import { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
+import { ProductRegistry } from '@rasm/creative-cloud-installation/registry.node';
 import { Completion } from '@rasm/extendscript/completion';
 import { ExtendScriptEnvelope, lower, originalLine } from '@rasm/extendscript/lowering';
 import { bundle } from '@rasm/extendscript/vite' with { type: 'macro' };
 import { AlertSuppression } from '@rasm/illustrator/scripting/alerts.es5';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
+import type { Entry } from '@rasm/macos-automation/application/installed';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/toolkit';
@@ -19,7 +20,6 @@ import { UxpPackage } from '@rasm/uxp/packaging';
 import { Evaluation } from '@rasm/uxp/requests';
 import { Array, Cache, Data, Duration, Effect, Exit, type FileSystem, Match, Option, Order, type Path, Predicate, pipe, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import type { RpcGroup } from 'effect/rpc';
-import { Products } from '#/applications';
 import { Declarations } from '#/declarations';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -55,20 +55,20 @@ const reline = (line: (at: number) => Option.Option<number>) => (error: HostErro
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnType<typeof Link.listen<RpcGroup.Rpcs<typeof Evaluation.Rpcs>>>>, 'peers' | 'changes' | 'call'>, identifier: string) {
-    const [server, products, declarations, platform] = yield* Effect.all([AutomationClient, Products, Declarations, Effect.context<FileSystem.FileSystem | Path.Path>()]);
-    const dictionaries = yield* Cache.makeWith(({ url }: InstalledProduct) => server.dictionary({ url }), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
-    const route = Effect.fnUntraced(function* (application: InstalledProduct) {
-        const app = Array.findFirst(Struct.keys(UXP_HOSTS), (key) => UXP_HOSTS[key].pluginsInfo && UXP_HOSTS[key].product === application.product);
+    const [server, declarations, platform] = yield* Effect.all([AutomationClient, Declarations, Effect.context<FileSystem.FileSystem | Path.Path>()]);
+    const dictionaries = yield* Cache.makeWith(({ url }: Entry) => server.dictionary({ url }), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
+    const route = Effect.fnUntraced(function* (row: Entry) {
+        const app = Array.findFirst(Struct.keys(UXP_HOSTS), (key) => UXP_HOSTS[key].pluginsInfo && UXP_HOSTS[key].product === row.product);
         const listed = yield* Effect.provideContext(Effect.transposeOption(Option.map(app, UxpPackage.installed)), platform);
         const plugged = Option.getOrElse(listed, Array.empty)
             .filter(({ pluginId, status }) => pluginId.startsWith(`${identifier}.`) && status === 'enabled')
-            .some(({ hostMinVersion }) => hostMinVersion !== undefined && Order.isGreaterThanOrEqualTo(InstalledProduct.VersionOrder)(application.version, hostMinVersion));
-        const uxp = Record.get(UXP, application.product);
-        const stated = yield* Effect.when(Cache.get(dictionaries, application), Effect.succeed(Option.isSome(uxp) || !plugged));
+            .some(({ hostMinVersion }) => hostMinVersion !== undefined && Option.exists(row.version, Order.isGreaterThanOrEqualTo(ProductRegistry.VersionOrder)(hostMinVersion)));
+        const uxp = Record.get(UXP, row.product);
+        const stated = yield* Effect.when(Cache.get(dictionaries, row), Effect.succeed(Option.isSome(uxp) || !plugged));
         const command = Option.flatMap(stated, ({ script }) => script);
         const parameters = Option.toArray(command).flatMap(({ parameters: held }) => held);
         const commands = Option.toArray(stated).flatMap(({ command: held }) => held.map(Struct.get('name')));
-        const around = Option.match(Record.get(EXTENDSCRIPT, application.product), { onNone: () => ExtendScriptEnvelope.around, onSome: (script) => script.around });
+        const around = Option.match(Record.get(EXTENDSCRIPT, row.product), { onNone: () => ExtendScriptEnvelope.around, onSome: (script) => script.around });
         const scripted = Option.flatMap(stated, ({ suite }) => Option.as(command, Array.contains(suite.map(Struct.get('code')), AcrobatEnvelope.suite) ? Route.Acrobat() : Route.Script({ around })));
         const found = pipe(
             Option.match(uxp, {
@@ -82,46 +82,39 @@ const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnTy
             Option.orElse(() => (plugged ? Option.some(Route.Unlinked()) : Option.none())),
             Option.orElse(() => scripted),
         );
-        return yield* Effect.fromOption(found, () => Unmatched.of({ subject: `linked plugin or script command in the dictionary of ${application.name}`, candidates: commands }));
+        return yield* Effect.fromOption(found, () => Unmatched.of({ subject: `linked plugin or script command in the dictionary of ${row.name}`, candidates: commands }));
     });
     return {
         run: Effect.fnUntraced(function* ({ row, live }: Effect.Success<typeof Target.current>, code: string) {
-            const [application, peers, { returnEarly }] = yield* Effect.all([products.find(row.url.href), links.peers, ToolCall]);
-            const serving = Predicate.and(Link.runsIn(application), Link.serves(Evaluation.Rpcs));
-            const found = yield* peers.some(serving) ? Effect.succeed(Route.Linked()) : route(application);
+            const [peers, { returnEarly }] = yield* Effect.all([links.peers, ToolCall]);
+            const serving = Predicate.and(Link.runsIn(row), Link.serves(Evaluation.Rpcs));
+            const found = yield* peers.some(serving) ? Effect.succeed(Route.Linked()) : route(row);
             const { program, engine, offset } = Match.value(found).pipe(
                 Match.tag('Uxp', ({ script }) => ({ program: Evaluation.expression(code, false), engine: { targets: UxpManifest.engine }, offset: script.offset })),
                 Match.tag('Acrobat', () => ({ program: AcrobatEnvelope.program(Evaluation.expression(code, false)), engine: { targets: AcrobatEnvelope.engine }, offset: AcrobatEnvelope.offset })),
                 Match.tag('Script', ({ around }) => ({ program: ExtendScriptEnvelope.program(Evaluation.expression(code, false), around), engine: lower.extendscript, offset: ExtendScriptEnvelope.offset })),
                 Match.orElse(() => ({ program: Evaluation.expression(code, true), engine: { targets: UxpManifest.engine }, offset: 0 })),
             );
-            yield* declarations.check(application, program, bodyLine);
+            yield* declarations.check(row, program, bodyLine);
             const { code: lowered, map } = yield* Effect.catchTag(lower(program, engine, 'typescript'), 'HostError', reline(bodyLine));
             const original = yield* originalLine(map);
             const label = Evaluation.formatLabel(code);
             const execute = Effect.fnUntraced(function* (given: Record.ReadonlyRecord<string, Schema.Json>) {
                 const { reply, written, released } = yield* server.execute({ instance: live.instance, arguments: given });
-                const completion = yield* Effect.mapError(Schema.decodeUnknownEffect(Reply)(reply), HostError.refused(`${application.name} script reply`));
+                const completion = yield* Effect.mapError(Schema.decodeUnknownEffect(Reply)(reply), HostError.refused(`${row.name} script reply`));
                 return { ...(yield* Completion.decode(ResultJson, label)(completion)), written, ...(released === undefined ? {} : { released }) };
             });
             const mapped = Option.match(Option.fromUndefinedOr(map), { onNone: () => lowered, onSome: (held) => `${lowered}\n//# sourceMappingURL=data:application/json;base64,${Buffer.from(held).toString('base64')}` });
-            const linked = Effect.flatMap(links.call(serving, `linked plugin of ${application.name}`), (client) => client('evaluate', { code: mapped, label }));
+            const linked = Effect.flatMap(links.call(serving, `linked plugin of ${row.name}`), (client) => client('evaluate', { code: mapped, label }));
             const exited = SubscriptionRef.changes(server.running).pipe(
                 Stream.filter((rows) => !Record.has(Instance.running(rows), live.instance)),
                 Stream.runHead,
-                Effect.andThen(HostError.of({ _tag: 'Unavailable' }, `linked Atelier plugin running UXP scripts in ${application.name}`)()),
+                Effect.andThen(HostError.of({ _tag: 'Unavailable' }, `linked Atelier plugin running UXP scripts in ${row.name}`)()),
             );
             const sent: Effect.Effect<Effect.Success<typeof linked | ReturnType<typeof execute>>, HostError | Error> = Route.$match(found, {
                 Linked: () => linked,
                 Unlinked: () =>
-                    new Report({ rows: [new Row({ head: [application.name, 'plugin'], value: 'unlinked', facts: ['script pending'] })] }).pipe(
-                        Report.text,
-                        Stream.succeed,
-                        returnEarly,
-                        Effect.andThen(links.changes.pipe(Stream.filter(Array.some(serving)), Stream.runHead)),
-                        Effect.raceFirst(exited),
-                        Effect.andThen(linked),
-                    ),
+                    new Report({ rows: [new Row({ head: [row.name, 'plugin'], value: 'unlinked', facts: ['script pending'] })] }).pipe(Report.text, Stream.succeed, returnEarly, Effect.andThen(links.changes.pipe(Stream.filter(Array.some(serving)), Stream.runHead)), Effect.raceFirst(exited), Effect.andThen(linked)),
                 Uxp: ({ parameter, script }) => execute({ direct: script.wrap(lowered, HOST, label), [parameter]: { _tag: 'enumerator', name: script.language } }),
                 Acrobat: () => execute({ direct: AcrobatEnvelope.wrap(lowered, HOST, DIALOGS) }),
                 Script: () => execute({ direct: ExtendScriptEnvelope.wrap(lowered, HOST, SHIM, SHAM) }),

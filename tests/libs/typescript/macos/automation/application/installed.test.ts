@@ -2,15 +2,27 @@ import { assert, describe, it } from '@effect/vitest';
 import { Entry } from '@rasm/macos-automation/application/installed';
 import { Effect, Option, Record, Struct } from 'effect';
 
-const form = (name: string, product: string, identifier: string, folder: string): Entry => ({
-    url: new URL(`file:///Applications/${encodeURIComponent(folder)}/${encodeURIComponent(name)}.app/`),
-    identifier,
-    name,
-    product,
-    aliases: [],
-    facts: {},
-    claim: Option.none(),
-});
+const form = (name: string, product: string, identifier: string, folder: string) =>
+    Entry.make({
+        url: new URL(`file:///Applications/${encodeURIComponent(folder)}/${encodeURIComponent(name)}.app/`),
+        executable: Option.none(),
+        identifier,
+        name,
+        bundleName: Option.none(),
+        version: Option.none(),
+        build: Option.none(),
+        scriptable: Option.none(),
+        activationPolicy: 'regular',
+        documentTypes: Option.none(),
+        urlSchemes: Option.none(),
+        multipleInstancesProhibited: Option.none(),
+        quarantine: Option.none(),
+        claim: Option.none(),
+        appIntents: Option.none(),
+        product,
+        channel: Option.none(),
+        drivenBy: Option.none(),
+    });
 const NAMED = {
     Illustrator: 'Adobe Illustrator 2027 (Beta)',
     'Adobe Illustrator': 'Adobe Illustrator 2027 (Beta)',

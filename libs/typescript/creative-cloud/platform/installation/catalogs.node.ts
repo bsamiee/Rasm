@@ -1,6 +1,6 @@
+import type { Entry } from '@rasm/macos-automation/application/installed';
 import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
 import { Array, Effect, FileSystem, type HashMap, Option, Path, Record, Result, Schema } from 'effect';
-import type { InstalledProduct } from '#/registry.node';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,12 +28,12 @@ const Catalog = Schema.fromJsonString(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readCatalogs = Effect.fnUntraced(function* (product: Pick<InstalledProduct, 'url' | 'urlSchemes'>) {
+const readCatalogs = Effect.fnUntraced(function* (product: Pick<Entry, 'url' | 'urlSchemes'>) {
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const root = path.join(yield* path.fromFileUrl(product.url), 'Contents', 'Required', 'UXP');
     const listed = yield* files.glob(`**/com.adobe.unifiedpanel/locale/${CATALOG.locale}/*/curatedContent.json`, { root, dot: true });
     const decoded = yield* Effect.forEach(listed, (file) => Effect.flatMap(files.readFileString(path.join(root, file)), Schema.decodeEffect(Catalog)));
-    const served = Array.filter(decoded, ({ meta: { host } }) => product.urlSchemes.includes(`adobe+${host.toLowerCase()}`));
+    const served = Array.filter(decoded, ({ meta: { host } }) => Option.exists(product.urlSchemes, (schemes) => schemes.includes(`adobe+${host.toLowerCase()}`)));
     return Array.filterMap(
         Array.flatMap(served, ({ items }) => items),
         ({ name, itemId, context, cmHelpXDetail = [] }) => (context.trigger === CATALOG.technique ? Result.succeed<Row>([itemId, { label: name, ...Record.getSomes({ help: Option.map(Array.head(cmHelpXDetail), ({ id }) => new URL(`${id}.html`, CATALOG.pages).href) }) }]) : Result.failVoid),

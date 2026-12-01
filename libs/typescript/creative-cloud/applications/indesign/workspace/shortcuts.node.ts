@@ -1,5 +1,5 @@
-import type { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
 import { ShortcutNotation } from '@rasm/creative-cloud-installation/shortcut-notation';
+import type { Entry } from '@rasm/macos-automation/application/installed';
 import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
 import { Array, Effect, FileSystem, type HashMap, Path, Predicate, Record, Result, Schema, SchemaGetter, Stream } from 'effect';
 import { Xml } from 'effect/encoding';
@@ -28,7 +28,7 @@ const ShortcutSet = Schema.Array(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readShortcuts = Effect.fnUntraced(function* (product: Pick<InstalledProduct, 'url'>) {
+const readShortcuts = Effect.fnUntraced(function* (product: Pick<Entry, 'url'>) {
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const root = path.join(path.dirname(yield* path.fromFileUrl(product.url)), ...SETS.folder);
     const sets = yield* files.glob(`*/${SETS.set}`, { root, dot: true });

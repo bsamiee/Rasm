@@ -9,7 +9,7 @@ import { Array, Effect, HashMap, Option, Stream, Struct } from 'effect';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FIXTURES = fileURLToPath(new URL('../fixtures/', import.meta.url));
-const PHOTOSHOP = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Photoshop (Beta)/Adobe Photoshop (Beta).app/`), channel: 'beta' } as const;
+const PHOTOSHOP = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Photoshop (Beta)/Adobe Photoshop (Beta).app/`), channel: Option.some('beta' as const) } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

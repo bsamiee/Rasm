@@ -7,8 +7,8 @@ import { Array, Effect, Option } from 'effect';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FIXTURES = fileURLToPath(new URL('fixtures/', import.meta.url));
-const PHOTOSHOP = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Photoshop (Beta)/Adobe Photoshop (Beta).app/`), urlSchemes: ['adbps', 'adobe+phxs', 'adbps+beta'] };
-const ILLUSTRATOR = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Illustrator (Beta)/Adobe Illustrator.app/`), urlSchemes: ['adbai', 'adobe+ilst'] };
+const PHOTOSHOP = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Photoshop (Beta)/Adobe Photoshop (Beta).app/`), urlSchemes: Option.some(['adbps', 'adobe+phxs', 'adbps+beta']) };
+const ILLUSTRATOR = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Illustrator (Beta)/Adobe Illustrator.app/`), urlSchemes: Option.some(['adbai', 'adobe+ilst']) };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

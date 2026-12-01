@@ -1,10 +1,10 @@
 import { PreferencesFolder } from '@rasm/creative-cloud-installation/preferences.node';
-import type { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
-import { Effect, FileSystem, Formatter, Path, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import type { Entry } from '@rasm/macos-automation/application/installed';
+import { Effect, FileSystem, Formatter, Function, Option, Path, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Entry = string | { readonly [name: string]: Entry };
+type Value = string | { readonly [name: string]: Value };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -33,8 +33,8 @@ const RunConfig = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unkn
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const entries = (tokens: Iterator<RegExpExecArray, undefined>): Readonly<Record<string, Entry>> => Object.fromEntries(Iterator.from({ next: () => pair(tokens) }));
-const pair = (tokens: Iterator<RegExpExecArray, undefined>): IteratorResult<readonly [string, Entry], undefined> => {
+const entries = (tokens: Iterator<RegExpExecArray, undefined>): Readonly<Record<string, Value>> => Object.fromEntries(Iterator.from({ next: () => pair(tokens) }));
+const pair = (tokens: Iterator<RegExpExecArray, undefined>): IteratorResult<readonly [string, Value], undefined> => {
     const head = tokens.next().value;
     const name = head?.groups?.['name'];
     const value = name === undefined ? undefined : tokens.next().value?.groups;
@@ -46,9 +46,10 @@ const pair = (tokens: Iterator<RegExpExecArray, undefined>): IteratorResult<read
     }
     return { done: false, value: [name.replaceAll(ESCAPED, '$<escaped>'), value['open'] === undefined ? (value['bytes']?.replaceAll(/\s/gu, '') ?? (value['text'] ?? value['name'])?.replaceAll(ESCAPED, '$<escaped>') ?? value['word'] ?? '') : entries(tokens)] };
 };
-const readPreferences = Effect.fnUntraced(function* (product: Pick<InstalledProduct, 'url' | 'channel' | 'version'>) {
+const readPreferences = Effect.fnUntraced(function* (product: Pick<Entry, 'url' | 'channel' | 'version'>) {
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-    const configs = yield* Effect.filter(yield* PreferencesFolder.files(product, '*/.runConfig'), (file) => Effect.map(Effect.flatMap(files.readFileString(file), Schema.decodeEffect(RunConfig)), Record.has(product.version)));
+    const ran = Option.match(product.version, { onNone: () => Function.constFalse, onSome: (version) => Record.has(version) });
+    const configs = yield* Effect.filter(yield* PreferencesFolder.files(product, '*/.runConfig'), (file) => Effect.map(Effect.flatMap(files.readFileString(file), Schema.decodeEffect(RunConfig)), ran));
     return yield* Effect.forEach(configs, (file) => Effect.map(Effect.flatMap(files.readFileString(path.join(path.dirname(file), 'Adobe Illustrator Prefs')), Schema.decodeEffect(Prefs)), ({ plugin }) => ({ folder: path.dirname(file), plugin })));
 });
 

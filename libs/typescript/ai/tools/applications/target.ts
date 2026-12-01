@@ -192,7 +192,7 @@ const attach =
                     AutomationClient.use(({ running }) => SubscriptionRef.get(running)),
                     (listed) =>
                         retarget((target) => {
-                            const attached = Option.isNone(row.claim) ? HashSet.add(target.attached, row.url.href) : target.attached;
+                            const attached = Option.isNone(row.drivenBy) ? HashSet.add(target.attached, row.url.href) : target.attached;
                             return { named: Option.some(row.url.href), attached, seen: new State({ ...target, attached }).see(listed) };
                         }),
                 ),
@@ -262,9 +262,9 @@ const current = Effect.gen(function* () {
             onNone: () => 'not running',
             onSome: Instance.State.matchOrElse({ failed: ({ failure }) => failure.message }, ({ _tag }) => _tag),
         });
-        const driven = Record.filter(listed, ({ claim }) => Option.isNone(claim));
+        const own = Record.filter(listed, ({ drivenBy }) => Option.isNone(drivenBy));
         const shown = rows.filter(({ state }) => Instance.State.matchOrElse(state, { running: ({ windows, statusItems }) => windows.some(Struct.get('presented')) || Option.exists(Option.flatMap(Option.fromUndefinedOr(statusItems), Result.getSuccess), Number.isGreaterThan(0)) }, Function.constFalse));
-        const [shownNames, rest] = Array.splitAt(Array.dedupe(shown.flatMap(({ url }) => Option.toArray(Record.get(driven, url.href))).map(Struct.get('name'))), 5);
+        const [shownNames, rest] = Array.splitAt(Array.dedupe(shown.flatMap(({ url }) => Option.toArray(Record.get(own, url.href))).map(Struct.get('name'))), 5);
         const names = Array.isReadonlyArrayEmpty(rest) ? shownNames : [...shownNames, Report.format.count(rest.length, { other: 'more' })];
         const report = Option.match(last, {
             onNone: () => new Report({ rows: [new Row({ head: ['no target'], call: open('<name>') }), ...(Array.isReadonlyArrayEmpty(names) ? [] : [new Row({ head: ['showing'], value: Report.format.list(names) })])] }),

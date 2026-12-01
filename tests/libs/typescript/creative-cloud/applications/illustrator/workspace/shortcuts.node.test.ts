@@ -8,7 +8,7 @@ import { Array, Effect, Option, Tuple } from 'effect';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FIXTURES = fileURLToPath(new URL('../fixtures/', import.meta.url));
-const ILLUSTRATOR = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Illustrator (Beta)/Adobe Illustrator.app/`), channel: 'beta', version: '31.1.0' } as const;
+const ILLUSTRATOR = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Illustrator (Beta)/Adobe Illustrator.app/`), channel: Option.some('beta' as const), version: Option.some('31.1.0') } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

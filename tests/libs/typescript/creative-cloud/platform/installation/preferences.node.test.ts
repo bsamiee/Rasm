@@ -2,7 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { PreferencesFolder } from '@rasm/creative-cloud-installation/preferences.node';
-import { Effect, FileSystem, Path } from 'effect';
+import { Effect, FileSystem, Option, Path } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ const found = Effect.fnUntraced(
         const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const folder = yield* files.makeTempDirectoryScoped();
         yield* Effect.forEach(WRITTEN, (file) => Effect.andThen(files.makeDirectory(path.dirname(path.join(folder, file)), { recursive: true }), files.writeFileString(path.join(folder, file), '{}')), { discard: true });
-        const listed = yield* Effect.provideService(PreferencesFolder.files({ url: pathToFileURL(`/Applications/${bundle}/`), channel }, '*/.runConfig'), PreferencesFolder, folder);
+        const listed = yield* Effect.provideService(PreferencesFolder.files({ url: pathToFileURL(`/Applications/${bundle}/`), channel: Option.some(channel) }, '*/.runConfig'), PreferencesFolder, folder);
         return listed.map((file) => path.relative(folder, file));
     },
     Effect.scoped,
