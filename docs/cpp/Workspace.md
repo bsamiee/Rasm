@@ -170,6 +170,7 @@ Every finding fails its run, and `.config/.clang-tidy` states each check, option
 ## [08]-[TESTS]
 
 `tests/support/cpp/tests.cmake` declares the test kinds a suite adds:
+- `add_catch_tests` links a suite's units to Catch2 and registers each test case with CTest under label `catch`
 - `add_reject_tests` compiles each case expecting a refusal, reading its object's command from `compile_commands.json` in `reject.cmake` under `cmake -P`
 - `add_fuzz_test` links a harness against libFuzzer under `fuzz` alone, running it over its corpus for `RUNS` inputs
 - Other workflows compile a harness's sources as an object library, which `lint` reads

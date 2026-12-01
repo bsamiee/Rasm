@@ -1,5 +1,14 @@
 # --- [CTEST] ----------------------------------------------------------------------------
 
+# --- [CATCH_TESTS]
+
+function(add_catch_tests name)
+    cmake_parse_arguments(PARSE_ARGV 1 catch "" "" "SOURCES;LIBRARIES")
+    add_executable(${name} ${catch_SOURCES})
+    target_link_libraries(${name} PRIVATE ${catch_LIBRARIES} Catch2::Catch2WithMain)
+    cmake_language(CALL catch_discover_tests ${name} PROPERTIES LABELS catch)
+endfunction()
+
 # --- [REJECT_TESTS]
 
 function(add_reject_tests name)
