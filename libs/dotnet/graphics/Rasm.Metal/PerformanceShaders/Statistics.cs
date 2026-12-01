@@ -183,7 +183,7 @@ internal static class Statistics {
     private static IO<Unit> Rank(Target target, LuminanceSamples samples, Seq<float> ranks) =>
         (from levels in target.Scratch
          from sampled in target.Scope.Dispatch(samples, levels, [target.Source])
-         from ranked in target.Scope.Execute(new Quantiles(target.Extent, ranks), [levels], [target.Destination])
+         from ranked in Sorting.Ranked(target.Scope, ranks, target.Extent, levels, target.Destination)
          select ranked).Bracket();
 
     private static IO<Unit> Meter(Target target, Metering meter, Gamut working) {
@@ -193,7 +193,7 @@ internal static class Statistics {
             from bounds in target.Scope.Scratch(Bounds)
             from weighted in target.Scratch
             from sampled in target.Scope.Dispatch(Luminance(Region(window), working), levels, [target.Source])
-            from ranked in target.Scope.Execute(new Quantiles(target.Extent, [meter.Low, meter.High]), [levels], [bounds])
+            from ranked in Sorting.Ranked(target.Scope, [meter.Low, meter.High], target.Extent, levels, bounds)
             from metered in target.Scope.Dispatch(
                 new MeteringSamples { Center = Region(Rectangle.Inflate(window, -window.Width / 4, -window.Height / 4)), Border = 1f - meter.Center, Floor = FrameStatistic.Floor },
                 weighted, [levels, bounds])

@@ -292,7 +292,7 @@ internal static class Filters {
             from slabs in target.Scope.Scratch(lattice.Grid, 2 * slices)
             from cells in target.Scope.Scratch(lattice.Grid)
             from logged in target.Scope.Dispatch(Statistics.Luminance(Statistics.Region(target.Extent), tone.Working) with { Logarithmic = true.Flag, Stored = true.Flag }, levels, [target.Source])
-            from bounded in target.Scope.Execute(new Quantiles(target.Extent, [0f, 1f]), [levels], [range])
+            from bounded in Sorting.Ranked(target.Scope, [0f, 1f], target.Extent, levels, range)
             from placed in target.Scope.Dispatch(new ToneStops { Spacing = SliceSpacing, Slices = slices }, stops, [target.Source, levels, range])
             from splatted in target.Scope.Execute(lattice, [stops], sums.Map(static image => (MPSImage)image))
             from layered in toSeq(sums.Take(slices / 2).Index()).TraverseM(pair =>
