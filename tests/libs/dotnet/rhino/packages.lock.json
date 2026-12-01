@@ -271,7 +271,8 @@
           "SuperLinq": "[6.5.0, )",
           "Thinktecture.Runtime.Extensions": "[10.6.0, )",
           "UUIDNext": "[4.2.4, )",
-          "UnitsNet": "[6.0.0-pre021, )"
+          "UnitsNet": "[6.0.0-pre021, )",
+          "Wacton.Unicolour": "[8.0.0, )"
         }
       },
       "rasm.rhino": {
@@ -1121,7 +1122,8 @@
           "SuperLinq": "[6.5.0, )",
           "Thinktecture.Runtime.Extensions": "[10.6.0, )",
           "UUIDNext": "[4.2.4, )",
-          "UnitsNet": "[6.0.0-pre021, )"
+          "UnitsNet": "[6.0.0-pre021, )",
+          "Wacton.Unicolour": "[8.0.0, )"
         }
       },
       "rasm.rhino": {
