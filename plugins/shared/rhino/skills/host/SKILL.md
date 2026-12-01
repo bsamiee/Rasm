@@ -66,16 +66,17 @@ Rhino runs plug-ins on its bundled .NET under the hardened runtime, and each rou
 `debugger` tools load through ToolSearch as `mcp__plugin_tool_debugger__<tool>`, and a plug-in session runs in order:
 1. `nx install <project> -c debug` installs an unoptimized build where Rhino loads it, before the launch
 2. `create_debug_session` takes `language` `dotnet`, then `attach_to_process` takes `processId` `<pid>` and `stopOnEntry` false
-3. `set_breakpoint` takes `file` as the repository path and `line`, and reads `verified` false until the module loads
+3. `set_breakpoint` takes `file` as the path below the repository root and `line`, and reads `verified` false until the module loads
 4. `run_csharp` loads the plug-in with `PlugIn.LoadPlugIn(<guid>)` and starts the code under test on a worker through `Task.Run`
 5. `wait_for_stop` returns frames and locals, and `get_stack_trace`, `get_local_variables`, and `evaluate_expression` read the stop
 6. `continue_execution`, `detach_from_process`, and `close_debug_session` leave Rhino running
 
 Plug-in sessions follow runtime rules:
 - Products put a `<Name>.rhp` shell without product code or symbols in Rhino's context and run `lib/<Name>.dll` in their own load context
-- Rasm assemblies embed their PDB with repository paths and sources, so breakpoints bind with no `sourceFileMap`
+- Rasm assemblies embed their PDB and sources, and every build writes `/_/` in place of the repository root (`ContinuousIntegrationBuild`)
 - Breakpoints bind in the first loaded module holding their line, so library code each plug-in copies stops in the first plug-in alone
-- CI builds set `ContinuousIntegrationBuild`, which writes `/_/` in place of the repository root, and take a `sourceFileMap` from `/_/` to it
+- `netcoredbg` reads no `sourceFileMap` and binds an absolute path to a document of that exact path alone, so a host path misses `/_/`
+- Relative paths bind by suffix against each loaded document, and an attach session passes a relative `file` to `netcoredbg` unchecked
 - Debug builds stop at breakpoints with locals readable, loaded before the attach or after it, plug-ins Rhino loads at startup included
 - Release modules loading after attach run unoptimized and stop, while Release modules loaded before attach never stop, `verified` true included
 - `attach` ignores `justMyCode`, so Just My Code stays on and treats optimized code as foreign
