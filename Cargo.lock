@@ -7102,10 +7102,11 @@ name = "mcp-muxer-tests"
 version = "0.0.0"
 dependencies = [
  "backon",
- "claims",
+ "camino",
  "clap",
  "fs-err",
  "futures",
+ "http",
  "jiff 1.0.3",
  "mcp-muxer",
  "nix 0.32.0",
@@ -7114,6 +7115,7 @@ dependencies = [
  "rasm-cli",
  "rasm-telemetry",
  "rasm-testing",
+ "reqwest",
  "rmcp",
  "rstest",
  "schemars 1.2.3",
@@ -7121,9 +7123,11 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "sysinfo",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
 ]
 
 [[package]]
@@ -11521,6 +11525,7 @@ dependencies = [
  "pin-project-lite",
  "process-wrap 10.0.2",
  "rand 0.10.4",
+ "reqwest",
  "rmcp-macros",
  "schemars 1.2.3",
  "serde",

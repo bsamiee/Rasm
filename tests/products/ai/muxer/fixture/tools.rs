@@ -13,7 +13,7 @@ use rmcp::model::{
     ListToolsResult, PaginatedRequestParams, ProgressNotificationParam, ProtocolVersion, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
-use rmcp::{ErrorData, RoleServer, ServerHandler, tool, tool_router};
+use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceError, tool, tool_router};
 use tokio::time;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -73,7 +73,10 @@ impl Fixture {
         let answered = match (responses.and_then(|mut responses| responses.remove(KEY)), modern) {
             (Some(response), _) => serde_path_to_error::deserialize::<_, ElicitResult>(response).map_err(|error| failed(&error))?,
             (None, true) => return Ok(InputRequiredResult::from_input_requests(BTreeMap::from([(KEY.to_owned(), InputRequest::Elicitation(ElicitRequest::new(asked)))])).into()),
-            (None, false) => context.peer.create_elicitation(asked).await.map_err(|error| failed(&error))?,
+            (None, false) => context.peer.create_elicitation(asked).await.map_err(|error| match error {
+                ServiceError::McpError(refused) => refused,
+                other => failed(&other),
+            })?,
         };
         let text = match (answered.action, answered.content) {
             (ElicitationAction::Accept, Some(content)) => serde_path_to_error::deserialize::<_, Answer>(content).map(|Answer { answer }| answer).map_err(|error| failed(&error))?,

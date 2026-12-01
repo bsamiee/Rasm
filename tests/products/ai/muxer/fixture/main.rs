@@ -22,10 +22,8 @@ use self::tools::{Fixture, Speaks};
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
-#[command(about = "Stdio MCP server with settable protocol versions, start delay, start failure, progress, input requests, unread requests, and time past end of input")]
+#[command(about = "Stdio MCP server with settable protocol versions, start failure, progress, input requests, unread requests, and time past end of input")]
 struct Arguments {
-    #[arg(long, value_name = "DURATION", default_value = "0s", value_parser = |text: &str| SpanParser::new().parse_unsigned_duration(text), help = "Time before the server reads its first message")]
-    start_delay: Duration,
     #[arg(long, help = "Exit with status 7 before serving, after one event on standard error")]
     fail_start: bool,
     #[arg(long, value_enum, default_value_t, help = "Protocol versions the server answers")]
@@ -45,13 +43,12 @@ fn main() -> ExitCode {
         io::stderr,
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),
-        async |Invocation { args: Arguments { start_delay, fail_start, speaks, linger }, executable: _, styles: _, folders: _, filter: _, parent: _, settings: _, export: _ }| {
+        async |Invocation { args: Arguments { fail_start, speaks, linger }, executable: _, styles: _, folders: _, filter: _, parent: _, settings: _, export: _ }| {
             let mut signals = rasm_cli::signals()?;
             if fail_start {
                 tracing::error!("fixture refuses to start");
                 return Ok::<_, NEVec<CommandError>>(ExitCode::from(7));
             }
-            time::sleep(start_delay).await;
             let fixture = Fixture::new(speaks);
             let running = match fixture.serve(rmcp::transport::stdio()).await {
                 Ok(running) => running,
