@@ -1,8 +1,11 @@
 import type { Table, Verdict } from '@rasm/agent-policy/policy';
 import { Call } from '@rasm/agent-report';
 import { tasks as projectGraph } from '@rasm/nx/project-graph';
+import type { Shell } from '@rasm/shell';
+import type { Dialect } from '@rasm/shell/dialect';
 import type { Invocation } from '@rasm/shell/invocation';
 import { Array, Effect, FileSystem, Function, Match, Option, Path, Predicate, Record, Schema, String } from 'effect';
+import { CommandLine } from 'effect/process';
 import type { Word } from 'sh-syntax';
 import { covers, execute } from '#/rules/rule';
 
@@ -235,12 +238,74 @@ const routeStep = Effect.fnUntraced(function* (invocation: Invocation, steps: St
                 ),
             );
             const missing = passed.filter((word) => !located.includes(path.resolve(root, word)));
-            const mode = fixes && Array.isReadonlyArrayNonEmpty(invocation.writes) ? 'fix' : 'check';
+            const mode = fixes && invocation.operands.some(({ roles }) => roles.includes('write')) ? 'fix' : 'check';
             const planned = Array.isReadonlyArrayNonEmpty(missing) && (yield* plansFiles(step, mode, files, cwd));
             return planned ? [{ subject: invocation.label, deny: `runs without ${missing.join(', ')}`, next: new Call({ tool: 'Bash', given: { command: ['hk', mode, '--step', step, ...files].join(' ') } }) }] : [];
         }),
     );
     return [...rewrites, ...denials.flat()];
+});
+const readLauncher = Effect.fnUntraced(function* (tidy: Invocation, row: Row, graph: Graph, shell: Shell['Service'], dialect: Dialect) {
+    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+    const folder = folderOf(graph, path, row);
+    const scripts = yield* Effect.forEach(row.runs._tag === 'Commands' ? row.runs.lines : [], (line) => shell.read(line, { dialect, cwd: folder }));
+    const commands = (yield* Effect.forEach(scripts, ({ invocations }) => invocations)).flat();
+    const list = (flag: string) => Array.getSomes(commands.flatMap((command) => command.values(flag)).map(({ text }) => text));
+    const launchers = list('-D')
+        .map((define) => define.slice(define.indexOf('=') + 1).split(';'))
+        .filter(([program = '']) => tidy.runs(path.basename(program)));
+    const launched = (yield* Effect.forEach(launchers, (words) => Effect.flatMap(shell.script(dialect)`${words}`, ({ invocations }) => invocations))).flat();
+    const configs = yield* locate(
+        launched.flatMap((launcher) => launcher.values('--config-file')),
+        folder,
+        graph.root,
+    );
+    const databases = Array.dedupe(list('--build').map((tree) => path.resolve(folder, tree, 'compile_commands.json')));
+    return {
+        configs: Array.dedupe(Array.getSomes(configs.map(({ file }) => file))),
+        switches: Array.dedupe(Array.getSomes(launched.flatMap(({ flags }) => flags.filter(({ flag }) => flag.arity === 'none')).map(({ spelled }) => spelled.text))),
+        databases,
+        built: yield* Effect.filter(databases, (database) => Effect.orElseSucceed(fs.exists(database), () => false)),
+    };
+});
+const routeUnits = Effect.fnUntraced(function* (tidy: Invocation, graph: Graph, cwd: string, shell: Shell['Service'], dialect: Dialect) {
+    const path = yield* Path.Path;
+    const operands = tidy.operands.filter(({ word }) => !tidy.rest.includes(word));
+    const [sources, settings, builds] = yield* Effect.all([
+        locate(
+            operands.map(({ word }) => word),
+            cwd,
+            graph.root,
+        ),
+        locate(tidy.values('--config-file'), cwd, graph.root),
+        locate(tidy.values('-p'), cwd, graph.root),
+    ]);
+    const filesOf = (words: typeof sources) => Array.getSomes(words.map(({ file }) => file));
+    const isKnown = (words: typeof sources) => words.every(({ word }) => Option.isSome(word.text));
+    const [units, named, folders] = [filesOf(sources), filesOf(settings), filesOf(builds)];
+    const fixed = tidy.words.some((word) => word.spells('--'));
+    const flags = tidy.flags.map(({ flag, spelled, values }) => ({ flag, words: Option.getOrElse(Option.all([spelled, ...values.filter(({ node }) => Option.isSome(node))].map(({ text }) => text)), Array.empty<string>) }));
+    const verb = operands.some(({ roles }) => roles.includes('write')) ? 'fix' : 'check';
+    const owners = Array.dedupe(units.flatMap((unit) => Option.toArray(graph.owner(unit))));
+    const rows = owners.flatMap((owner) => Option.toArray(Option.all({ launch: Option.fromNullishOr(graph.tasks.get(`${owner}:fix--${tidy.label}`)), target: Option.fromNullishOr(graph.tasks.get(`${owner}:${verb}--${tidy.label}`)) })));
+    const denials = yield* Effect.forEach(
+        rows,
+        Effect.fnUntraced(function* ({ launch, target }) {
+            const { configs, switches, databases, built } = yield* readLauncher(tidy, launch, graph, shell, dialect);
+            const configured = !isKnown(settings) || Array.isReadonlyArrayEmpty(configs) || configs.some((config) => named.includes(config));
+            const compiled = !fixed && (isKnown(builds) ? Array.cartesian(built, folders).some(([database, folder]) => covers(path, path.dirname(database), folder)) : Array.isReadonlyArrayNonEmpty(built));
+            const missing = [...(configured ? [] : Array.take(configs, 1)), ...(compiled ? [] : databases)].map((file) => path.relative(cwd, file));
+            const config = Array.take(configs, 1).map((file) => `--config-file=${path.relative(cwd, file)}`);
+            const kept = flags.filter(({ flag }) => !flag.spells('-p', '--config', '--config-file', ...switches)).flatMap(({ words }) => words);
+            const owned = units.filter((unit) => Option.contains(graph.owner(unit), target.project)).map((unit) => path.relative(cwd, unit));
+            const command = Array.match(built, {
+                onEmpty: () => restate(graph, [target], [], false),
+                onNonEmpty: ([database]) => [tidy.label, ...switches, ...config, '-p', path.relative(cwd, path.dirname(database)) || '.', ...kept, ...owned],
+            });
+            return Array.isReadonlyArrayEmpty(missing) ? [] : [{ subject: tidy.label, deny: `runs without ${missing.join(', ')}`, next: new Call({ tool: 'Bash', given: { command: CommandLine.display(command) } }) }];
+        }),
+    );
+    return denials.flat();
 });
 const resolveCrates = Effect.fnUntraced(function* (cargo: Invocation, cwd: string) {
     const path = yield* Path.Path;
@@ -373,24 +438,10 @@ const tasks: Table = {
     },
     'clang-tidy.target': {
         program: 'clang-tidy',
-        decide: Effect.fnUntraced(function* (tidy, call) {
-            const cwd = Option.getOrElse(tidy.cwd, Function.constant(call.cwd));
+        decide: Effect.fnUntraced(function* (tidy, { cwd: folder, shell, script }) {
+            const cwd = Option.getOrElse(tidy.cwd, Function.constant(folder));
             const graph = Array.isReadonlyArrayNonEmpty(tidy.operands) ? yield* readGraph(cwd) : Option.none();
-            const target = `${Array.isReadonlyArrayEmpty(tidy.writes) ? 'check' : 'fix'}--${Option.getOrElse(tidy.name, Function.constant(''))}`;
-            const refusals = yield* Effect.forEach(
-                Option.toArray(graph),
-                Effect.fnUntraced(function* (found) {
-                    const operands = yield* locate(
-                        tidy.operands.map(({ word }) => word),
-                        cwd,
-                        found.root,
-                    );
-                    const owners = Array.dedupe(Array.getSomes(operands.map(({ file }) => Option.flatMap(file, found.owner))));
-                    const rows = owners.flatMap((owner) => Array.fromNullishOr(found.tasks.get(`${owner}:${target}`)));
-                    return Array.isArrayNonEmpty(rows) ? [{ subject: tidy.label, deny: `skips the configuration ${target} passes`, next: new Call({ tool: 'Bash', given: { command: restate(found, rows, [], false).join(' ') } }) }] : [];
-                }),
-            );
-            return refusals.flat();
+            return yield* Option.match(graph, { onNone: () => Effect.succeed<readonly Verdict<'Shell'>[]>([]), onSome: (found) => routeUnits(tidy, found, cwd, shell, script.dialect) });
         }),
     },
     'pulumi.deploy': {
