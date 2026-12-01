@@ -21,7 +21,7 @@ backon                             = { workspace = true }
 futures                            = { workspace = true }
 tokio                              = { workspace = true }
 tokio-util                         = { workspace = true }
-tower                              = { workspace = true }
+moka                               = { workspace = true }
 nonempty-collections               = { workspace = true }
 dirs                               = { workspace = true }
 which                              = { workspace = true }

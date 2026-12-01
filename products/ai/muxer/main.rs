@@ -1,29 +1,33 @@
-#![feature(default_field_values, error_reporter, lock_value_accessors, nonpoison_mutex, sync_nonpoison)]
+#![feature(default_field_values, error_reporter, lock_value_accessors, nonpoison_mutex, sync_nonpoison, try_blocks_heterogeneous)]
 #![cfg_attr(windows, feature(windows_by_handle))]
 
+use core::net::SocketAddr;
 use core::time::Duration;
 use std::collections::BTreeMap;
 use std::error::Report;
-use std::io;
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{self, ExitCode};
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
+use std::{io, panic};
 
 use axum::Router;
+use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::response::{IntoResponse as _, Json, Response};
 use axum::routing::get;
 use backon::ExponentialBuilder;
 use clap::Parser;
-use http::StatusCode;
+use futures::future::join_all;
+use futures::{FutureExt as _, StreamExt as _, stream};
+use http::Method;
 use http::uri::Authority;
 use jiff::Timestamp;
-use jiff::fmt::friendly::SpanParser;
+use jiff::fmt::friendly::{SpanParser, SpanPrinter};
+use moka::future::Cache;
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
 use opentelemetry::global;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use rasm_cli::{CommandError, Invocation};
+use rasm_cli::{CommandError, CommandOperation, Invocation};
 use rasm_http::HttpError;
 use rasm_mcp::{Connection, Forward, IdleTimeout, Liveness, Policy, Proxy, Status};
 use rasm_telemetry::metrics;
@@ -33,19 +37,14 @@ use rmcp::transport::streamable_http_server::session::local::LocalSessionManager
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Serialize;
 use tokio::runtime::Builder;
-use tokio::sync::watch;
+use tokio::task;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
-use tower::ServiceExt as _;
 use tracing::Instrument as _;
 use tracing_subscriber::layer::Identity;
 
-use self::command::{Binary, Command, Spawned};
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Served = StreamableHttpService<Connection<Forward>, LocalSessionManager>;
+use self::command::{Binary, Command, DIRECTORY, Launch};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -58,44 +57,49 @@ const IDLE: IdleTimeout = IdleTimeout { ratio: 300, floor: Duration::from_mins(1
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Parser)]
-#[command(version, about = "Serves each stdio MCP server over Streamable HTTP from one process every agent session shares", long_about = None)]
-#[command(after_help = "A request path names the program and its arguments, one percent-encoded segment each, and its query names each variable the server receives.\n\
-Requests naming the same program, arguments, variables, and directory share one server process, which runs in the directory the mcp-muxer-directory header names, else the home folder.\n\
+#[command(version, about, long_about = None)]
+#[command(after_help = format!("A request path names the program and its arguments, one percent-encoded segment each, and its query names each variable the server receives.\n\
+Requests naming the same program, arguments, variables, and directory share one server process, which runs in the directory the {DIRECTORY} header names, else the home folder.\n\
 A server starts on the first request it gets, in the variables a login of the user's account yields under the declared ones.\n\
-A server stops once it has been idle for 300 times its start cost between 1m and 2h.\n\
 The daemon replaces a server once its program resolves to another file and no call is in flight, and exits for the service manager to restart it once its own executable changes.\n\
-GET / prints the daemon state as JSON.")]
+GET / prints the daemon state as JSON."))]
 struct Cli {
-    #[arg(long, value_name = "HOST[:PORT]", default_value_t = Authority::from_static("127.0.0.1"), help = "Address the daemon listens on, port 7492 unless stated")]
+    #[arg(long, value_name = "HOST[:PORT]", default_value_t = Authority::from_static("127.0.0.1"), help = format!("Address the daemon listens on, port {PORT} unless stated"))]
     listen: Authority,
     #[arg(long, value_name = "DURATION", value_parser = |text: &str| SpanParser::new().parse_unsigned_duration(text))]
-    #[arg(help = "Time a server stays up after its last call, default 300 times its start cost between 1m and 2h")]
+    #[arg(help = format!(
+        "Time a server stays up after its last call, default {} times its start cost between {} and {}",
+        IDLE.ratio,
+        SpanPrinter::new().unsigned_duration_to_string(&IDLE.floor),
+        SpanPrinter::new().unsigned_duration_to_string(&IDLE.ceiling),
+    ))]
     idle: Option<Duration>,
 }
 
-#[derive(derive_more::Debug, Clone)]
+#[derive(derive_more::Debug)]
 struct Instance {
     proxy: Proxy,
     #[debug(skip)]
-    served: Served,
+    http: StreamableHttpService<Connection<Forward>, LocalSessionManager>,
+    launch: Arc<Mutex<Launch>>,
 }
 
 #[derive(Debug, Serialize)]
-struct Snapshot {
+struct Snapshot<'listed> {
     pid: u32,
     started: Timestamp,
     memory: Option<u64>,
-    servers: Vec<Server>,
+    servers: Vec<Server<'listed>>,
 }
 
 #[derive(Debug, Serialize)]
-struct Server {
+struct Server<'listed> {
     #[serde(flatten)]
-    command: Command,
+    command: &'listed Command,
     #[serde(flatten)]
     status: Status,
     #[serde(flatten)]
-    spawned: Spawned,
+    launch: Launch,
     memory: Option<u64>,
 }
 
@@ -107,8 +111,8 @@ enum MuxerError {
     Entry(#[from] CommandError),
     #[error(transparent)]
     Http(HttpError<io::Error>),
-    #[error("cannot read this executable")]
-    Executable { source: io::Error },
+    #[error("platform names no home folder")]
+    Home,
 }
 
 impl From<MuxerError> for sysexits::ExitCode {
@@ -116,22 +120,24 @@ impl From<MuxerError> for sysexits::ExitCode {
         match value {
             MuxerError::Entry(error) => error.into(),
             MuxerError::Http(error) => error.into(),
-            MuxerError::Executable { source } => source.into(),
+            MuxerError::Home => Self::Config,
         }
     }
+}
+
+impl From<MuxerError> for NEVec<MuxerError> {
+    fn from(value: MuxerError) -> Self { Self::new(value) }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(derive_more::Debug)]
 struct Daemon {
-    bound: core::net::SocketAddr,
-    home: PathBuf,
-    idle: Option<Duration>,
-    executable: (PathBuf, Binary),
+    bound: SocketAddr,
+    policy: Policy,
+    build: Binary,
     started: Timestamp,
-    instances: tokio::sync::Mutex<BTreeMap<Command, Instance>>,
-    servers: watch::Sender<BTreeMap<Command, Spawned>>,
+    instances: Cache<Command, Arc<Instance>>,
     #[debug(skip)]
     memory: Option<Box<dyn Fn() -> BTreeMap<u32, u64> + Send + Sync>>,
     checked: Mutex<Instant>,
@@ -140,62 +146,68 @@ struct Daemon {
 }
 
 impl Daemon {
-    async fn instance(&self, command: Command) -> Instance {
-        let mut instances = self.instances.lock().await;
-        if let Some(held) = instances.get(&command) {
-            return held.clone();
-        }
-        let policy = Policy {
-            client: Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")),
-            root: command.directory.clone(),
-            restart: ExponentialBuilder::new().with_min_delay(Duration::from_secs(1)).with_max_delay(Duration::from_mins(5)).without_max_times(),
-            handshake: Duration::from_secs(30),
-            liveness: Some(Liveness { quiet: Duration::from_mins(2), grace: Duration::from_mins(1) }),
-            idle: self.idle.map_or(IDLE, |idle| IdleTimeout { ratio: 0, floor: idle, ceiling: idle }),
+    async fn instance(&self, command: &Command) -> Arc<Instance> {
+        let created = async {
+            let proxy = Proxy::new(Policy { root: command.directory.clone(), ..self.policy.clone() }).await;
+            let launch = Arc::<Mutex<Launch>>::default();
+            let span = tracing::info_span!(parent: None, "server", program = %command.program.display(), directory = %command.directory.display());
+            let server = command.clone();
+            let record = Arc::clone(&launch);
+            drop(self.tasks.spawn(proxy.clone().run(move |stop| command::start(server.clone(), Arc::clone(&record), stop)).instrument(span)));
+            let http = proxy.http(self.bound, StreamableHttpServerConfig::default());
+            Arc::new(Instance { proxy, http, launch })
         };
-        let proxy = Proxy::new(policy).await;
-        let span = tracing::info_span!(parent: None, "server", program = %command.program.display(), directory = %command.directory.display());
-        drop(self.tasks.spawn(proxy.clone().run(command::connect(command.clone(), self.servers.clone())).instrument(span)));
-        let served = proxy.http(self.bound, StreamableHttpServerConfig::default());
-        let instance = Instance { proxy, served };
-        instances.insert(command, instance.clone());
+        let instance = self.instances.get_with_by_ref(command, created).await;
+        if self.tasks.is_closed() {
+            let proxy = instance.proxy.clone();
+            drop(self.tasks.spawn(async move { proxy.stop().await }));
+        }
         instance
     }
 
-    async fn check(&self, command: &Command, proxy: &Proxy) {
-        let due = self.checked.with_mut(|checked| (checked.elapsed() >= CHECK).then(|| *checked = Instant::now()).is_some());
-        if !due {
-            return;
-        }
-        if command::moved(command, &self.servers).await {
-            tracing::info!(program = %command.program.display(), "server program resolves to another file, server replaced");
-            proxy.replace();
-        }
-        let (path, held) = &self.executable;
-        if Binary::read(path).is_ok_and(|current| current != *held) {
-            tracing::info!("executable replaced, exiting for the service manager to start the new build");
-            self.superseded.cancel();
+    fn check(self: &Arc<Self>) {
+        let due = self.checked.with_mut(|checked| {
+            let due = checked.elapsed() >= CHECK;
+            if due {
+                *checked = Instant::now();
+            }
+            due
+        });
+        if due {
+            drop(self.tasks.spawn(Arc::clone(self).sweep()));
         }
     }
 
-    async fn snapshot(&self) -> Snapshot {
-        let (own, spawned) = (std::process::id(), self.servers.borrow().clone());
-        let readings = self.memory.as_ref().map_or_default(|read| read());
-        let memory = |pid: Option<u32>| pid.and_then(|pid| readings.get(&pid).copied());
-        let instances = Vec::from_iter(self.instances.lock().await.iter().map(|(command, instance)| (command.clone(), instance.proxy.status())));
-        let servers = instances.into_iter().map(|(command, status)| {
-            let spawned = spawned.get(&command).cloned().unwrap_or_default();
-            let used = memory(spawned.pid);
-            Server { command, status, spawned, memory: used }
+    async fn sweep(self: Arc<Self>) {
+        let servers = stream::iter(self.instances.iter()).for_each_concurrent(None, async |(command, instance)| {
+            let Launch { binary: Some(held), pid: _, search } = instance.launch.get_cloned() else { return };
+            match command::locate(command.program.clone(), search, command.directory.clone()).await {
+                Ok(found) if found != held => {
+                    tracing::info!(program = %command.program.display(), "server program resolves to another file, server replaced");
+                    instance.proxy.replace();
+                }
+                Ok(_) => {}
+                Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), program = %command.program.display(), "server program unread"),
+            }
         });
-        Snapshot { pid: own, started: self.started, memory: memory(Some(own)), servers: servers.collect() }
+        let path = self.build.path.clone();
+        let executable = task::spawn_blocking(move || Binary::read(path)).map(|read| read.unwrap_or_else(|error| panic::resume_unwind(error.into_panic())));
+        let ((), current) = tokio::join!(servers, executable);
+        match current {
+            Ok(current) if current != self.build => {
+                tracing::info!("executable replaced, exiting for the service manager to start the new build");
+                self.superseded.cancel();
+            }
+            Ok(_) => {}
+            Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "executable unread"),
+        }
     }
 }
 
 impl rasm_http::Service for Daemon {
     type Error = io::Error;
 
-    fn router(self: Arc<Self>, _: CancellationToken) -> Router { Router::new().route("/", get(snapshot)).fallback(routed).with_state(self) }
+    fn router(self: Arc<Self>, stopping: CancellationToken) -> Router { Router::new().route("/", get(snapshot)).fallback(forward).with_state(Routes { daemon: self, stopping }) }
 
     async fn lifetime(&self, stopping: CancellationToken) -> io::Result<()> {
         tokio::select! {
@@ -206,58 +218,81 @@ impl rasm_http::Service for Daemon {
     }
 
     async fn drain(&self) -> io::Result<()> {
-        let instances = Vec::from_iter(self.instances.lock().await.values().map(|instance| instance.proxy.clone()));
-        futures::future::join_all(instances.iter().map(Proxy::stop)).await;
         self.tasks.close();
+        let instances = Vec::from_iter(self.instances.iter());
+        join_all(instances.iter().map(|(_, instance)| instance.proxy.stop())).await;
         self.tasks.wait().await;
         Ok(())
     }
 }
 
+#[derive(Debug, Clone)]
+struct Routes {
+    daemon: Arc<Daemon>,
+    stopping: CancellationToken,
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn snapshot(State(daemon): State<Arc<Daemon>>) -> Json<Snapshot> { Json(daemon.snapshot().await) }
+async fn snapshot(State(Routes { daemon, stopping: _ }): State<Routes>) -> Response {
+    let mut instances = Vec::from_iter(daemon.instances.iter());
+    instances.sort_by(|(left, _), (right, _)| left.cmp(right));
+    let readings = daemon.memory.as_ref().map_or_default(|read| read());
+    let memory = |pid: Option<u32>| pid.and_then(|pid| readings.get(&pid).copied());
+    let servers = instances.iter().map(|(command, instance)| {
+        let launch = instance.launch.get_cloned();
+        let resident = memory(launch.pid);
+        Server { command, status: instance.proxy.status(), launch, memory: resident }
+    });
+    let own = process::id();
+    Json(Snapshot { pid: own, started: daemon.started, memory: memory(Some(own)), servers: servers.collect() }).into_response()
+}
 
-async fn routed(State(daemon): State<Arc<Daemon>>, request: Request) -> Response {
-    let (parts, body) = request.into_parts();
-    match Command::requested(&parts, &daemon.home) {
-        Ok(command) => {
-            let Instance { proxy, served } = daemon.instance(command.clone()).await;
-            daemon.check(&command, &proxy).await;
-            served.oneshot(Request::from_parts(parts, body)).await.into_response()
-        }
-        Err(refused) => (StatusCode::BAD_REQUEST, Report::new(&refused).to_string()).into_response(),
+async fn forward(State(Routes { daemon, stopping }): State<Routes>, command: Command, request: Request) -> Response {
+    let instance = daemon.instance(&command).await;
+    daemon.check();
+    let method = request.method().clone();
+    let response = instance.http.handle(request).await.map(Body::new);
+    match method {
+        Method::GET => response.map(|stream| Body::from_stream(stream.into_data_stream().take_until(stopping.cancelled_owned()))),
+        _ => response,
     }
 }
 
-async fn run(invocation: Invocation<Cli>) -> Result<ExitCode, NEVec<MuxerError>> {
-    let Invocation { args: Cli { listen, idle }, executable, styles: _, folders: _, filter: _, parent: _, settings: _, export: _ } = invocation;
-    let held = Binary::read(&executable).map_err(|source| NEVec::new(MuxerError::Executable { source }))?;
-    let home = dirs::home_dir().ok_or_else(|| NEVec::new(MuxerError::Executable { source: io::ErrorKind::NotFound.into() }))?;
-    let signals = rasm_cli::signals().map_err(|error| NEVec::new(error.into()))?;
-    let failed = |errors: NEVec<HttpError<io::Error>>| errors.into_nonempty_iter().map(MuxerError::Http).collect::<NEVec<_>>();
-    let bound = rasm_http::bind::<io::Error>([listen], PORT, BACKLOG).await.map_err(failed)?;
-    let listeners = Vec::from_iter(bound.into_iter().flat_map(|(_, listeners)| listeners));
-    let address = listeners.first().map(|(address, _)| *address).ok_or_else(|| NEVec::new(MuxerError::Executable { source: io::ErrorKind::AddrNotAvailable.into() }))?;
-    let servers = watch::Sender::<BTreeMap<Command, Spawned>>::default();
-    let (watched, own) = (servers.subscribe(), std::process::id());
-    let memory = metrics::process(&*global::meter_provider(), move || Vec::from_iter(watched.borrow().values().filter_map(|server| server.pid).chain([own])));
+async fn run(invocation: Invocation<Cli>) -> Result<(), NEVec<MuxerError>> {
+    let Invocation { args: Cli { listen, idle }, executable, .. } = invocation;
+    let build = Binary::read(executable).map_err(|source| MuxerError::Entry(CommandError::Io { operation: CommandOperation::Executable, source }))?;
+    let home = dirs::home_dir().ok_or(MuxerError::Home)?;
+    let signals = rasm_cli::signals().map_err(MuxerError::Entry)?;
+    let wrap = |errors: NEVec<HttpError<io::Error>>| errors.into_nonempty_iter().map(MuxerError::Http).collect::<NEVec<_>>();
+    let bound = rasm_http::bind::<io::Error>([listen.clone()], PORT, BACKLOG).await.map_err(wrap)?;
+    let (_, listeners) = bound.into_iter().next().ok_or(MuxerError::Http(HttpError::Resolve { authority: listen, source: None }))?;
+    let instances = Cache::<Command, Arc<Instance>>::builder().build();
+    let pids = {
+        let instances = instances.clone();
+        move || Vec::from_iter(instances.iter().filter_map(|(_, instance)| instance.launch.lock().pid).chain([process::id()]))
+    };
+    let memory = metrics::process(&*global::meter_provider(), pids).inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "process metrics unavailable"));
     let daemon = Arc::new(Daemon {
-        bound: address,
-        home,
-        idle,
-        executable: (executable, held),
+        bound: listeners.first().0,
+        policy: Policy {
+            client: Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")),
+            root: home,
+            restart: ExponentialBuilder::new().with_min_delay(Duration::from_secs(1)).with_max_delay(Duration::from_mins(5)).without_max_times(),
+            handshake: Duration::from_secs(30),
+            liveness: Some(Liveness { quiet: Duration::from_mins(2), grace: Duration::from_mins(1) }),
+            idle: idle.map_or(IDLE, |idle| IdleTimeout { ratio: 0, floor: idle, ceiling: idle }),
+        },
+        build,
         started: Timestamp::now(),
-        instances: tokio::sync::Mutex::default(),
-        servers,
-        memory: memory.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "process metrics unavailable")).ok().map(|read| Box::new(read) as Box<_>),
+        instances,
+        memory: memory.ok().map(|read| Box::new(read) as Box<_>),
         checked: Mutex::new(Instant::now()),
         superseded: CancellationToken::new(),
         tasks: TaskTracker::new(),
     });
     let accepted = async |router, stopping| rasm_http::accept(listeners.into_iter().map(|(_, listener)| listener), router, stopping).await;
-    rasm_http::serve(daemon, accepted, signals, GRACE).await.map_err(failed)?;
-    Ok(ExitCode::SUCCESS)
+    rasm_http::serve(daemon, accepted, signals, GRACE).await.map_err(wrap)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
