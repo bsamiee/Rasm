@@ -109,7 +109,7 @@ async fn idle_server_that_ignores_end_of_input_ends_on_the_terminate_signal() ->
     const ENDED: Duration = Duration::from_secs(10);
     scoped(async |isolated: &Isolated| {
         let daemon = isolated.daemon(&["--idle", "1s"], &[]).await?;
-        let running = session(Agent::default(), daemon.fixture(&["--linger", "1m"], &[])?, ClientLifecycleMode::Initialize).await?;
+        let running = time::timeout(ENDED, session(Agent::default(), daemon.fixture(&["--linger", "1m"], &[])?, ClientLifecycleMode::Initialize)).await??;
         let server = time::timeout(ENDED, whoami(&running, HOME)).await??.pid;
         assert_matches!(time::timeout(ENDED, exited(server)).await, Ok(Ok(_)), "a server idle past its period that stays a minute past end of input ends on the signal that follows");
         Ok(())
