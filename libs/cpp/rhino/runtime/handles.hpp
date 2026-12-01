@@ -127,4 +127,8 @@ private:
     std::vector<std::uint32_t> vacant_;
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto same(RasmRhinoHandle left, RasmRhinoHandle right) noexcept -> bool { return left.index == right.index && left.generation == right.generation && left.pool == right.pool; }
+
 }

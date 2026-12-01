@@ -77,9 +77,9 @@ public:
             bool exclusive,
             bool extends)
         : CRhinoDisplayConduit{std::ranges::fold_left(stages, lighting ? CSupportChannels::SC_SETUPLIGHTING : 0U, [](UINT channels, const Stage& stage) { return channels | stage.channel; })},
+          Host{list},
           state_{std::move(state)},
           lighting_{std::move(lighting)},
-          list_{list},
           space_{space},
           extends_{extends} {
         if (viewport) {
@@ -100,7 +100,6 @@ public:
 private:
     std::weak_ptr<State> state_;
     std::optional<Lighting> lighting_;
-    RasmRhinoHandle list_;
     ON::active_space space_;
     bool extends_;
 
@@ -128,7 +127,7 @@ public:
             m_pChannelAttrs->m_Lights = lighting_->lights;
         }
         if (state != nullptr && stage != stages.end()) {
-            if (const auto found = state->lists.find(list_)) {
+            if (const auto found = state->lists.find(list())) {
                 List& list = *found->get();
                 draw(list, *state, pipeline, {.port = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .inputs = 0U, .depth = stage->depth});
             }
@@ -157,17 +156,15 @@ public:
         const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
         const auto join = std::ranges::find(joins, channel, &Join::channel);
         if (state != nullptr && viewport != nullptr && m_pChannelAttrs != nullptr && join != joins.end()) {
-            m_pChannelAttrs->m_BoundingBox.Union(
-                std::ranges::fold_left(state->lists.entries() | std::views::transform([](const auto& entry) -> List& { return *entry.value.get(); }) | std::views::filter([&](const List& list) {
-                                           return std::ranges::any_of(list.hosts, [&](RasmRhinoHandle host) {
-                                               return state->hosts.find(host).transform([&](const std::unique_ptr<Host>& held) { return std::invoke(join->shows, *held, *viewport); }).value_or(false);
-                                           });
-                                       }),
-                                       ON_BoundingBox::EmptyBoundingBox,
-                                       [viewport](ON_BoundingBox joined, List& list) {
-                                           joined.Union(bounds_of(list, *viewport));
-                                           return joined;
-                                       }));
+            m_pChannelAttrs->m_BoundingBox.Union(std::ranges::fold_left(state->lists.entries() | std::views::filter([&](const auto entry) {
+                                                                            return std::ranges::any_of(hosts_of(*state, entry.handle),
+                                                                                                       [&](const auto host) { return std::invoke(join->shows, *host.value.get(), *viewport); });
+                                                                        }) | std::views::transform([](const auto entry) -> List& { return *entry.value.get(); }),
+                                                                        ON_BoundingBox::EmptyBoundingBox,
+                                                                        [viewport](ON_BoundingBox joined, List& list) {
+                                                                            joined.Union(bounds_of(list, *viewport));
+                                                                            return joined;
+                                                                        }));
         }
         return true;
     }
@@ -247,12 +244,8 @@ auto extents_of(const std::shared_ptr<State>& state) -> std::unique_ptr<CRhinoDi
 
 extern "C" RasmRhinoStatus rasm_rhino_display_conduit_add(RasmRhinoSession* _Nonnull session, RasmRhinoHandle list, const RasmRhinoConduit* _Nonnull conduit, RasmRhinoHandle* _Nonnull host) noexcept {
     const std::shared_ptr<State>& state = session->display;
-    return status_of(state->lists.find(list).and_then([&state, list, conduit](const std::shared_ptr<List>& held) {
-        return state->hosts.add([&state, list, conduit](RasmRhinoHandle) { return conduit_of(state, list, *conduit); }).transform([&held](RasmRhinoHandle added) {
-            held->hosts.push_back(added);
-            return added;
-        });
-    }),
+    return status_of(state->lists.find(list).and_then(
+                         [&state, list, conduit](const std::shared_ptr<List>&) { return state->hosts.add([&state, list, conduit](RasmRhinoHandle) { return conduit_of(state, list, *conduit); }); }),
                      *host);
 }
 

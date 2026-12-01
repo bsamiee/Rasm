@@ -1203,16 +1203,14 @@ auto accept(const State& state, unsigned int viewport, unsigned int frame) noexc
     }
 }
 
-auto shows(const State& state, const List& list, const CRhinoViewport& viewport) -> bool {
-    return std::ranges::any_of(list.hosts, [&state, &viewport](RasmRhinoHandle handle) {
-        return state.hosts.find(handle).transform([&viewport](const std::unique_ptr<Host>& host) { return host->shows(viewport); }).value_or(false);
-    });
+auto shows(const State& state, RasmRhinoHandle list, const CRhinoViewport& viewport) -> bool {
+    return std::ranges::any_of(hosts_of(state, list), [&viewport](const auto host) { return host.value.get()->shows(viewport); });
 }
 
 auto labels(State& state, List& drawing, CRhinoDisplayPipeline& pipeline, const CRhinoViewport& viewport, const View& view, Clock::time_point now, unsigned int frame) -> void {
     for (const auto entry : state.lists.entries()) {
         List& list = *entry.value.get();
-        if (&list == &drawing || shows(state, list, viewport)) {
+        if (&list == &drawing || shows(state, entry.handle, viewport)) {
             Evaluation& evaluation = prepare(list, view, now).evaluation.get();
             collect(list, evaluation, pipeline, view, now);
             evaluation.frame = frame;

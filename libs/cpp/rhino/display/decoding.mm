@@ -972,8 +972,9 @@ auto take_host(State& state, RasmRhinoHandle handle) -> std::expected<std::share
 
 auto take_list(State& state, RasmRhinoHandle handle) -> std::expected<std::shared_ptr<void>, Refusal> {
     return state.lists.find(handle).transform([](const std::shared_ptr<List>& held) { return held; }).and_then([&state, handle](std::shared_ptr<List> taken) {
-        return state.lists.remove(handle).transform([&state, &taken] {
-            for (const RasmRhinoHandle host : taken->hosts) {
+        const std::vector<RasmRhinoHandle> hosts = hosts_of(state, handle) | std::views::transform([](const auto host) { return host.handle; }) | std::ranges::to<std::vector>();
+        return state.lists.remove(handle).transform([&state, &taken, &hosts] {
+            for (const RasmRhinoHandle host : hosts) {
                 static_cast<void>(take_host(state, host).transform(&ProtectedRegion::end));
             }
             return std::shared_ptr<void>{std::move(taken)};
@@ -1039,7 +1040,6 @@ rasm_rhino_display_list_add(RasmRhinoSession* _Nonnull session, const RasmRhinoD
                                      .built = {},
                                      .evaluations = {},
                                      .images = {},
-                                     .hosts = {},
                                      .pending = std::nullopt,
                                      .interaction = {},
                                      .revision = 0U,

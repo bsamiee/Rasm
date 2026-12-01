@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <vector>
 
@@ -18,6 +19,7 @@
 #include "rhino/display/state.hpp"
 #include "rhino/runtime/callbacks.hpp"
 #include "rhino/runtime/decoding.hpp"
+#include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::display {
@@ -41,16 +43,22 @@ enum class Claim : std::uint8_t {
 
 class Host {
 public:
-    Host() = default;
+    explicit Host(RasmRhinoHandle list) noexcept
+        : list_{list} {}
     Host(const Host&) = delete("a host owns the SDK object drawing its list");
     Host(Host&&) = delete("a host owns the SDK object drawing its list");
     auto operator=(const Host&) -> Host& = delete("a host owns the SDK object drawing its list");
     auto operator=(Host&&) -> Host& = delete("a host owns the SDK object drawing its list");
     virtual ~Host() = default;
 
+    [[nodiscard]] auto list() const noexcept -> RasmRhinoHandle { return list_; }
+
     [[nodiscard]] virtual auto shows(const CRhinoViewport& viewport) const -> bool = 0;
 
     [[nodiscard]] virtual auto extends(const CRhinoViewport& viewport) const -> bool = 0;
+
+private:
+    RasmRhinoHandle list_;
 };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -287,7 +295,6 @@ struct List {
     std::vector<Built> built;
     std::vector<Evaluation> evaluations;
     std::flat_map<std::uint64_t, Image> images;
-    std::vector<RasmRhinoHandle> hosts;
     std::optional<Rows> pending;
     Interaction interaction;
     std::uint64_t revision;
@@ -324,6 +331,12 @@ inline auto visible(const ON_Color& color) -> bool { return color.FractionAlpha(
 
 inline auto style_of(const List& list [[clang::lifetimebound]], const Evaluation& evaluation, std::uint32_t style) noexcept -> const RasmRhinoStyle& {
     return list.rows.styles[evaluation.dark == list.rows.dark || list.rows.alternate == 0U ? style : style + list.rows.alternate];
+}
+
+// --- [HOSTS]
+
+inline auto hosts_of(const State& state [[clang::lifetimebound]], RasmRhinoHandle list) {
+    return state.hosts.entries() | std::views::filter([list](const auto entry) noexcept { return same(entry.value.get()->list(), list); });
 }
 
 // --- [DECODING]
