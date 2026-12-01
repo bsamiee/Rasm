@@ -436,7 +436,7 @@ const signatures: readonly Row[] = [
         name: 'clang-format',
         flags: [
             ['none', '-i'],
-            ['none', '-n', '--dry-run'],
+            ['none', '-n', '--dry-run', '-dry-run'],
             ['none', '-Werror', '--Werror'],
             ['one', '--style'],
         ],
@@ -444,7 +444,16 @@ const signatures: readonly Row[] = [
         input: file,
         output: { ...stdout, unless: ['-i'] },
     },
-    { name: 'clang-tidy', flags: [...flag('none', '--fix', '--fix-errors'), ['one', '-p']], values: { '-p': file }, operands: rewrite(files, '--fix', '--fix-errors') },
+    {
+        name: 'clang-tidy',
+        flags: [
+            ['none', '--fix', '-fix'],
+            ['none', '--fix-errors', '-fix-errors'],
+            ['one', '-p'],
+        ],
+        values: { '-p': file },
+        operands: rewrite(files, '--fix', '--fix-errors'),
+    },
     {
         name: 'gersemi',
         flags: [
