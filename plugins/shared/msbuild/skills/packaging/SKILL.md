@@ -42,13 +42,13 @@ Files with no place in the project set:
 `UseArtifactsOutput` or `ArtifactsPath` in root `Directory.Build.props` places every output under `<ArtifactsPath>/<type>/<project>/<pivot>/`:
 - Type is `bin`, `obj`, `publish`, or `package`, `package/<configuration>/` omits the project name
 - Restore writes `project.assets.json`, `*.nuget.g.props`, and `*.nuget.g.targets` under `obj/<project>/`
+- `UseArtifactsOutput` alone sets `ArtifactsPath` to `artifacts` beside `Directory.Build.props`
 - `ArtifactsPath` takes `NormalizePath`, SDK composes `<ArtifactsPath>\bin\<project>\` itself and a `NormalizeDirectory` value doubles the separator
 - `dotnet msbuild <project> -getProperty:OutputPath` shows the composed path
 
 ```xml
 <PropertyGroup>
-    <UseArtifactsOutput>true</UseArtifactsOutput>
-    <ArtifactsPath>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', 'artifacts'))</ArtifactsPath>
+    <ArtifactsPath>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', 'out'))</ArtifactsPath>
 </PropertyGroup>
 ```
 

@@ -15,8 +15,8 @@ Diagnosing a build from its binary log, from capture through the `binlog` MCP se
 ## [01]-[CAPTURE]
 
 `dotnet build <project> -bl:<dir>/<purpose>-{}.binlog` captures one run:
-- Task runners caching results restore a cached run with no MSBuild run and no binlog, their cache bypass runs MSBuild
-- `--artifacts-path <dir>/artifacts` builds into an empty folder, `-t:Rebuild` rebuilds every batched project
+- Caching task runners restore a stored result with no MSBuild run and no binlog, their cache bypass runs MSBuild
+- `--artifacts-path <dir>/artifacts` builds into an empty folder, `-t:Rebuild` rebuilds the project and every reference
 - `dotnet msbuild` runs evaluation reads and replays, `-bl` captures one
 - MSBuild replaces `{}` in a `-bl` path with a UTC date, time, process id, and random string
 
