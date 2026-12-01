@@ -42,7 +42,7 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
         Array.findFirst(workflows, (workflow) => isContained(workflow.tree)),
         () => Array.headNonEmpty(workflows),
     );
-    const compiling: readonly Workflow[] = member.compiled ? workflows : [];
+    const compiling = member.compiled ? [head, ...workflows.filter((workflow) => workflow !== head)] : [];
     const cached = compiling.filter((workflow) => isContained(workflow.tree));
     const reads = new Set(workflows.flatMap(({ reads: held }) => held));
     const unread = new Set(tree.workflows.flatMap(({ reads: held }) => held)).difference(reads);

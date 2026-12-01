@@ -139,13 +139,13 @@ describe('binary folders', () => {
         expect(Record.map({ build: 'build--cmake', check: 'check--clang-tidy', fix: 'fix--clang-tidy', install: 'install--cmake' }, (target) => target in targets)).toStrictEqual({ build: cached, check: cached, fix: cached, install: true });
     });
 
-    it('leave the default build to the first workflow whose folder the workspace holds, and the default install to the first workflow', async ({ workspace }) => {
+    it('leave every default to the first workflow whose folder the workspace holds, as a member builds, tests, and installs one tree unless a run names another', async ({ workspace }) => {
         const graph = await workspace.write({ ...root('core'), ...library('core'), 'CMakePresets.json': presets([preset('outside', { binaryDir: '/opt/out' }), preset('inside')]) }).graph(cmake);
 
         const { configurations = {} } = graph.nodes['core']?.data.targets?.['install--cmake'] ?? {};
         const [built] = await commands(graph, 'core', 'build--cmake');
         const [installed] = await commands(graph, 'core', 'install--cmake');
-        expect([built, installed, Record.keys(configurations)]).toStrictEqual(['cmake --preset inside', 'cmake --preset outside', ['inside']]);
+        expect([built, installed, Record.keys(configurations)]).toStrictEqual(['cmake --preset inside', 'cmake --preset inside', ['outside']]);
     });
 });
 
