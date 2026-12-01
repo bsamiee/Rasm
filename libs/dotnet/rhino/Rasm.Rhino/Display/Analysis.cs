@@ -38,7 +38,7 @@ public sealed record FalseColorScale(Interval Range, Seq<ColorStop> Stops) {
         from color in IO.lift(Tabulate().ToFin(Fault.Of(RhinoReason.Missing, Stops)))
         let fractions = toSeq(Enumerable.Range(0, int.Max(rows, 2))).Map(row => row / (double)(int.Max(rows, 2) - 1)).Strict()
         from shown in OperatingSystem.IsMacOSVersionAtLeast(27)
-            ? Widgets.Widgets.Show(new WidgetBinding<Unit>(IO.pure(unit), static _ => IO.pure(unit)), _ => Overlay(heading, fractions, label), new WidgetHost.Overlay()).Map(static _ => unit)
+            ? Hosts.Show(new WidgetBinding<Unit>(IO.pure(unit), static _ => IO.pure(unit)), _ => Overlay(heading, fractions, label), new WidgetHost.Overlay()).Map(static _ => unit)
             : use(IO.lift(() => Grid(heading, fractions.Rev().Map(Range.ParameterAt).Map(value => (Label: label(value), Color: color(value))))),
                 static grid => IO.lift(grid.Unregister)).Map(static _ => unit)
         select shown;
