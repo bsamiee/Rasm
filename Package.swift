@@ -216,10 +216,8 @@ let tests: [Target] = [
     .testTarget(
         name: "AutomationTests",
         dependencies: [
-            "AppleEvents", "Automation", "Encoding", "Privacy", "Processes", "SPI", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
-            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "CustomDump", package: "swift-custom-dump"),
-            .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "PropertyBased", package: "swift-property-based"),
-            .product(name: "Subprocess", package: "swift-subprocess"),
+            "Automation", "Encoding", "Processes", .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "CustomDump", package: "swift-custom-dump"),
+            .product(name: "PropertyBased", package: "swift-property-based"), .product(name: "Subprocess", package: "swift-subprocess"),
         ],
         path: "tests/libs/swift/macos/Automation",
     ),
