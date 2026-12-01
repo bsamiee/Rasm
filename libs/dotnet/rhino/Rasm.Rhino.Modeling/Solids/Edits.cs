@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using Rasm.Rhino.Document.Units;
 
 namespace Rasm.Rhino.Modeling.Solids;
@@ -37,6 +38,11 @@ public static class SolidEdits {
             from rebuilt in Products.Accepted(() => brep.Faces[face].RebuildEdges(tolerances.Absolute, rebuildSharedEdges, rebuildVertices))
             select brep);
 
+    [SupportedOSPlatform("macos27.0")]
+    public static unsafe Step<Brep> MergeCylindricalFaces(Tolerances tolerances, int face0, int face1) =>
+        Steps.Derived<Brep>(brep => NativeGeometry.Made<Brep>(brep, (source, made) =>
+            NativeMethods.rasm_rhino_modeling_cylindrical_faces_merge(source, face0, face1, tolerances.Absolute, tolerances.Angle, made)));
+
     // --- [LOOPS]
 
     public static Step<Brep> RemoveHoles(Tolerances tolerances, Seq<int> loops) =>
@@ -57,4 +63,11 @@ public static class SolidEdits {
             from joined in pairs.TraverseM(pair => Products.Accepted(() => brep.JoinEdges(pair.Edge0, pair.Edge1, tolerances.Absolute, compact: false))).As()
             from compacted in IO.lift(brep.Compact)
             select brep);
+
+    [SupportedOSPlatform("macos27.0")]
+    public static unsafe Step<Brep> Combine(Tolerances tolerances, Seq<int> vertexMarks, Seq<int> edgeMarks) =>
+        Steps.Derived<Brep>(brep => NativeGeometry.Made<Brep>(brep, (source, made) => {
+            fixed (int* vertices = vertexMarks.AsSpan(), edges = edgeMarks.AsSpan())
+                return NativeMethods.rasm_rhino_modeling_topology_combine(source, vertices, (nuint)vertexMarks.Count, edges, (nuint)edgeMarks.Count, tolerances.Absolute, made);
+        }));
 }

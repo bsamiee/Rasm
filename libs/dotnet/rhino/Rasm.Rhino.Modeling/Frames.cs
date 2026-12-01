@@ -118,6 +118,8 @@ public abstract partial record Spacing {
 public abstract partial record Law {
     public abstract double At(double t);
 
+    internal virtual Spacing Sampling(Spacing sampling) => sampling;
+
     public sealed record Constant(double Value) : Law {
         public override double At(double t) => Value;
     }
@@ -138,6 +140,8 @@ public abstract partial record Law {
         public Seq<(double At, double Value)> Keys { get; }
 
         public override double At(double t) => spline.Interpolate(t);
+
+        internal override Spacing Sampling(Spacing sampling) => new Spacing.Lengths(Keys.Map(static key => key.At));
 
         public static Fin<Through> Validated(Seq<(double At, double Value)> keys) =>
             toSeq(keys.DistinctBy(static key => key.At).OrderBy(static key => key.At)) switch {

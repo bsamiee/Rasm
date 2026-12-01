@@ -129,7 +129,7 @@ public static class Fillets {
             ? Products.Many(() => Brep.CreateFilletEdges(brep, held, radii.Values.Select(static radius => radius.At(0d)), radii.Values.Select(static radius => radius.At(1d)),
                 blendType, railType, setbackFillets, tolerances.Absolute, tolerances.Angle))
             : from distances in IO.lift(() => toSeq(radii.Keys).Traverse(edge => radii[edge] switch {
-                var radius => (radius is Law.Through through ? new Spacing.Lengths(through.Keys.Map(static key => key.At)) : sampling).Along(tolerances, brep.Edges[edge])
+                var radius => radius.Sampling(sampling).Along(tolerances, brep.Edges[edge])
                     .Map(stations => (Edge: edge, Distances: stations.Map(station => new BrepEdgeFilletDistance(station.Parameter, radius.At(station.Normalized))).Strict())),
             }).As())
               from variable in Products.Many(() => Brep.CreateFilletEdgesVariableRadius(brep, held,
