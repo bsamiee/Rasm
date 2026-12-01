@@ -11,12 +11,17 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
+    <PropertyGroup Label="Metal">
+        <EmbedMetalLibrary>true</EmbedMetalLibrary>
+        <SupportedOSPlatformVersion>$(MacOSDeploymentTarget)</SupportedOSPlatformVersion>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Platform">
         <SupportedPlatform Remove="@(SupportedPlatform)" />
         <SupportedPlatform Include="macOS" />
-        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute"><_Parameter1>macos$(_MacosMinimum)</_Parameter1></AssemblyAttribute>
+        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute"><_Parameter1>macos$(SupportedOSPlatformVersion)</_Parameter1></AssemblyAttribute>
     </ItemGroup>
 
     <ItemGroup Label="Apple Platforms">

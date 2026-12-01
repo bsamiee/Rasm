@@ -35,6 +35,10 @@
         <LangVersion>preview</LangVersion>
     </PropertyGroup>
 
+    <PropertyGroup Label="Apple Deployment">
+        <MacOSDeploymentTarget>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory).config/xcode.xcconfig')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
+    </PropertyGroup>
+
     <PropertyGroup Label="Compiler">
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>

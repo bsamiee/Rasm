@@ -2,6 +2,13 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+struct step_header {
+    uint stride;
+    metal::packed_uint3 reserved;
+};
+
+static_assert(sizeof(step_header) == 16, "a step header spans the alignment of its terms");
+
 struct affine_terms {
     metal::float4x4 matrix;
 };
@@ -16,14 +23,14 @@ namespace {
 
 template <typename Terms>
 auto terms_of(const device uchar* const step) -> const device Terms& {
-    return *reinterpret_cast<const device Terms*>(step + sizeof(uint4));
+    return *reinterpret_cast<const device Terms*>(step + sizeof(step_header));
 }
 
 }
 
 [[visible]] auto color_run(float4 color, uint2 position, uint2 extent, const device uchar* step) -> float4;
 
-[[stitchable]] auto next_step(const device uchar* const step) -> const device uchar* { return step + reinterpret_cast<const device uint4*>(step)->x; }
+[[stitchable]] auto next_step(const device uchar* const step) -> const device uchar* { return step + reinterpret_cast<const device step_header*>(step)->stride; }
 
 [[stitchable]] auto unpremultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 {
     return color.a > 0.0f && color.a < 1.0f ? float4(color.rgb / color.a, color.a) : color;

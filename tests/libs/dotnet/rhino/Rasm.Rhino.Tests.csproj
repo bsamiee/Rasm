@@ -121,10 +121,8 @@
     </Target>
 
     <Target Name="BuildBackground" BeforeTargets="CopyFilesToOutputDirectory" Inputs="Host/Background.m;$(MSBuildProjectFullPath);$(XCODE_XCCONFIG_FILE)" Outputs="$(TargetDir)libbackground.dylib" Condition="'$(IsTestProject)' == 'true' and '$(_RhinoBoot)' == ''">
-        <PropertyGroup>
-            <_DeploymentTarget>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XCODE_XCCONFIG_FILE)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *(\S+)').Result('$1'))</_DeploymentTarget>
-        </PropertyGroup>
-        <Exec Command="xcrun clang -dynamiclib -fobjc-arc -O2 -Wall -Werror -mmacosx-version-min=$(_DeploymentTarget) -framework AppKit -framework ApplicationServices -o &quot;$(TargetDir)libbackground.dylib&quot; Host/Background.m" />
+        <Error Condition="'$(MacOSDeploymentTarget)' == ''" Text="$(MSBuildProjectName) lacks MACOSX_DEPLOYMENT_TARGET, which .config/xcode.xcconfig states" />
+        <Exec Command="xcrun clang -dynamiclib -fobjc-arc -O2 -Wall -Werror -mmacosx-version-min=$(MacOSDeploymentTarget) -framework AppKit -framework ApplicationServices -o &quot;$(TargetDir)libbackground.dylib&quot; Host/Background.m" />
         <ItemGroup>
             <FileWrites Include="$(TargetDir)libbackground.dylib" />
         </ItemGroup>

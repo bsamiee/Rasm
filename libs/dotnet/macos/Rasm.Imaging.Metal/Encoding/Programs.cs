@@ -3,7 +3,6 @@ using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics;
 using System.Text.Json;
 using CommunityToolkit.HighPerformance;
 using CoreFoundation;
@@ -33,6 +32,11 @@ public abstract partial record Table {
 
 public sealed record Binding(int Offset, Table Source);
 
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct StepHeader(uint Stride, Vector3 Reserved) {
+    internal static int Span => Unsafe.SizeOf<StepHeader>();
+}
+
 public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
     public static Terms Empty { get; } = new([], []);
 
@@ -60,8 +64,8 @@ public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
     public Terms Texture(Option<Table> source) => source.Match(Some: Texture, None: () => Written(0UL, sizeof(ulong)));
 
     public Terms Record(Terms content) =>
-        content.Aligned(4 * sizeof(uint)) switch {
-            var body => Written(Vector128.Create((uint)((4 * sizeof(uint)) + body.Bytes.Length), 0u, 0u, 0u), 4 * sizeof(uint)) switch {
+        content.Aligned(StepHeader.Span) switch {
+            var body => Written(new StepHeader((uint)(StepHeader.Span + body.Bytes.Length), Vector3.Zero), StepHeader.Span) switch {
                 var header => new Terms(header.Bytes.AddRange(body.Bytes), header.Bindings + body.Bindings.Map(binding => binding with { Offset = binding.Offset + header.Bytes.Length })),
             },
         };
