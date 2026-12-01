@@ -137,7 +137,7 @@ Readings and the next action:
 - `bound`, `moved to line <n>` -> loaded copy differs from source, `diff <source file> <loaded file>`, then reinstall
 - Stop in a module of another repository -> extension installed twice, `bpy.context.preferences.extensions.repos` names each folder
 - Blender MCP call hangs -> a stop holds the main thread, `resume` `wait`, then `continue`
-- `pause: no stop in 3 s` -> main thread waits in native code or loops on one line, [CRASH](references/crash.md) names the frame
+- `pause` stopping nothing -> main thread waits in native code or loops on one line, [CRASH](references/crash.md) names the frame
 
 ## [07]-[PROOF_AND_CLEANUP]
 

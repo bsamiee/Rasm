@@ -121,7 +121,7 @@ Readings in Rhino, meaning, action:
 - "Make This Rhino Debuggable?" at a launch the task did not ask for -> `MRKeepDebuggableAfterUpdate` is set -> close it without re-signing, then gate step 3
 - License prompt in a Rhino -> another Rhino holds its Cloud Zoo license -> quit each Rhino the task did not open
 - `g2_solve_canvas` answers `Completed` while objects hold no data -> its 60-second limit cancelled its solve -> solve in the form of `[04]`
-- `adapter died, the target left suspended at its stop` -> Rhino's runtime stays suspended, and `dotnet-stack` and a new attach time out -> force quit Rhino and launch again
+- Adapter death during a stop -> Rhino's runtime stays suspended, and `dotnet-stack` and a new attach time out -> force quit Rhino and launch again
 
 ## [08]-[PROOF]
 

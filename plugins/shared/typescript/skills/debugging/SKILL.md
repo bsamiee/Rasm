@@ -102,4 +102,4 @@ node inspect --probe <file>:<line> --expr '<expression>' --max-hit 1 --json --pi
 - Stop shows values from before an edit -> built output older than its source runs: rebuild, then launch again
 - Output `either --process-timeout or --inspect-publish-uid can be used, not both` -> `--process-timeout` in the run's `NODE_OPTIONS` or arguments refuses every inspector, so the debug run drops it
 - Evaluation of an outer variable answers `ReferenceError: <name> is not defined` -> V8 keeps only variables a closure reads, so `evaluate` takes `frame` of the declaring function
-- `missing: node` or `missing: dapDebugServer.js` -> `[02]`
+- `node` or `dapDebugServer.js` missing from the project's PATH -> `[02]`

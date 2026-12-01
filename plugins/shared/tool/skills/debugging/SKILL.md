@@ -70,19 +70,16 @@ Answers lead with rows of what any session did since the previous call, then row
 |  [13]   | `state: running`                           | Program runs: run the code path, then `resume` `wait`             |
 
 - Rows ending in `- <tool> {<arguments>}` name the call that reads more or waits again
-- Refused calls answer their reason and a `next:` row naming the call that recovers
+- Errors name their reason and subject, quote the adapter's or tool's own text, and end in a `next:` row naming the call that recovers
 - Calls name `session` wherever another agent starts sessions on one connection, as each start moves the target
 
 ## [04]-[BREAKPOINTS]
 
 Breakpoint states and the next action:
-- `statement: <text> in <file>, lines <list>` -> text matched no line or more than one, and `near: <line>` picks the nearest
-- `refused: <capability> undeclared` -> adapter lacks conditions, hit counts, logpoints, or function breakpoints: stop plain, read with `evaluate`
 - `bound` -> adapter accepted the line, no proof that a loaded copy of the code runs it
 - `bound, moved to line <n>` -> asked line holds no code, and the stop comes at line `<n>`
 - `pending` -> module not loaded yet, reading `bound` once it loads
 - `failed` -> adapter refused the line, its message following
-- `program exited` or `session failed` -> `session` `restart`, or a new `launch` carrying the breakpoints
 
 `restart` keeps each breakpoint at its resolved line, so an edit that moves lines takes `detach` and a new `launch` by statement.
 
@@ -92,24 +89,16 @@ Calls written `<tool>` `<value>` name a tool and its main argument: `read` `scop
 
 Rules at a stop:
 - Each stop is read before the next `resume`, as a step over an unread stop loses a value that moved
-- Refs expire at the next stop, and `ref: <n> unread at this stop` takes `read` `scopes` again
+- Refs expire at the next stop
 - Expressions that call functions run them at the stop, with their side effects
 - Stopped programs serve nothing they host, so a client timing out during a stop is the stop's doing
 
 ## [06]-[FAILURES]
 
 Readings and the next action:
-- `missing: <adapter> on the PATH` -> `cwd` inside a project that installs the adapter, or install it in the program's project
-- `stale build: <source>` -> build again, then `launch`
-- `not an object file`, `is a source` -> `launch` the program its build wrote
-- `no process: <pid>` -> process ended, `pgrep -lf <name>` finds the pid of its successor
-- `session not started` with `output:` lines -> act on the adapter's printed lines, never repeating the call
-- `adapter died` -> `read` `output` tail, then the next route
 - Native attach refused on macOS (`Not allowed to attach to process`, or no reason) -> hardened binary lacking `get-task-allow`: launch an own build
 - `bound` and no stop where the code ran -> `read` `modules` for which copy loaded, then rebuild a binary that predates the edit
 - `pending` after the module loaded -> `read` `modules` symbol status, then `dwarfdump --uuid` for native code
-- `pause: no stop in <n> s` -> `resume` `wait`
-- `pause: adapter repl frame` -> breakpoint on a line that runs, as the pause landed in the adapter's own frame
 
 Flags of `codesign -dv <binary>` holding `runtime` mark a hardened binary, which attaches only with `com.apple.security.get-task-allow` in `codesign -d --entitlements - <binary>`. Copies re-signed with it attach and lose grants keyed to the original signature.
 

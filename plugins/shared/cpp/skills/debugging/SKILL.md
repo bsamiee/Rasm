@@ -100,7 +100,7 @@ Value readings, `repl` commands running in LLDB's selected frame:
 |  [06]   | Implausible local                                     | Declaration not run yet         | `next` past it, read again                   |
 |  [07]   | `<unavailable>` locals, `[opt]` frames                | Optimized unit                  | Stop at function entry, or build at `-O0`    |
 |  [08]   | `Can't evaluate ... without a running target`         | Core file, no calls run         | Summaries and raw members                    |
-|  [09]   | `refused: set-expression undeclared`                  | `lldb-dap` sets variables alone | `value` with a scope `reference`             |
+|  [09]   | Expression set refused                                | `lldb-dap` sets variables alone | `value` with a scope `reference`             |
 
 Value facts:
 - Conclusions rest on 2 reads of one value: a summary beside `.size()`, or a summary beside its raw members

@@ -12,9 +12,9 @@ Covers CPython programs under debugpy and CPython's own stack, fault, and profil
 Interpreters a launch runs import `debugpy`, and `pytest` for test launches: projects list both in their development group (`uv add --dev debugpy pytest`), scripts list `debugpy` in their `dependencies`.
 
 Launch readings:
-- `session not started` with `No module named 'debugpy'` -> add `debugpy` to the named interpreter's environment
+- Launch output `No module named 'debugpy'` -> add `debugpy` to the named interpreter's environment
 - `tracer: pure python` -> debugpy holds no compiled tracer for this interpreter (prerelease, free-threaded build): stops hold, timing defects can move
-- `session not started` after 60 s with `Timed out waiting for debuggee to spawn` -> process-wide lazy imports stopped debugpy's startup: launch with `env` `{"PYTHON_LAZY_IMPORTS": "normal"}`, no `-X lazy_imports=all`
+- Adapter output `Timed out waiting for debuggee to spawn` -> process-wide lazy imports stopped debugpy's startup: launch with `env` `{"PYTHON_LAZY_IMPORTS": "normal"}`, no `-X lazy_imports=all`
 
 ## [02]-[ROUTES]
 
@@ -105,7 +105,7 @@ Read hung processes in order, each read leaving them running:
 1. `sudo -n <target> -m profiling.sampling dump -a <pid>` prints every thread's Python stack from outside, threads inside a C call included, from Python 3.15
 2. `dump --async-aware` prints each asyncio task's await chain in place of event loop frames
 3. Python 3.14 -> `printf 'w\nq\n' | sudo -n <target> -m pdb -p <pid>` prints the main thread's stack
-4. Attach (`[06]`), then `resume` `pause`: `pause: no stop in 3 s` means the thread sits in a C call and stops once it returns
+4. Attach (`[06]`), then `resume` `pause`, which stops nothing while the thread sits in a C call and stops once it returns
 5. Frames ending in a C extension -> native stack by `tool:debugging`
 
 Hangs that recur dump their stacks at a deadline:

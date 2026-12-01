@@ -67,7 +67,7 @@ DOTNET_DefaultDiagnosticPortSuspend=1 <command> &
 - `Debugger.Launch()` starts no debugger on macOS: it returns `true` and `Debugger.IsAttached` stays `false`
 
 Attach readings:
-- `no CoreCLR debugger pipe: pid <pid>, TMPDIR <folder>` -> process runs no CoreCLR, or started with `DOTNET_EnableDiagnostics=0`
+- Attach finding no CoreCLR debugger pipe -> process runs no CoreCLR, or started with `DOTNET_EnableDiagnostics=0`
 - Hardened processes attach with no `get-task-allow`, as DNCDbg reads the runtime over its pipes
 
 ## [05]-[TESTS]
@@ -103,7 +103,7 @@ Readings:
 - `$exception` evaluates the exception in flight, and each frame's scope lists it as a local
 - `$pid` and `$tid` evaluate in a condition, `$tid == <id>` holding a breakpoint to one thread
 - Frames after an `await` run on a thread-pool thread, the awaiting caller absent until its continuation runs: breakpoint in the caller
-- `adapter refused: stepOut, ... 0x80004005` in an `async ValueTask` method or async iterator after an `await` -> breakpoint in the caller, `continue`
+- `stepOut` refused with `0x80004005` in an `async ValueTask` method or async iterator after an `await` -> breakpoint in the caller, `continue`
 - `hit: "<n>"` stops from hit `<n>+1` in DNCDbg 1.3.0, which reads no `==`, `>=`, or `%` and stops on every hit given one
 - Condition the evaluator refuses -> stop on its first hit, `output: [stderr] Breakpoint error: The condition ... will be removed`, then every hit
 - Conditions take a form `evaluate` answers at a stop first
