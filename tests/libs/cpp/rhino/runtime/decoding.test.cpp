@@ -4,12 +4,14 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <limits>
 #include <span>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "runtime/handles.hpp"
@@ -26,7 +28,7 @@ enum class Toggle : std::uint8_t {
     Other = 9U,
 };
 
-enum class Flag : std::uint32_t {
+enum class Flag : std::uint8_t {
     Near = 0x1U,
     Far = 0x4U,
     Outside = 0x10U,
@@ -95,26 +97,26 @@ TEST_CASE("build_from answers the leftmost refusal and never builds", "[elements
 TEST_CASE("boolean_of reads the false and true enumerators and refuses every other value", "[enumerations]") {
     CHECK(rasm::rhino::boolean_of<Toggle::Off, Toggle::On>(Toggle::Off) == std::expected<bool, Refusal>{false});
     CHECK(rasm::rhino::boolean_of<Toggle::Off, Toggle::On>(Toggle::On) == std::expected<bool, Refusal>{true});
-    const Toggle other = GENERATE(Toggle::Other, Toggle{0U}, Toggle{4U}, Toggle{255U});
-    CAPTURE(other);
+    const auto other = std::bit_cast<Toggle>(static_cast<std::uint8_t>(GENERATE(0, 4, 9, 255)));
+    CAPTURE(std::to_underlying(other));
     CHECK(rasm::rhino::boolean_of<Toggle::Off, Toggle::On>(other).error_or(Refusal::Declined) == Refusal::Invalid);
 }
 
 TEST_CASE("flag_set_of keeps a mask made of its flags alone", "[enumerations]") {
-    const std::uint32_t kept = GENERATE(0x0U, 0x1U, 0x4U, 0x5U);
-    CAPTURE(kept);
-    CHECK(rasm::rhino::flag_set_of<Flag::Near, Flag::Far>(kept) == std::expected<std::uint32_t, Refusal>{kept});
+    const auto kept = static_cast<std::uint8_t>(GENERATE(0x0, 0x1, 0x4, 0x5));
+    CAPTURE(int{kept});
+    CHECK(rasm::rhino::flag_set_of<Flag::Near, Flag::Far>(kept) == std::expected<std::uint8_t, Refusal>{kept});
 }
 
 TEST_CASE("flag_set_of refuses a mask holding any bit outside its flags", "[enumerations]") {
-    const std::uint32_t foreign = GENERATE(0x2U, 0x10U, 0x15U, std::numeric_limits<std::uint32_t>::max());
-    CAPTURE(foreign);
+    const auto foreign = static_cast<std::uint8_t>(GENERATE(0x2, 0x10, 0x15, 0xFF));
+    CAPTURE(int{foreign});
     CHECK(rasm::rhino::flag_set_of<Flag::Near, Flag::Far>(foreign).error_or(Refusal::Declined) == Refusal::Invalid);
 }
 
 TEST_CASE("has_flag reads one flag of a mask and flag_of writes it", "[enumerations]") {
-    CHECK(rasm::rhino::has_flag(0x14U, Flag::Far));
-    CHECK_FALSE(rasm::rhino::has_flag(0x14U, Flag::Near));
+    CHECK(rasm::rhino::has_flag(std::uint8_t{0x14U}, Flag::Far));
+    CHECK_FALSE(rasm::rhino::has_flag(std::uint8_t{0x14U}, Flag::Near));
     CHECK(rasm::rhino::flag_of(true, Flag::Outside) == 0x10U);
     CHECK(rasm::rhino::flag_of(false, Flag::Outside) == 0x0U);
 }

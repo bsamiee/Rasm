@@ -16,6 +16,7 @@
 #include <optional>
 #include <ranges>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -51,8 +52,8 @@ struct Ledger {
     RasmRhinoStatus answer = RasmRhinoStatusDone;
     std::atomic<int> released{0};
     std::atomic<int> released_during_call{-1};
-    std::vector<int> seen{};
-    std::shared_ptr<Owner> owner{};
+    std::vector<int> seen;
+    std::shared_ptr<Owner> owner;
     RasmRhinoHandle removed{};
     std::latch* started = nullptr;
     std::latch* resumed = nullptr;
@@ -62,11 +63,8 @@ struct Ledger {
 
 // --- [CALLBACKS]
 
-auto ledger_of(void* context) -> Ledger& { return *static_cast<Ledger*>(context); }
-
-auto answered(void* context, const Event* event) -> RasmRhinoStatus {
-    Ledger& ledger = ledger_of(context);
-    ledger.seen.push_back(event->value);
+auto answered(Ledger& ledger, const Event& event) -> RasmRhinoStatus {
+    ledger.seen.push_back(event.value);
     if (ledger.owner != nullptr) {
         ledger.owner->registrations.release(ledger.removed);
         ledger.released_during_call = ledger.released.load();
@@ -79,9 +77,13 @@ auto answered(void* context, const Event* event) -> RasmRhinoStatus {
     return ledger.answer;
 }
 
-auto released(void* context) -> void { ledger_of(context).released += 1; }
-
-auto callbacks_of(Ledger& ledger) -> Callbacks { return {.context = &ledger, .on = answered, .released = released}; }
+auto callbacks_of(Ledger& ledger) -> Callbacks {
+    return {
+        .context = &ledger,
+        .on = [](void* context, const Event* event) -> RasmRhinoStatus { return answered(*static_cast<Ledger*>(context), *event); },
+        .released = [](void* context) -> void { static_cast<Ledger*>(context)->released += 1; },
+    };
+}
 
 auto read(const Owner& owner, RasmRhinoHandle handle) -> std::optional<Registration<Callbacks>> { return rasm::rhino::registration_of(owner.registrations, handle, std::identity{}); }
 
@@ -97,59 +99,59 @@ auto registered(Owner& owner, Ledger& ledger) -> RasmRhinoHandle {
 
 TEST_CASE("Pool stores the value its factory makes under the handle the factory receives, the first at generation 1", "[pool]") {
     Pool<int> pool;
-    std::optional<RasmRhinoHandle> given;
+    std::vector<RasmRhinoHandle> given;
     const std::expected<RasmRhinoHandle, Refusal> added = pool.add([&given](RasmRhinoHandle handle) {
-        given = handle;
+        given.push_back(handle);
         return std::expected<int, Refusal>{41};
     });
     REQUIRE(added.has_value());
-    REQUIRE(given.has_value());
-    CHECK(fields(*added) == fields(*given));
+    REQUIRE(given.size() == 1UZ);
+    CHECK(fields(*added) == fields(given.front()));
     CHECK(added->generation == 1U);
     CHECK(pool.find(*added).transform([](int value) { return value; }) == std::expected<int, Refusal>{41});
 }
 
 TEST_CASE("Pool passes a factory refusal through and the refused handle never resolves", "[pool]") {
     Pool<int> pool;
-    std::optional<RasmRhinoHandle> given;
+    std::vector<RasmRhinoHandle> given;
     const std::expected<RasmRhinoHandle, Refusal> refused = pool.add([&given](RasmRhinoHandle handle) {
-        given = handle;
+        given.push_back(handle);
         return std::expected<int, Refusal>{std::unexpected{Refusal::Mismatched}};
     });
-    REQUIRE(given.has_value());
+    REQUIRE(given.size() == 1UZ);
     CHECK(refused.error_or(Refusal::Declined) == Refusal::Mismatched);
-    CHECK_FALSE(pool.contains(*given));
+    CHECK_FALSE(pool.contains(given.front()));
     CHECK(std::ranges::distance(pool.entries()) == 0);
 }
 
 TEST_CASE("Pool gives a slot a refusing factory held to the next add under an advanced generation", "[pool]") {
     Pool<int> pool;
-    std::optional<RasmRhinoHandle> held;
+    std::vector<RasmRhinoHandle> held;
     REQUIRE_FALSE(pool.add([&held](RasmRhinoHandle handle) {
-                          held = handle;
+                          held.push_back(handle);
                           return std::expected<int, Refusal>{std::unexpected{Refusal::Invalid}};
                       })
                       .has_value());
     const std::expected<RasmRhinoHandle, Refusal> next = pool.add([](RasmRhinoHandle) { return std::expected<int, Refusal>{7}; });
     REQUIRE(next.has_value());
-    CHECK(next->index == held->index);
-    CHECK(next->generation > held->generation);
-    CHECK_FALSE(pool.contains(*held));
+    CHECK(next->index == held.front().index);
+    CHECK(next->generation > held.front().generation);
+    CHECK_FALSE(pool.contains(held.front()));
 }
 
 TEST_CASE("Pool lets a throwing factory's exception leave and returns its slot under an advanced generation", "[pool]") {
     Pool<int> pool;
-    std::optional<RasmRhinoHandle> held;
-    REQUIRE_THROWS_AS(pool.add([&held](RasmRhinoHandle handle) -> std::expected<int, Refusal> {
-        held = handle;
-        throw std::length_error{"factory"};
-    }),
-                      std::length_error);
+    std::vector<RasmRhinoHandle> held;
+    const auto factory = [&held](RasmRhinoHandle handle) -> std::expected<int, Refusal> {
+        held.push_back(handle);
+        return std::expected<int, Refusal>{static_cast<int>(std::string{}.substr(1UZ).size())};
+    };
+    REQUIRE_THROWS_AS(pool.add(factory).has_value(), std::out_of_range);
     const std::expected<RasmRhinoHandle, Refusal> next = pool.add([](RasmRhinoHandle) { return std::expected<int, Refusal>{9}; });
     REQUIRE(next.has_value());
-    CHECK(next->index == held->index);
-    CHECK(next->generation > held->generation);
-    CHECK_FALSE(pool.contains(*held));
+    CHECK(next->index == held.front().index);
+    CHECK(next->generation > held.front().generation);
+    CHECK_FALSE(pool.contains(held.front()));
 }
 
 TEST_CASE("Pool remove destroys the value and every later call on that handle answers Missing", "[pool]") {
@@ -204,12 +206,9 @@ TEST_CASE("Pool release of a stale handle leaves every live value in place", "[p
 
 TEST_CASE("Pool entries list each live value with its own handle", "[pool]") {
     Pool<int> pool;
-    std::vector<RasmRhinoHandle> handles;
-    for (const int value : {21, 22, 23}) {
-        const std::expected<RasmRhinoHandle, Refusal> added = pool.add([value](RasmRhinoHandle) { return std::expected<int, Refusal>{value}; });
-        REQUIRE(added.has_value());
-        handles.push_back(*added);
-    }
+    const std::vector<RasmRhinoHandle> handles = std::array{21, 22, 23}
+                                                 | std::views::transform([&pool](int value) { return *pool.add([value](RasmRhinoHandle) { return std::expected<int, Refusal>{value}; }); })
+                                                 | std::ranges::to<std::vector>();
     REQUIRE(pool.remove(handles[1]).has_value());
     std::vector<std::array<std::uint32_t, 3>> listed =
         pool.entries() | std::views::transform([](const auto& entry) { return std::array{entry.handle.index, entry.handle.generation, static_cast<std::uint32_t>(entry.value.get())}; })
@@ -221,13 +220,11 @@ TEST_CASE("Pool entries list each live value with its own handle", "[pool]") {
 }
 
 TEST_CASE("Pool destroys every live value when it ends", "[pool]") {
-    std::weak_ptr<const int> watched;
-    {
-        Pool<std::shared_ptr<const int>> pool;
-        const auto value = std::make_shared<const int>(17);
-        watched = value;
-        REQUIRE(pool.add([value](RasmRhinoHandle) { return std::expected<std::shared_ptr<const int>, Refusal>{value}; }).has_value());
-    }
+    auto pool = std::make_unique<Pool<std::shared_ptr<const int>>>();
+    auto value = std::make_shared<const int>(17);
+    const std::weak_ptr<const int> watched = value;
+    REQUIRE(pool->add([&value](RasmRhinoHandle) { return std::expected<std::shared_ptr<const int>, Refusal>{std::move(value)}; }).has_value());
+    pool.reset();
     CHECK(watched.expired());
 }
 
@@ -250,7 +247,8 @@ TEST_CASE("Registration releases its context once, when the last copy ends", "[r
 }
 
 TEST_CASE("Registration ask returns the status its callback answers and notify delivers the event", "[registration]") {
-    Ledger ledger{.answer = RasmRhinoStatusDeclined};
+    Ledger ledger;
+    ledger.answer = RasmRhinoStatusDeclined;
     const Registration<Callbacks> registration{callbacks_of(ledger)};
     CHECK(registration.ask(Event{.value = 4}) == RasmRhinoStatusDeclined);
     registration.notify(Event{.value = 6});
@@ -274,7 +272,8 @@ TEST_CASE("ask answers Missing for a gone owner or a stale handle without callin
 }
 
 TEST_CASE("ask passes a live callback's answer through", "[registration]") {
-    Ledger ledger{.answer = RasmRhinoStatusOutside};
+    Ledger ledger;
+    ledger.answer = RasmRhinoStatusOutside;
     const auto owner = std::make_shared<Owner>();
     const RasmRhinoHandle handle = registered(*owner, ledger);
     CHECK(rasm::rhino::ask(std::weak_ptr<Owner>{owner}, read, handle, Event{.value = 8}) == RasmRhinoStatusOutside);
@@ -307,7 +306,9 @@ TEST_CASE("notify delivers to a live handle and drops a stale one", "[registrati
 TEST_CASE("Registration held by a call on another thread keeps its context until that call returns", "[registration][threads]") {
     std::latch started{1};
     std::latch resumed{1};
-    Ledger ledger{.started = &started, .resumed = &resumed};
+    Ledger ledger;
+    ledger.started = &started;
+    ledger.resumed = &resumed;
     const auto owner = std::make_shared<Owner>();
     const RasmRhinoHandle handle = registered(*owner, ledger);
     std::atomic<RasmRhinoStatus> answered_status{RasmRhinoStatusDone};
