@@ -1,6 +1,9 @@
-using System.Buffers;
 using System.Drawing;
+using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
+using Metal;
+using ObjCRuntime;
+using Rhino.Display;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
 
@@ -27,6 +30,17 @@ public static class Channels {
             _ => [channel],
         };
 
+    // --- [TEXTURES]
+
+    [SupportedOSPlatform("macos27.0")]
+    public static Fin<IMTLTexture> Texture(PostEffectChannel channel) {
+        using RenderWindow.ChannelGPU? gpu = channel.GPU();
+        return from held in Conversions.Required(gpu, subject: channel.Id)
+               from metal in Fault.Unless(held.DisplayTechnology is DisplayTechnology.Metal, RhinoReason.Unsupported, (channel.Id, held.DisplayTechnology))
+               from texture in Conversions.Required(Runtime.GetINativeObject<IMTLTexture>(held.TextureHandleMetal(), owns: true), subject: channel.Id)
+               select texture;
+    }
+
     // --- [PIXELS]
 
     public static Fin<Memory2D<float>> Read(RenderWindow.Channel cpu, Rectangle rect) {
@@ -38,17 +52,12 @@ public static class Channels {
             4 * sizeof(float) => ComponentOrders.RGBA,
             _ => Fault.Of(RhinoReason.Unsupported, size),
         }
-               from accepted in (Inside(cpu, rect, components),
-                       Fault.Unless(rect.Width <= int.MaxValue / (components * sizeof(float)), RhinoReason.Outside, rect))
-                   .Apply(static (_, _) => unit).As()
+               from inside in Fault.Unless(
+                   rect is { Width: > 0, Height: > 0 } && Rectangle.Intersect(new Rectangle(0, 0, cpu.Width, cpu.Height), rect) == rect
+                       && (long)rect.Width * rect.Height <= System.Array.MaxLength / components && rect.Width <= int.MaxValue / (components * sizeof(float)),
+                   RhinoReason.Outside, (rect, cpu.Width, cpu.Height))
                select Copied(cpu, rect, components, order);
     }
-
-    public static Fin<Unit> Put(RenderWindow.Channel cpu, Rectangle rect, ReadOnlyMemory2D<float> rgba) =>
-        (Fault.Unless(rgba.Height == rect.Height && rgba.Width == 4L * rect.Width, RhinoReason.Mismatched, (rgba.Height, rgba.Width, rect)),
-         rgba.TryGetMemory(out ReadOnlyMemory<float> block) ? Fin.Succ(block) : Fault.Of(RhinoReason.Unsupported, rect),
-         Inside(cpu, rect, 4))
-            .Apply((_, packed, _) => Pinned(cpu, rect, packed)).As();
 
     public static Memory2D<float> Widened(ReadOnlySpan2D<float> native, int width) {
         float[] rgba = GC.AllocateUninitializedArray<float>(4 * width * native.Height);
@@ -70,42 +79,9 @@ public static class Channels {
         if (components < 4) pixels[.., 3..].Fill(1f);
     }
 
-    private static Fin<Unit> Inside(RenderWindow.Channel cpu, Rectangle rect, int components) =>
-        Fault.Unless(
-            rect is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 } && (long)rect.X + rect.Width <= cpu.Width && (long)rect.Y + rect.Height <= cpu.Height && (long)rect.Width * rect.Height <= System.Array.MaxLength / components,
-            RhinoReason.Outside, (rect, cpu.Width, cpu.Height));
-
     private static Memory2D<float> Copied(RenderWindow.Channel cpu, Rectangle rect, int components, ComponentOrders order) {
         float[] block = GC.AllocateUninitializedArray<float>(components * rect.Width * rect.Height);
         cpu.GetValues(rect, rect.Width * components * sizeof(float), order, ref block);
         return new Memory2D<float>(block, rect.Height, components * rect.Width);
     }
-
-    private static unsafe Unit Pinned(RenderWindow.Channel cpu, Rectangle rect, ReadOnlyMemory<float> rgba) {
-        using MemoryHandle pinned = rgba.Pin();
-        cpu.SetValues(rect, rect.Size, new PixelBuffer((nint)pinned.Pointer));
-        return unit;
-    }
-
-    // --- [PIPELINE]
-
-    public static IO<Memory2D<float>> Read(Func<Guid, PostEffectChannel?> open, RenderWindow.StandardChannels channel, Rectangle rect) =>
-        Opened(open, RenderWindow.ChannelId(channel), (_, cpu) => IO.lift(() => Read(cpu, rect)));
-
-    public static IO<Option<Memory2D<float>>> Offered(Func<Guid, PostEffectChannel?> open, RenderWindow.StandardChannels channel, Rectangle rect) =>
-        Available(open, RenderWindow.ChannelId(channel), (_, cpu) => IO.lift(() => Read(cpu, rect)));
-
-    public static IO<Unit> Write(Func<Guid, PostEffectChannel?> open, Rectangle rect, ReadOnlyMemory2D<float> rgba, bool commit) =>
-        Opened(open, RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA), (opened, cpu) =>
-            from written in IO.lift(() => Put(cpu, rect, rgba))
-            from committed in when(commit, IO.lift(opened.Commit)).As()
-            select unit);
-
-    public static IO<T> Opened<T>(Func<Guid, PostEffectChannel?> open, Guid channel, Func<PostEffectChannel, RenderWindow.Channel, IO<T>> body) =>
-        Available(open, channel, body).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, channel))));
-
-    public static IO<Option<T>> Available<T>(Func<Guid, PostEffectChannel?> open, Guid channel, Func<PostEffectChannel, RenderWindow.Channel, IO<T>> body) =>
-        (from opened in Products.Maybe(() => open(channel)).Bind(static found => found.Traverse(static held => use(IO.pure(held))).As())
-         from value in opened.Traverse(held => IO.lift(() => Conversions.Required(held.CPU())).Bind(cpu => body(held, cpu))).As()
-         select value).Bracket();
 }

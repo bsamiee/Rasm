@@ -1,6 +1,9 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
-using CommunityToolkit.HighPerformance;
+using System.Runtime.Versioning;
+using Foundation;
+using Metal;
 using Rasm.Rhino.Persistence;
 using Rasm.Rhino.UI;
 using Rhino.Render;
@@ -10,24 +13,13 @@ namespace Rasm.Rhino.Render.Effects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record EffectFrame(Rectangle Rect, Rectangle Extent, bool Rendering, HashMap<RenderWindow.StandardChannels, ReadOnlyMemory2D<float>> Inputs, Memory2D<float> Rgba);
+[SupportedOSPlatform("macos27.0")]
+public sealed record EffectFrame(Rectangle Rect, Rectangle Extent, bool Rendering, IMTLTexture Read, IMTLTexture Write, FrozenDictionary<RenderWindow.StandardChannels, IMTLTexture> Guides);
 
-[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public sealed partial class EffectScope {
-    public static readonly EffectScope Region = new(parallel: false, static (_, rect) => rect);
-    public static readonly EffectScope Threaded = new(parallel: true, static (_, rect) => rect);
-    public static readonly EffectScope Whole = new(parallel: false, static (extent, _) => extent);
-
-    public bool Parallel { get; }
-
-    [UseDelegateFromConstructor]
-    public partial Rectangle Area(Rectangle extent, Rectangle rect);
-}
-
-public sealed record EffectDefinition<TState>(TState Default, Func<TState, EffectFrame, IO<Unit>> Execute) where TState : notnull {
+[method: SupportedOSPlatform("macos27.0")]
+public sealed record EffectDefinition<TState>(TState Default, [property: SupportedOSPlatform("macos27.0")] Func<TState, EffectFrame, IO<IMTLCommandBuffer>> Encode) where TState : notnull {
     public Func<TState, Seq<RenderWindow.StandardChannels>> Channels { get; init; } = static _ => [];
     public Func<TState, bool> Runs { get; init; } = static _ => true;
-    public Func<TState, EffectScope> Scope { get; init; } = static _ => EffectScope.Region;
     public Seq<Func<Preference<TState>, View.Section>> Sections { get; init; }
     public Option<HelpTopic> Help { get; init; }
 }
@@ -46,13 +38,49 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     // --- [EXECUTION]
 
+    private static readonly ConcurrentDictionary<Guid, Unit> Refusals = new();
+
     public sealed override Guid[] RequiredChannels => Channels.Required(TSelf.Definition.Channels(held.Value));
 
     public sealed override bool CanExecute(PostEffectPipeline pipeline) =>
-        base.CanExecute(pipeline) && TSelf.Definition.Runs(held.Value);
+        base.CanExecute(pipeline) && TSelf.Definition.Runs(held.Value)
+        && ((pipeline.GPUAllowed && OperatingSystem.IsMacOSVersionAtLeast(27))
+            || (Refusals.TryAdd(pipeline.RenderingId, unit)
+                && Session.Run(IO.fail<bool>(Fault.Of(RhinoReason.Unsupported, (typeof(TSelf), pipeline.GPUAllowed, pipeline.RenderingId))), failed: false)));
 
     public sealed override bool Execute(PostEffectPipeline pipeline, Rectangle rect) =>
-        Session.Run(EffectJob.Run(this, pipeline, rect, held.Value, TSelf.Definition).Map(static _ => true), failed: false);
+        Session.Run(EncodeFrame(pipeline, rect, held.Value).Map(static _ => true), failed: false);
+
+    [SupportedOSPlatform("macos27.0")]
+    private static IO<Unit> EncodeFrame(PostEffectPipeline pipeline, Rectangle rect, TState state) =>
+        (from rgba in IO.lift(static () => RenderWindow.ChannelId(RenderWindow.StandardChannels.RGBA))
+         from read in use(Products.Of(() => pipeline.GetChannelForRead(rgba)))
+         from write in use(Products.Of(() => pipeline.GetChannelForWrite(rgba)))
+         from source in use(IO.lift(() => Channels.Texture(read)))
+         from target in use(IO.lift(() => Channels.Texture(write)))
+         from writable in IO.lift(Fault.Unless(target.Usage.HasFlag(MTLTextureUsage.ShaderWrite), RhinoReason.Unsupported, (write.Id, target.Usage)))
+         from guides in TSelf.Definition.Channels(state).Filter(static channel => channel is not RenderWindow.StandardChannels.RGBA).Distinct().TraverseM(channel => OpenGuide(pipeline, channel)).As()
+         from buffer in use(TSelf.Definition.Encode(state, new EffectFrame(
+             rect, Channels.Extent(pipeline), pipeline.IsRendering, source, target, guides.Somes().ToFrozenDictionary(static guide => guide.Channel, static guide => guide.Texture))))
+         from completed in IO.lift(Complete(buffer))
+         from committed in IO.lift(write.Commit)
+         select unit).Bracket();
+
+    [SupportedOSPlatform("macos27.0")]
+    private static IO<Option<(RenderWindow.StandardChannels Channel, IMTLTexture Texture)>> OpenGuide(PostEffectPipeline pipeline, RenderWindow.StandardChannels channel) =>
+        from found in Products.Maybe(() => pipeline.GetChannelForRead(RenderWindow.ChannelId(channel)))
+        from guide in found.Traverse(static opened => use(IO.pure(opened))).As()
+        from texture in guide.Traverse(static opened => use(IO.lift(() => Channels.Texture(opened)))).As()
+        select texture.Map(bound => (channel, bound));
+
+    [SupportedOSPlatform("macos27.0")]
+    private static Fin<Unit> Complete(IMTLCommandBuffer buffer) {
+        buffer.Commit();
+        buffer.WaitUntilCompleted();
+        return buffer.Status is MTLCommandBufferStatus.Completed
+            ? unit
+            : Fault.Of(RhinoReason.Unfinished, (typeof(TSelf), buffer.Status), inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error))));
+    }
 
     // --- [PARAMETERS]
 
