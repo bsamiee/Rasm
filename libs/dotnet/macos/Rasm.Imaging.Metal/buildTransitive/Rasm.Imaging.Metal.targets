@@ -1,0 +1,41 @@
+<Project>
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Metal Deployment" Condition="Exists('$(XCODE_XCCONFIG_FILE)')">
+        <_MacosMinimum>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XCODE_XCCONFIG_FILE)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *(\S+)').Result('$1'))</_MacosMinimum>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Metal">
+        <_MetalShaders>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'Shaders'))</_MetalShaders>
+        <_MetalDirectory>$(IntermediateOutputPath)metal/</_MetalDirectory>
+        <_MetalLibrary>$(IntermediateOutputPath)$(AssemblyName).metallib</_MetalLibrary>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Metal">
+        <Metal Include="**/*.metal" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'$(EnableDefaultItems)' == 'true'" />
+        <MetalHeader Include="$(_MetalShaders)/*.h;**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" Condition="'@(Metal)' != ''" />
+        <_MetalAir Include="@(Metal->'$(_MetalDirectory)%(RecursiveDir)%(Filename).air')" />
+        <EmbeddedResource Include="$(_MetalLibrary)" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'@(Metal)' != ''" />
+        <FileWrites Include="@(_MetalAir);$(_MetalLibrary);$(IntermediateOutputPath)metal.inputs" Condition="'@(Metal)' != ''" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="ListMetalHeaders" Condition="'@(Metal)' != ''">
+        <WriteLinesToFile File="$(IntermediateOutputPath)metal.inputs" Lines="@(MetalHeader->Distinct());$(_MacosMinimum)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <PropertyGroup>
+            <_MetalHeaderStamp>$(IntermediateOutputPath)metal.inputs;$(MSBuildThisFileFullPath);@(MetalHeader->Distinct())</_MetalHeaderStamp>
+        </PropertyGroup>
+    </Target>
+
+    <Target Name="CompileMetal" BeforeTargets="CoreCompile" DependsOnTargets="ListMetalHeaders" Condition="'@(Metal)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="%(Metal.FullPath);$(_MetalHeaderStamp)" Outputs="$(_MetalDirectory)%(Metal.RecursiveDir)%(Metal.Filename).air">
+        <MakeDir Directories="$(_MetalDirectory)%(Metal.RecursiveDir)" />
+        <Exec Command="xcrun -sdk macosx metal -std=metal4.1 -mmacosx-version-min=$(_MacosMinimum) -fmetal-math-mode=safe -fmetal-math-fp32-functions=precise -Werror -I &quot;$(_MetalShaders)&quot; -c &quot;%(Metal.FullPath)&quot; -o &quot;$(_MetalDirectory)%(Metal.RecursiveDir)%(Metal.Filename).air&quot;" LogStandardErrorAsError="true" />
+    </Target>
+
+    <Target Name="LinkMetal" AfterTargets="CompileMetal" Condition="'@(_MetalAir)' != '' and '$(DesignTimeBuild)' != 'true'" Inputs="@(_MetalAir)" Outputs="$(_MetalLibrary)">
+        <Exec Command="xcrun -sdk macosx metallib @(_MetalAir->'&quot;%(FullPath)&quot;', ' ') -o &quot;$(_MetalLibrary)&quot;" LogStandardErrorAsError="true" />
+    </Target>
+</Project>

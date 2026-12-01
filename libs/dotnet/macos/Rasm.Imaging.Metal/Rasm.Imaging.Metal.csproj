@@ -1,0 +1,61 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Version>0.1.0-alpha.0</Version>
+        <Description>Rasm.Imaging pixel passes encoded on Metal, Metal Performance Shaders, MPSGraph, Core Image, and ImageIO</Description>
+        <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Compiler">
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Platform">
+        <SupportedPlatform Remove="@(SupportedPlatform)" />
+        <SupportedPlatform Include="macOS" />
+        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute"><_Parameter1>macos$(_MacosMinimum)</_Parameter1></AssemblyAttribute>
+    </ItemGroup>
+
+    <ItemGroup Label="Apple Platforms">
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+    </ItemGroup>
+
+    <ItemGroup Label="Functional Programming">
+        <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+    </ItemGroup>
+
+    <ItemGroup Label="Memory and Hashing">
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
+        <PackageReference Include="System.IO.Hashing" />
+    </ItemGroup>
+
+    <ItemGroup Label="Quantities">
+        <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
+    <ItemGroup Label="Color">
+        <PackageReference Include="Wacton.Unicolour" />
+    </ItemGroup>
+
+    <ItemGroup Label="Imaging">
+        <PackageReference Include="TinyEXR.NET" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <Using Include="Rasm.Telemetry.Api" />
+    </ItemGroup>
+
+    <ItemGroup Label="Package Files">
+        <None Include="buildTransitive/*" Pack="true" PackagePath="buildTransitive/" />
+        <None Include="Shaders/*.h" Pack="true" PackagePath="Shaders/" />
+    </ItemGroup>
+</Project>

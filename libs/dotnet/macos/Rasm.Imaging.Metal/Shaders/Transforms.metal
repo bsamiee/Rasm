@@ -1,0 +1,39 @@
+#include <metal_stdlib>
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct affine_terms {
+    metal::float4x4 matrix;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
+
+auto unpremultiply(const float4 color) -> float4 { return color.a > 0.0f && color.a < 1.0f ? float4(color.rgb / color.a, color.a) : color; }
+
+auto premultiply(const float4 color) -> float4 { return color.a > 0.0f && color.a < 1.0f ? float4(color.rgb * color.a, color.a) : color; }
+
+template <typename Terms>
+auto terms_of(const device uchar* const step) -> const device Terms& {
+    return *reinterpret_cast<const device Terms*>(step + sizeof(uint4));
+}
+
+}
+
+[[visible]] auto color_run(float4 color, uint2 position, uint2 extent, const device uchar* step) -> float4;
+
+[[stitchable]] auto next_step(const device uchar* const step) -> const device uchar* { return step + reinterpret_cast<const device uint4*>(step)->x; }
+
+[[stitchable]] auto affine(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
+    return float4((terms_of<affine_terms>(step).matrix * float4(color.rgb, 1.0f)).rgb, color.a);
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+[[kernel]] void color_program(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+                              metal::texture2d<float, metal::access::read> input [[texture(1)]],
+                              const device uchar* steps [[buffer(0)]],
+                              const uint2 position [[thread_position_in_grid]]) {
+    output.write(premultiply(color_run(unpremultiply(input.read(position)), position, uint2(output.get_width(), output.get_height()), steps)), position);
+}
