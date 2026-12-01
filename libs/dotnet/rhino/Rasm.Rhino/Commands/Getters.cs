@@ -109,11 +109,7 @@ public sealed record ObjectRequest<T>(string Prompt) : GetterRequest<GetObject, 
     public SelectionEnd End { get; init; } = new SelectionEnd.AtCount(1);
 }
 
-public sealed record EdgeSlide(bool Across, bool Absolute, double Smoothness, double Amount) {
-    internal RasmRhinoSlideDirection Direction => Across ? RasmRhinoSlideDirection.Across : RasmRhinoSlideDirection.Along;
-
-    internal RasmRhinoSlideOffsetMode OffsetMode => Absolute ? RasmRhinoSlideOffsetMode.Absolute : RasmRhinoSlideOffsetMode.Proportional;
-}
+public sealed record EdgeSlide(bool Across, bool Absolute, double Smoothness, double Amount);
 
 public sealed record EdgeSlideRequest<TGeometry, T>(string Prompt, TGeometry Geometry, Seq<ComponentIndex> Components) : GetterRequest<GetPoint, T>(Prompt) where TGeometry : GeometryBase {
     public EdgeSlide Slide { get; init; } = new(Across: true, Absolute: false, Smoothness: 0d, Amount: 0d);
@@ -401,9 +397,9 @@ public static class Getters {
                     Number = request.Accept.Number | Some<NumberEntry<T>>(new NumberEntry<T>.Plain(Zero: true, amount => Committed(slider, request.Slide with { Amount = amount }, slid))),
                 },
                 Options = request.Options + Seq(
-                    OptionSpecs.Of(nameof(EdgeSlide.Direction), OptionType.Toggle(new LabelPair(nameof(RasmRhinoSlideDirection.Along), nameof(RasmRhinoSlideDirection.Across))), request.Slide.Across,
+                    OptionSpecs.Of("Direction", OptionType.Toggle(new LabelPair("Along", "Across")), request.Slide.Across,
                         across => Sliding(doc, request with { Slide = request.Slide with { Across = across } }, slider, preview, scope, slid)),
-                    OptionSpecs.Of(nameof(EdgeSlide.OffsetMode), OptionType.Toggle(new LabelPair(nameof(RasmRhinoSlideOffsetMode.Proportional), nameof(RasmRhinoSlideOffsetMode.Absolute))), request.Slide.Absolute,
+                    OptionSpecs.Of("OffsetMode", OptionType.Toggle(new LabelPair("Proportional", "Absolute")), request.Slide.Absolute,
                         absolute => Sliding(doc, request with { Slide = request.Slide with { Absolute = absolute } }, slider, preview, scope, slid)),
                     OptionSpecs.Of(nameof(EdgeSlide.Smoothness), OptionType.Number(Some(0d), Some(1d)), request.Slide.Smoothness,
                         smoothness => Sliding(doc, request with { Slide = request.Slide with { Smoothness = smoothness } }, slider, preview, scope, slid))),
@@ -436,14 +432,14 @@ public static class Getters {
 
     [SupportedOSPlatform("macos27.0")]
     private static unsafe IO<Option<(Point3d At, EdgeSlide Slide)>> Picked(nint slider, EdgeSlide slide, Point3d point) =>
-        Native.Find<RasmRhinoEdgeSliderPick>(point, (_, pick) => NativeMethods.rasm_rhino_modeling_edge_slider_pick_read((RasmRhinoEdgeSlider*)slider, point, slide.Direction, pick))
+        Native.Find<RasmRhinoEdgeSliderPick>(point, (_, pick) => NativeMethods.rasm_rhino_modeling_edge_slider_pick_read((RasmRhinoEdgeSlider*)slider, point, Convert.ToByte(slide.Across), pick))
             .Map(found => found.Filter(pick => slide.Absolute || pick.edge_length > 0d).Map(pick => (At: pick.point, Slide: slide with {
-                Amount = double.CopySign(slide.Absolute ? pick.offset : pick.offset / pick.edge_length, pick.side is RasmRhinoSlideSide.Positive ? 1d : -1d),
+                Amount = double.CopySign(slide.Absolute ? pick.offset : pick.offset / pick.edge_length, pick.positive_direction is 0 ? -1d : 1d),
             })));
 
     [SupportedOSPlatform("macos27.0")]
     private static unsafe IO<TGeometry> Slid<TGeometry>(nint slider, EdgeSlide slide) where TGeometry : GeometryBase =>
-        Native.Made<TGeometry>(slide, (_, made) => NativeMethods.rasm_rhino_modeling_edge_slider_slide((RasmRhinoEdgeSlider*)slider, slide.Direction, slide.OffsetMode, slide.Amount, slide.Smoothness, (void**)made));
+        Native.Made<TGeometry>(slide, (_, made) => NativeMethods.rasm_rhino_modeling_edge_slider_slide((RasmRhinoEdgeSlider*)slider, Convert.ToByte(slide.Across), Convert.ToByte(slide.Absolute), slide.Amount, slide.Smoothness, (void**)made));
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<T> Committed<TGeometry, T>(nint slider, EdgeSlide slide, Func<TGeometry, EdgeSlide, IO<T>> slid) where TGeometry : GeometryBase =>
