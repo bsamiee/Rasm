@@ -204,10 +204,6 @@ auto held_by_cell(const Rows& rows, std::uint32_t part) noexcept -> bool {
 
 // --- [SCALARS]
 
-auto equal(double left, double right) noexcept [[clang::nonallocating]] -> bool {
-    return std::fabs(left - right) <= ON_ZERO_TOLERANCE + ((std::fabs(left) + std::fabs(right)) * ON_RELATIVE_TOLERANCE);
-}
-
 auto coordinate(const ON_Xform& xform, std::span<const double, 3> point, std::size_t axis) noexcept [[clang::nonallocating]] -> double {
     const std::span<const double[4], 4> rows{xform.m_xform};
     const auto row = [rows, point](std::size_t index) noexcept {

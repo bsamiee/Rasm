@@ -110,8 +110,6 @@ struct Glyphs {
 
 // --- [NUMBERS]
 
-auto equal(double left, double right) -> bool { return std::fabs(left - right) <= ON_ZERO_TOLERANCE + ((std::fabs(left) + std::fabs(right)) * ON_RELATIVE_TOLERANCE); }
-
 auto direction_of(ON_3dVector vector) -> ON_3dVector { return vector.Unitize() ? vector : ON_3dVector::ZeroVector; }
 
 auto last_place_of(int places) -> double { return places <= 0 ? 1.0 : places == 1 ? 1.0 / 60.0 : 1.0 / (3600.0 * std::pow(10.0, places - 2)); }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -293,6 +294,12 @@ struct List {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [NUMBERS]
+
+constexpr auto equal(double left, double right) noexcept [[clang::nonallocating]] -> bool {
+    return std::fabs(left - right) <= ON_ZERO_TOLERANCE + ((std::fabs(left) + std::fabs(right)) * ON_RELATIVE_TOLERANCE);
+}
 
 // --- [TEXT]
 
