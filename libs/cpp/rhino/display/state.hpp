@@ -24,9 +24,15 @@ struct Bitmap {
     std::array<std::array<CRhinoCacheHandle, 3>, 3> slices;
 };
 
+struct Raster {
+    unsigned int viewport;
+    unsigned int frame;
+    std::unique_ptr<CRhinoDib> dib;
+};
+
 struct Svg {
     ON_wString text;
-    std::vector<std::unique_ptr<CRhinoDib>> rasters;
+    std::vector<Raster> rasters;
 };
 
 using Image = std::variant<Bitmap, Svg>;

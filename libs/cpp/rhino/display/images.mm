@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <iterator>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -20,10 +19,6 @@
 namespace rasm::rhino::display {
 
 namespace {
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr std::size_t kept_rasters = 4U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -48,21 +43,27 @@ auto svg_of(const ON_wString& text) -> std::expected<Image, Refusal> {
     return require(!text.IsEmpty(), Refusal::Invalid).transform([&text] { return Image{Svg{.text = text, .rasters = {}}}; });
 }
 
-auto raster_of(Svg& svg, const RasmRhinoViewportRectangle& destination) -> std::expected<std::reference_wrapper<const CRhinoDib>, Refusal> {
-    const auto held = std::ranges::find_if(
-        svg.rasters, [&destination](const std::unique_ptr<CRhinoDib>& dib) { return std::cmp_equal(dib->Width(), destination.width) && std::cmp_equal(dib->Height(), destination.height); });
+auto raster_of(Svg& svg, unsigned int viewport, const RasmRhinoViewportRectangle& destination) -> std::expected<std::reference_wrapper<const CRhinoDib>, Refusal> {
+    const unsigned int frame = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
+    const unsigned int previous = std::ranges::fold_left(svg.rasters | std::views::filter([viewport, frame](const Raster& raster) { return raster.viewport == viewport && raster.frame < frame; })
+                                                             | std::views::transform(&Raster::frame),
+                                                         0U,
+                                                         std::ranges::max);
+    std::erase_if(svg.rasters, [viewport, previous](const Raster& raster) {
+        return CRhinoViewport::FromRuntimeSerialNumber(raster.viewport) == nullptr || (raster.viewport == viewport && raster.frame < previous);
+    });
+    const auto held = std::ranges::find_if(svg.rasters, [viewport, &destination](const Raster& raster) {
+        return raster.viewport == viewport && std::cmp_equal(raster.dib->Width(), destination.width) && std::cmp_equal(raster.dib->Height(), destination.height);
+    });
     if (held != svg.rasters.end()) {
-        std::ranges::rotate(held, std::ranges::next(held), svg.rasters.end());
-        return std::cref(*svg.rasters.back());
+        held->frame = frame;
+        return std::cref(*held->dib);
     }
     auto dib = std::make_unique<CRhinoDib>();
     if (!dib->ReadFromSvgData(svg.text, destination.width, destination.height)) {
         return std::unexpected{Refusal::Declined};
     }
-    if (svg.rasters.size() == kept_rasters) {
-        svg.rasters.erase(svg.rasters.begin());
-    }
-    return std::cref(*svg.rasters.emplace_back(std::move(dib)));
+    return std::cref(*svg.rasters.emplace_back(Raster{.viewport = viewport, .frame = frame, .dib = std::move(dib)}).dib);
 }
 
 }
@@ -87,7 +88,9 @@ auto draw(Image& image, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewport
                 });
             },
             [&](Svg& svg) {
-                return raster_of(svg, destination).transform([&](const CRhinoDib& dib) { pipeline.DrawBitmap(dib, destination.left, destination.top, destination.width, destination.height); });
+                return present(pipeline.GetRhinoVP(), Refusal::Declined)
+                    .and_then([&](const CRhinoViewport& viewport) { return raster_of(svg, viewport.RuntimeSerialNumber(), destination); })
+                    .transform([&](const CRhinoDib& dib) { pipeline.DrawBitmap(dib, destination.left, destination.top, destination.width, destination.height); });
             },
         });
     });
