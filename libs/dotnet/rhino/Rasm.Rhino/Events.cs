@@ -3,9 +3,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rhino;
-using Rhino.Display;
+using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
-using Rhino.DocObjects.Tables;
 using Rhino.Render;
 using Rhino.Runtime;
 
@@ -102,71 +101,22 @@ public abstract partial record ObjectEvent {
 
     public sealed record Replaced(Option<RhinoObject> Deleted, RhinoObject Added) : ObjectEvent;
 
-    public sealed record Transforming(Seq<RhinoObject> Objects, Seq<GripObject> Grips, Transform Xform, uint EventId, bool Copy) : ObjectEvent;
-
-    public sealed record Transformed(uint EventId) : ObjectEvent;
-
     public sealed record SelectionChanged(Seq<RhinoObject> Selected, Seq<RhinoObject> Deselected) : ObjectEvent;
-
-    public sealed record SelectedCountChanged(RhinoDoc Document) : ObjectEvent;
 
     public sealed record UserDataTransformed(RhinoObject Owner) : ObjectEvent;
 
     public sealed record TextureMappingModified(RhinoObject Owner) : ObjectEvent;
 
-    public sealed record RenderMeshesChanged(RhinoDoc Document, Option<RhinoObject> Owner, bool Whole) : ObjectEvent;
+    public sealed record CustomRenderMeshesChanged(RhinoDoc Document, Option<RhinoObject> Owner, bool Whole) : ObjectEvent;
 
-    public sealed record DecalAdded(RhinoObject Owner, uint Crc) : ObjectEvent;
-
-    public sealed record DecalDeleted(RhinoObject Owner, uint Crc) : ObjectEvent;
-
-    public sealed record DecalModified(RhinoObject Owner, uint Crc, uint Previous) : ObjectEvent;
-
-    public sealed record DecalUserDataTransformed : ObjectEvent;
-
-    public sealed record AnalysisModeChanged(RhinoObject Owner, Guid Mode, bool Enabled) : ObjectEvent;
-}
-
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record TableEvent {
-    public sealed record UserStringChanged(RhinoDoc Document, string Key) : TableEvent;
-
-    public sealed record SectionStylesChanged(RhinoDoc Document, SectionStyleTableEventType Change, int Index) : TableEvent;
-
-    public sealed record MarkupsChanged(RhinoDoc Document, MarkupTableEventType Change, int Index) : TableEvent;
-
-    public sealed record MarkupViewChanged(RhinoDoc Document, MarkupMode Mode, int Index) : TableEvent;
-
-    public sealed record PageViewGroupsChanged(RhinoDoc Document, PageViewGroupTableEventType Change, int Index) : TableEvent;
-
-    public sealed record TextureMappingsChanged(RhinoDoc Document, Guid Mapping) : TableEvent;
-
-    public sealed record WorksessionFileChanged(RhinoDoc Document, uint Model, string Path, RhinoDoc.WorksessionFileChangeKind Change) : TableEvent;
-
-    public sealed record UndoRedoBegan(RhinoDoc Document) : TableEvent;
+    public sealed record DecalChanged(RhinoObject Owner, Option<uint> Crc, Option<uint> Previous) : ObjectEvent;
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ViewEvent {
-    public sealed record DisplayModeChanged(Option<RhinoView> View, Guid Mode, Guid Previous) : ViewEvent;
-
     public sealed record DisplayModeSettingsChanged(Guid Mode) : ViewEvent;
 
-    public sealed record Modified(RhinoView View) : ViewEvent;
-
-    public sealed record PageViewPropertiesChanged(RhinoPageView View) : ViewEvent;
-
-    public sealed record DrawingEnabledChanged(RhinoDoc Document, bool Enabled) : ViewEvent;
-
-    public sealed record ActiveDetailChanged(RhinoPageView View, Guid Detail, Guid Previous) : ViewEvent;
-
-    public sealed record UpdatingAfterRead(RhinoDoc Document, bool Merge) : ViewEvent;
-
-    public sealed record UpdatedAfterRead(RhinoDoc Document, bool Merge) : ViewEvent;
-
-    public sealed record DisplayUpdating : ViewEvent;
-
-    public sealed record DisplayUpdated : ViewEvent;
+    public sealed record BeforePostReadViewUpdate(RhinoDoc Document, bool Merge) : ViewEvent;
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -184,19 +134,13 @@ public abstract partial record RuiFileEvent {
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record ApplicationEvent {
-    public sealed record Idle(int Count) : ApplicationEvent;
-
-    public sealed record MainLoop : ApplicationEvent;
-
     public sealed record LazyTimer : ApplicationEvent;
 
     public sealed record ModelessDocumentChanged(Option<RhinoDoc> Previous) : ApplicationEvent;
 
     public sealed record TargetDocumentChanged(Option<RhinoDoc> Previous) : ApplicationEvent;
 
-    public sealed record PlugInSettingsChanged(Guid PlugIn, bool Saving) : ApplicationEvent;
-
-    public sealed record AliasesChanged(AliasChange Change, int Index, Option<(string Name, string Macro)> Previous) : ApplicationEvent;
+    public sealed record AliasesChanged(AliasChange Change, int Index, Option<CommandAlias> Previous) : ApplicationEvent;
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -232,6 +176,10 @@ public abstract partial record ContentEvent {
     public sealed record FactoryDeleting(Guid ContentType, RenderContentKind Kind) : ContentEvent;
 
     public sealed record FactoryDeleted(RenderContentKind Kind) : ContentEvent;
+
+    public sealed record DisplayUpdateBegan : ContentEvent;
+
+    public sealed record DisplayUpdateEnded : ContentEvent;
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -249,19 +197,21 @@ public abstract partial record RenderingEvent {
     public sealed record BakingCompleted : RenderingEvent;
 
     public sealed record PostEffectParameterChanged : RenderingEvent;
+
+    public sealed record TextureMappingsChanged(RhinoDoc Document, Guid Mapping) : RenderingEvent;
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record RenderWindowEvent {
-    public sealed record ChannelChanged(Guid Session) : RenderWindowEvent;
+    public sealed record ChannelChanged : RenderWindowEvent;
 
-    public sealed record SessionStateChanged(Guid Session) : RenderWindowEvent;
+    public sealed record SessionStateChanged : RenderWindowEvent;
 
-    public sealed record PostEffectProgressed(Guid Session) : RenderWindowEvent;
+    public sealed record PostEffectProgressed : RenderWindowEvent;
 
-    public sealed record HistogramChanged(Guid Session) : RenderWindowEvent;
+    public sealed record HistogramChanged : RenderWindowEvent;
 
-    public sealed record PostEffectToggled(Guid Session) : RenderWindowEvent;
+    public sealed record PostEffectToggled : RenderWindowEvent;
 }
 
 public sealed record LayerDeletion(RhinoDoc Document, Seq<Layer> Layers, bool Quiet);
@@ -317,19 +267,17 @@ internal static unsafe class EventFields {
     extension(RasmRhinoEvent raised) {
         public Option<RhinoDoc> Document => Optional(RhinoDoc.FromRuntimeSerialNumber(raised.document));
 
+        public Option<RhinoObject> Object => Found(raised.serial);
+
         public Seq<uint> Serials => [.. new ReadOnlySpan<uint>(raised.numbers, (int)raised.number_count)];
 
-        public Seq<RhinoObject> Objects => raised.Serials.Choose(Found);
-
         public Seq<Guid> Ids => [.. new ReadOnlySpan<Guid>(raised.ids, (int)raised.id_count)];
+
+        public int Split => (int)raised.split;
 
         public Seq<string> Texts => [.. new ReadOnlySpan<char>(raised.text, (int)raised.text_count).ToString().Split('\0')];
 
         public Seq<int> Layers => [.. new ReadOnlySpan<int>(raised.layers, (int)raised.layer_count)];
-
-        public Option<RhinoView> View => Optional(RhinoView.FromRuntimeSerialNumber(raised.value));
-
-        public Option<RhinoPageView> PageView => raised.View.Bind(static view => Optional(view as RhinoPageView));
 
         public RenderContentKind ContentKind =>
             (RasmRhinoContentKind)raised.value switch {
@@ -390,71 +338,23 @@ public static class Subscriptions {
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<ObjectEvent> Objects =>
         new EventFamily<ObjectEvent>(nameof(Objects), None, [])
-            .On(RasmRhinoEventKind.UpdateObjectMesh, static raised => from owner in raised.Objects.Head select new ObjectEvent.MeshUpdated(owner, (MeshType)raised.value))
-            .On(RasmRhinoEventKind.ObjectReplaced, static raised =>
-                from added in raised.Serials.At(1).Bind(EventFields.Found) select new ObjectEvent.Replaced(raised.Serials.Head.Bind(EventFields.Found), added))
-            .On(RasmRhinoEventKind.TransformObject, static raised => Some(new ObjectEvent.Transforming(
-                raised.Serials.Take(raised.index).Choose(EventFields.Found),
-                raised.Serials.Skip(raised.index).Choose(EventFields.Found).Choose(static grip => Optional(grip as GripObject)),
-                raised.xform,
-                raised.value,
-                raised.flag is not 0)))
-            .On(RasmRhinoEventKind.AfterTransformObject, static raised => Some(new ObjectEvent.Transformed(raised.value)))
+            .On(RasmRhinoEventKind.UpdateObjectMesh, static raised => from owner in raised.Object select new ObjectEvent.MeshUpdated(owner, (MeshType)raised.value))
+            .On(RasmRhinoEventKind.ObjectReplaced, static raised => from added in raised.Object select new ObjectEvent.Replaced(EventFields.Found(raised.previous), added))
             .On(RasmRhinoEventKind.ChangeObjectSelectState, static raised =>
-                Some(new ObjectEvent.SelectionChanged(raised.Serials.Take(raised.index).Choose(EventFields.Found), raised.Serials.Skip(raised.index).Choose(EventFields.Found))))
-            .On(RasmRhinoEventKind.SelectionChanged, static raised => from document in raised.Document select new ObjectEvent.SelectedCountChanged(document))
-            .On(RasmRhinoEventKind.UserDataTransformed, static raised => from owner in raised.Objects.Head select new ObjectEvent.UserDataTransformed(owner))
-            .On(RasmRhinoEventKind.ModifyObjectTextureMapping, static raised => from owner in raised.Objects.Head select new ObjectEvent.TextureMappingModified(owner))
+                Some(new ObjectEvent.SelectionChanged(raised.Serials.Take(raised.Split).Choose(EventFields.Found), raised.Serials.Skip(raised.Split).Choose(EventFields.Found))))
+            .On(RasmRhinoEventKind.UserDataTransformed, static raised => from owner in raised.Object select new ObjectEvent.UserDataTransformed(owner))
+            .On(RasmRhinoEventKind.ModifyObjectTextureMapping, static raised => from owner in raised.Object select new ObjectEvent.TextureMappingModified(owner))
             .On(RasmRhinoEventKind.CustomRenderMeshesChanged, static raised =>
                 from document in raised.Document
-                select new ObjectEvent.RenderMeshesChanged(document, raised.Objects.Head, (RasmRhinoRenderMeshChange)raised.value is RasmRhinoRenderMeshChange.WholeDocument))
-            .On(RasmRhinoEventKind.DecalAdded, static raised => from owner in raised.Objects.Head select new ObjectEvent.DecalAdded(owner, raised.value))
-            .On(RasmRhinoEventKind.DecalDeleted, static raised => from owner in raised.Objects.Head select new ObjectEvent.DecalDeleted(owner, raised.value))
-            .On(RasmRhinoEventKind.DecalModified, static raised =>
-                from owner in raised.Serials.Head.Bind(EventFields.Found) from previous in raised.Serials.At(1) select new ObjectEvent.DecalModified(owner, raised.value, previous))
-            .On(RasmRhinoEventKind.DecalUserDataTransformed, static _ => Some(new ObjectEvent.DecalUserDataTransformed()))
-            .On(RasmRhinoEventKind.ObjectAnalysisModeChanged, static raised =>
-                from document in raised.Document
-                from id in raised.Ids.Head
-                from owner in Optional(document.Objects.Find(id))
-                select new ObjectEvent.AnalysisModeChanged(owner, raised.id, raised.flag is not 0));
-
-    [SupportedOSPlatform("macos27.0")]
-    public static EventFamily<TableEvent> Tables =>
-        new EventFamily<TableEvent>(nameof(Tables), None, [])
-            .On(RasmRhinoEventKind.DocUserStringChanged, static raised =>
-                from document in raised.Document from key in raised.Texts.Head select new TableEvent.UserStringChanged(document, key))
-            .On(RasmRhinoEventKind.DocSectionStyleTableChanged, static raised =>
-                from document in raised.Document select new TableEvent.SectionStylesChanged(document, (SectionStyleTableEventType)raised.value, raised.index))
-            .On(RasmRhinoEventKind.DocMarkupTableChanged, static raised =>
-                from document in raised.Document select new TableEvent.MarkupsChanged(document, (MarkupTableEventType)raised.value, raised.index))
-            .On(RasmRhinoEventKind.DocMarkupViewChanged, static raised =>
-                from document in raised.Document select new TableEvent.MarkupViewChanged(document, (MarkupMode)raised.value, raised.index))
-            .On(RasmRhinoEventKind.DocPageViewGroupTableChanged, static raised =>
-                from document in raised.Document select new TableEvent.PageViewGroupsChanged(document, (PageViewGroupTableEventType)raised.value, raised.index))
-            .On(RasmRhinoEventKind.TextureMappingTable, static raised => from document in raised.Document select new TableEvent.TextureMappingsChanged(document, raised.id))
-            .On(RasmRhinoEventKind.WorksessionFile, static raised =>
-                from document in raised.Document
-                from model in raised.Serials.Head
-                from path in raised.Texts.Head
-                select new TableEvent.WorksessionFileChanged(document, model, path, (RhinoDoc.WorksessionFileChangeKind)raised.value))
-            .On(RasmRhinoEventKind.UndoRedoBegin, static raised => from document in raised.Document select new TableEvent.UndoRedoBegan(document));
+                select new ObjectEvent.CustomRenderMeshesChanged(document, raised.Object, (RasmRhinoRenderMeshChange)raised.value is RasmRhinoRenderMeshChange.WholeDocument))
+            .On(RasmRhinoEventKind.DecalChanged, static raised =>
+                from owner in raised.Object select new ObjectEvent.DecalChanged(owner, Conversions.Present(raised.value), Conversions.Present(raised.previous)));
 
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<ViewEvent> Views =>
         new EventFamily<ViewEvent>(nameof(Views), None, [])
-            .On(RasmRhinoEventKind.DisplayModeChanged, static raised =>
-                from previous in raised.Ids.Head select new ViewEvent.DisplayModeChanged(raised.View, raised.id, previous))
             .On(RasmRhinoEventKind.DisplayModeSettingsChanged, static raised => Some(new ViewEvent.DisplayModeSettingsChanged(raised.id)))
-            .On(RasmRhinoEventKind.ViewModified, static raised => from view in raised.View select new ViewEvent.Modified(view))
-            .On(RasmRhinoEventKind.PageViewPropertiesChanged, static raised => from view in raised.PageView select new ViewEvent.PageViewPropertiesChanged(view))
-            .On(RasmRhinoEventKind.ViewEnableDrawingChanged, static raised => from document in raised.Document select new ViewEvent.DrawingEnabledChanged(document, raised.flag is not 0))
-            .On(RasmRhinoEventKind.SetActiveDetailObject, static raised =>
-                from view in raised.PageView from previous in raised.Ids.Head select new ViewEvent.ActiveDetailChanged(view, raised.id, previous))
-            .On(RasmRhinoEventKind.BeforePostReadViewUpdate, static raised => from document in raised.Document select new ViewEvent.UpdatingAfterRead(document, raised.flag is not 0))
-            .On(RasmRhinoEventKind.AfterPostReadViewUpdate, static raised => from document in raised.Document select new ViewEvent.UpdatedAfterRead(document, raised.flag is not 0))
-            .On(RasmRhinoEventKind.DisplayUpdateBegin, static _ => Some(new ViewEvent.DisplayUpdating()))
-            .On(RasmRhinoEventKind.DisplayUpdateEnded, static _ => Some(new ViewEvent.DisplayUpdated()));
+            .On(RasmRhinoEventKind.BeforePostReadViewUpdate, static raised => from document in raised.Document select new ViewEvent.BeforePostReadViewUpdate(document, raised.flag is not 0));
 
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<RuiFileEvent> RuiFiles =>
@@ -468,16 +368,12 @@ public static class Subscriptions {
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<ApplicationEvent> Application =>
         new EventFamily<ApplicationEvent>(nameof(Application), None, [])
-            .On(RasmRhinoEventKind.IsIdle, static raised => Some(new ApplicationEvent.Idle(raised.index)))
-            .On(RasmRhinoEventKind.MainLoop, static _ => Some(new ApplicationEvent.MainLoop()))
             .On(RasmRhinoEventKind.LazyTimer, static _ => Some(new ApplicationEvent.LazyTimer()))
-            .On(RasmRhinoEventKind.ModelessUserInterfaceDocChanged, static raised =>
-                Some(new ApplicationEvent.ModelessDocumentChanged(Optional(RhinoDoc.FromRuntimeSerialNumber(raised.value)))))
-            .On(RasmRhinoEventKind.TargetDocChanged, static raised => Some(new ApplicationEvent.TargetDocumentChanged(Optional(RhinoDoc.FromRuntimeSerialNumber(raised.value)))))
-            .On(RasmRhinoEventKind.PlugInSettingsChanged, static raised => Some(new ApplicationEvent.PlugInSettingsChanged(raised.id, raised.flag is not 0)))
+            .On(RasmRhinoEventKind.ModelessUserInterfaceDocChanged, static raised => Some(new ApplicationEvent.ModelessDocumentChanged(raised.Document)))
+            .On(RasmRhinoEventKind.TargetDocChanged, static raised => Some(new ApplicationEvent.TargetDocumentChanged(raised.Document)))
             .On(RasmRhinoEventKind.AliasTable, static raised =>
                 from change in toSeq(AliasChange.Items).Find(item => item.Face == (RasmRhinoAliasEvent)raised.value)
-                select new ApplicationEvent.AliasesChanged(change, raised.index, from name in raised.Texts.At(0) from macro in raised.Texts.At(1) select (name, macro)));
+                select new ApplicationEvent.AliasesChanged(change, raised.index, raised.Texts is [var name, var macro] ? Some(new CommandAlias(name, macro, raised.flag is not 0)) : None));
 
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<ContentEvent> Contents =>
@@ -487,18 +383,20 @@ public static class Subscriptions {
             .On(RasmRhinoEventKind.ContentNotesChanged, static raised => Some(new ContentEvent.NotesChanged(raised.id, raised.Document)))
             .On(RasmRhinoEventKind.ContentTagsChanging, static raised => Some(new ContentEvent.TagsChanging(raised.id, raised.Document)))
             .On(RasmRhinoEventKind.ContentTagsChanged, static raised => Some(new ContentEvent.TagsChanged(raised.id, raised.Document)))
-            .On(RasmRhinoEventKind.ContentSelection, static raised => Some(new ContentEvent.Selected(raised.Ids.Take(raised.index), raised.Ids.Skip(raised.index), raised.id)))
+            .On(RasmRhinoEventKind.ContentSelection, static raised => Some(new ContentEvent.Selected(raised.Ids.Take(raised.Split), raised.Ids.Skip(raised.Split), raised.id)))
             .On(RasmRhinoEventKind.ContentAutoDeletion, static raised => from document in raised.Document select new ContentEvent.AutoDeletion(raised.id, document, raised.flag is not 0))
             .On(RasmRhinoEventKind.ContentAddedByUser, static raised => from document in raised.Document select new ContentEvent.AddedByUser(raised.Ids, document, raised.flag is not 0))
             .On(RasmRhinoEventKind.ContentFilterChanged, static raised => from document in raised.Document select new ContentEvent.FilterChanged(document, raised.Ids))
             .On(RasmRhinoEventKind.ContentBlossomBegin, static raised => Some(new ContentEvent.BlossomBegan(raised.id, raised.Document)))
             .On(RasmRhinoEventKind.ContentBlossomEnd, static raised => Some(new ContentEvent.BlossomEnded(Conversions.Present(raised.id), raised.Document)))
             .On(RasmRhinoEventKind.ContentGroupIdChanged, static raised =>
-                from grouped in raised.Ids.At(0) from previous in raised.Ids.At(1) select new ContentEvent.GroupChanged(raised.id, raised.Document, grouped, previous))
+                raised.Ids is [var grouped, var previous] ? Some(new ContentEvent.GroupChanged(raised.id, raised.Document, grouped, previous)) : None)
             .On(RasmRhinoEventKind.FactoryAdded, static raised => Some(new ContentEvent.FactoryAdded(raised.id, raised.ContentKind)))
             .On(RasmRhinoEventKind.AllFactoriesAdded, static _ => Some(new ContentEvent.FactoriesAdded()))
             .On(RasmRhinoEventKind.FactoryDeleting, static raised => Some(new ContentEvent.FactoryDeleting(raised.id, raised.ContentKind)))
-            .On(RasmRhinoEventKind.FactoryDeleted, static raised => Some(new ContentEvent.FactoryDeleted(raised.ContentKind)));
+            .On(RasmRhinoEventKind.FactoryDeleted, static raised => Some(new ContentEvent.FactoryDeleted(raised.ContentKind)))
+            .On(RasmRhinoEventKind.DisplayUpdateBegin, static _ => Some(new ContentEvent.DisplayUpdateBegan()))
+            .On(RasmRhinoEventKind.DisplayUpdateEnded, static _ => Some(new ContentEvent.DisplayUpdateEnded()));
 
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<RenderingEvent> Rendering =>
@@ -512,16 +410,17 @@ public static class Subscriptions {
             .On(RasmRhinoEventKind.RenderingFinished, static raised => Some(new RenderingEvent.Finished(raised.id, raised.Document, raised.flag is not 0)))
             .On(RasmRhinoEventKind.RenderEngineStateChanged, static raised => Some(new RenderingEvent.EngineStateChanged(raised.flag is not 0)))
             .On(RasmRhinoEventKind.AsynchronousBakingCompleted, static _ => Some(new RenderingEvent.BakingCompleted()))
-            .On(RasmRhinoEventKind.PostEffectParamChanged, static _ => Some(new RenderingEvent.PostEffectParameterChanged()));
+            .On(RasmRhinoEventKind.PostEffectParamChanged, static _ => Some(new RenderingEvent.PostEffectParameterChanged()))
+            .On(RasmRhinoEventKind.TextureMappingTable, static raised => from document in raised.Document select new RenderingEvent.TextureMappingsChanged(document, raised.id));
 
     [SupportedOSPlatform("macos27.0")]
     public static EventFamily<RenderWindowEvent> RenderWindow(Guid session) =>
         new EventFamily<RenderWindowEvent>(nameof(RenderWindow), Some(session), [])
-            .On(RasmRhinoEventKind.RenderWindowChannel, static raised => Some(new RenderWindowEvent.ChannelChanged(raised.id)))
-            .On(RasmRhinoEventKind.RenderWindowSessionState, static raised => Some(new RenderWindowEvent.SessionStateChanged(raised.id)))
-            .On(RasmRhinoEventKind.RenderWindowPostEffectProgress, static raised => Some(new RenderWindowEvent.PostEffectProgressed(raised.id)))
-            .On(RasmRhinoEventKind.RenderWindowHistogram, static raised => Some(new RenderWindowEvent.HistogramChanged(raised.id)))
-            .On(RasmRhinoEventKind.RenderWindowPostEffectOnOff, static raised => Some(new RenderWindowEvent.PostEffectToggled(raised.id)));
+            .On(RasmRhinoEventKind.RenderWindowChannel, static _ => Some(new RenderWindowEvent.ChannelChanged()))
+            .On(RasmRhinoEventKind.RenderWindowSessionState, static _ => Some(new RenderWindowEvent.SessionStateChanged()))
+            .On(RasmRhinoEventKind.RenderWindowPostEffectProgress, static _ => Some(new RenderWindowEvent.PostEffectProgressed()))
+            .On(RasmRhinoEventKind.RenderWindowHistogram, static _ => Some(new RenderWindowEvent.HistogramChanged()))
+            .On(RasmRhinoEventKind.RenderWindowPostEffectOnOff, static _ => Some(new RenderWindowEvent.PostEffectToggled()));
 
     [SupportedOSPlatform("macos27.0")]
     public static HostQuestion<LayerDeletion, Seq<Layer>> LayerDeletions(bool headless) =>
