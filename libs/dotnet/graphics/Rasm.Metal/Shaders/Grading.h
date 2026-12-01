@@ -383,17 +383,20 @@ inline auto wheels_applied(const float3 color, const device WheelsTerms& terms) 
            * (wheel_product(float4(terms.Shadows)) * (1.0f - lifted) + wheel_product(float4(terms.Midtones)) * lifted * (1.0f - raised) + wheel_product(float4(terms.Highlights)) * lifted * raised);
 }
 
+template <typename Texture>
+inline auto ramp_sample(const Texture table, const uint first, const uint count, const float offset, const float position) -> float4 {
+    const float texel = metal::clamp(position * (float(count) - 1.0f + 2.0f * offset) - offset, 0.0f, float(count - 1u));
+    const uint at = metal::min(uint(texel), metal::max(count, 2u) - 2u);
+    const uint next = metal::min(at + 1u, count - 1u);
+    return metal::mix(table.read(uint2(first + at, 0u)), table.read(uint2(first + next, 0u)), texel - float(at));
+}
+
 inline auto ramp_applied(const float3 color, const device RampTerms& terms) -> float3 {
     const TableTexture colors = terms.Colors;
-    const TableTexture opacity = terms.Opacity;
     const uint count = colors.get_width();
     const float luma = metal::dot(float3(terms.Luminance), color);
     const float position = metal::copysign(metal::powr(metal::abs(luma), 1.0f / 3.0f), luma);
-    const float texel = metal::clamp(position * (float(count) - 1.0f + 2.0f * terms.Offset) - terms.Offset, 0.0f, float(count - 1u));
-    const uint at = metal::min(uint(texel), metal::max(count, 2u) - 2u);
-    const uint next = metal::min(at + 1u, count - 1u);
-    const float4 mapped =
-        metal::mix(float4(colors.read(uint2(at, 0u)).rgb, opacity.read(uint2(at, 0u)).x), float4(colors.read(uint2(next, 0u)).rgb, opacity.read(uint2(next, 0u)).x), texel - float(at));
+    const float4 mapped = float4(ramp_sample(colors, 0u, count, terms.Offset, position).rgb, ramp_sample(terms.Opacity, 0u, count, terms.Offset, position).x);
     return metal::mix(color, mapped.rgb, mapped.a);
 }
 #endif

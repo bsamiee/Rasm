@@ -89,7 +89,7 @@ public static class Codes {
     }
 
     extension(WaveProfile item) {
-        internal WaveProfileCode Code => item.Map(sine: WaveProfileCode.Sine, saw: WaveProfileCode.Saw, triangle: WaveProfileCode.Triangle, square: WaveProfileCode.Square);
+        public WaveProfileCode Code => item.Map(sine: WaveProfileCode.Sine, saw: WaveProfileCode.Saw, triangle: WaveProfileCode.Triangle, square: WaveProfileCode.Square);
     }
 
     extension(SpotFunction item) {
@@ -230,7 +230,7 @@ public static class Codes {
     }
 
     extension(Projection lens) {
-        internal ProjectionTerms Terms =>
+        public ProjectionTerms Terms =>
             lens.Switch(
                 new ProjectionTerms {
                     Kind = lens.Code, Upright = lens.Upright.Flag, Width = (uint)lens.Extent.Width, Height = (uint)lens.Extent.Height, Across = lens.Wrap.Across.Code, Down = lens.Wrap.Down.Code,

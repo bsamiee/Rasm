@@ -43,6 +43,8 @@ internal static class RampLight {
 
     public static Fin<ColorRamp> Integral(Seq<RampStop> ramp, Gamut working) => Sampled(ramp, RampSampling.Midpoint, 4096, working);
 
+    public static Fin<ColorRamp> Levels(Seq<RampStop> ramp, Gamut working) => Sampled(ramp, RampSampling.Endpoint, 4096, working);
+
     public static ImmutableArray<Vector4> Lights(Seq<Unicolour> colors, Gamut working) =>
         [.. colors.Map(color => color.ConvertToConfiguration(working.Configuration) switch {
             var held => new Vector4((float)held.RgbLinear.R, (float)held.RgbLinear.G, (float)held.RgbLinear.B, (float)held.Alpha.A),
