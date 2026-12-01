@@ -1,8 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Drawing;
 using System.Globalization;
 using System.Numerics;
-using Rasm.Imaging.Pixels;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
 using Wacton.Unicolour;
 
@@ -100,11 +98,6 @@ public sealed partial record Gamut : IConvertible<string> {
             var correlated => Fault.Unless(Vector3.Dot(Luminance, rgb) > 0f && correlated.IsValid, ImagingReason.Range, (rgb, correlated)).Map(_ => correlated),
         };
 
-    public Fin<Wacton.Unicolour.Temperature> Temperature(PixelFrame frame, Option<Rectangle> region = default) =>
-        region.IfNone(frame.Window) switch {
-            var window => frame.Mean(window).ToFin(Fault.Of(ImagingReason.Empty, window)).Bind(mean => Temperature(mean.AsVector3())),
-        };
-
     public Gamut Inset(Vector3 inset, Vector3 rotation) {
         Chromaticity white = Rgb.WhitePoint.Chromaticity;
         Seq<(Chromaticity From, Chromaticity To)> sides = [(Rgb.ChromaticityR, Rgb.ChromaticityG), (Rgb.ChromaticityG, Rgb.ChromaticityB), (Rgb.ChromaticityB, Rgb.ChromaticityR)];
@@ -148,30 +141,15 @@ public sealed partial record Gamut : IConvertible<string> {
 
 [ComplexValueObject]
 [ValidationError<Fault<ImagingReason>>]
-public sealed partial class GamutCompression : IFixedFunction {
+public sealed partial class GamutCompression {
     public static GamutCompression Reference { get; } = new(new Vector3(0.815f, 0.803f, 0.880f), new Vector3(1.147f, 1.264f, 1.312f), 1.2f);
 
     public Vector3 Threshold { get; }
     public Vector3 Limit { get; }
     public float Power { get; }
 
-    public LutTable Within(Gamut working, Gamut target) => LutTable.Of([new LutTable.Affine(working.MatrixTo(target)), new LutTable.FixedFunction(this), new LutTable.Affine(target.MatrixTo(working))]);
-
-    public void Apply(Span<Vector4> row, bool inverted) {
-        Vector3 scale = (Vector3.One - Threshold) / Raised(Vector3.One - Raised((Vector3.One - Threshold) / (Limit - Threshold), Power), 1f / Power);
-        Vector3 ceiling = inverted ? Vector3.One : new Vector3(float.PositiveInfinity);
-        foreach (ref Vector4 pixel in row) {
-            float achromatic = float.Max(pixel.X, float.Max(pixel.Y, pixel.Z));
-            float reach = float.Abs(achromatic);
-            Vector3 distance = reach is 0f ? Vector3.Zero : (new Vector3(achromatic) - pixel.AsVector3()) / reach;
-            Vector3 over = Vector3.Max((distance - Threshold) / scale, Vector3.Zero);
-            Vector3 moved = Threshold + (scale * (inverted
-                ? Raised(Raised(over, Power) / (Vector3.One - Raised(over, Power)), 1f / Power)
-                : over / Raised(Vector3.One + Raised(over, Power), 1f / Power)));
-            Vector3 kept = Vector3.ConditionalSelect(Vector3.LessThan(distance, Threshold) | Vector3.GreaterThanOrEqual(over, ceiling), distance, moved);
-            pixel = new Vector4(new Vector3(achromatic) - (kept * reach), pixel.W);
-        }
-    }
+    public ColorTransform Within(Gamut working, Gamut target) =>
+        ColorTransform.Of([new ColorTransform.Affine(working.MatrixTo(target)), new ColorTransform.GamutCompression(this), new ColorTransform.Affine(target.MatrixTo(working))]);
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref Vector3 threshold, ref Vector3 limit, ref float power) =>
         validationError =
@@ -179,6 +157,4 @@ public sealed partial class GamutCompression : IFixedFunction {
             && float.IsFinite(power) && power > 0f
                 ? null
                 : Fault.Of(ImagingReason.Range, (threshold, limit, power));
-
-    private static Vector3 Raised(Vector3 value, float power) => new(float.Pow(value.X, power), float.Pow(value.Y, power), float.Pow(value.Z, power));
 }

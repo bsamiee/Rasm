@@ -1,13 +1,9 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using System.Text;
-using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Buffers;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
-using TinyEXR;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -16,9 +12,16 @@ namespace Rasm.Imaging.Color;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+public abstract partial record LowerSegment {
+    public sealed record Logarithmic(float Joint, LogCurve Curve) : LowerSegment;
+
+    public sealed record Power(float Joint, float Scale, float Shift, float Exponent) : LowerSegment;
+}
+
+[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<ImagingReason>>]
-public abstract partial record Transfer : IConvertible<string>, IFixedFunction {
+public abstract partial record Transfer : IConvertible<string> {
     private const string LinearKey = "linear";
     private const string AcesCcKey = "acescc";
     private const string GammaForm = "gamma";
@@ -36,10 +39,8 @@ public abstract partial record Transfer : IConvertible<string>, IFixedFunction {
     public virtual DynamicRange Range => DynamicRange.Standard;
     public Luminance White => Luminance.FromNits(Range.WhiteLuminance);
     public virtual Option<CicpTransferCharacteristics> Cicp => None;
-    public virtual LutTable Encode => new LutTable.FixedFunction(this);
-    public virtual LutTable Decode => new LutTable.FixedFunction(this, Inverted: true);
-
-    public virtual void Apply(Span<Vector4> row, bool inverted) => (inverted ? Decode : Encode).Apply(row);
+    public virtual ColorTransform Encode => new ColorTransform.Transfer(this);
+    public virtual ColorTransform Decode => new ColorTransform.Transfer(this, Inverted: true);
 
     public string ToValue() => Switch(
         linear: static _ => LinearKey,
@@ -71,18 +72,10 @@ public abstract partial record Transfer : IConvertible<string>, IFixedFunction {
     private static Fin<DynamicRange> Lit(DynamicRange range) =>
         Fault.Unless(double.IsNormal(range.WhiteLuminance) && double.IsNormal(range.MaxLuminance) && range.WhiteLuminance > 0d && range.MaxLuminance > 0d, ImagingReason.Range, (range.WhiteLuminance, range.MaxLuminance)).Map(_ => range);
 
-    private static void Coded(Span<Vector4> row, TransferFunction curve, Action<ReadOnlySpan<float>, Span<float>, TransferFunction> convert) {
-        Span<float> samples = MemoryMarshal.Cast<Vector4, float>(row);
-        using SpanOwner<float> alpha = SpanOwner<float>.Allocate(row.Length);
-        samples.AsSpan2D(row.Length, 4).GetColumn(3).CopyTo(alpha.Span);
-        convert(samples, samples, curve);
-        alpha.Span.CopyTo(samples.AsSpan2D(row.Length, 4).GetColumn(3));
-    }
-
     public sealed record Linear : Transfer {
         public override Option<CicpTransferCharacteristics> Cicp => CicpTransferCharacteristics.Linear;
-        public override LutTable Encode => LutTable.Of([]);
-        public override LutTable Decode => LutTable.Of([]);
+        public override ColorTransform Encode => ColorTransform.Of([]);
+        public override ColorTransform Decode => ColorTransform.Of([]);
     }
 
     public sealed record Gamma : Transfer {
@@ -98,8 +91,8 @@ public abstract partial record Transfer : IConvertible<string>, IFixedFunction {
         public float Offset { get; }
         public Option<string> Name { get; }
         public override Option<CicpTransferCharacteristics> Cicp { get; }
-        public override LutTable Encode => new LutTable.Exponent(Offset > 0f ? ExponentStyle.MonCurveRev : ExponentStyle.BasicRev, new(Exponent), new(Offset));
-        public override LutTable Decode => new LutTable.Exponent(Offset > 0f ? ExponentStyle.MonCurveFwd : ExponentStyle.BasicFwd, new(Exponent), new(Offset));
+        public override ColorTransform Encode => new ColorTransform.Exponent(Offset > 0f ? ExponentStyle.MonCurveRev : ExponentStyle.BasicRev, new(Exponent), new(Offset));
+        public override ColorTransform Decode => new ColorTransform.Exponent(Offset > 0f ? ExponentStyle.MonCurveFwd : ExponentStyle.BasicFwd, new(Exponent), new(Offset));
 
         public static Fin<Gamma> Of(float exponent, float offset = 0f) =>
             Fault.Unless(float.IsFinite(exponent) && float.IsFinite(offset) && exponent > 0f && offset >= 0f && (offset is 0f || exponent > 1f), ImagingReason.Range, (exponent, offset))
@@ -107,8 +100,6 @@ public abstract partial record Transfer : IConvertible<string>, IFixedFunction {
     }
 
     public sealed record Pq : Transfer {
-        private const double Peak = 10_000d;
-
         private Pq(DynamicRange range) => Range = range;
 
         public static Pq Standard { get; } = new(DynamicRange.Standard);
@@ -118,18 +109,9 @@ public abstract partial record Transfer : IConvertible<string>, IFixedFunction {
         public override Option<CicpTransferCharacteristics> Cicp => CicpTransferCharacteristics.SmpteSt2084;
 
         public static Fin<Pq> Of(DynamicRange range) => Lit(range).Map(static lit => new Pq(lit));
-
-        public override void Apply(Span<Vector4> row, bool inverted) {
-            float scale = (float)(inverted ? Peak / Range.WhiteLuminance : Range.WhiteLuminance / Peak);
-            if (inverted) Coded(row, TransferFunction.Pq, ImageProcessing.DecodeTransfer);
-            foreach (ref Vector4 pixel in row) pixel = new Vector4(pixel.AsVector3() * scale, pixel.W);
-            if (!inverted) Coded(row, TransferFunction.Pq, ImageProcessing.EncodeTransfer);
-        }
     }
 
     public sealed record Hlg : Transfer {
-        private const float Black = 1e-4f;
-
         private Hlg(DynamicRange range) => Range = range;
 
         public static Hlg Standard { get; } = new(DynamicRange.Standard);
@@ -139,51 +121,31 @@ public abstract partial record Transfer : IConvertible<string>, IFixedFunction {
         public override Option<CicpTransferCharacteristics> Cicp => CicpTransferCharacteristics.AribStdB67;
 
         public static Fin<Hlg> Of(DynamicRange range) => Lit(range).Map(static lit => new Hlg(lit));
-
-        public override void Apply(Span<Vector4> row, bool inverted) {
-            (Vector3 weights, float gamma, float scale) = (Gamut.Rec2020.Luminance, 1.2f + (0.42f * float.Log10((float)Range.MaxLuminance / 1_000f)), (float)(Range.WhiteLuminance / Range.MaxLuminance));
-            (float floor, float power) = inverted ? (float.Pow(Black, 1f / gamma) / 3f, gamma - 1f) : (Black / float.Pow(3f, gamma), (1f - gamma) / gamma);
-            if (inverted) Coded(row, TransferFunction.Hlg, ImageProcessing.DecodeTransfer);
-            foreach (ref Vector4 pixel in row) {
-                float luminance = Vector3.Dot(pixel.AsVector3(), weights);
-                pixel = inverted
-                    ? new Vector4(pixel.AsVector3() * (float.Pow(float.Max(luminance, floor), power) / scale), pixel.W)
-                    : new Vector4(pixel.AsVector3() * scale * float.Pow(float.Max(luminance * scale, floor), power), pixel.W);
-            }
-            if (!inverted) Coded(row, TransferFunction.Hlg, ImageProcessing.EncodeTransfer);
-        }
     }
 
-    public sealed record AcesCc : Transfer {
-        public override void Apply(Span<Vector4> row, bool inverted) {
-            foreach (ref Vector4 pixel in row) pixel = new Vector4(Coded(pixel.X), Coded(pixel.Y), Coded(pixel.Z), pixel.W);
-
-            float Coded(float value) => (float)(inverted ? RgbModels.Acescc.ToLinear(value) : RgbModels.Acescc.FromLinear(value));
-        }
-    }
+    public sealed record AcesCc : Transfer;
 
     public sealed record Log : Transfer {
-        private readonly LogCurve curve;
-        private readonly Option<(float Joint, Either<LogCurve, (float Scale, float Shift, float Exponent)> Below)> lower;
-
-        private Log(string key, LogCurve curve, Option<(float Joint, Either<LogCurve, (float Scale, float Shift, float Exponent)> Below)> lower = default) => (Key, this.curve, this.lower) = (key, curve, lower);
+        private Log(string key, LogCurve curve, Option<LowerSegment> lower = default) => (Key, Curve, Lower) = (key, curve, lower);
 
         public static Log ArriLogC3 { get; } = new("arri-logc3", LogCurve.Of(10f, new(0.247189638318671f), new(0.385536998692443f), new(5.55555555555556f), new(0.0522722750251688f), new(0.0105909904954696f)));
         public static Log ArriLogC4 { get; } = new("arri-logc4", LogCurve.Of(2f, new(0.0647954196341293f), new(-0.295908392682586f), new(2231.82630906769f), new(64f), new(-0.0180569961199113f)));
         public static Log SonySLog2 { get; } = new("sony-slog2", LogCurve.Of(10f, new(0.432699f * 876f / 1023f), new((0.646596f * 876f / 1023f) + (64f / 1023f)), new(155f / (219f * 0.9f)), new(0.037584f), Vector3.Zero));
         public static Log SonySLog3 { get; } = new("sony-slog3", LogCurve.Of(10f, new(261.5f / 1023f), new(420f / 1023f), new(1f / 0.19f), new(0.01f / 0.19f), new(0.01125f), new Vector3((171.2102946929f - 95f) / 0.01125f / 1023f)));
-        public static Log CanonLog2 { get; } = new("canon-log2", new(10f, new(0.24136077f), new(0.092864125f), new(87.099375f / 0.9f), Vector3.One), (0f, new LogCurve(10f, new(-0.24136077f), new(0.092864125f), new(-87.099375f / 0.9f), Vector3.One)));
+        public static Log CanonLog2 { get; } = new(
+            "canon-log2", new(10f, new(0.24136077f), new(0.092864125f), new(87.099375f / 0.9f), Vector3.One),
+            new LowerSegment.Logarithmic(0f, new LogCurve(10f, new(-0.24136077f), new(0.092864125f), new(-87.099375f / 0.9f), Vector3.One)));
         public static Log CanonLog3 { get; } = new(
             "canon-log3", LogCurve.Of(10f, new(0.36726845f), new(0.12240537f), new(14.98325f / 0.9f), Vector3.One, new(0.014f * 0.9f), new Vector3(1.9754798f / 0.9f)),
-            (-0.014f * 0.9f, new LogCurve(10f, new(-0.36726845f), new(0.12783901f), new(-14.98325f / 0.9f), Vector3.One)));
+            new LowerSegment.Logarithmic(-0.014f * 0.9f, new LogCurve(10f, new(-0.36726845f), new(0.12783901f), new(-14.98325f / 0.9f), Vector3.One)));
         public static Log RedLog3G10 { get; } = new("red-log3g10", LogCurve.Of(10f, new(0.224282f), Vector3.Zero, new(155.975327f), new((0.01f * 155.975327f) + 1f), new(-0.01f)));
         public static Log PanasonicVLog { get; } = new("panasonic-vlog", LogCurve.Of(10f, new(0.241514f), new(0.598206f), Vector3.One, new(0.00873f), new(0.01f)));
         public static Log FujifilmFLog { get; } = new("fujifilm-flog", LogCurve.Of(10f, new(0.344676f), new(0.790453f), new(0.555556f), new(0.009468f), new(0.00089f), new Vector3(8.735631f)));
         public static Log FujifilmFLog2 { get; } = new("fujifilm-flog2", LogCurve.Of(10f, new(0.245281f), new(0.384316f), new(5.555556f), new(0.064829f), new(0.000889f), new Vector3(8.799461f)));
         public static Log DjiDLog { get; } = new("dji-dlog", LogCurve.Of(10f, new(0.256662970719888f), new(0.58455504907396f), new(0.9892f), new(0.0108f), new(0.00758078675f)));
         public static Log GoProProtune { get; } = new("gopro-protune", new(113f, Vector3.One, Vector3.Zero, new(112f), Vector3.One));
-        public static Log NikonNLog { get; } = new("nikon-nlog", new(float.E, new(150f / 1023f), new(619f / 1023f), Vector3.One, Vector3.Zero), (0.328f, (650f / 1023f, 0.0075f, 1f / 3f)));
-        public static Log AppleLog { get; } = new("apple-log", new(2f, new(0.08550479f), new(0.69336945f), Vector3.One, new(0.00964052f)), (0.01f, (47.28711236f, 0.05641088f, 2f)));
+        public static Log NikonNLog { get; } = new("nikon-nlog", new(float.E, new(150f / 1023f), new(619f / 1023f), Vector3.One, Vector3.Zero), new LowerSegment.Power(0.328f, 650f / 1023f, 0.0075f, 1f / 3f));
+        public static Log AppleLog { get; } = new("apple-log", new(2f, new(0.08550479f), new(0.69336945f), Vector3.One, new(0.00964052f)), new LowerSegment.Power(0.01f, 47.28711236f, 0.05641088f, 2f));
         public static Log BlackmagicFilmGen5 { get; } = new("blackmagic-film-gen5", LogCurve.Of(float.E, new(0.0869287606549122f), new(0.530013339229194f), Vector3.One, new(0.00549407243225781f), new(0.005f)));
         public static Log DaVinciIntermediate { get; } = new("davinci-intermediate", LogCurve.Of(2f, new(0.07329248f), new(0.07329248f * 7f), Vector3.One, new(0.0075f), new(0.00262409f), new Vector3(10.44426855f)));
         public static Log FilmLightTLog { get; } = ((1f - 0.075f) / (16f * (0.7107f + (1.2359f * float.Log(128f * 16f))))) switch {
@@ -194,28 +156,10 @@ public abstract partial record Transfer : IConvertible<string>, IFixedFunction {
         public static Log AcesCct { get; } = new("acescct", LogCurve.Of(2f, new(1f / 17.52f), new(9.72f / 17.52f), Vector3.One, Vector3.Zero, new(1f / 128f)));
 
         public string Key { get; }
-        public override LutTable Encode => lower.IsNone ? new LutTable.Log(curve) : base.Encode;
-        public override LutTable Decode => lower.IsNone ? new LutTable.Log(curve, Inverted: true) : base.Decode;
-
-        public override void Apply(Span<Vector4> row, bool inverted) {
-            foreach (ref Vector4 pixel in row) pixel = new Vector4(inverted ? Decoded(pixel.AsVector3()) : Encoded(pixel.AsVector3()), pixel.W);
-        }
-
-        private Vector3 Encoded(Vector3 linear) =>
-            lower.Match(
-                Some: piece => Vector3.ConditionalSelect(
-                    Vector3.LessThan(linear, new Vector3(piece.Joint)),
-                    piece.Below.Match(Left: below => below.Forward(linear), Right: power => power.Scale * Vector3.Exp(power.Exponent * Vector3.Log(Vector3.Max(linear + new Vector3(power.Shift), Vector3.Zero)))),
-                    curve.Forward(linear)),
-                None: () => curve.Forward(linear));
-
-        private Vector3 Decoded(Vector3 code) =>
-            lower.Match(
-                Some: piece => Vector3.ConditionalSelect(
-                    Vector3.LessThan(code, curve.Forward(new Vector3(piece.Joint))),
-                    piece.Below.Match(Left: below => below.Inverse(code), Right: power => Vector3.Exp(Vector3.Log(Vector3.Max(code / power.Scale, Vector3.Zero)) / power.Exponent) - new Vector3(power.Shift)),
-                    curve.Inverse(code)),
-                None: () => curve.Inverse(code));
+        public LogCurve Curve { get; }
+        public Option<LowerSegment> Lower { get; }
+        public override ColorTransform Encode => Lower.IsNone ? new ColorTransform.Log(Curve) : base.Encode;
+        public override ColorTransform Decode => Lower.IsNone ? new ColorTransform.Log(Curve, Inverted: true) : base.Decode;
     }
 }
 
@@ -235,14 +179,14 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
                  : cicp.TransferCharacteristics)).ToFin(Fault.Of(ImagingReason.UnknownFormat, cicp.TransferCharacteristics)))
             .Apply(static (_, gamut, transfer) => new ColorEncoding(gamut, transfer)).As();
 
-    public LutTable To(ColorEncoding target) =>
+    public ColorTransform To(ColorEncoding target) =>
         this == target
-            ? LutTable.Of([])
-            : LutTable.Of([
+            ? ColorTransform.Of([])
+            : ColorTransform.Of([
                 Transfer.Decode,
                 .. Gamut == target.Gamut && Transfer.White == target.Transfer.White
-                    ? Seq<LutTable>()
-                    : Seq<LutTable>(new LutTable.Affine(Gamut.MatrixTo(target.Gamut) * Matrix4x4.CreateScale((float)(Transfer.White / target.Transfer.White).ToDouble()))),
+                    ? Seq<ColorTransform>()
+                    : Seq<ColorTransform>(new ColorTransform.Affine(Gamut.MatrixTo(target.Gamut) * Matrix4x4.CreateScale((float)(Transfer.White / target.Transfer.White).ToDouble()))),
                 target.Transfer.Encode,
             ]);
 
