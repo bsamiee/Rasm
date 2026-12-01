@@ -88,6 +88,8 @@ Breakpoint states and the next action:
 
 ## [05]-[STOPS]
 
+Calls written `<tool>` `<value>` name a tool and its main argument: `read` `scopes` reads `of` `scopes`, `resume` `wait` takes `action` `wait`, and `repl` `<command>` is `evaluate` with `context` `repl`.
+
 Rules at a stop:
 - Each stop is read before the next `resume`, as a step over an unread stop loses a value that moved
 - Refs expire at the next stop, and `ref: <n> unread at this stop` takes `read` `scopes` again
