@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using Darkroom.Chain;
 using Darkroom.Queue;
 using Rasm.Imaging.Color;
@@ -37,7 +36,7 @@ internal sealed partial class TargetFile {
     public static readonly TargetFile Exr = new("exr", FileExtension.Create(".exr"), [OutputDepth.Float16, OutputDepth.Float32], Encoded(static (doc, source, target, _) =>
         target.Reader.Match(
                 Some: reader => Passes(doc, source, target, reader),
-                None: () => source.Linear.Map(beauty => Seq(new ExrLayer(None, beauty, target.Alpha ? ExrChannels.Standard.Rgba : ExrChannels.Standard.Rgb))))
+                None: () => source.Linear.Map(beauty => Seq(new ExrLayer<PixelFrame>(None, beauty, target.Alpha ? ExrChannels.Standard.Rgba : ExrChannels.Standard.Rgb))))
             .Map(layers => (ImageFile)new ImageFile.Exr(
                 layers, target.ColorDepth, target.Codec, Some(ChainScene.Working.Gamut), Multipart: target.Reader.IsSome))));
     public static readonly TargetFile Dng = new("dng", FileExtension.Create(".dng"), [OutputDepth.Float32], Encoded(static (_, source, _, metadata) =>
@@ -75,42 +74,48 @@ internal sealed partial class TargetFile {
 
     // --- [LAYERS]
 
-    private static IO<Seq<ExrLayer>> Passes(RhinoDoc doc, SaveSource source, OutputTarget target, LayerReader reader) =>
+    private static IO<Seq<ExrLayer<PixelFrame>>> Passes(RhinoDoc doc, SaveSource source, OutputTarget target, LayerReader reader) =>
         from beauty in source.Linear
         from channels in source.Channels(target.Position)
         from position in IO.lift(target.Position
             ? (channels.Find(static held => held.Channel == SavedChannel.Distance).ToFin(Fault.Of(DarkroomReason.Missing, nameof(SavedChannel.Distance))),
                source.Scene.Camera.ToFin(Fault.Of(DarkroomReason.Missing, "scene camera")),
                source.Scene.Meters.ToFin(Fault.Of(DarkroomReason.Missing, "scene meters")))
-                .Apply((distance, camera, meters) => Seq(reader.Naming.Position(GuideChannel.Depth.Measured(distance.Frame, meters), camera)))
+                .Apply((distance, camera, meters) => Seq(reader.Naming.Position(GuideRole.Depth.Measured(distance.Channel.Plane(distance.Frame), distance.Frame.Size, meters), camera)))
                 .As()
-            : Seq<ExrLayer>())
-        let encode = ChainScene.Display.Encoding.To(ChainScene.Working)
-        select reader.Naming.Beauty(beauty, target.Alpha).Cons(channels.Bind(held =>
-            held.Channel.Layers(held.Channel.PartName, held.Frame, reader, source.Scene.Camera)
-            + Mattes(held.Channel.Identified(doc, held.Frame), encode) switch {
-                var mattes => mattes.IsEmpty ? Seq<ExrLayer>() : new ExrLayer(held.Channel.Key.ToString(), ImageFile.Matte(held.Frame, toMap(mattes.Map(static matte => (matte.Id, matte.Color)))), ExrChannels.Standard.Rgba)
-                    .Cons(mattes.Map(matte => new ExrLayer(Named(matte), ImageFile.Matte(held.Frame, Map((matte.Id, matte.Color))), ExrChannels.Standard.Rgba))),
-            })) + position;
+            : Seq<ExrLayer<PixelPass>>())
+        from layers in IO.lift(channels.Traverse(held => Layers(doc, source, reader, held.Channel, held.Frame)).As())
+        from rendered in (layers.Flatten() + position).TraverseM(layer => source.Rendered(layer.Pixels).Map(frame => new ExrLayer<PixelFrame>(layer.Name, frame, layer.Channels))).As()
+        select reader.Naming.Beauty(beauty, target.Alpha).Cons(rendered);
+
+    private static Fin<Seq<ExrLayer<PixelPass>>> Layers(RhinoDoc doc, SaveSource source, LayerReader reader, SavedChannel channel, PixelFrame frame) =>
+        from identities in channel.Identified(doc, source, frame)
+        let named = identities.Map(static owner => (Name: Named(owner), Colors: Map((owner.Id, owner.Color))))
+        let mattes = named.IsEmpty ? named : (Name: channel.Key.ToString(), Colors: toMap(identities.Map(static owner => (owner.Id, owner.Color)))).Cons(named)
+        from painted in mattes.Traverse(matte => ImageFile.Matte(channel.Plane(frame), matte.Colors).Map(pixels => new ExrLayer<PixelPass>(matte.Name, pixels, ExrChannels.Standard.Rgba))).As()
+        select channel.Layers(channel.PartName, channel.Plane(frame), reader, source.Scene.Camera) + painted;
 
     private static IO<ImageFile> Document(RhinoDoc doc, SaveSource source, OutputTarget target) =>
         from beauty in source.Formed(target.ColorDepth)
         from channels in source.Channels(target.Position)
-        let encode = beauty.Encoding.Map(ChainScene.Display.Encoding.To).IfNone(LutTable.Of([]))
-        from document in IO.lift(ImageFile.Document.From(target.ColorDepth, beauty.Encoding,
-            new DocumentLayer.Raster("RGBA", beauty.Frame, BlendingMode.Normal, 1f, Visible: true)
-                .Cons(channels.Filter(held => target.ColorDepth.Levels.IsNone || held.Channel.Sources.IsSome).Map(held => held.Channel.Sources.IsSome
-                    ? new DocumentLayer.Folder(held.Channel.PartName, None, 1f, Visible: true, Open: false, Mattes(held.Channel.Identified(doc, held.Frame), encode).Map(matte =>
-                        (DocumentLayer)new DocumentLayer.Raster(Named(matte), ImageFile.Matte(held.Frame, Map((matte.Id, matte.Color))), BlendingMode.Normal, 1f, Visible: true)))
-                    : (DocumentLayer)new DocumentLayer.Raster(held.Channel.PartName, held.Frame, BlendingMode.Normal, 1f, Visible: false)))))
+        from planes in channels.Filter(held => target.ColorDepth.Levels.IsNone || held.Channel.Sources.IsSome)
+            .TraverseM(held => Layer(doc, source, held.Channel, held.Frame, beauty.Encoding)).As()
+        let layers = new DocumentLayer.Raster("RGBA", beauty.Frame, BlendingMode.Normal, 1f, Visible: true).Cons(planes)
+        from flattened in IO.lift(ImageFile.Document.Composite(layers))
+        from composite in flattened.Unassociated(beauty.Frame.Size)
+        from document in IO.lift(ImageFile.Document.From(
+            target.ColorDepth, beauty.Encoding, layers, new PixelFrame(beauty.Frame.Origin, beauty.Frame.Size, beauty.Frame.Extent, block => composite.Block.CopyTo(block))))
         select (ImageFile)document;
 
-    private static Seq<IdentitySource> Mattes(Map<ushort, IdentitySource> identified, LutTable encode) =>
-        identified.Values.Map(source => {
-            Vector4[] pixel = [new(source.Color, 1f)];
-            encode.Apply(pixel);
-            return source with { Color = pixel[0].AsVector3() };
-        }).ToSeq().Strict();
+    private static IO<DocumentLayer> Layer(RhinoDoc doc, SaveSource source, SavedChannel channel, PixelFrame frame, Option<ColorEncoding> encoding) =>
+        channel.Sources.IsNone
+            ? source.Rendered(channel.Plane(frame)).Map(DocumentLayer (plane) => new DocumentLayer.Raster(channel.PartName, plane, BlendingMode.Normal, 1f, Visible: false))
+            : from identities in IO.lift(channel.Identified(doc, source, frame))
+              from mattes in identities.TraverseM(owner =>
+                  from matte in IO.lift(ImageFile.Matte(channel.Plane(frame), Map((owner.Id, owner.Color))))
+                  from painted in source.Rendered(encoding.IsSome ? matte : new PixelPass.Point(matte, ChainScene.Working.To(ChainScene.Display.Encoding)))
+                  select (DocumentLayer)new DocumentLayer.Raster(Named(owner), painted, BlendingMode.Normal, 1f, Visible: true)).As()
+              select (DocumentLayer)new DocumentLayer.Folder(channel.PartName, None, 1f, Visible: true, Open: false, mattes);
 
     private static string Named(IdentitySource source) => source.Name.IfNone(() => source.Id.ToString(CultureInfo.InvariantCulture));
 }

@@ -2,7 +2,9 @@ using Darkroom.Catalog;
 using Darkroom.Chain;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Metal.Encoding;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Rhino;
 using Rasm.Rhino.Commands;
@@ -21,8 +23,11 @@ internal sealed record ExportFile(FileExtension Extension, Func<Stream, IO<Unit>
 internal sealed record LutChoice(int Size, float Low, float Span, Gamut Gamut, Transfer Transfer, LutFormat Format) {
     public static LutChoice Default { get; } = new(Size: 33, Low: -10f, Span: 20f, Gamut.StandardRgb, new Transfer.Linear(), LutFormat.Cube);
 
-    public Fin<LutTable> Bake(Seq<PixelPass.Point> chain, Gamut working) =>
-        LutSpace.Of(working, LogCurve.Allocation(Low, Low + Span, float.Exp2(Low))).Bake(Size, chain.Map(static step => step.Row), working, new ColorEncoding(Gamut, Transfer));
+    public IO<ColorTransform> Bake(Seq<(ColorTransform Color, float Mix)> steps, Gamut working) =>
+        PassEncoder.Bake(
+            LutSpace.Of(working, LogCurve.Allocation(Low, Low + Span, float.Exp2(Low))), Size,
+            lattice => steps.Fold(lattice, static (input, step) => BlendingMode.Normal.Mixed(input, new PixelPass.Point(input, step.Color), step.Mix, []).IfNone(input)),
+            working, new ColorEncoding(Gamut, Transfer), DarkroomPlugIn.Reported(None));
 }
 
 internal sealed record OutputEdit(OutputBook Book, int Current) {
@@ -86,10 +91,10 @@ internal static class Exports {
     private static IO<ExportFile> Lut(RhinoDoc doc, PixelExtent extent, FileMetadata metadata) =>
         from state in ChainState.Read(doc)
         from integration in DarkroomPlugIn.Integration
-        let context = ChainScene.Unframed.Context(extent, [], DarkroomEffect.Derived, None, integration) with { Lights = Some(new SceneLights(None, [], [])) }
-        from colors in IO.lift(state.Passes(context).Map(static chain => chain.Passes
-            .Filter(step => chain.Context.Formed || step.Kind.Stage is PostEffectType.Early)
-            .Choose(static step => step.Pass is PixelPass.Point point ? Some(point) : None)))
+        let context = ChainScene.Unframed.Context(extent, [], None, integration) with { Lights = Some(new SceneLights(None, [], [])) }
+        from graph in IO.lift(state.Graph(new PixelPass.Frame(), context))
+        let colors = graph.Steps.Filter(step => graph.Context.Formed || step.Stage is PostEffectType.Early)
+            .Choose(static step => step.Pass is PixelPass.Point point && ReferenceEquals(point.Input, step.Input) && point.Transform.Statistics.IsEmpty ? Some((point.Transform, step.Mix)) : None)
         from chosen in Getters.Stages<LutChoice, LutChoice>(LutChoice.Default, (choice, kit) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<LutChoice, LutChoice>>("LUT") {
             Accept = kit.Accept with { Nothing = Some(new NothingEntry<StageStep<LutChoice, LutChoice>>(None, kit.Done(choice))) },
             Options = [
@@ -101,19 +106,19 @@ internal static class Exports {
                 OptionSpecs.Of(OptionType.List(toSeq(LutFormat.Items), static format => format.Key), choice.Format, format => kit.Advance(choice with { Format = format })),
             ],
         }))
-        from table in Getters.Await(doc, "Bake", None, _ => IO.lift(chosen.Bake(colors, context.Working)))
+        from table in Getters.Await(doc, "Bake", None, _ => chosen.Bake(colors, context.Working))
         from encode in IO.lift(chosen.Format.Encode(table, Session.PlugIn.Name, metadata))
         from extension in IO.lift(FileExtension.Validated(chosen.Format.Extension))
         select new ExportFile(extension, encode);
 
     private static IO<ExportFile> StMap(RhinoDoc doc, PixelExtent extent, FileMetadata metadata) =>
         from state in ChainState.Read(doc)
-        from lens in IO.lift(state.Values.Recalled(EntryKey.TypeOwner(Kinds.Lens.Id), LensProfile.Default))
+        from lens in IO.lift(state.Values.State(EntryKey.TypeOwner(Kinds.Lens.Id), LensProfile.Default))
         from scene in ChainScene.Sourced(doc, extent, None)
         from rendering in IO.lift(scene.Camera.Bind(static camera => camera.Lens is Projection.Rectilinear rectilinear ? Some(rectilinear) : None)
             .ToFin(Fault.Of(DarkroomReason.Missing, nameof(Projection.Rectilinear))))
-        from map in IO.lift(lens.Map(rendering))
-        let image = new ImageFile.Exr([new ExrLayer(None, map.ToSTMap(extent, extent), ExrChannels.Standard.Rgba)], OutputDepth.Float32, OutputTarget.Default.Codec, None, Multipart: false)
+        from coordinates in PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.STMap(lens.Map(rendering), extent)), extent, DarkroomPlugIn.Reported(None))
+        let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, coordinates, ExrChannels.Standard.Rgba)], OutputDepth.Float32, OutputTarget.Default.Codec, None, Multipart: false)
         select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));
 
     // --- [BOOK]

@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using MathNet.Numerics.Integration;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Metal.Encoding;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
@@ -126,4 +127,11 @@ internal static class GuideRoles {
         RenderSettingsSources.Read(new RenderSettingsSource.Live(doc), static scope =>
             (from channels in use(() => scope.Settings.RenderChannels)
              select channels.Mode is RenderChannels.Modes.Custom ? toHashSet(toSeq(channels.CustomList)) : []).Bracket());
+}
+
+internal static class PassReads {
+    extension(PixelPass pass) {
+        public IO<PixelFrame> Unassociated(PixelExtent extent) =>
+            PassEncoder.Rendered(new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply()), extent, DarkroomPlugIn.Reported(None));
+    }
 }
