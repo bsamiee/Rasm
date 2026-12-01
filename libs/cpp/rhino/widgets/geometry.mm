@@ -6,7 +6,6 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/runtime/handles.hpp"
 #include "rhino/widgets/state.hpp"
 #include "rhino/widgets/widgets.h"
 

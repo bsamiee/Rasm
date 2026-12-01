@@ -8,13 +8,13 @@
 #include "rhino/display/state.hpp"
 #include "rhino/events/state.hpp"
 #include "rhino/input/state.hpp"
-#include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/runtime.h"
 #include "rhino/runtime/session.hpp"
+#include "rhino/runtime/status.hpp"
 #include "rhino/ui/state.hpp"
 #include "rhino/widgets/state.hpp"
 
-namespace rasm::rhino::runtime {
+namespace rasm::rhino {
 
 namespace {
 

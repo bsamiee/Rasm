@@ -10,8 +10,9 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/interop.hpp"
+#include "rhino/runtime/status.hpp"
 #include "rhino/ui/state.hpp"
 #include "rhino/ui/ui.h"
 
@@ -129,16 +130,9 @@ auto snap_points_of(const RasmRhinoGrip& face) -> std::expected<std::vector<ON_3
 }
 
 auto curve_of(const RasmRhinoUserInterfaceCurve& face, std::size_t value_count) -> std::expected<Curve, Refusal> {
-    return face.thickness_value >= value_count
-               ? std::unexpected{Refusal::Outside}
-               : cast<ON_Curve>(*static_cast<const ON_Geometry*>(face.curve)).and_then([&face](const ON_Curve& curve) -> std::expected<Curve, Refusal> {
-                     if (!curve.IsValid()) {
-                         return std::unexpected{Refusal::Invalid};
-                     }
-                     std::unique_ptr<ON_Curve> copy{curve.DuplicateCurve()};
-                     return copy ? std::expected<Curve, Refusal>{Curve{.curve = std::move(copy), .cache = {}, .color = color_of(face.color), .thickness_value = face.thickness_value}}
-                                 : std::unexpected{Refusal::Declined};
-                 });
+    return face.thickness_value >= value_count ? std::unexpected{Refusal::Outside} : duplicate_curve(*static_cast<const ON_Geometry*>(face.curve)).transform([&face](std::unique_ptr<ON_Curve> curve) {
+        return Curve{.curve = std::move(curve), .cache = {}, .color = color_of(face.color), .thickness_value = face.thickness_value};
+    });
 }
 
 auto grip_of(const RasmRhinoGrip& face) -> std::expected<GripProperties, Refusal> {

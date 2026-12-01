@@ -13,9 +13,14 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+template <auto First, auto... Rest>
+concept Enumerators = std::is_enum_v<decltype(First)> && (std::same_as<decltype(First), decltype(Rest)> && ...);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,6 +51,8 @@ auto decode_each(std::span<const Element> elements, Decode decode) {
     });
 }
 
+// --- [AGGREGATES]
+
 template <typename Build, typename... Values>
     requires std::invocable<Build&, Values...>
 auto build_from(Build build, std::expected<Values, Refusal>... parts) -> std::expected<std::invoke_result_t<Build&, Values...>, Refusal> {
@@ -56,16 +63,24 @@ auto build_from(Build build, std::expected<Values, Refusal>... parts) -> std::ex
 
 // --- [ENUMERATIONS]
 
-template <auto False, auto True>
-    requires std::is_enum_v<decltype(False)> && std::same_as<decltype(False), decltype(True)>
-constexpr auto boolean_of(decltype(False) value) noexcept -> std::expected<bool, Refusal> {
-    return value == False ? std::expected<bool, Refusal>{false} : value == True ? std::expected<bool, Refusal>{true} : std::unexpected{Refusal::Invalid};
+template <auto First, auto... Rest>
+    requires Enumerators<First, Rest...>
+constexpr auto enumerator_of(decltype(First) value) noexcept -> std::expected<decltype(First), Refusal> {
+    return ((value == First) || ... || (value == Rest)) ? std::expected<decltype(First), Refusal>{value} : std::unexpected{Refusal::Invalid};
 }
 
-template <auto... Flags>
-    requires(sizeof...(Flags) != 0 && std::is_enum_v<decltype(Flags...[0])> && (std::same_as<decltype(Flags), decltype(Flags...[0])> && ...))
-constexpr auto flag_set_of(std::underlying_type_t<decltype(Flags...[0])> mask) noexcept -> std::expected<std::underlying_type_t<decltype(Flags...[0])>, Refusal> {
-    return (mask & ~(std::to_underlying(Flags) | ...)) == 0U ? std::expected<std::underlying_type_t<decltype(Flags...[0])>, Refusal>{mask} : std::unexpected{Refusal::Invalid};
+template <auto False, auto True>
+    requires Enumerators<False, True>
+constexpr auto boolean_of(decltype(False) value) noexcept -> std::expected<bool, Refusal> {
+    return enumerator_of<False, True>(value).transform([](decltype(False) decoded) noexcept { return decoded == True; });
+}
+
+// --- [FLAG_SETS]
+
+template <auto First, auto... Rest>
+    requires Enumerators<First, Rest...>
+constexpr auto flag_set_of(std::underlying_type_t<decltype(First)> mask) noexcept -> std::expected<std::underlying_type_t<decltype(First)>, Refusal> {
+    return (mask & ~(std::to_underlying(First) | ... | std::to_underlying(Rest))) == 0U ? std::expected<std::underlying_type_t<decltype(First)>, Refusal>{mask} : std::unexpected{Refusal::Invalid};
 }
 
 template <typename Flags>

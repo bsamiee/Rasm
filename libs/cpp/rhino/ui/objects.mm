@@ -12,10 +12,12 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/callbacks.hpp"
+#include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/interop.hpp"
 #include "rhino/runtime/retirement.hpp"
 #include "rhino/runtime/session.hpp"
+#include "rhino/runtime/status.hpp"
 #include "rhino/ui/state.hpp"
 #include "rhino/ui/ui.h"
 

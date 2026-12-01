@@ -15,8 +15,10 @@
 #include <variant>
 #include <vector>
 
+#include "rhino/runtime/callbacks.hpp"
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/interop.hpp"
+#include "rhino/runtime/status.hpp"
 #include "rhino/widgets/widgets.h"
 
 namespace rasm::rhino::widgets {

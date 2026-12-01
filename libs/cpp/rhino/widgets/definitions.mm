@@ -12,8 +12,9 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/interop.hpp"
+#include "rhino/runtime/status.hpp"
 #include "rhino/widgets/state.hpp"
 #include "rhino/widgets/widgets.h"
 
@@ -28,8 +29,6 @@ namespace {
 auto validate(bool valid) -> std::expected<void, Refusal> { return valid ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Invalid}; }
 
 auto transparency_of(double value) -> std::expected<double, Refusal> { return value >= 0.0 && value <= 1.0 ? std::expected<double, Refusal>{value} : std::unexpected{Refusal::Invalid}; }
-
-auto point_of(const RasmRhinoPoint& face) -> std::expected<ON_3dPoint, Refusal> { return check(std::bit_cast<ON_3dPoint>(face)); }
 
 auto interval_of(const RasmRhinoInterval& face) -> std::expected<ON_Interval, Refusal> { return check(std::bit_cast<ON_Interval>(face)); }
 

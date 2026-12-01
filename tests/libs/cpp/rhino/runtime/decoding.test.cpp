@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/status.hpp"
 
 namespace {
 

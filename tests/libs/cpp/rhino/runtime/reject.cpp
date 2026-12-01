@@ -1,6 +1,7 @@
 #include <cstdint>
 #include <string>
 
+#include "rhino/runtime/callbacks.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
 

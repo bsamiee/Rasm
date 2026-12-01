@@ -11,7 +11,9 @@
 #include <vector>
 
 #include "rhino/events/events.h"
+#include "rhino/runtime/callbacks.hpp"
 #include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::events {
 

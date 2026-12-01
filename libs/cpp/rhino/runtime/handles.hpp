@@ -6,7 +6,6 @@
 #include <expected>
 #include <functional>
 #include <limits>
-#include <memory>
 #include <optional>
 #include <ranges>
 #include <type_traits>
@@ -14,34 +13,9 @@
 #include <vector>
 
 #include "rhino/runtime/runtime.h"
+#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-template <typename Callbacks>
-concept Releasing = std::is_trivially_copyable_v<Callbacks> && requires(const Callbacks& callbacks) { callbacks.released(callbacks.context); };
-
-template <typename Callbacks, typename Event>
-concept Answering = Releasing<Callbacks> && requires(const Callbacks& callbacks, const Event& event) {
-    { callbacks.on(callbacks.context, &event) } -> std::same_as<RasmRhinoStatus>;
-};
-
-template <typename Read, typename Owner, typename Event>
-concept Reading = std::invocable<Read&, Owner&, RasmRhinoHandle> && requires(const std::invoke_result_t<Read&, Owner&, RasmRhinoHandle>& registration, const Event& event) {
-    { registration->ask(event) } -> std::same_as<RasmRhinoStatus>;
-};
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-enum class Refusal : std::uint8_t {
-    Declined = RasmRhinoStatusDeclined,
-    Missing = RasmRhinoStatusMissing,
-    Invalid = RasmRhinoStatusInvalid,
-    Outside = RasmRhinoStatusOutside,
-    Mismatched = RasmRhinoStatusMismatched,
-    Unsupported = RasmRhinoStatusUnsupported,
-};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -73,20 +47,18 @@ public:
     }
 
     auto find(this auto& self [[clang::lifetimebound]], RasmRhinoHandle handle) noexcept {
-        using Found = std::remove_reference_t<decltype(*self.slots_[handle.index].value)>;
-        return self.contains(handle) ? std::expected<std::reference_wrapper<Found>, Refusal>{*self.slots_[handle.index].value} : std::unexpected{Refusal::Missing};
+        using Found = std::expected<std::reference_wrapper<std::remove_reference_t<decltype(*self.slots_[handle.index].value)>>, Refusal>;
+        if (handle.index >= self.slots_.size()) {
+            return Found{std::unexpected{Refusal::Missing}};
+        }
+        auto& slot = self.slots_[handle.index];
+        return slot.generation == handle.generation && slot.value ? Found{*slot.value} : Found{std::unexpected{Refusal::Missing}};
     }
 
-    auto contains(RasmRhinoHandle handle) const noexcept -> bool {
-        return handle.index < slots_.size() && slots_[handle.index].generation == handle.generation && slots_[handle.index].value.has_value();
-    }
+    auto contains(RasmRhinoHandle handle) const noexcept -> bool { return find(handle).has_value(); }
 
     auto remove(RasmRhinoHandle handle) noexcept -> std::expected<void, Refusal> {
-        if (!contains(handle)) {
-            return std::unexpected{Refusal::Missing};
-        }
-        vacate(handle.index);
-        return {};
+        return find(handle).transform([this, handle](const Value&) noexcept { vacate(handle.index); });
     }
 
     auto release(RasmRhinoHandle handle) noexcept -> void {
@@ -157,87 +129,5 @@ private:
     std::vector<Slot> slots_;
     std::optional<std::uint32_t> free_;
 };
-
-template <Releasing Callbacks>
-class Registration {
-public:
-    explicit Registration(Callbacks callbacks)
-        : held_{std::make_shared<Held>(callbacks)} {}
-
-    template <typename Event>
-        requires Answering<Callbacks, Event>
-    auto ask(const Event& event) const -> RasmRhinoStatus {
-        return held_->callbacks.on(held_->callbacks.context, &event);
-    }
-
-    template <typename Event>
-        requires Answering<Callbacks, Event>
-    auto notify(const Event& event) const -> void {
-        held_->callbacks.on(held_->callbacks.context, &event);
-    }
-
-private:
-    struct Held {
-        explicit Held(Callbacks registered) noexcept
-            : callbacks{registered} {}
-
-        Held(const Held&) = delete("a held callback set releases its context once");
-        Held(Held&&) = delete("a held callback set releases its context once");
-        auto operator=(const Held&) -> Held& = delete("a held callback set releases its context once");
-        auto operator=(Held&&) -> Held& = delete("a held callback set releases its context once");
-
-        ~Held() { callbacks.released(callbacks.context); }
-
-        Callbacks callbacks;
-    };
-
-    std::shared_ptr<const Held> held_;
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [STATUS]
-
-constexpr auto status_of(const std::expected<void, Refusal>& result) noexcept -> RasmRhinoStatus { return result ? RasmRhinoStatusDone : static_cast<RasmRhinoStatus>(result.error()); }
-
-template <typename Value>
-    requires std::is_trivially_copyable_v<Value>
-auto status_of(const std::expected<Value, Refusal>& result, Value& out) noexcept -> RasmRhinoStatus {
-    return status_of(result.transform([&out](const Value& value) noexcept { out = value; }));
-}
-
-template <typename Owned, typename Out>
-    requires std::assignable_from<Out&, Owned*>
-auto status_of(std::expected<std::unique_ptr<Owned>, Refusal> result, Out& out) noexcept -> RasmRhinoStatus {
-    return status_of(std::move(result).transform([&out](std::unique_ptr<Owned> owned) noexcept { out = owned.release(); }));
-}
-
-// --- [CALLBACKS]
-
-template <typename Value, std::regular_invocable<const Value&> Projection>
-auto registration_of(const Pool<Value>& pool, RasmRhinoHandle handle, Projection projection) {
-    return pool.find(handle).transform([&projection](const Value& value) { return std::optional{std::invoke(projection, value)}; }).value_or(std::nullopt);
-}
-
-template <typename Owner, typename Read, typename Event>
-    requires Reading<Read, Owner, Event>
-auto ask(const std::weak_ptr<Owner>& owner, Read read, RasmRhinoHandle handle, const Event& event) -> RasmRhinoStatus {
-    const std::shared_ptr<Owner> held = owner.lock();
-    return (held == nullptr ? std::nullopt : std::invoke(read, *held, handle))
-        .transform([&held, &read, handle, &event](const auto& registration) {
-            const RasmRhinoStatus status = registration.ask(event);
-            return std::invoke(read, *held, handle) ? status : RasmRhinoStatusMissing;
-        })
-        .value_or(RasmRhinoStatusMissing);
-}
-
-template <typename Owner, typename Read, typename Event>
-    requires Reading<Read, Owner, Event>
-auto notify(const std::weak_ptr<Owner>& owner, Read read, RasmRhinoHandle handle, const Event& event) -> void {
-    const std::shared_ptr<Owner> held = owner.lock();
-    if (const auto registration = held == nullptr ? std::nullopt : std::invoke(read, *held, handle)) {
-        registration->notify(event);
-    }
-}
 
 }

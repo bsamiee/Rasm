@@ -24,7 +24,9 @@
 #include <vector>
 
 #include "model.hpp"
+#include "rhino/runtime/callbacks.hpp"
 #include "rhino/runtime/runtime.h"
+#include "rhino/runtime/status.hpp"
 
 namespace {
 

@@ -15,6 +15,7 @@
 
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/runtime.h"
+#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::tests {
 

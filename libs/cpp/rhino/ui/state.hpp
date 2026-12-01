@@ -9,7 +9,9 @@
 #include <variant>
 #include <vector>
 
+#include "rhino/runtime/callbacks.hpp"
 #include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/status.hpp"
 #include "rhino/ui/ui.h"
 
 namespace rasm::rhino::ui {

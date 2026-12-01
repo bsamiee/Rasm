@@ -4,8 +4,7 @@
 #include <functional>
 
 #include "rhino/render/render.h"
-#include "rhino/runtime/handles.hpp"
-#include "rhino/runtime/interop.hpp"
+#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::render {
 

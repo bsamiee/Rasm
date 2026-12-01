@@ -19,7 +19,12 @@ target_sources(
     INTERFACE
         FILE_SET HEADERS
             BASE_DIRS "${CMAKE_SOURCE_DIR}/libs/cpp"
-            FILES "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/decoding.hpp" "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/handles.hpp" "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/runtime.h"
+            FILES
+                "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/callbacks.hpp"
+                "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/decoding.hpp"
+                "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/handles.hpp"
+                "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/runtime.h"
+                "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/status.hpp"
 )
 
 # --- [TESTS] ----------------------------------------------------------------------------

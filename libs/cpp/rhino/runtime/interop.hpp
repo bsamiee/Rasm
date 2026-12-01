@@ -15,8 +15,8 @@
 #include <vector>
 
 #include "rhino/runtime/decoding.hpp"
-#include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/runtime.h"
+#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino {
 
@@ -26,6 +26,8 @@ template <typename Face, typename Sdk>
 concept Mirrors = sizeof(Face) == sizeof(Sdk) && alignof(Face) == alignof(Sdk) && std::is_trivially_copyable_v<Face>;
 
 using Constraint = std::variant<std::monostate, ON_Line, ON_Arc, ON_Circle, ON_Plane, ON_Sphere, ON_Cylinder, std::shared_ptr<const ON_Curve>>;
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 static_assert(Mirrors<RasmRhinoUuid, ON_UUID> && offsetof(RasmRhinoUuid, data2) == offsetof(ON_UUID, Data2) && offsetof(RasmRhinoUuid, data3) == offsetof(ON_UUID, Data3)
               && offsetof(RasmRhinoUuid, data4) == offsetof(ON_UUID, Data4));
@@ -97,6 +99,20 @@ auto cast(const ON_Object& object) -> std::expected<std::reference_wrapper<const
     return derived == nullptr ? std::unexpected{Refusal::Mismatched} : std::expected<std::reference_wrapper<const Derived>, Refusal>{*derived};
 }
 
+inline auto duplicate_curve(const ON_Geometry& geometry) -> std::expected<std::unique_ptr<ON_Curve>, Refusal> {
+    return cast<ON_Curve>(geometry).and_then([](const ON_Curve& curve) -> std::expected<std::unique_ptr<ON_Curve>, Refusal> {
+        if (!curve.IsValid()) {
+            return std::unexpected{Refusal::Invalid};
+        }
+        std::unique_ptr<ON_Curve> duplicate{curve.DuplicateCurve()};
+        return duplicate ? std::expected<std::unique_ptr<ON_Curve>, Refusal>{std::move(duplicate)} : std::unexpected{Refusal::Declined};
+    });
+}
+
+inline auto point_of(const RasmRhinoPoint& face) -> std::expected<ON_3dPoint, Refusal> { return check(std::bit_cast<ON_3dPoint>(face)); }
+
+inline auto points_of(std::span<const RasmRhinoPoint> points) -> std::expected<std::vector<ON_3dPoint>, Refusal> { return decode_each(points, point_of); }
+
 inline auto plane_of(const RasmRhinoPlane& face) -> std::expected<ON_Plane, Refusal> {
     ON_Plane plane;
     plane.origin = std::bit_cast<ON_3dPoint>(face.origin);
@@ -164,19 +180,11 @@ inline auto constraint_of(const RasmRhinoConstraint& face) -> std::expected<Cons
     case RasmRhinoConstraintKindCylinder:
         return cylinder_of(face.geometry.cylinder).transform(wrap);
     case RasmRhinoConstraintKindCurve:
-        return cast<ON_Curve>(*static_cast<const ON_Geometry*>(face.geometry.curve)).and_then([](const ON_Curve& curve) -> std::expected<Constraint, Refusal> {
-            if (!curve.IsValid()) {
-                return std::unexpected{Refusal::Invalid};
-            }
-            std::shared_ptr<const ON_Curve> copy{curve.DuplicateCurve()};
-            return copy ? std::expected<Constraint, Refusal>{std::move(copy)} : std::unexpected{Refusal::Declined};
+        return duplicate_curve(*static_cast<const ON_Geometry*>(face.geometry.curve)).transform([](std::unique_ptr<ON_Curve> curve) {
+            return Constraint{std::shared_ptr<const ON_Curve>{std::move(curve)}};
         });
     }
     return std::unexpected{Refusal::Invalid};
-}
-
-inline auto points_of(std::span<const RasmRhinoPoint> points) -> std::expected<std::vector<ON_3dPoint>, Refusal> {
-    return decode_each(points, [](const RasmRhinoPoint& point) { return check(std::bit_cast<ON_3dPoint>(point)); });
 }
 
 }

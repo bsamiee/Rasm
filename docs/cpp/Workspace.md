@@ -113,11 +113,13 @@ Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, an
 - `input`, `ui`, `display`, `events`, and `widgets` hold what lives between calls in a `state.hpp`, and `runtime/library.mm` constructs each state
 - `runtime/session.hpp` forward-declares those states, so a state edit recompiles its own concept alone
 - `runtime/runtime.h` is the shared face header, with the status, session, and value aggregates every concept reads
-- `runtime/handles.hpp` and `runtime/decoding.hpp` name no SDK type, so suites compile them in the `llvm` family
-- `runtime/handles.hpp` holds `Pool`, `Registration`, the `status_of` overloads, and `ask` and `notify`, which call a callback through the copy `registration_of` takes from a pool
-- `runtime/decoding.hpp` holds the decoders of elements, enumerations, flags, and scalars, and `build_from`, which refuses with the first refused part
+- `runtime/status.hpp`, `handles.hpp`, `callbacks.hpp`, and `decoding.hpp` name no SDK type, so suites compile them in the `llvm` family
+- `runtime/status.hpp` holds `Refusal` and the `status_of` overloads an entry answers through
+- `runtime/handles.hpp` holds `Pool`
+- `runtime/callbacks.hpp` holds `Registration`, `ask`, and `notify`, which call through the copy `registration_of` takes from a pool
+- `runtime/decoding.hpp` holds the forms of elements, aggregates, enumerations, flag sets, and scalars, `build_from` refusing with the first refused part
 - `runtime/interop.hpp` holds the document and object lookups, `identity_of` (a document object's `RasmRhinoObject`), and the geometry decoders
-- Units open one `rasm::rhino::<concept>` namespace each
+- `runtime` opens namespace `rasm::rhino`, and every other concept `rasm::rhino::<concept>`, which resolves `runtime` unqualified
 - Faces are the public `HEADERS` file set, and file set `private_headers` holds each `.hpp`
 - `install(TARGETS)` puts faces under `${CMAKE_INSTALL_INCLUDEDIR}/rhino`, and `rasm-rhino.cps` names `${CMAKE_INSTALL_INCLUDEDIR}` as the include directory
 - `rasm-rhino.cps` requires `rhino_sdk_cpp`, so the install puts its config package under `${CMAKE_INSTALL_LIBDIR}/cmake/rhino_sdk_cpp`, read from a consumer's `RHINO_SDK_CPP_ROOT`
@@ -197,7 +199,7 @@ Every finding fails its run, and `.config/.clang-tidy` states each check, option
 - `add_mach_o_tests` reads a built dylib through `otool`, `lipo`, `nm`, and `codesign`, and tests what its toolchain and link options state
 - Dylib facts are install name, deployment target, no `LC_RPATH`, architectures, `_rasm_*` exports, library paths, the family's libc++, and an ad hoc signature
 - `add_consumer_test` builds a member with the suite, installs it into a prefix a setup fixture empties, and builds and tests a consumer project against that prefix
-- `tests/libs/cpp/rhino/runtime` tests `runtime/handles.hpp` and `runtime/decoding.hpp` through Catch2 cases, reject cases, and a `Pool` model fuzz harness in the `llvm` family
+- `tests/libs/cpp/rhino/runtime` tests the `runtime` headers naming no SDK type through Catch2 and reject cases and a `Pool` model fuzz harness in `llvm`
 - Suite `runtime` lists the package headers it compiles in a file set, whose paths draw its Nx edge to `rasm-rhino`
 - `tests/libs/cpp/rhino/package` installs `rasm-rhino`, builds a C consumer of every face header, and tests the dylib's facts in `xcode`, facts aside in `xcode-asan`
 - `nx test <project> -c <workflow>` runs a package's suites under sanitizer workflow `asan`, `tsan`, `fuzz`, or `xcode-asan`
