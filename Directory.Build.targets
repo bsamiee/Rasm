@@ -101,12 +101,13 @@
         </ItemGroup>
     </Target>
 
-    <Target Name="GetNativeAssets" DependsOnTargets="ResolveReferencedNativeAssets" Returns="@(NativeAsset);@(_ReferencedNativeAsset)" />
-
-    <Target Name="ResolveReferencedNativeAssets" AfterTargets="ResolveProjectReferences" Condition="'$(BuildingProject)' == 'true' and '@(_MSBuildProjectReferenceExistent)' != ''">
+    <Target Name="GetNativeAssets" DependsOnTargets="PrepareProjectReferences" Returns="@(NativeAsset);@(_ReferencedNativeAsset)">
         <MSBuild Projects="@(_MSBuildProjectReferenceExistent)" Targets="GetNativeAssets" BuildInParallel="$(BuildInParallel)" Properties="%(_MSBuildProjectReferenceExistent.SetConfiguration); %(_MSBuildProjectReferenceExistent.SetPlatform); %(_MSBuildProjectReferenceExistent.SetTargetFramework)" RemoveProperties="%(_MSBuildProjectReferenceExistent.GlobalPropertiesToRemove)$(_GlobalPropertiesToRemoveFromProjectReferences)" SkipNonexistentTargets="true" Condition="'%(_MSBuildProjectReferenceExistent.BuildReference)' == 'true' and '%(_MSBuildProjectReferenceExistent.ReferenceOutputAssembly)' == 'true' and '%(_MSBuildProjectReferenceExistent.Private)' != 'false'">
             <Output TaskParameter="TargetOutputs" ItemName="_ReferencedNativeAsset" />
         </MSBuild>
+    </Target>
+
+    <Target Name="ResolveReferencedNativeAssets" AfterTargets="ResolveProjectReferences" DependsOnTargets="GetNativeAssets" Condition="'$(BuildingProject)' == 'true'">
         <ItemGroup>
             <_RuntimeNativeAsset Include="@(_ReferencedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->Distinct())" />
         </ItemGroup>
