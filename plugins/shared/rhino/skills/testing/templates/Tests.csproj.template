@@ -36,8 +36,8 @@
         <ProjectCapability Include="RuntimeEnvironmentVariableSupport" />
         <RuntimeHostConfigurationOption Include="RhinoVersion" Value="$(RhinoVersion)" />
         <RuntimeHostConfigurationOption Include="RhinoMode" Value="$(Configuration)" Condition="'$(Configuration)' == 'Interface'" />
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_27.0" Version="27.0.10742" ExcludeAssets="all" GeneratePathProperty="true" />
-        <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_27_0)/ref/net$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 2))/Microsoft.macOS.dll" Private="false" />
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" Version="26.0.11017" ExcludeAssets="all" GeneratePathProperty="true" />
+        <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/net$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 2))/Microsoft.macOS.dll" Private="false" />
     </ItemGroup>
 
     <ItemGroup Label="Test Host" Condition="'$(_RhinoBoot)' == ''">
@@ -46,7 +46,7 @@
 
     <ItemGroup Label="Test Host" Condition="'$(_RhinoBoot)' == 'windows'">
         <Compile Remove="Darwin.cs" />
-        <PackageReference Include="Rhino.Inside" Version="9.0.26321.3440-beta" />
+        <PackageReference Include="Rhino.Inside" Version="9.0.26322.17400-beta" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino">
@@ -56,7 +56,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Property Testing">
-        <PackageReference Include="CsCheck" Version="5.0.1" />
+        <PackageReference Include="CsCheck" Version="5.0.2" />
         <RuntimeEnvironmentVariable Include="CsCheck_Threads" Value="1" />
     </ItemGroup>
 
