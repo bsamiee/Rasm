@@ -24,6 +24,7 @@ dotnet_diagnostic.CA2225.severity = none # Operators of expression records state
 
 dotnet_code_quality.CA1003.api_surface = all
 dotnet_code_quality.CA2000.dispose_ownership_transfer_at_constructor = true
+dotnet_code_quality.CA2000.excluded_type_names_with_derived_types = T:Foundation.NSError
 
 # --- [IDE_ANALYZERS] --------------------------------------------------------------------
 
