@@ -116,7 +116,7 @@ auto nurbs_form_of(const ON_NurbsCage& cage) -> std::expected<NurbsForm, Refusal
         .weights = ON_SimpleArray<double>{static_cast<std::size_t>(cage.CVCount())},
         .knots = knots_of(cage),
     };
-    for (const auto& [cv_index0, cv_index1, cv_index2] : grid_of(cage)) {
+    for (const auto [cv_index0, cv_index1, cv_index2] : grid_of(cage)) {
         ON_3dPoint point{};
         if (!cage.GetCV(cv_index0, cv_index1, cv_index2, point)) {
             return std::unexpected{Refusal::Invalid};
