@@ -80,9 +80,9 @@ internal static unsafe class Denoise {
         from matched in IO.lift(Fault.Unless(written == extent, MetalReason.Mismatch, (written, extent)))
         from device in IO.lift(() => Device(scope.Buffer.CommandQueue))
         let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
-        from shared in IO.lift(() => Optional(scope.Device.CreateBuffer(row * (nuint)extent.Height, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, (extent.Width, extent.Height))))
+        from shared in use(IO.lift(() => Optional(scope.Device.CreateBuffer(row * (nuint)extent.Height, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, (extent.Width, extent.Height)))))
         from stored in IO.lift(() => {
-            IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
+            using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
             blit.CopyFromTexture(source.Texture, 0, 0, new MTLOrigin(0, 0, 0), new MTLSize(extent.Width, extent.Height, 1), shared, 0, row, row * (nuint)extent.Height);
             blit.EndEncoding();
             scope.Buffer.CommitAndContinue();
@@ -91,7 +91,7 @@ internal static unsafe class Denoise {
         from token in cancelToken
         from executed in IO.lift(() => Executed(device, filter, quality, extent, shared, token))
         from loaded in IO.lift(() => {
-            IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
+            using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
             blit.CopyFromBuffer(shared, 0, row, row * (nuint)extent.Height, new MTLSize(extent.Width, extent.Height, 1), destination.Texture, 0, 0, new MTLOrigin(0, 0, 0));
             blit.EndEncoding();
             return unit;

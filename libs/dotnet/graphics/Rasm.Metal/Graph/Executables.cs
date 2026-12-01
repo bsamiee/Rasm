@@ -5,6 +5,7 @@ using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Encoding;
+using Rasm.Metal.PerformanceShaders;
 
 namespace Rasm.Metal.Graph;
 
@@ -86,7 +87,7 @@ internal static class Executables {
 
     private static IO<Seq<MPSGraphTensorData>> Data(Seq<MPSImage> images) =>
         images.TraverseM(static image =>
-            from view in use(() => new MPSImage(image.Texture, image.FeatureChannels))
+            from view in image.Texture.Wrap()
             from batch in use(() => NSArray<MPSImage>.FromNSObjects(view))
             from data in use(() => new MPSGraphTensorData(batch))
             select data).As();

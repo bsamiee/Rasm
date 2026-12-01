@@ -10,6 +10,10 @@ namespace Rasm.Metal.PerformanceShaders;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Images {
+    extension(IMTLTexture texture) {
+        internal IO<MPSImage> Wrap() => use(() => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float ? 1u : 4 * texture.ArrayLength));
+    }
+
     extension(MPSImage image) {
         internal IO<PixelExtent> Colored =>
             IO.lift(Fault.Unless(image.PixelFormat is MTLPixelFormat.RGBA32Float, ImagingReason.Unsupported, image.PixelFormat).Bind(_ => PixelExtent.Validated((int)image.Width, (int)image.Height)));
@@ -27,18 +31,7 @@ internal static class Images {
 
         // --- [SCRATCH]
 
-        internal IO<MPSTemporaryImage> Scratch(PixelExtent extent, int channels = 4) =>
-            use(
-                IO.lift(() => Textures.Bounded(extent).Map(bounded => {
-                    MPSTemporaryImage image = MPSTemporaryImage.GetTemporaryImage(
-                        scope.Buffer,
-                        MPSImageDescriptor.GetImageDescriptor(
-                            MPSImageFeatureChannelFormat.Float32, (nuint)bounded.Width, (nuint)bounded.Height, (nuint)channels, 1,
-                            MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget));
-                    image.ReadCount = int.MaxValue;
-                    return image;
-                })),
-                static image => ignore(image.Free()));
+        internal IO<MPSTemporaryImage> Scratch(PixelExtent extent, int channels = 4) => scope.Temporary(extent, int.MaxValue, channels);
 
         internal IO<MPSTemporaryImage> Chain(PixelExtent extent, MPSTemporaryImage prior, Func<MPSTemporaryImage, MPSTemporaryImage, IO<Unit>> step) =>
             from next in scope.Scratch(extent)
@@ -68,7 +61,7 @@ internal static class Images {
 
         internal IO<Unit> Copy(MPSImage source, MPSImage destination, Rectangle region, Point place, int slice) =>
             IO.lift(() => {
-                IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
+                using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
                 blit.CopyFromTexture(
                     source.Texture, 0, 0, new MTLOrigin(region.X, region.Y, 0), new MTLSize(region.Width, region.Height, 1), destination.Texture, (nuint)slice, 0, new MTLOrigin(place.X, place.Y, 0));
                 blit.EndEncoding();
