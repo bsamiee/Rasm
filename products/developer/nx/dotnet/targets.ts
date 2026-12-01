@@ -102,7 +102,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
                 executor: DOTNET.build,
                 ...built,
                 outputs: written(built.options, ...Object.values(built.configurations)),
-                dependsOn: ['^build--dotnet'],
+                dependsOn: ['^build--dotnet', ...Array.match(node.implicit, { onEmpty: () => [], onNonEmpty: (projects) => [{ projects: [...projects], target: 'build--*' }] })],
                 cache: true,
                 inputs: compiled,
                 metadata: metadata(verb, `${node.publishable ? 'Builds and publishes' : 'Builds'} ${node.name} and its references in one MSBuild run with dotnet ${verb}, in configuration ${node.evaluated.configuration} unless the run names another the project declares`),
