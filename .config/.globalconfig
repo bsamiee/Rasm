@@ -23,7 +23,6 @@ dotnet_diagnostic.CA1724.severity = none # Keep domain type names that coincide 
 
 dotnet_code_quality.CA1003.api_surface = all
 dotnet_code_quality.CA2000.dispose_ownership_transfer_at_constructor = true
-dotnet_code_quality.CA2241.additional_string_formatting_methods = M:Rasm.Rhino.LocalText.Of(System.String,System.ReadOnlySpan{System.Object})
 
 # --- [IDE_ANALYZERS] --------------------------------------------------------------------
 
