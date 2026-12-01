@@ -1,4 +1,6 @@
 <Project>
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
     <PropertyGroup Label="Rhino Host">
         <RhinoHost>true</RhinoHost>
     </PropertyGroup>

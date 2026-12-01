@@ -168,6 +168,7 @@ Roots split, nest, or hold more where a host or tool decides:
 - Pixi supplies native libraries for sdists, and `pixi run --locked python` runs Python with them on the library search path
 - Host SDKs come from packages, every OS builds, checks, and packs host projects, and only running a host needs it installed, Unreal Engine aside
 - Host projects target their host's runtime and carry every dependency except SDK assemblies the host supplies
+- Imports of a package's build files take the property naming their users, as MSBuild reads imports before `ProjectReference` items
 - Folder `Directory.Build.props` files name a host, and `Update` rows of `Directory.Packages.props` hold packages to the runtime line of a project's target framework
 - .NET runs but Rhino suites build Release unless they name `debug`, which reaches references and Yak packages, and assemblies embed their PDB
 - Projects reach ImageSharp through `Rasm.Imaging`, as ImageSharp fails unsigned Release builds and `.config/licenses/sixlabors.lic` signs it alone
