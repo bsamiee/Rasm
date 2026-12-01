@@ -135,7 +135,7 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
         }),
         test: Record.getSomes({
             ctest: Option.map(
-                vary(head.test === undefined ? [] : cached.filter(({ test }) => test !== undefined), (workflow) => {
+                vary(member.tested && head.test !== undefined ? cached.filter(({ test }) => test !== undefined) : [], (workflow) => {
                     const { folder, configure } = plan(workflow);
                     const ctest = ['ctest', ...preset(workflow.test), '--test-dir', within(folder)];
                     return runCommands(workflow, [configure, ctest, ...Array.fromNullishOr(workflow.after).map((stated) => ['cmake', '--build', within(workflow.tree), '--preset', stated])], ctest);

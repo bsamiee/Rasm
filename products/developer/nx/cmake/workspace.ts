@@ -19,6 +19,11 @@ const REGISTRY = { manifest: 'vcpkg.json', configuration: 'vcpkg-configuration.j
 const REGISTRIES = new Set<string>(Record.values(REGISTRY));
 const VENDOR = 'rasm.dev/nx-cmake';
 const DEFINING = new Set(['add_library', 'add_executable', 'add_custom_target']);
+const RECORDING = new Map([
+    ['function', 'endfunction'],
+    ['macro', 'endmacro'],
+]);
+const ENDING = new Set(RECORDING.values());
 const INHERITED = Record.makeReducerUnion<string, string | null>(Combiner.first());
 const ON = new Set(['1', 'Y', 'ON', 'YES', 'TRUE']);
 const TIDY = /^CMAKE_(?:C|CXX|OBJC|OBJCXX)_CLANG_TIDY$/u;
@@ -94,7 +99,15 @@ const parse = (text: string) => {
         tokens.flatMap(({ call, argument }) => Option.toArray(argument).map((held) => ({ call, ...held }))),
         ({ call }) => call,
     );
-    return tokens.flatMap(({ call, name }) => Option.toArray(name).map((named) => ({ name: named, args: argued.get(call) ?? [] })));
+    const [, calls] = Array.mapAccum(
+        tokens.flatMap(({ call, name }) => Option.toArray(name).map((named) => ({ name: named, args: argued.get(call) ?? [] }))),
+        Array.empty<string>(),
+        (open, call) => {
+            const recording = RECORDING.has(call.name) ? Array.take(call.args, 1).map(({ value }) => value.toLowerCase()) : [];
+            return [Array.appendAll(ENDING.has(call.name) ? Array.dropRight(open, 1) : open, recording), { ...call, within: Array.last(open) }] as const;
+        },
+    );
+    return calls;
 };
 
 const findVersion = (text: string, at: string) =>
@@ -202,6 +215,7 @@ const readScript = (file: string) => {
         const commands = parse(text);
         return {
             file,
+            calls: commands,
             includes: commands
                 .filter(({ name }) => name === 'include')
                 .flatMap(({ args }) => Array.take(args, 1))
@@ -359,20 +373,27 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
         ({ from }) => from,
     );
     const read = Map.groupBy(
-        attributed.flatMap(({ file, folder, args, from }) => {
-            const expandHere = expand({ CMAKE_SOURCE_DIR: root, CMAKE_CURRENT_SOURCE_DIR: folder, CMAKE_CURRENT_LIST_DIR: folder, PROJECT_SOURCE_DIR: owner(folder) }, {});
-            return args
-                .flatMap(({ value }) => Option.toArray(Option.liftPredicate(expandHere(value), (at) => at !== value && at.search(MACRO) === -1)))
-                .map((at) => owner(posix.normalize(at)))
-                .filter((to) => to !== from && to !== root)
-                .map((to) => ({ from, root: to, file }));
-        }),
+        attributed
+            .flatMap(({ file, folder, args, from }) => {
+                const expandHere = expand({ CMAKE_SOURCE_DIR: root, CMAKE_CURRENT_SOURCE_DIR: folder, CMAKE_CURRENT_LIST_DIR: folder, PROJECT_SOURCE_DIR: owner(folder) }, {});
+                return args.map(({ value }) => ({ from, file, value, at: expandHere(value) }));
+            })
+            .filter(({ value, at }) => at !== value && at.search(MACRO) === -1)
+            .map(({ from, file, at }) => ({ from, root: owner(posix.normalize(at)), file }))
+            .filter(({ from, root: to }) => to !== from && to !== root),
         ({ from }) => from,
     );
     const required = Map.groupBy(
         invoked.filter(({ name, args }) => name === 'find_package' && args.some(({ value }) => value === 'REQUIRED')).flatMap(({ folder, args }) => Array.take(args, 1).map(({ value }) => ({ folder: owner(folder), value }))),
         ({ folder }) => folder,
     );
+    const recorded = Map.groupBy(
+        [...scripts, ...parsed].flatMap(Struct.get('calls')).flatMap(({ name, within }) => Option.toArray(within).map((command) => ({ command, name }))),
+        Struct.get('command'),
+    );
+    const calling = graph(Array.dedupe(['add_test', ...recorded.keys()]), Function.identity, (command) => (recorded.get(command) ?? []).map(Struct.get('name')));
+    const registering = new Set(calling.pipe(Graph.dfs({ start: [0], direction: 'incoming' }), Graph.values));
+    const registered = new Set(invoked.filter(({ name, within }) => Option.isNone(within) && registering.has(name)).map(({ folder }) => owner(folder)));
     const registries = Map.groupBy(
         inputs.filter((file) => posix.basename(file) === REGISTRY.manifest).map((manifest) => ({ folder: posix.dirname(manifest), inputs: [manifest, posix.join(posix.dirname(manifest), REGISTRY.configuration)].filter((at) => matched.has(at)) })),
         ({ folder }) => owner(folder),
@@ -395,6 +416,7 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
             build: posix.relative(root, folder),
             compiled: folder !== root && !args.some(({ value }) => value === 'NONE'),
             packaged: args.some(({ value }) => value === 'VERSION'),
+            tested: registered.has(folder),
             links: Array.dedupe([...(linked.get(folder) ?? []), ...(read.get(folder) ?? [])].map(({ root: to, file }) => ({ root: to, file }))),
             requires,
             inputs: Array.dedupe(requires.values().flatMap((held) => vendored[held] ?? [])),

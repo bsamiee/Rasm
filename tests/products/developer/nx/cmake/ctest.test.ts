@@ -47,11 +47,10 @@ describe('test--ctest', () => {
             Object.keys(graph.nodes)
                 .filter((name) => 'test--ctest' in (graph.nodes[name]?.data.targets ?? {}))
                 .toSorted(),
-        ).toStrictEqual(['failing', 'passing', 'untested']);
+        ).toStrictEqual(['failing', 'passing']);
     });
 
     it.for([
-        { case: 'adds no tests', member: 'untested', tests: presets.testPresets, passed: true },
         { case: 'holds a passing test', member: 'passing', tests: presets.testPresets, passed: true },
         { case: 'holds a failing test', member: 'failing', tests: presets.testPresets, passed: false },
         { case: 'holds tests its test preset filters out, stating no tests an error', member: 'passing', tests: [{ name: 'default', configurePreset: 'default', filter: { include: { name: 'absent' } }, execution: { noTestsAction: 'error' } }], passed: false },
