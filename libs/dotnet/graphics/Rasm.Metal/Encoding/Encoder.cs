@@ -73,10 +73,10 @@ public sealed class PassEncoder {
     private IO<MPSImage> Encoded(CommandSegments buffer, Option<FrameTextures> frame, PixelPass pass, Output output, Reporting reporting) =>
         (from graph in IO.lift(() => new PassGraph(Contents))
          from nodes in IO.lift(() => Plan.Of(graph, pass, buffer.Lease.Constant))
-         from recording in IO.lift(() => Timings.Begin(reporting, nodes.Count, output.Switch(nodes.Count, frame: static (_, frame) => (int)frame.Target.Height, readBack: static (stages, _) => stages)))
+         from recording in IO.lift(() => Timings.Begin(reporting, Calls.Named(output), nodes.Count, output.Switch(nodes.Count, frame: static (_, frame) => (int)frame.Target.Height, readBack: static (stages, _) => stages)))
          let scope = new CommandScope(this, buffer, frame, recording, graph)
-         from root in scope.Encoded(nodes, output).Bracket().MapFail(recording.Abandoned)
-         from joined in IO.lift(buffer.Joined().MapFail(recording.Abandoned))
+         from root in scope.Encoded(nodes, output).Bracket().MapFail(recording.Abandon)
+         from joined in IO.lift(buffer.Joined().MapFail(recording.Abandon))
          from _ in IO.lift(() => scope.Finished(nodes))
          select root).MapFail(buffer.Abandoned);
 
@@ -180,6 +180,8 @@ internal sealed class CommandSegments(IMTLCommandBuffer first, TextureLease leas
         base.CommitAndContinue();
     }
 
+    internal IMTLCommandBuffer First => committed.Value.Head.IfNone(RootCommandBuffer);
+
     internal Unit Spent(long taps) {
         if (spent > 0L && spent + taps > SegmentTaps)
             CommitAndContinue();
@@ -256,7 +258,7 @@ internal sealed class CommandScope {
     internal Unit Finished(Seq<Node> nodes) {
         TextureLease leased = lease;
         Buffer.AddScheduledHandler(_ => leased.Began());
-        return recording.Finished(Buffer, nodes, done => leased.Completed(done.Status is MTLCommandBufferStatus.Completed));
+        return recording.Finish(Buffer, nodes, done => leased.Completed(done.Status is MTLCommandBufferStatus.Completed));
     }
 
     private IO<MPSImage> Encoded(Node node, int stage, Option<Output> output, Seq<MPSImage> inputs) =>
@@ -336,7 +338,7 @@ internal sealed class CommandScope {
 
     private MPSImage Recorded(UInt128 digest, MPSImage image, int stage) {
         encoded = encoded.AddOrUpdate(digest, image);
-        recording.Staged(Buffer, stage);
+        recording.Signal(Buffer, stage);
         return image;
     }
 
