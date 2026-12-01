@@ -319,8 +319,8 @@ struct View {
 
 struct Selection {
     std::optional<ON_4iRect> port;
-    RasmRhinoRange parts;
     std::optional<std::uint32_t> inputs;
+    RasmRhinoRange parts;
     Depth depth;
 };
 

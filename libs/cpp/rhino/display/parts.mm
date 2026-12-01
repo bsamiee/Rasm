@@ -1573,7 +1573,7 @@ extern "C" RasmRhinoStatus rasm_rhino_display_list_draw(RasmRhinoSession* _Nonnu
         draw(*held_list,
              *session->display,
              *static_cast<CRhinoDisplayPipeline*>(pipeline),
-             Selection{.port = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(held_list->rows.parts.size())}, .inputs = std::nullopt, .depth = Depth::Every});
+             Selection{.port = std::nullopt, .inputs = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(held_list->rows.parts.size())}, .depth = Depth::Every});
     }));
 }
 

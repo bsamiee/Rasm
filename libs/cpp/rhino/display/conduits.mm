@@ -130,7 +130,7 @@ public:
             if (const auto found = state->lists.find(list())) {
                 List& list = *found->get();
                 draw(
-                    list, *state, pipeline, {.port = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .inputs = std::nullopt, .depth = stage->depth});
+                    list, *state, pipeline, {.port = std::nullopt, .inputs = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .depth = stage->depth});
             }
         }
         return true;
