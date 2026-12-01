@@ -94,11 +94,6 @@ constexpr auto content_kinds = Correspondence{
     Row{.encoded = RasmRhinoContentKindTexture, .decoded = CRhRdkContent::Kinds::Texture},
 };
 
-constexpr auto registration_in = [](const std::shared_ptr<const Pool<Subscription>>& subscriptions, RasmRhinoHandle handle) -> std::optional<Registration<RasmRhinoEventWatcherCallbacks>> {
-    return subscriptions == nullptr ? std::nullopt
-                                    : subscriptions->find(handle).transform([](const Subscription& subscription) { return std::optional{subscription.registration}; }).value_or(std::nullopt);
-};
-
 constexpr auto objects = [](const CRhinoObject* const* list, int count) {
     return elements_of(list, std::in_range<std::size_t>(count) ? static_cast<std::size_t>(count) : 0U).value_or(std::span<const CRhinoObject* const>{});
 };
@@ -365,16 +360,21 @@ protected:
 
     template <typename... Arguments>
     auto answer(std::span<std::int32_t> layers, const Arguments&... arguments) const -> RasmRhinoStatus {
-        const std::shared_ptr<const Pool<Subscription>> held = subscriptions_.lock();
-        const std::optional<Registration<RasmRhinoEventWatcherCallbacks>> registration = registration_in(held, handle_);
-        const RasmRhinoStatus status = registration ? registration->ask(Event::of(arguments...).encode(layers)) : RasmRhinoStatusMissing;
-        return registration && held->find(handle_) ? status : RasmRhinoStatusMissing;
+        const std::optional<Registration<RasmRhinoEventWatcherCallbacks>> asked = registration();
+        const RasmRhinoStatus status = asked ? asked->ask(Event::of(arguments...).encode(layers)) : RasmRhinoStatusMissing;
+        return asked && registration() ? status : RasmRhinoStatusMissing;
     }
 
 private:
+    auto registration() const -> std::optional<Registration<RasmRhinoEventWatcherCallbacks>> {
+        const std::shared_ptr<const Pool<Subscription>> held = subscriptions_.lock();
+        const auto found = held == nullptr ? std::unexpected{Refusal::Missing} : held->find(handle_);
+        return found ? std::optional{found->get().registration} : std::nullopt;
+    }
+
     auto announce(const Event& event) const -> void {
-        if (const std::optional<Registration<RasmRhinoEventWatcherCallbacks>> registration = registration_in(subscriptions_.lock(), handle_)) {
-            registration->tell(event.encode({}));
+        if (const std::optional<Registration<RasmRhinoEventWatcherCallbacks>> told = registration()) {
+            told->tell(event.encode({}));
         }
     }
 };
