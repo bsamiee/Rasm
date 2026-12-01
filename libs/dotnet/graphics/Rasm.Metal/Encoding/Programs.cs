@@ -497,7 +497,6 @@ public static class Calls {
             scale: static _ => [],
             transpose: static _ => [],
             rowMinimum: static _ => [],
-            distanceTransform: static _ => [],
             cumulativeSum: static _ => [],
             normalScores: static _ => [],
             bloom: static _ => [],

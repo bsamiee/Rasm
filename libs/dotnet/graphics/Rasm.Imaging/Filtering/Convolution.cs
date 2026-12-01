@@ -22,7 +22,6 @@ public abstract partial record ImageFilter {
     public sealed record Dilate(int Width, int Height, ImmutableArray<float> Probe) : ImageFilter;
     public sealed record Scale(PixelExtent Extent, Sampling Sampling) : ImageFilter;
     public sealed record Transpose : ImageFilter;
-    public sealed record DistanceTransform : ImageFilter;
     public sealed record CumulativeSum(int Axis, bool Exclusive) : ImageFilter;
     public sealed record RowMinimum : ImageFilter;
     public sealed record NormalScores : ImageFilter;

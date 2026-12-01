@@ -66,17 +66,6 @@ internal sealed record FrameDifference(PixelExtent Extent) : GraphOperation {
     }
 }
 
-internal sealed record ChannelPlanes(PixelExtent Extent, bool Joined) : GraphOperation {
-    internal override Seq<TensorImage> Feeds => Joined ? Planes : Colors;
-    internal override Seq<TensorImage> Targets => Joined ? Colors : Planes;
-
-    private Seq<TensorImage> Colors => [new TensorImage(Extent, 4)];
-    private Seq<TensorImage> Planes => toSeq(Enumerable.Repeat(new TensorImage(Extent, 1), 4));
-
-    internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) =>
-        Joined ? [graph.ConcatTensors([.. feeds], 3, name: null)] : toSeq(Enumerable.Range(0, 4)).Map(channel => graph.Channel(feeds[0], channel));
-}
-
 internal sealed record ToneLattice(PixelExtent Extent, int Pitch, int Slices) : GraphOperation {
     internal PixelExtent Grid => PixelExtent.Validated((Extent.Width + Pitch - 1) / Pitch, (Extent.Height + Pitch - 1) / Pitch).ThrowIfFail();
 

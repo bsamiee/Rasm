@@ -51,7 +51,6 @@ internal static class Filters {
             dilate: static (extent, _) => extent,
             scale: static (_, scale) => scale.Extent,
             transpose: static (extent, _) => extent.Transposed,
-            distanceTransform: static (extent, _) => extent,
             cumulativeSum: static (extent, _) => extent,
             rowMinimum: static (extent, _) => PixelExtent.Validated(2, extent.Height).ThrowIfFail(),
             normalScores: static (extent, _) => extent,
@@ -88,7 +87,6 @@ internal static class Filters {
                 select dilated,
             scale: Resample,
             transpose: static (target, _) => target.Scope.Encode(new MPSImageTranspose(target.Scope.Device), target.Source, target.Destination),
-            distanceTransform: static (target, _) => Distances(target),
             cumulativeSum: static (target, sum) => Sorting.Accumulate(target.Scope, sum, target.Extent, target.Source, target.Destination),
             rowMinimum: static (target, _) => target.Scope.Encode(new MPSImageReduceRowMin(target.Scope.Device), target.Source, target.Destination),
             normalScores: static (target, scores) => Sorting.Score(target.Scope, scores, target.Extent, target.Source, target.Destination),
@@ -193,16 +191,6 @@ internal static class Filters {
                 [new WarpSample(
                     new CoordinateMap.Planar(Matrix3x2.CreateScale(target.Extent.Point(Vector2.One) / extent.Point(Vector2.One)), sampling, (WrapMode.Clamp, WrapMode.Clamp)), Vector4.One)])),
             [target.Source]);
-
-    // --- [DISTANCES]
-
-    private static IO<Unit> Distances(Target target) =>
-        (from seeds in toSeq(Range(0, 4)).TraverseM(_ => target.Scope.Scratch(target.Extent, 1)).As()
-         from fields in toSeq(Range(0, 4)).TraverseM(_ => target.Scope.Scratch(target.Extent, 1)).As()
-         from split in target.Scope.Execute(new ChannelPlanes(target.Extent, Joined: false), [target.Source], seeds.Map(static image => (MPSImage)image))
-         from measured in seeds.Zip(fields).TraverseM(pair => target.Scope.Encode(new MPSImageEuclideanDistanceTransform(target.Scope.Device), pair.First, pair.Second)).As()
-         from joined in target.Scope.Execute(new ChannelPlanes(target.Extent, Joined: true), fields.Map(static image => (MPSImage)image), [target.Destination])
-         select joined).Bracket();
 
     // --- [GLARE]
 
