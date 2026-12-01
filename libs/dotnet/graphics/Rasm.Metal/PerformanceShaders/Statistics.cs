@@ -344,7 +344,7 @@ internal static class Statistics {
             (Vector2.Distance(quad.TopLeft, quad.TopRight) + Vector2.Distance(quad.BottomLeft, quad.BottomRight)) / 2f,
             (Vector2.Distance(quad.TopLeft, quad.BottomLeft) + Vector2.Distance(quad.TopRight, quad.BottomRight)) / 2f);
         Vector2 taps = Vector2.Max(Vector2.One, Vector2.Round(placement.Footprint * sides / new Vector2(chart.Columns, chart.Rows), MidpointRounding.ToEven));
-        return Kernels.Of(new ChartPatches { Homography = quad.Homography, Columns = chart.Columns, TapsAcross = (int)taps.X, TapsDown = (int)taps.Y, Sides = sides });
+        return Calls.Kernel(new PixelKernel<ChartPatches>(new ChartPatches { Homography = quad.Homography, Columns = chart.Columns, TapsAcross = (int)taps.X, TapsDown = (int)taps.Y, Sides = sides }));
     }
 
     private static IO<Unit> Viewed(Target target, ChartPlacement.LatLong latLong) {

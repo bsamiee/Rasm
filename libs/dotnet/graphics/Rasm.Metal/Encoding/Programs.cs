@@ -59,7 +59,7 @@ public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
                 at.Bindings + body.Bindings.Map(binding => binding with { Offset = binding.Offset + at.Bytes.Length + Span })),
         };
 
-    public Call Called(string function) => new(function, Aligned(Span));
+    public Call Called(string function) => new(typeof(Call).Assembly, function, Aligned(Span));
 
     private Terms Aligned(int alignment) =>
         (Bytes.Length % alignment) switch { 0 => this, var over => this with { Bytes = Bytes.AddRange(new byte[alignment - over]) } };
@@ -77,7 +77,7 @@ public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
         };
 }
 
-public sealed record Call(string Function, Terms Terms);
+public sealed record Call(Assembly Library, string Function, Terms Terms);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -311,6 +311,10 @@ public static class Calls {
                 FNumber = (float)depth.Focus.FNumber, Cap = (float)depth.Cap,
             }).Called(Named(depth)),
             reciprocal: static reciprocal => Terms.Empty.Called(Named(reciprocal)));
+
+    // --- [KERNELS]
+
+    internal static Call Kernel(PixelKernel kernel) => new(kernel.Library, kernel.Entry, new Terms([.. kernel.Parameters.Span], []));
 
     // --- [QUANTIZATION]
 

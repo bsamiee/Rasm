@@ -224,17 +224,14 @@ internal sealed class CommandScope {
         use(IO.lift(Textures.Bounded(extent)).Map(bounded => Textures.Temporary(Buffer, bounded, readers, channels)), static image => ignore(image.Free()));
 
     public IO<Unit> Dispatch(Call call, MPSImage destination, Seq<MPSImage> inputs) =>
-        from pipeline in encoder.Programs.Kernel(typeof(Programs).Assembly, call.Function)
-        from handles in Handles(call.Terms.Bindings)
-        from _ in Dispatched(call.Function, None, pipeline, destination, inputs, call.Terms.Bytes.AsSpan().ToArray(), handles)
-        select unit;
+        encoder.Programs.Kernel(call.Library, call.Function).Bind(pipeline => Dispatched(call.Function, None, pipeline, call.Terms, destination, inputs));
 
     // --- [NODES]
 
     internal IO<MPSImage> Encoded(Seq<Node> nodes, Output output) =>
         toSeq(nodes.Index()).Fold(
             IO.pure(Option<MPSImage>.None),
-            (prior, entry) => prior.Bind(_ => Encoded(entry.Item, entry.Index, entry.Index == nodes.Count - 1 ? Some(output) : None, entry.Item.Inputs.Map(input => encoded[nodes[input].Digest])).Map(static image => Some(image))))
+            (prior, entry) => prior.Bind(_ => Encoded(entry.Item, entry.Index, entry.Index == nodes.Count - 1 ? Some(output) : None, entry.Item.Inputs.Map(input => encoded[input])).Map(static image => Some(image))))
             .Bind(static root => IO.lift(root.ToFin(Fault.Of(MetalReason.Missing, nameof(Plan)))));
 
     internal Unit Finished(Seq<Node> nodes) {
@@ -245,12 +242,12 @@ internal sealed class CommandScope {
 
     private IO<MPSImage> Encoded(Node node, int stage, Option<Output> output, Seq<MPSImage> inputs) =>
         from counts in IO.lift(() => Pin(inputs))
-        from image in Encoded(node, stage, output)
+        from image in Encoded(node, output)
         from _ in IO.lift(() => Release(counts))
         from placed in IO.lift(() => Recorded(node.Digest, image, stage))
         select placed;
 
-    private IO<MPSImage> Encoded(Node node, int stage, Option<Output> output) =>
+    private IO<MPSImage> Encoded(Node node, Option<Output> output) =>
         node.Work.Switch(
             frame: _ => Bound(frame.Map(static bound => new MPSImage(bound.Read, 4)), nameof(Work.Frame), output),
             guide: guide => Bound(frame.Bind(bound => bound.Guides.TryGetValue(guide.Role, out IMTLTexture? texture) ? Some(texture) : None).Map(static texture => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float ? 1u : 4u)), guide.Role, output),
@@ -261,23 +258,16 @@ internal sealed class CommandScope {
                 from extent in Extent(source)
                 from destination in Destination(node, output, extent)
                 from pipeline in encoder.Programs.Run(program.Steps.Map(static step => step.Function))
-                let run = program.Steps.Fold(Terms.Empty, static (terms, step) => terms.Record(step.Terms))
-                from handles in Handles(run.Bindings)
-                from _ in Dispatched(string.Join(' ', program.Steps.Map(static step => step.Function)), Some(stage), pipeline, destination, [source], run.Bytes.AsSpan().ToArray(), handles)
+                from _ in Dispatched(
+                    string.Join(' ', program.Steps.Map(static step => step.Function)), Some(node.Digest), pipeline, program.Steps.Fold(Terms.Empty, static (terms, step) => terms.Record(step.Terms)),
+                    destination, [source])
                 select destination,
-            library: library =>
-                from textures in library.Textures.TraverseM(pass => Image(pass)).As()
-                from extent in library.Extent.Match(Some: static stated => IO.pure(stated), None: () => Extent(textures[0]))
+            kernel: kernel =>
+                from textures in kernel.Textures.TraverseM(pass => Image(pass)).As()
+                from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => Extent(textures[0]))
                 from destination in Destination(node, output, extent)
-                from pipeline in encoder.Programs.Kernel(typeof(Programs).Assembly, library.Kernel.Function)
-                from handles in Handles(library.Kernel.Terms.Bindings)
-                from _ in Dispatched(library.Kernel.Function, Some(stage), pipeline, destination, textures, library.Kernel.Terms.Bytes.AsSpan().ToArray(), handles)
-                select destination,
-            product: product =>
-                from textures in product.Pass.Arguments.TraverseM(pass => Image(pass)).As()
-                from destination in Destination(node, output, product.Pass.Extent)
-                from pipeline in encoder.Programs.Kernel(product.Pass.Function.Library, product.Pass.Function.Entry)
-                from _ in Dispatched(product.Pass.Function.Entry, Some(stage), pipeline, destination, textures, product.Pass.Function.Parameters.ToArray(), [])
+                from pipeline in encoder.Programs.Kernel(kernel.Call.Library, kernel.Call.Function)
+                from _ in Dispatched(kernel.Call.Function, Some(node.Digest), pipeline, kernel.Call.Terms, destination, textures)
                 select destination,
             filtered: filtered =>
                 from source in Image(filtered.Pass.Input)
@@ -418,12 +408,13 @@ internal sealed class CommandScope {
 
     // --- [ENCODING]
 
-    private IO<Unit> Dispatched(string name, Option<int> stage, IMTLComputePipelineState pipeline, MPSImage destination, Seq<MPSImage> textures, byte[] terms, Seq<(int Offset, MPSImage Image)> handles) =>
-        from arguments in IO.lift(() => Arguments(terms, handles))
-        from _ in IO.lift(() => Issued(name, stage, pipeline, destination, textures, arguments, handles))
+    private IO<Unit> Dispatched(string name, Option<UInt128> node, IMTLComputePipelineState pipeline, Terms terms, MPSImage destination, Seq<MPSImage> textures) =>
+        from handles in Handles(terms.Bindings)
+        from arguments in IO.lift(() => Arguments(terms.Bytes, handles))
+        from _ in IO.lift(() => Issued(name, node, pipeline, destination, textures, arguments, handles))
         select unit;
 
-    private unsafe Fin<IMTLBuffer> Arguments(byte[] terms, Seq<(int Offset, MPSImage Image)> handles) {
+    private unsafe Fin<IMTLBuffer> Arguments(ImmutableArray<byte> terms, Seq<(int Offset, MPSImage Image)> handles) {
         byte[] bytes = new byte[(int.Max(terms.Length, Terms.Span) + Terms.Span - 1) / Terms.Span * Terms.Span];
         terms.CopyTo(bytes, 0);
         foreach ((int offset, MPSImage image) in handles)
@@ -432,8 +423,8 @@ internal sealed class CommandScope {
             return Optional(Device.CreateBuffer((nint)start, (nuint)bytes.Length, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, bytes.Length));
     }
 
-    private Unit Issued(string name, Option<int> stage, IMTLComputePipelineState pipeline, MPSImage destination, Seq<MPSImage> textures, IMTLBuffer arguments, Seq<(int Offset, MPSImage Image)> handles) {
-        IMTLComputeCommandEncoder pass = recording.Pass(Buffer, name, stage);
+    private Unit Issued(string name, Option<UInt128> node, IMTLComputePipelineState pipeline, MPSImage destination, Seq<MPSImage> textures, IMTLBuffer arguments, Seq<(int Offset, MPSImage Image)> handles) {
+        IMTLComputeCommandEncoder pass = recording.Pass(Buffer, name, node);
         pass.SetComputePipelineState(pipeline);
         pass.SetTexture(destination.Texture, 0);
         foreach ((int index, MPSImage image) in textures.Index())
