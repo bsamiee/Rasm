@@ -1290,8 +1290,12 @@ auto draw_primitives(
         for (const std::uint32_t primitive : indices_of(list.rows.parts[index].primitives) | std::views::filter(pointed)) {
             gather(pipeline, evaluation, batch, look, transform * place_of(list, evaluation, index, list.rows.primitives[primitive].data.point, source));
         }
+        const auto drawn = [&list, copy](std::uint32_t primitive) {
+            const RasmRhinoPrimitiveKind kind = list.rows.primitives[primitive].kind;
+            return kind != RasmRhinoPrimitiveKindPoint && (copy == 0U || (kind != RasmRhinoPrimitiveKindLabel && kind != RasmRhinoPrimitiveKindRuler));
+        };
         const PushedTransform pushed{pipeline, transform};
-        for (const std::uint32_t primitive : indices_of(list.rows.parts[index].primitives) | std::views::filter(std::not_fn(pointed))) {
+        for (const std::uint32_t primitive : indices_of(list.rows.parts[index].primitives) | std::views::filter(drawn)) {
             static_cast<void>(draw(list, state, evaluation, primitive, look, pipeline));
         }
     }
