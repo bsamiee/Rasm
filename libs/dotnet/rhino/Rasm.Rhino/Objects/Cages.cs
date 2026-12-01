@@ -65,9 +65,9 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
     [SupportedOSPlatform("macos27.0")]
     public IO<CageCapture> Edit(RhinoDoc doc, Seq<CageLocalizer> localizers, Seq<Guid> captives) =>
         (from control in use(ToMorphControl(localizers))
-         from id in IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.AddMorphControl(control))))
+         from id in IO.lift(Conversions.Required(Conversions.Present(doc.Objects.AddMorphControl(control))))
          from captured in CageCapture.Capture(doc, id, captives)
-         from owner in IO.lift(() => Conversions.Required(doc.Objects.FindId(id)))
+         from owner in IO.lift(Conversions.Required(doc.Objects.FindId(id)))
          from grips in IO.lift(() => { owner.GripsOn = true; })
          select captured).Bracket();
 
@@ -78,13 +78,15 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
         from face in IO.lift(Lower)
         from control in Native.Made<MorphControl>(this, (_, made) => {
             RasmRhinoLocalizer[] rows = [.. localizers.Map(static localizer => localizer.Face)];
-            fixed (RasmRhinoLocalizer* first = rows) {
+            fixed (RasmRhinoLocalizer* first = rows)
                 return NativeMethods.rasm_rhino_document_cage_control_create(face, first, (nuint)rows.Length, (void**)made);
-            }
         })
         select control;
 
     // --- [FACE]
+
+    internal static CageDefinition Raised(RasmRhinoCage face) =>
+        new(toSeq(((ReadOnlySpan<Point3d>)face.box_corners).ToArray()), new(face.order[0], face.cv_count[0]), new(face.order[1], face.cv_count[1]), new(face.order[2], face.cv_count[2]));
 
     private Fin<RasmRhinoCage> Lower() {
         RasmRhinoCage face = default;
@@ -105,6 +107,6 @@ public sealed record CageState(CageDefinition Definition, Seq<ControlPoint> Poin
              return status;
          })
          select new CageState(
-             new CageDefinition(toSeq(((ReadOnlySpan<Point3d>)face.box_corners).ToArray()), new(face.order[0], face.cv_count[0]), new(face.order[1], face.cv_count[1]), new(face.order[2], face.cv_count[2])),
+             CageDefinition.Raised(face),
              toSeq(points.ToArray().Zip(weights.ToArray(), static (location, weight) => new ControlPoint(location, weight))).Strict())).Bracket();
 }

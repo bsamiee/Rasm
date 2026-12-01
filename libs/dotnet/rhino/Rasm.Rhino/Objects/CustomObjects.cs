@@ -44,7 +44,7 @@ public sealed record ObjectDefinition<T>(DictionaryCodec<T> Codec, Func<Toleranc
     public IO<RhinoObject> Construct(RhinoDoc doc, T state) =>
         from tolerances in Tolerances.Read(doc, Space.Model)
         from built in Build(tolerances, state)
-        from shell in use(() => built).Bind(geometry => IO.lift(() => Stamp(geometry, state).Bind(_ => Shell(geometry)))).Bracket()
+        from shell in use(() => built).Bind(geometry => IO.lift(Stamp(geometry, state).Bind(_ => Shell(geometry)))).Bracket()
         select shell;
 
     private static Fin<Unit> Insert(RhinoDoc doc, RhinoObject shell, HistoryRecord? history) =>
