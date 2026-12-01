@@ -46,7 +46,8 @@ public sealed partial class MetalReason : IFaultReason {
 public sealed class PassEncoder {
     private const int ShaperSide = 256;
 
-    private static readonly AtomHashMap<ulong, PassEncoder> Encoders = AtomHashMap<ulong, PassEncoder>();
+    private static readonly Dictionary<ulong, PassEncoder> Encoders = new();
+    private static readonly Lock Gate = new();
 
     private PassEncoder(IMTLDevice device, IMTLCommandQueue queue) =>
         (Device, Queue, Programs, Textures, Timings, Executables, Context, Oidn) = (
@@ -65,9 +66,15 @@ public sealed class PassEncoder {
     // --- [FRAMES]
 
     public static IO<PassEncoder> For(IMTLDevice device) =>
-        IO.lift(() => Encoders.Find(device.RegistryId).Match(
-            Some: static encoder => encoder,
-            None: () => Optional(device.CreateCommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)).Map(queue => Encoders.FindOrAdd(device.RegistryId, new PassEncoder(device, queue)))));
+        IO.lift(() => {
+            lock (Gate) {
+                Fin<PassEncoder> encoder = Encoders.TryGetValue(device.RegistryId, out PassEncoder? held)
+                    ? held
+                    : Optional(device.CreateCommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)).Map(queue => new PassEncoder(device, queue));
+                encoder.IfSucc(opened => Encoders[device.RegistryId] = opened);
+                return encoder;
+            }
+        });
 
     public IO<MPSCommandBuffer> Encode(PixelPass pass, FrameTextures frame, Reporting reporting) =>
         (from target in frame.Write.Wrap()
