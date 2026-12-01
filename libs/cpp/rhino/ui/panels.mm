@@ -46,6 +46,11 @@ struct Drawn {
     ON_4iRect rectangle;
 };
 
+struct Group {
+    RasmRhinoPanel placement;
+    std::vector<Slot> slots;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto shares(const RasmRhinoPanel& left, const RasmRhinoPanel& right) -> bool {
@@ -61,6 +66,39 @@ auto contains(const ON_4iRect& rectangle, const ON_2fPoint& point) -> bool {
 auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
     const auto pixel = [](float coordinate) { return static_cast<int>(std::lround(coordinate)); };
     return {pixel(rectangle.left), pixel(rectangle.top), pixel(rectangle.right), pixel(rectangle.bottom)};
+}
+
+auto groups_of(const Overlay& overlay) -> std::vector<Group> {
+    std::vector<Group> groups;
+    for (const RasmRhinoHandle handle : overlay.lists) {
+        const std::shared_ptr<display::List> list = overlay.list_of(handle);
+        for (const auto [index, panel] : std::views::zip(std::views::iota(0U), list == nullptr ? std::span<const RasmRhinoPanel>{} : std::span<const RasmRhinoPanel>{list->rows.panels})) {
+            const auto joined = std::ranges::find_if(groups, [&panel](const Group& group) { return shares(group.placement, panel); });
+            if (joined != groups.end()) {
+                joined->slots.push_back(Slot{.list = handle, .panel = index});
+            } else {
+                groups.push_back(Group{.placement = panel, .slots = {Slot{.list = handle, .panel = index}}});
+            }
+        }
+    }
+    return groups;
+}
+
+auto reuse(const std::vector<Built>& prior, const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, std::uint32_t cell, RasmRhinoCellKind kind) -> Child {
+    const auto found = std::ranges::find_if(prior, [&](const Built& built) { return rhino::same(built.list, list) && built.cell == cell && built.kind == kind; });
+    return found != prior.end() ? found->child : cell_of(overlay, list, cell);
+}
+
+auto nest(std::span<const Child> children) -> std::shared_ptr<CRhinoUserInterfaceControl> {
+    const std::shared_ptr<CRhinoUserInterfaceGrid> nested = std::make_shared<CRhinoUserInterfaceGrid>(static_cast<int>(children.size() - 1U));
+    for (const auto [column, child] : std::views::zip(std::views::iota(0), children | std::views::drop(1))) {
+        nested->SetColumnFlexibleWidth(column, 1.0);
+        nested->AddChild(child.control);
+    }
+    nested->SetBackgroundOpacity(0.0F);
+    nested->SetBorderThickness(0.0F);
+    nested->SetPadding(0.0F);
+    return nested;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -79,16 +117,16 @@ public:
 
     // --- [SLOTS]
 
-    [[nodiscard]] auto placement() const noexcept -> const RasmRhinoPanel& { return placement_; }
+    auto placement() const noexcept -> const RasmRhinoPanel& { return placement_; }
 
-    [[nodiscard]] auto slots() const noexcept -> const std::vector<Slot>& { return slots_; }
+    auto slots() const noexcept -> const std::vector<Slot>& { return slots_; }
 
     auto assign(std::vector<Slot> slots) -> void {
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
         if (overlay == nullptr) {
             return;
         }
-        std::vector<Built> prior = std::exchange(built_, {});
+        const std::vector<Built> prior = std::exchange(built_, {});
         RemoveAllChildren();
         rows_.clear();
         slots_ = std::move(slots);
@@ -154,13 +192,13 @@ public:
         SetRowSpacing(style.gap);
         SetColumnSpacing(style.gap);
         const ON_4fRect rectangle = ComputedRect(&pipeline, false);
-        static_cast<void>(display::shade(*state, pipeline, rectangle, look));
+        display::shade(*state, pipeline, rectangle, look);
         CRhinoUserInterfaceGrid::Draw(pipeline);
         std::erase_if(drawn_, [serial = viewport->RuntimeSerialNumber()](const Drawn& drawn) { return drawn.viewport == serial; });
         drawn_.push_back(Drawn{.viewport = viewport->RuntimeSerialNumber(), .rectangle = pixels_of(rectangle)});
     }
 
-    [[nodiscard]] auto covers(const CRhinoMouseEventArgs& mouse) const -> bool {
+    auto covers(const CRhinoMouseEventArgs& mouse) const -> bool {
         const CRhinoViewport* const viewport = mouse.Viewport();
         return Visible() && viewport != nullptr
                && std::ranges::any_of(drawn_, [&](const Drawn& drawn) { return drawn.viewport == viewport->RuntimeSerialNumber() && contains(drawn.rectangle, mouse.MousePositionDP()); });
@@ -168,29 +206,12 @@ public:
 
     // --- [FOCUS]
 
-    auto enter(CRhinoDoc& document, bool forward, FocusReason reason) -> bool override {
-        const auto entered = [&](const Built& built) { return built.child.control->Visible() && built.child.focusable.get().enter(document, forward, reason); };
+    auto enter(CRhinoDoc& document, bool forward, FocusReason reason, display::Clock::time_point now) -> bool override {
+        const auto entered = [&](const Built& built) { return built.child.control->Visible() && built.child.focusable.get().enter(document, forward, reason, now); };
         return forward ? std::ranges::any_of(built_, entered) : std::ranges::any_of(built_ | std::views::reverse, entered);
     }
 
 private:
-    static auto reuse(std::vector<Built>& prior, const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, std::uint32_t cell, RasmRhinoCellKind kind) -> ui::Child {
-        const auto found = std::ranges::find_if(prior, [&](const Built& built) { return rhino::same(built.list, list) && built.cell == cell && built.kind == kind; });
-        return found != prior.end() ? found->child : cell_of(overlay, list, cell);
-    }
-
-    auto nest(std::span<const ui::Child> children) -> std::shared_ptr<CRhinoUserInterfaceControl> {
-        const std::shared_ptr<CRhinoUserInterfaceGrid> nested = std::make_shared<CRhinoUserInterfaceGrid>(static_cast<int>(children.size() - 1U));
-        for (const auto [column, child] : std::views::zip(std::views::iota(0), children | std::views::drop(1))) {
-            nested->SetColumnFlexibleWidth(column, 1.0);
-            nested->AddChild(child.control);
-        }
-        nested->SetBackgroundOpacity(0.0F);
-        nested->SetBorderThickness(0.0F);
-        nested->SetPadding(0.0F);
-        return nested;
-    }
-
     auto place(CRhinoDisplayPipeline& pipeline, const CRhinoViewport& viewport, display::List& list, display::Evaluation& evaluation, const RasmRhinoPanel& panel, const display::Look& look) -> void {
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
         const auto pointer = overlay == nullptr ? std::nullopt : overlay->pointer;
@@ -245,14 +266,14 @@ public:
     auto OnBeginMouseDown(unsigned int view, mouse_button button, UINT, const ON_2iPoint& point, bool&) -> void override {
         const ProtectedRegion region;
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
-        CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
+        const CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
         if (overlay == nullptr || found == nullptr) {
             return;
         }
         CRhinoViewport& viewport = found->ActiveViewport();
         const CRhinoMouseEventArgs mouse{point.x, point.y, button, &viewport};
         if (!claims(*overlay, mouse)) {
-            static_cast<void>(dismiss(*overlay, mouse));
+            dismiss(*overlay, mouse);
         }
     }
 
@@ -286,6 +307,20 @@ struct Panels {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+namespace {
+
+auto dismissed_of(const Overlay& overlay) -> std::vector<Slot> {
+    return overlay.panels == nullptr ? std::vector<Slot>{}
+                                     : overlay.panels->grids | std::views::filter([](const std::shared_ptr<Panel>& grid) { return grid->Visible(); }) | std::views::transform(&Panel::slots)
+                                           | std::views::join | std::views::filter([&overlay](const Slot& slot) {
+                                                 const std::shared_ptr<display::List> list = overlay.list_of(slot.list);
+                                                 return list != nullptr && list->rows.panels[slot.panel].dismissed.count != 0U;
+                                             })
+                                           | std::ranges::to<std::vector>();
+}
+
+}
+
 auto layout(Overlay& overlay) -> void {
     if (overlay.panels == nullptr) {
         overlay.panels = std::make_shared<Panels>(overlay.weak_from_this());
@@ -300,31 +335,17 @@ auto layout(Overlay& overlay) -> void {
         return;
     }
     panels.seen = seen;
-    std::vector<std::pair<RasmRhinoPanel, std::vector<Slot>>> wanted;
-    for (const RasmRhinoHandle handle : overlay.lists) {
-        if (const std::shared_ptr<display::List> list = overlay.list_of(handle)) {
-            for (const auto [index, panel] : std::views::zip(std::views::iota(0U), list->rows.panels)) {
-                const Slot slot{.list = handle, .panel = index};
-                const auto joined = std::ranges::find_if(wanted, [&panel](const auto& group) { return shares(group.first, panel); });
-                if (joined != wanted.end()) {
-                    joined->second.push_back(slot);
-                } else {
-                    wanted.emplace_back(panel, std::vector{slot});
-                }
-            }
-        }
-    }
     std::vector<std::shared_ptr<Panel>> prior = std::exchange(panels.grids, {});
-    for (auto& [placement, slots] : wanted) {
-        const auto kept = std::ranges::find_if(prior, [&placement](const std::shared_ptr<Panel>& grid) { return grid != nullptr && shares(grid->placement(), placement); });
-        std::shared_ptr<Panel> grid = kept != prior.end() ? std::exchange(*kept, nullptr) : std::make_shared<Panel>(overlay.weak_from_this(), placement);
+    for (Group& group : groups_of(overlay)) {
+        const auto kept = std::ranges::find_if(prior, [&group](const std::shared_ptr<Panel>& grid) { return grid != nullptr && shares(grid->placement(), group.placement); });
+        std::shared_ptr<Panel> grid = kept != prior.end() ? std::exchange(*kept, nullptr) : std::make_shared<Panel>(overlay.weak_from_this(), group.placement);
         if (kept == prior.end()) {
             grid->BindToActiveViewport(overlay.binding.viewport == 0U);
             if (!adopt(overlay.binding, grid)) {
                 continue;
             }
         }
-        grid->assign(std::move(slots));
+        grid->assign(std::move(group.slots));
         panels.grids.push_back(std::move(grid));
     }
     for (const std::shared_ptr<Panel>& stale : prior) {
@@ -340,22 +361,16 @@ auto claims(const Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> bool {
     return overlay.panels != nullptr && std::ranges::any_of(overlay.panels->grids, [&mouse](const std::shared_ptr<Panel>& grid) { return grid->covers(mouse); });
 }
 
-auto dismiss(Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> bool {
-    const std::vector<Slot> dismissed = overlay.panels == nullptr ? std::vector<Slot>{}
-                                                                  : overlay.panels->grids | std::views::filter([](const std::shared_ptr<Panel>& grid) { return grid->Visible(); })
-                                                                        | std::views::transform(&Panel::slots) | std::views::join | std::views::filter([&overlay](const Slot& slot) {
-                                                                              const std::shared_ptr<display::List> list = overlay.list_of(slot.list);
-                                                                              return list != nullptr && list->rows.panels[slot.panel].dismissed.count != 0U;
-                                                                          })
-                                                                        | std::ranges::to<std::vector>();
-    for (const Slot& slot : dismissed) {
+auto dismisses(const Overlay& overlay) -> bool { return !dismissed_of(overlay).empty(); }
+
+auto dismiss(Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> void {
+    for (const Slot& slot : dismissed_of(overlay)) {
         raise(overlay, mouse, slot.list, overlay.list_of(slot.list)->rows.panels[slot.panel].dismissed.first, {});
     }
-    return !dismissed.empty();
 }
 
-auto enter_panels(Overlay& overlay, CRhinoDoc& document, bool forward) -> bool {
-    const auto entered = [&](const std::shared_ptr<Panel>& grid) { return grid->Visible() && grid->enter(document, forward, FocusReason::Navigation); };
+auto enter_panels(const Overlay& overlay, CRhinoDoc& document, bool forward, display::Clock::time_point now) -> bool {
+    const auto entered = [&](const std::shared_ptr<Panel>& grid) { return grid->Visible() && grid->enter(document, forward, FocusReason::Navigation, now); };
     return overlay.panels != nullptr && (forward ? std::ranges::any_of(overlay.panels->grids, entered) : std::ranges::any_of(overlay.panels->grids | std::views::reverse, entered));
 }
 
