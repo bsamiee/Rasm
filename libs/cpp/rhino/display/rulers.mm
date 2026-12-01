@@ -395,7 +395,7 @@ auto rank_of(const Ruling& ruling, const RasmRhinoGraduation& graduation, std::s
     const double first = regular ? std::ceil((ruling.visible.Min() / step) - ON_SQRT_EPSILON) : 0.0;
     const double count = regular ? std::floor((ruling.visible.Max() / step) + ON_SQRT_EPSILON) - first + 1.0
                                  : static_cast<double>(std::ranges::count_if(marked, [&ruling](double mark) { return ruling.visible.Includes(mark); }));
-    if ((regular && !(step > 0.0)) || !(count <= ruling.cap)) {
+    if (!(count <= ruling.cap)) {
         return std::nullopt;
     }
     std::vector<std::array<double, 2>> majors =
