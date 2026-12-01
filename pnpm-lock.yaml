@@ -3822,9 +3822,6 @@ importers:
 
   tests/products/developer/nx/pulumi:
     devDependencies:
-      '@effect/vitest':
-        specifier: 'catalog:'
-        version: 4.1.7(effect@4.1.7(patch_hash=f0fd39554e4f4ef6541062d62989fbd33b7bc70fb6dda6d09038bc222fcbbac3))(vitest@5.1.2)
       '@rasm/nx-pulumi':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/pulumi
@@ -3834,9 +3831,6 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735)
-      effect:
-        specifier: 'catalog:'
-        version: 4.1.7(patch_hash=f0fd39554e4f4ef6541062d62989fbd33b7bc70fb6dda6d09038bc222fcbbac3)
       nx:
         specifier: 'catalog:'
         version: 24.1.0(@typescript/typescript6@6.0.2)

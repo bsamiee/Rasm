@@ -4,7 +4,7 @@ import { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { ProjectGraph } from '@nx/devkit';
 import { createNodes } from '@rasm/nx-pulumi';
-import { it, taskGraph, type Workspace } from '@rasm/testing/nx';
+import { it as nx, taskGraph, type Workspace } from '@rasm/testing/nx';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
@@ -73,6 +73,8 @@ const hashed = async (workspace: Workspace, graph: ProjectGraph, task: string, v
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const it = nx.extend('stacks', { scope: 'file' }, async ({ fileWorkspace }) => ({ workspace: fileWorkspace, graph: await fileWorkspace.write(STACKS).graph({ createNodes }) }));
+
 describe('task order', () => {
     it.for([
         { task: 'infra:deploy--pulumi', before: 'shared:build--tsc', runs: true },
@@ -85,8 +87,7 @@ describe('task order', () => {
         { task: 'sourced:deploy--pulumi', before: 'source:build--tsc', runs: false },
         { task: 'layered:deploy--pulumi', before: 'wrapper:build--tsc', runs: true },
         { task: 'chained:deploy--pulumi', before: 'infra:deploy--pulumi', runs: true },
-    ])('$task runs $before first: $runs', async ({ task, before, runs }, { workspace }) => {
-        const graph = await workspace.write(STACKS).graph({ createNodes });
+    ])('$task runs $before first: $runs', ({ task, before, runs }, { stacks: { graph } }) => {
         const [project = '', target = ''] = task.split(':');
 
         const { dependencies } = taskGraph(graph, [project], [target]);
@@ -106,9 +107,7 @@ describe('task order', () => {
         expect({ resolved: fileURLToPath(resolved.trim()), built: dependencies['conditioned:deploy--pulumi']?.some(({ id }) => id === 'typed:build--tsc') }).toStrictEqual({ resolved: join(workspace.root, 'packages/typed/index.ts'), built: false });
     });
 
-    it('previews with no task run first, so a preview applies no stack it depends on', async ({ workspace }) => {
-        const graph = await workspace.write(STACKS).graph({ createNodes });
-
+    it('previews with no task run first, so a preview applies no stack it depends on', ({ stacks: { graph } }) => {
         const { dependencies } = taskGraph(graph, ['site', 'app'], ['dry-run--pulumi']);
 
         expect([dependencies['site:dry-run--pulumi'], dependencies['app:dry-run--pulumi']]).toStrictEqual([[], []]);
@@ -120,8 +119,7 @@ describe('what a hosted project hashes of the program it runs', () => {
         { task: 'site:deploy--pulumi', file: 'packages/infra/stacks.mjs', covered: true },
         { task: 'site:dry-run--pulumi', file: 'packages/shared/package.json', covered: true },
         { task: 'app:deploy--pulumi', file: 'packages/infra/stacks.mjs', covered: false },
-    ])('$task hashes $file: $covered', async ({ task, file, covered }, { workspace }) => {
-        const graph = await workspace.write(STACKS).graph({ createNodes });
+    ])('$task hashes $file: $covered', async ({ task, file, covered }, { stacks: { workspace, graph } }) => {
         const [project = '', target = ''] = task.split(':');
         const inspector = new HashPlanInspector(graph, workspace.root);
         await inspector.init();
@@ -137,8 +135,7 @@ describe('what the program targets hash', () => {
         { case: 'a package the program it runs declares', task: 'site:dry-run--pulumi', moved: '@pulumi/cloudflare', changes: true },
         { case: 'a package the program declares', task: 'infra:dry-run--pulumi', moved: '@pulumi/cloudflare', changes: true },
         { case: 'a package another project declares', task: 'infra:dry-run--pulumi', moved: 'react', changes: false },
-    ])('hashes $task again after a new release of $case: $changes', async ({ task, moved, changes }, { workspace }) => {
-        const graph = await workspace.write(STACKS).graph({ createNodes });
+    ])('hashes $task again after a new release of $case: $changes', async ({ task, moved, changes }, { stacks: { workspace, graph } }) => {
         const installed = { '@pulumi/pulumi': '3.0.0', '@pulumi/cloudflare': '6.0.0', react: '19.0.0' };
 
         const [before, after] = await Promise.all([hashed(workspace, graph, task, installed), hashed(workspace, graph, task, { ...installed, [moved]: '7.0.0' })]);

@@ -1,8 +1,6 @@
-import { assert, effect } from '@effect/vitest';
 import { createNodes } from '@rasm/nx-pulumi';
 import { refused } from '@rasm/testing/errors';
-import { it, Workspace } from '@rasm/testing/nx';
-import { Effect, Predicate, Record, Schema } from 'effect';
+import { it } from '@rasm/testing/nx';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -10,28 +8,23 @@ import { describe, expect } from 'vitest';
 const WORKSPACES = { 'package.json': '{"name":"root","workspaces":["packages/*"]}' };
 const PROGRAM = { name: 'infra', bin: './stacks.mjs', dependencies: { '@pulumi/pulumi': '*' } };
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Unknown);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('Pulumi programs and the packages running them', () => {
-    effect.prop(
-        'runs a package as a program exactly when it declares @pulumi/pulumi and one bin command',
-        {
-            bin: Schema.Union([Schema.Undefined, Schema.String.check(Schema.isPattern(/^\.\/.+\.mjs$/u)), Schema.Record(Schema.NonEmptyString, Schema.Literal('./stacks.mjs')).check(Schema.isMaxProperties(3))]),
-            declared: Schema.UndefinedOr(Schema.Literals(['dependencies', 'devDependencies'])),
-        },
-        Effect.fnUntraced(function* ({ bin, declared }) {
-            const [workspace, manifest] = yield* Effect.all([Workspace.scoped, Schema.encodeEffect(Json)({ name: 'program', ...(bin === undefined ? {} : { bin }), ...(declared === undefined ? {} : { [declared]: { '@pulumi/pulumi': '*' } }) })]);
+    it.for([
+        { case: 'a string bin and @pulumi/pulumi in dependencies', bin: './stacks.mjs', declared: 'dependencies', program: true },
+        { case: 'a one-command bin record and @pulumi/pulumi in devDependencies', bin: { stacks: './stacks.mjs' }, declared: 'devDependencies', program: true },
+        { case: 'a string bin and no @pulumi/pulumi', bin: './stacks.mjs', declared: undefined, program: false },
+        { case: '@pulumi/pulumi and no bin', bin: undefined, declared: 'dependencies', program: false },
+        { case: '@pulumi/pulumi and an empty bin record', bin: {}, declared: 'dependencies', program: false },
+        { case: '@pulumi/pulumi and a two-command bin record', bin: { up: './stacks.mjs', down: './stacks.mjs' }, declared: 'dependencies', program: false },
+    ])('runs a package as a program ($program) where its manifest states $case', async ({ bin, declared, program }, { workspace }) => {
+        const manifest = JSON.stringify({ name: 'program', ...(bin === undefined ? {} : { bin }), ...(declared === undefined ? {} : { [declared]: { '@pulumi/pulumi': '*' } }) });
 
-            const graph = yield* Effect.promise(() => workspace.write({ ...WORKSPACES, 'packages/program/package.json': manifest }).graph({ createNodes }));
+        const graph = await workspace.write({ ...WORKSPACES, 'packages/program/package.json': manifest }).graph({ createNodes });
 
-            assert.strictEqual('deploy--pulumi' in (graph.nodes['program']?.data.targets ?? {}), declared !== undefined && (Predicate.isString(bin) ? 1 : Record.size(bin ?? {})) === 1);
-        }),
-        { arbitrary: { runs: 60 } },
-    );
+        expect('deploy--pulumi' in (graph.nodes['program']?.data.targets ?? {})).toBe(program);
+    });
 
     it('runs the program for each package holding at its root the file the program manifest names, where a project.json or the workspaces anchor it', async ({ workspace }) => {
         const graph = await workspace
