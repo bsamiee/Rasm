@@ -195,4 +195,3 @@ public abstract partial class PixelPass {
         public PixelExtent Extent { get; } = extent;
     }
 }
-
