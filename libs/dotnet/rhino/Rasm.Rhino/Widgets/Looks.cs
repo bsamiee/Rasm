@@ -218,6 +218,8 @@ public sealed record WidgetSheet(HashMap<(WidgetRole Role, Option<uint> Series),
 
     // --- [STATES]
 
+    internal static WidgetMotion ValueMotion { get; } = Over(150d);
+
     private static readonly WidgetLook DisabledDelta = new() {
         Fill = Some<WidgetPaint>(new WidgetPaint.Shifted(new ColorModifier.Mix(Ground, 0.7d))),
         Stroke = Some<WidgetPaint>(new WidgetPaint.Shifted(new ColorModifier.Mix(Ground, 0.7d))),
@@ -234,7 +236,7 @@ public sealed record WidgetSheet(HashMap<(WidgetRole Role, Option<uint> Series),
         Subdued = 0.32f,
         SubduedWidth = 0.75f,
         Ghost = 0.40f,
-        Motion = Over(150d),
+        Motion = ValueMotion,
         When = HashMap(
             (WidgetCondition.Hover, new WidgetLook { WidthFactor = 1.5d, Scale = Some<Scalar>(1.15d), Motion = Over(120d) }),
             (WidgetCondition.Pressed, new WidgetLook { WidthFactor = 1.5d, Scale = Some<Scalar>(1.15d), Stroke = Some<WidgetPaint>(Pressing), Motion = Over(80d) }),
@@ -459,6 +461,11 @@ internal static class Looks {
         };
     }
 
+    internal static RasmRhinoTransition Transition(WidgetMotion motion, Backdrop backdrop) =>
+        motion.Curve.IfNone(backdrop.Ease) switch {
+            var (x1, y1, x2, y2) => new RasmRhinoTransition { seconds = backdrop.Accessibility.ReduceMotion ? 0d : motion.Over.TotalSeconds, x1 = x1, y1 = y1, x2 = x2, y2 = y2 },
+        };
+
     private static float CornerOf(WidgetLook look) => look.Corner.Bind(static corner => corner is Scalar.Constant(var value) ? Some((float)value) : None).IfNone(0f);
 
     // --- [ROWS]
@@ -534,9 +541,7 @@ internal static class Looks {
                         inner = pools.Lowered(state.Inner.IfNone(0d)),
                         corner = pools.Lowered(state.Corner.IfNone(0d)),
                         font_size = pools.Lowered(state.FontSize.IfNone(0d)),
-                        transition = state.Motion.Map(motion => motion.Curve.IfNone(backdrop.Ease) switch {
-                            var (x1, y1, x2, y2) => new RasmRhinoTransition { seconds = backdrop.Accessibility.ReduceMotion ? 0d : motion.Over.TotalSeconds, x1 = x1, y1 = y1, x2 = x2, y2 = y2 },
-                        }).IfNone(new RasmRhinoTransition()),
+                        transition = state.Motion.Map(motion => Transition(motion, backdrop)).IfNone(new RasmRhinoTransition()),
                         halo_width = state.HaloWidth.IfNone(marked ? 1f : 0f) + (backdrop.Accessibility.IncreaseContrast ? 0.5f : 0f),
                         dash_on = state.Dash.Map(static dash => dash.On).IfNone(0f),
                         dash_off = state.Dash.Map(static dash => dash.Off).IfNone(0f),

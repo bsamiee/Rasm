@@ -130,14 +130,18 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
 
     private readonly Pool<char> characters = new();
 
-    private Pool[] All =>
-        field ??= [components, Values, operations, Scalars, pieces, formats, graduations, Stops, gradients, styles, Fonts, readings, rails, motions, joins, drags, primitives, parts, cells, panels, keys, objects, texts, characters];
+    private Pool[] Shapes =>
+        field ??= [components, operations, Scalars, pieces, formats, graduations, Stops, gradients, styles, Fonts, readings, rails, motions, joins, drags, primitives, parts, cells, panels, keys, objects, texts, characters];
+
+    private Pool[] All => field ??= [Values, .. Shapes];
 
     // --- [STATE]
 
     private readonly List<CommonObject> retired = [];
     private Lowering lowering = new();
     private RasmRhinoDisplayList header;
+
+    public RasmRhinoTransition Transition { get; private set; }
 
     private sealed class Lowering {
         public List<Declaration> Declarations { get; } = [];
@@ -339,6 +343,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             presence = stated | (presence.Visible ? 0 : RasmRhinoPresenceFlagBits.Hidden) | (presence.Enabled ? 0 : RasmRhinoPresenceFlagBits.Disabled) | (first.Dark ? RasmRhinoPresenceFlagBits.Dark : 0),
             alternate = alternates ? (uint)tables.Count : 0u,
         };
+        Transition = Looks.Transition(WidgetSheet.ValueMotion, first);
         foreach (CommonObject held in retired.Where(held => !lowering.Crossings.ContainsKey(held)))
             held.Dispose();
         retired.Clear();
@@ -721,8 +726,10 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
 
     // --- [CROSSING]
 
-    public bool Same(DisplayPools other) =>
-        All.Zip(other.All).All(static pair => pair.First.Same(pair.Second))
+    public bool Same(DisplayPools other) => Shaped(other) && Values.Same(other.Values);
+
+    public bool Shaped(DisplayPools other) =>
+        Shapes.Zip(other.Shapes).All(static pair => pair.First.Same(pair.Second))
         && Pool.Equal(header, other.header)
         && lowering.Crossings.Count == other.lowering.Crossings.Count
         && lowering.Crossings.Values.Zip(other.lowering.Crossings.Values).All(static pair => pair.First.Keeps(pair.Second));
@@ -831,6 +838,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
         retired.AddRange(lowering.Crossings.Values.Where(static crossing => crossing.Owned).Select(static crossing => crossing.Held));
         lowering = new();
         header = default;
+        Transition = default;
         return unit;
     }
 
