@@ -5,7 +5,9 @@
         <_MetalShaders>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', 'Shaders'))</_MetalShaders>
         <_MetalLibrary>$(IntermediateOutputPath)$(AssemblyName).metallib</_MetalLibrary>
         <_MetalVersion>xcrun -sdk macosx metal --version | head -n 1</_MetalVersion>
-        <_MetalTypesFace Condition="'$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)'))' == '$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))'">true</_MetalTypesFace>
+        <_MetalTypesProject>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)'))</_MetalTypesProject>
+        <_MetalTypesPackage>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</_MetalTypesPackage>
+        <_MetalTypesFace Condition="'$(_MetalTypesProject)' == '$(_MetalTypesPackage)'">true</_MetalTypesFace>
         <_MetalTypesAccess Condition="'$(_MetalTypesFace)' == 'true'">--with-access-specifier &quot;*=Public&quot; --without-access-specifier NativeTypeNameAttribute --without-access-specifier NativeAnnotationAttribute</_MetalTypesAccess>
         <_MetalTypesAccess Condition="'$(_MetalTypesFace)' != 'true'">--with-access-specifier &quot;*=Internal&quot; --with-using &quot;*=Rasm.Metal&quot;</_MetalTypesAccess>
     </PropertyGroup>
