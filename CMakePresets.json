@@ -47,7 +47,7 @@
             "condition": { "type": "inList", "string": "${hostSystemName}", "list": ["Darwin", "Linux"] },
             "binaryDir": "${sourceDir}/.artifacts/cmake/${presetName}$env{UNREAL_ENGINE_ROOT}",
             "installDir": "${sourceDir}/.artifacts/cmake/${presetName}$env{UNREAL_ENGINE_ROOT}/prefix",
-            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_STANDARD": "20", "BUILD_TESTING": false, "VCPKG_TARGET_TRIPLET": "unreal", "VCPKG_HOST_TRIPLET": "unreal", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/unreal.cmake" }
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_STANDARD": "20", "CMAKE_DISABLE_FIND_PACKAGE_Catch2": true, "VCPKG_TARGET_TRIPLET": "unreal", "VCPKG_HOST_TRIPLET": "unreal", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/unreal.cmake" }
         },
         {
             "name": "xcode",
@@ -56,7 +56,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": false,
-                "BUILD_TESTING": false,
+                "CMAKE_DISABLE_FIND_PACKAGE_Catch2": true,
                 "VCPKG_TARGET_TRIPLET": "xcode",
                 "VCPKG_HOST_TRIPLET": "xcode",
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/xcode.cmake"

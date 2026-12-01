@@ -23,10 +23,13 @@ Families are configure presets of `CMakePresets.json` whose vcpkg triplet `.conf
 - Members return before `project()` under `if(CMAKE_DISABLE_FIND_PACKAGE_<P> OR ...)` over each package their `REQUIRED` calls name, as configure refuses a `REQUIRED` call naming a disabled package
 - Members leave `CMAKE_FIND_REQUIRED` unset, and find a package one platform needs through a call without `REQUIRED` read through `<P>_FOUND`, as the plugin reads `REQUIRED` per call
 - Suites return before `project()` when the member they link is no target, as the root adds them after every member
+- Suites call `find_package(Catch2 REQUIRED)` behind that guard, so a preset disabling `Catch2` serves no suite
+- Root adds each outermost manifest alone, as the plugin folds a `project()` under a member's folder into that member
 - `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp` and `xcode` clears it, so a member requiring the Rhino SDK builds in `xcode` alone under tag `os:darwin`, and a portable member builds in every family, `default` first
-- `xcode` and `unreal` configure `BUILD_TESTING` off, so `ctest` suites build in `llvm` alone
+- `xcode` and `unreal` set `CMAKE_DISABLE_FIND_PACKAGE_Catch2`, so the root enables no testing there and `ctest` suites build in `llvm` alone
 - `tree` sets `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, in code `llvm` alone builds
-- `tidy` sets `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS`, so `lint` and `xcode-lint` compile each header of a member's file sets alone in targets CMake leaves out of `all`
+- `tidy` sets `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS`, and `package.cmake` adds `<target>_verify_header_sets` to `all`, so `lint` and `xcode-lint` compile each header of a member's file sets alone
+- `package.cmake` makes each member source depend on the clang-tidy program and `--config-file` its launcher names, so a config or tool change lints every unit again
 - Members take `.config/cmake/package.cmake`'s warning set as target options, raised to errors by root `CMAKE_COMPILE_WARNING_AS_ERROR`, so a member's CMake names no warning flag
 
 ### [01.1]-[TOOLCHAINS]

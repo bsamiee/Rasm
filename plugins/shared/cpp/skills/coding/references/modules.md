@@ -19,7 +19,7 @@ set_target_properties(rasm-imaging PROPERTIES CXX_SCAN_FOR_MODULES ON)
 - Scanned targets of C++20 or later get `import std` under Ninja with no `CXX_MODULE_STD` property, built from the `std.cppm` LLVM ships
 - Packages `xcode` also builds hold no module unit: CMake's `AppleClang-CXX.cmake` states no scan command, and Xcode ships no `clang-scan-deps`
 - Packages an Unreal plug-in names hold none either, as the plug-in includes their headers
-- Module targets are suites under `tests/libs/cpp`, fuzz harnesses, and tools `llvm` alone builds, as `xcode` and `unreal` configure `BUILD_TESTING` off
+- Module targets are suites under `tests/libs/cpp`, fuzz harnesses, and tools `llvm` alone builds, as `xcode` and `unreal` disable `Catch2` and enable no testing
 
 ## [02]-[INTERFACE_PARTITIONS]
 
