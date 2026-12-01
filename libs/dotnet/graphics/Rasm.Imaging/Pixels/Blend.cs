@@ -1,5 +1,5 @@
 using System.Buffers.Binary;
-using System.Numerics;
+using Rasm.Imaging.Color;
 using SixLabors.ImageSharp.PixelFormats;
 
 namespace Rasm.Imaging.Pixels;
@@ -51,16 +51,17 @@ public sealed partial class BlendingMode {
     public Option<PixelPass> Mixed(PixelPass input, PixelPass stage, float mix, Seq<Mask> masks) =>
         mix is 0f ? None
         : this == Normal && mix is 1f && masks.IsEmpty ? stage
-        : Composite(input, new PixelPass.Positional(stage, new PositionalOperation.Channels(stage, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.One)),
-            mix, masks, PixelAlphaCompositionMode.SrcAtop);
+        : Composite(input, new PixelPass.Positional(stage, new PositionalOperation.Unpremultiply()).Opaque, mix, masks, PixelAlphaCompositionMode.SrcAtop);
 }
 
-public sealed record Mask(MaskOperation Operation, MaskKey Key, Option<PixelPass> Matte, bool Inverted);
+public sealed record Mask(MaskOperation Operation, MaskKey Key, Option<PixelPass> Matte, bool Inverted) {
+    public Seq<PixelPass> Inputs => Matte.ToSeq();
+}
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record MaskKey {
     public sealed record Alpha : MaskKey;
-    public sealed record Lightness(Vector3 Luma) : MaskKey;
-    public sealed record Luminance(Vector3 Luma, LevelRange Levels) : MaskKey;
+    public sealed record Lightness(Gamut Working) : MaskKey;
+    public sealed record Luminance(Gamut Working, LevelRange Levels) : MaskKey;
     public sealed record Clipping(LevelRange Levels) : MaskKey;
 }

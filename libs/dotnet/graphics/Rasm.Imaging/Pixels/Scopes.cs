@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Numerics;
 using System.Numerics.Tensors;
+using System.Text;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Calibration;
@@ -30,7 +31,7 @@ public sealed record FrameComparison(double Psnr, Option<double> Nrmse, PixelFra
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Scope {
-    public sealed record Histogram(int BinsPerStop, int TopStop, Vector3 Luminance) : Scope {
+    public sealed record Histogram(int BinsPerStop, int TopStop, Gamut Working) : Scope {
         public int Bins => (BinsPerStop * (TopStop + 1)) + 1;
 
         public Seq<float> Ticks => toSeq(Range(1, 4)).Map(static quarter => quarter / 4f) + toSeq(Range(1, TopStop)).Map(static stop => float.Exp2(stop));
@@ -41,7 +42,7 @@ public abstract partial record Scope {
             TensorPrimitives.Sum(plane) is > 0f and var covered ? Some((double)TensorPrimitives.Sum(plane[..(bin + 1)]) / covered) : None;
     }
 
-    public sealed record Waveform(PixelExtent Plot, Vector3 Luminance) : Scope;
+    public sealed record Waveform(PixelExtent Plot, Gamut Working) : Scope;
 
     public sealed record Vectorscope(PixelExtent Plot, Matrix4x4 ToYpbpr, float Magnification) : Scope {
         public float Reach => 0.5f / Magnification;
@@ -52,17 +53,38 @@ public abstract partial record Scope {
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Measurement {
-    public sealed record Luminance(FrameStatistic Statistic, Vector3 Weights) : Measurement;
-    public sealed record Percentiles(float Low, float High, Option<Vector3> Weights) : Measurement;
-    public sealed record Metering(Tone.Metering Meter, Vector3 Weights) : Measurement;
+
+    // --- [EDGES]
+
+    public Seq<PixelPass> Inputs =>
+        Switch<Seq<PixelPass>>(
+            luminance: static _ => [],
+            percentiles: static _ => [],
+            metering: static _ => [],
+            scope: static _ => [],
+            clipping: static _ => [],
+            range: static _ => [],
+            palette: static _ => [],
+            lighting: static _ => [],
+            patches: static _ => [],
+            comparison: static comparison => [comparison.Reference],
+            temperature: static _ => []);
+
+    protected virtual bool PrintMembers(StringBuilder builder) => false;
+
+    // --- [CASES]
+
+    public sealed record Luminance(FrameStatistic Statistic, Gamut Working) : Measurement;
+    public sealed record Percentiles(float Low, float High, Option<Gamut> Working) : Measurement;
+    public sealed record Metering(Tone.Metering Meter, Gamut Working) : Measurement;
     public sealed record Scope(Pixels.Scope Kind) : Measurement;
     public sealed record Clipping(LevelRange Levels) : Measurement;
-    public sealed record Range(Vector3 Weights) : Measurement;
+    public sealed record Range(Gamut Working) : Measurement;
     public sealed record Palette(int Size, Option<Rectangle> Region) : Measurement;
-    public sealed record Lighting(Gamut Gamut, PixelExtent Analysis, int PaletteSize) : Measurement;
-    public sealed record Patches(ChartPlacement Placement, Gamut Gamut) : Measurement;
+    public sealed record Lighting(Gamut Working, PixelExtent Analysis, int PaletteSize) : Measurement;
+    public sealed record Patches(ChartPlacement Placement, Gamut Working) : Measurement;
     public sealed record Comparison(PixelPass Reference) : Measurement;
-    public sealed record Temperature(Gamut Gamut, Option<Rectangle> Region) : Measurement;
+    public sealed record Temperature(Gamut Working, Option<Rectangle> Region) : Measurement;
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
