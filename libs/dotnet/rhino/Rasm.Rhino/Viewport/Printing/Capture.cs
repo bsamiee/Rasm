@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using Rasm.Drafting;
 using Rasm.Rhino.Document.Tables;
 using Rhino;
@@ -37,28 +38,26 @@ public static class ViewCaptures {
 
     public static Step<ViewCaptureSettings> Window(Point3d first, Point3d second) => Window(settings => settings.SetWindowRect(first, second));
 
-    private static Step<ViewCaptureSettings> Window(Action<ViewCaptureSettings> bound) =>
-        Steps.Of<ViewCaptureSettings>(settings => {
+    private static Step<ViewCaptureSettings> Window(Action<ViewCaptureSettings> bound, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
+        Set(settings => {
             settings.ViewArea = ViewCaptureSettings.ViewAreaMapping.Window;
             bound(settings);
-            return true;
-        });
+        }, member, line);
 
     public static Step<ViewCaptureSettings> Margins(PrinterMargins inset) =>
         Steps.Of<ViewCaptureSettings>(settings => settings.SetMargins(UnitSystem.Millimeters, Millimeters(inset.Left), Millimeters(inset.Top), Millimeters(inset.Right), Millimeters(inset.Bottom)));
 
     public static Step<ViewCaptureSettings> Offset(ViewCaptureSettings.AnchorLocation anchor, bool fromMargin, Length x, Length y) =>
-        Steps.Of<ViewCaptureSettings>(settings => {
+        Set(settings => {
             settings.OffsetAnchor = anchor;
             settings.SetOffset(UnitSystem.Millimeters, fromMargin, Millimeters(x), Millimeters(y));
-            return true;
         });
 
     public static Step<ViewCaptureSettings> Scaled(DrawingScale scale) =>
-        Steps.Of<ViewCaptureSettings>(settings => {
-            settings.SetModelScaleToValue(Millimeters(scale.ToModel(Length.FromMillimeters(1))));
-            return true;
-        });
+        Set(settings => settings.SetModelScaleToValue(Millimeters(scale.ToModel(Length.FromMillimeters(1)))));
+
+    private static Step<ViewCaptureSettings> Set(Action<ViewCaptureSettings> write, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
+        Steps.Derived<ViewCaptureSettings>(settings => IO.lift(() => write(settings)).Map(_ => settings), member, line);
 
     private static double Millimeters(Length length) => length.Millimeters.ToDouble();
 
@@ -67,25 +66,17 @@ public static class ViewCaptures {
     public static IO<T> Clean<T>(RhinoDoc doc, ViewportSet views, IO<T> body) =>
         (from selected in ObjectTarget.Selection(doc)
          from rows in Viewports.Resolve(doc, views)
-         from overlays in IO.lift(() => rows.Bind(Overlays).Strict())
-         from pages in IO.lift(() => toSeq(rows.Choose(static row => Optional(row.View as RhinoPageView)).DistinctBy(static page => page.RuntimeSerialNumber))
-             .Map(static page => (Page: page, Active: Conversions.Present(page.ActiveDetailId))).Strict())
-         let restores = overlays.Map(static overlay => overlay.Restore)
-             + pages.Map(static held => Viewports.Activate(held.Page, held.Active))
-             + Seq(ObjectTarget.Reselected(selected))
-         from value in Products.Each(overlays.Map(static overlay => overlay.Clear) + pages.Map(static held => Viewports.Activate(held.Page, None)) + Seq(IO.lift(() => ignore(doc.Objects.UnselectAll()))))
-             .Bind(_ => body)
-             .Finally(Products.Each(restores).Map(unit))
+         from scopes in IO.lift(() =>
+             (rows.Bind(static row => Seq(
+                     Scope(row.Viewport.ConstructionGridVisible, value => IO.lift(() => { row.Viewport.ConstructionGridVisible = value; })),
+                     Scope(row.Viewport.ConstructionAxesVisible, value => IO.lift(() => { row.Viewport.ConstructionAxesVisible = value; })),
+                     Scope(row.Viewport.WorldAxesVisible, value => IO.lift(() => { row.Viewport.WorldAxesVisible = value; }))))
+                 + toSeq(rows.Choose(static row => Optional(row.View as RhinoPageView)).DistinctBy(static page => page.RuntimeSerialNumber))
+                     .Map(static page => Scope(Conversions.Present(page.ActiveDetailId), detail => Viewports.Activate(page, detail)))
+                 + Seq((Clear: IO.lift(() => ignore(doc.Objects.UnselectAll())), Restore: ObjectTarget.Reselected(selected)))).Strict())
+         from value in Products.Each(scopes.Map(static scope => scope.Clear)).Bind(_ => body)
+             .Finally(Products.Each(scopes.Map(static scope => scope.Restore)).Map(unit))
          select value).Bracket();
 
-    private static Seq<(IO<Unit> Clear, IO<Unit> Restore)> Overlays(ViewportRef row) =>
-        Seq(
-            Overlay(() => row.Viewport.ConstructionGridVisible, value => row.Viewport.ConstructionGridVisible = value),
-            Overlay(() => row.Viewport.ConstructionAxesVisible, value => row.Viewport.ConstructionAxesVisible = value),
-            Overlay(() => row.Viewport.WorldAxesVisible, value => row.Viewport.WorldAxesVisible = value));
-
-    private static (IO<Unit> Clear, IO<Unit> Restore) Overlay(Func<bool> read, Action<bool> write) =>
-        read() switch {
-            var held => (IO.lift(() => write(false)), IO.lift(() => write(held))),
-        };
+    private static (IO<Unit> Clear, IO<Unit> Restore) Scope<T>(T held, Func<T, IO<Unit>> write) where T : struct => (write(default), write(held));
 }

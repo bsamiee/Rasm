@@ -1,9 +1,9 @@
 using System.Collections.Generic;
 using Rasm.Drafting;
+using Rasm.Rhino.Document.Units;
 using Rhino;
 using Rhino.FileIO;
 using Rhino.Runtime;
-using Rasm.Rhino.Document.Units;
 
 namespace Rasm.Rhino.Viewport.Printing;
 
@@ -22,19 +22,23 @@ public static class Printers {
     public static IO<Seq<PrinterForm>> Forms(string printer) =>
         IO.lift(() => Conversions.Rows(HostUtils.GetPrinterFormNames(printer)).Choose(form =>
                 from size in Conversions.Present(HostUtils.GetPrinterFormSize(printer, form, out double width, out double height), (Width: width, Height: height))
-                select new PrinterForm(form, Length.FromMillimeters(Quantities.Exact(size.Width)), Length.FromMillimeters(Quantities.Exact(size.Height)), toHashMap(toSeq(SheetOrientation.Items).Choose(orientation =>
-                    Conversions.Present(
-                        HostUtils.GetPrinterFormMargins(printer, form, orientation.Map(portrait: true, landscape: false), out double left, out double top, out double right, out double bottom),
-                        (orientation, new PrinterMargins(Length.FromMillimeters(Quantities.Exact(left)), Length.FromMillimeters(Quantities.Exact(top)), Length.FromMillimeters(Quantities.Exact(right)), Length.FromMillimeters(Quantities.Exact(bottom)))))))))
+                select new PrinterForm(form, Millimeters(size.Width), Millimeters(size.Height), toHashMap(toSeq(SheetOrientation.Items).Choose(orientation => Conversions.Present(
+                    HostUtils.GetPrinterFormMargins(printer, form, orientation.Map(portrait: true, landscape: false), out double left, out double top, out double right, out double bottom),
+                    (orientation, new PrinterMargins(Millimeters(left), Millimeters(top), Millimeters(right), Millimeters(bottom))))))))
             .Strict());
 
     public static IO<(double Horizontal, double Vertical)> Resolution(string printer) =>
-        IO.lift(() => (HostUtils.GetPrinterDPI(printer, horizontal: true), HostUtils.GetPrinterDPI(printer, horizontal: false)));
+        Products.Accepted(() => (Horizontal: HostUtils.GetPrinterDPI(printer, horizontal: true), Vertical: HostUtils.GetPrinterDPI(printer, horizontal: false)) switch {
+            var dots => (dots is ( > 0d, > 0d), dots),
+        });
+
+    private static Length Millimeters(double value) => Length.FromMillimeters(Quantities.Exact(value));
 
     // --- [CUSTOM_PAGES]
 
     public static IO<T> WithCustomPages<T>(Seq<PrintedPageDefinition> pages, IO<T> write) =>
-        (from added in Products.Changed<IEnumerable<PrintedPageDefinition>>(FilePdf.GetCustomPages, FilePdf.SetCustomPages, prior => [.. prior, .. pages])
+        (from prior in IO.lift(FilePdf.GetCustomPages)
+         from added in Products.Changed<IEnumerable<PrintedPageDefinition>>(FilePdf.GetCustomPages, FilePdf.SetCustomPages, [.. prior, .. pages])
          from written in write
          select written).Bracket();
 }

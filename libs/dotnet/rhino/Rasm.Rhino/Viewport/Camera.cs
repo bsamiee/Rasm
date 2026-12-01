@@ -16,19 +16,25 @@ public abstract partial record CameraLens {
     public sealed record Perspective(Angle Angle) : CameraLens;
 
     public sealed record TwoPoint(Angle Angle, Vector3d Up) : CameraLens;
+
+    internal Option<T> Paired<T>(CameraLens other, Func<Parallel, Parallel, T> parallel, Func<Perspective, Perspective, T> perspective, Func<TwoPoint, TwoPoint, T> twoPoint) =>
+        Switch(
+            (Other: other, Parallel: parallel, Perspective: perspective, TwoPoint: twoPoint),
+            parallel: static (pair, near) => Optional(pair.Other as Parallel).Map(far => pair.Parallel(near, far)),
+            perspective: static (pair, near) => Optional(pair.Other as Perspective).Map(far => pair.Perspective(near, far)),
+            twoPoint: static (pair, near) => Optional(pair.Other as TwoPoint).Map(far => pair.TwoPoint(near, far)));
 }
 
 public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
     public bool Matches(CameraPose other, Tolerances tolerances) =>
         tolerances.Matches(Frame, other.Frame)
         && Target.DistanceTo(other.Target) <= tolerances.Absolute
-        && Lens.Switch(
-            (Other: other.Lens, Tolerances: tolerances),
-            parallel: static (at, lens) => at.Other is CameraLens.Parallel held && Math.Abs(lens.Extent - held.Extent) <= at.Tolerances.Absolute,
-            perspective: static (at, lens) => at.Other is CameraLens.Perspective held && Math.Abs((lens.Angle - held.Angle).Radians.ToDouble()) <= at.Tolerances.Angle,
-            twoPoint: static (at, lens) => at.Other is CameraLens.TwoPoint held
-                && Math.Abs((lens.Angle - held.Angle).Radians.ToDouble()) <= at.Tolerances.Angle
-                && Vector3d.VectorAngle(lens.Up, held.Up) <= at.Tolerances.Angle);
+        && Lens.Paired(
+                other.Lens,
+                parallel: (near, far) => Math.Abs(near.Extent - far.Extent) <= tolerances.Absolute,
+                perspective: (near, far) => Math.Abs((near.Angle - far.Angle).Radians.ToDouble()) <= tolerances.Angle,
+                twoPoint: (near, far) => Math.Abs((near.Angle - far.Angle).Radians.ToDouble()) <= tolerances.Angle && Vector3d.VectorAngle(near.Up, far.Up) <= tolerances.Angle)
+            .IfNone(noneValue: false);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -43,20 +49,18 @@ public static class Cameras {
         from lens in camera.IsParallelProjection
             ? Fault.Unless(camera.GetFrustum(out double left, out double right, out double bottom, out double top, out _, out _), RhinoReason.Invalid, camera.FrustumAspect)
                 .Map(_ => (CameraLens)new CameraLens.Parallel(Math.Min(Math.Max(right, -left), Math.Max(top, -bottom))))
-            : camera.IsTwoPointPerspectiveProjection
-                ? (CameraLens)new CameraLens.TwoPoint(Angle.FromRadians(Quantities.Exact(camera.CameraAngle)), camera.CameraUp)
-                : new CameraLens.Perspective(Angle.FromRadians(Quantities.Exact(camera.CameraAngle)))
+            : Angle.FromRadians(Quantities.Exact(camera.CameraAngle)) switch {
+                var angle => camera.IsTwoPointPerspectiveProjection ? (CameraLens)new CameraLens.TwoPoint(angle, camera.CameraUp) : new CameraLens.Perspective(angle),
+            }
         select new CameraPose(frame, camera.TargetPoint, lens);
 
     public static IO<CameraPose> Read(RhinoViewport viewport) =>
         use(() => new ViewportInfo(viewport)).Bind(static info => IO.lift(Read(info))).Bracket();
 
-    public static Fin<Unit> Write(RhinoViewport viewport, CameraPose pose) {
-        using ViewportInfo copy = new(viewport);
-        return Pose(copy, pose).Bind(posed => Applied(viewport, posed));
-    }
+    public static Fin<Unit> Write(RhinoViewport viewport, CameraPose pose) =>
+        Edit(viewport, camera => Pose(camera, pose));
 
-    public static Fin<ViewportInfo> Pose(ViewportInfo camera, CameraPose pose) {
+    public static Fin<Unit> Pose(ViewportInfo camera, CameraPose pose) {
         camera.UnlockCamera();
         return from directed in Fault.Unless(camera.SetCameraDirection(-pose.Frame.ZAxis), RhinoReason.Declined, pose.Frame.ZAxis)
                from aimed in Fault.Unless(camera.SetCameraUp(pose.Frame.YAxis), RhinoReason.Declined, pose.Frame.YAxis)
@@ -76,7 +80,7 @@ public static class Cameras {
                            .Map(_ => state.Camera.CameraAngle = twoPoint.Angle.Radians.ToDouble()).Map(static _ => unit))
                from located in Fault.Unless(camera.SetCameraLocation(pose.Frame.Origin), RhinoReason.Declined, pose.Frame.Origin)
                    .Map(_ => camera.TargetPoint = pose.Target)
-               select camera;
+               select unit;
     }
 
     // --- [FRAMING]
@@ -92,14 +96,19 @@ public static class Cameras {
 
     // --- [MOVES]
 
-    public static IO<Seq<bool>> Move(RhinoDoc doc, ViewportSet viewports, Func<RhinoViewport, IO<CameraPose>> pose, RedrawPolicy redraw) =>
+    public static IO<Seq<Guid>> Move(RhinoDoc doc, ViewportSet viewports, Func<RhinoViewport, IO<CameraPose>> pose, RedrawPolicy redraw) =>
         Viewports.Edit(doc, viewports, viewport =>
             from posed in pose(viewport)
             from pushed in IO.lift(viewport.PushViewProjection)
             from written in IO.lift(Write(viewport, posed))
             select unit, redraw);
 
-    // --- [HOLDS]
+    // --- [EDITS]
+
+    internal static Fin<Unit> Edit(RhinoViewport viewport, Func<ViewportInfo, Fin<Unit>> edit) {
+        using ViewportInfo camera = new(viewport);
+        return edit(camera).Bind(_ => Applied(viewport, camera));
+    }
 
     public static IO<T> Within<T>(RhinoViewport viewport, Func<ViewportInfo, IO<Unit>> edit, IO<T> body) =>
         from held in use(() => new ViewportInfo(viewport))
@@ -110,7 +119,7 @@ public static class Cameras {
         from value in body.Finally(IO.lift(() => Applied(viewport, held)))
         select value;
 
-    internal static Fin<Unit> Applied(RhinoViewport viewport, ViewportInfo camera) =>
+    private static Fin<Unit> Applied(RhinoViewport viewport, ViewportInfo camera) =>
         Fault.Unless(!viewport.LockedProjection, RhinoReason.Unavailable, viewport.Name)
             .Bind(_ => Fault.Unless(viewport.SetViewProjection(camera, updateTargetLocation: false), RhinoReason.Declined, viewport.Name))
             .Map(_ => {
