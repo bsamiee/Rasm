@@ -8,10 +8,6 @@ using Rhino.DocObjects;
 
 namespace Rasm.Rhino.Annotation.Styles;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-public sealed record SectionStyleUsage(bool InUse, int InstanceDefinitions, int Objects, int Layers);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class SectionStyles {
@@ -91,10 +87,4 @@ public static class SectionStyles {
 
     public static IO<Committed<ReconciledStyles>> Import(RhinoDoc doc, InputPath path, string name, RedrawPolicy redraw) =>
         ReadFile(doc, path).Bind(spec => StyleTables.Reconcile(doc, spec, name, redraw)).Bracket();
-
-    // --- [USAGE]
-
-    public static IO<SectionStyleUsage> Usage(RhinoDoc doc, ComponentRef<SectionStyle> address) =>
-        Rows.Find(doc.SectionStyles, address)
-            .Map(row => new SectionStyleUsage(doc.SectionStyles.InUse(row.Index, out int definitions, out int objects, out int layers), definitions, objects, layers));
 }

@@ -61,14 +61,11 @@ public static class HatchPatterns {
 
     // --- [FILES]
 
-    public static IO<Seq<HatchPattern>> ReadFile(InputPath path) =>
-        Products.Acquired(Products.Many(() => HatchPattern.ReadFromFile(path, quiet: true)));
-
-    public static IO<Unit> WriteFile(OutputPath path, Seq<HatchPattern> patterns) =>
-        Products.Accepted(() => HatchPattern.WriteToFile(path, patterns));
+    public static IO<Seq<RowSpec<HatchPattern>>> ReadFile(InputPath path) =>
+        Products.Acquired(Products.Many(() => HatchPattern.ReadFromFile(path, quiet: true))).Map(static rows => rows.Map(static row => StyleTables.Copied(Kind, row)).Strict());
 
     public static IO<Committed<ReconciledStyles>> Import(RhinoDoc doc, InputPath path, string name, RedrawPolicy redraw) =>
-        ReadFile(path).Bind(patterns => StyleTables.Reconcile(doc, new StyleSpec { HatchPatterns = patterns.Map(static pattern => StyleTables.Copied(Kind, pattern)).Strict() }, name, redraw)).Bracket();
+        ReadFile(path).Bind(rows => StyleTables.Reconcile(doc, new StyleSpec { HatchPatterns = rows }, name, redraw)).Bracket();
 
     // --- [CURRENT]
 

@@ -18,7 +18,7 @@ public static class Annotations {
     public static IO<T> Create<T>(
         RhinoDoc doc, Option<ComponentRef<DimensionStyle>> style, Seq<Step<DimensionStyle>> overrides, Func<DimensionStyle, T?> create, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         where T : AnnotationBase =>
-        from parent in DimensionStyles.Resolve(doc, style)
+        from parent in style.Match(Some: address => Rows.Find(doc.DimStyles, address), None: () => IO.lift(() => doc.DimStyles.Current))
         from annotation in Products.Of(() => create(parent), member, line)
         from overridden in unless(overrides.IsEmpty, DimensionStyles.Override(doc, annotation, overrides)).As()
         select annotation;
@@ -103,8 +103,6 @@ public static class Annotations {
          select created).Bracket();
 
     extension(AnnotationBase annotation) {
-        public Option<double> Wrap => Conversions.Present(annotation.TextIsWrapped, annotation.FormatWidth);
-
         public (string PlainText, Seq<(int Run, int Start, int Length)> Runs) Runs {
             get {
                 int[] map = [];
@@ -112,10 +110,6 @@ public static class Annotations {
                 return (plainText, toSeq(map.Chunk(size: 3)).Map(static run => (Run: run[0], Start: run[1], Length: run[2])).Strict());
             }
         }
-    }
-
-    extension(Leader leader) {
-        public Option<double> Landing => Conversions.Present(leader.LeaderHasLanding, leader.LeaderLandingLength);
     }
 
     // --- [DISPLAY]

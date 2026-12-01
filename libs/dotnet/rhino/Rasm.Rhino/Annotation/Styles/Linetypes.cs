@@ -32,9 +32,6 @@ public static class Linetypes {
         !live.HasShapes && !staged.HasShapes && StyleTables.Same(live, staged, static row => (
             Segments(row), row.Width, row.WidthUnits, Taper(row), row.LineCapStyle, row.LineJoinStyle, row.AlwaysModelDistances, UserStrings.Of(row.GetUserStrings())));
 
-    public static IO<LinetypeRef> Effective(RhinoDoc doc, RhinoObject target) =>
-        IO.lift(() => Conversions.Required(LinetypeRef.FromHost(doc.Linetypes.LinetypeIndexForObject(target))));
-
     // --- [PATTERN]
 
     public static Seq<Length> Pattern(Linetype linetype) => Segments(linetype).Map(static length => Length.FromMillimeters(Quantities.Exact(length))).Strict();

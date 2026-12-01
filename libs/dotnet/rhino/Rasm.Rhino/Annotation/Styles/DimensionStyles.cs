@@ -85,12 +85,7 @@ public static class DimensionStyles {
 
     // --- [EFFECTIVE]
 
-    public static IO<DimensionStyle> Resolve(RhinoDoc doc, Option<ComponentRef<DimensionStyle>> style) =>
-        style.Match(
-            Some: address => Rows.Find(doc.DimStyles, address),
-            None: () => IO.lift(() => doc.DimStyles.Current));
-
-    public static IO<DimensionStyle> Parent(RhinoDoc doc, AnnotationBase annotation) =>
+    internal static IO<DimensionStyle> Parent(RhinoDoc doc, AnnotationBase annotation) =>
         IO.lift(() => Conversions.Required(doc.DimStyles.Find(annotation.DimensionStyleId, ignoreDeleted: false)));
 
     public static IO<DimensionStyle> Effective(RhinoDoc doc, AnnotationBase annotation, Option<DimensionStyle> parent) =>
