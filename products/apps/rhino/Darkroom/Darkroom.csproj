@@ -46,7 +46,6 @@
 
     <ItemGroup Label="Memory and Concurrency">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
     </ItemGroup>
 
     <ItemGroup Label="Quantities">

@@ -1,7 +1,6 @@
 using Darkroom.Chain;
 using Darkroom.Output;
 using Darkroom.Queue;
-using Darkroom.Review;
 using MathNet.Numerics.Integration;
 using Rasm.Metal.Encoding;
 using Rasm.Rhino;
@@ -38,7 +37,6 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
                     static (doc, state) => state.Restored(doc).Map(static _ => unit))),
             }).Bind(static snapshots => snapshots.Register),
             Documents.PropertiesChanged.Attach(static args => ChainState.Read(args.Document).Bind(chain => GuideRoles.Requested(args.Document, chain.Needs))),
-            RenderHistory.Load,
             Dispatch.Load,
         ],
     };
