@@ -77,7 +77,6 @@ Each fact takes the expectation that states it:
 - Tuple elements spread across parameters of their arity
 - Arguments are `Sendable`, held in file-scope `private let` tables with each partition written out
 - Xcode reruns one case alone where its element is `Encodable`, `CustomTestArgumentEncodable`, or `Identifiable` or `RawRepresentable` over `Encodable`
-- Elements whose values name nothing hold a `label` field, and failures print it
 
 ## [05]-[ASYNC]
 
