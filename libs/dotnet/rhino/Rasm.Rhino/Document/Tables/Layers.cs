@@ -18,35 +18,22 @@ public abstract partial record LayerRef {
     public sealed record Current() : LayerRef;
 }
 
-[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record PlotWeight {
-    public sealed record Default() : PlotWeight;
+public sealed record PlotWeight {
+    private readonly double millimeters;
 
-    public sealed record NoPlot() : PlotWeight;
+    private PlotWeight(double millimeters) => this.millimeters = millimeters;
 
-    public sealed record Width : PlotWeight {
-        internal Width(Length value) => Value = value;
+    public static PlotWeight Default { get; } = new(0d);
 
-        public Length Value { get; }
-    }
+    public static PlotWeight NoPlot { get; } = new(-1d);
 
-    public static PlotWeight Of(LineWidth width) => new Width(width.Width);
+    public Option<Length> Width => Conversions.Present(millimeters > 0d, Length.FromMillimeters(Quantities.Exact(millimeters)));
 
-    public static PlotWeight FromHost(double millimeters) =>
-        millimeters switch {
-            > 0.0 => new Width(Length.FromMillimeters(Quantities.Exact(millimeters))),
-            < 0.0 => new NoPlot(),
-            _ => new Default(),
-        };
+    public static PlotWeight Of(LineWidth width) => FromHost(width.Width.Millimeters.ToDouble());
 
-    public static Option<PlotWeight> FromInheritable(double millimeters) =>
-        millimeters < -1.0 ? None : Some(FromHost(millimeters));
+    public static PlotWeight FromHost(double millimeters) => millimeters < 0d ? NoPlot : new PlotWeight(millimeters);
 
-    public static double ToInheritable(Option<PlotWeight> weight) =>
-        weight.Match(Some: static some => some.ToHost(), None: static () => -10.0);
-
-    public double ToHost() =>
-        Switch(@default: static _ => 0.0, noPlot: static _ => -1.0, width: static width => width.Value.Millimeters.ToDouble());
+    public double ToHost() => millimeters;
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]

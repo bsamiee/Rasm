@@ -1,4 +1,3 @@
-using Rasm.Rhino.Document.Tables;
 using Rasm.Rhino.Document.Units;
 using Rhino;
 using Rhino.DocObjects;
@@ -26,6 +25,47 @@ public sealed record GeoCoordinate {
 
 public sealed record EarthLocation(GeoCoordinate Place, Length Elevation);
 
+public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem Datum, Plane Compass) {
+
+    // --- [ANCHOR]
+
+    public string Name { get; init; } = "";
+
+    public string Description { get; init; } = "";
+
+    public static Plane Toward(Angle north, Point3d modelPoint) =>
+        Math.SinCos(north.Radians.ToDouble()) switch {
+            var (sin, cos) => new Plane(modelPoint, new Vector3d(cos, sin, 0d), new Vector3d(-sin, cos, 0d)),
+        };
+
+    // --- [DOCUMENT]
+
+    public static IO<Option<EarthAnchor>> Read(RhinoDoc doc) =>
+        use(() => doc.EarthAnchorPoint).Bind(static anchor => IO.lift(() => Conversions.Present(anchor.EarthLocationIsSet() && anchor.ModelLocationIsSet(), anchor).Traverse(Of).As())).Bracket();
+
+    public IO<Unit> Write(RhinoDoc doc) =>
+        from held in Read(doc)
+        from written in unless(held == Some(this),
+            from next in IO.lift(() => Assigned(doc.EarthAnchorPoint))
+            from placed in Commits.Undoable(doc, nameof(RhinoDoc.EarthAnchorPoint), IO.lift(() => doc.EarthAnchorPoint), anchor => IO.lift(() => { doc.EarthAnchorPoint = anchor; }), next)
+            select placed).As()
+        select written;
+
+    private static Fin<EarthAnchor> Of(EarthAnchorPoint anchor) =>
+        GeoCoordinate.From(anchor.EarthBasepointLatitude, anchor.EarthBasepointLongitude).Map(place => new EarthAnchor(
+            new EarthLocation(place, Length.FromMeters(Quantities.Exact(anchor.EarthBasepointElevation))), anchor.EarthBasepointElevationCoordinateSystem, anchor.GetModelCompass()) {
+            Name = anchor.Name, Description = anchor.Description,
+        });
+
+    private EarthAnchorPoint Assigned(EarthAnchorPoint anchor) {
+        (anchor.EarthBasepointLatitude, anchor.EarthBasepointLongitude) = (Location.Place.Latitude.Degrees.ToDouble(), Location.Place.Longitude.Degrees.ToDouble());
+        (anchor.EarthBasepointElevation, anchor.EarthBasepointElevationCoordinateSystem) = (Location.Elevation.Meters.ToDouble(), Datum);
+        (anchor.ModelBasePoint, anchor.ModelEast, anchor.ModelNorth) = (Compass.Origin, Compass.XAxis, Compass.YAxis);
+        (anchor.Name, anchor.Description) = (Name, Description);
+        return anchor;
+    }
+}
+
 public sealed record Georeference {
     private Georeference(Transform modelToEarth, Transform earthToModel) => (ModelToEarth, EarthToModel) = (modelToEarth, earthToModel);
 
@@ -49,34 +89,4 @@ public sealed record Georeference {
 
     public Point3d ToModel(EarthLocation location) =>
         EarthToModel * new Point3d(location.Place.Longitude.Degrees.ToDouble(), location.Place.Latitude.Degrees.ToDouble(), location.Elevation.Meters.ToDouble());
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Earth {
-
-    // --- [STAGES]
-
-    public static Stage<EarthAnchorPoint> Stage(RhinoDoc doc, Seq<RowEdit<EarthAnchorPoint>> edits) =>
-        new(
-            Copy: _ => IO.lift(() => doc.EarthAnchorPoint),
-            Unchanged: (live, _) => Rows.Satisfied(edits, live),
-            Commit: (live, staged) => Commits.Undoable(doc, nameof(RhinoDoc.EarthAnchorPoint), IO.pure(live), anchor => IO.lift(() => { doc.EarthAnchorPoint = anchor; }), staged).Map(_ => staged));
-
-    public static IO<EarthAnchorPoint> Edit(RhinoDoc doc, Seq<RowEdit<EarthAnchorPoint>> edits) =>
-        IO.lift(() => doc.EarthAnchorPoint).Bind(live => Edits.Apply(Stage(doc, edits), live, edits.Map(static edit => edit.Write)));
-
-    // --- [EDITS]
-
-    public static Seq<RowEdit<EarthAnchorPoint>> Located(EarthLocation location) => [
-        Rows.Set<EarthAnchorPoint, double>(static anchor => anchor.EarthBasepointLatitude, static (anchor, held) => anchor.EarthBasepointLatitude = held, location.Place.Latitude.Degrees.ToDouble()),
-        Rows.Set<EarthAnchorPoint, double>(static anchor => anchor.EarthBasepointLongitude, static (anchor, held) => anchor.EarthBasepointLongitude = held, location.Place.Longitude.Degrees.ToDouble()),
-        Rows.Set<EarthAnchorPoint, double>(static anchor => anchor.EarthBasepointElevation, static (anchor, held) => anchor.EarthBasepointElevation = held, location.Elevation.Meters.ToDouble()),
-    ];
-
-    public static RowEdit<EarthAnchorPoint> North(Angle north) =>
-        Rows.Write<EarthAnchorPoint>(anchor => IO.lift(() => {
-            (double sin, double cos) = Math.SinCos(north.Radians.ToDouble());
-            (anchor.ModelNorth, anchor.ModelEast) = (new Vector3d(-sin, cos, 0d), new Vector3d(cos, sin, 0d));
-        }));
 }

@@ -21,9 +21,9 @@ public static class UnitText {
         Whole(text, settings).Bind(parsed => IO.lift(Read(parsed, spaceUnit, text))).Bracket();
 
     private static IO<LengthValue> Whole(string text, StringParserSettings settings) =>
-        from parsed in IO.lift(() => (Value: LengthValue.Create(text, settings, out bool whole), Whole: whole))
-        from owned in use(() => parsed.Value)
-        from complete in IO.lift(Fault.Unless(parsed.Whole && !owned.IsUnset(), RhinoReason.Unreadable, text))
+        from read in IO.lift(() => (Value: Optional(LengthValue.Create(text, settings, out bool whole)), Whole: whole))
+        from owned in use(IO.lift(read.Value.ToFin(Fault.Of(RhinoReason.Unreadable, text))))
+        from stated in IO.lift(() => Fault.Unless(read.Whole && !owned.IsUnset(), RhinoReason.Unreadable, text))
         select owned;
 
     private static Fin<double> Read(LengthValue parsed, LengthUnit spaceUnit, string text) =>
