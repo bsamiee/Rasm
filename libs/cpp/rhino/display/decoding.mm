@@ -635,7 +635,18 @@ auto scalars_of(const RasmRhinoGradient& gradient) { return std::array{gradient.
 
 auto scalars_of(const RasmRhinoSurface& surface) {
     return std::array{
-        surface.fill.at, surface.stroke.at, surface.ink.at, surface.halo.at, surface.width, surface.scale, surface.opacity, surface.extent, surface.inner, surface.corner, surface.font_size};
+        surface.fill.at,
+        surface.stroke.at,
+        surface.ink.at,
+        surface.halo.at,
+        surface.width,
+        surface.scale,
+        surface.opacity,
+        surface.extent,
+        surface.inner,
+        surface.corner,
+        surface.font_size,
+    };
 }
 
 auto scalars_of(const RasmRhinoStyle& style) -> std::vector<RasmRhinoScalar> {
@@ -978,12 +989,14 @@ auto values_of(std::span<const Value> live, std::span<const double> values, std:
         const auto& [index, shown, value] = row;
         const bool targeted = identical(shown.requested, value);
         return writes && std::ranges::binary_search(*writes, index) ? shown
-                                                                    : Value{.current = targeted ? shown.current : value,
-                                                                            .initial = writes ? shown.initial : value,
-                                                                            .requested = value,
-                                                                            .from = targeted ? shown.from : value,
-                                                                            .changed = targeted ? shown.changed : Clock::time_point{},
-                                                                            .transition = targeted ? shown.transition : RasmRhinoTransition{}};
+                                                                    : Value{
+                                                                          .current = targeted ? shown.current : value,
+                                                                          .initial = writes ? shown.initial : value,
+                                                                          .requested = value,
+                                                                          .from = targeted ? shown.from : value,
+                                                                          .changed = targeted ? shown.changed : Clock::time_point{},
+                                                                          .transition = targeted ? shown.transition : RasmRhinoTransition{},
+                                                                      };
     };
     return live.size() != values.size()
                ? values | std::views::transform(rest) | std::ranges::to<std::vector>()
@@ -1000,7 +1013,9 @@ auto take_list(State& state, RasmRhinoHandle handle) -> std::expected<std::share
     const std::vector<RasmRhinoHandle> hosts = hosts_of(state, handle) | std::views::transform([](const auto host) { return host.handle; }) | std::ranges::to<std::vector>();
     return state.lists.take(handle).transform([&state, &hosts](std::shared_ptr<List> taken) {
         for (const RasmRhinoHandle host : hosts) {
-            static_cast<void>(take_host(state, host).transform(&ProtectedRegion::end));
+            if (!take_host(state, host).transform(&ProtectedRegion::end)) {
+                __builtin_verbose_trap("rasm-rhino", "a host hosts_of listed left its pool before its list ended");
+            }
         }
         return std::shared_ptr<void>{std::move(taken)};
     });
