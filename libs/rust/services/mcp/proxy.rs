@@ -1,32 +1,41 @@
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use core::mem::{self, DropGuard};
+#[cfg(feature = "http")]
+use core::net::SocketAddr;
+use core::pin::{Pin, pin};
 use core::time::Duration;
-use core::{fmt, iter};
-use std::collections::BTreeSet;
+use core::{fmt, future};
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Report;
-use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::nonpoison::Mutex;
 
-use backon::ExponentialBuilder;
-use bytes::Bytes;
-use futures::{StreamExt as _, TryFutureExt as _, stream};
-use jiff::{SignedDuration, Timestamp};
-use memchr::memmem::Finder;
+use backon::{BackoffBuilder as _, ExponentialBuilder};
+use futures::future::{Either, select};
+use itertools::Itertools as _;
 use nonempty_collections::NEVec;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use rmcp::ErrorData;
-use rmcp::model::{ConstString as _, DiscoverRequestMethod, Implementation, InitializeRequestParams, InitializeResultMethod, ServerCapabilities, ServerJsonRpcMessage};
+use rmcp::handler::client::progress::ProgressDispatcher;
+use rmcp::model::{ClientRequest, DiscoverRequest, DiscoverRequestParams, Implementation, PingRequest, ProtocolVersion, ServerNotification, ServerPeerInfo};
+use rmcp::service::{ClientLifecycleMode, RunningService, serve_client_with_lifecycle_and_ct};
+#[cfg(feature = "http")]
+use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
+#[cfg(feature = "http")]
+use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
+use rmcp::{Peer, RoleClient, RoleServer};
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
-use serde_with::DefaultOnError;
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _, BufWriter};
-use tokio::sync::{mpsc, oneshot, watch};
-use tokio_util::codec::FramedRead;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{Notify, broadcast, watch};
+use tokio::time::{self, Instant};
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::AbortOnDropHandle;
 
-use self::actor::{Actor, Control, Event};
-use self::jsonrpc::{Envelope, Line, Lines, Method, decode, encoded};
-use self::routing::Calls;
-use crate::shared::{list_changes, resynced};
+use self::forward::followed;
+use self::upstream::Upstream;
+#[cfg(feature = "http")]
+use crate::Connection;
+use crate::McpError;
+use crate::shared::{Shared, list_changes, resynced};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -35,20 +44,16 @@ use crate::shared::{list_changes, resynced};
 #[serde(rename_all = "lowercase")]
 pub enum Phase {
     #[default]
+    Idle,
     Starting,
     Up,
     Down,
-    Idle,
     Stopped,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, derive_more::Display, derive_more::IsVariant)]
-#[display(rename_all = "lowercase")]
-#[serde(rename_all = "lowercase")]
-pub enum Lifecycle {
-    Initialize,
-    Discover,
-}
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const NOTICES: usize = 16;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -67,14 +72,12 @@ pub struct IdleTimeout {
 
 #[derive(Debug, Clone)]
 pub struct Policy {
-    pub client: InitializeRequestParams,
+    pub client: Implementation,
+    pub root: PathBuf,
     pub restart: ExponentialBuilder,
     pub handshake: Duration,
-    pub probation: Duration,
     pub liveness: Option<Liveness>,
     pub idle: IdleTimeout,
-    pub line: usize,
-    pub queue: usize,
 }
 
 #[derive(Debug)]
@@ -84,49 +87,102 @@ pub struct Link<R, W, C> {
     pub closed: C,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct Key {
-    pub method: Method,
-    pub target: Option<Box<str>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Profile {
-    pub lifecycle: Lifecycle,
-    pub handshake: Box<RawValue>,
-    pub cost: Duration,
-    pub askers: BTreeSet<Key>,
-    pub quiet: BTreeSet<Key>,
-    #[serde(default)]
-    pub responsive: BTreeSet<Key>,
-}
-
-#[serde_with::serde_as]
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct History {
-    pub profile: Option<Profile>,
-    pub failures: usize,
-    #[serde_as(as = "DefaultOnError")]
-    #[serde(default)]
-    pub cause: Option<NEVec<Cause>>,
-    pub until: Option<Timestamp>,
-}
-
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Status {
     pub phase: Phase,
-    pub sessions: usize,
+    pub protocol: Option<ProtocolVersion>,
     pub starts: u32,
     pub failures: usize,
-    pub delay: Duration,
     pub cause: Option<NEVec<Cause>>,
-    pub profile: Option<Arc<Profile>>,
+    pub cost: Option<Duration>,
+    pub calls: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Key {
+    method: Box<str>,
+    target: Option<Box<str>>,
+}
+
+impl From<&ClientRequest> for Key {
+    fn from(value: &ClientRequest) -> Self {
+        let target = match value {
+            ClientRequest::CallToolRequest(call) => Some(&*call.params.name),
+            ClientRequest::GetPromptRequest(prompt) => Some(prompt.params.name.as_str()),
+            ClientRequest::ReadResourceRequest(read) => Some(read.params.uri.as_str()),
+            ClientRequest::PingRequest(_)
+            | ClientRequest::InitializeRequest(_)
+            | ClientRequest::DiscoverRequest(_)
+            | ClientRequest::CompleteRequest(_)
+            | ClientRequest::SetLevelRequest(_)
+            | ClientRequest::ListPromptsRequest(_)
+            | ClientRequest::ListResourcesRequest(_)
+            | ClientRequest::ListResourceTemplatesRequest(_)
+            | ClientRequest::SubscriptionsListenRequest(_)
+            | ClientRequest::SubscribeRequest(_)
+            | ClientRequest::UnsubscribeRequest(_)
+            | ClientRequest::ListToolsRequest(_)
+            | ClientRequest::GetTaskRequest(_)
+            | ClientRequest::UpdateTaskRequest(_)
+            | ClientRequest::CancelTaskRequest(_)
+            | ClientRequest::ListSkillsRequest(_)
+            | ClientRequest::GetSkillRequest(_)
+            | ClientRequest::ReadResourceDirectoryRequest(_)
+            | ClientRequest::CustomRequest(_)
+            | _ => None,
+        };
+        Self { method: value.method().into(), target: target.map(Box::from) }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Caller {
+    peer: Peer<RoleServer>,
+    initialized: bool,
+    key: Key,
+}
+
+#[derive(Debug)]
+struct Calls {
+    waiting: BTreeMap<u64, Caller>,
+    next: u64,
+    touched: Instant,
+    heard: Instant,
+}
+
+#[derive(Debug, Clone)]
+struct Served {
+    peer: Peer<RoleClient>,
+    info: Arc<ServerPeerInfo>,
+}
+
+#[derive(Debug, Clone, Default)]
+enum Reach {
+    #[default]
+    Absent,
+    Starting,
+    Served(Served),
+    Refused {
+        cause: NEVec<Cause>,
+        until: Instant,
+    },
+    Stopped,
+}
+
+#[derive(Debug, Clone, Default)]
+struct State {
+    reach: Reach,
+    known: Option<Arc<ServerPeerInfo>>,
+    starts: u32,
+    failures: usize,
+    cost: Option<Duration>,
+    replacing: bool,
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
-#[error("{status}{}", fmt::from_fn(|formatter| match stderr {
+#[error("{status}{}", fmt::from_fn(|formatter| match stderr.as_slice() {
     [] => Ok(()),
     [line] => write!(formatter, "\nstderr: {line}"),
     lines => {
@@ -139,194 +195,341 @@ pub struct Exit {
     pub stderr: Vec<Box<str>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[serde(tag = "_tag")]
 pub enum Cause {
-    #[error("handshake refused{}", fmt::from_fn(|formatter| [(DiscoverRequestMethod::VALUE, discover), (InitializeResultMethod::VALUE, initialize)]
-        .iter()
-        .try_for_each(|(method, answer)| match answer {
-            Some(ErrorData { code, message, data: _ }) => write!(formatter, ", {method}: {} {message}", code.0),
-            None => write!(formatter, ", {method}: no result"),
-        })))]
-    Refused { discover: Option<ErrorData>, initialize: Option<ErrorData> },
+    #[error("handshake refused: {reason}")]
+    Handshake { reason: Box<str> },
     #[error("unresponsive")]
     Unresponsive,
     #[error("{0}")]
     Exited(Exit),
 }
 
+#[derive(Debug)]
+enum Ended {
+    Stopping,
+    Idle,
+    Replaced,
+    Failed(NEVec<Cause>),
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
+
+#[derive(Debug)]
+struct Inner {
+    policy: Policy,
+    state: watch::Sender<State>,
+    calls: watch::Sender<Calls>,
+    demand: Notify,
+    stopping: CancellationToken,
+    responsive: Mutex<BTreeSet<Key>>,
+    progress: ProgressDispatcher,
+}
+
+impl Inner {
+    async fn ready(&self) -> Result<Served, McpError> {
+        let mut state = self.state.subscribe();
+        loop {
+            let decided = match &state.borrow_and_update().reach {
+                Reach::Served(served) => Some(Ok(served.clone())),
+                Reach::Refused { cause, until } if Instant::now() < *until => Some(Err(McpError::Down { cause: cause.clone(), sent: false })),
+                Reach::Stopped => Some(Err(McpError::Stopping)),
+                Reach::Absent | Reach::Starting | Reach::Refused { cause: _, until: _ } => None,
+            };
+            if let Some(decided) = decided {
+                return decided;
+            }
+            self.demand.notify_one();
+            state.changed().await.map_err(|watch::error::RecvError { .. }| McpError::Stopping)?;
+        }
+    }
+
+    async fn info(&self) -> Result<Arc<ServerPeerInfo>, McpError> {
+        let known = self.state.borrow().known.clone();
+        match known {
+            Some(info) => Ok(info),
+            None => self.ready().await.map(|served| served.info),
+        }
+    }
+
+    async fn linked(&self) -> Option<Served> {
+        let reached = self.state.subscribe().wait_for(|state| matches!(state.reach, Reach::Served(_) | Reach::Stopped)).await.map(|state| state.reach.clone());
+        match reached {
+            Ok(Reach::Served(served)) => Some(served),
+            Ok(Reach::Absent | Reach::Starting | Reach::Refused { cause: _, until: _ } | Reach::Stopped) | Err(watch::error::RecvError { .. }) => None,
+        }
+    }
+
+    async fn left(&self, info: &Arc<ServerPeerInfo>) -> Reach {
+        let linked = |state: &State| matches!(&state.reach, Reach::Served(served) if Arc::ptr_eq(&served.info, info));
+        self.state.subscribe().wait_for(|state| !linked(state)).await.map_or(Reach::Stopped, |state| state.reach.clone())
+    }
+
+    async fn refusal(&self, info: &Arc<ServerPeerInfo>) -> McpError {
+        match self.left(info).await {
+            Reach::Refused { cause, until: _ } => McpError::Down { cause, sent: true },
+            Reach::Stopped => McpError::Stopping,
+            Reach::Absent | Reach::Starting | Reach::Served(_) => McpError::Lost,
+        }
+    }
+
+    fn begin(&self, caller: Caller) -> DropGuard<u64, impl FnOnce(u64) + use<>> {
+        let mut issued = 0;
+        self.calls.send_modify(|calls| {
+            issued = calls.next;
+            calls.next = calls.next.saturating_add(1);
+            calls.touched = Instant::now();
+            calls.waiting.insert(issued, caller);
+        });
+        let calls = self.calls.clone();
+        DropGuard::new(issued, move |issued| {
+            calls.send_modify(|held| {
+                held.waiting.remove(&issued);
+                held.touched = Instant::now();
+            });
+        })
+    }
+
+    fn hear(&self) {
+        self.calls.send_if_modified(|calls| {
+            calls.heard = Instant::now();
+            false
+        });
+    }
+
+    fn succeed(&self) { self.state.send_if_modified(|state| mem::replace(&mut state.failures, 0) > 0); }
+
+    fn callers(&self) -> Vec<Caller> { Vec::from_iter(self.calls.borrow().waiting.values().cloned()) }
+}
 
 #[derive(Debug, Clone)]
 pub struct Proxy {
-    events: mpsc::Sender<Event>,
-    controls: mpsc::Sender<Control>,
-    stopping: CancellationToken,
-    status: watch::Receiver<Status>,
-    in_flight: Arc<AtomicUsize>,
-    joined: Arc<AtomicU64>,
-    client: Implementation,
-    line: usize,
-    queue: usize,
+    inner: Arc<Inner>,
+    shared: Arc<Shared<Forward>>,
+    upstream: Upstream,
 }
 
 impl Proxy {
-    pub fn new<F, A, R, W, C>(policy: Policy, history: History, connect: F) -> (Self, impl Future<Output = ()> + Send)
-    where
-        F: FnMut(CancellationToken) -> A + Send,
-        A: Future<Output = Result<Link<R, W, C>, Exit>> + Send,
-        R: AsyncRead + Send + Unpin,
-        W: AsyncWrite + Send + Unpin,
-        C: Future<Output = Exit> + Send,
-    {
-        let ((events, inbox), (controls, controlled), stopping) = (mpsc::channel(policy.queue), mpsc::channel(1), CancellationToken::new());
-        let History { profile, failures, cause, until } = history;
-        let delay = until.map(|until| until.duration_since(Timestamp::now())).filter(SignedDuration::is_positive).map_or(Duration::ZERO, SignedDuration::unsigned_abs);
-        let phase = match (failures, delay.is_zero()) {
-            (0, _) => Phase::Starting,
-            (1.., true) => Phase::Idle,
-            (1.., false) => Phase::Down,
-        };
-        let (status, watched) = watch::channel(Status { phase, failures, delay, cause, profile: profile.map(Arc::new), ..Status::default() });
-        let in_flight = Arc::new(AtomicUsize::new(0));
-        let proxy = Self {
-            events,
-            controls,
-            stopping: stopping.clone(),
-            status: watched,
-            in_flight: Arc::clone(&in_flight),
-            joined: Arc::new(AtomicU64::new(0)),
-            client: policy.client.client_info.clone(),
-            line: policy.line,
-            queue: policy.queue,
-        };
-        (proxy, Actor::new(policy, connect, inbox, controlled, stopping, status, Calls::new(in_flight)).run())
+    // --- [LIFECYCLE]
+
+    pub async fn new(policy: Policy) -> Self {
+        let now = Instant::now();
+        let inner = Arc::new(Inner {
+            policy,
+            state: watch::Sender::default(),
+            calls: watch::Sender::new(Calls { waiting: BTreeMap::new(), next: 0, touched: now, heard: now }),
+            demand: Notify::new(),
+            stopping: CancellationToken::new(),
+            responsive: Mutex::default(),
+            progress: ProgressDispatcher::new(),
+        });
+        let shared = Shared::new(NOTICES, async |notifier: broadcast::Sender<ServerNotification>| Ok::<_, !>(Forward::new(Arc::clone(&inner), notifier))).await.into_ok();
+        let upstream = Upstream::new(Arc::clone(&inner), shared.service().notifier());
+        Self { inner, shared, upstream }
     }
 
     #[must_use]
-    pub fn status(&self) -> watch::Receiver<Status> { self.status.clone() }
+    pub fn status(&self) -> Status {
+        let held = self.inner.state.borrow();
+        let (phase, cause) = match &held.reach {
+            Reach::Absent => (Phase::Idle, None),
+            Reach::Starting => (Phase::Starting, None),
+            Reach::Served(_) => (Phase::Up, None),
+            Reach::Refused { cause, until } if Instant::now() < *until => (Phase::Down, Some(cause.clone())),
+            Reach::Refused { cause, until: _ } => (Phase::Idle, Some(cause.clone())),
+            Reach::Stopped => (Phase::Stopped, None),
+        };
+        let protocol = held.known.as_ref().map(|info| info.protocol_version.clone());
+        Status { phase, protocol, starts: held.starts, failures: held.failures, cause, cost: held.cost, calls: self.inner.calls.borrow().waiting.len() }
+    }
 
+    #[cfg(feature = "http")]
     #[must_use]
-    pub fn in_flight(&self) -> usize { self.in_flight.load(Ordering::Relaxed) }
+    pub fn http(&self, bound: SocketAddr, config: StreamableHttpServerConfig) -> StreamableHttpService<Connection<Forward>, LocalSessionManager> { self.shared.http(bound, Arc::default(), config) }
 
-    pub async fn serve<R, W>(&self, reader: R, writer: W) -> io::Result<()>
+    pub fn replace(&self) { self.inner.state.send_if_modified(|state| matches!(state.reach, Reach::Served(_)) && !mem::replace(&mut state.replacing, true)); }
+
+    pub async fn stop(&self) {
+        self.inner.stopping.cancel();
+        self.shared.drain().await;
+        if let Err(error) = self.inner.state.subscribe().wait_for(|state| matches!(state.reach, Reach::Stopped)).await {
+            tracing::trace!({ EXCEPTION_MESSAGE } = %Report::new(&error), "server lifecycle ended");
+        }
+    }
+
+    pub async fn run<F, A, R, W, C>(self, mut connect: F)
     where
+        F: FnMut(CancellationToken) -> A + Send,
+        A: Future<Output = Result<Link<R, W, C>, Exit>> + Send,
         R: AsyncRead + Send + Unpin + 'static,
         W: AsyncWrite + Send + Unpin + 'static,
+        C: Future<Output = Exit> + Send,
     {
-        let stopped = |mpsc::error::SendError(_)| io::Error::from(io::ErrorKind::ConnectionAborted);
-        let named = Finder::new(InitializeResultMethod::VALUE);
-        let initializes = |line: &Line| match line {
-            Line::Whole(line) if named.find(line).is_some() => match decode::<Envelope<'_>>(line) {
-                Ok(envelope) => envelope.method == Some(Method::Initialize),
-                Err(error) => {
-                    tracing::trace!({ EXCEPTION_MESSAGE } = %Report::new(&error), "client line unreadable");
-                    false
-                }
+        while self.inner.stopping.run_until_cancelled(self.inner.demand.notified()).await.is_some() {
+            let backing = matches!(self.inner.state.borrow().reach, Reach::Refused { cause: _, until } if Instant::now() < until);
+            if !backing {
+                let ended = self.serve(&mut connect).await;
+                self.settle(ended);
+            }
+        }
+        self.inner.state.send_modify(|state| state.reach = Reach::Stopped);
+    }
+
+    async fn link<F, A, R, W, C>(&self, connect: &mut F, stop: &CancellationToken) -> Result<(RunningService<RoleClient, Upstream>, Arc<ServerPeerInfo>, Pin<Box<C>>), NEVec<Cause>>
+    where
+        F: FnMut(CancellationToken) -> A + Send,
+        A: Future<Output = Result<Link<R, W, C>, Exit>> + Send,
+        R: AsyncRead + Send + Unpin + 'static,
+        W: AsyncWrite + Send + Unpin + 'static,
+        C: Future<Output = Exit> + Send,
+    {
+        let Link { reader, writer, closed } = connect(stop.clone()).await.map_err(|exit| NEVec::new(Cause::Exited(exit)))?;
+        let mut closed = Box::pin(closed);
+        let lifecycle = ClientLifecycleMode::Auto { preferred_versions: vec![ProtocolVersion::LATEST], legacy_version: Some(ProtocolVersion::LATEST_WITH_INITIALIZE) };
+        let linking = time::timeout(self.inner.policy.handshake, serve_client_with_lifecycle_and_ct(self.upstream.clone(), (reader, writer), lifecycle, stop.child_token()));
+        let reason = match select(pin!(linking), closed.as_mut()).await {
+            Either::Left((Ok(Ok(running)), _)) => match running.peer().peer_info() {
+                Some(info) => return Ok((running, info, closed)),
+                None => "server named no protocol".to_owned(),
             },
-            Line::Whole(_) | Line::Oversized { head: _, tail: _ } => false,
+            Either::Left((Ok(Err(error)), _)) => Report::new(&error).to_string(),
+            Either::Left((Err(elapsed), _)) => Report::new(&elapsed).to_string(),
+            Either::Right((exit, _)) => return Err(NEVec::new(Cause::Exited(exit))),
         };
-        let mut lines = FramedRead::new(reader, Lines::new(self.line));
-        let (session, cut) = (self.joined.fetch_add(1, Ordering::Relaxed), CancellationToken::new());
-        let (out, mut outbound) = mpsc::channel(self.queue);
-        self.events.send(Event::Joined { session, out, cut: cut.clone() }).await.map_err(stopped)?;
-        let (mut writer, mut batch) = (BufWriter::new(writer), Vec::new());
-        loop {
-            tokio::select! {
-                biased;
-                () = cut.cancelled() => break Ok(()),
-                count = outbound.recv_many(&mut batch, self.queue) => {
-                    if count == 0 {
-                        break Ok(());
-                    }
-                    let writing = async {
-                        for chunk in &batch {
-                            writer.write_all(chunk).await?;
-                        }
-                        if outbound.is_empty() { writer.flush().await } else { Ok(()) }
-                    };
-                    tokio::select! {
-                        biased;
-                        () = cut.cancelled() => break Ok(()),
-                        written = writing => if let Err(error) = written {
-                            break Err(error);
-                        },
-                    }
-                    batch.clear();
-                }
-                read = lines.next() => match read {
-                    Some(Ok(first)) if initializes(&first) => {
-                        let (asked, mut answered) = oneshot::channel();
-                        self.events.send(Event::Lifecycle { session, asked }).await.map_err(stopped)?;
-                        let mut early = Vec::new();
-                        let lifecycle = loop {
-                            tokio::select! {
-                                biased;
-                                lifecycle = &mut answered => break lifecycle.map_err(io::Error::other)?,
-                                line = lines.next(), if early.len() < self.queue => match line.transpose()? {
-                                    Some(line) => early.push(line),
-                                    None => return Ok(()),
-                                },
-                            }
-                        };
-                        let leading = iter::once(first).chain(early);
-                        if lifecycle == Some(Lifecycle::Discover) {
-                            writer.flush().await?;
-                            return Box::pin(forward::serve(self, session, stream::iter(leading.map(Ok)).chain(lines), writer.into_inner(), outbound, cut)).await;
-                        }
-                        for line in leading {
-                            self.events.send(Event::Line { session, line }).await.map_err(stopped)?;
-                        }
-                    }
-                    Some(Ok(line)) => if let Err(mpsc::error::SendError(_)) = self.events.send(Event::Line { session, line }).await {
-                        break Ok(());
-                    },
-                    Some(Err(error)) => break Err(error),
-                    None => break Ok(()),
-                },
+        stop.cancel();
+        Err(NEVec::from((Cause::Handshake { reason: reason.into() }, vec![Cause::Exited(closed.await)])))
+    }
+
+    async fn serve<F, A, R, W, C>(&self, connect: &mut F) -> Ended
+    where
+        F: FnMut(CancellationToken) -> A + Send,
+        A: Future<Output = Result<Link<R, W, C>, Exit>> + Send,
+        R: AsyncRead + Send + Unpin + 'static,
+        W: AsyncWrite + Send + Unpin + 'static,
+        C: Future<Output = Exit> + Send,
+    {
+        let (stop, started) = (CancellationToken::new(), Instant::now());
+        self.inner.state.send_modify(|state| (state.reach, state.starts, state.replacing) = (Reach::Starting, state.starts.saturating_add(1), false));
+        let (running, info, mut closed) = match self.inner.stopping.run_until_cancelled(self.link(connect, &stop)).await {
+            Some(Ok(linked)) => linked,
+            Some(Err(cause)) => return Ended::Failed(cause),
+            None => return Ended::Stopping,
+        };
+        let (peer, cost) = (running.peer().clone(), started.elapsed());
+        let (notifier, restarted) = (self.shared.service().notifier(), self.inner.state.borrow().starts > 1);
+        let following = (!info.protocol_version.has_initialize()).then(|| AbortOnDropHandle::new(tokio::spawn(followed(peer.clone(), notifier.clone(), list_changes(&info.capabilities)))));
+        self.inner.state.send_modify(|state| (state.reach, state.known, state.cost) = (Reach::Served(Served { peer: peer.clone(), info: Arc::clone(&info) }), Some(Arc::clone(&info)), Some(cost)));
+        if restarted {
+            resynced(&list_changes(&info.capabilities), []).for_each(|notice| drop(notifier.send(notice)));
+        }
+        tracing::debug!(protocol = %info.protocol_version, ?cost, "server linked");
+        let ended = tokio::select! {
+            biased;
+            () = self.inner.stopping.cancelled() => Ended::Stopping,
+            exit = closed.as_mut() => Ended::Failed(NEVec::new(Cause::Exited(exit))),
+            quit = running.waiting() => {
+                tracing::debug!(?quit, "server link ended");
+                Ended::Failed(NEVec::new(Cause::Exited(closed.as_mut().await)))
+            }
+            () = self.idle(cost) => Ended::Idle,
+            () = self.quiesce() => Ended::Replaced,
+            () = self.probe(&peer, info.protocol_version.has_initialize()) => {
+                stop.cancel();
+                Ended::Failed(NEVec::from((Cause::Unresponsive, vec![Cause::Exited(closed.as_mut().await)])))
+            }
+        };
+        drop(following);
+        match ended {
+            Ended::Failed(cause) => Ended::Failed(cause),
+            settled @ (Ended::Stopping | Ended::Idle | Ended::Replaced) => {
+                self.inner.state.send_modify(|state| state.reach = Reach::Absent);
+                stop.cancel();
+                let exit = closed.await;
+                tracing::debug!(exit = %Report::new(&exit), "server stopped");
+                settled
             }
         }
     }
 
-    pub fn replace(&self) { let (Ok(()) | Err(mpsc::error::TrySendError::Full(_) | mpsc::error::TrySendError::Closed(_))) = self.controls.try_send(Control::Replace); }
+    fn settle(&self, ended: Ended) {
+        let restart = &self.inner.policy.restart;
+        self.inner.state.send_modify(|state| match ended {
+            Ended::Stopping => state.reach = Reach::Stopped,
+            Ended::Idle | Ended::Replaced => state.reach = Reach::Absent,
+            Ended::Failed(cause) => {
+                state.failures = state.failures.saturating_add(1);
+                let delay = restart.build().take(state.failures).last().unwrap_or_default();
+                tracing::debug!({ EXCEPTION_MESSAGE } = %cause.iter().format(", "), failures = state.failures, ?delay, "server down");
+                state.reach = Reach::Refused { cause, until: Instant::now().checked_add(delay).unwrap_or_else(Instant::now) };
+            }
+        });
+    }
 
-    pub async fn drain(&self, settle: Duration) {
-        let (drained, done) = oneshot::channel();
-        let asked = self.controls.send(Control::Drain { settle, drained }).map_err(|mpsc::error::SendError(_)| io::ErrorKind::ConnectionAborted.into());
-        if let Err(error) = asked.and_then(|()| done.map_err(io::Error::other)).await {
-            tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "server stopped before its calls drained");
+    // --- [CONDITIONS]
+
+    async fn idle(&self, cost: Duration) {
+        let IdleTimeout { ratio, floor, ceiling } = self.inner.policy.idle;
+        let period = cost.saturating_mul(ratio).max(floor).min(ceiling);
+        let mut calls = self.inner.calls.subscribe();
+        loop {
+            let Ok(touched) = calls.wait_for(|held| held.waiting.is_empty()).await.map(|held| held.touched) else { return future::pending().await };
+            if let Err(time::error::Elapsed { .. }) = time::timeout_at(touched.checked_add(period).unwrap_or(touched), calls.changed()).await {
+                return;
+            }
         }
     }
 
-    pub async fn stop(&self) {
-        self.stopping.cancel();
-        self.events.closed().await;
+    async fn quiesce(&self) {
+        let (mut state, mut calls) = (self.inner.state.subscribe(), self.inner.calls.subscribe());
+        loop {
+            let (replacing, quiet) = (state.borrow_and_update().replacing, calls.borrow_and_update().waiting.is_empty());
+            if replacing && quiet {
+                return;
+            }
+            let woke = tokio::select! {
+                woke = state.changed() => woke,
+                woke = calls.changed() => woke,
+            };
+            if let Err(watch::error::RecvError { .. }) = woke {
+                return future::pending().await;
+            }
+        }
     }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn announced(handshake: &[u8]) -> Vec<Bytes> {
-    #[derive(Deserialize)]
-    struct Declared {
-        capabilities: ServerCapabilities,
-    }
-    let changes = decode::<Declared>(handshake).map(|Declared { capabilities }| resynced(&list_changes(&capabilities), []).map(|change| encoded(&ServerJsonRpcMessage::notification(change))));
-    match changes.map_err(serde_path_to_error::Error::into_inner).and_then(Iterator::collect) {
-        Ok(lines) => lines,
-        Err(error) => {
-            tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "server capabilities unreadable");
-            Vec::new()
+    async fn probe(&self, peer: &Peer<RoleClient>, initialized: bool) {
+        let Some(Liveness { quiet, grace }) = self.inner.policy.liveness else { return future::pending().await };
+        let mut calls = self.inner.calls.subscribe();
+        loop {
+            let Ok(heard) = calls.wait_for(|held| !held.waiting.is_empty()).await.map(|held| held.heard) else { return future::pending().await };
+            if matches!(time::timeout_at(heard.checked_add(quiet).unwrap_or(heard), calls.changed()).await, Ok(Ok(()))) {
+                continue;
+            }
+            let (waiting, latest) = {
+                let held = calls.borrow();
+                (BTreeSet::from_iter(held.waiting.values().map(|caller| caller.key.clone())), held.heard)
+            };
+            if waiting.is_empty() || latest > heard {
+                continue;
+            }
+            let asked = if initialized { ClientRequest::PingRequest(PingRequest::default()) } else { ClientRequest::DiscoverRequest(DiscoverRequest::new(DiscoverRequestParams {})) };
+            match time::timeout(grace, peer.send_request(asked)).await {
+                Ok(Ok(_)) => {
+                    self.inner.responsive.with_mut(|responsive| responsive.extend(waiting));
+                    self.inner.hear();
+                }
+                Ok(Err(_)) | Err(time::error::Elapsed { .. }) if self.inner.responsive.with_mut(|responsive| waiting.is_subset(responsive)) => return,
+                Ok(Err(_)) | Err(time::error::Elapsed { .. }) => {}
+            }
         }
     }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-mod actor;
 mod forward;
-pub(crate) mod jsonrpc;
-pub(crate) mod pool;
-mod routing;
-pub(crate) mod session;
 mod upstream;
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+pub use forward::Forward;

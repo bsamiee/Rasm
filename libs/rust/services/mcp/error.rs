@@ -7,8 +7,6 @@ use std::borrow::Cow;
 use std::error::Report;
 
 #[cfg(feature = "proxy")]
-use bytesize::ByteSize;
-#[cfg(feature = "proxy")]
 use itertools::Itertools as _;
 #[cfg(feature = "app")]
 use jsonschema::{ValidationError, paths::Location};
@@ -17,8 +15,6 @@ use nonempty_collections::NEVec;
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::model::{CallToolResponse, CallToolResult, ConstString as _, ContentBlock, ErrorCode, ListResourcesRequestMethod};
-#[cfg(feature = "proxy")]
-use rmcp::model::{DiscoverRequestMethod, InitializeResultMethod, ProtocolVersion};
 #[cfg(feature = "app")]
 use rmcp::model::{ElicitationAction, ListResourceTemplatesRequestMethod};
 use serde::Serialize;
@@ -28,33 +24,21 @@ use serde::de::value;
 use serde_json::Value;
 
 use crate::Call;
+#[cfg(feature = "proxy")]
+use crate::Cause;
 #[cfg(feature = "app")]
 use crate::Handle;
-#[cfg(feature = "proxy")]
-use crate::{Cause, Method};
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#[cfg(feature = "proxy")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, derive_more::Display)]
-#[display(rename_all = "lowercase")]
-#[serde(rename_all = "lowercase")]
-pub enum Part {
-    Request,
-    Response,
-}
 
 #[cfg(feature = "proxy")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, derive_more::Display)]
 #[display(rename_all = "kebab-case")]
 #[serde(rename_all = "kebab-case")]
 pub enum Unrouted {
-    CallerEnded,
-    CallerAmbiguous,
-    CapabilityUndeclared,
-    SessionClosed,
-    InputRequired,
     Idle,
+    CallerAmbiguous,
+    InputRequired,
 }
 
 pub trait Remedy {
@@ -87,9 +71,6 @@ pub enum Next {
     Without(&'static str),
     Method(&'static str),
     Call(Call),
-    #[cfg(feature = "proxy")]
-    #[display("retry with smaller {_0}")]
-    Smaller(Part),
 }
 
 #[derive(Serialize)]
@@ -225,26 +206,14 @@ pub enum McpError {
         source: rmcp::ServiceError,
     },
     #[cfg(feature = "proxy")]
-    #[error("{part} exceeds {}", ByteSize::b(limit.saturating_cast::<u64>()))]
-    Exceeded { part: Part, limit: usize },
-    #[cfg(feature = "proxy")]
-    #[error("server starting")]
-    Starting,
-    #[cfg(feature = "proxy")]
     #[error("server down{}: {}", if *sent { ", call sent" } else { "" }, cause.iter().format(", "))]
     Down { cause: NEVec<Cause>, sent: bool },
     #[cfg(feature = "proxy")]
     #[error("server connection lost")]
     Lost,
     #[cfg(feature = "proxy")]
-    #[error("{} unserved, protocol up to {}", DiscoverRequestMethod::VALUE, ProtocolVersion::LATEST_WITH_INITIALIZE)]
-    Discover,
-    #[cfg(feature = "proxy")]
-    #[error("{} unrouted: {reason}", fmt::from_fn(|formatter| match method {
-        Some(method) => write!(formatter, "{method}"),
-        None => formatter.write_str("request"),
-    }))]
-    Unrouted { method: Option<Method>, reason: Unrouted },
+    #[error("{method} unrouted: {reason}")]
+    Unrouted { method: String, reason: Unrouted },
 }
 
 impl From<McpError> for ErrorData {
@@ -292,18 +261,11 @@ const fn coded(error: &McpError) -> (ErrorCode, Option<Next>) {
         | McpError::Completion { prompt: _ }
         | McpError::Declarations { errors: _ } => (ErrorCode::INTERNAL_ERROR, None),
         #[cfg(feature = "proxy")]
-        McpError::Exceeded { part: Part::Request, limit: _ } => (ErrorCode::INVALID_REQUEST, Some(Next::Smaller(Part::Request))),
-        #[cfg(feature = "proxy")]
-        McpError::Exceeded { part: Part::Response, limit: _ } => (ErrorCode::INTERNAL_ERROR, Some(Next::Smaller(Part::Response))),
-        #[cfg(feature = "proxy")]
-        McpError::Starting | McpError::Down { cause: _, sent: _ } | McpError::Lost => (ErrorCode::INTERNAL_ERROR, Some(Next::Retry)),
-        #[cfg(feature = "proxy")]
-        McpError::Discover => (ErrorCode::METHOD_NOT_FOUND, Some(Next::Method(InitializeResultMethod::VALUE))),
+        McpError::Down { cause: _, sent: _ } | McpError::Lost => (ErrorCode::INTERNAL_ERROR, Some(Next::Retry)),
         #[cfg(feature = "proxy")]
         McpError::Unrouted { method: _, reason: Unrouted::CallerAmbiguous } => (ErrorCode::METHOD_NOT_FOUND, Some(Next::Retry)),
         #[cfg(feature = "proxy")]
-        McpError::Unrouted { method: _, reason: Unrouted::CallerEnded | Unrouted::CapabilityUndeclared | Unrouted::SessionClosed | Unrouted::InputRequired | Unrouted::Idle } =>
-            (ErrorCode::METHOD_NOT_FOUND, None),
+        McpError::Unrouted { method: _, reason: Unrouted::InputRequired | Unrouted::Idle } => (ErrorCode::METHOD_NOT_FOUND, None),
     }
 }
 

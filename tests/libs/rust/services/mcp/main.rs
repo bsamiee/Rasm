@@ -14,6 +14,5 @@ async fn seen(events: &mut mpsc::UnboundedReceiver<Seen>) -> Seen { assert_some!
 mod cancellation;
 mod conformance;
 mod progress;
-mod proxy;
 mod subscriptions;
 mod tools;

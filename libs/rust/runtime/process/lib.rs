@@ -1,100 +1,67 @@
 #![feature(error_reporter)]
 #![cfg_attr(unix, feature(exit_status_error))]
-#![cfg_attr(target_vendor = "apple", feature(nonpoison_mutex, sync_nonpoison))]
 
 use core::error::Error;
-#[cfg(target_vendor = "apple")]
-use core::ffi::{c_char, c_int, c_void};
 #[cfg(unix)]
 use core::hash::BuildHasher as _;
-#[cfg(target_vendor = "apple")]
-use core::mem::{self, DropGuard, MaybeUninit};
 use core::num::NonZero;
 use core::pin::{Pin, pin};
-#[cfg(any(windows, target_vendor = "apple"))]
+#[cfg(windows)]
 use core::ptr;
 #[cfg(windows)]
 use core::slice;
 use core::time::Duration;
 use core::{fmt, iter};
 use std::collections::VecDeque;
-#[cfg(target_vendor = "apple")]
-use std::collections::{BTreeMap, BTreeSet};
 use std::error::Report;
 use std::ffi::{OsStr, OsString};
 #[cfg(unix)]
 use std::fs::File;
-#[cfg(target_vendor = "apple")]
-use std::fs::Metadata;
 #[cfg(unix)]
 use std::hash::RandomState;
 use std::io;
 #[cfg(unix)]
 use std::os::fd::{AsFd, OwnedFd};
-#[cfg(target_vendor = "apple")]
-use std::os::fd::{AsRawFd, RawFd};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt as _;
 #[cfg(unix)]
 use std::os::unix::fs::FileTypeExt as _;
-#[cfg(target_vendor = "apple")]
-use std::os::unix::fs::{DirEntryExt as _, MetadataExt as _};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream as Socket;
 #[cfg(windows)]
 use std::os::windows::ffi::OsStringExt as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 #[cfg(unix)]
 use std::process;
 use std::process::{ExitStatus, Stdio};
-#[cfg(target_vendor = "apple")]
-use std::sync::Arc;
-#[cfg(target_vendor = "apple")]
-use std::sync::nonpoison::Mutex;
 
-#[cfg(target_vendor = "apple")]
-use fs_err::PathExt as _;
 use itertools::Itertools as _;
-#[cfg(target_vendor = "apple")]
-use libproc::file_info::{PIDFDInfo as _, ProcFDType};
-#[cfg(target_vendor = "apple")]
-use libproc::net_info::{SocketFDInfo, SocketInfoKind};
-#[cfg(target_vendor = "apple")]
-use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
-#[cfg(target_vendor = "apple")]
-use nix::sys::time::TimeSpec;
 #[cfg(unix)]
 use nix::unistd::{Uid, User};
 use nonempty_collections::NEVec;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
+#[cfg(windows)]
+use process_wrap::tokio::JobObject;
 use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 #[cfg(unix)]
-use process_wrap::tokio::{CommandWrapper, ProcessGroup, ProcessSession};
-#[cfg(windows)]
-use process_wrap::tokio::{CreationFlags, JobObject};
+use process_wrap::tokio::{CommandWrapper, ProcessGroup};
 #[cfg(unix)]
 use rustix::{io::Errno, process::Signal};
 #[cfg(unix)]
 use socket2::SockRef;
 use thiserror::Error;
-#[cfg(target_vendor = "apple")]
-use tokio::io::Interest;
-#[cfg(target_vendor = "apple")]
-use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWrite, BufReader};
 #[cfg(unix)]
 use tokio::net::UnixStream;
 #[cfg(unix)]
 use tokio::net::unix::pipe;
 use tokio::process::ChildStderr;
-#[cfg(any(windows, target_vendor = "apple"))]
+#[cfg(windows)]
 use tokio::task;
 use tokio::time::{Instant, sleep_until, timeout};
 #[cfg(unix)]
 use tokio_util::either::Either;
 use tokio_util::sync::CancellationToken;
-#[cfg(target_vendor = "apple")]
-use tokio_util::task::AbortOnDropHandle;
 #[cfg(windows)]
 use windows::Win32::Foundation::HANDLE;
 #[cfg(windows)]
@@ -102,7 +69,7 @@ use windows::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
 #[cfg(windows)]
 use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 #[cfg(windows)]
-use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS, GetCurrentProcess, OpenProcessToken};
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 #[cfg(windows)]
 use windows::core::{Owned, PCWSTR};
 
@@ -136,47 +103,6 @@ pub struct Streams {
     #[debug(skip)]
     pub stdout: Option<Output>,
     pub stderr: Option<ChildStderr>,
-}
-
-#[cfg(target_vendor = "apple")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Identity {
-    device: u64,
-    inode: u64,
-}
-
-#[cfg(target_vendor = "apple")]
-impl From<&Metadata> for Identity {
-    fn from(value: &Metadata) -> Self { Self { device: value.dev(), inode: value.ino() } }
-}
-
-#[cfg(target_vendor = "apple")]
-#[derive(Debug)]
-struct Bound {
-    path: PathBuf,
-    identity: Identity,
-    binder: Option<usize>,
-}
-
-#[cfg(target_vendor = "apple")]
-impl Bound {
-    fn left(&self) -> io::Result<bool> {
-        let socket = match self.path.fs_err_symlink_metadata() {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
-            stated => stated?,
-        };
-        if !socket.file_type().is_socket() || socket.uid() != Uid::effective().as_raw() || Identity::from(&socket) != self.identity {
-            return Ok(true);
-        }
-        match Socket::connect(&self.path) {
-            Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => fs_err::remove_file(&self.path).map(|()| true),
-            Ok(_listening) => Ok(false),
-            Err(error) => {
-                tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), path = %self.path.display(), "socket kept, its listener is unproven");
-                Ok(false)
-            }
-        }
-    }
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -257,282 +183,7 @@ impl Drop for Released {
     }
 }
 
-#[cfg(target_vendor = "apple")]
-#[derive(Debug)]
-struct Folder {
-    path: PathBuf,
-    identity: Identity,
-    _file: fs_err::File,
-}
-
-#[cfg(target_vendor = "apple")]
-impl Folder {
-    fn sockets(&self) -> io::Result<BTreeMap<PathBuf, Identity>> {
-        let typed = fs_err::read_dir(&self.path)?.map(|entry| entry.and_then(|entry| Ok((entry.file_type()?, entry))));
-        let present = typed.filter(|typed| !matches!(typed, Err(error) if error.kind() == io::ErrorKind::NotFound));
-        let sockets = present.filter_ok(|(kind, _)| kind.is_socket());
-        sockets.map_ok(|(_, entry)| (entry.path(), Identity { inode: entry.ino(), ..self.identity })).collect()
-    }
-}
-
-#[cfg(target_vendor = "apple")]
-#[derive(Debug)]
-struct Queue(Kqueue);
-
-#[cfg(target_vendor = "apple")]
-impl AsRawFd for Queue {
-    fn as_raw_fd(&self) -> RawFd { self.0.as_fd().as_raw_fd() }
-}
-
-#[cfg(target_vendor = "apple")]
-impl Queue {
-    fn change(&self, event: KEvent) -> nix::Result<usize> { self.0.kevent(&[event], &mut [], Some(*TimeSpec::new(0, 0).as_ref())) }
-
-    fn exits(&self, pid: usize) -> io::Result<bool> {
-        match self.change(KEvent::new(pid, EventFilter::EVFILT_PROC, EvFlags::EV_ADD | EvFlags::EV_ONESHOT, FilterFlag::NOTE_EXIT, 0, 0)) {
-            Ok(_) => Ok(true),
-            Err(nix::errno::Errno::ESRCH) => Ok(false),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    fn pending(&self) -> io::Result<Vec<KEvent>> {
-        const BATCH: usize = 64;
-        let mut events = vec![KEvent::new(0, EventFilter::EVFILT_VNODE, EvFlags::empty(), FilterFlag::empty(), 0, 0); BATCH];
-        match self.0.kevent(&[], &mut events, Some(*TimeSpec::new(0, 0).as_ref()))? {
-            0 => Err(io::ErrorKind::WouldBlock.into()),
-            count => {
-                events.truncate(count);
-                Ok(events)
-            }
-        }
-    }
-}
-
-#[cfg(target_vendor = "apple")]
-#[derive(Debug)]
-struct Draining {
-    members: BTreeSet<usize>,
-    finished: CancellationToken,
-}
-
-#[cfg(target_vendor = "apple")]
-#[derive(Debug, Default)]
-struct Group {
-    bound: Vec<Bound>,
-    draining: Option<Draining>,
-}
-
-#[cfg(target_vendor = "apple")]
-impl Group {
-    fn claim(&mut self, queue: &Queue, listeners: impl Iterator<Item = io::Result<Bound>>) {
-        for listener in listeners {
-            match listener {
-                Ok(bound) => self.arm(queue, bound),
-                Err(error) => tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process group socket unread"),
-            }
-        }
-    }
-
-    fn arm(&mut self, queue: &Queue, bound: Bound) {
-        match bound.binder.map_or(Ok(false), |binder| queue.exits(binder)) {
-            Ok(true) => self.bound.push(bound),
-            Ok(false) => self.settle(Bound { binder: None, ..bound }),
-            Err(error) => {
-                tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), path = %bound.path.display(), "socket binder exit unwatched, socket waits for group release");
-                self.bound.push(Bound { binder: None, ..bound });
-            }
-        }
-    }
-
-    fn settle(&mut self, bound: Bound) {
-        match bound.left() {
-            Ok(true) => {}
-            Ok(false) => self.bound.push(bound),
-            Err(error) => tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), path = %bound.path.display(), "socket left in place"),
-        }
-    }
-
-    fn exited(&mut self, pid: usize) {
-        let ended = Vec::from_iter(self.bound.extract_if(.., |bound| bound.binder == Some(pid)));
-        for bound in ended {
-            self.settle(Bound { binder: None, ..bound });
-        }
-        if let Some(draining) = &mut self.draining {
-            draining.members.remove(&pid);
-        }
-    }
-}
-
-#[cfg(target_vendor = "apple")]
-#[derive(Debug, Default)]
-struct Watch {
-    folders: Vec<Folder>,
-    seen: BTreeMap<PathBuf, Identity>,
-    groups: BTreeMap<NonZero<u32>, Group>,
-}
-
-#[cfg(target_vendor = "apple")]
-impl Watch {
-    fn folder(&mut self, queue: &Queue, path: PathBuf) -> io::Result<()> {
-        let Some(file) = opened(&path)? else {
-            return Ok(());
-        };
-        let identity = Identity::from(&file.metadata()?);
-        if self.folders.iter().any(|folder| folder.identity == identity) {
-            return Ok(());
-        }
-        let ident = usize::try_from(file.as_raw_fd()).map_err(io::Error::other)?;
-        queue.change(KEvent::new(ident, EventFilter::EVFILT_VNODE, EvFlags::EV_ADD | EvFlags::EV_CLEAR, FilterFlag::NOTE_WRITE, 0, 0))?;
-        let folder = Folder { path, identity, _file: file };
-        self.seen.extend(folder.sockets()?);
-        self.folders.push(folder);
-        Ok(())
-    }
-
-    fn woke(&mut self, queue: &Queue, events: &[KEvent]) {
-        if events.iter().any(|event| matches!(event.filter(), Ok(EventFilter::EVFILT_VNODE))) {
-            self.scanned(queue);
-        }
-        let exited = events.iter().filter(|event| matches!(event.filter(), Ok(EventFilter::EVFILT_PROC))).map(KEvent::ident);
-        exited.for_each(|pid| self.exited(pid));
-    }
-
-    fn scanned(&mut self, queue: &Queue) {
-        let current = match self.folders.iter().map(Folder::sockets).flatten_ok().collect::<io::Result<BTreeMap<_, _>>>() {
-            Ok(current) => current,
-            Err(error) => return tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "temporary folders unread"),
-        };
-        let previous = mem::replace(&mut self.seen, current);
-        let fresh = self.seen.iter().filter(|(path, identity)| previous.get(*path) != Some(*identity)).map(|(path, identity)| (*identity, path.as_path())).collect::<BTreeMap<_, _>>();
-        if fresh.is_empty() {
-            return;
-        }
-        for (group, held) in &mut self.groups {
-            held.claim(queue, listening(*group, &fresh));
-        }
-    }
-
-    fn exited(&mut self, pid: usize) {
-        self.groups.values_mut().for_each(|held| held.exited(pid));
-        let drained = Vec::from_iter(self.groups.iter().filter(|(_, held)| held.draining.as_ref().is_some_and(|draining| draining.members.is_empty())).map(|(group, _)| *group));
-        for group in drained {
-            self.finish(group);
-        }
-    }
-
-    fn release(&mut self, queue: &Queue, group: NonZero<u32>, finished: CancellationToken) {
-        let living = |pid: u32| {
-            let watched = usize::try_from(pid).map_err(io::Error::other).and_then(|pid| Ok(queue.exits(pid)?.then_some(pid)));
-            watched.inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), pid, "group member exit unwatched")).ok().flatten()
-        };
-        let members = members(group)
-            .inspect_err(|error| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), "group members unread"))
-            .ok()
-            .map_or_default(|pids| pids.into_iter().filter_map(living).collect::<BTreeSet<_>>());
-        let drained = members.is_empty();
-        self.groups.entry(group).or_default().draining = Some(Draining { members, finished });
-        if drained {
-            self.finish(group);
-        }
-    }
-
-    fn finish(&mut self, group: NonZero<u32>) {
-        let Some(Group { bound, draining }) = self.groups.remove(&group) else { return };
-        for left in bound {
-            if let Err(error) = left.left() {
-                tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), path = %left.path.display(), "socket left in place");
-            }
-        }
-        if let Some(Draining { members: _, finished }) = draining {
-            finished.cancel();
-        }
-    }
-}
-
-#[cfg(target_vendor = "apple")]
-#[derive(Debug)]
-struct Watched {
-    queue: AsyncFd<Queue>,
-    watch: Mutex<Watch>,
-}
-
-#[cfg(target_vendor = "apple")]
-impl Watched {
-    async fn read(self: Arc<Self>) {
-        loop {
-            let woke = match self.queue.readable().await {
-                Ok(mut ready) => ready.try_io(|queue| queue.get_ref().pending()),
-                Err(error) => break tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "temporary folders unwatched"),
-            };
-            match woke {
-                Ok(Ok(events)) => self.watch.lock().woke(self.queue.get_ref(), &events),
-                Ok(Err(error)) => break tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "temporary folders unwatched"),
-                Err(_blocked) => {}
-            }
-        }
-    }
-}
-
-#[derive(derive_more::Debug)]
-pub struct Sockets {
-    #[cfg(target_vendor = "apple")]
-    watched: Arc<Watched>,
-    #[cfg(target_vendor = "apple")]
-    #[debug(skip)]
-    _reading: AbortOnDropHandle<()>,
-}
-
-impl Sockets {
-    pub fn watch(folders: impl IntoIterator<Item = PathBuf>) -> io::Result<Self> {
-        cfg_select! {
-            target_vendor = "apple" => {{
-                let queue = Queue(Kqueue::new()?);
-                let mut watch = Watch::default();
-                folders.into_iter().try_for_each(|folder| watch.folder(&queue, folder))?;
-                let registered = unsafe { AsyncFd::register_with_interest(queue, Interest::READABLE) };
-                let watched = Arc::new(Watched { queue: registered.map_err(|refused| refused.into_parts().1)?, watch: Mutex::new(watch) });
-                let reading = AbortOnDropHandle::new(task::spawn(Arc::clone(&watched).read()));
-                Ok(Self { watched, _reading: reading })
-            }}
-            _ => {{
-                folders.into_iter().try_for_each(|folder| opened(&folder).map(drop))?;
-                Ok(Self {})
-            }}
-        }
-    }
-
-    #[cfg(target_vendor = "apple")]
-    fn join(&self, group: NonZero<u32>, folder: Option<PathBuf>) -> DropGuard<NonZero<u32>, impl FnOnce(NonZero<u32>) + '_> {
-        let mut watch = self.watched.watch.lock();
-        if let Some(folder) = folder
-            && let Err(error) = watch.folder(self.watched.queue.get_ref(), folder)
-        {
-            tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process temporary folder unwatched");
-        }
-        watch.groups.entry(group).or_default();
-        DropGuard::new(group, |group| self.watched.watch.lock().release(self.watched.queue.get_ref(), group, CancellationToken::new()))
-    }
-
-    #[cfg(target_vendor = "apple")]
-    async fn released(&self, group: NonZero<u32>, grace: Duration) {
-        let finished = CancellationToken::new();
-        self.watched.watch.lock().release(self.watched.queue.get_ref(), group, finished.clone());
-        if let Err(tokio::time::error::Elapsed { .. }) = timeout(grace, finished.cancelled()).await {
-            self.watched.watch.lock().finish(group);
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn opened(path: &Path) -> io::Result<Option<fs_err::File>> {
-    match fs_err::File::open(path) {
-        Ok(file) => Ok(Some(file)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
 
 #[must_use]
 pub fn grouped(command: impl Into<CommandWrap>, grace: Duration) -> CommandWrap {
@@ -543,16 +194,6 @@ pub fn grouped(command: impl Into<CommandWrap>, grace: Duration) -> CommandWrap 
             let _: Duration = grace;
             command.wrap(KillOnDrop).wrap(JobObject)
         }}
-    };
-    command
-}
-
-#[must_use]
-pub fn detached(command: impl Into<CommandWrap>) -> CommandWrap {
-    let mut command = command.into();
-    cfg_select! {
-        unix => command.wrap(ProcessSession),
-        windows => command.wrap(CreationFlags((DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP).0)),
     };
     command
 }
@@ -604,94 +245,9 @@ where R: AsyncRead + Unpin {
     }
 }
 
-#[cfg(target_vendor = "apple")]
-fn described(read: impl FnOnce() -> c_int) -> io::Result<Option<usize>> {
-    unsafe { *libc::__error() = 0 };
-    let written = read();
-    let error = io::Error::last_os_error();
-    match (usize::try_from(written).ok().filter(|written| *written > 0), Errno::from_io_error(&error)) {
-        (Some(written), _) => Ok(Some(written)),
-        (None, None) => Ok(Some(0)),
-        (None, Some(Errno::SRCH | Errno::BADF)) => Ok(None),
-        (None, Some(_)) => Err(error),
-    }
-}
-
-#[cfg(target_vendor = "apple")]
-fn members(group: NonZero<u32>) -> io::Result<Vec<u32>> {
-    let group = libc::pid_t::try_from(group.get()).map_err(io::Error::other)?;
-    let capacity = described(|| unsafe { libc::proc_listpgrppids(group, ptr::null_mut(), 0) })?.unwrap_or_default();
-    let mut pids = Vec::<libc::pid_t>::with_capacity(capacity);
-    let size = c_int::try_from(capacity.saturating_mul(size_of::<libc::pid_t>())).map_err(io::Error::other)?;
-    let listed = described(|| unsafe { libc::proc_listpgrppids(group, pids.as_mut_ptr().cast(), size) })?.unwrap_or_default();
-    unsafe { pids.set_len(listed.min(capacity)) };
-    pids.into_iter().map(|pid| u32::try_from(pid).map_err(io::Error::other)).collect()
-}
-
-#[cfg(target_vendor = "apple")]
-fn listening<'fresh>(group: NonZero<u32>, fresh: &'fresh BTreeMap<Identity, &Path>) -> impl Iterator<Item = io::Result<Bound>> + 'fresh {
-    fn record<T>(read: impl FnOnce(*mut c_void, c_int) -> c_int) -> io::Result<Option<T>> {
-        let mut value = MaybeUninit::<T>::zeroed();
-        let size = c_int::try_from(size_of::<T>()).map_err(io::Error::other)?;
-        let written = described(|| read(value.as_mut_ptr().cast(), size))?;
-        Ok(written.filter(|written| *written == size_of::<T>()).map(|_| unsafe { value.assume_init() }))
-    }
-
-    fn terminated<const LENGTH: usize>(characters: [c_char; LENGTH]) -> PathBuf {
-        let bytes = characters.map(c_char::cast_unsigned);
-        PathBuf::from(OsStr::from_bytes(bytes.split(|byte| *byte == 0).next().unwrap_or_default()))
-    }
-
-    let listed = move |pid: u32| -> io::Result<Vec<(c_int, libc::proc_fdinfo)>> {
-        let pid = c_int::try_from(pid).map_err(io::Error::other)?;
-        let Some(process) = record::<libc::proc_bsdinfo>(|buffer, size| unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, buffer, size) })? else {
-            return Ok(Vec::new());
-        };
-        let opened = usize::try_from(process.pbi_nfiles).map_err(io::Error::other)?;
-        let size = c_int::try_from(opened.saturating_mul(size_of::<libc::proc_fdinfo>())).map_err(io::Error::other)?;
-        let mut descriptors = Vec::<libc::proc_fdinfo>::with_capacity(opened);
-        let written = described(|| unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, descriptors.as_mut_ptr().cast(), size) })?;
-        unsafe { descriptors.set_len(written.unwrap_or_default() / size_of::<libc::proc_fdinfo>()) };
-        Ok(descriptors.into_iter().map(|descriptor| (pid, descriptor)).collect())
-    };
-    let address = move |(pid, descriptor): (c_int, libc::proc_fdinfo)| -> io::Result<Option<(c_int, PathBuf)>> {
-        let flavor = SocketFDInfo::flavor() as c_int;
-        let Some(socket) = record::<SocketFDInfo>(|buffer, size| unsafe { libc::proc_pidfdinfo(pid, descriptor.proc_fd, flavor, buffer, size) })? else {
-            return Ok(None);
-        };
-        if !matches!(SocketInfoKind::from(socket.psi.soi_kind), SocketInfoKind::Un) {
-            return Ok(None);
-        }
-        let path = terminated(unsafe { socket.psi.soi_proto.pri_un.unsi_addr.ua_sun }.sun_path);
-        match (path.is_empty(), path.is_absolute()) {
-            (true, _) => Ok(None),
-            (false, true) => Ok(Some((pid, path))),
-            (false, false) => {
-                let directory = record::<libc::proc_vnodepathinfo>(|buffer, size| unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, buffer, size) })?;
-                Ok(directory.map(|directory| (pid, terminated(directory.pvi_cdir.vip_path).join(path))))
-            }
-        }
-    };
-    let claimed = move |(pid, located): (c_int, PathBuf)| {
-        let identity = match located.fs_err_symlink_metadata() {
-            Ok(stated) => Identity::from(&stated),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        let binder = usize::try_from(pid).map_err(io::Error::other)?;
-        Ok(fresh.get(&identity).map(|entry| Bound { path: entry.to_path_buf(), identity, binder: Some(binder) }))
-    };
-    let members = iter::once(members(group)).flatten_ok();
-    let descriptors = members.map(move |pid| pid.and_then(listed)).flatten_ok();
-    let sockets = descriptors.filter_ok(|(_, descriptor)| matches!(ProcFDType::from(descriptor.proc_fdtype), ProcFDType::Socket));
-    let addresses = sockets.map(move |socket| socket.and_then(address)).flatten_ok();
-    addresses.map(move |located| located.and_then(claimed)).flatten_ok()
-}
-
 pub async fn run(
     command: impl Into<CommandWrap>,
     streams: Option<usize>,
-    sockets: &Sockets,
     deadline: Option<Instant>,
     grace: Duration,
     stopping: &CancellationToken,
@@ -724,13 +280,9 @@ pub async fn run(
     if streams.is_some() {
         command.command_mut().stdin(Stdio::piped()).stdout(Stdio::piped());
     }
-    #[cfg(target_vendor = "apple")]
-    let given = command.command().as_std().get_envs().find_map(|(name, value)| (name == "TMPDIR").then_some(value).flatten()).map(PathBuf::from);
     let mut child = Released(command.spawn().map_err(|source| refused(failed(ProcessOperation::Start)(source)))?);
     drop(command);
     let pid = child.0.id().and_then(NonZero::new).ok_or_else(|| refused(failed(ProcessOperation::Start)(io::Error::other("spawned process has no PID"))))?;
-    #[cfg(target_vendor = "apple")]
-    let joined = sockets.join(pid, given);
     let (stdout, stdin) = (child.0.stdout().take().map(|pipe| Box::pin(pipe) as Output), child.0.stdin().take().map(|pipe| Box::pin(pipe) as Input));
     #[cfg(unix)]
     let (stdout, stdin) = linked.map_or((stdout, stdin), |(reader, writer)| (Some(Box::pin(reader) as Output), Some(Box::pin(writer) as Input)));
@@ -791,10 +343,6 @@ pub async fn run(
             }
         }
     );
-    #[cfg(target_vendor = "apple")]
-    sockets.released(DropGuard::dismiss(joined), grace).await;
-    #[cfg(not(target_vendor = "apple"))]
-    let _: &Sockets = sockets;
     let later = [ended.err(), released.err().map(failed(ProcessOperation::Release)), attached.err().map(failed(ProcessOperation::Attach))].into_iter().flatten().collect::<Vec<_>>();
     let error = |status, failures| ProcessError { program, process: Some((pid, status)), failures };
     match reaped {
@@ -803,7 +351,7 @@ pub async fn run(
     }
 }
 
-pub async fn login(directory: &Path, sockets: &Sockets, deadline: Option<Instant>, grace: Duration, stopping: &CancellationToken) -> Result<Vec<(OsString, OsString)>, ProcessError> {
+pub async fn login(directory: &Path, deadline: Option<Instant>, grace: Duration, stopping: &CancellationToken) -> Result<Vec<(OsString, OsString)>, ProcessError> {
     let refused = |program: &OsStr, source| ProcessError { program: program.to_owned(), process: None, failures: NEVec::new(Failure::Io { operation: ProcessOperation::Login, source }) };
     cfg_select! {
         unix => {{
@@ -837,14 +385,14 @@ pub async fn login(directory: &Path, sockets: &Sockets, deadline: Option<Instant
                 Some(mut stdout) => stdout.read_to_end(&mut printed).await.map(drop),
                 None => Err(io::ErrorKind::BrokenPipe.into()),
             };
-            let status = run(shell, None, sockets, deadline, grace, stopping, attach).await?;
+            let status = run(shell, None, deadline, grace, stopping, attach).await?;
             let mut entries = printed.split(|byte| *byte == 0).skip_while(|entry| !entry.ends_with(marker.as_bytes()));
             let found = status.exit_ok().map_err(io::Error::other).and_then(|()| entries.next().map(drop).ok_or_else(|| io::ErrorKind::InvalidData.into()));
             found.map_err(|source| refused(account.shell.as_os_str(), source))?;
             Ok(entries.filter_map(|entry| entry.split_once(|byte| *byte == b'=')).map(|(name, value)| (OsStr::from_bytes(name).to_owned(), OsStr::from_bytes(value).to_owned())).collect())
         }}
         windows => {{
-            let _: (&Path, &Sockets, Option<Instant>, Duration, &CancellationToken) = (directory, sockets, deadline, grace, stopping);
+            let _: (&Path, Option<Instant>, Duration, &CancellationToken) = (directory, deadline, grace, stopping);
             let read = task::spawn_blocking(|| {
                 let (mut token, mut block) = (HANDLE::default(), ptr::null_mut());
                 unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &raw mut token) }?;

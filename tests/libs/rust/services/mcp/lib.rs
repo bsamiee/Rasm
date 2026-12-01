@@ -7,7 +7,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use futures::{FutureExt as _, StreamExt as _, stream};
-use rasm_mcp::{CompletionRouter, Elicitation, Handle, Logging, McpError, Progress, ResourceRouter, Router, Routers, Server, Settings, Shared, Subscribe, decode};
+use rasm_mcp::{CompletionRouter, Elicitation, Handle, Logging, McpError, Progress, ResourceRouter, Router, Routers, Server, Settings, Shared, Subscribe};
 use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::model::{
@@ -433,6 +433,13 @@ impl ClientHandler for Recorder {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub fn decode<'de, T>(bytes: &'de [u8]) -> Result<T, serde_path_to_error::Error<serde_json::Error>>
+where T: Deserialize<'de> {
+    let mut decoder = serde_json::Deserializer::from_slice(bytes);
+    let value = serde_path_to_error::deserialize(&mut decoder)?;
+    decoder.end().map(|()| value).map_err(|source| serde_path_to_error::Error::new(serde_path_to_error::Track::new().path(), source))
+}
 
 async fn asked(context: RequestContext<RoleServer>, message: &str, schema: &str) -> Result<String, ErrorData> {
     let requested_schema = decode(schema.as_bytes()).map_err(|error| ErrorData::internal_error(error.to_string(), None))?;

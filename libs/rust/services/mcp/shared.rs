@@ -162,11 +162,6 @@ pub(crate) struct Subscriptions<S> {
     broadcast: OnceLock<AbortOnDropHandle<()>>,
 }
 
-#[cfg(feature = "proxy")]
-impl<S> Subscriptions<S> {
-    pub(crate) fn service(&self) -> &S { &self.shared.service }
-}
-
 impl<S> ServerHandler for Subscriptions<S>
 where S: Subscribe
 {

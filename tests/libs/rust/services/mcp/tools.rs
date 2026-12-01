@@ -2,8 +2,7 @@ use core::time::Duration;
 use std::collections::BTreeMap;
 
 use claims::{assert_err, assert_ok, assert_some};
-use rasm_mcp::decode;
-use rasm_mcp_tests::{Everything, Recorder, Seen, everything, paired};
+use rasm_mcp_tests::{Everything, Recorder, Seen, decode, everything, paired};
 use rmcp::model::{CallToolRequestParams, CallToolResult, JsonObject, ProtocolVersion};
 use rmcp::service::ClientLifecycleMode;
 use serde::{Deserialize, Serialize};

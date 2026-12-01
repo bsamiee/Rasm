@@ -1,23 +1,20 @@
 {
     "mcpServers": {
         "aws-mcp": {
-            "type": "stdio",
-            "command": "mcp-muxer",
-            "args": ["--per", "user", "--", "mcp-proxy-for-aws-cli", "https://aws-mcp.us-east-1.api.aws/mcp", "--profile", "bsamiee"],
+            "type": "http",
+            "url": "http://127.0.0.1:7492/mcp-proxy-for-aws-cli/https%3A%2F%2Faws-mcp.us-east-1.api.aws%2Fmcp/--profile/bsamiee",
             "default_tools_approval_mode": "approve"
         },
         "debugger": {
             "type": "stdio",
-            "command": "mcp-muxer",
-            "args": ["--per", "session", "--grace", "10s", "--", "derang"],
+            "command": "derang",
             "timeout": 600000,
             "default_tools_approval_mode": "approve",
             "tool_timeout_sec": 600
         },
         "parallels": {
-            "type": "stdio",
-            "command": "mcp-muxer",
-            "args": ["--per", "user", "--", "pdfm-mcp"],
+            "type": "http",
+            "url": "http://127.0.0.1:7492/pdfm-mcp",
             "default_tools_approval_mode": "approve"
         },
         "rasad": {

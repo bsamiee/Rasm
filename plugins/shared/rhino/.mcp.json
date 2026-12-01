@@ -1,9 +1,8 @@
 {
     "mcpServers": {
         "rhino-mcp-platform": {
-            "type": "stdio",
-            "command": "mcp-muxer",
-            "args": ["--per", "user", "--env", "RHINO_MCP_DEFAULT_VERSION=9", "--", "rhino-mcp-router"],
+            "type": "http",
+            "url": "http://127.0.0.1:7492/rhino-mcp-router?RHINO_MCP_DEFAULT_VERSION=9",
             "timeout": 600000,
             "default_tools_approval_mode": "approve",
             "tool_timeout_sec": 600,

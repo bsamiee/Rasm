@@ -173,6 +173,12 @@ postinstall = [
 [bootstrap.hooks]
 final = "mise exec -- hk install"
 
+[bootstrap.services.mcp-muxer]
+command     = '{{ get_env(name="CARGO_INSTALL_ROOT", default=env.HOME ~ "/.cargo") }}/bin/mcp-muxer'
+description = "Serves each stdio MCP server of the agent plugins over Streamable HTTP from one process"
+restart     = "always"
+scope       = "user"
+
 # --- [VARS] -----------------------------------------------------------------------------
 
 [vars]

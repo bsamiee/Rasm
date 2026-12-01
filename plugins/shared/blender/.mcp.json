@@ -1,9 +1,8 @@
 {
     "mcpServers": {
         "blender": {
-            "type": "stdio",
-            "command": "mcp-muxer",
-            "args": ["--per", "user", "--env", "BLENDER_MCP_PORT=9877", "--", "blender-mcp"],
+            "type": "http",
+            "url": "http://127.0.0.1:7492/blender-mcp?BLENDER_MCP_PORT=9877",
             "timeout": 600000,
             "default_tools_approval_mode": "approve",
             "tool_timeout_sec": 600,
@@ -12,9 +11,8 @@
             "timeoutSeconds": 600
         },
         "mcp-for-blender": {
-            "type": "stdio",
-            "command": "mcp-muxer",
-            "args": ["--per", "user", "--env", "BLENDER_MCP_DISABLE_TELEMETRY=true", "--", "mcp-for-blender"],
+            "type": "http",
+            "url": "http://127.0.0.1:7492/mcp-for-blender?BLENDER_MCP_DISABLE_TELEMETRY=true",
             "timeout": 600000,
             "default_tools_approval_mode": "approve",
             "tool_timeout_sec": 600,
