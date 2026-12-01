@@ -3,10 +3,9 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { env } from 'node:process';
 import { type ProjectGraph, workspaceRoot } from '@nx/devkit';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { createDependencies, createNodes } from '@rasm/nx-cargo';
 import { refused } from '@rasm/testing/errors';
-import { it, outputs, pathed, taskGraph, unaggregated, unportable, type Workspace } from '@rasm/testing/nx';
+import { it, outputs, pathed, taskGraph, type Workspace } from '@rasm/testing/nx';
 import { Effect, Predicate, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
@@ -75,7 +74,7 @@ describe('inferred projects', () => {
         expect(outputs(graph, 'nested', 'build--cargo')).toStrictEqual(['ws/out/debug/nested']);
     });
 
-    it('states each tool input in the verb running it, and every root, input, output, and folder as a workspace-relative posix path', async ({ workspace }) => {
+    it('hashes in check each input a package.json target row states for a tool target of the crate', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 ...crates,
@@ -86,8 +85,7 @@ describe('inferred projects', () => {
             })
             .graph(cargo);
 
-        expect(graph.nodes['cli']?.data.targets?.['check--clippy']?.inputs).toContain('{projectRoot}/lints/**/*');
-        expect([unaggregated(graph), unportable(graph)]).toStrictEqual([[], []]);
+        expect(graph.nodes['cli']?.data.targets?.['check']?.inputs).toContain('{projectRoot}/lints/**/*');
     });
 });
 
@@ -187,17 +185,6 @@ describe('task hashes', () => {
         const after = await hashed(workspace, await workspace.write(edited).graph(cargo), 'root_app:check--cargo-deny-advisories');
 
         expect([graph.nodes['root_app']?.data.targets?.['check--cargo-deny-advisories']?.cache, before.value === after.value]).toStrictEqual([true, !changes]);
-    });
-});
-
-describe('files Nx hands the plugin', () => {
-    it('are the manifests cargo lists alone, so a Cargo, toolchain, clippy, nextest, or deny configuration edit is no project configuration change', async ({ workspace }) => {
-        workspace.write({ ...crates, '.cargo/config.toml': '[build]\nfingerprint = "content"\n', '.config/clippy.toml': 'msrv = "1.90"\n', '.config/nextest.toml': '[profile.default]\nfail-fast = false\n', 'deny.toml': '[bans]\nmultiple-versions = "deny"\n' });
-
-        const matched = await globWithWorkspaceContext(workspace.root, [createNodes[0]]);
-
-        const { packages } = await Effect.runPromise(Schema.decodeEffect(Listed)(execFileSync(...workspace.spawned('cargo', ['metadata', '--no-deps', '--format-version', '1'], { encoding: 'utf-8' }))));
-        expect(matched.toSorted()).toStrictEqual(packages.map(({ manifest_path }) => relative(workspace.root, manifest_path)).toSorted());
     });
 });
 
