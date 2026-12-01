@@ -135,17 +135,8 @@ public sealed partial class Relationship {
 
     public Seq<IDocumentObject> Reach(Document document, Seq<Guid> roots, int depth, Func<IDocumentObject, bool> through) {
         Connectivity connectivity = document.Objects.Connectivity;
-        return Walked(roots, toHashSet(roots), depth, Seq<IDocumentObject>()).Run();
-
-        Trampoline<Seq<IDocumentObject>> Walked(Seq<Guid> frontier, LanguageExt.HashSet<Guid> seen, int left, Seq<IDocumentObject> reached) =>
-            left <= 0 || frontier.IsEmpty
-                ? Trampoline.Pure(reached)
-                : frontier.Bind(id => Next(document, connectivity, id)).Filter(id => !seen.Contains(id)).Distinct()
-                    .Choose(id => Optional(document.Objects.Find(id)).Filter(through)).Strict() switch {
-                        var found => Trampoline.More(() => found.Map(static member => member.InstanceId) switch {
-                            var ids => Walked(ids, seen.AddRange(ids), left - 1, reached + found),
-                        }),
-                    };
+        return Traversals.Reached(roots, id => Next(document, connectivity, id).Filter(near => Optional(document.Objects.Find(near)).Exists(through)), depth)
+            .Choose(id => Optional(document.Objects.Find(id))).Strict();
     }
 
     private static Seq<Guid> Kin<TKey>(Document document, Guid id, Func<IDocumentObject, Option<TKey>> key) =>
@@ -157,6 +148,14 @@ public sealed partial class Relationship {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class Traversals {
+    public static Seq<T> Reached<T>(Seq<T> roots, Func<T, Seq<T>> next, int depth = int.MaxValue) where T : notnull =>
+        toSeq(LanguageExt.List.unfold((roots, toHashSet(roots)), (frontier, seen) => {
+            Seq<T> found = frontier.Bind(next).Filter(node => !seen.Contains(node)).Distinct().Strict();
+            return Conversions.Present(!found.IsEmpty, (found, found, seen.AddRange(found)));
+        }).Take(depth)).Flatten();
+}
 
 public static class ObjectSelections {
 

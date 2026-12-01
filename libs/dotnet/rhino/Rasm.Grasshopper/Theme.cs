@@ -68,8 +68,9 @@ public sealed record GrasshopperTheme(string Name) {
             from tinted in when(!(chapters.IsEmpty && Tabs.IsEmpty), Refreshed(tabs.Folder + rules.Name, Encoding.UTF8.GetBytes(rules.Rules.ToString()), File.ReadAllBytes,
                 IO.lift(() => Fault.Unless(rules.Store(tabs), RhinoReason.Declined, rules.Name)))).As()
             select unit).As()
-        from current in IO.lift(() => SkinServer.IsCurrent(Name)).Bind(Active.Write)
-        from followed in GrasshopperPreferences.Setting(Settings.CanvasSkin).Changed(_ => IO.lift(() => SkinServer.IsCurrent(Name)).Bind(Active.Write))
+        let synced = IO.lift(() => SkinServer.IsCurrent(Name)).Bind(Active.Write)
+        from current in synced
+        from followed in GrasshopperPreferences.Setting(Settings.CanvasSkin).Changed(_ => synced)
         select unit;
 
     private static IO<Unit> Refreshed(string path, byte[] content, Func<string, byte[]> read, IO<Unit> write) =>
@@ -132,13 +133,10 @@ public sealed record GrasshopperTheme(string Name) {
         let current = IO.lift(static () => SkinServer.CurrentSkin).Bind(react)
         from followed in Seq(
                 Subscriptions.Inline<EventHandler, EventArgs>(static h => SkinServer.CurrentChanged += h, static h => SkinServer.CurrentChanged -= h, static handler => handler.Invoke).Attach(_ => current),
+                Subscriptions.Inline<EventHandler, EventArgs>(static h => Layout.LayoutConstantsChanged += h, static h => Layout.LayoutConstantsChanged -= h, static handler => handler.Invoke).Attach(_ => current),
                 GrasshopperPreferences.Setting(Settings.DarkMode).Changed(_ => current),
-                GrasshopperPreferences.Setting(Settings.TypefaceSans).Changed(_ => current),
-                GrasshopperPreferences.Setting(Settings.TypefaceSerif).Changed(_ => current),
-                GrasshopperPreferences.Setting(Settings.TypefaceMono).Changed(_ => current),
-                GrasshopperPreferences.Setting(Settings.TypefaceScript).Changed(_ => current),
-                GrasshopperPreferences.Setting(Settings.Animations).Changed(_ => current),
-                Subscriptions.Inline<EventHandler, EventArgs>(static h => Layout.LayoutConstantsChanged += h, static h => Layout.LayoutConstantsChanged -= h, static handler => handler.Invoke).Attach(_ => current))
+                GrasshopperPreferences.Setting(Settings.Animations).Changed(_ => current))
+            .Concat(Seq(Settings.TypefaceSans, Settings.TypefaceSerif, Settings.TypefaceMono, Settings.TypefaceScript).Map(face => GrasshopperPreferences.Setting(face).Changed(_ => current)))
             .TraverseM(static subscription => subscription).As()
         select unit;
 

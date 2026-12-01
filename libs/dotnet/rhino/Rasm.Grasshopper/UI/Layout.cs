@@ -191,12 +191,7 @@ public static class Placements {
             .Bind(moves => Placed(document, placements is [var single] ? single.Verb : "Arrange", moves));
 
     private static Seq<Guid> Movable(Document document, IDocumentObject item) {
-        System.Collections.Generic.HashSet<Guid> seen = [item.InstanceId];
-        return toSeq(SuperEnumerable.TraverseDepthFirst(
-                (Member: item, Children: Children(item)),
-                held => held.Children.Filter(child => seen.Add(child.InstanceId)).Map(child => (Member: child, Children: Children(child)))))
-            .Filter(static held => held.Children.IsEmpty)
-            .Map(static held => held.Member.InstanceId).Strict();
+        return item.Cons(Traversals.Reached(Seq(item), Children)).Filter(member => Children(member).IsEmpty).Map(static member => member.InstanceId).Strict();
 
         Seq<IDocumentObject> Children(IDocumentObject member) => member switch {
             IPin pin => Optional(Pins.FindObject(pin, document)).Filter(target => Pins.BothAgree(pin, target)).ToSeq(),

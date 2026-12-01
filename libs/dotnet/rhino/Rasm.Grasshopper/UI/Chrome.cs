@@ -8,6 +8,7 @@ using Grasshopper2.UI.Flex;
 using Rasm.Rhino;
 using Rasm.Rhino.Commands;
 using Rasm.Rhino.Persistence;
+using Rasm.Telemetry;
 
 namespace Rasm.Grasshopper.UI;
 
@@ -45,7 +46,7 @@ public static class Chrome {
     private static Unit Shown(Nomen face, IO<Unit> effect) =>
         Session.Run(
             effect | @catch(
-                static error => !(error.Count is 1 && error.Is(Errors.Cancelled)),
+                static error => !error.IsCancellation,
                 error => IO.lift(() => (error.IsExceptional
                     ? new Grasshopper2.UI.ErrorFeedback.Error("Unhandled Error", error.ToException()) { Origin = face.Name }
                     : new Grasshopper2.UI.ErrorFeedback.Error("Command Failed") { Origin = face.Name, Message = error.Message }).ShowModal()) >> IO.fail<Unit>(error)),
