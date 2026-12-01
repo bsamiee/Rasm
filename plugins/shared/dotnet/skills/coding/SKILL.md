@@ -18,6 +18,7 @@ Covers C# design from signature shape to host boundary, with LanguageExt and Thi
 - [08]-[EVENT_SOURCING](references/event-sourcing.md): Entity transitions stored as source of truth, with every snapshot and view derived from them
 - [09]-[LANGUAGE_FEATURES](references/language-features.md): Features that replace a family of members or hand-written form with one declaration
 - [10]-[ANALYZERS](references/analyzers.md): Roslyn analyzers and fixes, with findings established by resolved semantics and edits preserving meaning
+- [11]-[INTEROP](references/interop.md): C# half of a C interface, from generated bindings to statuses, handles, and callbacks
 
 ## [01]-[FUNCTIONS]
 
