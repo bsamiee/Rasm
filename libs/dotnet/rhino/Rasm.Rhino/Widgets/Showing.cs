@@ -24,11 +24,11 @@ namespace Rasm.Rhino.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record Declared<T>(string Caption, Measure Measure, T State, double[] Values, Func<T, ReadOnlySpan<double>, Fin<T>> Set) {
+public sealed record Declared<T>(string Caption, Measure Measure, T State, Seq<double> Values, Func<T, ReadOnlySpan<double>, Fin<T>> Set) {
     public string Captioned(int component) =>
         Measure.Components.Count is 1 ? Caption : string.Create(CultureInfo.InvariantCulture, $"{Caption} {component + 1}");
 
-    public Fin<T> With(int component, double value) => Set(State, Values.Select((held, at) => at == component ? value : held).ToArray());
+    public Fin<T> With(int component, double value) => Set(State, Values.Map((held, at) => at == component ? value : held).ToArray());
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -45,7 +45,7 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
     public int Width => parameters.Sum(static held => held.Measure.Components.Count);
 
     public Seq<Declared<T>> Parameters =>
-        toSeq(parameters).Map(held => new Declared<T>(held.Caption, held.Measure, state, values.Rows.Slice(held.First, held.Measure.Components.Count).ToArray(), held.Set)).Strict();
+        toSeq(parameters).Map(held => new Declared<T>(held.Caption, held.Measure, state, [.. values.Rows.Slice(held.First, held.Measure.Components.Count)], held.Set)).Strict();
 
     private bool Held() {
         Reads = true;
@@ -333,6 +333,10 @@ public static unsafe class Hosts {
         Hosted(binding, fresh => definition(fresh.State), host, shown => Attached(shown, host), None).Map(static held => held.Widget);
 
     [SupportedOSPlatform("macos27.0")]
+    public static IO<ShownWidget> Lower<T>(WidgetBinding<T> binding, Func<WidgetState<T>, Widget> definition, RhinoDoc doc) where T : notnull =>
+        Hosted(binding, fresh => definition(fresh.State), new WidgetHost.Overlay { Document = Some(doc) }, static shown => IO.pure(shown.Handle), None).Map(static held => held.Widget);
+
+    [SupportedOSPlatform("macos27.0")]
     public static IO<Unit> Focus(RhinoDoc doc) =>
         Native.Call<Unit>(doc, (session, _) => NativeMethods.rasm_rhino_ui_object_focus(session, doc.RuntimeSerialNumber));
 
@@ -603,7 +607,7 @@ public static unsafe class Hosts {
 
     // --- [DECLARATIONS]
 
-    private static IO<Seq<Declared<T>>> Declare<T>(T state, UnitsAndTolerances tolerances, Func<WidgetState<T>, Widget> definition) where T : notnull =>
+    public static IO<Seq<Declared<T>>> Declare<T>(T state, UnitsAndTolerances tolerances, Func<WidgetState<T>, Widget> definition) where T : notnull =>
         (from values in use(static () => new Pool<double>())
          let declarations = new Declarations<T>(state, tolerances, held: false, refused: None, values, _ => (uint)values.Rows.Length)
          from widget in IO.lift(() => definition(declarations.State))
