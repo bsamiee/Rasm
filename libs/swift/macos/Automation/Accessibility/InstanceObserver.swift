@@ -674,8 +674,8 @@ package actor InstanceObserver {
             emit(container.asking ? asking : .opened(container: ref, kind: container.kind, title: container.title))
         }
         secured.merge(entered) { _, read in read }
-        if !closed.isEmpty || !opened.isEmpty { windowTicks.continuation.yield() }
         open.merge(fresh) { _, read in read }
+        if !closed.isEmpty || !opened.isEmpty { refresh() }
         bars = menuBars + bars.filter { held in !menuBars.contains { read in read.kind == held.kind } }
         for container in fresh.values + menuBars {
             let popover: AXUIElement? = container.kind == .popover ? located[container.ref].flatMap { (id: Int) -> AXUIElement? in handles[id] } : nil
