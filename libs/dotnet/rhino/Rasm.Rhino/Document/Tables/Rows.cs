@@ -238,7 +238,7 @@ public static class Rows {
         let wanted = arranged.Map(key).ToHashSet(names)
         from removed in prune.Removes
             ? prune.Resolve(purge).Map(resolved => rows.Filter(row => !wanted.Contains(rowKey(row))).Map<RowPlan<TRow, TSpec>>(row => new RowPlan<TRow, TSpec>.Remove(row, resolved)))
-            : Fin.Succ(Seq<RowPlan<TRow, TSpec>>())
+            : Seq<RowPlan<TRow, TSpec>>()
         select arranged.Map(spec => toSeq(held[key(spec)]).Head.Match<RowPlan<TRow, TSpec>>(
                 Some: row => new RowPlan<TRow, TSpec>.Change(row, spec),
                 None: () => new RowPlan<TRow, TSpec>.Create(spec)))

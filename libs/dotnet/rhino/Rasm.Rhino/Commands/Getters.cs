@@ -361,8 +361,8 @@ public static class Getters {
              from held in request.Geometry.Within(request.Components)
              from sorted in Products.Each(held, (component, at) => (component.ComponentIndexType, request.Geometry) switch {
                  (ComponentIndexType.MeshTopologyEdge or ComponentIndexType.SubdEdge, _) => Fin.Succ((Edge: Some(component.Index), Vertex: Option<int>.None)),
-                 (ComponentIndexType.MeshTopologyVertex or ComponentIndexType.SubdVertex, _) => Fin.Succ((Edge: Option<int>.None, Vertex: Some(component.Index))),
-                 (ComponentIndexType.MeshVertex, Mesh mesh) => Fin.Succ((Edge: Option<int>.None, Vertex: Some(mesh.TopologyVertices.TopologyVertexIndex(component.Index)))),
+                 (ComponentIndexType.MeshTopologyVertex or ComponentIndexType.SubdVertex, _) => (Edge: Option<int>.None, Vertex: Some(component.Index)),
+                 (ComponentIndexType.MeshVertex, Mesh mesh) => (Edge: Option<int>.None, Vertex: Some(mesh.TopologyVertices.TopologyVertexIndex(component.Index))),
                  (var kind, _) => Fault.Of(RhinoReason.Mismatched, kind, at),
              })
              select (Edges: sorted.Map(static row => row.Edge).Somes(), Vertices: sorted.Map(static row => row.Vertex).Somes()))
