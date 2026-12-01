@@ -86,8 +86,8 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
             Effect.fnUntraced(function* ([folder, { project, target, configuration }]) {
                 const prefix = path.join(absolute(path.dirname(descriptor)), folder, platform);
                 yield* fs.remove(prefix, { recursive: true, force: true });
-                const nx = (words: Array.NonEmptyReadonlyArray<string>) =>
-                    spawned([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx.js')), ...words], {
+                const nx = (command: Array.NonEmptyReadonlyArray<string>) =>
+                    spawned([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx.js')), ...command], {
                         cwd: workspaceRoot,
                         env: { [INSTALL.variable]: root, [INSTALL.identity]: hash('sha256', [env[INSTALL.identity] ?? '', stamp, env['LINUX_MULTIARCH_ROOT'] ?? ''].join('\n')) },
                         stdout: 'inherit',
