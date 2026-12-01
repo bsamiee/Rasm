@@ -131,6 +131,7 @@ public abstract partial record ProceduralField {
             normals: static _ => [],
             tiled: static tiled => [tiled.Tile],
             spectral: static _ => [],
+            distance: static _ => [],
             coverage: static _ => [],
             focus: static _ => [],
             spread: static _ => [],
@@ -147,6 +148,8 @@ public abstract partial record ProceduralField {
     public sealed record Tiled(PixelPass Tile, Option<HashSeed> Seed) : ProceduralField;
 
     public sealed record Spectral(double Exponent, double Scale, double Density, HashSeed Seed) : ProceduralField;
+
+    public sealed record Distance(DistanceField Field, Matrix3x2 Frame) : ProceduralField;
 
     public sealed record Coverage(DistanceField Field, Matrix3x2 Frame, float Growth, float Band) : ProceduralField;
 
