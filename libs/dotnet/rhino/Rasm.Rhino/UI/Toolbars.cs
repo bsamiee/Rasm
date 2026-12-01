@@ -15,10 +15,10 @@ namespace Rasm.Rhino.UI;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public sealed partial class ButtonFace {
-    public static readonly ButtonFace Icon = new("control_only");
-    public static readonly ButtonFace Text = new("text_only");
-    public static readonly ButtonFace IconAndText = new("control_and_text");
+public sealed partial class ButtonDisplay {
+    public static readonly ButtonDisplay Icon = new("control_only");
+    public static readonly ButtonDisplay Text = new("text_only");
+    public static readonly ButtonDisplay IconAndText = new("control_and_text");
 }
 
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -93,7 +93,7 @@ public sealed record Macro(string Command, Seq<ScriptStep> Steps) {
     public IO<Unit> Run(RhinoDoc doc, Option<string> display = default) => Documents.RunScript(doc, Text, echo: false, display);
 }
 
-public sealed record ToolbarRow(CommandFace Face, Seq<Seq<Command<Macro>>> Groups);
+public sealed record ToolbarRow(CommandAppearance Appearance, Seq<Seq<Command<Macro>>> Groups);
 
 public sealed record ToolbarTab(ToolbarRow Toolbar) {
     public Option<ToolbarGroupRow> Sidebar { get; init; }
@@ -110,7 +110,7 @@ public abstract partial record ToolbarPlacement {
     public sealed record Floating(ToolbarSide Side, Option<Rectangle> Bounds = default) : ToolbarPlacement(Side);
 }
 
-public sealed record ToolbarGroupRow(CommandFace Face, IterableNE<ToolbarTab> Tabs) {
+public sealed record ToolbarGroupRow(CommandAppearance Appearance, IterableNE<ToolbarTab> Tabs) {
     public ToolbarPlacement Placement { get; init; } = new ToolbarPlacement.Docked(ToolbarSide.Top);
     public bool Visible { get; init; } = true;
     public bool HideSingleTab { get; init; }
@@ -164,11 +164,11 @@ public static class Toolbars {
 
     // --- [IDENTIFIERS]
 
-    public static Guid GroupId(Guid file, ToolbarGroupRow group) => Uuid.NewNameBased(file, $"tool_bar_group/{group.Face.Name}");
+    public static Guid GroupId(Guid file, ToolbarGroupRow group) => Uuid.NewNameBased(file, $"tool_bar_group/{group.Appearance.Name}");
 
     public static Guid ExtensionsId(Guid file) => Uuid.NewNameBased(file, "extend_rhino_menus");
 
-    public static Guid MenuId(Guid file, Command<Macro>.Menu menu) => Uuid.NewNameBased(file, $"menu/{menu.Face.Name}");
+    public static Guid MenuId(Guid file, Command<Macro>.Menu menu) => Uuid.NewNameBased(file, $"menu/{menu.Appearance.Name}");
 
     public static Guid ItemId(Guid parent, string scope, int index) => Uuid.NewNameBased(parent, string.Create(CultureInfo.InvariantCulture, $"{scope}/{index}"));
 
@@ -217,7 +217,7 @@ public static class Toolbars {
             from enabled in CommandRows.Holds(item.Run.Enabled, scope)
             from marked in item.Run.Marked.Traverse(rule => rule.Holds(scope)).As()
             from written in IO.lift(() => {
-                (ui.Enabled, ui.Text) = (enabled, item.Run.Face.Text);
+                (ui.Enabled, ui.Text) = (enabled, item.Run.Appearance.Text);
                 marked.Iter(held => {
                     if (item.Radio) ui.RadioChecked = held;
                     else ui.Checked = held;

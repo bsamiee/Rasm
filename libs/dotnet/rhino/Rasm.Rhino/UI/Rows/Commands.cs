@@ -8,19 +8,19 @@ namespace Rasm.Rhino.UI.Rows;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record CommandFace(string Name, string Caption) {
+public sealed record CommandAppearance(string Name, string Caption) {
     public Option<string> Help { get; init; }
     public Option<IconResource> Icon { get; init; }
-    public Option<ButtonFace> Display { get; init; }
+    public Option<ButtonDisplay> Display { get; init; }
     public RuiPlatforms Platforms { get; init; } = RuiPlatforms.Both;
 
-    public Option<ButtonFace> Presented => Icon.IsSome ? Display : ButtonFace.Text;
+    public Option<ButtonDisplay> Presented => Icon.IsSome ? Display : ButtonDisplay.Text;
 
     internal string Text => LocalText.Of(Caption).Local;
 
-    internal Option<IconResource> Drawn => Presented.Exists(static display => display == ButtonFace.Text) ? None : Icon;
+    internal Option<IconResource> Drawn => Presented.Exists(static display => display == ButtonDisplay.Text) ? None : Icon;
 
-    internal bool Labeled => Presented.Exists(static display => display != ButtonFace.Icon);
+    internal bool Labeled => Presented.Exists(static display => display != ButtonDisplay.Icon);
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
@@ -36,12 +36,12 @@ public abstract partial record Invoke {
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Command<TInvoke> where TInvoke : notnull {
-    private Command(CommandFace face) => Face = face;
+    private Command(CommandAppearance appearance) => Appearance = appearance;
 
-    public CommandFace Face { get; }
+    public CommandAppearance Appearance { get; }
     public Option<RowRule> Enabled { get; init; }
 
-    public sealed record Run(CommandFace Face, TInvoke Invoke) : Command<TInvoke>(Face) {
+    public sealed record Run(CommandAppearance Appearance, TInvoke Invoke) : Command<TInvoke>(Appearance) {
         public Option<RowRule> Marked { get; init; }
         public Option<Run> Alternate { get; init; }
 
@@ -49,9 +49,9 @@ public abstract partial record Command<TInvoke> where TInvoke : notnull {
             this with { Enabled = (from gate in outer from own in Enabled select gate & own) | outer | Enabled };
     }
 
-    public sealed record Choice(CommandFace Face, Seq<Run> Members) : Command<TInvoke>(Face);
+    public sealed record Choice(CommandAppearance Appearance, Seq<Run> Members) : Command<TInvoke>(Appearance);
 
-    public sealed record Menu(CommandFace Face, Seq<Seq<Command<TInvoke>>> Groups) : Command<TInvoke>(Face) {
+    public sealed record Menu(CommandAppearance Appearance, Seq<Seq<Command<TInvoke>>> Groups) : Command<TInvoke>(Appearance) {
         public Option<Run> Primary { get; init; }
     }
 }
@@ -104,7 +104,7 @@ internal sealed record CommandHost(RowScope Scope) {
         Bound(run, run.Marked.IsSome ? new CheckCommand() : new Command());
 
     private IO<TCommand> Bound<TCommand>(Command<Invoke>.Run run, TCommand command) where TCommand : Command =>
-        from faced in Faced(run.Face, command, run.Invoke.Shortcut.IfNone(Keys.None))
+        from applied in Applied(run.Appearance, command, run.Invoke.Shortcut.IfNone(Keys.None))
         from allowed in atomIO(value: true)
         let marking = (from mark in run.Marked
                        from check in Optional(command as CheckCommand)
@@ -116,7 +116,7 @@ internal sealed record CommandHost(RowScope Scope) {
             select holds
         from deliver in run.Invoke.Switch(
             (Host: this, Run: run),
-            script: static (at, script) => IO.pure(from document in at.Host.Scope.DocumentIO from ran in Documents.RunScript(document, script.Macro.Text, echo: false, Some(at.Run.Face.Text)) select ran),
+            script: static (at, script) => IO.pure(from document in at.Host.Scope.DocumentIO from ran in Documents.RunScript(document, script.Macro.Text, echo: false, Some(at.Run.Appearance.Text)) select ran),
             effect: static (at, effect) => IO.pure(effect.Run(at.Host.Scope)),
             popup: static (at, popup) => at.Host.Popped(popup).Map(static menu => IO.lift(menu.Show)))
         from execute in IO.lift(() => new AsyncRelayCommand(async () => await Session.StartAsync(updated.Bind(holds => when(holds, deliver).As()).Finally(updated.Map(unit).OnUiThread())).ConfigureAwait(true), () => allowed.Value))
@@ -124,16 +124,16 @@ internal sealed record CommandHost(RowScope Scope) {
         from refreshed in Refreshed(updated.Map(unit) >> IO.lift(execute.NotifyCanExecuteChanged), run.Enabled.ToSeq() + run.Marked.ToSeq())
         select command;
 
-    private IO<Command> Gated(CommandFace face, Option<RowRule> gate) =>
+    private IO<Command> Gated(CommandAppearance appearance, Option<RowRule> gate) =>
         from command in IO.lift(static () => new Command())
-        from faced in Faced(face, command, Keys.None)
+        from applied in Applied(appearance, command, Keys.None)
         from refreshed in Refreshed(CommandRows.Holds(gate, Scope).Bind(holds => IO.lift(() => { command.Enabled = holds; })), gate.ToSeq())
         select command;
 
-    private static IO<Unit> Faced(CommandFace face, Command command, Keys shortcut) =>
+    private static IO<Unit> Applied(CommandAppearance appearance, Command command, Keys shortcut) =>
         IO.lift(() => {
             (command.ID, command.MenuText, command.ToolBarText, command.ToolTip, command.Shortcut) =
-                (face.Name, face.Text, face.Labeled ? face.Text : "", LocalText.Of(face.Help.IfNone(face.Caption)).Local, shortcut);
+                (appearance.Name, appearance.Text, appearance.Labeled ? appearance.Text : "", LocalText.Of(appearance.Help.IfNone(appearance.Caption)).Local, shortcut);
         });
 
     private IO<Seq<RadioCommand>> Radios(Command<Invoke>.Choice choice) =>
@@ -185,30 +185,30 @@ internal sealed record CommandHost(RowScope Scope) {
                 @default: static (at, _) =>
                     from made in at.Host.Commanded(at.Run)
                     from item in Created(made)
-                    from drawn in Drawn(at.Run.Face, item)
+                    from drawn in Drawn(at.Run.Appearance, item)
                     select Seq(item),
                 popup: static (at, popup) =>
-                    from sub in at.Host.Submenu(at.Run.Face, at.Run.Enabled, trimmed: false)
+                    from sub in at.Host.Submenu(at.Run.Appearance, at.Run.Enabled, trimmed: false)
                     from populated in at.Host.Populated(sub.Items, popup, Subscriptions.On<EventArgs>(h => sub.Opening += h, h => sub.Opening -= h))
                     select Seq<MenuItem>(sub)),
             choice: static (host, choice) => host.Radios(choice).Bind(static radios => radios.TraverseM(static radio => Created(radio)).As()),
             menu: static (host, menu) =>
-                from sub in host.Submenu(menu.Face, menu.Enabled, trimmed: true)
+                from sub in host.Submenu(menu.Appearance, menu.Enabled, trimmed: true)
                 from filled in host.Filled(sub.Items, menu.Groups)
                 select Seq<MenuItem>(sub));
 
-    private IO<SubMenuItem> Submenu(CommandFace face, Option<RowRule> gate, bool trimmed) =>
-        from command in Gated(face, gate)
+    private IO<SubMenuItem> Submenu(CommandAppearance appearance, Option<RowRule> gate, bool trimmed) =>
+        from command in Gated(appearance, gate)
         from sub in use(() => new SubMenuItem { Text = command.MenuText, ToolTip = command.ToolTip, Trim = trimmed, Command = command })
-        from drawn in Drawn(face, sub)
+        from drawn in Drawn(appearance, sub)
         select sub;
 
     private static IO<MenuItem> Created(Command command) =>
         use(IO.lift(command.CreateMenuItem), static held =>
             Products.Each(Seq(IO.lift(() => { held.Command = null; }), IO.lift(held.Unbind), IO.lift(held.Dispose))).Map(unit));
 
-    private static IO<Unit> Drawn(CommandFace face, MenuItem item) =>
-        (from icon in face.Drawn
+    private static IO<Unit> Drawn(CommandAppearance appearance, MenuItem item) =>
+        (from icon in appearance.Drawn
          from button in Optional(item as ButtonMenuItem)
          select Icons.Themed(icon, IconSlot.Small, None, frames => button.Image = frames)).IfNone(IO.pure(unit));
 
@@ -224,11 +224,11 @@ internal sealed record CommandHost(RowScope Scope) {
                 select control,
             choice: static (at, choice) =>
                 from radios in at.Host.Radios(choice)
-                from strip in Segmented(SegmentedSelectionMode.Single, at.Slot, choice.Members.Zip(radios, static (member, radio) => new Segment(radio, member.Face.Drawn)))
+                from strip in Segmented(SegmentedSelectionMode.Single, at.Slot, choice.Members.Zip(radios, static (member, radio) => new Segment(radio, member.Appearance.Drawn)))
                 select (Control)strip,
             menu: static (at, menu) => menu.Primary.Match(
                 Some: primary => at.Host.Split(menu, primary, at.Slot),
-                None: () => at.Host.Opened(menu.Groups).Bind(opened => at.Host.Dropped(menu.Face, menu.Enabled, opened, at.Slot))));
+                None: () => at.Host.Opened(menu.Groups).Bind(opened => at.Host.Dropped(menu.Appearance, menu.Enabled, opened, at.Slot))));
 
     public IO<Control> Strip(Seq<Seq<Command<Invoke>>> groups, IconSlot slot) =>
         from rows in groups.Filter(static cluster => !cluster.IsEmpty).TraverseM(cluster =>
@@ -247,7 +247,7 @@ internal sealed record CommandHost(RowScope Scope) {
         from adding in Commanded(add)
         from removing in Commanded(remove)
         from pair in use(static () => new AddRemoveButton())
-        from faced in IO.lift(() => { (pair.AddToolTip, pair.RemoveToolTip) = (adding.ToolTip, removing.ToolTip); })
+        from applied in IO.lift(() => { (pair.AddToolTip, pair.RemoveToolTip) = (adding.ToolTip, removing.ToolTip); })
         from added in Products.Changed(() => pair.AddCommand, value => pair.AddCommand = value, adding)
         from removed in Products.Changed(() => pair.RemoveCommand, value => pair.RemoveCommand = value, removing)
         from enabled in IO.lift(() => { (pair.AddEnabled, pair.RemoveEnabled) = (adding.Enabled, removing.Enabled); })
@@ -257,40 +257,40 @@ internal sealed record CommandHost(RowScope Scope) {
         run.Invoke.SwitchPartially(
             (Host: this, Run: run, Slot: slot),
             @default: static (at, _) => at.Run.Marked.IsSome ? at.Host.Toggled(at.Run, at.Slot) : at.Host.Pushed(at.Run, at.Slot),
-            popup: static (at, popup) => at.Host.Popped(popup).Bind(menu => at.Host.Dropped(at.Run.Face, at.Run.Enabled, menu, at.Slot)));
+            popup: static (at, popup) => at.Host.Popped(popup).Bind(menu => at.Host.Dropped(at.Run.Appearance, at.Run.Enabled, menu, at.Slot)));
 
     private IO<Control> Pushed(Command<Invoke>.Run run, IconSlot slot) =>
         from command in Commanded(run)
-        from control in run.Face.Labeled
+        from control in run.Appearance.Labeled
             ? from button in use(() => new Button { Text = command.ToolBarText, ToolTip = command.ToolTip })
               from bound in Products.Changed(() => button.Command, value => button.Command = value, command)
-              from themed in run.Face.Drawn.Traverse(icon => Icons.Themed(icon, slot, button, frames => button.Image = frames)).As()
+              from themed in run.Appearance.Drawn.Traverse(icon => Icons.Themed(icon, slot, button, frames => button.Image = frames)).As()
               select (Control)button
             : from button in use(() => new ImageButton { MaskImageWithBackgroundColorWhenDisabled = true, ToolTip = command.ToolTip })
               from bound in Products.Changed(() => button.Command, value => button.Command = value, command)
-              from themed in run.Face.Drawn.Traverse(icon => Icons.Themed(icon, slot, button, frames => button.Image = frames)).As()
+              from themed in run.Appearance.Drawn.Traverse(icon => Icons.Themed(icon, slot, button, frames => button.Image = frames)).As()
               select (Control)button
         select control;
 
     private IO<Control> Toggled(Command<Invoke>.Run run, IconSlot slot) =>
         from command in Commanded(run)
-        from strip in Segmented(SegmentedSelectionMode.Multiple, slot, new Segment(command, run.Face.Drawn))
+        from strip in Segmented(SegmentedSelectionMode.Multiple, slot, new Segment(command, run.Appearance.Drawn))
         select (Control)strip;
 
-    private IO<Control> Dropped(CommandFace face, Option<RowRule> gate, ContextMenu menu, IconSlot slot) =>
-        from command in Gated(face, gate)
-        from strip in Segmented(SegmentedSelectionMode.None, slot, new Segment(command, face.Drawn) { Menu = menu })
+    private IO<Control> Dropped(CommandAppearance appearance, Option<RowRule> gate, ContextMenu menu, IconSlot slot) =>
+        from command in Gated(appearance, gate)
+        from strip in Segmented(SegmentedSelectionMode.None, slot, new Segment(command, appearance.Drawn) { Menu = menu })
         select (Control)strip;
 
     private IO<Control> Split(Command<Invoke>.Menu menu, Command<Invoke>.Run primary, IconSlot slot) =>
         from opened in Opened(menu.Groups)
         from pressed in Commanded(primary.Within(menu.Enabled))
-        from dropped in Gated(menu.Face, menu.Enabled)
+        from dropped in Gated(menu.Appearance, menu.Enabled)
         from strip in Segmented(primary.Marked.IsSome ? SegmentedSelectionMode.Multiple : SegmentedSelectionMode.None, slot, new Segment(pressed, None), new Segment(dropped, None) { Menu = opened })
         let members = menu.Groups.Flatten().Choose(static held => Optional(held as Command<Invoke>.Choice)).Bind(static choice => choice.Members)
         let painted =
-            from marks in members.TraverseM(member => member.Marked.Traverse(mark => mark.Holds(Scope)).As().Map(holds => Conversions.Present(holds.IfNone(noneValue: false), member.Face))).As()
-            from frames in (marks.Somes().Head.Bind(static face => face.Drawn) | primary.Face.Drawn).Traverse(art => Icons.Frames(art, slot)).As()
+            from marks in members.TraverseM(member => member.Marked.Traverse(mark => mark.Holds(Scope)).As().Map(holds => Conversions.Present(holds.IfNone(noneValue: false), member.Appearance))).As()
+            from frames in (marks.Somes().Head.Bind(static appearance => appearance.Drawn) | primary.Appearance.Drawn).Traverse(art => Icons.Frames(art, slot)).As()
             from shown in IO.lift(() => { strip.Items[0].Image = frames.ValueUnsafe(); })
             select unit
         from themed in HostTheme.Applied(strip, painted)
@@ -321,17 +321,17 @@ public static class CommandRows {
 
     // --- [DECLARATIONS]
 
-    public static Command<Invoke>.Run Toggle(CommandFace face, RowRule marked, Func<RowScope, bool, IO<Unit>> write) =>
-        new(face, new Invoke.Effect(scope => marked.Holds(scope).Bind(holds => write(scope, !holds)))) { Marked = marked };
+    public static Command<Invoke>.Run Toggle(CommandAppearance appearance, RowRule marked, Func<RowScope, bool, IO<Unit>> write) =>
+        new(appearance, new Invoke.Effect(scope => marked.Holds(scope).Bind(holds => write(scope, !holds)))) { Marked = marked };
 
     public static Command<Invoke>.Choice Choices<TValue>(
-        CommandFace face, Func<TValue, RowRule> chosen, Func<RowScope, TValue, IO<Unit>> write, Func<TValue, CommandFace> member)
+        CommandAppearance appearance, Func<TValue, RowRule> chosen, Func<RowScope, TValue, IO<Unit>> write, Func<TValue, CommandAppearance> member)
         where TValue : class, ISmartEnum<string, TValue, ValidationError> =>
-        new(face, toSeq(TValue.Items).Map(item =>
+        new(appearance, toSeq(TValue.Items).Map(item =>
             new Command<Invoke>.Run(member(item), new Invoke.Effect(scope => write(scope, item))) { Marked = chosen(item) }));
 
-    public static Command<Invoke>.Run Picked(CommandFace face, bool marked, Func<RowScope, IO<Unit>> run) =>
-        new(face, new Invoke.Effect(run)) { Marked = new RowRule(_ => IO.pure(marked)) };
+    public static Command<Invoke>.Run Picked(CommandAppearance appearance, bool marked, Func<RowScope, IO<Unit>> run) =>
+        new(appearance, new Invoke.Effect(run)) { Marked = new RowRule(_ => IO.pure(marked)) };
 
     // --- [PRESSES]
 

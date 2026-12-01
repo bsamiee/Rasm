@@ -120,14 +120,14 @@ public sealed record SwatchesRow(Seq<Color4f> Colors, Func<Edit<Seq<Color4f>>, I
             from colored in row.Colors.Map(static (color, index) => (Color: color, Index: index))
                 .TraverseM(entry => kept.Find(entry.Index).Traverse(swatch => swatch.Value(Some(entry.Color))).As()).As()
             select unit
-        let add = new Command<Invoke>.Run(new CommandFace("color-add", "Add Color"), new Invoke.Effect(_ =>
+        let add = new Command<Invoke>.Run(new CommandAppearance("color-add", "Add Color"), new Invoke.Effect(_ =>
             from row in latest
             from held in selected
             from next in IO.lift(Conversions.Required((held.Bind(index => row.Colors.At(index)) | row.Colors.Last).Map(row.Colors.Add)))
             from edited in row.Edited(new Edit<Seq<Color4f>>.Changed(Applies: true, next))
             from chosen in picked.SwapIO(_ => Some(next.Count - 1))
             select unit)) { Enabled = new RowRule(_ => latest.Map(static row => !row.Colors.IsEmpty)) }
-        let remove = new Command<Invoke>.Run(new CommandFace("color-remove", "Remove Color"), new Invoke.Effect(_ =>
+        let remove = new Command<Invoke>.Run(new CommandAppearance("color-remove", "Remove Color"), new Invoke.Effect(_ =>
             from held in removable
             from removed in held.Traverse(cut =>
                 from edited in cut.Row.Edited(new Edit<Seq<Color4f>>.Changed(Applies: true, cut.Row.Colors.Take(cut.Index) + cut.Row.Colors.Skip(cut.Index + 1)))
@@ -197,7 +197,7 @@ public sealed record GradientRow(ColorRamp Ramp, Func<Edit<ColorRamp>, IO<Unit>>
                 from redrawn in shown
                 select unit).As())
         from mode in CommandRows.Button(
-            new Command<Invoke>.Choice(new CommandFace("gradient-mode", "Interpolation"), [
+            new Command<Invoke>.Choice(new CommandAppearance("gradient-mode", "Interpolation"), [
                 Moded(latest, "gradient-smooth", "Smooth", stepped: false),
                 Moded(latest, "gradient-stepped", "Stepped", stepped: true),
             ]),
@@ -209,7 +209,7 @@ public sealed record GradientRow(ColorRamp Ramp, Func<Edit<ColorRamp>, IO<Unit>>
         };
 
     private static Command<Invoke>.Run Moded(IO<GradientRow> latest, string name, string caption, bool stepped) =>
-        new(new CommandFace(name, caption), new Invoke.Effect(_ => latest.Bind(row => row.Edited(new Edit<ColorRamp>.Changed(Applies: true, row.Ramp with { Stepped = stepped }))))) {
+        new(new CommandAppearance(name, caption), new Invoke.Effect(_ => latest.Bind(row => row.Edited(new Edit<ColorRamp>.Changed(Applies: true, row.Ramp with { Stepped = stepped }))))) {
             Marked = new RowRule(_ => latest.Map(row => row.Ramp.Stepped == stepped)),
         };
 

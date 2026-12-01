@@ -50,7 +50,7 @@ internal sealed class HostedSection : IDisposable {
     internal Option<IHeaderButtonHandler> Header =>
         actions.IsEmpty
             ? None
-            : Some<IHeaderButtonHandler>(new HeaderButtons(section, actions.Map(static action => action.Face), index =>
+            : Some<IHeaderButtonHandler>(new HeaderButtons(section, actions.Map(static action => action.Appearance), index =>
                 Realized.Bind(body => IO.lift(Conversions.Required(body.Clicks.At(index)))).Bind(static click => click)));
 
     internal Unit Reread() => hosted.Reread();
@@ -81,12 +81,12 @@ internal sealed class HostedSection : IDisposable {
     public void Dispose() => hosted.Release();
 }
 
-internal sealed class HeaderButtons(Control section, Seq<CommandFace> faces, Func<int, IO<Unit>> click) : IHeaderButtonHandler {
+internal sealed class HeaderButtons(Control section, Seq<CommandAppearance> appearances, Func<int, IO<Unit>> click) : IHeaderButtonHandler {
     public bool ButtonDetails(int index, ref Bitmap iconOut, ref string sToolTipOut) {
         (bool Shown, Bitmap Icon, string ToolTip) held = (false, iconOut, sToolTipOut);
         (bool shown, iconOut, sToolTipOut) = Session.Run(
-            faces.At(index).Traverse(face => face.Icon.Traverse(icon => Icons.Raster(icon, IconSlot.PanelTab, Some(section))).As()
-                    .Map(drawn => (Shown: true, Icon: drawn.IfNone(held.Icon), ToolTip: face.Text)))
+            appearances.At(index).Traverse(appearance => appearance.Icon.Traverse(icon => Icons.Raster(icon, IconSlot.PanelTab, Some(section))).As()
+                    .Map(drawn => (Shown: true, Icon: drawn.IfNone(held.Icon), ToolTip: appearance.Text)))
                 .As()
                 .Map(found => found.IfNone(held)),
             held);
@@ -94,7 +94,7 @@ internal sealed class HeaderButtons(Control section, Seq<CommandFace> faces, Fun
     }
 
     public bool OnButtonClicked(int index) =>
-        Session.Run(faces.At(index).Map(_ => click(index).Map(static _ => true)).IfNone(IO.pure(value: false)), failed: false);
+        Session.Run(appearances.At(index).Map(_ => click(index).Map(static _ => true)).IfNone(IO.pure(value: false)), failed: false);
 
     public Rectangle ButtonRect(int index, Rectangle rectHeader) => Rectangle.Empty;
 
@@ -215,11 +215,11 @@ public static class SectionCommands {
     // --- [ACTIONS]
 
     public static Command<Invoke>.Run Values { get; } =
-        new(new CommandFace("section-values", "Values") { Icon = Some(IconResource.Options) },
+        new(new CommandAppearance("section-values", "Values") { Icon = Some(IconResource.Options) },
             new Invoke.Popup(static scope => Historied(scope).Bind(history => Listing(history, scope))));
 
     public static Command<Invoke>.Run Reset { get; } =
-        new(new CommandFace("section-reset", "Reset") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.RestoreDefaultsSvg)) },
+        new(new CommandAppearance("section-reset", "Reset") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.RestoreDefaultsSvg)) },
             new Invoke.Effect(static scope => Historied(scope).Bind(history => scope.Commit(history.Group, history.Group.Defaults)).Map(unit)));
 
     private static IO<HistoryBinding> Historied(RowScope scope) => IO.lift(() => Conversions.Required(scope.History, subject: typeof(HistoryBinding)));
@@ -237,7 +237,7 @@ public static class SectionCommands {
             Seq(Ran("section-copy", "Copy values", DataTransfer.Copy(history.Group, None, scope)))
                 + Seq(Ran("section-paste", "Paste values", DataTransfer.Paste(history.Group, None, scope))).Filter(_ => pastes),
             Seq(Ran("section-clear", "Clear history", history.Clear)).Filter(_ => !(held.Done.IsEmpty && held.Undone.IsEmpty))
-                + Seq<Command<Invoke>>(new CommandFace("section-restore", "Restore") switch {
+                + Seq<Command<Invoke>>(new CommandAppearance("section-restore", "Restore") switch {
                     var restore => new Command<Invoke>.Menu(restore, [held.Done.Map(entry => Ran(
                         string.Create(CultureInfo.InvariantCulture, $"{restore.Name}-{entry.Serial}"),
                         LocalText.Of("{0} at {1}", Described(entry), stamp.Format(entry.At.InZone(zone).LocalDateTime)).Local,
@@ -245,7 +245,7 @@ public static class SectionCommands {
                 }).Filter(_ => !held.Done.IsEmpty));
 
     private static Command<Invoke> Ran<T>(string name, string caption, IO<T> run) =>
-        new Command<Invoke>.Run(new CommandFace(name, caption), new Invoke.Effect(_ => run.Map(unit)));
+        new Command<Invoke>.Run(new CommandAppearance(name, caption), new Invoke.Effect(_ => run.Map(unit)));
 
     private static IO<ValueDiff> Heard(IO<ValueDiff> step, RowScope scope) =>
         from diff in step

@@ -141,13 +141,13 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
             when(args.Key is Keys.Delete or Keys.Backspace, Removed(active, view).Bind(_ => IO.lift(() => { args.Handled = true; })).Bind(_ => shown)).As())
         from chooser in toSeq(first.Channels).Count is 1
             ? IO.pure(Option<CommandControl>.None)
-            : CommandRows.Button(new Command<Invoke>.Choice(new CommandFace("curve-channels", label.English), toSeq(first.Channels).Map(channel =>
-                    new Command<Invoke>.Run(new CommandFace(channel.Name, channel.Caption), new Invoke.Effect(_ => Switched(latest, view, channel.Name).Bind(_ => shown))) {
+            : CommandRows.Button(new Command<Invoke>.Choice(new CommandAppearance("curve-channels", label.English), toSeq(first.Channels).Map(channel =>
+                    new Command<Invoke>.Run(new CommandAppearance(channel.Name, channel.Caption), new Invoke.Effect(_ => Switched(latest, view, channel.Name).Bind(_ => shown))) {
                         Marked = new RowRule(_ => IO.lift(() => string.Equals(view.State.Channel.Name, channel.Name, StringComparison.Ordinal))),
                     })), IconSlot.Small, scope).Map(static held => Some(held))
         from picker in first.Pick.Traverse(read => CommandRows.Button(
                 new Command<Invoke>.Run(
-                    new CommandFace("curve-pick", "Pick Point") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.SVGEditorEyeDropperSvg)) },
+                    new CommandAppearance("curve-pick", "Pick Point") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.SVGEditorEyeDropperSvg)) },
                     new Invoke.Effect(_ => read(view.State.Channel.Name).Bind(xs => Inserted(active, view, xs)).Bind(_ => shown))),
                 IconSlot.Small, scope)).As()
         from body in chooser.Match(
@@ -187,7 +187,7 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
         select unit;
 
     private static Seq<Command<Invoke>> Commands(IO<CurveChannel> active, Surface<CurvePlot> view, IO<Unit> shown) => [
-        new Command<Invoke>.Run(new CommandFace("curve-reset", "Reset Curve"),
+        new Command<Invoke>.Run(new CommandAppearance("curve-reset", "Reset Curve"),
             new Invoke.Effect(_ =>
                 from channel in active
                 from reset in channel.Rest.Traverse(rest => channel.Edited(new Edit<Seq<Vector2>>.Changed(Applies: true, rest))).As()
@@ -196,7 +196,7 @@ public sealed record CurveRow(IterableNE<CurveChannel> Channels) : IRow<CurveRow
                 select unit)) {
             Enabled = new RowRule(_ => active.Map(static channel => channel.Rest.Exists(rest => rest != channel.Points))),
         },
-        new Command<Invoke>.Run(new CommandFace("curve-underlay", "Underlay"),
+        new Command<Invoke>.Run(new CommandAppearance("curve-underlay", "Underlay"),
             new Invoke.Effect(_ =>
                 from channel in active
                 from underlay in view.State.Underlay.IsSome ? IO.pure(Option<Seq<float>>.None) : channel.Underlay.Traverse(static read => read).As()

@@ -103,14 +103,14 @@ internal static class RuiFiles {
         let text = Translations.Read(plugIn)
         let groups = declared.Groups + declared.Groups.Bind(static toolbarGroup => toSeq(toolbarGroup.Tabs)).Choose(static tab => tab.Sidebar)
         let toolbars = Reached(declared.Toolbars + groups.Bind(static toolbarGroup => toSeq(toolbarGroup.Tabs)).Map(static tab => tab.Toolbar))
-            .Map(toolbar => toolbar with { Face = toolbar.Face with { Icon = toolbar.Face.Icon | IconResource.PlugIn(plugIn) } })
+            .Map(toolbar => toolbar with { Appearance = toolbar.Appearance with { Icon = toolbar.Appearance.Icon | IconResource.PlugIn(plugIn) } })
         let macros = Macros(toolbars.Bind(static toolbar => toolbar.Groups) + declared.Extensions.Bind(static menu => menu.Groups) + declared.Menus.Bind(static menu => menu.Groups))
-        let arts = toSeq((toolbars.Choose(static toolbar => toolbar.Face.Icon) + macros.Choose(static held => held.Face.Icon)).DistinctBy(art => IconId(file, art)))
+        let arts = toSeq((toolbars.Choose(static toolbar => toolbar.Appearance.Icon) + macros.Choose(static held => held.Appearance.Icon)).DistinctBy(art => IconId(file, art)))
         from elements in (
                 arts.Traverse(art => Icon(file, plugIn, art)).As(),
                 toolbars.Traverse(toolbar => Bar(file, text, toolbar)).As().Bind(Unique),
                 Unique(groups.Map(toolbarGroup => Group(file, text, toolbarGroup))),
-                Unique(macros.Map(held => MacroItem(file, text, held.Macro, held.Face))))
+                Unique(macros.Map(held => MacroItem(file, text, held.Macro, held.Appearance))))
             .Apply(static (icons, bars, tabbed, scripts) => (Icons: icons, Bars: bars, Groups: tabbed, Macros: scripts)).As()
         select new XDocument(new XElement("RhinoUI",
             new XAttribute("major_ver", 5), new XAttribute("minor_ver", 0), new XAttribute("guid", file), new XAttribute("plug_in_guid", file),
@@ -137,29 +137,29 @@ internal static class RuiFiles {
     private static Option<ToolbarRow> Linked(Command<Macro> command) =>
         command.Switch(
             run: static _ => Option<ToolbarRow>.None,
-            choice: static choice => Some(new ToolbarRow(choice.Face with { Display = None }, Seq(choice.Members.Map(static member => (Command<Macro>)member)))),
-            menu: static menu => Some(new ToolbarRow(menu.Face with { Display = None }, menu.Groups)));
+            choice: static choice => Some(new ToolbarRow(choice.Appearance with { Display = None }, Seq(choice.Members.Map(static member => (Command<Macro>)member)))),
+            menu: static menu => Some(new ToolbarRow(menu.Appearance with { Display = None }, menu.Groups)));
 
-    private static (CommandFace Face, Option<Command<Macro>.Run> Pressed) Press(Command<Macro> command) =>
+    private static (CommandAppearance Appearance, Option<Command<Macro>.Run> Pressed) Press(Command<Macro> command) =>
         command.Switch(
-            run: static run => (run.Face, Some(run)),
-            choice: static choice => (choice.Face, choice.Members.Head),
-            menu: static menu => (menu.Face, menu.Primary));
+            run: static run => (run.Appearance, Some(run)),
+            choice: static choice => (choice.Appearance, choice.Members.Head),
+            menu: static menu => (menu.Appearance, menu.Primary));
 
-    private static Seq<(Option<Macro> Macro, CommandFace Face)> Macros(Seq<Seq<Command<Macro>>> groups) =>
+    private static Seq<(Option<Macro> Macro, CommandAppearance Appearance)> Macros(Seq<Seq<Command<Macro>>> groups) =>
         toSeq(groups.Flatten().SelectMany(static root => SuperEnumerable.TraverseDepthFirst(root, static command => command.Switch(
             run: static _ => Seq<Command<Macro>>(),
             choice: static choice => choice.Members.Map<Command<Macro>>(static member => member),
             menu: static menu => menu.Groups.Flatten())))
             .SelectMany(static command => Press(command) switch {
-                var (face, pressed) => (pressed.Map(static run => run.Invoke), face).Cons(pressed.Bind(static run => run.Alternate).Map(static alternate => (Some(alternate.Invoke), alternate.Face)).ToSeq()),
+                var (appearance, pressed) => (pressed.Map(static run => run.Invoke), appearance).Cons(pressed.Bind(static run => run.Alternate).Map(static alternate => (Some(alternate.Invoke), alternate.Appearance)).ToSeq()),
             }));
 
     // --- [IDENTIFIERS]
 
-    private static Guid BarId(Guid file, ToolbarRow toolbar) => Uuid.NewNameBased(file, $"tool_bar/{toolbar.Face.Name}");
+    private static Guid BarId(Guid file, ToolbarRow toolbar) => Uuid.NewNameBased(file, $"tool_bar/{toolbar.Appearance.Name}");
 
-    private static Guid MacroId(Guid file, Option<Macro> macro, CommandFace face) => Uuid.NewNameBased(file, $"macro_item/{face.Name}/{macro.Map(static held => held.Text).IfNone("")}");
+    private static Guid MacroId(Guid file, Option<Macro> macro, CommandAppearance appearance) => Uuid.NewNameBased(file, $"macro_item/{appearance.Name}/{macro.Map(static held => held.Text).IfNone("")}");
 
     private static Guid IconId(Guid file, IconResource art) => Uuid.NewNameBased(file, $"icon/{art.Assembly.GetName().Name}/{art.Id}");
 
@@ -175,11 +175,11 @@ internal static class RuiFiles {
             var (id, tabs) => new("tool_bar_group",
                 new XAttribute("guid", id),
                 new XAttribute("dock_bar_guid64", Uuid.NewNameBased(id, "dock_bar")),
-                Platforms(group.Face.Platforms),
+                Platforms(group.Appearance.Platforms),
                 new XAttribute("hide_single_tab", group.HideSingleTab),
                 group.Selected.Bind(selected => tabs.Map(static (tab, index) => (tab, index)).Find(held => BarId(file, held.tab.Toolbar) == BarId(file, selected)))
                     .Map(held => new XAttribute("active_tool_bar_group", Toolbars.ItemId(id, "tool_bar_group_item", held.index))).ToSeq(),
-                text.Of("text", group.Face.Caption),
+                text.Of("text", group.Appearance.Caption),
                 new XElement("dock_bar_info",
                     new XAttribute("visible", group.Visible),
                     new XAttribute("floating", group.Placement is ToolbarPlacement.Floating),
@@ -190,8 +190,8 @@ internal static class RuiFiles {
                         new XAttribute("float_size", string.Create(CultureInfo.InvariantCulture, $"{bounds.Width},{bounds.Height}"))))),
                 tabs.Map((tab, index) => new XElement("tool_bar_group_item",
                     new XAttribute("guid", Toolbars.ItemId(id, "tool_bar_group_item", index)),
-                    Platforms(tab.Toolbar.Face.Platforms),
-                    text.Of("text", tab.Toolbar.Face.Caption),
+                    Platforms(tab.Toolbar.Appearance.Platforms),
+                    text.Of("text", tab.Toolbar.Appearance.Caption),
                     tab.Sidebar.Map(sidebar => new XElement("sidebar", Toolbars.GroupId(file, sidebar))).ToSeq(),
                     new XElement("tool_bar_id", BarId(file, tab.Toolbar))))),
         };
@@ -201,36 +201,36 @@ internal static class RuiFiles {
         let id = BarId(file, toolbar)
         select new XElement("tool_bar",
             new XAttribute("guid", id),
-            Bitmap(file, toolbar.Face).ToSeq(),
-            Platforms(toolbar.Face.Platforms),
-            toolbar.Face.Display.Map(static display => new XAttribute("item_display_style", display.Key)).ToSeq(),
-            text.Of("text", toolbar.Face.Caption),
+            Bitmap(file, toolbar.Appearance).ToSeq(),
+            Platforms(toolbar.Appearance.Platforms),
+            toolbar.Appearance.Display.Map(static display => new XAttribute("item_display_style", display.Key)).ToSeq(),
+            text.Of("text", toolbar.Appearance.Caption),
             groups.Intersperse(Seq(Spacer)).Flatten().Map((item, index) => item(Toolbars.ItemId(id, "tool_bar_item", index))));
 
     private static Fin<Func<Guid, XElement>> Button(Guid file, Translations text, Command<Macro> command) =>
         Press(command) switch {
-            var (face, pressed) => Fault.Unless(command.Enabled.IsNone && (pressed.ToSeq() + pressed.Bind(static run => run.Alternate).ToSeq()).ForAll(static run => run.Enabled.IsNone && run.Marked.IsNone), RhinoReason.Unsupported, face.Name)
+            var (appearance, pressed) => Fault.Unless(command.Enabled.IsNone && (pressed.ToSeq() + pressed.Bind(static run => run.Alternate).ToSeq()).ForAll(static run => run.Enabled.IsNone && run.Marked.IsNone), RhinoReason.Unsupported, appearance.Name)
                 .Map(_ => (Func<Guid, XElement>)(id => new XElement("tool_bar_item",
                     new XAttribute("guid", id),
-                    face.Presented.ToSeq().Bind(static display => Seq(new XAttribute("button_display_mode", display.Key), new XAttribute("display_style_from_parent", bool.FalseString))),
-                    Platforms(face.Platforms),
-                    text.Of("text", face.Caption),
-                    new XElement("left_macro_id", MacroId(file, pressed.Map(static run => run.Invoke), face)),
-                    pressed.Bind(static run => run.Alternate).Map(alternate => new XElement("right_macro_id", MacroId(file, alternate.Invoke, alternate.Face))).ToSeq(),
+                    appearance.Presented.ToSeq().Bind(static display => Seq(new XAttribute("button_display_mode", display.Key), new XAttribute("display_style_from_parent", bool.FalseString))),
+                    Platforms(appearance.Platforms),
+                    text.Of("text", appearance.Caption),
+                    new XElement("left_macro_id", MacroId(file, pressed.Map(static run => run.Invoke), appearance)),
+                    pressed.Bind(static run => run.Alternate).Map(alternate => new XElement("right_macro_id", MacroId(file, alternate.Invoke, alternate.Appearance))).ToSeq(),
                     Linked(command).Map(bar => new XElement("link", new XAttribute("style", command is Command<Macro>.Choice ? "float_to_top" : "normal"), BarId(file, bar))).ToSeq()))),
         };
 
     private static XElement Spacer(Guid id) => new("tool_bar_item", new XAttribute("guid", id), new XAttribute("button_style", "spacer"));
 
-    private static XElement MacroItem(Guid file, Translations text, Option<Macro> macro, CommandFace face) =>
+    private static XElement MacroItem(Guid file, Translations text, Option<Macro> macro, CommandAppearance appearance) =>
         new("macro_item",
-            new XAttribute("guid", MacroId(file, macro, face)),
-            Bitmap(file, face).ToSeq(),
-            Platforms(face.Platforms),
-            text.Of("text", face.Caption),
-            face.Help.ToSeq().Bind(help => Seq(text.Of("tooltip", help), text.Of("help_text", help))),
-            text.Of("button_text", face.Caption),
-            text.Of("menu_text", face.Caption),
+            new XAttribute("guid", MacroId(file, macro, appearance)),
+            Bitmap(file, appearance).ToSeq(),
+            Platforms(appearance.Platforms),
+            text.Of("text", appearance.Caption),
+            appearance.Help.ToSeq().Bind(help => Seq(text.Of("tooltip", help), text.Of("help_text", help))),
+            text.Of("button_text", appearance.Caption),
+            text.Of("menu_text", appearance.Caption),
             macro.Map(static held => new XElement("script", held.Text)).ToSeq());
 
     // --- [ICONS]
@@ -250,8 +250,8 @@ internal static class RuiFiles {
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_DarkModeResourceName")]
     private static extern string? DarkModeResourceName([UnsafeAccessorType(ResourceFile)] object file);
 
-    private static Option<XAttribute> Bitmap(Guid file, CommandFace face) =>
-        face.Icon.Map(art => new XAttribute("bitmap_id", IconId(file, art)));
+    private static Option<XAttribute> Bitmap(Guid file, CommandAppearance appearance) =>
+        appearance.Icon.Map(art => new XAttribute("bitmap_id", IconId(file, art)));
 
     private static Fin<XElement> Icon(Guid file, Assembly plugIn, IconResource art) {
         IDictionary scanned = (IDictionary)ScanEmbeddedResources(owner: null, art.Assembly);
@@ -279,7 +279,7 @@ internal static class RuiFiles {
             select Entry(file, text, entry, Some(extension.Text), extension.Platforms));
 
     private static XElement Menu(Guid file, Translations text, Command<Macro>.Menu menu) =>
-        new("menu", new XAttribute("guid", Toolbars.MenuId(file, menu)), Platforms(menu.Face.Platforms), text.Of("text", menu.Face.Caption),
+        new("menu", new XAttribute("guid", Toolbars.MenuId(file, menu)), Platforms(menu.Appearance.Platforms), text.Of("text", menu.Appearance.Caption),
             Toolbars.Entries(file, menu).Map(entry => Entry(file, text, entry, None, RuiPlatforms.Both)));
 
     private static XElement Entry(Guid file, Translations text, MenuEntry entry, Option<string> path, RuiPlatforms scope) =>
@@ -289,14 +289,14 @@ internal static class RuiFiles {
             item: static (at, item) => new XElement("menu_item",
                 new XAttribute("guid", item.Id),
                 at.Placed,
-                Platforms(Within(at.Scope, item.Run.Face.Platforms)),
-                at.Text.Of("text", item.Run.Face.Caption),
-                new XElement("macro_id", MacroId(at.File, item.Run.Invoke, item.Run.Face))),
+                Platforms(Within(at.Scope, item.Run.Appearance.Platforms)),
+                at.Text.Of("text", item.Run.Appearance.Caption),
+                new XElement("macro_id", MacroId(at.File, item.Run.Invoke, item.Run.Appearance))),
             submenu: static (at, submenu) => new XElement("menu",
                 new XAttribute("guid", submenu.Id),
                 at.Placed,
-                Platforms(Within(at.Scope, submenu.Menu.Face.Platforms)),
-                at.Text.Of("text", submenu.Menu.Face.Caption),
+                Platforms(Within(at.Scope, submenu.Menu.Appearance.Platforms)),
+                at.Text.Of("text", submenu.Menu.Appearance.Caption),
                 submenu.Children.Map(child => Entry(at.File, at.Text, child, None, RuiPlatforms.Both))));
 }
 

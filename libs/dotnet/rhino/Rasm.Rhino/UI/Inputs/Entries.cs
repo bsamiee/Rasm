@@ -58,7 +58,7 @@ public sealed record EntryRow(Option<string> Value, EntryForm Form, Func<Edit<st
             when(args.KeyData is Keys.Escape, IO.lift(() => { args.Handled = true; }) >> latest.Bind(static row => row.Edited(new Edit<string>.Cancel())) >> shown).As())
         from picked in first.Browse.Traverse(browse =>
             from button in CommandRows.Button(
-                new Command<Invoke>.Run(new CommandFace("text-browse", "Browse") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.OpenSvg)) },
+                new Command<Invoke>.Run(new CommandAppearance("text-browse", "Browse") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.OpenSvg)) },
                     new Invoke.Effect(held =>
                         from current in IO.lift(() => entry.Field.Text)
                         from path in browse.Asked(label, current, first.Types, held.Document) | @catch(static error => error.IsCancellation, IO.pure(Option<string>.None))

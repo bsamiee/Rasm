@@ -133,8 +133,8 @@ public static class Notices {
     // --- [TRAY]
 
     public static IO<Unit> Tray(Command<Invoke>.Menu menu, RowScope scope) =>
-        from tray in use(() => new Eto.Forms.TrayIndicator { Title = menu.Face.Text })
-        from themed in menu.Face.Icon.Traverse(icon => Icons.Themed(icon, IconSlot.Small, None, frames => tray.Image = frames)).As()
+        from tray in use(() => new Eto.Forms.TrayIndicator { Title = menu.Appearance.Text })
+        from themed in menu.Appearance.Icon.Traverse(icon => Icons.Themed(icon, IconSlot.Small, None, frames => tray.Image = frames)).As()
         from popup in CommandRows.Menu(menu.Groups, scope)
         from assigned in IO.lift(() => { tray.Menu = popup; })
         from activated in menu.Primary.Traverse(primary => CommandRows.Press(primary, scope).Bind(press =>

@@ -16,13 +16,13 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         LoadTime = PlugInLoadTime.AtStartup,
         Load = [Hosts.Follow(ArchObjects.Definition, ArchHandles.Of)],
         Commands = [ArchCommand.Definition],
-        Toolbars = new CommandFace(nameof(Arches), nameof(Arches)) switch {
-            var face => new RuiFile {
-                Groups = [new ToolbarGroupRow(face, IterableNE.create(new ToolbarTab(new ToolbarRow(
-                    face,
+        Toolbars = new CommandAppearance(nameof(Arches), nameof(Arches)) switch {
+            var appearance => new RuiFile {
+                Groups = [new ToolbarGroupRow(appearance, IterableNE.create(new ToolbarTab(new ToolbarRow(
+                    appearance,
                     from family in toSeq(ArchFamily.Items)
                     select (from type in family.Types
-                            let button = new CommandFace(type.Key, type.Caption) { Help = type.Help, Icon = new IconResource(typeof(ArchesPlugIn).Assembly, $"{type.Key}.svg") }
+                            let button = new CommandAppearance(type.Key, type.Caption) { Help = type.Help, Icon = new IconResource(typeof(ArchesPlugIn).Assembly, $"{type.Key}.svg") }
                             let macro = new Macro(ArchCommand.Definition.EnglishName, [new ScriptStep.Assign(nameof(ArchChoice.Type), new ScriptValue.Named(type.Key))])
                             select (Command<Macro>)new Command<Macro>.Run(button, macro) {
                                 Alternate = new Command<Macro>.Run(
