@@ -102,7 +102,7 @@ internal static class Exports {
         from state in ChainState.Read(doc)
         from integration in DarkroomPlugIn.Integration
         let context = ChainScene.Empty.Context(extent, [], None, integration) with { Lights = Some(new SceneLights(None, [], [])) }
-        from graph in IO.lift(state.Graph(new PixelPass.Frame(), context))
+        from graph in state.Graph(new PixelPass.Frame(), context)
         let colors = graph.Steps.Filter(step => graph.Context.Formed || step.Stage is PostEffectType.Early)
             .Choose(static step => step.Pass is PixelPass.Point point && ReferenceEquals(point.Input, step.Input) && point.Transform.Statistics.IsEmpty ? Some((point.Transform, step.Mix)) : None)
         from chosen in Getters.Stages<LutChoice, LutChoice>(LutChoice.Default, (choice, kit) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<LutChoice, LutChoice>>("LUT to export") {

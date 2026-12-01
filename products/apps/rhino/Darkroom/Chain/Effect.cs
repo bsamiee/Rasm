@@ -30,7 +30,7 @@ internal sealed class DarkroomEffect : DefinedEffect<DarkroomEffect, ChainState>
         from integration in DarkroomPlugIn.Integration
         from filled in GuideRoles.Filled(doc, state.Needs)
         let guides = filled.Filter(role => frame.Guides.ContainsKey(role.Channel))
-        from graph in IO.lift(state.Graph(new PixelPass.Frame(), scene.Context(extent, guides, Some(OutputDepth.UInt8), integration) with { Rendering = frame.Rendering }))
+        from graph in state.Graph(new PixelPass.Frame(), scene.Context(extent, guides, Some(OutputDepth.UInt8), integration) with { Rendering = frame.Rendering })
         from gamma in graph.Context.Formed
             ? Lights.PostProcessGamma(doc).Bind(static exponent => IO.lift(exponent.Traverse(static held => Transfer.Gamma.Of(held)).As()))
             : IO.pure(Option<Transfer.Gamma>.None)

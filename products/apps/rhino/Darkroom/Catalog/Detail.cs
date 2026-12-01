@@ -55,16 +55,18 @@ internal sealed record Clarity(float Highlights, float Shadows, float Detail) : 
 internal sealed record FilmGrain(
     float Intensity, ShortSideLength Size, float Chroma, int Seed, Timing Timing, Hold Hold, float Shadows, float Midtones, float Highlights,
     float ShadowEdge, float MidtoneSpan, float HighlightSpan, Option<string> Scan, ShortSideLength ScanSpan) : IPixelStage<FilmGrain> {
-    private static readonly FileCache<PixelFrame> Scans = new(static path => ImageFile.Read(path));
-
     public static FilmGrain Default { get; } = new(
         0f, ShortSideLength.Create(1f / ReferenceFrame.Height), 0f, 0, Timing.Default, Hold.MinValue, 1f, 1f, 1f, 0.09f, 0.5f - 0.09f, 1f - 0.5f, None,
         ShortSideLength.Create(ReferenceFrame.GreaterSide));
 
+    private bool Grainless => Intensity is 0f || this is { Shadows: 0f, Midtones: 0f, Highlights: 0f };
+
+    static StageFiles IPixelStage<FilmGrain>.Files(FilmGrain state) => new() { Images = state.Grainless ? [] : state.Scan.ToSeq() };
+
     public static Fin<Option<PixelPass>> Pass(FilmGrain state, PixelPass input, PassContext context) =>
-        state.Intensity is 0f || state is { Shadows: 0f, Midtones: 0f, Highlights: 0f } ? Option<PixelPass>.None
+        state.Grainless ? Option<PixelPass>.None
             : from scores in state.Scan.Traverse(scan =>
-                  from frame in Scans.Read(scan).RunSafe()
+                  from frame in context.Image(scan)
                   from ranked in GrainNoise.NormalScores(new PixelPass.Data(new ImageSource.Frame(frame)), frame.Size, state.ScanSpan.Pixels(context.Extent))
                   select ranked).As()
               let seed = new HashSeed(state.Seed, state.Hold.Period(state.Timing.At(context)), 0u)

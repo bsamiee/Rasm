@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Text.Json;
 using Darkroom.Catalog;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -22,6 +24,7 @@ internal sealed record EffectRow<TState>(TState Default, Func<TState, PixelPass,
     public Seq<string> StatePath { get; init; }
     public Seq<(string Name, Func<TState, TState> Look)> Looks { get; init; }
     public Func<TState, Seq<GuideRole>> Guides { get; init; } = static _ => [];
+    public Func<TState, StageFiles> Files { get; init; } = static _ => new();
     public Func<TState, float, PassContext, PassContext> Continued { get; init; } = static (_, _, context) => context;
     public Option<float> Mix { get; init; } = Some(1f);
     public bool Listed { get; init; }
@@ -35,7 +38,8 @@ internal sealed record EffectKind(
     Guid Id, string Name, PostEffectType Stage, bool Listed, Option<float> Mix,
     Seq<(string Name, Func<ValueSet, Fin<ValueSet>> Look)> Looks,
     Func<ValueSet, float, PixelPass, PassContext, Fin<Option<ChainStep>>> Step,
-    Func<ValueSet, Fin<Seq<GuideRole>>> Guides) {
+    Func<ValueSet, Fin<Seq<GuideRole>>> Guides,
+    Func<ValueSet, Fin<StageFiles>> Files) {
     public static EffectKind Of<TState>(Guid id, PostEffectType stage, EffectRow<TState> row) =>
         EntryKey.TypeOwner(id) switch {
             var owner => new(
@@ -47,7 +51,8 @@ internal sealed record EffectKind(
                     select from pass in found
                            from mixed in BlendingMode.Normal.Mixed(input, pass, mix, [])
                            select new ChainStep(stage, input, pass, mix, mixed, row.Continued(state, mix, context)),
-                values => values.State(owner, row.Default, row.StatePath).Map(row.Guides)),
+                values => values.State(owner, row.Default, row.StatePath).Map(row.Guides),
+                values => values.State(owner, row.Default, row.StatePath).Map(row.Files)),
         };
 }
 
@@ -71,10 +76,18 @@ internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
     internal Seq<GuideRole> Needs =>
         Running.Bind(runs => runs.Traverse(run => run.Kind.Guides(Values)).As()).Map(static needs => needs.Flatten().Distinct()).IfFail(static _ => Seq<GuideRole>());
 
-    internal Fin<ChainGraph> Graph(PixelPass input, PassContext context) =>
-        Running.Bind(runs => runs.FoldM(new ChainGraph([], input, context), (graph, run) =>
+    private static readonly FileCache<PixelFrame> Images = new(static path => ImageFile.Read(path));
+    private static readonly FileCache<ColorTransform> Luts = new(LutFormat.Read);
+
+    internal IO<ChainGraph> Graph(PixelPass input, PassContext context) =>
+        from runs in IO.lift(Running)
+        from files in IO.lift(runs.Traverse(run => run.Kind.Files(Values)).As())
+        from images in Images.Read(files.Bind(static held => held.Images).Distinct())
+        from luts in Luts.Read(files.Bind(static held => held.Luts).Distinct())
+        from graph in IO.lift(runs.FoldM(new ChainGraph([], input, context with { Images = images, Luts = luts }), (graph, run) =>
             run.Kind.Step(Values, run.Mix, graph.Root, graph.Context with { Depth = graph.Context.Formed ? context.Depth : None })
-                .Map(found => found.Map(step => new ChainGraph(graph.Steps.Add(step), step.Mixed, step.Context)).IfNone(graph))).As());
+                .Map(found => found.Map(step => new ChainGraph(graph.Steps.Add(step), step.Mixed, step.Context)).IfNone(graph))).As())
+        select graph;
 
     // --- [DOCUMENTS]
 
@@ -91,7 +104,7 @@ internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
 
 internal static class EffectRow {
     public static EffectRow<TState> Of<TState>() where TState : IPixelStage<TState> =>
-        new(TState.Default, TState.Pass) { Looks = TState.Looks, Guides = TState.Guides, Continued = TState.Continued };
+        new(TState.Default, TState.Pass) { Looks = TState.Looks, Guides = TState.Guides, Files = TState.Files, Continued = TState.Continued };
 }
 
 internal static class StoredStates {
