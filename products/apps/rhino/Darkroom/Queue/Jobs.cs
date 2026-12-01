@@ -15,20 +15,11 @@ namespace Darkroom.Queue;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SmartEnum<string>]
-internal sealed partial class WorkerPlatform {
-    public static readonly WorkerPlatform MacOs = new("darwin", static script => ["-nosplash", $"-runscript={script}"]);
-    public static readonly WorkerPlatform Windows = new("windows", static script => ["/nosplash", $"/runscript={script}"]);
+internal sealed record FlamencoSettings(Uri Manager, int Priority, Option<string> Scripts, Option<Guid> WorkerTag);
 
-    public static WorkerPlatform Current() => OperatingSystem.IsWindows() ? Windows : MacOs;
+internal sealed record FlamencoJob(string Name, string Type, string TypeEtag, int Priority, FlamencoJob.Parameters Settings, Guid? WorkerTag) {
+    public string SubmitterPlatform => "darwin";
 
-    [UseDelegateFromConstructor]
-    public partial string[] Arguments(string script);
-}
-
-internal sealed record FlamencoSettings(Uri Manager, WorkerPlatform Platform, int Priority, Option<string> Scripts, Option<Guid> WorkerTag);
-
-internal sealed record FlamencoJob(string Name, string Type, string TypeEtag, int Priority, string SubmitterPlatform, FlamencoJob.Parameters Settings, Guid? WorkerTag) {
     internal sealed record Parameters(string Copy, string[] Arguments);
 }
 
