@@ -4,7 +4,7 @@
   "description": "Intel Open Image Denoise, filters denoising images rendered with ray tracing",
   "homepage": "https://www.openimagedenoise.org",
   "license": "Apache-2.0",
-  "supports": "x64 | arm64",
+  "supports": "osx & arm64",
   "dependencies": [
     {
       "name": "vcpkg-cmake",
