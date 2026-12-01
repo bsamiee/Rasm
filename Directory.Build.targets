@@ -62,10 +62,6 @@
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Rasm.Analyzers/Rasm.Analyzers.csproj;$(RepositoryRoot)products/developer/roslyn/Rasm.Analyzers.CodeFixes/Rasm.Analyzers.CodeFixes.csproj" ReferenceOutputAssembly="false" OutputItemType="Analyzer" PrivateAssets="all" />
     </ItemGroup>
 
-    <ItemGroup Label="Package Assets">
-        <PackageReference Update="HyperJet" PrivateAssets="contentfiles;analyzers;build;buildtransitive" /> <!-- HyperJet buildTransitive targets add global usings and DScalar aliases, which stay in the referencing project -->
-    </ItemGroup>
-
     <ItemGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
         <None Include="build/**;buildTransitive/**" Pack="true" PackagePath="%(Identity)" />
     </ItemGroup>
@@ -85,9 +81,14 @@
 
     <ItemGroup Label="Rhino Platform References" Condition="'$(RhinoHost)' != ''">
         <PackageReference Include="System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="all" />
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0;Microsoft.WindowsDesktop.App.Ref" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" />
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0;Microsoft.WindowsDesktop.App.Ref" />
         <Reference Include="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(_RhinoReferenceFramework)/Microsoft.macOS.dll" Private="false" />
         <Reference Include="$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_RhinoReferenceFramework)/PresentationCore.dll;$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_RhinoReferenceFramework)/PresentationFramework.dll;$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_RhinoReferenceFramework)/WindowsBase.dll" Private="false" />
+    </ItemGroup>
+
+    <ItemGroup Label="Package Assets">
+        <PackageReference Update="HyperJet" PrivateAssets="contentfiles;analyzers;build;buildtransitive" /> <!-- HyperJet buildTransitive targets add global usings and DScalar aliases, which stay in the referencing project -->
+        <PackageReference Update="Microsoft.macOS.Ref.net10.0_26.0;Microsoft.WindowsDesktop.App.Ref" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" /> <!-- Reference packs restore as DotnetPlatform packages only with every asset excluded (NU1213), and their readers name assemblies under the package folder -->
     </ItemGroup>
 
     <ItemGroup Label="Native Assets">
