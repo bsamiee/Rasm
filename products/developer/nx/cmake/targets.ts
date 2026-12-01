@@ -11,6 +11,7 @@ import { MACRO, REGISTRY, type Tree, WORKING, type Workflow } from '#/workspace'
 
 const SHELL = new RegExp(`${MACRO.source}|[\\\\"\`$]`, 'gu');
 const PROBE = fileURLToPath(import.meta.resolve('#/compiler.cmake'));
+const LISTED = new Intl.ListFormat('en', { type: 'conjunction' });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -67,10 +68,12 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
     ];
     const planned = (workflow: Workflow, defines: Readonly<Record<string, string>> = {}) => {
         const reset: Readonly<Record<string, string>> = Record.fromIterableWith(workflow.tidy, ({ variable }) => [`${variable}_EXPORT_FIXES_DIR`, ''] as const);
+        const build = ['cmake', '--build', within(workflow.tree), ...preset(workflow.build), '--target', posix.join(member.build, 'all')];
         return {
             folder: posix.join(workflow.tree, member.build),
             configure: ['cmake', '--preset', workflow.configure, '-S', '.', ...Record.collect({ ...reset, ...defines }, (name, value) => `-D${name}=${value}`)],
-            build: ['cmake', '--build', within(workflow.tree), ...preset(workflow.build), '--target', posix.join(member.build, 'all')],
+            build,
+            lint: [...build, ...member.verifiers.filter(({ set }) => workflow.verifies[set]).map(({ target }) => target)],
         };
     };
     type Run = ReturnType<typeof ran>;
@@ -98,16 +101,16 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
         return ran([configure, build, install], install);
     };
     const checks = (workflow: Workflow) => {
-        const { folder, configure, build } = planned(workflow);
-        return ran([removal(folder), configure, build], build);
+        const { folder, configure, lint } = planned(workflow);
+        return ran([removal(folder), configure, lint], lint);
     };
     const fixes = (workflow: Workflow) => {
         const fixer = 'clang-apply-replacements';
         const defines = workflow.tidy.flatMap(({ variable, launcher: stated }) => [[variable, `${stated};--warnings-as-errors=-*`] as const, [`${variable}_EXPORT_FIXES_DIR`, fixer] as const]);
         const style = Option.getOrElse(Option.firstSomeOf(flagged(workflow, '--format-style=')), () => 'file');
-        const { folder, configure, build } = planned(workflow, Object.fromEntries(defines));
+        const { folder, configure, lint } = planned(workflow, Object.fromEntries(defines));
         const apply = [fixer, '--format', `--style=${style}`, within(posix.join(folder, fixer))];
-        return ran([removal(folder), configure, build, apply], apply);
+        return ran([removal(folder), configure, lint, apply], apply);
     };
     const compiled = Option.map(varied(cached, builds), (row) => target('cmake --build', `Builds the ${posix.join(member.build, 'all')} target of the tree its workflow preset configures with cmake --build, every target ${member.name} adds`, row, { cache: true, outputs: ['{options.outputs.0}'] }));
     const cpack = Option.map(packing, ({ workflow, stated }) => {
@@ -131,12 +134,22 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
         pack: Record.getSomes({ cpack }),
         check: Record.getSomes({
             'clang-tidy': Option.map(checked, (workflow) =>
-                target('clang-tidy', `Removes the build folder of ${member.name} in workflow ${workflow.name} and builds it again, reporting the findings of every unit as errors with clang-tidy`, { options: checks(workflow) }, { cache: true, inputs: [...sources, ...tidied(workflow)] }),
+                target(
+                    'clang-tidy',
+                    `Removes the build folder of ${member.name} in workflow ${workflow.name} and builds it again with each header-set verification target its configure preset enables, reporting the findings and failed verification of every unit as errors with clang-tidy`,
+                    { options: checks(workflow) },
+                    { cache: true, inputs: [...sources, ...tidied(workflow)] },
+                ),
             ),
         }),
         fix: Record.getSomes({
             'clang-tidy': Option.map(checked, (workflow) =>
-                target('clang-apply-replacements', `Removes the build folder of ${member.name} in workflow ${workflow.name}, builds it again, and applies the replacements clang-tidy exports for every unit, then formats the changed lines with clang-apply-replacements`, { options: fixes(workflow) }, {}),
+                target(
+                    'clang-apply-replacements',
+                    `Removes the build folder of ${member.name} in workflow ${workflow.name}, builds it again with each header-set verification target its configure preset enables, and applies the replacements clang-tidy exports for every unit, then formats the changed lines with clang-apply-replacements`,
+                    { options: fixes(workflow) },
+                    {},
+                ),
             ),
         }),
         test: Record.getSomes({ ctest: Option.map(varied(tested, tests), (row) => target('ctest', `Runs the tests of ${member.name} with ctest, the test preset deciding whether none is an error`, row, { cache: true, dependsOn: ['build--cmake'] })) }),
@@ -151,7 +164,7 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
                         commands: held.map(({ folder }) => ['vcpkg', 'x-update-baseline', `--x-manifest-root=${from(member.root)(folder)}`, ...installed] as const).map((apply) => ({ apply, preview: [...apply, '--dry-run'] })),
                     },
                     inputs: [...held.flatMap(({ inputs }) => inputs).map(templated('.')), { externalDependencies: [] }],
-                    metadata: { description: `Moves the baselines ${held.map(({ folder }) => posix.join(folder, 'vcpkg.json')).join(', ')} state to the newest commit of each registry with vcpkg x-update-baseline`, help: { command: 'vcpkg help x-update-baseline', example: { options: { dryRun: true } } } },
+                    metadata: { description: `Moves the baselines ${LISTED.format(held.map(({ folder }) => posix.join(folder, REGISTRY.manifest)))} state to the newest commit of each registry with vcpkg x-update-baseline`, help: { command: 'vcpkg help x-update-baseline', example: { options: { dryRun: true } } } },
                 },
             }),
         }),
@@ -181,4 +194,4 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { memberProject, Options };
+export { LISTED, memberProject, Options };

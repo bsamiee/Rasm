@@ -4,12 +4,8 @@ import { combineGlobPatterns, globWithWorkspaceContext } from '@nx/devkit/intern
 import { type Anchor, anchored, inferring, linking, manifested } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Function, Record } from 'effect';
-import { memberProject, Options } from '#/targets';
+import { LISTED, memberProject, Options } from '#/targets';
 import { MANIFEST, PRESETS, REGISTRY, readTree, type Tree } from '#/workspace';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const LISTED = new Intl.ListFormat('en', { type: 'conjunction' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
