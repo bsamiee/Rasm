@@ -1178,12 +1178,12 @@ auto draw_part(List& list,
         return;
     }
     flush(pipeline, evaluation, batch);
-    const std::expected<std::unique_ptr<RasmRhinoPriorFrame>, Refusal> prior = push(pipeline, *cell, std::nullopt, part.projection.count != 0U);
-    const boost::scope::scope_exit projected{[&pipeline, &prior] noexcept { restore(pipeline, **prior); }, prior.has_value()};
+    const std::expected<Pushed, Refusal> pushed = push(pipeline, *cell, std::nullopt, part.projection.count != 0U);
+    const boost::scope::scope_exit projected{[&pipeline, &pushed] noexcept { restore(pipeline, *pushed); }, pushed.has_value()};
     const ON_Xform prefix = prefix_of(part, *selection.port, evaluation.dpi);
     const std::optional<ON_Xform> device = device_of(*cell, prefix);
     const std::optional<View> seen = view_of(pipeline);
-    if (prior && device && seen) {
+    if (pushed && device && seen) {
         seated(prefix, *device, *seen);
     }
     flush(pipeline, evaluation, batch);

@@ -19,15 +19,6 @@
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/status.hpp"
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct RasmRhinoPriorFrame {
-    CDisplayPipelineAttributes attributes;
-    std::optional<std::vector<ON_Light>> lights;
-    bool projection;
-    bool depth;
-};
-
 namespace rasm::rhino::display {
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -48,6 +39,14 @@ enum class Verdict : std::uint8_t {
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+// --- [FRAMES]
+
+struct Pushed {
+    std::optional<std::vector<ON_Light>> lights;
+    bool projection;
+    bool depth;
+};
 
 // --- [IMAGES]
 
@@ -311,10 +310,9 @@ struct State {
 
 auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<ON_Light>, Refusal>;
 
-auto push(CRhinoDisplayPipeline& pipeline, std::optional<const ON_Viewport&> projection, std::optional<std::span<const ON_Light>> lights, bool clears_depth)
-    -> std::expected<std::unique_ptr<RasmRhinoPriorFrame>, Refusal>;
+auto push(CRhinoDisplayPipeline& pipeline, std::optional<const ON_Viewport&> projection, std::optional<std::span<const ON_Light>> lights, bool clears_depth) -> std::expected<Pushed, Refusal>;
 
-auto restore(CRhinoDisplayPipeline& pipeline, const RasmRhinoPriorFrame& prior) -> void;
+auto restore(CRhinoDisplayPipeline& pipeline, const Pushed& pushed) -> void;
 
 auto draw(Svg& svg, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewportRectangle& destination) -> std::expected<void, Refusal>;
 
