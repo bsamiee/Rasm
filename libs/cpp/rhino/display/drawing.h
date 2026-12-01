@@ -700,16 +700,15 @@ typedef struct RasmRhinoConduit {
 } RasmRhinoConduit;
 
 typedef struct RasmRhinoDisplayEvent {
-    const double* _Nonnull values;
+    const double* _Nullable values;
     const uint16_t* _Nullable text;
     void* _Nullable* _Nullable replacement;
     size_t value_count;
     size_t text_count;
     RasmRhinoXform xform;
     RasmRhinoPoint point;
-    RasmRhinoUuid object;
+    RasmRhinoObject object;
     uint32_t edit;
-    uint32_t document;
     RasmRhinoDisplayEventKind kind;
 } RasmRhinoDisplayEvent;
 
@@ -729,7 +728,7 @@ __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_add(RasmRhinoSe
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_define(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, const RasmRhinoDisplayList* _Nonnull list);
 
 __attribute__((nothrow)) RasmRhinoStatus
-rasm_rhino_display_list_values_set(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, uint32_t first, const double* _Nonnull values, size_t count, RasmRhinoTransition transition);
+rasm_rhino_display_list_values_set(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, uint32_t first, const double* _Nullable values, size_t count, RasmRhinoTransition transition);
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_bounds_read(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, RasmRhinoBoundingBox* _Nonnull bounds);
 
