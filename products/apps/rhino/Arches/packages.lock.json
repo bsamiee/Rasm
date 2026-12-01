@@ -73,6 +73,15 @@
           "Thinktecture.Runtime.Extensions.SourceGenerator": "10.6.0"
         }
       },
+      "Thinktecture.Runtime.Extensions.Json": {
+        "type": "Direct",
+        "requested": "[10.6.0, )",
+        "resolved": "10.6.0",
+        "contentHash": "hGp3o/x9blO/VjMppy7rbl9G5Y1lJO6lgiozB8IuLOZs4yKGEOIPqc2P3MvsYMZnx1k1lDnIk0n7jVQighutNg==",
+        "dependencies": {
+          "Thinktecture.Runtime.Extensions": "10.6.0"
+        }
+      },
       "Microsoft.VisualStudio.Threading.Only": {
         "type": "Transitive",
         "resolved": "18.12.1",
@@ -526,15 +535,6 @@
         "requested": "[11.0.0, )",
         "resolved": "11.0.0",
         "contentHash": "U+Bv2qCYt6eONi+arSP0QIp4uTO6os6uceBsqiAwruZ+Wo2HrRhO/0tj38M9URJtS+4DhAtT3ka2TGNFYsnhyQ=="
-      },
-      "Thinktecture.Runtime.Extensions.Json": {
-        "type": "CentralTransitive",
-        "requested": "[10.6.0, )",
-        "resolved": "10.6.0",
-        "contentHash": "hGp3o/x9blO/VjMppy7rbl9G5Y1lJO6lgiozB8IuLOZs4yKGEOIPqc2P3MvsYMZnx1k1lDnIk0n7jVQighutNg==",
-        "dependencies": {
-          "Thinktecture.Runtime.Extensions": "10.6.0"
-        }
       },
       "Thinktecture.Runtime.Extensions.SourceGenerator": {
         "type": "CentralTransitive",
