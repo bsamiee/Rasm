@@ -110,9 +110,12 @@
         <_FaceType Include="Point3d" Face="Point" />
         <_FaceType Include="Vector3d" Face="Vector" />
         <_FaceType Include="Transform" Face="Xform" />
-        <_FaceType Include="Point2f;Interval;Line;Plane;Circle;Arc;Ellipse;Sphere;Cylinder" Face="%(Identity)" />
+        <_FaceType Include="Point2f;Interval;Line;Plane;Circle;Arc;Ellipse;Sphere;Cylinder;BoundingBox" Face="%(Identity)" />
         <_FaceType Include="System.Drawing.Point" Face="ScreenPoint" />
         <_FaceType Include="System.Drawing.Rectangle" Face="ViewportRectangle" />
+        <_FaceType Include="Rhino.Input.Custom.PickStyle" Face="PickStyle" />
+        <_FaceType Include="Rhino.Input.Custom.PickMode" Face="PickMode" />
+        <_FaceType Include="Rhino.DocObjects.ObjectType" Face="ObjectType" />
         <_NativeMethodsTool Include="mise current dotnet:ClangSharpPInvokeGenerator;clang++ -dumpversion" />
         <NxRuntimeInput Include="@(_NativeMethodsTool)" />
     </ItemGroup>
