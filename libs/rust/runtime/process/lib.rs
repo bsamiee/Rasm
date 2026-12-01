@@ -803,6 +803,27 @@ pub async fn run(
     }
 }
 
+#[cfg(target_vendor = "apple")]
+async fn session(user: Uid) -> Vec<(OsString, OsString)> {
+    let printed = |program: &str, arguments: &[&str]| {
+        let mut command = tokio::process::Command::new(program);
+        command.args(arguments).env_clear().stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+        async move { command.output().await.ok().filter(|output| output.status.success()).map(|output| output.stdout) }
+    };
+    let domain = format!("gui/{user}");
+    let (launchd, temporary) = tokio::join!(printed("/bin/launchctl", &["print", &domain]), printed("/usr/bin/getconf", &["DARWIN_USER_TEMP_DIR"]));
+    let declared = launchd.as_deref().map(String::from_utf8_lossy).map_or_default(|text| {
+        text.lines()
+            .skip_while(|line| line.trim() != "environment = {")
+            .skip(1)
+            .take_while(|line| line.trim() != "}")
+            .filter_map(|line| line.trim().split_once(" => ").map(|(name, value)| (OsString::from(name), OsString::from(value))))
+            .collect_vec()
+    });
+    let folder = temporary.and_then(|bytes| String::from_utf8(bytes).ok()).map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
+    declared.into_iter().chain(folder.map(|folder| (OsString::from("TMPDIR"), OsString::from(folder)))).collect()
+}
+
 pub async fn login(directory: &Path, sockets: &Sockets, deadline: Option<Instant>, grace: Duration, stopping: &CancellationToken) -> Result<Vec<(OsString, OsString)>, ProcessError> {
     let refused = |program: &OsStr, source| ProcessError { program: program.to_owned(), process: None, failures: NEVec::new(Failure::Io { operation: ProcessOperation::Login, source }) };
     cfg_select! {
@@ -813,6 +834,8 @@ pub async fn login(directory: &Path, sockets: &Sockets, deadline: Option<Instant
             let marker = format!("{}-{:016x}", env!("CARGO_PKG_NAME"), RandomState::new().hash_one(process::id()));
             let mut shell = tokio::process::Command::new(&account.shell);
             shell.args(["-i", "-l", "-c", &format!("printf '%s\\0' {marker}; exec /usr/bin/env -0")]).current_dir(directory).env_clear();
+            #[cfg(target_vendor = "apple")]
+            shell.envs(session(user).await);
             shell.envs([("HOME", account.dir.as_os_str()), ("USER", OsStr::new(&account.name)), ("LOGNAME", OsStr::new(&account.name)), ("SHELL", account.shell.as_os_str())]);
             shell.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
             let mut printed = Vec::new();
