@@ -394,26 +394,20 @@ auto point_hit(const CRhinoPickContext& context, const ON_3dPoint& point) -> std
     return context.PickPoint(point, &depth, &distance) ? std::optional{distance} : std::nullopt;
 }
 
-auto box_hit(const CRhinoPickContext& context, const ON_BoundingBox& box) -> std::optional<double> { return context.PickBox(box) ? point_hit(context, box.Center()) : std::nullopt; }
-
-auto pick_context_of(const CRhinoViewport& viewport, ON_2dPoint pointer, double radius, const ON_Xform& placed) -> CRhinoPickContext {
+auto pick_context_of(const CRhinoViewport& viewport, ON_2dPoint pointer, double radius, const Placement& placement) -> std::optional<CRhinoPickContext> {
+    const auto pixel = [](double coordinate) { return static_cast<int>(std::lround(coordinate)); };
     CRhinoPickContext context;
-    context.m_view = viewport.ParentView();
-    context.m_pick_style = CRhinoPickContext::point_pick;
-    context.m_bSetClippingPlanes = false;
     ON_Xform pick;
-    viewport.GetPickXform(ON_4iRect{static_cast<int>(std::lround(pointer.x - radius)),
-                                    static_cast<int>(std::lround(pointer.y - radius)),
-                                    static_cast<int>(std::lround(pointer.x + radius)),
-                                    static_cast<int>(std::lround(pointer.y + radius))},
-                          pick);
-    context.m_pick_region.SetObjectToClipTransformation(pick * placed);
-    if (viewport.VP().GetFrustumLine(pointer.x, pointer.y, context.m_pick_line)) {
-        context.m_pick_line.Transform(placed.Inverse());
+    if (!viewport.GetPickXform(ON_4iRect{pixel(pointer.x - radius), pixel(pointer.y - radius), pixel(pointer.x + radius), pixel(pointer.y + radius)}, pick)
+        || !context.m_pick_region.SetObjectToClipTransformation(pick * placement.sized) || !viewport.VP().GetFrustumLine(pointer.x, pointer.y, context.m_pick_line)) {
+        return std::nullopt;
     }
-    context.m_model_xform = placed;
-    context.m_bModelXformIsIdentity = placed.IsIdentity();
-    context.m_model_xform_det = placed.Determinant();
+    context.m_view = viewport.ParentView();
+    context.m_bSetClippingPlanes = false;
+    context.m_pick_line.Transform(placement.inverse);
+    context.m_model_xform = placement.sized;
+    context.m_bModelXformIsIdentity = placement.sized.IsIdentity();
+    context.m_model_xform_det = placement.sized.Determinant();
     return context;
 }
 
@@ -425,10 +419,6 @@ auto inside_fill(const CRhinoPickContext& context, const Built& built) -> bool {
     const ON_3dPoint point = context.m_pick_line.PointAt(along);
     const auto inside = [&](const Stroke& stroke) { return RhinoPointInPlanarClosedCurve(point, *stroke.curve, built.fill->Plane(), ON_ZERO_TOLERANCE) == 1; };
     return inside(built.strokes.front()) && std::ranges::none_of(built.strokes | std::views::drop(1), inside);
-}
-
-auto box_distance(const ON_4fRect& box, ON_2dPoint pointer) -> double {
-    return ON_BoundingBox{ON_3dPoint{box.left, box.top, 0.0}, ON_3dPoint{box.right, box.bottom, 0.0}}.MinimumDistanceTo(ON_3dPoint{pointer.x, pointer.y, 0.0});
 }
 
 // --- [CLASSES]
@@ -631,7 +621,7 @@ struct PickVisit {
         });
     }
 
-    auto operator()(const ON_Annotation& annotation) const -> std::optional<double> { return box_hit(context, annotation.BoundingBox()); }
+    auto operator()(const ON_Annotation& annotation) const -> std::optional<double> { return context.PickBox(annotation.BoundingBox()) ? std::optional{0.0} : std::nullopt; }
 
     auto operator()(const ON_TextDot& dot) const -> std::optional<double> { return point_hit(context, dot.CenterPoint()); }
 
@@ -642,7 +632,24 @@ struct PickVisit {
         return context.PickLight(light, point, &depth, &distance) ? std::optional{distance} : std::nullopt;
     }
 
-    auto operator()(const ON_NurbsCage& cage) const -> std::optional<double> { return box_hit(context, cage.BoundingBox()); }
+    auto operator()(const ON_NurbsCage& cage) const -> std::optional<double> {
+        const std::array<int, 3> counts{cage.CVCount(0), cage.CVCount(1), cage.CVCount(2)};
+        const auto vertex = [&cage](const std::array<int, 3>& index) {
+            ON_3dPoint point;
+            return cage.GetCV(index[0], index[1], index[2], point) ? point : ON_3dPoint::UnsetPoint;
+        };
+        return std::ranges::fold_left(std::views::iota(0, cage.CVCount() * 3), std::optional<double>{}, [&](std::optional<double> nearest, int edge) {
+            const int at = edge / 3;
+            const auto axis = static_cast<std::size_t>(edge % 3);
+            const std::array<int, 3> from{at / (counts[1] * counts[2]), (at / counts[2]) % counts[1], at % counts[2]};
+            std::array<int, 3> to = from;
+            to[axis] += 1;
+            double parameter = 0.0;
+            double depth = 0.0;
+            double distance = 0.0;
+            return to[axis] < counts[axis] && context.PickLine(ON_Line{vertex(from), vertex(to)}, &parameter, &depth, &distance) ? nearer(nearest, distance) : nearest;
+        });
+    }
 };
 
 // --- [BUILDS]
@@ -1052,48 +1059,48 @@ auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primiti
     const std::uint32_t part = part_of(list.rows, primitive);
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
     const Built& built = list.built[primitive];
-    const ON_Xform& placed = evaluation.placements[part].sized;
+    const Placement& placement = evaluation.placements[part];
     const double reach = static_cast<double>(style_of(list, evaluation, list.rows.parts[part].style).reach);
-    const CRhinoPickContext context = pick_context_of(viewport, pointer, reach * evaluation.dpi, placed);
-    const auto scaled = [reach](std::optional<double> normalized) { return normalized.transform([reach](double distance) { return distance * reach; }); };
-    const auto reached = [&](const ON_4fRect& box) {
-        const double distance = box_distance(box, pointer) / evaluation.dpi;
+    const std::optional<CRhinoPickContext> context = pick_context_of(viewport, pointer, reach * evaluation.dpi, placement);
+    const auto picked = [&](auto pick) { return context.and_then(pick).transform([reach](double normalized) { return normalized * reach; }); };
+    const auto traced = [&built](const CRhinoPickContext& held) {
+        return std::ranges::fold_left(built.strokes, inside_fill(held, built) ? std::optional{0.0} : std::nullopt, [&held](std::optional<double> nearest, const Stroke& stroke) {
+            return nearer(nearest, curve_hit(held, *stroke.curve));
+        });
+    };
+    const auto reached = [&](ON_2dPoint min, ON_2dPoint max) {
+        const double distance = ON_BoundingBox{ON_3dPoint{min.x, min.y, 0.0}, ON_3dPoint{max.x, max.y, 0.0}}.MinimumDistanceTo(ON_3dPoint{pointer.x, pointer.y, 0.0}) / evaluation.dpi;
         return distance <= reach ? std::optional{distance} : std::nullopt;
     };
-    const std::optional<double> traced = std::ranges::fold_left(built.strokes,
-                                                                inside_fill(context, built) ? std::optional{0.0} : std::nullopt,
-                                                                [&context](std::optional<double> nearest, const Stroke& stroke) { return nearer(nearest, curve_hit(context, *stroke.curve)); });
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
-        return scaled(nearer(traced, dispatch(*list.rows.geometries[row.data.geometry.geometry], std::optional<double>{}, PickVisit{.context = context, .built = built})));
+        return picked([&](const CRhinoPickContext& held) {
+            return nearer(traced(held), dispatch(*list.rows.geometries[row.data.geometry.geometry], std::optional<double>{}, PickVisit{.context = held, .built = built}));
+        });
     case RasmRhinoPrimitiveKindPoint:
-        return scaled(point_hit(context, place_of(list, evaluation, part, row.data.point)));
+        return picked([&](const CRhinoPickContext& held) { return point_hit(held, place_of(list, evaluation, part, row.data.point)); });
     case RasmRhinoPrimitiveKindSector:
     case RasmRhinoPrimitiveKindPath:
     case RasmRhinoPrimitiveKindRuler:
     case RasmRhinoPrimitiveKindShape:
-        return scaled(traced);
+        return picked(traced);
     case RasmRhinoPrimitiveKindLabel:
-        return std::ranges::fold_left(
-            evaluation.candidates | std::views::filter([primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.accepted; }),
-            std::optional<double>{},
-            [&](std::optional<double> nearest, const Candidate& candidate) {
-                return nearer(nearest,
-                              reached(ON_4fRect{static_cast<float>(candidate.min.x), static_cast<float>(candidate.min.y), static_cast<float>(candidate.max.x), static_cast<float>(candidate.max.y)}));
-            });
+        return std::ranges::fold_left(evaluation.candidates
+                                          | std::views::filter([primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.accepted; }),
+                                      std::optional<double>{},
+                                      [&](std::optional<double> nearest, const Candidate& candidate) { return nearer(nearest, reached(candidate.min, candidate.max)); });
     case RasmRhinoPrimitiveKindImage: {
         ON_Xform screen;
-        const ON_3dPoint at = viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? screen * (placed * place_of(list, evaluation, part, row.data.image.at)) : ON_3dPoint::UnsetPoint;
+        const ON_3dPoint at = viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? screen * (placement.sized * place_of(list, evaluation, part, row.data.image.at)) : ON_3dPoint::UnsetPoint;
         const double half_width = 0.5 * static_cast<double>(row.data.image.size.width) * evaluation.dpi;
         const double half_height = 0.5 * static_cast<double>(row.data.image.size.height) * evaluation.dpi;
-        return at.IsValid()
-                   ? reached(ON_4fRect{static_cast<float>(at.x - half_width), static_cast<float>(at.y - half_height), static_cast<float>(at.x + half_width), static_cast<float>(at.y + half_height)})
-                   : std::nullopt;
+        return at.IsValid() ? reached(ON_2dPoint{at.x - half_width, at.y - half_height}, ON_2dPoint{at.x + half_width, at.y + half_height}) : std::nullopt;
     }
-    case RasmRhinoPrimitiveKindObject: {
-        CRhinoObjRefArray picked;
-        return object_of(document_of(evaluation), row.data.object).and_then([&](const CRhinoObject& object) { return object.Pick(context, picked) > 0 ? std::optional{0.0} : std::nullopt; });
-    }
+    case RasmRhinoPrimitiveKindObject:
+        return picked([&](const CRhinoPickContext& held) {
+            CRhinoObjRefArray hits;
+            return object_of(document_of(evaluation), row.data.object).and_then([&](const CRhinoObject& object) { return object.Pick(held, hits) > 0 ? std::optional{0.0} : std::nullopt; });
+        });
     }
     __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
 }
