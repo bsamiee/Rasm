@@ -1,11 +1,12 @@
 import { posix } from 'node:path';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, type RawProjectGraphDependency } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
+import { PRESETS } from '@rasm/nx/cmake-presets';
 import { anchored, inferring, linking, LISTED, manifested } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Function, Record, Struct } from 'effect';
 import { memberProject, Options } from '#/targets';
-import { MANIFEST, PRESETS, REGISTRY, readTree } from '#/workspace';
+import { MANIFEST, REGISTRY, readTree } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

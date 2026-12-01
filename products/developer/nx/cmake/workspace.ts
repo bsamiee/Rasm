@@ -1,7 +1,5 @@
-import { type } from 'node:os';
-import { basename, delimiter, isAbsolute, join, posix, win32 } from 'node:path';
-import process from 'node:process';
-import { normalizePath } from '@nx/devkit';
+import { isAbsolute, join, posix, win32 } from 'node:path';
+import { defineMacros, expand, HOST, isRooted, locateVendorInputs, locateWith, MACRO, PRESETS, Vendor } from '@rasm/nx/cmake-presets';
 import { above, below, inside } from '@rasm/nx/inference';
 import { Array, Boolean, Cause, Combiner, Effect, Equal, FileSystem, Function, Graph, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, SemVer, Struct } from 'effect';
 
@@ -14,10 +12,8 @@ type Condition = (typeof comparisons)[number]['Type'] | { readonly type: 'anyOf'
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MANIFEST = 'CMakeLists.txt';
-const PRESETS = 'CMakePresets.json';
 const REGISTRY = { manifest: 'vcpkg.json', configuration: 'vcpkg-configuration.json' } as const;
 const REGISTRIES = new Set<string>(Record.values(REGISTRY));
-const VENDOR = 'rasm.dev/nx-cmake';
 const DEFINING = new Set(['add_library', 'add_executable', 'add_custom_target']);
 const RECORDING = new Map([
     ['function', 'endfunction'],
@@ -29,13 +25,11 @@ const ON = new Set(['1', 'Y', 'ON', 'YES', 'TRUE']);
 const TIDY = /^CMAKE_(?:C|CXX|OBJC|OBJCXX)_CLANG_TIDY$/u;
 const DISABLING = /^CMAKE_DISABLE_FIND_PACKAGE_(?<name>.+)$/u;
 const WORKING = '$env{PWD}';
-const MACRO = /\$(?<space>env|penv)?\{(?<name>\w+)\}/gu;
 const REFERENCE = /\$(?:ENV|CACHE)?\{/u;
 const ENVIRONMENT = /\$ENV\{(?<name>\w+)\}/gu;
 const HASHED = 'VCPKG_HASH_ADDITIONAL_FILES';
 const TOKEN = /#\[(?<comment>=*)\[[\s\S]*?\]\k<comment>\]|#[^\n]*|\[(?<bracket>=*)\[[\s\S]*?\]\k<bracket>\]|"(?<quoted>(?:\\[\s\S]|[^"\\])*)"|(?<head>[A-Za-z_]\w*)[ \t]*\(|[^\s()#"]+|[()]/gu;
 const SPENCER = /\\(?<escaped>[\s\S])|\[(?<members>\^?[\]-]?[^\]]*)\]|[{}\]]/gu;
-const HOST = { hostSystemName: process.platform === 'win32' ? 'Windows' : type(), pathListSep: delimiter };
 const SYSTEMS = {
     darwin: { hostSystemName: 'Darwin', pathListSep: posix.delimiter },
     linux: { hostSystemName: 'Linux', pathListSep: posix.delimiter },
@@ -62,7 +56,7 @@ const comparisons = [
 ] as const;
 const Condition: Schema.Codec<Condition> = Schema.Union([...comparisons, Schema.Struct({ type: Schema.Literal('anyOf'), ...aggregate }), Schema.Struct({ type: Schema.Literal('allOf'), ...aggregate }), Schema.Struct({ type: Schema.Literal('not'), condition: Schema.suspend((): Schema.Codec<Condition> => Condition) })]);
 class Presets extends Schema.Struct({
-    vendor: Schema.optionalKey(Schema.Struct({ [VENDOR]: Schema.optionalKey(Schema.Struct({ inputs: Schema.Record(Schema.String, Schema.Array(Schema.String)) })) })),
+    vendor: Schema.optionalKey(Vendor),
     configurePresets: Schema.Array(
         Schema.Struct({
             name: Schema.String,
@@ -126,15 +120,6 @@ const writeVersion = Effect.fnUntraced(function* (text: string, version: string,
     return `${text.slice(0, start)}${version}${text.slice(end)}`;
 });
 
-const expand = (named: Readonly<Record<string, string>>, environment: Readonly<Record<string, string>>) => (text: string) =>
-    text.replaceAll(MACRO, (macro, space: string | undefined, name: string): string =>
-        Match.value(space).pipe(
-            Match.when(Match.undefined, () => named[name] ?? macro),
-            Match.when('env', () => Option.match(Record.get(environment, name), { onNone: () => macro, onSome: expand(named, Record.remove(environment, name)) })),
-            Match.orElse(() => `$env{${name}}`),
-        ),
-    );
-
 const compile = Option.liftThrowable(
     (pattern: string) =>
         new RegExp(
@@ -184,8 +169,6 @@ const evaluate = (macros: (text: string) => string) => {
 };
 
 const step = (steps: Presets['workflowPresets'][number]['steps'], kind: string) => steps.find((each) => each.type === kind)?.name;
-
-const isRooted = (at: string) => isAbsolute(at) || at.search(MACRO) === 0;
 
 const isContained = (at: string) => at.search(MACRO) === -1 && !isAbsolute(at) && inside('.')(at);
 
@@ -252,12 +235,8 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
     const root = posix.dirname(presets);
     const source = join(workspaceRoot, root);
     const { vendor, configurePresets, packagePresets: packages, workflowPresets } = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, presets)), Schema.decodeEffect(Presets));
-    const defineMacros = (at: string, system: typeof HOST = HOST) => ({ sourceDir: at, sourceParentDir: `${at}/..`, sourceDirName: basename(source), fileDir: at, dollar: '$', ...system });
-    const locateWith = (macros: (at: string) => (text: string) => string) => (stated: string) => {
-        const at = macros('.')(stated);
-        return isRooted(at) ? at : posix.join(root, normalizePath(at));
-    };
-    const vendored = Record.map(vendor?.[VENDOR]?.inputs ?? {}, (stated) => stated.map(locateWith((at) => expand(defineMacros(at), {}))));
+    const [defineHere, locateHere] = [defineMacros(source), locateWith(root)];
+    const vendored = locateVendorInputs(vendor, root, source);
     const byName = new Map(configurePresets.map((preset) => [preset.name, preset] as const));
     const orphaned = Array.findFirst(configurePresets, ({ name, inherits = [] }) =>
         Option.map(
@@ -297,8 +276,8 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
             const chain = yield* Effect.mapError(Effect.fromNullishOr(chains.get(configure)), () => new Cause.UnknownError(configure, `${presets} lists workflow preset ${name} configuring through ${configure}, a configure preset it does not define, which cmake refuses`));
             const environment = Record.filter(INHERITED.combineAll(chain.map((preset) => preset.environment ?? {})), Predicate.isString);
             const variables = INHERITED.combineAll(chain.map(({ cacheVariables = {} }) => cacheVariables));
-            const macros = (at: string, system: typeof HOST = HOST) => expand({ ...defineMacros(at, system), presetName: configure, configurePresetName: configure, ...Record.getSomes({ generator: Array.findFirst(chain, (preset) => Option.fromUndefinedOr(preset.generator)) }) }, environment);
-            const locate = locateWith(macros);
+            const macros = (at: string, system: typeof HOST = HOST) => expand({ ...defineHere(at, system), presetName: configure, configurePresetName: configure, ...Record.getSomes({ generator: Array.findFirst(chain, (preset) => Option.fromUndefinedOr(preset.generator)) }) }, environment);
+            const locate = locateHere(macros);
             const tree = locate(
                 Option.getOrElse(
                     Array.findFirst(chain, ({ binaryDir }) => Option.fromUndefinedOr(binaryDir)),
@@ -428,4 +407,4 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { findVersion, isContained, isRooted, MACRO, MANIFEST, PRESETS, readTree, REGISTRY, type Tree, WORKING, type Workflow, writeVersion };
+export { findVersion, isContained, MANIFEST, readTree, REGISTRY, type Tree, WORKING, type Workflow, writeVersion };

@@ -2,10 +2,11 @@ import { posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type CreateNodesContext, normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs, quoteShellArg } from '@nx/devkit/internal';
+import { isRooted, MACRO, PRESETS } from '@rasm/nx/cmake-presets';
 import { above, type Anchor, EXECUTORS, inside, LISTED, PLATFORM, projected, resolveProviders, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
 import { Array, Filter, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
-import { isContained, isRooted, MACRO, PRESETS, REGISTRY, type Tree, WORKING, type Workflow } from '#/workspace';
+import { isContained, REGISTRY, type Tree, WORKING, type Workflow } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

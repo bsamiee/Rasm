@@ -1,7 +1,7 @@
 {
     "name": "@rasm/nx",
     "version": "0.1.0",
-    "description": "Nx plugin authoring over Effect: inferred target aggregation and caching, executor and batch runners, release delivery, project graph task rows, and the clean, attach, publish, and upgrade executors every plugin names",
+    "description": "Nx plugin authoring over Effect: inferred target aggregation and caching, CMake preset macro expansion and vendor inputs, executor and batch runners, release delivery, project graph task rows, and the clean, attach, publish, and upgrade executors every plugin names",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -22,6 +22,7 @@
         "#/*.json": "./*.json"
     },
     "exports": {
+        "./cmake-presets": "./cmake-presets.ts",
         "./inference": "./inference.ts",
         "./project-graph": "./project-graph.ts",
         "./release": "./release.ts",
@@ -39,6 +40,7 @@
             "#/*.json": "./*.json"
         },
         "exports": {
+            "./cmake-presets": "./dist/cmake-presets.js",
             "./inference": "./dist/inference.js",
             "./project-graph": "./dist/project-graph.js",
             "./release": "./dist/release.js",

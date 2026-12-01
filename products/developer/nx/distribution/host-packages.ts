@@ -1,12 +1,13 @@
 import { hash } from 'node:crypto';
 import { constants, openAsBlob } from 'node:fs';
 import { basename, dirname, posix } from 'node:path';
-import { arch, platform } from 'node:process';
+import { arch, env, platform } from 'node:process';
 import { patch } from '@decimalturn/toml-patch';
 import type { ExecutorContext } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
+import { expand, locateVendorInputs, PRESETS, Vendor } from '@rasm/nx/cmake-presets';
 import { below, line, PLATFORM } from '@rasm/nx/inference';
-import { credentialed, installed, packaged } from '@rasm/nx/release';
+import { installed, packaged } from '@rasm/nx/release';
 import { spawned, toml } from '@rasm/nx/runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/packaging';
@@ -84,7 +85,6 @@ const BUILDER = [...PYTHON, `import os, runpy, shutil, sys; sys.argv[0] = ${LOCA
 const BLENDER: Partial<Record<NodeJS.Platform, string>> = { darwin: 'macos', linux: 'linux', win32: 'windows' };
 const YAK: Readonly<Record<string, string>> = { darwin: 'mac', win32: 'win' };
 const TAG = /-(?:rh(?<major>\d+)_(?<minor>\d+)|any)-(?<platform>mac|win|any)\.yak$/iu;
-const PRESETS = { file: 'CMakePresets.json', vendor: 'rasm.dev/nx-cmake', macro: /\$p?env\{(?<name>\w+)\}/gu } as const;
 const NATIVE = { release: /^#define VERSION_WITH_PERIODS (?<major>\d+)\.(?<minor>\d+)\./mu, linked: /^\t(?<name>.+) \(compatibility version [^)]*\)$/gmu } as const;
 const ANALYSIS = ['-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] as const;
 const FOLDERS = { build: 'package', test: 'report', pack: 'archive' } as const;
@@ -100,7 +100,7 @@ const Listed = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.Str
 const Yak = Schema.Struct({ name: Schema.String, version: Schema.String, authors: Schema.Array(Schema.String), description: Schema.String });
 const Pushed = Schema.Struct({ distributions: Schema.Array(Schema.Struct({ filename: Schema.String })) });
 const Release = Schema.Struct({ major: Schema.FiniteFromString, minor: Schema.FiniteFromString });
-const Presets = Schema.fromJsonString(Schema.Struct({ vendor: Schema.optionalKey(Schema.Struct({ [PRESETS.vendor]: Schema.optionalKey(Schema.Struct({ inputs: Schema.Record(Schema.String, Schema.Array(Schema.String)) })) })) }));
+const Presets = Schema.fromJsonString(Schema.Struct({ vendor: Schema.optionalKey(Vendor) }));
 const Stub = Schema.fromJsonString(Schema.Struct({ main_library: Schema.Struct({ install_names: Schema.Array(Schema.Struct({ name: Schema.String })) }) }));
 const Chrome = Schema.fromJsonString(Schema.Struct({ manifest_version: Schema.Literal(3), version: Schema.String, key: Schema.optionalKey(Schema.Uint8ArrayFromBase64) }));
 const Claude = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }));
@@ -133,22 +133,6 @@ const tagged = ({ major, minor }: SemVer.SemVer) => `rh${major}_${minor}`;
 
 const older = (name: string, wanted: Option.Option<SemVer.SemVer>) => Option.filter(wanted, (release) => Option.match(versioned(name, TAG), { onNone: () => true, onSome: SemVer.isLessThan(release) }));
 
-const expanded = Effect.fnUntraced(function* (text: string) {
-    const names = Array.dedupe(
-        text
-            .matchAll(PRESETS.macro)
-            .flatMap(({ groups }) => Array.fromNullishOr(groups?.['name']))
-            .toArray(),
-    );
-    const values = yield* Effect.forEach(names, (name) =>
-        Effect.map(
-            credentialed(name),
-            Option.map((value) => [name, value] as const),
-        ),
-    );
-    return Option.match(Option.map(Option.all(values), Record.fromEntries), { onNone: () => Result.failVoid, onSome: (named) => Result.succeed(text.replaceAll(PRESETS.macro, (_, name: string) => named[name] ?? '')) });
-});
-
 const stubbed = Effect.fnUntraced(function* (version: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const lib = path.join(path.dirname(version), 'lib');
@@ -164,11 +148,14 @@ const stubbed = Effect.fnUntraced(function* (version: string) {
 const required = Effect.fnUntraced(function* (workspace: string, files: readonly string[]) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const { vendor } = yield* Effect.flatMap(
-        Effect.catchReason(fs.readFileString(path.join(workspace, PRESETS.file)), 'PlatformError', 'NotFound', () => Effect.succeed('{}')),
+        Effect.catchReason(fs.readFileString(path.join(workspace, PRESETS)), 'PlatformError', 'NotFound', () => Effect.succeed('{}')),
         Schema.decodeEffect(Presets),
     );
-    const versions = yield* Effect.filterMapEffect(Record.values(vendor?.[PRESETS.vendor]?.inputs ?? {}).flat(), expanded);
-    const sdks = (yield* Effect.forEach(versions, (version) => stubbed(path.resolve(workspace, version)))).filter(({ names }) => Array.isReadonlyArrayNonEmpty(names));
+    const environment = yield* Effect.sync(() => Record.filter(env, Predicate.isString));
+    const versions = Record.values(locateVendorInputs(vendor, '.', workspace))
+        .flat()
+        .map((stated) => path.resolve(workspace, expand({}, environment)(stated)));
+    const sdks = (yield* Effect.forEach(versions, stubbed)).filter(({ names }) => Array.isReadonlyArrayNonEmpty(names));
     const linked = Array.isReadonlyArrayNonEmpty(sdks) && Array.isReadonlyArrayNonEmpty(files) ? yield* Effect.map(spawned(['otool', '-L', ...files]), (printed) => new Set(printed.matchAll(NATIVE.linked).flatMap(({ groups }) => Array.fromNullishOr(groups?.['name'])))) : new Set<string>();
     return yield* Option.match(
         Array.findFirst(sdks, ({ names }) => names.some((name) => linked.has(name))),
@@ -398,8 +385,7 @@ const HOSTS: readonly Host[] = [
                 const wanted = yield* required(workspace, yield* extracted(at));
                 yield* Option.match(older(basename(at), wanted), {
                     onNone: () => Effect.void,
-                    onSome: (release) =>
-                        new Cause.UnknownError(release, `${at} carries a distribution tag older than ${tagged(release)}, the Rhino release of the C++ SDK its native libraries link, so earlier releases would install a package they cannot load; pack it again where the SDK ${PRESETS.file} names is installed`),
+                    onSome: (release) => new Cause.UnknownError(release, `${at} carries a distribution tag older than ${tagged(release)}, the Rhino release of the C++ SDK its native libraries link, so earlier releases would install a package they cannot load; pack it again where the SDK ${PRESETS} names is installed`),
                 });
                 yield* spawned(['yak', 'push', at, '--source', store, ...words], { env: { [CREDENTIALS.yak]: token } });
                 return Option.none<string>();
