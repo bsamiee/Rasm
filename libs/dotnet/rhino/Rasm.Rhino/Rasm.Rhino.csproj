@@ -113,7 +113,7 @@
         <_FaceType Include="Point2f;Interval;Line;Plane;Circle;Arc;Ellipse;Sphere;Cylinder" Face="%(Identity)" />
         <_FaceType Include="System.Drawing.Point" Face="ScreenPoint" />
         <_FaceType Include="System.Drawing.Rectangle" Face="ViewportRectangle" />
-        <_FaceFlags Include="Headless;Pick;Grip;DirectionGrip;RotationGrip;TextBox;UserInterface;UserInterfaceState" />
+        <_FaceFlags Include="Headless;Pick;Grip;DirectionGrip;RotationGrip;TextBox;UserInterface;UserInterfaceState;Frame" />
         <_NativeMethodsTool Include="mise current dotnet:ClangSharpPInvokeGenerator;clang++ -dumpversion" />
         <NxRuntimeInput Include="@(_NativeMethodsTool)" />
     </ItemGroup>
