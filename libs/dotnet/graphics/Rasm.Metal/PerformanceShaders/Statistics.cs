@@ -68,7 +68,7 @@ internal static class Statistics {
     // --- [EXTENT]
 
     internal static PixelExtent Extent(Measurement measurement, PixelExtent source) =>
-        measurement.Switch<PixelExtent, PixelExtent>(source,
+        measurement.Switch(source,
             luminance: static (_, _) => Texel,
             percentiles: static (_, _) => Bounds,
             metering: static (_, _) => Texel,
@@ -81,7 +81,7 @@ internal static class Statistics {
             temperature: static (_, _) => Texel);
 
     private static PixelExtent Plot(Scope kind, PixelExtent source) =>
-        kind.Switch<PixelExtent, PixelExtent>(source,
+        kind.Switch(source,
             histogram: static (_, histogram) => Strip(histogram.Bins, 1),
             waveform: static (extent, waveform) => Strip(int.Min(waveform.Plot.Width, extent.Width), waveform.Plot.Height),
             vectorscope: static (_, vectorscope) => vectorscope.Plot,
@@ -118,7 +118,7 @@ internal static class Statistics {
                 from clustered in Cluster(target, Region(target.Extent, palette.Region), Clusters(palette.Size))
                 select clustered,
             lighting: Light,
-            patches: static (target, patches) => patches.Placement.Switch<Target, IO<Unit>>(target,
+            patches: static (target, patches) => patches.Placement.Switch(target,
                 flat: static (held, flat) => held.Dispatch(Patches(flat), [held.Source]),
                 latLong: static (held, latLong) => Viewed(held, latLong)),
             comparison: static (target, comparison) =>

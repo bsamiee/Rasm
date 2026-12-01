@@ -112,7 +112,7 @@ internal sealed record ToneLattice(PixelExtent Extent, int Pitch, int Slices) : 
         graph.Reshape(
             graph.Broadcast(
                 graph.Reshape(
-                    graph.Values<int>([.. Enumerable.Range(0, axis is 0 ? Extent.Height : Extent.Width).Select(at => at / Pitch)], MPSDataType.Int32),
+                    graph.Values([.. Enumerable.Range(0, axis is 0 ? Extent.Height : Extent.Width).Select(at => at / Pitch)], MPSDataType.Int32),
                     [axis is 0 ? Extent.Height : 1, axis is 0 ? 1 : Extent.Width], name: null),
                 [Extent.Height, Extent.Width], name: null),
             [Extent.Width * Extent.Height], name: null);

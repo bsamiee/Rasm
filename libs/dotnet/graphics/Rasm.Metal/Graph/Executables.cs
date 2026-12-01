@@ -152,7 +152,7 @@ internal static class Tensors {
                 graph.Positions(margins.Top, extent.Height, margins.Bottom, wrap), 1, 0, name: null);
 
         private MPSGraphTensor Positions(int before, int size, int after, Func<int, int, int> wrap) =>
-            graph.Values<int>([.. Enumerable.Range(-before, before + size + after).Select(at => wrap(at, size))], MPSDataType.Int32);
+            graph.Values([.. Enumerable.Range(-before, before + size + after).Select(at => wrap(at, size))], MPSDataType.Int32);
     }
 
     private static int Cycled(int at, int period) => ((at % period) + period) % period;

@@ -119,7 +119,7 @@ internal static class Plan {
     // --- [LOWERING]
 
     internal static Work Lowering(PixelPass pass) =>
-        pass.Switch<Work>(
+        pass.Switch(
             frame: static _ => new Work.Frame(),
             guide: static guide => new Work.Guide(guide.Role),
             image: static image => Lowering(Resolved(image)),
@@ -134,7 +134,7 @@ internal static class Plan {
             convolved: static convolved => new Work.Convolved(convolved),
             composited: static composited => new Work.Library(Calls.Composited(composited), [composited.Backdrop, composited.Layer], None),
             measured: static measured => new Work.Measured(Unpremultiplied(measured.Input), Compared(measured.Measurement)),
-            quantized: static quantized => quantized.Scheme.Switch<PixelPass.Quantized, Work>(quantized,
+            quantized: static quantized => quantized.Scheme.Switch(quantized,
                 uniform: static (owner, uniform) => uniform.Method.Pattern.Match<Work>(
                     Left: _ => new Work.Program(owner.Input, Straight([Calls.Uniform(uniform)])),
                     Right: _ => new Work.Library(Calls.Uniform(uniform), [owner.Input], None)),

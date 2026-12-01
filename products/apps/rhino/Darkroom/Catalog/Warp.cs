@@ -97,7 +97,7 @@ internal sealed record MapDisplacement(ShortSideLength Softness, Vector2 Amount,
     public Option<ShortSideLength> TileSize { get; init; }
 
     public static Fin<Option<PixelPass>> Pass(MapDisplacement state, PixelPass input, PassContext context) =>
-        state.Reading.Match<Fin<Option<PixelPass>>>(
+        state.Reading.Match(
             Some: reading => state.Amount == Vector2.Zero ? Option<PixelPass>.None
                 : from map in state.Source.Traverse(static path => Maps.Read(path).RunSafe()).As()
                   select Some(reading.Pass(

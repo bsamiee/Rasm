@@ -58,7 +58,7 @@ public sealed class PassEncoder {
     // --- [FRAMES]
 
     public static IO<PassEncoder> For(IMTLDevice device) =>
-        IO.lift(() => Encoders.Find(device.RegistryId).Match<Fin<PassEncoder>>(
+        IO.lift(() => Encoders.Find(device.RegistryId).Match(
             Some: static encoder => encoder,
             None: () => Optional(device.CreateCommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)).Map(queue => Encoders.FindOrAdd(device.RegistryId, new PassEncoder(device, queue)))));
 
@@ -251,7 +251,7 @@ internal sealed class CommandScope {
         select placed;
 
     private IO<MPSImage> Encoded(Node node, int stage, Option<Output> output) =>
-        node.Work.Switch<IO<MPSImage>>(
+        node.Work.Switch(
             frame: _ => Bound(frame.Map(static bound => new MPSImage(bound.Read, 4)), nameof(Work.Frame), output),
             guide: guide => Bound(frame.Bind(bound => bound.Guides.TryGetValue(guide.Role, out IMTLTexture? texture) ? Some(texture) : None).Map(static texture => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float ? 1u : 4u)), guide.Role, output),
             data: data => Uploaded(data.Source).Bind(texture => Placed(new MPSImage(texture, 4), output)),
@@ -396,7 +396,7 @@ internal sealed class CommandScope {
         IO.lift(() => lease.Found(key)).Bind(found => found.Match(Some: static texture => IO.pure(texture), None: () => made.Map(texture => lease.Made(key, texture))));
 
     private IO<IMTLTexture> Uploaded(ImageSource source) =>
-        source.Switch<IO<IMTLTexture>>(
+        source.Switch(
             frame: held => Content(new TextureKey(typeof(ImageSource.Frame), Textures.Digest(held.Data)), IO.lift(() => encoder.Textures.Uploaded(held.Data))),
             file: file =>
                 from written in IO.lift(() => File.GetLastWriteTimeUtc(file.Path))

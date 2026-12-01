@@ -67,7 +67,7 @@ internal sealed record CrtDisplay(
 
     public static Fin<Option<PixelPass>> Pass(CrtDisplay state, PixelPass input, PassContext context) =>
         !state.Lit && state.Glow.IsNone && state.Curvature is 0f ? Option<PixelPass>.None
-            : from glowed in state.Glow.Match<Fin<PixelPass>>(
+            : from glowed in state.Glow.Match(
                   Some: glow => Video.Halation(state.Collapsed(input, context), Lobes(glow.Pixels(context.Extent))),
                   None: () => state.Collapsed(input, context))
               let rastered = state.Lit ? state.Rastered(glowed, context) : glowed
@@ -184,7 +184,7 @@ internal sealed record AnalogVideo(
                 from ring in sigma > 0d && Ringing is not 0f
                     ? Rows(Derivative(band, [1f, -2f, 1f]), Video.Echo(0d, (double)RingingDelay * extent.ShortSide, 1f)).Map(static echoed => Some(echoed))
                     : Option<PixelPass>.None
-                from smeared in Smear.Filter(_ => SmearMix is not 0f).Match<Fin<PixelPass>>(
+                from smeared in Smear.Filter(_ => SmearMix is not 0f).Match(
                     Some: smear => smear.Pixels(extent) switch { var spread => Rows(band, Video.Echo(spread, spread, SmearMix)) },
                     None: () => band)
                 let relief = sigma > 0d && Emboss is not 0f ? Some(Derivative(band, [-1f, 0f, 1f])) : None
@@ -195,12 +195,12 @@ internal sealed record AnalogVideo(
         };
 
     private Fin<PixelPass> Chroma(PixelPass signal, PixelExtent extent) =>
-        from coarse in ChromaPitch.Map(pitch => pitch.Pixels(extent)).Filter(static pitch => pitch > 1d).Match<Fin<PixelPass>>(
+        from coarse in ChromaPitch.Map(pitch => pitch.Pixels(extent)).Filter(static pitch => pitch > 1d).Match(
             Some: pitch => new CellGrid(long.Max(1L, (long)double.Round(extent.Width / pitch, MidpointRounding.ToEven)), extent.Height).Means(signal)
                 .Map(PixelPass (cells) => new PixelPass.Filtered(cells, new ImageFilter.Scale(extent, Sampling.Linear))),
             None: () => signal)
-        from across in ChromaBandwidth.Match<Fin<PixelPass>>(Some: band => Rows(coarse, Gaussian.Kernel(band.Pixels(extent))), None: () => coarse)
-        from down in ChromaVertical.Match<Fin<PixelPass>>(
+        from across in ChromaBandwidth.Match(Some: band => Rows(coarse, Gaussian.Kernel(band.Pixels(extent))), None: () => coarse)
+        from down in ChromaVertical.Match(
             Some: band => Gaussian.Kernel(band.Pixels(extent)).Map(PixelPass (taps) => new PixelPass.Filtered(across, new ImageFilter.Separable([1d], taps, WrapMode.Clamp))),
             None: () => across)
         from delayed in ChromaDelay is 0f ? down : Rows(down, Video.Echo(0d, (double)ChromaDelay * extent.ShortSide, 1f))

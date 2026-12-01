@@ -80,7 +80,7 @@ internal sealed record Visit(PixelPass Self, Func<PixelPass, UInt128> Pass, Func
             ReadOnlyMemory2D<float> grid => Wrote(toSeq(Range(0, grid.Height)).Fold(digest.Integer(grid.Height).Integer(grid.Width), (written, row) => written.Bytes(MemoryMarshal.AsBytes(grid.Span.GetRowSpan(row))))),
             Delegate => throw new NotSupportedException(shape.Type.FullName),
             _ when shape.Singletons.TryGetValue(value, out string? named) => Wrote(digest.Text(named)),
-            Thinktecture.IConvertible<string> text => Wrote(digest.Text(text.ToValue())),
+            IConvertible<string> text => Wrote(digest.Text(text.ToValue())),
             IEnumerable items when shape.Unordered => Ordered(digest, toSeq(items.Cast<object?>()).Map(Child).Strict()),
             IEnumerable items when shape.Enumerated => toSeq(items.Cast<object?>()).Strict() switch { var listed => listed.Fold(Wrote(digest.Integer(listed.Count)), (edges, item) => edges + Appended(digest, item)) },
             _ when shape.Type.IsValueType => Fields(digest, value, shape),
