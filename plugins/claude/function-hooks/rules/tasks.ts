@@ -1,12 +1,12 @@
 import type { Call as Judged, Table, Verdict } from '@rasm/agent-policy/policy';
 import { Call } from '@rasm/agent-report';
 import { tasks as projectGraph } from '@rasm/nx/project-graph';
-import type { Shell } from '@rasm/shell';
-import type { Dialect } from '@rasm/shell/dialect';
+import { Shell } from '@rasm/shell';
+import { type Dialect, posix } from '@rasm/shell/dialect';
 import type { Invocation } from '@rasm/shell/invocation';
-import { Array, Config, Effect, Equal, FileSystem, Function, Match, Option, Path, Predicate, Record, Schema, String } from 'effect';
+import { Array, Cache, Config, Effect, Equal, FileSystem, Function, Match, Option, Path, Predicate, Record, Schema, String } from 'effect';
 import { CommandLine } from 'effect/process';
-import type { Word } from 'sh-syntax';
+import type { CallExpr, Word } from 'sh-syntax';
 import { covers, execute } from '#/rules/rule';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,6 +23,7 @@ const BOUNDED_PROGRAMS: ReadonlySet<string> = new Set([...LAUNCHER_PROGRAMS, 'ti
 const CONTAINER = /^--?(?:workspace|project)(?:=|$)/u;
 const CONTAINERS = ['-workspace', '-project'];
 const PLAIN_WORD = /^[\w./:@%+=,-]+$/u;
+const RUN_COMMANDS_SHELL = posix('sh', {});
 const finiteVerbs: ReadonlySet<string> = new Set(['sync', 'sync:check', 'conformance:check']);
 const stackOperations: Readonly<Record<string, { readonly aggregate: string; readonly args: readonly string[]; readonly applies: boolean }>> = {
     up: { aggregate: 'deploy', args: [], applies: true },
@@ -97,23 +98,37 @@ const collectLines = (options: unknown): readonly (readonly string[])[] =>
         Match.orElse(() => []),
     );
 const helpsOf = (row: Row) => {
-    const commands = collectLines(row.options);
     const help = Option.filter(
         Option.map(row.help, (command) => command.split(' ')),
         (words) => Option.isNone(row.configuration) && words.every((word) => PLAIN_WORD.test(word)),
     );
     return Option.getOrElse(help, Array.empty<string>).flatMap((program, at, words) => {
-        const stated = words.slice(at + 1).filter((word) => !word.startsWith('-'));
-        const found = commands.flatMap((line) => {
-            const index = line.findIndex((word) => word === program || word === stated[0]);
-            return index === -1 ? [] : [new Set(line.slice(line[index] === program ? index + 1 : index))];
-        });
-        const lines = Array.isReadonlyArrayEmpty(found) ? [new Set<string>()] : found;
-        const configured = lines.reduce((all, line) => all.union(line), new Set<string>());
-        return LAUNCHERS.has(words.slice(0, at).join(' ')) ? [{ row, program, stated: stated.join(' '), lines, configured }] : [];
+        const named = words.slice(at + 1).filter((word) => !word.startsWith('-'));
+        return LAUNCHERS.has(words.slice(0, at).join(' ')) ? [{ row, program, named, stated: named.join(' ') }] : [];
     });
 };
 const listHelps = Function.memoize((rows: Graph['tasks']) => Array.fromIterable(rows.values()).flatMap(helpsOf));
+const readWords = Effect.runSync(
+    Cache.makeWith(
+        Effect.fnUntraced(function* (line: string) {
+            const script = yield* Shell.use((shell) => shell.read(line, { dialect: RUN_COMMANDS_SHELL }));
+            return script.tree.links
+                .keys()
+                .filter((node): node is CallExpr => node.type === 'CallExpr')
+                .map(({ args }) => args.map((word) => script.expanded(word)))
+                .toArray();
+        }),
+        { capacity: Number.POSITIVE_INFINITY, requireServicesAt: 'lookup' },
+    ),
+);
+const readHelp = Effect.fnUntraced(function* (help: ReturnType<typeof helpsOf>[number]) {
+    const { row, program, named } = help;
+    const commands = row.runs._tag === 'Commands' ? (yield* Effect.forEach(row.runs.lines, (line) => Cache.get(readWords, line))).flat() : collectLines(row.options).map(Array.map(Option.some));
+    const isNamed = (word: Option.Option<string>) => Option.contains(word, program) || Option.exists(Array.head(named), (first) => Option.contains(word, first));
+    const found = commands.flatMap((line) => Option.toArray(Option.map(Array.findFirstIndex(line, isNamed), (index) => line.slice(Option.contains(line[index] ?? Option.none(), program) ? index + 1 : index))));
+    const lines = Array.isReadonlyArrayEmpty(found) ? [new Set<string>()] : found.flatMap((line) => Option.toArray(Option.map(Option.all(line), (words) => new Set(words))));
+    return { ...help, lines, configured: lines.reduce((all, line) => all.union(line), new Set<string>()) };
+});
 const locate = Effect.fnUntraced(function* (words: Invocation['words'], cwd: string, root: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     return yield* Effect.forEach(
@@ -155,7 +170,10 @@ const route = Effect.fnUntraced(function* (invocation: Invocation, graph: Graph,
     const files = Array.getSomes(operands.map(({ file }) => file));
     const paths = [...files, ...flags.flatMap(({ paths: given }) => given)];
     const stated = [...invocation.path, ...operands.flatMap(({ word, file }) => (Option.isSome(file) ? [] : Option.toArray(word.text)))].join(' ');
-    const helps = listHelps(graph.tasks).filter((help) => invocation.runs(help.program) && help.stated === stated);
+    const helps = yield* Effect.forEach(
+        listHelps(graph.tasks).filter((help) => invocation.runs(help.program) && help.stated === stated),
+        readHelp,
+    );
     const direct = Array.dedupe((Array.isReadonlyArrayEmpty(paths) ? [cwd] : paths).flatMap((at) => Option.toArray(graph.owner(at))));
     const below = Array.isReadonlyArrayEmpty(paths) && !helps.some(({ row }) => row.cached && direct.includes(row.project)) ? Array.dedupe(helps.filter(({ row }) => row.cached && covers(path, cwd, path.join(graph.root, row.root))).map(({ row }) => row.project)) : [];
     const widened = Array.isReadonlyArrayNonEmpty(below);
@@ -164,12 +182,14 @@ const route = Effect.fnUntraced(function* (invocation: Invocation, graph: Graph,
     const asked = new Set(flags.flatMap(({ spelling }) => Option.toArray(spelling)));
     const written = new Set(flags.flatMap(({ words }) => words));
     const known = flags.every((flag) => flag.known) && operands.every(({ word }) => Option.isSome(word.text));
+    const namedIn = (folder: string) => new Set([...written, ...stated.split(' '), ...files.map((file) => path.relative(folder, file) || '.')]);
     const fits = (help: (typeof peers)[number]) => {
         const others = peers.filter(({ row }) => row.project === help.row.project && row.target !== help.row.target);
         const folder = folderOf(graph, path, help.row);
+        const named = namedIn(folder);
         const consumed = flags.filter(({ words }) => !words.every((word) => help.configured.has(word))).every(({ paths: given }) => given.every((file) => file === folder || file === path.join(graph.root, help.row.root) || help.configured.has(path.relative(folder, file))));
         const excluded = [...asked].some((word) => !help.configured.has(word) && others.some(({ configured }) => configured.has(word)));
-        const same = help.lines.some((line) => [...line].every((word) => !word.startsWith('-') || written.has(word)));
+        const same = help.lines.some((line) => line.isSubsetOf(named));
         const differs = flags.some(({ words, paths: given }) => Array.isReadonlyArrayEmpty(given) && Array.take(words, 1).some((word) => help.configured.has(word)) && !words.every((word) => help.configured.has(word)));
         return help.row.cached && known && consumed && !excluded && !differs && same;
     };
@@ -178,7 +198,7 @@ const route = Effect.fnUntraced(function* (invocation: Invocation, graph: Graph,
     const absorbed = Array.match(fit, { onEmpty: () => new Set<string>(), onNonEmpty: ([first, ...others]) => others.reduce((common, { configured }) => common.intersection(configured), first.configured) });
     const owned = owners.map((owner) => [owner, rows.filter(({ project }) => project === owner)] as const);
     const picks = owned.flatMap(([, own]) => (own.length === 1 ? own : []));
-    const inner = files.filter((file) => !picks.some(({ root }) => file === path.join(graph.root, root)));
+    const inner = files.filter((file) => !picks.some((pick) => file === path.join(graph.root, pick.root) || absorbed.has(path.relative(folderOf(graph, path, pick), file) || '.')));
     const forwarded = [...flags.flatMap(({ words, paths: given }) => (Array.isReadonlyArrayNonEmpty(given) ? [] : words)).filter((word) => !absorbed.has(word)), ...Array.take(picks, 1).flatMap((pick) => inner.map((file) => path.relative(folderOf(graph, path, pick), file) || '.'))];
     const narrowed = Array.isReadonlyArrayNonEmpty(inner) && (picks.length !== 1 || widened);
     const ready = Option.filter(
