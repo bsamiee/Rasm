@@ -7,6 +7,9 @@ C++ packages, their CMake tree, and the native bindings built from them.
 Root `CMakeLists.txt` adds every package and suite to one tree:
 - Root adds each outermost `CMakeLists.txt` under `libs/cpp/*` and `libs/cpp/*/*`, then each suite under `tests/libs/cpp/*` and `tests/libs/cpp/*/*`, with testing enabled in every preset
 - `CMAKE_MODULE_PATH` holds `.config/cmake` and `tests/support/cpp`, and `CMAKE_PROJECT_INCLUDE` runs `package.cmake` after each `project()`
+- `CMAKE_PREFIX_PATH` holds `.config/cmake`, where `find_package` reads the config package of an SDK no vcpkg port provides
+- Header file sets take base directory `libs/cpp`, so an include names its file's path there, in the tree and installed alike (`"rhino/runtime/runtime.h"`)
+- Include folder `libs/cpp` also serves packages a target links no library of, which the link refuses
 - `CMAKE_COMPILE_WARNING_AS_ERROR` fails each build on any warning, and `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a link item naming no target
 - `tests` joins `VCPKG_MANIFEST_FEATURES` before `project()` wherever `Catch2` stays enabled
 - Root configure depends on `.config/cmake/triplets/llvm.cmake`, which the `xcode` and `unreal` triplets include
@@ -64,10 +67,12 @@ Each family builds what its toolchain serves:
 - `xcode` and `unreal` set `CMAKE_DISABLE_FIND_PACKAGE_Catch2`, so Catch2 suites build in `llvm` alone, and `xcode` runs the consumer test of a package requiring `rhino_sdk_cpp`
 - `tree` sets `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, in code `llvm` alone builds
 - `tidy` sets `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS`, and `package.cmake` adds `<target>_verify_header_sets` to `all`, so `lint` and `xcode-lint` compile each header of a member's file sets alone
+- C faces state source property `LANGUAGE` `C`, so verification compiles each as C17 (`CMAKE_C_STANDARD` of `tree`) and units include it as Objective-C++
+- `package.cmake` turns `-Wnullability-extension` off for C in verification builds alone, as C calls the nullability qualifiers of a face an extension
 - `package.cmake` makes each member source depend on the clang-tidy program and `--config-file` its launcher names, so a config or tool change lints every unit again
 - Members take `package.cmake`'s warning set as target options, so a member's CMake names no warning flag
 - `package.cmake` exports the prefix `rasm_` from each shared member, through the version script `exports.map` it writes on Linux
-- `.clangd` reads database `.artifacts/cmake/default` for `libs/cpp` and `tests/libs/cpp` and `.artifacts/cmake/xcode` for `libs/cpp/rhino`, whose `.hpp` headers parse as Objective-C++
+- `.clangd` reads database `.artifacts/cmake/default` for `libs/cpp` and `tests/libs/cpp` and `.artifacts/cmake/xcode` for `libs/cpp/rhino`, whose `.hpp` headers parse as Objective-C++ and whose faces parse as C17
 - `.clangd` parses Metal files as C++17 and reports none of their diagnostics
 
 ## [03]-[TOOLCHAINS]
@@ -84,8 +89,10 @@ Toolchain files decide the compiler and standard library of a family's members, 
 
 ## [04]-[RHINO_SDK]
 
-mise installs the newest `rhino_sdk_cpp` tag through row `http:rhino-sdk-cpp` at `RHINO_SDK_CPP_ROOT`, and `.config/cmake/Findrhino_sdk_cpp.cmake` reads it there:
-- Every search passes `PATHS ENV RHINO_SDK_CPP_ROOT NO_DEFAULT_PATH`, so no other SDK install mixes in, and `rhino_sdk_cpp_VERSION` comes from `Version.h`
+mise installs the newest `rhino_sdk_cpp` tag through row `http:rhino-sdk-cpp` at `RHINO_SDK_CPP_ROOT`, and config package `.config/cmake/rhino_sdk_cpp-config.cmake` reads it there:
+- Every search passes `PATHS ENV RHINO_SDK_CPP_ROOT NO_DEFAULT_PATH`, so no other SDK install mixes in
+- `rhino_sdk_cpp-config-version.cmake` reads the version from `Version.h` and accepts a requested version up to it, as Rhino loads plug-ins of its own service release or an older one
+- Both files set policy version 4.5, and the config keeps scratch names in `block()`, as `rasm-rhino` installs both and a consumer's configure runs them
 - `rhino_sdk_cpp::RhCore`, `::OpenNURBS`, and `::RhMaterialEditor` are the imported targets of `lib/`, and `rasm-rhino` links each
 - `rhino_sdk_cpp::RhCore` gives `OBJCXX` units the settings of `Base.xcconfig`, defines of `Debug.xcconfig` under `Debug` and of `Release.xcconfig` elsewhere, and the SDK's precompiled headers
 - Each xcconfig file and `Version.h` join `CMAKE_CONFIGURE_DEPENDS`, so an SDK release configures the tree again
@@ -101,9 +108,14 @@ Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, an
 - `runtime/session.hpp` forward-declares those states, so a state edit recompiles its own concept alone
 - `runtime/runtime.h` is the shared face header, with the status, session, and value aggregates every concept reads
 - `runtime/handles.hpp` and `runtime/decoding.hpp` name no SDK type, so suites compile them in the `llvm` family
+- `runtime/handles.hpp` holds `Pool`, `Registration`, the `status_of` overloads, and `ask` and `notify`, which call a callback through the copy `registration_of` takes from a pool
+- `runtime/decoding.hpp` holds the decoders of elements, enumerations, flags, and scalars, and `build_from`, which refuses with the first refused part
+- `runtime/interop.hpp` holds the document and object lookups, `identity_of` (a document object's `RasmRhinoObject`), and the geometry decoders
 - Units open one `rasm::rhino::<concept>` namespace each
-- Package includes name their path from the package folder (`"runtime/handles.hpp"`), the base directory of its header file sets
-- `install(TARGETS)` puts the face file set under `${CMAKE_INSTALL_INCLUDEDIR}/rasm-rhino`, which exported targets and `.cps` files name as their include directory
+- Faces are the public `HEADERS` file set, and file set `private_headers` holds each `.hpp`
+- `install(TARGETS)` puts faces under `${CMAKE_INSTALL_INCLUDEDIR}/rhino`, and `rasm-rhino.cps` names `${CMAKE_INSTALL_INCLUDEDIR}` as the include directory
+- `rasm-rhino.cps` requires `rhino_sdk_cpp`, so the install puts its config package under `${CMAKE_INSTALL_LIBDIR}/cmake/rhino_sdk_cpp`, read from a consumer's `RHINO_SDK_CPP_ROOT`
+- Project `rasm-rhino` states no `COMPAT_VERSION`, so its `.cps` file provides its own version alone
 - Package preset `xcode` packs the install tree as a `TXZ`, and release version actions move `project(VERSION)` by the package's own commits
 - Release version actions move `COMPAT_VERSION` too, once the new version leaves the caret range of the stated one
 
@@ -128,7 +140,7 @@ Faces of the package take one form per decision:
 - `Declined` states that Rhino refused the operation, or that a handler leaves its event to Rhino's own handling
 - `RasmRhinoSession` owns every concept's state, and `rasm_rhino_open` refuses `Unsupported` unless `RASM_RHINO_ABI` and the SDK release match, and `Invalid` for a nil product id
 - Class identities derive from the product's plug-in id, so each product's copy of the library registers classes of its own
-- `Registration` shares one held callback set, and `released` runs once its last holder ends, after a call in flight
+- `Registration` shares one held callback set, and a call in flight holds one, so `released` runs once, after every call in flight returned
 - `ask` answers `Missing` where its engine's slot went during the call, and an engine reads an event's answer after `Done` alone
 - `rasm_rhino_close` ends every registration, so an engine Rhino destroys later calls nothing
 - `Subscriptions` of `events/state.hpp` is the one pool another thread reaches, and it holds its mutex
@@ -176,6 +188,7 @@ Every finding fails its run, and `.config/.clang-tidy` states each check, option
 - Other workflows compile a harness's sources as an object library, which `lint` reads
 - `add_consumer_test` builds a member with the suite, installs it into a prefix a setup fixture empties, and builds and tests a consumer project against that prefix
 - `tests/libs/cpp/rhino/runtime` tests `runtime/handles.hpp` and `runtime/decoding.hpp` through Catch2 cases, reject cases, and a `Pool` model fuzz harness in the `llvm` family
+- Suite `runtime` lists the package headers it compiles in a file set, whose paths draw its Nx edge to `rasm-rhino`
 - `tests/libs/cpp/rhino/package` installs `rasm-rhino` and builds a C consumer of every face header in `xcode`
 - `nx test <project> -c <workflow>` runs a package's suites under sanitizer workflow `asan`, `tsan`, or `fuzz`
 - Hidden test preset `sanitizers` sets the runtime options of `asan` and `fuzz`, and test preset `tsan` sets its own
