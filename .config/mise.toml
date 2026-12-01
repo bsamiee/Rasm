@@ -236,8 +236,7 @@ cmake                               = "latest"
 "conda:clangxx"                     = { os = ["macos"], version = "latest" }
 "conda:pkgconf"                     = "latest"
 dotnet                              = "latest"
-# Newer releases fail on macOS without Homebrew zstd, as their libClangSharp links /opt/homebrew/opt/zstd/lib/libzstd.1.dylib
-"dotnet:ClangSharpPInvokeGenerator" = "21.1.8.4"
+"dotnet:ClangSharpPInvokeGenerator" = "latest"
 "github:llvm/llvm-project"          = { bin_path = "bin", matching_regex = '^(clang\+)?(?i:llvm)-\d', os = ["linux", "windows"], strip_components = 1, version = "latest", version_prefix = "llvmorg-", version_regex = '^llvmorg-\d+\.\d+\.\d+$' }
 "github:microsoft/vcpkg-tool"       = { additional_asset_patterns = ["vcpkg-standalone-bundle.tar.gz"], bin = "vcpkg", version = "latest" }
 "http:emsdk"                        = { bin_path = "upstream/emscripten", depends = ["uv"], postinstall = '''{% if os() == "windows" %}{% set at = "%MISE_TOOL_INSTALL_PATH%" %}{% set version = "%MISE_TOOL_VERSION%" %}{% else %}{% set at = "$MISE_TOOL_INSTALL_PATH" %}{% set version = "$MISE_TOOL_VERSION" %}{% endif %}uv run --directory "{{ at }}" emsdk.py install {{ version }} && uv run --directory "{{ at }}" emsdk.py activate {{ version }}''', strip_components = 1, url = "https://github.com/emscripten-core/emsdk/archive/refs/tags/{{ version }}.tar.gz", version = "4.0.13" }

@@ -117,7 +117,8 @@
         <_FaceRemap Include="RasmRhinoSphere" Type="Sphere" />
         <_FaceRemap Include="RasmRhinoCylinder" Type="Cylinder" />
         <_FaceRemap Include="RasmRhinoXform" Type="Transform" />
-        <NxRuntimeInput Include="ClangSharpPInvokeGenerator --version" />
+        <NxRuntimeInput Include="mise current dotnet:ClangSharpPInvokeGenerator" />
+        <NxRuntimeInput Include="clang++ -dumpversion" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files">
@@ -126,15 +127,22 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ListFaceHeaders">
-        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.inputs" Lines="@(_FaceHeader)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Target Name="ListNativeMethodsInputs">
+        <Exec Command="%(NxRuntimeInput.Identity)" ConsoleToMSBuild="true" StandardOutputImportance="low">
+            <Output TaskParameter="ConsoleOutput" ItemName="_GeneratorVersion" />
+        </Exec>
+        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.inputs" Lines="@(_FaceHeader);@(_GeneratorVersion)" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
             <FileWrites Include="$(IntermediateOutputPath)NativeMethods.inputs" />
         </ItemGroup>
     </Target>
 
-    <Target Name="GenerateNativeMethods" BeforeTargets="CoreCompile" DependsOnTargets="ListFaceHeaders" Inputs="@(_FaceHeader);$(IntermediateOutputPath)NativeMethods.inputs;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)NativeMethods.g.cs">
-        <Exec Command="ClangSharpPInvokeGenerator --language c --std c17 --additional -ffreestanding --additional --target=arm64-apple-macos --config codegen=latest --config types=unix --generate helper-types --generate generated-code=type --generate disable-runtime-marshalling --generate macro-bindings --generate enum-member-type-name=false --include-directory &quot;$([System.IO.Path]::TrimEndingDirectorySeparator('$(_NativeRoot)'))&quot; @(_FaceHeader->'--file &quot;%(FullPath)&quot;', ' ') @(_FaceRemap->'--exclude %(Identity) --remap %(Identity)=%(Type)', ' ') --namespace $(RootNamespace) --method-class-name NativeMethods --library-path $(_NativeLibrary) --with-access-specifier &quot;*=Internal&quot; --with-packing &quot;RasmRhino*=0&quot; --output &quot;$(IntermediateOutputPath)NativeMethods.g.cs&quot;" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*Error\b|: (fatal )?error: " CustomWarningRegularExpression="^\s*Warning\b|: warning: " />
+    <Target Name="GenerateNativeMethods" BeforeTargets="CoreCompile" DependsOnTargets="ListNativeMethodsInputs" Inputs="@(_FaceHeader);$(IntermediateOutputPath)NativeMethods.inputs;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)NativeMethods.g.cs">
+        <Exec Command="clang++ -print-resource-dir" ConsoleToMSBuild="true" StandardOutputImportance="low">
+            <Output TaskParameter="ConsoleOutput" PropertyName="_ResourceDirectory" />
+        </Exec>
+        <Exec Command="ClangSharpPInvokeGenerator --language c --std c17 --additional -ffreestanding --additional --target=arm64-apple-macos --resource-directory &quot;$(_ResourceDirectory)&quot; --config types=unix --generate helper-types --generate generated-code=type --generate disable-runtime-marshalling --generate macro-bindings --generate enum-member-type-name=false --generate file-scoped-namespaces --include-directory &quot;$([System.IO.Path]::TrimEndingDirectorySeparator('$(_NativeRoot)'))&quot; @(_FaceHeader->'--file &quot;%(FullPath)&quot;', ' ') @(_FaceRemap->'--exclude %(Identity) --remap %(Identity)=%(Type)', ' ') --namespace $(RootNamespace) --method-class-name NativeMethods --library-path $(_NativeLibrary) --with-access-specifier &quot;*=Internal&quot; --output &quot;$(IntermediateOutputPath)NativeMethods.g.cs.tmp&quot;" EnvironmentVariables="DYLD_FALLBACK_LIBRARY_PATH=$([MSBuild]::NormalizeDirectory('$(_ResourceDirectory)', '..', '..'))" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*Error\b|: (fatal )?error: " CustomWarningRegularExpression="^\s*Warning\b|: warning: " />
+        <Move SourceFiles="$(IntermediateOutputPath)NativeMethods.g.cs.tmp" DestinationFiles="$(IntermediateOutputPath)NativeMethods.g.cs" />
         <ItemGroup>
             <Compile Include="$(IntermediateOutputPath)NativeMethods.g.cs" />
             <FileWrites Include="$(IntermediateOutputPath)NativeMethods.g.cs" />

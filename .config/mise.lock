@@ -634,9 +634,9 @@ backend = "core:dotnet"
 specifiers = ["latest"]
 
 [[tools."dotnet:ClangSharpPInvokeGenerator"]]
-version = "21.1.8.4"
+version = "23.1.5"
 backend = "dotnet:ClangSharpPInvokeGenerator"
-specifiers = ["21.1.8.4"]
+specifiers = ["latest"]
 
 [[tools."dotnet:dotnet-counters"]]
 version = "10.0.750501"

@@ -63,3 +63,6 @@ dotnet_diagnostic.CA1515.severity = none
 dotnet_diagnostic.CA2007.severity = none # xUnit1030: test methods keep the runner's context, ConfigureAwait in tests allocates and breaks await using
 dotnet_diagnostic.MA0004.severity = none # MA0004 states CA2007's rule, the xUnit1030 reason holds
 dotnet_diagnostic.VSTHRD111.severity = none
+
+[NativeMethods.g.cs]
+dotnet_diagnostic.CS0649.severity = none # Native code writes the fields of the structs ClangSharp generates
