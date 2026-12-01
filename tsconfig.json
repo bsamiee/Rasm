@@ -346,9 +346,6 @@
         },
         {
             "path": "./products/developer/nx/workspace"
-        },
-        {
-            "path": "./libs/typescript/creative-cloud/platform/dva"
         }
     ]
 }

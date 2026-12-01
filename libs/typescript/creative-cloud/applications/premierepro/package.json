@@ -2,7 +2,7 @@
     "name": "@rasm/premierepro",
     "version": "0.1.0",
     "private": true,
-    "description": "Premiere Pro object model for UXP plugins, with project and sequence containment, script evaluation, sequence frame renders, and project and sequence events, and on Node the MCP server its preferences state",
+    "description": "Premiere Pro object model for UXP plugins, with project and sequence containment, script evaluation, sequence frame renders, and project and sequence events",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -21,7 +21,6 @@
     "exports": {
         "./scripting/application": "./scripting/application.ts",
         "./scripting/declarations.node": "./scripting/declarations.node.ts",
-        "./preferences/preferences.node": "./preferences/preferences.node.ts",
         "./events/project": "./events/project.ts",
         "./export/frame": "./export/frame.ts",
         "./package.json": "./package.json"
@@ -33,7 +32,6 @@
         "exports": {
             "./scripting/application": "./dist/scripting/application.js",
             "./scripting/declarations.node": "./dist/scripting/declarations.node.js",
-            "./preferences/preferences.node": "./dist/preferences/preferences.node.js",
             "./events/project": "./dist/events/project.js",
             "./export/frame": "./dist/export/frame.js",
             "./package.json": "./package.json"
@@ -41,7 +39,6 @@
         "access": "public"
     },
     "dependencies": {
-        "@rasm/dva": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*"

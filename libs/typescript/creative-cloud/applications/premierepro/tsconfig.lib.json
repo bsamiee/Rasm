@@ -10,9 +10,6 @@
         },
         {
             "path": "../../platform/object-model/tsconfig.lib.json"
-        },
-        {
-            "path": "../../platform/dva"
         }
     ]
 }

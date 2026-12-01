@@ -21,7 +21,6 @@
     "exports": {
         "./scripting/application": "./scripting/application.ts",
         "./scripting/declarations.node": "./scripting/declarations.node.ts",
-        "./preferences/preferences.node": "./preferences/preferences.node.ts",
         "./export/frame": "./export/frame.ts",
         "./workspace/toolbar": "./workspace/toolbar.ts",
         "./package.json": "./package.json"
@@ -33,7 +32,6 @@
         "exports": {
             "./scripting/application": "./dist/scripting/application.js",
             "./scripting/declarations.node": "./dist/scripting/declarations.node.js",
-            "./preferences/preferences.node": "./dist/preferences/preferences.node.js",
             "./export/frame": "./dist/export/frame.js",
             "./workspace/toolbar": "./dist/workspace/toolbar.js",
             "./package.json": "./package.json"
@@ -41,7 +39,6 @@
         "access": "public"
     },
     "dependencies": {
-        "@rasm/dva": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/search": "workspace:*",

@@ -2,7 +2,7 @@
     "name": "@rasm/mediaencoder",
     "version": "0.1.0",
     "private": true,
-    "description": "Media Encoder object model for UXP plugins, with its render queue, job groups, jobs, progress, and presets as containment, script evaluation, render queue and watch folder events, and on Node the declarations its scripting API manifest states and the MCP server its preferences state",
+    "description": "Media Encoder object model for UXP plugins, with its render queue, job groups, jobs, progress, and presets as containment, script evaluation, render queue and watch folder events, and on Node the declarations its scripting API manifest states",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -21,7 +21,6 @@
     "exports": {
         "./scripting/application": "./scripting/application.ts",
         "./scripting/declarations.node": "./scripting/declarations.node.ts",
-        "./preferences/preferences.node": "./preferences/preferences.node.ts",
         "./events/queue": "./events/queue.ts",
         "./package.json": "./package.json"
     },
@@ -32,14 +31,12 @@
         "exports": {
             "./scripting/application": "./dist/scripting/application.js",
             "./scripting/declarations.node": "./dist/scripting/declarations.node.js",
-            "./preferences/preferences.node": "./dist/preferences/preferences.node.js",
             "./events/queue": "./dist/events/queue.js",
             "./package.json": "./package.json"
         },
         "access": "public"
     },
     "dependencies": {
-        "@rasm/dva": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*"

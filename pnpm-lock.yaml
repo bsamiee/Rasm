@@ -957,9 +957,6 @@ importers:
 
   libs/typescript/creative-cloud/applications/aftereffects:
     dependencies:
-      '@rasm/dva':
-        specifier: workspace:*
-        version: link:../../platform/dva
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model
@@ -1059,9 +1056,6 @@ importers:
 
   libs/typescript/creative-cloud/applications/mediaencoder:
     dependencies:
-      '@rasm/dva':
-        specifier: workspace:*
-        version: link:../../platform/dva
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model
@@ -1118,9 +1112,6 @@ importers:
 
   libs/typescript/creative-cloud/applications/premierepro:
     dependencies:
-      '@rasm/dva':
-        specifier: workspace:*
-        version: link:../../platform/dva
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model
@@ -1137,22 +1128,6 @@ importers:
       '@adobe/premierepro':
         specifier: 'catalog:'
         version: 27.1.0-beta.23
-      '@types/node':
-        specifier: 'catalog:'
-        version: 26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735)
-      effect:
-        specifier: 'catalog:'
-        version: 4.1.7(patch_hash=f0fd39554e4f4ef6541062d62989fbd33b7bc70fb6dda6d09038bc222fcbbac3)
-
-  libs/typescript/creative-cloud/platform/dva:
-    dependencies:
-      '@rasm/creative-cloud-installation':
-        specifier: workspace:*
-        version: link:../installation
-      '@rasm/darwin':
-        specifier: workspace:*
-        version: link:../../../macos/darwin
-    devDependencies:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=595bfe6b8ad61baa8ba6a3d5f8732070cd930e36cac0cbcacba076df0f259735)

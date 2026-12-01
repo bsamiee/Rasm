@@ -3,7 +3,7 @@ import { constants } from 'node:os';
 import process from 'node:process';
 import { getSystemErrorMessage } from 'node:util';
 import { SystemLog, SystemSamples, TelemetryError } from '@rasm/telemetry/system';
-import { Array, Context, DateTime, Duration, Effect, Function, Layer, type LogLevel, Match, Option, pipe, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Context, DateTime, Duration, Effect, Layer, type LogLevel, Match, Option, pipe, Record, Result, Schema, String, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -22,7 +22,6 @@ const IFMIB = {
 } as const;
 const VM = { flavor: 4, size: 416, pages: { internal: 140, purgeable: 88, wired: 12, compressor: 128 }, events: { faults: 48, pageins: 32, pageouts: 40, swapins: 112, swapouts: 120 } } as const;
 const PROC = { listFds: 1, fdInfo: 8, taskInfo: 4, taskSize: 96, task: { virtual: 0, switches: 80, threads: 84 } } as const;
-const KEYCHAIN = { query: { kSecClass: 'kSecClassGenericPassword', kSecReturnData: 'kCFBooleanTrue', kSecMatchLimit: 'kSecMatchLimitOne' }, service: 'kSecAttrService', errSecItemNotFound: -25_300 } as const;
 const IMAGE = {
     CFRelease: { arguments: ['pointer'] },
     CFGetTypeID: { arguments: ['pointer'], return: 'u64' },
@@ -45,7 +44,6 @@ const IMAGE = {
     CFArrayGetValueAtIndex: { arguments: ['pointer', 'i64'], return: 'pointer' },
     CFDictionaryGetCount: { arguments: ['pointer'], return: 'i64' },
     CFDictionaryGetKeysAndValues: { arguments: ['pointer', 'pointer', 'pointer'] },
-    CFDictionaryCreate: { arguments: ['pointer', 'pointer', 'pointer', 'i64', 'pointer', 'pointer'], return: 'pointer' },
     CFPropertyListCreateWithData: { arguments: ['pointer', 'pointer', 'u64', 'pointer', 'pointer'], return: 'pointer' },
     CFPreferencesCopyAppValue: { arguments: ['pointer', 'pointer'], return: 'pointer' },
     CFURLCreateFromFileSystemRepresentation: { arguments: ['pointer', 'buffer', 'i64', 'bool'], return: 'pointer' },
@@ -54,8 +52,6 @@ const IMAGE = {
     CFBundleCreate: { arguments: ['pointer', 'pointer'], return: 'pointer' },
     CFBundleGetInfoDictionary: { arguments: ['pointer'], return: 'pointer' },
     CFBundleCopyExecutableURL: { arguments: ['pointer'], return: 'pointer' },
-    SecItemCopyMatching: { arguments: ['pointer', 'pointer'], return: 'i32' },
-    SecCopyErrorMessageString: { arguments: ['i32', 'pointer'], return: 'pointer' },
     launch_activate_socket: { arguments: ['string', 'pointer', 'pointer'], return: 'i32' },
     free: { arguments: ['pointer'] },
     os_log_create: { arguments: ['string', 'string'], return: 'pointer' },
@@ -91,8 +87,6 @@ class Darwin extends Context.Service<Darwin>()('@rasm/darwin/darwin', {
         const { functions: native, lib } = yield* Effect.acquireDisposable(Effect.try({ try: () => ffi.dlopen(null, IMAGE), catch: DarwinError.of({ _tag: 'Unavailable' }, 'process image symbols') }));
         const { _dyld_image_count: imageCount, _dyld_get_image_header: imageHeader, _os_log_impl: logWrite } = native;
         const [epoch, page, host, decoder, encoder] = [ffi.getFloat64(lib.getSymbol('kCFAbsoluteTimeIntervalSince1970')), Number(ffi.getUint64(lib.getSymbol('vm_kernel_page_size'))), native.mach_host_self(), new TextDecoder(), new TextEncoder()];
-        const pointed = (name: string) => ffi.getUint64(lib.getSymbol(name));
-        const password = { keys: BigUint64Array.from([...Record.keys(KEYCHAIN.query), KEYCHAIN.service], pointed), values: Record.values(KEYCHAIN.query).map(pointed), callbacks: [lib.getSymbol('kCFTypeDictionaryKeyCallBacks'), lib.getSymbol('kCFTypeDictionaryValueCallBacks')] as const };
         const refused = (subject: string, code = ffi.getInt32(native.__error())) => DarwinError.of({ _tag: 'Refused', code, detail: getSystemErrorMessage(-code) }, subject)();
         const released =
             <A>(read: (ref: bigint) => A) =>
@@ -171,20 +165,6 @@ class Darwin extends Context.Service<Darwin>()('@rasm/darwin/darwin', {
                 native.CFRelease(owner);
                 return found;
             });
-        const genericPassword = (service: string) =>
-            Effect.suspend(() => {
-                const named = created(service);
-                const found = new BigUint64Array(1);
-                const query = native.CFDictionaryCreate(null, password.keys, BigUint64Array.of(...password.values, named), password.keys.length, ...password.callbacks);
-                const status = native.SecItemCopyMatching(query, found);
-                native.CFRelease(query);
-                native.CFRelease(named);
-                return Match.value(status).pipe(
-                    Match.when(0, () => Effect.succeed(released(bytes)(found[0] ?? 0n))),
-                    Match.when(KEYCHAIN.errSecItemNotFound, () => Effect.succeedNone),
-                    Match.orElse((code) => DarwinError.of({ _tag: 'Refused', code, detail: released(text)(native.SecCopyErrorMessageString(code, null)).pipe(Option.getOrElse(Function.constant(`OSStatus ${code}`))) }, `SecItemCopyMatching generic password ${service}`)()),
-                );
-            });
         const activateSocket = (name: string) =>
             Effect.suspend(() => {
                 const slots = new BigUint64Array(2);
@@ -251,7 +231,7 @@ class Darwin extends Context.Service<Darwin>()('@rasm/darwin/darwin', {
             const [read, held] = [native.proc_pidinfo(process.pid, PROC.taskInfo, 0n, info, info.length), native.proc_pidinfo(process.pid, PROC.listFds, 0n, descriptors, descriptors.length)];
             return read === info.length && held > 0 ? Effect.succeed({ virtual: Number(info.readBigUInt64LE(PROC.task.virtual)), switches: info.readInt32LE(PROC.task.switches), threads: info.readInt32LE(PROC.task.threads), descriptors: held / PROC.fdInfo }) : refused(`proc_pidinfo ${process.pid}`);
         });
-        return { bundle, propertyList, preference, genericPassword, activateSocket, unifiedLog, interfaces, memory, task };
+        return { bundle, propertyList, preference, activateSocket, unifiedLog, interfaces, memory, task };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make);
