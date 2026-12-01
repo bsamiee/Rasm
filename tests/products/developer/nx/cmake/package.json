@@ -1,8 +1,11 @@
 {
     "name": "@rasm/test-nx-cmake",
     "private": true,
-    "description": "@rasm/nx-cmake suites over CMake trees in temporary workspaces and their inferred targets",
+    "description": "@rasm/nx-cmake suites over CMake trees in temporary workspaces, their inferred targets, and the CMake scripts those run",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@nx/devkit": "catalog:",
@@ -12,5 +15,15 @@
         "effect": "catalog:",
         "nx": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "targets": {
+            "test--vitest": {
+                "inputs": [
+                    "...",
+                    "{workspaceRoot}/.config/cmake/*.cmake"
+                ]
+            }
+        }
     }
 }
