@@ -1,6 +1,6 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Darkroom.Chain;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -12,44 +12,22 @@ namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct AnchorTerms(Matrix4x4 WorldToView, Vector4 Window, Vector4 Target, Vector2 Position, uint Projected, uint Parallel) {
-    public static AnchorTerms Framed(Vector2 position) => new(Matrix4x4.Identity, Vector4.Zero, Vector4.Zero, position, 0u, 0u);
-
-    public static Option<AnchorTerms> World(PassContext context, Vector4 target) =>
-        from camera in context.Camera
-        from lens in camera.Window
-        select new AnchorTerms(camera.WorldToView, lens.Window, target, Vector2.Zero, 1u, lens.Parallel);
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct FlareTerms(
-    AnchorTerms Anchor, NoiseTerms Streaks, Matrix4x4 Frame, Vector4 Gains, Vector4 Starburst, Vector4 Ring, Vector4 Ghosts, IrisTerms Iris, float HotspotSize, float HotspotBand, float BarLength,
-    float BarThickness, float BarAngle, float GhostGain, float GhostSoftness, float Fringe, int GhostCount, HashSeed Draws, HashSeed Field);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct FlareOcclusion(AnchorTerms Anchor, float Radius);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct RayOcclusion(AnchorTerms Anchor);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct RayMarch(AnchorTerms Anchor, float Reach, float Jitter, float Gain, HashSeed Seed);
-
 [SmartEnum<string>]
 internal sealed partial class FlareAnchor {
-    public static readonly FlareAnchor Frame = new("frame", [], static (position, _, _) => Some(AnchorTerms.Framed(position)));
+    public static readonly FlareAnchor Frame = new("frame", [], static (position, _, context) => Some(new AnchorTerms { Position = context.Extent.Point(position) }));
     public static readonly FlareAnchor Sun = new("sun", [GuideRole.Depth], static (_, _, context) =>
-        context.Lights.ToFin(Fault.Of(DarkroomReason.Lights, "Sun flare anchor")).Map(lights => lights.Sun.Bind(direction => AnchorTerms.World(context, new Vector4(direction, 0f)))));
+        context.Lights.ToFin(Fault.Of(DarkroomReason.Lights, "Sun flare anchor")).Map(lights => lights.Sun.Bind(direction => Projected(context, new Vector4(direction, 0f)))));
     public static readonly FlareAnchor Light = new("light", [GuideRole.Depth], static (_, light, context) =>
         light.Traverse(target => context.Lights.ToFin(Fault.Of(DarkroomReason.Lights, target)).Map(lights =>
             lights.Points.Find(target).Map(static point => new Vector4(point, 1f)) | lights.Directions.Find(target).Map(static direction => new Vector4(direction, 0f)))).As()
-        .Map(located => located.Flatten().Bind(target => AnchorTerms.World(context, target))));
+        .Map(located => located.Flatten().Bind(target => Projected(context, target))));
 
     public Seq<GuideRole> Occluders { get; }
 
     [UseDelegateFromConstructor]
     public partial Fin<Option<AnchorTerms>> Locate(Vector2 position, Option<Guid> light, PassContext context);
+
+    private static Option<AnchorTerms> Projected(PassContext context, Vector4 target) => context.Camera.Map(camera => new AnchorTerms { Camera = camera.Terms, Target = target, Projected = 1u });
 }
 
 internal sealed record FlareSource(FlareAnchor Anchor, Vector2 Position, bool Occlusion) {
@@ -85,7 +63,8 @@ internal sealed record LensFlare(
 
     public static LensFlare Default { get; } = new(
         FlareSource.Default with { Position = new(0.3f, 1f - 0.6f) }, Presets.White, SourceRadius, ShortSideLength.Create(0.01f * ReferenceFrame.GreaterSide),
-        Presets.White, ShortSideLength.Create(0.5f), NoiseBasis.Perlin.Default with { Octaves = NoiseBasis.Perlin.Default.Octaves with { Roughness = 0.563f } }, 30f, 3f, 0f, Hold.MinValue,
+        Presets.White, ShortSideLength.Create(0.5f),
+        NoiseBasis.Perlin.Default with { Octaves = Octaves.Create(NoiseBasis.Perlin.Default.Octaves.Detail, 0.563f, NoiseBasis.Perlin.Default.Octaves.Lacunarity) }, 30f, 3f, 0f, Hold.MinValue,
         Presets.White, ShortSideLength.Create(0.972f / 2f * ReferenceFrame.GreaterSide), ShortSideLength.Create(0.004f * ReferenceFrame.GreaterSide), Angle.Zero,
         Presets.White, ShortSideLength.Create(1f / 2.1f), ShortSideLength.Create(0.02f * ReferenceFrame.GreaterSide), ShortSideLength.Create(0.02f * ReferenceFrame.GreaterSide), 0f,
         Presets.White, SourceRadius, 5, 0.6f, -1f, 0.5f, 0.3f, Iris.Create(6, double.Pi / 3d, 0d, 0d, 1d), 0f, GeneratedLayer.Added, 0, Timing.Default) {
@@ -114,22 +93,49 @@ internal sealed record LensFlare(
         from ring in RampLight.Of(RingColors, context.Working)
         from ghosts in RampLight.Of(GhostColors, context.Working)
         from table in RampLight.Table([.. hotspot.Samples, .. starburst.Samples, .. bar.Samples, .. ring.Samples, .. ghosts.Samples], context)
-        let streaks = NoiseTerms.Of(Basis)
-        let layer = new PixelPass.Kernel(new PixelKernel<FlareTerms>(Terms(anchor, streaks, context)), [table], context.Extent)
-        select Layer.Over(input, depth.Match<PixelPass>(
-            Some: guide => new PixelPass.Kernel(
-                new PixelKernel<FlareOcclusion>(new FlareOcclusion(anchor, (float)HotspotSize.Pixels(context.Extent))), [layer, guide], context.Extent),
-            None: () => layer));
+        from visibility in depth.Match(Some: guide => Seen(anchor, guide, context), None: static () => KernelTables.Data([new Vector4(1f, 0f, 0f, 1f)]))
+        select Layer.Over(input, new PixelPass.Kernel(new PixelKernel<FlareTerms>(Terms(anchor, context)), [table, visibility], context.Extent));
 
-    private FlareTerms Terms(AnchorTerms anchor, NoiseTerms streaks, PassContext context) =>
-        (context.Extent, Shimmer * (float)Hold.Held(Timing.At(context)).TotalSeconds) switch {
-            var (extent, shimmer) => new FlareTerms(
-                anchor, streaks, new Matrix4x4(FieldPlacement.Default.Frame(extent)), new Vector4(Gain(Hotspot), Gain(Starburst), Gain(Bar), Gain(Ring)),
-                new Vector4(StarburstLength, StarburstDensity / float.Tau, StarburstSharpness, shimmer), new Vector4(RingRadius, RingWidth, DistanceField.Band(RingSoftness, extent), RingMagnification),
-                new Vector4((float)GhostSize.Pixels(extent), GhostFirst, GhostLast, GhostVariation),
-                IrisTerms.Of(Aperture), HotspotSize, DistanceField.Band(HotspotSoftness, extent),
-                BarLength, (float)BarThickness.Pixels(extent), (float)BarAngle.Radians, Gain(Ghosts), GhostSoftness, Fringe, GhostCount,
-                new HashSeed(Seed, 1u, Stream), new HashSeed(Seed, 0u, Stream)),
+    private Fin<PixelPass> Seen(AnchorTerms anchor, PixelPass depth, PassContext context) =>
+        (float)HotspotSize.Pixels(context.Extent) switch {
+            var radius => PixelExtent.Validated((2 * (int)float.Ceiling(radius)) + 2, (2 * (int)float.Ceiling(radius)) + 2).Map(PixelPass (extent) => new PixelPass.Measured(
+                new PixelPass.Kernel(new PixelKernel<FlareOcclusion>(new FlareOcclusion { Anchor = anchor, Radius = radius }), [depth], extent),
+                new Measurement.Luminance(FrameStatistic.MeanColor, context.Working))),
+        };
+
+    private FlareTerms Terms(AnchorTerms anchor, PassContext context) =>
+        new() {
+            Anchor = anchor,
+            Streaks = Basis.Terms,
+            Iris = Aperture.Terms,
+            Field = new HashSeed(Seed, 0u, Stream).Terms,
+            Draws = new HashSeed(Seed, 1u, Stream).Terms,
+            Frame = FieldPlacement.Default.Frame(context.Extent),
+            HotspotGain = Gain(Hotspot),
+            HotspotSize = HotspotSize,
+            HotspotBand = DistanceField.Band(HotspotSoftness, context.Extent),
+            StarburstGain = Gain(Starburst),
+            StarburstLength = StarburstLength,
+            StarburstDensity = StarburstDensity,
+            StarburstSharpness = StarburstSharpness,
+            Shimmer = Shimmer * (float)Hold.Held(Timing.At(context)).TotalSeconds,
+            BarGain = Gain(Bar),
+            BarLength = BarLength,
+            BarThickness = (float)BarThickness.Pixels(context.Extent),
+            BarAngle = (float)BarAngle.Radians,
+            RingGain = Gain(Ring),
+            RingRadius = RingRadius,
+            RingWidth = RingWidth,
+            RingBand = DistanceField.Band(RingSoftness, context.Extent),
+            RingMagnification = RingMagnification,
+            GhostGain = Gain(Ghosts),
+            GhostSize = (float)GhostSize.Pixels(context.Extent),
+            GhostFirst = GhostFirst,
+            GhostLast = GhostLast,
+            GhostVariation = GhostVariation,
+            GhostSoftness = GhostSoftness,
+            GhostCount = GhostCount,
+            Fringe = Fringe,
         };
 
     private static float Gain(Option<float> exposure) => exposure.Map(static held => float.Exp2(held)).IfNone(0f);
@@ -154,11 +160,15 @@ internal sealed record LightRays(
 
     private PixelPass Marched(PixelPass light, PixelPass tint, AnchorTerms anchor, Option<PixelPass> depth, PassContext context) =>
         new PixelPass.Kernel(
-            new PixelKernel<RayMarch>(new RayMarch(
-                anchor, float.Truncate(Size * context.Extent.ShortSide), Jitter, float.Exp2(Layer.Exposure),
-                new HashSeed(Seed, BitConverter.SingleToUInt32Bits((float)Timing.At(context).TotalSeconds), Stream))),
+            new PixelKernel<RayMarch>(new RayMarch {
+                Anchor = anchor,
+                Seed = new HashSeed(Seed, BitConverter.SingleToUInt32Bits((float)Timing.At(context).TotalSeconds), Stream).Terms,
+                Reach = float.Truncate(Size * context.Extent.ShortSide),
+                Jitter = Jitter,
+                Gain = float.Exp2(Layer.Exposure),
+            }),
             [depth.Match(
-                Some: guide => new PixelPass.Kernel(new PixelKernel<RayOcclusion>(new RayOcclusion(anchor)), [light, guide], context.Extent),
+                Some: guide => new PixelPass.Kernel(new PixelKernel<RayOcclusion>(new RayOcclusion { Anchor = anchor }), [light, guide], context.Extent),
                 None: () => light), tint],
             context.Extent);
 }

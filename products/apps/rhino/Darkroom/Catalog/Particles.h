@@ -2,6 +2,7 @@
 
 #include <Hash.h>
 #include <Iris.h>
+#include <Noise.h>
 #include <ShaderTypes.h>
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -17,6 +18,42 @@ typedef struct CellTerms {
     float Largest;
     IrisTerms Disc;
 } CellTerms;
+
+typedef struct ParticleTerms {
+    NoiseSourceTerms Wind;
+    NoiseSourceTerms Glint;
+    CellTerms Cells;
+    IrisTerms Iris;
+    SeedTerms Seed;
+    packed_float2 Velocity;
+    float Time;
+    float Shutter;
+    float Depth;
+    float DepthVariation;
+    float Focal;
+    float Defocus;
+    float Turbulence;
+    float Eddy;
+    float Evolution;
+    float Radiance;
+    float Incandescence;
+    float Fade;
+    float Fringe;
+    float Twinkle;
+    float TwinkleRate;
+    uint32_t Band;
+    uint32_t Covering;
+} ParticleTerms;
+
+typedef struct MoteField {
+    ParticleTerms Particles;
+    uint32_t Width;
+    uint32_t Height;
+} MoteField;
+
+typedef struct ParticleLayer {
+    ParticleTerms Particles;
+} ParticleLayer;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

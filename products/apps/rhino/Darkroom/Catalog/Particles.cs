@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -11,17 +10,6 @@ using UnitsNet;
 namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct ParticleTerms(
-    NoiseTerms Wind, NoiseTerms Glint, Vector4 Motion, Vector4 Depths, Vector4 Optics, Vector4 Sway, CellTerms Cells, IrisTerms Iris, float TwinkleRate, int Layers, int Band,
-    uint Covering, HashSeed Seed);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct MoteField(ParticleTerms Terms);
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct ParticleLayer(ParticleTerms Terms);
 
 internal sealed record PointCells(ShortSideLength Spacing, float Density, float Size, float Variation, float Spread, float Softness) {
     private const float Randomness = 0.5f;
@@ -122,18 +110,46 @@ internal sealed record ParticleField(
               from table in RampLight.Table([.. colors.Samples, .. coating.Samples, .. state.Emission.Glow(context.Working).Samples], context)
               from rule in KernelTables.Data(toSeq(Enumerable.Range(0, context.Integration.Order)).Map(node =>
                   new Vector4((float)context.Integration.GetAbscissa(node), (float)context.Integration.GetWeight(node), 0f, 0f)))
-              let terms = state.Terms(context)
+              from quadrature in PointCells.Quadrature
+              let particles = state.Terms(context)
               let lattices = toSeq(Enumerable.Range(0, state.Layers)).Map(layer => state.Lattice(layer, context)).Strict()
               from layers in KernelTables.Data(lattices.Bind(static lattice => Seq(lattice.Cells, lattice.Rise)))
               from extent in PixelExtent.Validated(
                   int.CreateSaturating(lattices.Fold(0d, static (width, lattice) => width + ((double)lattice.Cells.Z * lattice.Cells.W))), ((context.Extent.Height - 1) / Band) + 1)
-              let motes = new PixelPass.Sorted(new PixelPass.Kernel(new PixelKernel<MoteField>(new MoteField(terms)), [layers], extent), new SortOrder.Keyed(Channel: 0, Descending: true))
-              select Some(state.Layer.Over(input, new PixelPass.Kernel(new PixelKernel<ParticleLayer>(new ParticleLayer(terms)), [motes, layers, table, rule], context.Extent)));
+              from order in SortOrder.Keyed.Validated(0, descending: true)
+              let motes = new PixelPass.Sorted(
+                  new PixelPass.Kernel(
+                      new PixelKernel<MoteField>(new MoteField { Particles = particles, Width = (uint)context.Extent.Width, Height = (uint)context.Extent.Height }), [layers], extent),
+                  order)
+              select Some(state.Layer.Over(input,
+                  new PixelPass.Kernel(new PixelKernel<ParticleLayer>(new ParticleLayer { Particles = particles }), [motes, layers, table, rule, quadrature], context.Extent)));
 
     private ParticleTerms Terms(PassContext context) =>
-        new(NoiseTerms.Of(Basis), NoiseTerms.Of(NoiseBasis.Perlin.Plain with { Dimensions = NoiseDimensions.Four }), new Vector4(Velocity, (float)Timing.At(context).TotalSeconds, (float)Shutter.TotalSeconds), new Vector4(Depth, DepthVariation, (float)Focal, Incandescence),
-            new Vector4(Defocus.Share, Radiance.Map(static exposure => float.Exp2(exposure)).IfNone(0f), Fade, Fringe), new Vector4(Turbulence.Share, Eddy, Evolution, Twinkle),
-            Cells.Terms, IrisTerms.Of(Aperture), TwinkleRate, Layers, Band, Convert.ToUInt32(Covering), new HashSeed(Seed, 0u, Stream));
+        new() {
+            Wind = Basis.Terms,
+            Glint = (NoiseBasis.Perlin.Plain with { Dimensions = NoiseDimensions.Four }).Terms,
+            Cells = Cells.Terms,
+            Iris = Aperture.Terms,
+            Seed = new HashSeed(Seed, 0u, Stream).Terms,
+            Velocity = Velocity,
+            Time = (float)Timing.At(context).TotalSeconds,
+            Shutter = (float)Shutter.TotalSeconds,
+            Depth = Depth,
+            DepthVariation = DepthVariation,
+            Focal = (float)Focal,
+            Defocus = Defocus.Share,
+            Turbulence = Turbulence.Share,
+            Eddy = Eddy,
+            Evolution = Evolution,
+            Radiance = Radiance.Map(static exposure => float.Exp2(exposure)).IfNone(0f),
+            Incandescence = Incandescence,
+            Fade = Fade,
+            Fringe = Fringe,
+            Twinkle = Twinkle,
+            TwinkleRate = TwinkleRate,
+            Band = Band,
+            Covering = Covering.Flag,
+        };
 
     private (Vector4 Cells, Vector4 Rise) Lattice(int layer, PassContext context) {
         (double side, double time, double spread) = (context.Extent.ShortSide, (float)Timing.At(context).TotalSeconds, DepthVariation / 2d / Layers);
