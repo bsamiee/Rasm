@@ -32,8 +32,9 @@ internal sealed record ChainScene {
 
     // --- [CONTEXT]
 
-    public PassContext Context(PixelExtent extent, HashMap<GuideChannel, PixelFrame> guides, Derivations derivations, Option<OutputDepth> depth, GaussLegendreRule integration) =>
-        new(extent, Working.Gamut, Display, depth, Working.Transfer, 0d, Camera, guides, Time, Lights, derivations, integration);
+    public PassContext Context(PixelExtent extent, Seq<GuideRole> guides, Option<OutputDepth> depth, GaussLegendreRule integration) =>
+        new(extent, Working.Gamut, Display, depth, Working.Transfer, 0d, Camera,
+            toHashMap(guides.Map(role => (role, role.Measured(new PixelPass.Guide(role), extent, Meters)))), Time, Lights, integration);
 
     // --- [HOSTS]
 

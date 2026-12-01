@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Darkroom.Chain;
 using Darkroom.Output;
+using Rasm.Imaging.Pixels;
 using Rasm.Rhino;
 using Rasm.Rhino.Commands;
 using Rasm.Rhino.Document.Files;
@@ -229,6 +230,8 @@ internal static partial class QueueRuns {
         from ran in RenderSettingsSources.Within(scope.Doc, run.Entry.Settings,
             (from clay in run.Entry.Queued.Clay.Traverse(albedo => ClayMeshProvider.Register(scope.Doc, albedo)).As()
              from sized in Sized(scope.Doc, run.Entry.Queued, rendered)
+             from chain in ChainState.Read(scope.Doc)
+             from requested in GuideRoles.Requested(scope.Doc, chain.Needs + (run.Entry.Outputs.Exists(static output => output.Target.Position) ? Seq(GuideRole.Depth) : []))
              from widened in Widened(scope, run, rendered)
              select widened).Bracket())
         select ran;

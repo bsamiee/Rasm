@@ -11,6 +11,11 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
+    <PropertyGroup Label="Metal">
+        <EmbedMetalLibrary>true</EmbedMetalLibrary>
+        <SupportedOSPlatformVersion>$(MacOSDeploymentTarget)</SupportedOSPlatformVersion>
+    </PropertyGroup>
+
     <PropertyGroup Label="Rhino Plug-In">
         <PlugInId>b5bac151-510d-4dc3-9f2d-14526e39d793</PlugInId>
     </PropertyGroup>
@@ -24,6 +29,7 @@
 
     <ItemGroup Label="Rhino Plug-In">
         <SupportedPlatform Remove="Windows" />
+        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute"><_Parameter1>macos$(SupportedOSPlatformVersion)</_Parameter1></AssemblyAttribute>
     </ItemGroup>
 
     <ItemGroup Label="Rhino">
@@ -61,9 +67,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Imaging">
-        <PackageReference Include="Emgu.CV" />
-        <PackageReference Include="Emgu.CV.runtime.mini.macos" />
-        <PackageReference Include="Emgu.CV.runtime.mini.windows" />
         <PackageReference Include="TinyEXR.NET" />
     </ItemGroup>
 
@@ -74,6 +77,7 @@
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/macos/Rasm.Imaging.Metal/Rasm.Imaging.Metal.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry/Rasm.Telemetry.csproj" />
