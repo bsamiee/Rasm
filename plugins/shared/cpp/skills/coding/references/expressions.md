@@ -78,7 +78,7 @@ constexpr auto pixel_format(Channel channel) noexcept -> Format {
 }
 ```
 
-`pixel_format` maps a Rhino render channel to the Metal pixel format storing it. `-Wswitch` reports an enumerator without a case where no `default` exists, `-Wswitch-enum` reports one beside a `default` as well, and `-Wcovered-switch-default` reports a `default` under full coverage. `std::unreachable()` traps through `_LIBCPP_ASSERT_INTERNAL` under libc++'s debug hardening mode, which `.config/cmake/hardening.cmake` sets for Debug and sanitizer builds, and is undefined behavior under the extensive mode it sets for release configurations, so it follows only a switch over a value an enumerator or a decode produced.
+`pixel_format` maps a Rhino render channel to the Metal pixel format storing it. `-Wswitch` reports an enumerator without a case where no `default` exists, `-Wswitch-enum` reports one beside a `default` as well, and `-Wcovered-switch-default` reports a `default` under full coverage. `std::unreachable()` traps through `_LIBCPP_ASSERT_INTERNAL` under libc++'s debug hardening mode, which Debug and sanitizer builds set, and is undefined behavior under the extensive mode it sets for release configurations, so it follows only a switch over a value an enumerator or a decode produced.
 - Decodes casting a wire integer return their refusal after a switch listing every enumerator, as the cast accepts any underlying value
 - `-Wswitch` and `-Wswitch-enum` read every enumeration, an SDK's included, and exempt enumerators the target marks unavailable
 - Foreign enumerations a unit handles in part (`MTLPixelFormat`) decode once into the package's enumeration through a `constexpr` table
