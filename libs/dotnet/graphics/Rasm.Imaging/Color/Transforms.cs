@@ -2,7 +2,6 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Text;
 using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Tone;
 using TinyEXR;
@@ -14,16 +13,13 @@ namespace Rasm.Imaging.Color;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed class Lut1D {
-    private const int HalfCodes = ushort.MaxValue + 1;
-
     private readonly ReadOnlyMemory2D<float> planes;
 
     private Lut1D(ReadOnlySpan<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain) {
-        float[] planar = GC.AllocateUninitializedArray<float>(rows.Length);
-        (DomainMinimum, DomainMaximum, HalfDomain) = (domainMinimum, domainMaximum, halfDomain);
-        planes = new ReadOnlyMemory2D<float>(planar, 3, rows.Length / 3);
-        for (int channel = 0; channel < 3; channel++)
-            rows.AsSpan2D(Length, 3).GetColumn(channel).CopyTo(planar.AsSpan().AsSpan2D(3, Length).GetRowSpan(channel));
+        Memory2D<float> planar = new(GC.AllocateUninitializedArray<float>(rows.Length), 3, rows.Length / 3);
+        for (int channel = 0; channel < planar.Height; channel++)
+            rows.AsSpan2D(planar.Width, planar.Height).GetColumn(channel).CopyTo(planar.Span.GetRowSpan(channel));
+        (planes, DomainMinimum, DomainMaximum, HalfDomain) = (planar, domainMinimum, domainMaximum, halfDomain);
     }
 
     public int Length => planes.Width;
@@ -32,8 +28,8 @@ public sealed class Lut1D {
     public bool HalfDomain { get; }
 
     public static Fin<Lut1D> From(ReadOnlyMemory<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain = false) =>
-        (Fault.Unless(rows.Length % 3 is 0 && (halfDomain ? rows.Length == 3 * HalfCodes : rows.Length >= 6), ImagingReason.Miscounted, rows.Length),
-         halfDomain ? unit : LutTables.Checked(rows.Span, domainMinimum, domainMaximum))
+        (Fault.Unless(rows.Length % 3 is 0 && (halfDomain ? rows.Length == 3 * (ushort.MaxValue + 1) : rows.Length >= 6), ImagingReason.Miscounted, rows.Length),
+         halfDomain ? unit : Luts.Checked(rows.Span, domainMinimum, domainMaximum))
             .Apply((_, _) => new Lut1D(rows.Span, domainMinimum, domainMaximum, halfDomain)).As();
 
     public ReadOnlySpan<float> Channel(int channel) => planes.Span.GetRowSpan(channel);
@@ -47,17 +43,17 @@ public sealed record CurveInversion {
     public Seq<MonotonicSpan> Channels { get; }
 
     public static Fin<CurveInversion> Of(Lut1D table) =>
-        Fault.Unless(!table.HalfDomain, ImagingReason.Unsupported, table.HalfDomain)
-            .Bind(_ => Seq(0, 1, 2).Traverse(channel => Monotonic(table.Channel(channel)).ToFin(Fault.Of(ImagingReason.NoInverse, channel, channel))).As())
+        Fault.Unless(!table.HalfDomain, ImagingReason.Unsupported, nameof(table.HalfDomain))
+            .Bind(_ => Seq(0, 1, 2).Traverse(channel => Monotonic(table.Channel(channel), channel)).As())
             .Map(static channels => new CurveInversion(channels));
 
-    private static Option<MonotonicSpan> Monotonic(ReadOnlySpan<float> table) {
-        using SpanOwner<float> steps = SpanOwner<float>.Allocate(table.Length - 1);
-        TensorPrimitives.Subtract(table[1..], table[..^1], steps.Span);
-        float sign = float.Sign(table[^1] - table[0]);
-        return sign is not 0f && (sign > 0f ? TensorPrimitives.Min(steps.Span) >= 0f : TensorPrimitives.Max(steps.Span) <= 0f)
-            ? new MonotonicSpan(sign > 0f, table.IndexOfAnyExcept(table[0]) - 1, table.LastIndexOfAnyExcept(table[^1]) + 1)
-            : None;
+    private static Fin<MonotonicSpan> Monotonic(ReadOnlySpan<float> entries, int channel) {
+        ReadOnlyTensorSpan<float> preceding = new(entries[..^1]);
+        ReadOnlyTensorSpan<float> following = new(entries[1..]);
+        bool rising = Tensor.LessThanOrEqualAll(preceding, following);
+        return rising != Tensor.GreaterThanOrEqualAll(preceding, following)
+            ? new MonotonicSpan(rising, entries.IndexOfAnyExcept(entries[0]) - 1, entries.LastIndexOfAnyExcept(entries[^1]) + 1)
+            : Fault.Of(ImagingReason.NoInverse, (entries[0], entries[^1]), channel);
     }
 }
 
@@ -88,10 +84,10 @@ public sealed partial class ExponentStyle {
     public bool PassThru { get; }
     public bool Forward { get; }
 
-    public ExponentStyle Inverse => Items.First(item => (item.MonCurve, item.Mirror, item.PassThru, item.Forward) == (MonCurve, Mirror, PassThru, !Forward));
+    internal ExponentStyle Inverse => Items.First(item => (item.MonCurve, item.Mirror, item.PassThru, item.Forward) == (MonCurve, Mirror, PassThru, !Forward));
 
     public static (Vector3 Knee, Vector3 Slope) Joint(Vector3 power, Vector3 offset) =>
-        (offset / (power - Vector3.One), (power - Vector3.One) / offset * Vector3.Exp(power * Vector3.Log(offset * power / ((power - Vector3.One) * (Vector3.One + offset)))));
+        (offset / (power - Vector3.One)) switch { var knee => (knee, Vector3.Exp(power * Vector3.Log(knee * power / (Vector3.One + offset))) / knee) };
 }
 
 [SmartEnum<string>]
@@ -107,7 +103,7 @@ public sealed partial class CdlStyle {
     public bool Forward { get; }
     public bool Clamps { get; }
 
-    public CdlStyle Inverse => Items.First(item => (item.Forward, item.Clamps) == (!Forward, Clamps));
+    internal CdlStyle Inverse => Items.First(item => (item.Forward, item.Clamps) == (!Forward, Clamps));
 }
 
 [SmartEnum]
@@ -153,6 +149,7 @@ public abstract partial record ColorTransform {
     public sealed record Cube(Lut3D Lattice, LutInterpolation Interpolation) : ColorTransform;
 
     public sealed record ChannelCurve(Lut1D Table, bool HueAdjust = false) : ColorTransform {
+        public Lut1D Table { get; } = Table;
         public Option<CurveInversion> Inversion { get; private init; }
 
         public override Fin<ColorTransform> Inverse() =>
@@ -167,7 +164,7 @@ public abstract partial record ColorTransform {
 
     public sealed record Range(Option<(float In, float Out)> Minimum, Option<(float In, float Out)> Maximum, bool Clamps = true) : ColorTransform {
         public override Fin<ColorTransform> Inverse() =>
-            Fault.Unless(!(from bottom in Minimum from top in Maximum select bottom.Out == top.Out).IfNone(noneValue: false), ImagingReason.NoInverse, (Minimum, Maximum))
+            Fault.Unless((from bottom in Minimum from top in Maximum select bottom.Out != top.Out).ForAll(identity), ImagingReason.NoInverse, (Minimum, Maximum))
                 .Map(_ => (ColorTransform)new Range(Minimum.Map(static bound => (bound.Out, bound.In)), Maximum.Map(static bound => (bound.Out, bound.In)), Clamps));
     }
 
@@ -239,44 +236,34 @@ public abstract partial record ColorTransform {
 public sealed record SignalLight(Vector4 Linear, ColorTransform Encoding);
 
 public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, ColorTransform Back) {
-    private static readonly LogCurve Base = LogCurve.Allocation(-12.473931188f, 12.526068812f, 0f);
-    private static readonly ColorTransform Inset = new ColorTransform.Affine(Matrix4x4.Transpose(new(
-        0.856627153315983f, 0.0951212405381588f, 0.0482516061458583f, 0f,
-        0.137318972929847f, 0.761241990602591f, 0.101439036467562f, 0f,
-        0.11189821299995f, 0.0767994186031903f, 0.811302368396859f, 0f,
-        0f, 0f, 0f, 1f)));
-
-    public static LutSpace Filmic { get; } = Of(Gamut.StandardRgb, Base);
+    public static LutSpace Filmic { get; } = Of(Gamut.StandardRgb, LogCurve.Allocation(float.Log2(Metering.MiddleGray) - 10f, float.Log2(Metering.MiddleGray) + 15f, 0f));
 
     public static LutSpace Of(ColorEncoding signal) => new(signal, ColorTransform.Of([]), ColorTransform.Of([]));
 
     public static LutSpace Of(Gamut gamut, LogCurve allocation) => new(new(gamut, new Transfer.Linear()), new ColorTransform.Log(allocation), new ColorTransform.Log(allocation, Inverted: true));
 
-    public static LutSpace Rational(Gamut gamut) =>
-        (new LogCurve(2f, Vector3.One, Vector3.Zero, Vector3.One, Vector3.One), new LogCurve(2f, -Vector3.One, Vector3.Zero, -Vector3.One, Vector3.One)) switch {
-            var (lifted, folded) => new(new(gamut, new Transfer.Linear()),
-                ColorTransform.Of([new ColorTransform.Log(lifted), new ColorTransform.Log(folded, Inverted: true)]),
-                ColorTransform.Of([new ColorTransform.Log(folded), new ColorTransform.Log(lifted, Inverted: true), new ColorTransform.Range(None, Some(((float)Half.MaxValue, (float)Half.MaxValue)))])),
-        };
+    public static LutSpace Rational(Gamut gamut) {
+        ColorTransform into = ColorTransform.Of([
+            new ColorTransform.Log(new LogCurve(2f, Vector3.One, Vector3.Zero, Vector3.One, Vector3.One)),
+            new ColorTransform.Log(new LogCurve(2f, -Vector3.One, Vector3.Zero, -Vector3.One, Vector3.One), Inverted: true)]);
+        return new(new(gamut, new Transfer.Linear()), into, ColorTransform.Of([into.Inverse().ThrowIfFail(), new ColorTransform.Range(None, Some(((float)Half.MaxValue, (float)Half.MaxValue)))]));
+    }
 
-    public static LutSpace AgX(Lut3D compensation) =>
-        (new ColorEncoding(Gamut.EGamut, new Transfer.Linear()), new ColorEncoding(Gamut.Rec2020, new Transfer.Linear())) switch {
-            var (native, wide) => new(native,
-                ColorTransform.Of([new ColorTransform.Log(Base), new ColorTransform.Cube(compensation, LutInterpolation.Tetrahedral), new ColorTransform.Log(Base, Inverted: true), native.To(wide), Inset, new ColorTransform.Log(Base)]),
-                ColorTransform.Of([new ColorTransform.Log(Base, Inverted: true), Inset.Inverse().ThrowIfFail(), wide.To(native)])),
-        };
+    public static LutSpace AgX(Lut3D compensation) {
+        Gamut inset = Gamut.Rec2020.Inset(new(0.32965205f, 0.28051336f, 0.12475368f), Vector3.DegreesToRadians(new(2.13976149f, -1.22827335f, -3.05174246f)));
+        ColorTransform formed = ColorTransform.Of([new ColorTransform.Affine(Gamut.EGamut.MatrixTo(Gamut.Rec2020) * inset.MatrixTo(Gamut.Rec2020)), Filmic.Into]);
+        return new(
+            new(Gamut.EGamut, new Transfer.Linear()),
+            ColorTransform.Of([Filmic.Into, new ColorTransform.Cube(compensation, LutInterpolation.Tetrahedral), Filmic.Back, formed]),
+            formed.Inverse().ThrowIfFail());
+    }
 
     public ColorTransform Around(ColorEncoding working, ColorTransform step) => ColorTransform.Of([working.To(Encoding), Into, step, Back, Encoding.To(working)]);
-
-    public ColorTransform Exact(ColorTransform chain, Gamut working, ColorEncoding target) =>
-        new ColorEncoding(working, new Transfer.Linear()) switch {
-            var linear => ColorTransform.Of([Encoding.To(linear), chain, linear.To(target)]),
-        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class LutTables {
+public static class Luts {
     extension(Lut3D) {
         public static Fin<Lut3D> From(int size, ReadOnlyMemory<float> samples, Vector3 domainMinimum, Vector3 domainMaximum) =>
             Checked(samples.Span, domainMinimum, domainMaximum).Bind(_ => Try.lift(() => new Lut3D(size, samples.Span, domainMinimum, domainMaximum)).Run()
@@ -285,6 +272,6 @@ public static class LutTables {
 
     internal static Fin<Unit> Checked(ReadOnlySpan<float> samples, Vector3 domainMinimum, Vector3 domainMaximum) =>
         (Fault.Unless(TensorPrimitives.IsFiniteAll(samples), ImagingReason.Range, samples.Length),
-         Fault.Unless(Vector3.AllWhereAllBitsSet(Vector3.IsFinite(domainMinimum) & Vector3.IsFinite(domainMaximum) & Vector3.LessThan(domainMinimum, domainMaximum)), ImagingReason.Degenerate, (domainMinimum, domainMaximum)))
+         Fault.Unless(Vector3.LessThanAll(domainMinimum, domainMaximum) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(domainMaximum - domainMinimum)), ImagingReason.Degenerate, (domainMinimum, domainMaximum)))
             .Apply(static (_, _) => unit).As();
 }
