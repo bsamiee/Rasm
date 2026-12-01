@@ -5,9 +5,9 @@
 Targets state isolation once: app targets set `.defaultIsolation(MainActor.self)` in `swiftSettings`, libraries stay nonisolated, and `NonisolatedNonsendingByDefault` runs a nonisolated async function on its caller's actor. Steps leaving the caller's actor are `@concurrent`:
 
 ```swift
-extension Installation {
+extension InstalledApp {
     @MainActor
-    static func listing(of query: NSMetadataQuery) async -> [Result<Installation, ApplicationFailure>] {
+    static func listing(of query: NSMetadataQuery) async -> [Result<InstalledApp, AppFailure>] {
         let bundles: [URL] = (0..<query.resultCount).compactMap { index in
             (query.value(ofAttribute: NSMetadataItemPathKey, forResultAt: index) as? String).map { path in URL(filePath: path, directoryHint: .isDirectory) }
         }
@@ -15,13 +15,13 @@ extension Installation {
     }
 
     @concurrent
-    private static func read(_ bundles: [URL]) async -> [Result<Installation, ApplicationFailure>] {
-        bundles.map { bundle in Result { () throws(ApplicationFailure) in try Installation(at: bundle) } }
+    private static func read(_ bundles: [URL]) async -> [Result<InstalledApp, AppFailure>] {
+        bundles.map { bundle in Result { () throws(AppFailure) in try InstalledApp(at: bundle) } }
     }
 }
 ```
 
-`NSMetadataQuery` is main-actor host state read where it lives, and the `[URL]` crossing to `read` is `Sendable`. `Installation(at:)` reads a bundle's Info.plist from disk and throws `ApplicationFailure`, and the main actor stays free while every bundle reads:
+`NSMetadataQuery` is main-actor host state read where it lives, and the `[URL]` crossing to `read` is `Sendable`. `InstalledApp(at:)` reads a bundle's Info.plist from disk and throws `AppFailure`, and the main actor stays free while every bundle reads:
 - Nonisolated async functions take non-`Sendable` arguments from the calling actor, as they run on it
 - `@concurrent` functions needing main-actor facts read them in one `await MainActor.run { (...) }` returning a tuple
 - `InferIsolatedConformances` isolates a `@MainActor` type's conformances to the main actor, and its requirement implementations read its state directly
@@ -33,7 +33,7 @@ Non-`Sendable` values cross isolation once the compiler proves the sender keeps 
 - Functions moving a non-`Sendable` host value into a task take it `sending` (`send(_ event: sending NSAppleEventDescriptor)`)
 - Factories returning a class state a `sending` result, and the caller receives a value no other code reaches
 - Actor state leaves an actor as a `Sendable` copy, and a non-`Sendable` value built inside a method leaves as its `sending` result
-- Region and noncopyable-move errors come from SIL passes: `swiftc -typecheck` accepts code `swiftc -emit-sil` and `nx build` refuse
+- Region and noncopyable-move errors come from SIL passes: `swiftc -typecheck` accepts code `swiftc -emit-sil` and a full build refuse
 
 ## [02]-[TASK_HIERARCHY]
 
@@ -64,7 +64,7 @@ let ended: Result<Void, any Error>? = await withTaskGroup(of: Result<Void, any E
 
 ## [03]-[DEADLINES]
 
-Steps with a time budget race the work against a sleep in one group, and the first outcome decides. `Concurrency` declares the race once for every module, as static members of `Task`:
+Steps with a time budget race the work against a sleep in one group, and the first outcome decides. One shared module declares the race for every module, as static members of `Task`:
 
 ```swift
 extension Task where Success == Never, Failure == Never {
@@ -123,25 +123,25 @@ Actors sharing one host read store the running `Task` per key, and callers arriv
 
 ```swift
 actor ScriptingDictionaries {
-    private var held: [URL: (processes: Set<ProcessInstance>, reading: Task<Result<ScriptingDictionary, AppleEventFailure>, Never>)] = [:]
+    private var held: [URL: (processes: Set<pid_t>, reading: Task<Result<ScriptingDictionary, ScriptFailure>, Never>)] = [:]
 
-    func dictionary(of installation: Installation) async throws(AppleEventFailure) -> ScriptingDictionary {
-        let processes = Set(NSWorkspace.shared.instances(of: installation.runs).map(\.process))
+    func dictionary(of app: InstalledApp) async throws(ScriptFailure) -> ScriptingDictionary {
+        let processes = Set(NSWorkspace.shared.runningApplications.filter { running in running.bundleURL == app.url }.map(\.processIdentifier))
         let reading =
-            switch held[installation.url] {
+            switch held[app.url] {
                 case .some(let hit) where hit.processes == processes: hit.reading
                 case .some, .none:
-                    Task { await Result { () async throws(AppleEventFailure) in try ScriptingDictionary(definition: await installation.scriptingDefinition()) } }
+                    Task { await Result { () async throws(ScriptFailure) in try ScriptingDictionary(definition: await app.scriptingDefinition()) } }
             }
-        held[installation.url] = (processes, reading)
+        held[app.url] = (processes, reading)
         let read = await reading.value
-        if read.is(\.failure), held[installation.url]?.reading == reading { held[installation.url] = nil }
+        if read.is(\.failure), held[app.url]?.reading == reading { held[app.url] = nil }
         return try read.get()
     }
 }
 ```
 
-`scriptingDefinition()` reads the application's sdef and throws `AppleEventFailure`. Entries hold the fact keeping them valid, the running processes, and a changed set starts a new read. Entries written before the `await` serve the next caller. After the `await`, eviction compares the stored task with its own, and a newer task another caller stored stays. Cancelling one caller leaves the shared read running:
+`scriptingDefinition()` reads the application's sdef and throws `ScriptFailure`. Entries hold the fact keeping them valid, the running processes, and a changed set starts a new read. Entries written before the `await` serve the next caller. After the `await`, eviction compares the stored task with its own, and a newer task another caller stored stays. Cancelling one caller leaves the shared read running:
 - Callers holding the only interest in a shared read await it under `withTaskCancellationHandler { await read.value } onCancel: { read.cancel() }`
 
 ## [05]-[CANCELLATION_AND_CONTINUATIONS]
@@ -159,17 +159,17 @@ Cleanup that can fail catches the body's outcome into a `Result`, runs under a s
 nonisolated func presenting<Value>(
     _ ref: Int?,
     clock: some Clock<Duration>,
-    _ body: ([Container]) async throws(ApplicationFailure) -> Value,
-) async throws(ApplicationFailure) -> Value {
-    var levels: [Container] = []
-    let value: Result<Value, ApplicationFailure>
-    do throws(ApplicationFailure) {
+    _ body: ([MenuLevel]) async throws(AppFailure) -> Value,
+) async throws(AppFailure) -> Value {
+    var levels: [MenuLevel] = []
+    let value: Result<Value, AppFailure>
+    do throws(AppFailure) {
         while let level = try await popUp(toward: ref, past: levels.count, clock: clock) { levels.append(level) }
         value = .success(try await body(levels))
     } catch {
         value = .failure(error)
     }
-    try await withTaskCancellationShield { () async throws(ApplicationFailure) in try await cancel(levels.first?.ref, clock: clock) }
+    try await withTaskCancellationShield { () async throws(AppFailure) in try await cancel(levels.first?.ref, clock: clock) }
     return try value.get()
 }
 ```

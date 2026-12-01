@@ -58,14 +58,14 @@ Pipelines are one expression from sources to consumed values. Operators hold the
 Sequences ending on an event merge their elements with the event mapped to `nil` and take the prefix before it:
 
 ```swift
-func lifetime(_ running: some AsyncSequence<InstanceState, Never> & Sendable) -> some AsyncSequence<InstanceState, Never> & Sendable {
+func lifetime(_ running: some AsyncSequence<JobState, Never> & Sendable) -> some AsyncSequence<JobState, Never> & Sendable {
     let (ended, ending) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
     let cut = process.exits().map { exit in
         ending.yield(exit)
         ending.finish()
-        return InstanceState?.none
+        return JobState?.none
     }
-    let lived = merge(running.map(InstanceState?.some), cut).prefix { state in state != nil }.compactMap(\.self)
+    let lived = merge(running.map(JobState?.some), cut).prefix { state in state != nil }.compactMap(\.self)
     return chain(lived, ended.flatMap(terminations))
 }
 ```
@@ -120,10 +120,10 @@ Async sequences serve one consumer, and `AsyncStream` traps when a second task a
 
 ```swift
 actor Watch {
-    private var state: InstanceState
+    private var state: JobState
     private let subscribers: Mutex<[UUID: AsyncStream<Message>.Continuation]?> = Mutex([:])
 
-    init(state: InstanceState) { self.state = state }
+    init(state: JobState) { self.state = state }
 
     func messages() -> AsyncStream<Message> {
         let (stream, continuation) = AsyncStream<Message>.makeStream()

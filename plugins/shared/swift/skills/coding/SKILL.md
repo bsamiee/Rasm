@@ -19,7 +19,7 @@ Code uses each module's types wherever they state a value, and a module below pe
 |  [08]   | Observability     | `Logging`, `Tracing`, `Instrumentation`, `OTel`, `OTelSemanticConventions`                 |
 |  [09]   | Process metrics   | `SystemMetrics`                                                                            |
 |  [10]   | App updates       | `Sparkle`                                                                                  |
-|  [11]   | Command lines     | `ArgumentParser`, in a tool package outside root `Package.swift`                           |
+|  [11]   | Command lines     | `ArgumentParser`                                                                           |
 
 [REFERENCES]:
 - [01]-[FUNCTIONS](references/functions.md): Closure effects, function references, predicates and comparators as values, and dependencies
@@ -48,7 +48,7 @@ Function types state each effect of a call on the function that performs it:
 |  [06]   | `borrowing`, `consuming` | Reads the argument, or takes ownership of it                           |
 
 - Members differing only in a number, sign, flag, or applied function are one member taking it as a parameter, and overloads serve other input types
-- Parameters every caller fills alike leave the signature for a value the callee derives, a list of every case is `allCases` (`Program.require()` checks `Grant.allCases`)
+- Parameters every caller fills alike leave the signature for a value the callee derives, a list of every case is `allCases`
 - Declarations stay `internal` until another module calls them, `package` within one package, `public` for a product's API
 - Imports stay internal, `public import` or `package import` names the module declaring a type its signatures state, and members resolve through a module the file imports
 
@@ -56,27 +56,27 @@ Function types state each effect of a call on the function that performs it:
 
 Functions are total when every input they accept reaches a declared outcome. Narrow input to a validated type or widen outcome to an `Optional` or typed throw:
 - Failable `init?` constructs a value whose only failure is absence, `init(_:) throws(E)` constructs one whose failure has a reason
-- Narrower input types delete a throwing path: `ElementAction.set` takes the four cases of `Fact.Scalar` in place of `JSONValue`, and its `malformed` reason left the error
-- Higher-order functions are generic over their closure's error, taking `(T) throws(E) -> U` and throwing `E` themselves (`Task.withTimeout(_:expired:clock:_:)` from `Concurrency`)
+- Narrower input types delete a throwing path: a setter taking an enum of the four scalar cases it writes in place of `JSONValue` drops its `malformed` reason
+- Higher-order functions are generic over their closure's error, taking `(T) throws(E) -> U` and throwing `E` themselves (`withTimeout(_:expired:clock:_:)` over a task group)
 - Closure literals that throw state `throws(E)`, an unannotated one infers `any Error`, and one that never throws binds `E` to `Never`
 
 `map`, `filter`, `count(where:)`, `Optional.map`, and `Optional.flatMap` keep `E`. Rethrowing members (`reduce`, `compactMap`, `first(where:)`, `contains(where:)`, `allSatisfy`, `sorted(by:)`) widen `E` to `any Error`. Typed steps run through a typed member, and the rethrowing member takes the non-throwing remainder.
 
 ### [01.2]-[PURITY]
 
-Current instant, user locale, host settings, and random source (`inout some RandomNumberGenerator`) enter as arguments, and a function that waits or measures takes `some Clock<Duration>`. Boundaries read the host once and pass values: `ElementAction` reads `NSEvent.doubleClickInterval` and key repeat timing, and `Input.timeline(doubleClick:keyRepeat:frames:layout:numbering:using:)` turns them into a replayable event course with jitter from a seeded generator.
+Current instant, user locale, host settings, and random source (`inout some RandomNumberGenerator`) enter as arguments, and a function that waits or measures takes `some Clock<Duration>`. Boundaries read the host once and pass values: a boundary reads `NSEvent.doubleClickInterval` and key repeat timing, and a pure function turns them into a replayable event course with jitter from a seeded generator.
 
 ## [02]-[EXPRESSIONS]
 
 `if` and `switch` are expressions when each branch is one expression, and a binding, `return`, or property takes it whole. Branches needing statements make the `if` or `switch` a statement. Closures nest one level, and a decision over a discriminant becomes a tuple `switch` or a table:
 - `let <name>: <Type> = switch <subject> { ... }` binds a value each arm selects, a `throw` arm stays in place
-- Arms select one complete tuple of what differs per case, and one statement sequence after the `switch` does the shared work (`let (tag, key, error): (String, Key, any Error) = switch self` in `Reason.encode(to:)`)
+- Arms select one complete tuple of what differs per case, and one statement sequence after the `switch` does the shared work (`let (tag, key, error): (String, Key, any Error) = switch self` in an `encode(to:)`)
 - `count(where:)` counts, `indices(where:)` returns a `RangeSet` that `removeSubranges` and the `subranges` subscript take whole
 - `zip(items, items.dropFirst())` reads neighbors, `Dictionary(_:uniquingKeysWith: +)` counts by key, `Dictionary(grouping:by:)` buckets
 - Condition lists bind a derived value with `case let` (`if let row, case let frame = row.frame, !frame.isEmpty`)
 - Signatures state their type, and stored properties and statics take the type their initializer names (`let <name> = <Type>(...)`)
 - Locals and bindings state a type where inference picks another (empty literal, implicit member, generic result)
-- Closures in a chain over `Result`, optionals, and `??` state parameter and result types, as root `Package.swift` fails an expression past 200 type-check scopes
+- Closures in a chain over `Result`, optionals, and `??` state parameter and result types, as `-warn-long-expression-type-checking-scopes <n>` under warnings as errors fails an expression past `<n>` scopes
 
 ### [02.1]-[PATTERN_MATCHING]
 
@@ -101,11 +101,11 @@ enum Kind: Sendable {
 }
 ```
 
-`Container.Kind.init?(_:root:in:)` holds this shape, and a new Accessibility role changes one arm:
+New Accessibility roles change one arm:
 - Consumers switch over the module's enum and never see a host string, and each per-case fact is an exhaustive `switch` beside the classification
 - Switches over a module's own enum list every case, and a new case fails to compile until each switch handles it
 - Values every arm reads join the tuple subject, a `where` clause holds a test one pattern alone reads
-- Range patterns match counts inside a tuple arm, as `metadataForm(of:)` drops a predicate in `case (.or, ..<compound.subpredicates.count), (_, 0): nil`
+- Range patterns match counts inside a tuple arm (`case (.or, ..<compound.subpredicates.count), (_, 0): nil` dropping a predicate)
 
 ### [02.2]-[RECURSION]
 
@@ -138,9 +138,9 @@ Values take the type that the standard library, an SDK framework, or a package i
 |  [10]   | Vector                   | `SIMD2<Double>`                             |
 |  [11]   | Rendered text            | `formatted()` with the value's format style |
 
-- `RawRepresentable` structs hold a value's rule in `init?(rawValue:)`, and the standard library's coder for their raw type refuses a rejected value at decode (`LongestSide`)
-- Records of `RawRepresentable` fields synthesize each initializer and coder, a field computed from stored fields is a computed property (`LogLine.timestamp`)
-- Custom initializers sit in an extension, and the memberwise initializer and synthesized coders stay (`DiagnosticReport.init?(_:written:)`)
+- `RawRepresentable` structs hold a value's rule in `init?(rawValue:)`, and the standard library's coder for their raw type refuses a rejected value at decode
+- Records of `RawRepresentable` fields synthesize each initializer and coder, a field computed from stored fields is a computed property
+- Custom initializers sit in an extension, and the memberwise initializer and synthesized coders stay
 - Kinds, keys, and states are enum cases and key paths, a string holds text a reader receives or a token a wire fixes
 - Text no host shows and no program prints (a `description`, a message) goes
 - Wire tokens and names in text come from their owner (`kCFBundleIdentifierKey`, `UTType`, `String(describing: T.self)`, a `rawValue`, a `Mirror` case label)
@@ -175,7 +175,7 @@ enum Special: CaseIterable, Sendable {
 }
 ```
 
-`Key.Special` holds this shape over every special key, `kVK_*` and `kMenu*Glyph` from Carbon's HIToolbox. Menu shortcuts read back as keys through `init?(glyph:)`, and a new case cannot miss a column.
+`kVK_*` and `kMenu*Glyph` come from Carbon's HIToolbox. Menu shortcuts read back as keys through `init?(glyph:)`, and a new case cannot miss a column.
 
 Choose collections by their most frequent operation:
 
@@ -195,7 +195,7 @@ Choose collections by their most frequent operation:
 Each state a consumer inspects is a distinct case. Counting a type's values (struct fields multiply, enum cases add, `Optional` adds one) exposes states no consumer reaches:
 - Fields every case holds sit once in the struct that stores the enum, and the enum holds what differs between cases
 - Facts one kind alone holds are associated values of its case, an optional field on every value admits combinations no kind reaches
-- Flags whose companion fields mean something for one value become one case per state, as `InstanceState` cases replaced the flag fields of `Poll`
+- Flags whose companion fields mean something for one value become one case per state
 - Outcomes one case holds side by side are one `Result` each, an optional pair or a reason string loses which outcome failed
 - `@CasePathable` with `@dynamicMemberLookup` reads one case (`fact.integer`, `message[case: \.state]`, `state.is(\.exited)`), and `switch` decides every case
 - Absence and failure stay separate when the consumer responds differently to each
@@ -211,7 +211,7 @@ One form serves one concern:
 |  [03]   | `async throws(E) -> T`         | Expected failure of a step that suspends                      |
 |  [04]   | `Result<T, E>`                 | Outcome stored, collected, or handed to a callback as a value |
 |  [05]   | `Result<T, AggregateError<E>>` | Independent steps the whole needs, every failure kept         |
-|  [06]   | Record of successes, failures  | Items read independently, each kept (`Installation.Listing`)  |
+|  [06]   | Record of successes, failures  | Items read independently, each kept                           |
 |  [07]   | `some AsyncSequence<T, E>`     | Values over time with one failure that ends the sequence      |
 |  [08]   | `Task<Result<T, E>, Never>`    | Work started now and joined later, its typed outcome a value  |
 
@@ -228,7 +228,7 @@ Step signatures and the dependence between steps select the operator:
 |  [05]   | `[T]` with `T throws(E) -> U`   | `map` with a throwing closure | Stops at the first failure                           |
 |  [06]   | `[T]` with an aggregate step    | `traverse`                    | Runs every step, keeps every success or failure      |
 
-`Encoding` declares `AggregateError` with its `combine` and `traverse` members, and `aggregated`, which lifts one step's failure into an aggregate, once for every module:
+One shared module declares `AggregateError` with its `combine` and `traverse` members, and `aggregated`, which lifts one step's failure into an aggregate, for every module:
 - Steps stay in one outcome form through the pipeline
 - Nested optionals and nested results stay nested, and consumers match the inner layer once
 
@@ -364,10 +364,10 @@ Delivery shape selects source and operator:
 ## [07]-[BOUNDARIES]
 
 Values entering a module decode once into their model type, and values leaving encode from it:
-- Enums a producer or host extends are `Lenient<Known>` fields from `Encoding` over any raw value, as `Lenient<AXError>` keeps a code the SDK names no case for
+- Enums a producer or host extends are `Lenient<Known>` fields (a known case or the raw value), as `Lenient<AXError>` keeps a code the SDK leaves unnamed
 - Synthesized `Codable` holds every wire mapping, and `init(from:)` is hand-written only where a stored type lacks `Codable` or a field names the case
 - Hand-written `encode(to:)` writes through a keyed container over `CodingKeys`, and a dictionary literal drops fields it omits
-- Untyped host values (`CFTypeRef`) decode in one failable init switching on `CFGetTypeID` into a closed enum with one case per host type (`Fact.init?(_:interning:)`)
+- Untyped host values (`CFTypeRef`) decode in one failable init switching on `CFGetTypeID` into a closed enum with one case per host type
 - Host types stand where they state the value: a caller passes the host's configuration and receives its output whole
 - Names a host enumerates (attribute names, actions, settability) derive from its query at the read, a hand list beside `AXUIElementCopyAttributeNames` leaves the rest unread
 - One host query reads every attribute a pass needs (`AXUIElementCopyMultipleAttributeValues`), and consumers take the read record

@@ -5,7 +5,7 @@ description: "Use when writing, running, or debugging Swift tests, covering Swif
 
 # [SWIFT_TESTING]
 
-Covers tests of root `Package.swift` test targets, which `xcodebuild` runs through `.config/Rasm.xcworkspace` with Swift Testing as runner and XCTest for measurement alone. Use `code:test` for test design: oracles, cases, structure, independence, doubles, generated-input kinds, and grading.
+Covers package and Xcode test targets `xcodebuild test` runs, with Swift Testing as runner and XCTest for measurement alone. Use `code:test` for test design: oracles, cases, structure, independence, doubles, generated-input kinds, and grading.
 
 Tests use each module below before a hand form:
 
@@ -26,11 +26,11 @@ Tests use each module below before a hand form:
 
 ## [01]-[RUNNING]
 
-`nx test Rasm-Package` runs `xcodebuild test` of shared scheme `Rasm-Package`, whose default plan `.config/Rasm-Package.xctestplan` lists every functional test target:
+`xcodebuild test -workspace <workspace> -scheme <scheme>` runs the scheme's default test plan, which lists every functional test target:
 - Bundles load one after another, each into its own `xctest` agent of the selected Xcode, and Swift Testing runs a bundle's tests in parallel
 - Builds before testing compile every scheme target, so one target that fails to compile fails every test
-- Words after `--` join each `xcodebuild` run, `-only-testing:<id>` and `-skip-testing:<id>` running or excluding a target, suite, or test (`nx test Rasm-Package -- -only-testing:<target>/<suite>/<test>()`)
-- `Package.swift` adds `IssueReportingTestSupport` to every test target, so `expectNoDifference` and `reportIssue` record Swift Testing issues
+- `-only-testing:<id>` and `-skip-testing:<id>` run or exclude a target, suite, or test (`-only-testing:<target>/<suite>/<test>()`)
+- Test targets depending on `IssueReportingTestSupport` make `expectNoDifference` and `reportIssue` record Swift Testing issues
 
 ## [02]-[TRAITS]
 
@@ -66,7 +66,7 @@ Each fact takes the expectation that states it:
 
 - Typed reasons assert on the error `#expect(throws:)` returns, as its `performing:throws:` matcher overloads are deprecated in favor of that result
 - `#expect` prints the operands of a comparison it holds, and a `Bool` bound beforehand prints its name alone, so its `Comment` interpolates every value a reader needs
-- Comments interpolated inside `#require` exceed the 200 type-check scopes root `Package.swift` allows, so tests pass a bound `Bool` and `Comment`
+- Comments interpolated inside `#require` exceed the scopes `-warn-long-expression-type-checking-scopes <n>` allows under warnings as errors, so tests pass a bound `Bool` and `Comment`
 - `withKnownIssue` passes while its body records an issue and records `knownIssueNotRecorded` once the behavior is fixed, with `isIntermittent` left `false`
 - `Test.cancel(_:)` and `Issue.record(_:severity: .warning)` end or mark a test with no failing verdict
 
@@ -75,26 +75,26 @@ Each fact takes the expectation that states it:
 `@Test(arguments:)` runs one case per element and reports each case alone:
 - One collection runs each element, a pair of collections runs their Cartesian product, and `zip(<first>, <second>)` pairs elements
 - Tuple elements spread across parameters of their arity
-- Arguments are `Sendable`, held in file-scope `private let` tables with each partition written out (`edgeSets` in `InputTests`)
+- Arguments are `Sendable`, held in file-scope `private let` tables with each partition written out
 - Xcode reruns one case alone where its element is `Encodable`, `CustomTestArgumentEncodable`, or `Identifiable` or `RawRepresentable` over `Encodable`
-- Elements whose values name nothing hold a `label` field, and failures print it (`unnamed`, `drags` in `PointerTests`)
+- Elements whose values name nothing hold a `label` field, and failures print it
 
 ## [05]-[ASYNC]
 
 Async tests await each event they assert and observe absence by ending its source:
 - `confirmation(_:expectedCount:)` takes an `Int`, a range, or `0`, and counts confirmations before its body returns, so the body awaits a later callback
-- Spies are `AsyncStream.makeStream()` continuations a double yields to, finished after the act and reduced, so a count of zero is exact (`startsNoCallbackOnceTheCallerIsCancelled` in `ResultsTests`)
-- Work that must not finish on its own sleeps an hour and yields to a stream once cancelled (`pending` in `ConcurrencyTests`), making cancellation an asserted event
+- Spies are `AsyncStream.makeStream()` continuations a double yields to, finished after the act and reduced, so a count of zero is exact
+- Work that must not finish on its own sleeps an hour and yields to a stream once cancelled, making cancellation an asserted event
 - Members that wait take `some Clock<Duration>`: `ImmediateClock` returns each sleep at once and advances `now`, `TestClock` moves through `advance(by:)`
-- Asserted instants prove which path ran: `expiresAtTheTimeoutAndCancelsTheWork` expects `ImmediateClock<Duration>.Instant(offset: .seconds(5))`
+- Asserted instants prove which path ran: a test of a 5-second timeout expects `ImmediateClock<Duration>.Instant(offset: .seconds(5))`
 
 ## [06]-[FIXTURES]
 
-Suites launch no application, write no application bundle, change no session or window server state, and read no other process. Suites of the file and process libraries can write inside a temporary folder they remove, or start and end a child process of their own. Tests own what they create, under a name no other test uses, and release it when their scope ends:
+Suites launch no application, write no application bundle, change no session or window server state, and read no other process. Suites of file and process code can write inside a temporary folder they remove, or start and end a child process of their own. Tests own what they create, under a name no other test uses, and release it when their scope ends:
 
 ```swift
 @Suite(.timeLimit(.minutes(1)))
-final class LogLineTests {
+final class ArchiveTests {
     let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString).resolvingSymlinksInPath()
 
     init() throws { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
@@ -105,11 +105,11 @@ final class LogLineTests {
 }
 ```
 
-`LogLineTests` holds this shape over the folder its tests write logs into:
+`ArchiveTests` holds this shape over the folder its tests write into:
 - Swift Testing creates one suite instance per test, so each test writes its own folder, and `deinit` removes it once the test ends
 - Cleanup failures reach `Issue.record` in place of `try?`
 - Shared namespaces take a unique instance: a `UUID` folder under `temporaryDirectory`, or `.itemReplacementDirectory`
-- `@testable import` constructs internal inputs (`Input`, `InstanceState.Window` decoded from JSON rows), and assertions read members callers use
+- `@testable import` constructs internal inputs (records decoded from JSON rows), and assertions read members callers use
 
 ## [07]-[EXIT_TESTS]
 
