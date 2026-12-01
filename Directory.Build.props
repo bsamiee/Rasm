@@ -51,7 +51,6 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Configurations">
-        <Configurations>Release;Debug</Configurations>
         <Configuration>Release</Configuration>
     </PropertyGroup>
 
