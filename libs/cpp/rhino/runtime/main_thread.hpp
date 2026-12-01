@@ -1,10 +1,13 @@
 #pragma once
 
 #include <CoreFoundation/CoreFoundation.h>
+#import <Foundation/NSTimer.h>
 
+#include <chrono>
 #include <concepts>
 #include <functional>
 #include <memory>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -72,6 +75,33 @@ private:
     static inline constinit thread_local ProtectedRegion* outermost = nullptr;
 
     std::vector<std::shared_ptr<void>> retired_;
+};
+
+class Timer {
+public:
+    template <std::move_constructible Work>
+        requires std::invocable<const Work&>
+    auto arm(std::chrono::duration<double> delay, Work work) -> void {
+        const std::shared_ptr<const Work> held = std::make_shared<const Work>(std::move(work));
+        timer_.reset((__bridge_retained CFRunLoopTimerRef)[NSTimer timerWithTimeInterval:delay.count()
+                                                                                 repeats:NO
+                                                                                   block:^(NSTimer* _Nonnull) {
+                                                                                     std::invoke(*held);
+                                                                                   }]);
+        CFRunLoopAddTimer(CFRunLoopGetMain(), timer_.get(), kCFRunLoopCommonModes);
+    }
+
+    auto disarm() noexcept -> void { timer_.reset(); }
+
+private:
+    struct Invalidation {
+        auto operator()(CFRunLoopTimerRef timer) const noexcept -> void {
+            CFRunLoopTimerInvalidate(timer);
+            CFRelease(timer);
+        }
+    };
+
+    std::unique_ptr<std::remove_pointer_t<CFRunLoopTimerRef>, Invalidation> timer_;
 };
 
 }

@@ -154,6 +154,7 @@ Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, an
 - `valid` and `positive` refuse openNURBS's unset values through `ON_IsValid`
 - `runtime/main_thread.hpp` holds `post`, through which every concept runs work in the main run loop's common modes, which nested run loops run too
 - `post` moves its work into a heap object its block alone owns, so the work ends on the main thread once it runs
+- `runtime/main_thread.hpp` holds `Timer`, a run loop timer in the main run loop's common modes that each `arm` replaces and its owner's end invalidates
 - `runtime/main_thread.hpp` holds `ProtectedRegion`, and an object retired through it ends through `post` once no region is in progress
 - `runtime` opens namespace `rasm::rhino`, and every other concept `rasm::rhino::<concept>`, which resolves `runtime` unqualified
 - Interface headers are the public `HEADERS` file set, and file set `private_headers` holds each `.hpp`
@@ -203,6 +204,8 @@ Interface headers of the package take one form per decision:
 - Every pool is read and written on the main thread
 - Watchers Rhino calls on another thread post their event through `post`, capturing the watcher, which lives for the process
 - Posted events look their subscription up again on the main run loop
+- Overlay gestures end before another begins: pending wheel steps commit, a press or hold reverts, and none begins while the canvas command runs
+- Wheel steps without a scroll phase commit once `commit_delay` seconds of `RasmRhinoOverlay` pass with no further step
 - `elements_of` of `runtime/decoding.hpp` holds the package's `unsafe_buffer_usage` region, and `runtime/interop.hpp` the layout asserts against SDK types
 
 ## [06]-[BINDINGS]

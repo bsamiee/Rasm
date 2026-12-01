@@ -13,6 +13,7 @@
 #include "rhino/display/state.hpp"
 #include "rhino/input/drags.hpp"
 #include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/main_thread.hpp"
 #include "rhino/runtime/runtime.h"
 #include "rhino/runtime/status.hpp"
 
@@ -39,6 +40,7 @@ public:
 // --- [BINDINGS]
 
 struct Binding {
+    display::Clock::duration commit_delay;
     ON_UUID owner;
     unsigned int document;
     unsigned int viewport;
@@ -112,9 +114,9 @@ struct Stepping {
     RasmRhinoHandle list;
     input::Hold held;
     CRhinoMouseEventArgs mouse;
+    Timer commit{};
     std::uint32_t component;
-    double steps;
-    display::Clock::time_point at;
+    double steps{};
 };
 
 using Gesture = std::variant<std::monostate, Waiting, Running, Pressing, Solving, Stepping>;
@@ -257,12 +259,12 @@ auto retire(CRhinoUserInterfaceObject& object) -> void;
 
 auto mouse_at(CRhinoViewport& viewport) -> CRhinoMouseEventArgs;
 
-auto run(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Waiting waiting) -> void;
+auto run(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Waiting waiting, display::Clock::time_point now) -> void;
 
-auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, RasmRhinoHandle list, std::expected<input::Hold, Refusal> held, std::uint32_t component, double value, display::Clock::time_point now)
+auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, RasmRhinoHandle list, std::optional<std::uint32_t> part, std::uint32_t component, double value, display::Clock::time_point now)
     -> void;
 
-auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, RasmRhinoHandle list, std::uint32_t edit, ON_wString text) -> void;
+auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, RasmRhinoHandle list, std::uint32_t edit, ON_wString text, display::Clock::time_point now) -> void;
 
 auto announce(const ON_wString& text) -> void;
 
@@ -274,7 +276,7 @@ auto claims(const Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> bool;
 
 auto dismisses(const Overlay& overlay) -> bool;
 
-auto dismiss(Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> void;
+auto dismiss(Overlay& overlay, const CRhinoMouseEventArgs& mouse, display::Clock::time_point now) -> void;
 
 auto enter_panels(const Overlay& overlay, CRhinoDoc& document, bool forward, display::Clock::time_point now) -> bool;
 

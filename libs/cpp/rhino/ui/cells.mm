@@ -7,14 +7,12 @@
 #include <numeric>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "rhino/display/lists.h"
 #include "rhino/display/lists.hpp"
-#include "rhino/input/drags.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/main_thread.hpp"
@@ -144,7 +142,7 @@ public:
         if (row.kind == RasmRhinoCellKindDrawn) {
             const std::array size{static_cast<double>(port.Width()) / dpi, static_cast<double>(port.Height()) / dpi};
             const bool sized = display::equal(list.values[row.component].current, size[0]) && display::equal(list.values[row.component + 1U].current, size[1]);
-            if (sized || display::ease(list, row.component, size, RasmRhinoTransition{.seconds = 0.0, .x1 = 0.0, .y1 = 0.0, .x2 = 1.0, .y2 = 1.0}, now)) {
+            if (sized || display::ease(list, row.component, size, RasmRhinoTransition{}, now)) {
                 display::Evaluation& evaluation = display::evaluation_of(list, pipeline, now);
                 ON_Xform inverse = ON_Xform::TranslationTransformation(static_cast<double>(port.left), static_cast<double>(port.top), 0.0) * ON_Xform::DiagonalTransformation(dpi, dpi, 1.0);
                 static_cast<void>(inverse.Invert());
@@ -239,7 +237,7 @@ public:
         commit_.visit(Overloaded{
             [&](const CellEdit& edited) {
                 if (const std::optional<CellRow> found = cell_row_of(overlay, edited.list, edited.cell)) {
-                    raise(*overlay, mouse, edited.list, found->row.get().edit, Text());
+                    raise(*overlay, mouse, edited.list, found->row.get().edit, Text(), now);
                 }
             },
             [&](const ReadoutEdit& typed) {
@@ -253,13 +251,7 @@ public:
                 const std::expected<double, display::ParseError> parsed = display::parse(*list, format, Text(), *document);
                 refused_ = !parsed;
                 if (parsed) {
-                    commit(*overlay,
-                           mouse,
-                           typed.part.list,
-                           input::press(list, typed.part.part, view->ActiveViewport(), input::pointer_of(mouse, mouse.MousePosition3d(), now), document->RuntimeSerialNumber()),
-                           component,
-                           display::typed_value(format, *parsed),
-                           now);
+                    commit(*overlay, mouse, typed.part.list, typed.part.part, component, display::typed_value(format, *parsed), now);
                     end(*overlay);
                 }
             },
@@ -375,18 +367,10 @@ public:
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
         const std::optional<CellRow> found = cell_row_of(overlay, list_, cell_);
         const CRhinoView* const view = RhinoApp().ActiveView();
-        const CRhinoDoc* const document = view == nullptr ? nullptr : view->GetDocument();
-        if (overlay == nullptr || !found || document == nullptr || SelectedIndex() < 0) {
+        if (overlay == nullptr || !found || view == nullptr || SelectedIndex() < 0) {
             return;
         }
-        const std::uint32_t component = found->row.get().component;
-        commit(*overlay,
-               mouse_at(view->ActiveViewport()),
-               list_,
-               input::press(found->list, std::span{&component, 1U}, document->RuntimeSerialNumber()),
-               component,
-               static_cast<double>(SelectedIndex()),
-               now);
+        commit(*overlay, mouse_at(view->ActiveViewport()), list_, std::nullopt, found->row.get().component, static_cast<double>(SelectedIndex()), now);
     }
 
 private:

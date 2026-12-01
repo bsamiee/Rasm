@@ -28,6 +28,8 @@ namespace Rasm.Rhino.Widgets;
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record WidgetHost {
     public sealed record Overlay : WidgetHost {
+        internal static Duration CommitDelay { get; } = Duration.FromMilliseconds(250d);
+
         public Option<RhinoDoc> Document { get; init; }
         public Option<Guid> Viewport { get; init; }
         public Option<Guid> Owner { get; init; }
@@ -440,6 +442,7 @@ public static unsafe class Hosts {
             shown,
             overlay: static (list, held) => Native.Acquire((held.Owner, held.Viewport, held.Document.Map(static doc => doc.RuntimeSerialNumber)), (session, attached) => {
                 RasmRhinoOverlay row = new() {
+                    commit_delay = WidgetHost.Overlay.CommitDelay.TotalSeconds,
                     viewport = held.Viewport.IfNone(Guid.Empty),
                     owner = held.Owner.IfNone(Guid.Empty),
                     document = held.Document.Map(static doc => doc.RuntimeSerialNumber).IfNone(0u),

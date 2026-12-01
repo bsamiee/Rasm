@@ -263,7 +263,7 @@ public:
         CRhinoViewport& viewport = found->ActiveViewport();
         const CRhinoMouseEventArgs mouse{point.x, point.y, button, &viewport};
         if (!claims(*overlay, mouse)) {
-            dismiss(*overlay, mouse);
+            dismiss(*overlay, mouse, display::Clock::now());
         }
     }
 
@@ -368,9 +368,9 @@ auto claims(const Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> bool {
 
 auto dismisses(const Overlay& overlay) -> bool { return !dismissible_of(overlay).empty(); }
 
-auto dismiss(Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> void {
+auto dismiss(Overlay& overlay, const CRhinoMouseEventArgs& mouse, display::Clock::time_point now) -> void {
     for (const Slot& slot : dismissible_of(overlay)) {
-        raise(overlay, mouse, slot.list, overlay.list_of(slot.list)->rows.panels[slot.panel].dismissed.first, {});
+        raise(overlay, mouse, slot.list, overlay.list_of(slot.list)->rows.panels[slot.panel].dismissed.first, {}, now);
     }
 }
 

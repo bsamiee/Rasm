@@ -4,8 +4,6 @@
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSView.h>
 #import <Foundation/NSGeometry.h>
-#import <Foundation/NSRunLoop.h>
-#import <Foundation/NSTimer.h>
 
 #include <algorithm>
 #include <bit>
@@ -30,6 +28,7 @@
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/interop.hpp"
+#include "rhino/runtime/main_thread.hpp"
 #include "rhino/runtime/runtime.h"
 #include "rhino/runtime/session.hpp"
 #include "rhino/runtime/status.hpp"
@@ -98,15 +97,11 @@ struct Lowering::Loop final : std::enable_shared_from_this<Lowering::Loop> {
     }
 
     auto schedule(display::Clock::duration delay) -> void {
-        const std::weak_ptr<Loop> weak = weak_from_this();
-        timer = [NSTimer timerWithTimeInterval:std::chrono::duration<double>{delay}.count()
-                                       repeats:NO
-                                         block:^(NSTimer* _Nonnull) {
-                                             if (const std::shared_ptr<Loop> loop = weak.lock()) {
-                                                 loop->run(display::Clock::now);
-                                             }
-                                         }];
-        [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+        timer.arm(delay, [weak = weak_from_this()] {
+            if (const std::shared_ptr<Loop> loop = weak.lock()) {
+                loop->run(display::Clock::now);
+            }
+        });
     }
 
     auto lower(display::List& lowered, display::Clock::time_point now, Now& clock) -> void {
@@ -124,13 +119,12 @@ struct Lowering::Loop final : std::enable_shared_from_this<Lowering::Loop> {
     }
 
     auto cancel() -> void {
-        [timer invalidate];
-        timer = nil;
+        timer.disarm();
         waiting = false;
     }
 
     std::weak_ptr<display::List> list;
-    NSTimer* timer{};
+    Timer timer;
     display::Clock::time_point started{};
     display::Clock::time_point ended{};
     display::Clock::duration cost{};
@@ -478,10 +472,11 @@ auto view_under(std::uint32_t document, NSEvent* event) -> std::optional<CRhinoV
     return std::nullopt;
 }
 
-auto window_of(const CRhinoView& view, NSEvent* event) -> ON_2iPoint {
+auto window_of(const CRhinoView& view, NSEvent* event) -> std::optional<ON_2iPoint> {
     NSView* const shown = view.OSXView();
     const NSPoint local = [shown convertPoint:event.locationInWindow fromView:nil];
-    return ON_2iPoint{static_cast<int>(std::lround(local.x)), static_cast<int>(std::lround(shown.flipped ? local.y : NSHeight(shown.bounds) - local.y))};
+    const CGFloat down = shown.flipped ? local.y : NSHeight(shown.bounds) - local.y;
+    return dpi_of(view.ActiveViewport()).transform([&](double dpi) { return ON_2iPoint{static_cast<int>(std::lround(local.x * dpi)), static_cast<int>(std::lround(down * dpi))}; });
 }
 
 auto motion_of(const display::List& list, std::uint32_t part, RasmRhinoMotionKind kind) -> std::optional<RasmRhinoMotion> {
@@ -510,8 +505,8 @@ auto change_by(Gesture& gesture,
                display::Clock::time_point now,
                Next next) -> bool {
     if (!gesture.held) {
-        const std::optional<Pointer> pointer =
-            view.and_then([event, now](CRhinoView& shown) { return pointer_at(shown.ActiveViewport(), window_of(shown, event), std::nullopt, std::nullopt, event, now); });
+        const std::optional<ON_2iPoint> window = view.and_then([event](const CRhinoView& shown) { return window_of(shown, event); });
+        const std::optional<Pointer> pointer = window.and_then([&](ON_2iPoint at) { return pointer_at(view->ActiveViewport(), at, std::nullopt, std::nullopt, event, now); });
         if (std::expected<Hold, Refusal> made = pointer ? press(list, part, view->ActiveViewport(), *pointer, view->ActiveViewport().DocumentRuntimeSerialNumber()) : std::unexpected{Refusal::Missing};
             made) {
             gesture.held.emplace(*std::move(made));
@@ -533,9 +528,9 @@ auto change_by(Gesture& gesture,
 
 auto handle_event(Gesture& gesture, NSEvent* event, display::Clock::time_point now) -> bool {
     const std::shared_ptr<display::List> list = gesture.list.lock();
-    const std::optional<CRhinoView&> view = view_under(gesture.document, event);
-    const std::optional<std::uint32_t> part = gesture.held ? gesture.held->part : list == nullptr || list->interaction.pressed || !view ? std::nullopt : list->interaction.hovered;
-    if (list == nullptr || !part) {
+    const std::optional<std::uint32_t> part = gesture.held ? gesture.held->part : list == nullptr || list->interaction.pressed ? std::nullopt : list->interaction.hovered;
+    const std::optional<CRhinoView&> view = part ? view_under(gesture.document, event) : std::nullopt;
+    if (list == nullptr || !part || (!gesture.held && !view)) {
         return false;
     }
     if (event.type == NSEventTypePressure) {
@@ -567,7 +562,10 @@ auto handle_event(Gesture& gesture, NSEvent* event, display::Clock::time_point n
 }
 
 auto monitor_of(std::shared_ptr<Gesture> gesture, Now& clock) -> id {
-    const auto handle = [&clock, held = std::move(gesture)](NSEvent* event) { return handle_event(*held, event, clock()) ? nil : event; };
+    const auto handle = [&clock, held = std::move(gesture)](NSEvent* event) {
+        const ProtectedRegion region;
+        return handle_event(*held, event, clock()) ? nil : event;
+    };
     return [NSEvent addLocalMonitorForEventsMatchingMask:gestured
                                                  handler:^NSEvent* _Nullable(NSEvent* _Nonnull event) {
                                                      return handle(event);

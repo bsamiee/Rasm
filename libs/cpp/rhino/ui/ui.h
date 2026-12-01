@@ -9,6 +9,7 @@ RASM_RHINO_BEGIN
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct RasmRhinoOverlay {
+    double commit_delay;
     RasmRhinoUuid viewport;
     RasmRhinoUuid owner;
     uint32_t document;
