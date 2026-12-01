@@ -1,5 +1,6 @@
 {
     "version": 13,
+    "vendor": { "rasm.dev/nx-cmake": { "inputs": { "rhino_sdk_cpp": ["$env{RHINO_SDK_CPP_ROOT}/Version.h"] } } },
     "configurePresets": [
         {
             "name": "tree",
@@ -52,7 +53,6 @@
             "name": "xcode",
             "inherits": "tree",
             "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
-            "vendor": { "rasm.dev/nx-cmake": { "inputs": ["$env{RHINO_SDK_CPP_ROOT}/Version.h"] } },
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo",
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": false,

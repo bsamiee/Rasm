@@ -180,8 +180,8 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
                 default: [
                     ...(getNamedInputs(member.root, context)['default'] ?? ['{projectRoot}/**/*']),
                     ...tree.inputs.filter((file) => !tree.members.some(({ root }) => root !== tree.root && root !== member.root && inside(root)(file))).map(templated('.')),
-                    ...Array.dedupe(cached.flatMap(({ inputs }) => inputs.files)).map(templated('.')),
-                    ...Array.dedupe(cached.flatMap(({ inputs }) => inputs.outside)).map((file) => ({ runtime: line(['cmake', '-E', 'cat', file]) })),
+                    ...member.inputs.files.map(templated('.')),
+                    ...member.inputs.outside.map((file) => ({ runtime: line(['cmake', '-E', 'cat', file]) })),
                     { runtime: 'cmake --version' },
                     ...Array.dedupe(cached.flatMap(({ toolchain }) => Array.fromNullishOr(toolchain))).map((file) => ({ runtime: line(['cmake', `-DTOOLCHAIN=${file}`, '-P', normalizePath(relative(context.workspaceRoot, PROBE))]) })),
                     ...(tree.inputs.some((file) => posix.basename(file) === REGISTRY.manifest) ? [{ runtime: 'vcpkg version' }] : []),

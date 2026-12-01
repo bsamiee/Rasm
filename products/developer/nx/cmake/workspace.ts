@@ -56,12 +56,12 @@ const comparisons = [
 ] as const;
 const Condition: Schema.Codec<Condition> = Schema.Union([...comparisons, Schema.Struct({ type: Schema.Literal('anyOf'), ...aggregate }), Schema.Struct({ type: Schema.Literal('allOf'), ...aggregate }), Schema.Struct({ type: Schema.Literal('not'), condition: Schema.suspend((): Schema.Codec<Condition> => Condition) })]);
 class Presets extends Schema.Struct({
+    vendor: Schema.optionalKey(Schema.Struct({ [VENDOR]: Schema.optionalKey(Schema.Struct({ inputs: Schema.Record(Schema.String, Schema.Array(Schema.String)) })) })),
     configurePresets: Schema.Array(
         Schema.Struct({
             name: Schema.String,
             inherits: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
             condition: Condition.pipe(Schema.NullOr, Schema.optionalKey),
-            vendor: Schema.optionalKey(Schema.Struct({ [VENDOR]: Schema.optionalKey(Schema.Struct({ inputs: Schema.Array(Schema.String) })) })),
             generator: Schema.optionalKey(Schema.String),
             binaryDir: Schema.optionalKey(Schema.String),
             toolchainFile: Schema.optionalKey(Schema.String),
@@ -193,7 +193,13 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
     const fs = yield* FileSystem.FileSystem;
     const root = posix.dirname(presets);
     const source = join(workspaceRoot, root);
-    const { configurePresets, packagePresets: packages, workflowPresets } = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, presets)), Schema.decodeEffect(Presets));
+    const { vendor, configurePresets, packagePresets: packages, workflowPresets } = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, presets)), Schema.decodeEffect(Presets));
+    const sourced = (at: string, system: typeof HOST = HOST) => ({ sourceDir: at, sourceParentDir: `${at}/..`, sourceDirName: basename(source), fileDir: at, dollar: '$', ...system });
+    const located = (macros: (at: string) => (text: string) => string) => (stated: string) => {
+        const at = macros('.')(stated);
+        return isAbsolute(at) ? at : posix.join(root, normalizePath(at));
+    };
+    const vendored = Record.map(vendor?.[VENDOR]?.inputs ?? {}, (stated) => stated.map(located((at) => expand(sourced(at), {}))));
     const inheriting = graph(
         configurePresets,
         ({ name }) => name,
@@ -208,36 +214,25 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
         const generator = Array.findFirst(chain, (preset) => Option.fromUndefinedOr(preset.generator));
         const environment = Record.filter(INHERITED.combineAll(chain.map((preset) => preset.environment ?? {})), Predicate.isString);
         const variables = INHERITED.combineAll(chain.map(({ cacheVariables = {} }) => cacheVariables));
-        const macros = (at: string, system: typeof HOST = HOST) => expand({ sourceDir: at, sourceParentDir: `${at}/..`, sourceDirName: basename(source), presetName: configure, configurePresetName: configure, fileDir: at, dollar: '$', ...system, ...Record.getSomes({ generator }) }, environment);
-        const located = (stated: string) => {
-            const at = macros('.')(stated);
-            return isAbsolute(at) ? at : posix.join(root, normalizePath(at));
-        };
-        const tree = located(
+        const macros = (at: string, system: typeof HOST = HOST) => expand({ ...sourced(at, system), presetName: configure, configurePresetName: configure, ...Record.getSomes({ generator }) }, environment);
+        const locate = located(macros);
+        const tree = locate(
             Option.getOrElse(
                 Array.findFirst(chain, ({ binaryDir }) => Option.fromUndefinedOr(binaryDir)),
                 () => '.',
             ),
         );
-        const [files, outside] = Array.partition(
-            Option.getOrElse(
-                Array.findFirst(chain, ({ vendor }) => Option.fromUndefinedOr(vendor?.[VENDOR]?.inputs)),
-                Array.empty<string>,
-            ).map(located),
-            (at) => (contained(at) ? Result.succeed(at) : Result.fail(at)),
-        );
         return {
             platforms: Result.map(Result.all(Record.map(SYSTEMS, (system) => evaluate(macros(source, system))(Option.getOrElse(conditionOf(configure), Function.constTrue)))), (held) => Record.keys(Record.filter(held, Function.identity))),
             tree,
             contained: contained(tree),
-            toolchain: Option.getOrUndefined(Option.map(Option.firstSomeOf([Option.fromNullishOr(variables['VCPKG_CHAINLOAD_TOOLCHAIN_FILE']), Array.findFirst(chain, ({ toolchainFile }) => Option.fromUndefinedOr(toolchainFile)), Option.fromNullishOr(variables['CMAKE_TOOLCHAIN_FILE'])]), located)),
+            toolchain: Option.getOrUndefined(Option.map(Option.firstSomeOf([Option.fromNullishOr(variables['VCPKG_CHAINLOAD_TOOLCHAIN_FILE']), Array.findFirst(chain, ({ toolchainFile }) => Option.fromUndefinedOr(toolchainFile)), Option.fromNullishOr(variables['CMAKE_TOOLCHAIN_FILE'])]), locate)),
             tidy: Record.collect(
                 Record.filterMap(variables, (stated, variable) => (TIDY.test(variable) && stated !== null && stated !== '' ? Result.succeed(stated) : Result.failVoid)),
                 (variable, launcher) => ({ variable, launcher: macros(WORKING)(launcher) }),
             ),
             disabled: new Set(Record.toEntries(variables).flatMap(([variable, stated]) => (isOn(stated) ? Array.fromNullishOr(DISABLING.exec(variable)?.groups?.['name']) : []))),
             verifies: Record.map(VERIFICATIONS, (_, set) => isOn(variables[`CMAKE_VERIFY_${set.toUpperCase()}_HEADER_SETS`])),
-            inputs: { files, outside },
         };
     };
     const workflows = yield* Effect.filterMapEffect(
@@ -319,25 +314,30 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
         ({ folder }) => folder,
         ({ folder }) => (linked.get(folder) ?? []).map(({ root: to }) => to),
     );
-    const members = placed.map(({ name, folder, args }, index) => ({
-        name,
-        root: folder,
-        build: posix.relative(root, folder),
-        compiled: folder !== root && !args.some(({ value }) => value === 'NONE'),
-        packaged: args.some(({ value }) => value === 'VERSION'),
-        links: Array.dedupe((linked.get(folder) ?? []).map(({ root: to, file }) => ({ root: to, file }))),
-        requires: new Set(
+    const members = placed.map(({ name, folder, args }, index) => {
+        const requires = new Set(
             linking
                 .pipe(Graph.dfs({ start: [index] }), Graph.values, Array.fromIterable)
                 .flatMap((reached) => required.get(reached.folder) ?? [])
                 .map(({ value }) => value),
-        ),
-        registries: registries.get(folder) ?? [],
-        verifiers: (verifying.get(folder) ?? []).map(({ set, target }) => ({ set, target })),
-    }));
+        );
+        const [files, outside] = Array.partition(Array.dedupe(requires.values().flatMap((held) => vendored[held] ?? [])), (at) => (contained(at) ? Result.succeed(at) : Result.fail(at)));
+        return {
+            name,
+            root: folder,
+            build: posix.relative(root, folder),
+            compiled: folder !== root && !args.some(({ value }) => value === 'NONE'),
+            packaged: args.some(({ value }) => value === 'VERSION'),
+            links: Array.dedupe((linked.get(folder) ?? []).map(({ root: to, file }) => ({ root: to, file }))),
+            requires,
+            inputs: { files, outside },
+            registries: registries.get(folder) ?? [],
+            verifiers: (verifying.get(folder) ?? []).map(({ set, target }) => ({ set, target })),
+        };
+    });
     return { root, workflows, packages, members, inputs };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { findVersion, MACRO, MANIFEST, PRESETS, readTree, REGISTRY, type Tree, WORKING, type Workflow, writeVersion };
+export { contained, findVersion, MACRO, MANIFEST, PRESETS, readTree, REGISTRY, type Tree, WORKING, type Workflow, writeVersion };
