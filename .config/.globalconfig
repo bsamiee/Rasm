@@ -14,10 +14,12 @@ dotnet_diagnostic.CA1034.severity = none # Thinktecture nests union cases in the
 dotnet_diagnostic.CA1045.severity = error
 dotnet_diagnostic.CA1062.severity = none # Non-nullable reference types declare the caller's nullability contract
 dotnet_diagnostic.CA1516.severity = error
+dotnet_diagnostic.CA1517.severity = none # Counts foreach over a Span parameter as a read whatever the loop variable's ref kind, so a foreach (ref T x in span) writer gets a ReadOnlySpan fix that fails to compile
 dotnet_diagnostic.CA1715.severity = none # LanguageExt names type parameters `A` and `RT`
 dotnet_diagnostic.CA1716.severity = none # Cross-language keyword checks target consumers outside the C# solution
 dotnet_diagnostic.CA1720.severity = none # `Int` and `Object` name host value kinds
 dotnet_diagnostic.CA1724.severity = none # Keep domain type names that coincide with dependency namespaces
+dotnet_diagnostic.CA2213.severity = none # Reads disposal only through a call on each field, so an owner disposing its fields through a collection of them reports every field
 dotnet_diagnostic.CA2225.severity = none # Operators of expression records state their operation, a named alternate restates it
 dotnet_diagnostic.CA5392.severity = none # Native libraries ship beside their assembly, which the default DllImport probe reads
 
