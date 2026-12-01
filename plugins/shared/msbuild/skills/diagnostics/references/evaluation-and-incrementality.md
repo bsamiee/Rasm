@@ -12,7 +12,6 @@ MSBuild evaluates a project before it executes targets, once per project instanc
 dotnet build <project>.csproj --artifacts-path <dir>/artifacts -profileEvaluation:<dir>/evaluation.md
 ```
 
-- `-profileEvaluation` prints its report notice on stdout, which the Nx batch target cannot decode
 - `-profileEvaluation` prints one row per import, property, item, and target
 - `-profileEvaluation` reports inclusive and exclusive time grouped by evaluation pass, the glob rows include the directory enumeration cost
 - Binlogs hold one `Property reassignment:` message per overwritten property, `binlog_search` with `"Property reassignment"` lists them
@@ -60,8 +59,8 @@ Diagnosis finds targets that break incremental rules. Use `msbuild:execution` fo
 ### [02.1]-[BINLOG_DIAGNOSIS]
 
 ```bash
-nx run <project>:build--dotnet --skip-nx-cache -- --artifacts-path=<dir>/artifacts -bl:<dir>/first.binlog
-nx run <project>:build--dotnet --skip-nx-cache -- --artifacts-path=<dir>/artifacts -bl:<dir>/second.binlog
+dotnet build <project>.csproj --artifacts-path <dir>/artifacts -bl:<dir>/first.binlog
+dotnet build <project>.csproj --artifacts-path <dir>/artifacts -bl:<dir>/second.binlog
 ```
 
 Analyze `<dir>/second.binlog`, the second build's log:
