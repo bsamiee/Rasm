@@ -22,7 +22,7 @@ public static class Session {
 
     // --- [STATE]
 
-    private sealed record Bound(Either<Skin, PlugIn> Host, Assembly Assembly, ActivitySource Activities, Lazy<Fin<ILogger>> Logger, EnvIO Scope, JoinableTaskCollection Pending, Fin<NativeSession> Native);
+    private sealed record Bound(Either<Skin, PlugIn> Host, Assembly Assembly, ActivitySource Activities, Lazy<Fin<ILogger>> Logger, EnvIO Scope, EnvIO Logging, JoinableTaskCollection Pending, Fin<NativeSession> Native);
 
     private static readonly Atom<Option<JoinableTaskContext>> UiThread = Atom(Option<JoinableTaskContext>.None);
 
@@ -55,9 +55,9 @@ public static class Session {
 
     // --- [LIFECYCLE]
 
-    public static IO<Unit> Bind(PlugIn plugIn, Type definition) => Opened(Right(plugIn), definition);
+    public static IO<Unit> Bind(PlugIn plugIn, Type definition) => Open(Right(plugIn), definition);
 
-    public static IO<Unit> Bind(Skin skin, Type definition) => Opened(Left(skin), definition);
+    public static IO<Unit> Bind(Skin skin, Type definition) => Open(Left(skin), definition);
 
     public static IO<Unit> Close =>
         (from taken in atomicIO(static () => {
@@ -65,30 +65,33 @@ public static class Session {
             State.Value = None;
             return bound;
         })
-         from closed in taken.Traverse(static bound => Products.Each(Seq(
-             IO.liftAsync(() => bound.Scope.Source.CancelAsync().ToUnit()),
-             IO.liftAsync(() => bound.Pending.JoinTillEmptyAsync(CancellationToken.None).ToUnit()),
-             IO.lift(bound.Scope.DisposeResources),
-             Sdk.Close(bound.Native),
-             IO.lift(bound.Scope.DisposeNonResources),
-             IO.lift(bound.Activities.Dispose))).Map(unit)).As()
+         from closed in taken.Traverse(Release).As()
          select unit).Uninterruptible();
 
-    private static IO<Unit> Opened(Either<Skin, PlugIn> host, Type category) =>
+    private static IO<Unit> Open(Either<Skin, PlugIn> host, Type category) =>
         from threading in Threading
         from name in IO.lift(Conversions.Required(category.Assembly.GetName().Name))
-        from fresh in IO.lift(() => (Activities: new ActivitySource(name, category.Assembly.GetName().Version?.ToString()), Scope: EnvIO.New(token: CancellationToken.None)) switch {
+        from native in IO.lift<Fin<NativeSession>>(() => NativeSession.Open(host)).OnUiThread()
+        from fresh in IO.lift(() => (Activities: new ActivitySource(name, category.Assembly.GetName().Version?.ToString()), Scope: EnvIO.New(token: CancellationToken.None), Logging: EnvIO.New(token: CancellationToken.None)) switch {
             var held => new Bound(
                 host, category.Assembly, held.Activities,
-                new(() => RunSafe(Composed(threading, host, category, held.Activities).Scoped(held.Scope), CancellationToken.None)),
-                held.Scope, threading.CreateCollection(), Sdk.Open(host)),
+                new(() => RunSafe(Composed(threading, host, category, held.Activities).Scoped(held.Logging), CancellationToken.None)),
+                held.Scope, held.Logging, threading.CreateCollection(), native),
         })
         from bound in atomicIO(() => State.Swap(prior => prior | Some(fresh)))
-        from taken in unless(bound.Exists(held => ReferenceEquals(held, fresh)), IO.lift(() => {
-            fresh.Scope.Dispose();
-            fresh.Activities.Dispose();
-        }) >> Sdk.Close(fresh.Native) >> IO.fail<Unit>(Fault.Of(RhinoReason.Taken, category))).As()
+        from taken in unless(bound.Exists(held => ReferenceEquals(held, fresh)), Release(fresh) >> IO.fail<Unit>(Fault.Of(RhinoReason.Taken, category))).As()
         select unit;
+
+    private static unsafe IO<Unit> Release(Bound bound) =>
+        (Products.Each(Seq(
+                IO.liftAsync(() => bound.Scope.Source.CancelAsync().ToUnit()),
+                IO.liftAsync(() => bound.Pending.JoinTillEmptyAsync(CancellationToken.None).ToUnit()),
+                IO.lift(bound.Scope.DisposeResources),
+                bound.Native.Traverse(static native => IO.lift(() => NativeMethods.rasm_rhino_close(native.Value)).OnUiThread()).As().Map(unit),
+                IO.lift(bound.Scope.DisposeNonResources),
+                IO.lift(bound.Activities.Dispose))).Map(unit)
+            | @catch(error => IO.lift(() => bound.Logger.Value.IfSucc(logger => logger.Failed(error, nameof(Close)))) >> IO.fail<Unit>(error)))
+        .Finally(IO.lift(bound.Logging.Dispose));
 
     private static IO<ILogger> Composed(JoinableTaskContext threading, Either<Skin, PlugIn> host, Type category, ActivitySource activities) =>
         from settings in use(() => new ConfigurationRoot([

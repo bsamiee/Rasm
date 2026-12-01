@@ -39,7 +39,7 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
     [SupportedOSPlatform("macos27.0")]
     public static unsafe RenderState Attributes(Action<DisplayPipelineAttributes> edit) =>
         new((pipeline, draw) => Session.Run(
-            (from saved in Sdk.Acquire<RasmRhinoDisplayAttributes>(
+            (from saved in Native.Acquire<RasmRhinoDisplayAttributes>(
                  pipeline,
                  (session, held) => NativeMethods.rasm_rhino_display_attributes_save(session, (void*)Interop.NativeNonConstPointer(pipeline), held),
                  (session, held) => NativeMethods.rasm_rhino_display_attributes_restore(session, (void*)Interop.NativeNonConstPointer(pipeline), held))

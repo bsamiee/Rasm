@@ -1,3 +1,9 @@
 is_global = true
 
+# --- [DOTNET_ANALYZERS] -----------------------------------------------------------------
+
+dotnet_diagnostic.CA5392.severity = none # Rhino plug-ins load their native libraries from the assembly directory, which the default DllImport probe reads
+
+# --- [RASM_ANALYZERS] -------------------------------------------------------------------
+
 RASM3102.sentinels = RhinoCommon:Unset
