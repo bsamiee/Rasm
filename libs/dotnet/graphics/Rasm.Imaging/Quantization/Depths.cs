@@ -21,8 +21,6 @@ public sealed record Quantizer {
 
     public static Fin<Quantizer> Validated(int levels) => Fault.Unless(levels >= 2, ImagingReason.Range, levels).Map(_ => new Quantizer(levels));
 
-    public Vector4 Round(Vector4 code) => Vector4.Truncate(Vector4.Clamp(code + new Vector4(0.5f), Vector4.Zero, new Vector4(MaxCode)));
-
     internal void Coded(ReadOnlySpan<float> values, Span<float> codes) {
         TensorPrimitives.Multiply(values, MaxCode, codes);
         TensorPrimitives.Add(codes, 0.5f, codes);

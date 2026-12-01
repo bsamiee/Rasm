@@ -1,10 +1,4 @@
-using System.Drawing;
 using System.Numerics;
-using System.Numerics.Tensors;
-using CommunityToolkit.HighPerformance;
-using Emgu.CV;
-using Emgu.CV.CvEnum;
-using MathNet.Numerics;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 
@@ -28,86 +22,6 @@ public sealed partial class Iris {
             var beta => double.Sqrt(double.Pi / (Blades / 2d * (double.Sin(double.Tau / Blades) + (Roundness is 0d ? 0d : ((2d * beta) - double.Sin(2d * beta)) / (Roundness * Roundness))))),
         };
 
-    public (double Reach, double Edge) Outline(Vector2 point) {
-        (double x, double y) = (Squeeze * point.X, point.Y);
-        double edge = Boundary(double.Atan2(-y, x), Circumradius);
-        return (double.Hypot(x, y) / edge, edge);
-    }
-
-    public Vector4 Weights(double reach, double edge, double radius, double ramp, double fringe) {
-        Vector3 radii = Radii(radius, fringe);
-        Vector3 weights = new((float)Weight(radii.X), (float)Weight(radii.Y), (float)Weight(radii.Z));
-        return new(weights, (weights.X + weights.Y + weights.Z) / 3f);
-
-        double Weight(double channel) => channel > 0d && Obstruction < 1d ? Profile(reach * edge, channel * edge, Obstruction * channel * edge, ramp) : 0d;
-    }
-
-    public Vector4 Integral(double radius, double ramp, double fringe) {
-        Vector3 radii = Radii(radius, fringe);
-        Vector3 areas = new((float)Area(radii.X), (float)Area(radii.Y), (float)Area(radii.Z));
-        return new(areas, (areas.X + areas.Y + areas.Z) / 3f);
-
-        double Area(double channel) => ((channel * Circumradius) + ramp) switch { var half => Mass(channel, ramp, new RectangleF((float)(-half / Squeeze), (float)-half, (float)(2d * half / Squeeze), (float)(2d * half))) };
-    }
-
-    public double Mass(double radius, double ramp, RectangleF box) {
-        (double left, double top, double right, double bottom) = (Squeeze * box.Left, box.Top, Squeeze * box.Right, box.Bottom);
-        (double reach, double circumradius) = (Outline(new Vector2(box.X + (box.Width / 2f), box.Y + (box.Height / 2f))).Reach, Circumradius);
-        double slack = ((double.Hypot(right - left, bottom - top) / 2d) + ramp) / (circumradius * double.CosPi(1d / Blades));
-        return radius <= 0d || Obstruction is 1d || reach - slack >= radius || reach + slack <= Obstruction * radius ? 0d
-            : reach + slack <= radius && reach - slack >= Obstruction * radius ? (double)box.Width * box.Height
-            : Sections() / Squeeze;
-
-        double Sections() {
-            double[] angles = [0d, double.Pi / 2d, double.Pi, 3d * double.Pi / 2d, double.Tau, Turn(double.Atan2(top, left)), Turn(double.Atan2(bottom, left)), Turn(double.Atan2(top, right)),
-                Turn(double.Atan2(bottom, right)), .. Enumerable.Range(0, Blades).Select(blade => Turn(-Rotation - (double.Tau * blade / Blades)))];
-            angles.AsSpan().Sort();
-            return Enumerable.Range(1, angles.Length - 1).Sum(i => Integrate.GaussKronrod(Section, angles[i - 1], angles[i]));
-        }
-
-        double Section(double angle) {
-            (double sin, double cos) = double.SinCos(angle);
-            ((double nearX, double farX), (double nearY, double farY)) = (Crossing(left, right, cos), Crossing(top, bottom, sin));
-            double edge = radius * Boundary(-angle, circumradius);
-            (double near, double far) = (double.Max(0d, double.Max(nearX, nearY)), double.Min(edge + ramp, double.Min(farX, farY)));
-            return far > near ? Swept(far, edge, Obstruction * edge, ramp) - Swept(near, edge, Obstruction * edge, ramp) : 0d;
-        }
-
-        static (double Near, double Far) Crossing(double low, double high, double direction) =>
-            direction is 0d ? low <= 0d && high >= 0d ? (0d, double.PositiveInfinity) : (double.PositiveInfinity, double.NegativeInfinity)
-                : (double.Min(low / direction, high / direction), double.Max(low / direction, high / direction));
-
-        static double Turn(double angle) => ((angle % double.Tau) + double.Tau) % double.Tau;
-    }
-
-    private double Boundary(double angle, double circumradius) {
-        (int n, double kappa) = (Blades, Roundness);
-        (double s1, double c1) = double.SinCos(double.Pi / n);
-        (double sa, double ca) = double.SinCos(double.Ieee754Remainder(angle - Rotation - (double.Pi / n), double.Tau / n));
-        double root = double.Sqrt(1d - (kappa * kappa * s1 * s1));
-        double delta = root - (kappa * c1);
-        return circumradius * ((2d * c1 * root) - (kappa * (1d - (2d * s1 * s1)))) / ((delta * ca) + double.Sqrt(1d - (delta * delta * sa * sa)));
-    }
-
-    private static double Profile(double distance, double edge, double inner, double ramp) =>
-        ramp is 0d ? distance >= inner && distance <= edge ? 1d : 0d : double.Clamp(double.Min(distance - inner + ramp, edge + (ramp / 2d) - distance) / ramp, 0d, 1d);
-
-    private static double Swept(double distance, double edge, double inner, double ramp) {
-        (double low, double high) = (inner - ramp, edge + (ramp / 2d));
-        (double middle, double reached) = ((low + high) / 2d, double.Clamp(distance, inner, edge));
-        return ramp is 0d ? ((reached * reached) - (inner * inner)) / 2d
-            : (Ramp(low) - Ramp(double.Min(low + ramp, middle)) - Ramp(double.Max(high - ramp, middle)) + Ramp(high)) / ramp;
-
-        double Ramp(double start) => double.Max(start, 0d) switch {
-            var from => distance > from ? Primitive(distance, start) - Primitive(from, start) : 0d,
-        };
-
-        static double Primitive(double at, double start) => at * at * ((at / 3d) - (start / 2d));
-    }
-
-    private static Vector3 Radii(double radius, double fringe) =>
-        new((float)(radius * (1d - double.Max(fringe, 0d))), (float)(radius * (1d - (double.Abs(fringe) / 2d))), (float)(radius * (1d + double.Min(fringe, 0d))));
-
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref int blades, ref double rotation, ref double roundness, ref double obstruction, ref double squeeze) =>
         validationError = blades >= 3 && double.IsFinite(rotation) && roundness is >= 0d and <= 1d && obstruction is >= 0d and <= 1d && double.IsFinite(squeeze) && squeeze > 0d ? null
             : Fault.Of(ImagingReason.Range, (blades, rotation, roundness, obstruction, squeeze));
@@ -116,92 +30,12 @@ public sealed partial class Iris {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Bokeh {
-    public static Fin<Seq<PixelPlane>> Spread(Iris iris, double fringe, Vector4 radii) =>
-        toSeq(Enumerable.Range(0, 4)).Traverse(channel => Gaussian.Taps(radii[channel] * iris.Circumradius / double.Min(iris.Squeeze, 1d))
-            .Bind(static side => PixelExtent.Validated(side, side)).Map(extent => {
-                PixelPlane kernel = new(extent);
-                Span2D<float> cells = kernel.View.Span;
-                for (int y = 0; y < extent.Height; y++) {
-                    for (int x = 0; x < extent.Width; x++)
-                        cells[y, x] = Tap(iris, fringe, iris.Outline(new Vector2((extent.Width / 2) - x, (extent.Height / 2) - y)), radii[channel])[channel];
-                }
-                using Mat header = kernel.Header();
-                CvInvoke.Normalize(header, header, 1d, 0d, NormType.L1);
-                return kernel;
-            })).As();
+    public static Option<PixelPass> Depth(PixelPass input, Iris iris, double fringe, Camera camera, double cap) =>
+        camera.Focus.IsSome && camera.Lens is Projection.Rectilinear
+            ? Some<PixelPass>(new PixelPass.Filtered(input,
+                new ImageFilter.BokehGather(iris, fringe, new PixelPass.Positional(new PixelPass.Guide(GuideRole.Depth), new PositionalOperation.BokehDepth(camera, cap)), cap / 3d)))
+            : None;
 
-    public static PixelPass Correlated(Iris iris, double fringe, Vector4 radii) =>
-        new PixelPass.Frame((frame, progress) =>
-            from spread in Spread(iris, fringe, radii)
-            from convolved in frame.Filter(header => {
-                using (Mat light = frame.Premultiplied()) {
-                    spread.Convolve(light, BorderType.Replicate);
-                    light.CopyTo(header);
-                }
-                frame.Rows(static (row, _, _) => PixelFrame.Unassociated(row), progress);
-                return unit;
-            })
-            select convolved);
-
-    public static Action<PixelFrame, PixelPlane> Focal(Matrix3x2 field, DistanceField region, float feather, int power, float cap) =>
-        (frame, radii) => {
-            Span2D<float> radius = radii.View.Span;
-            for (int y = 0; y < radius.Height; y++) {
-                for (int x = 0; x < radius.Width; x++)
-                    radius[y, x] = cap * float.Pow(float.Clamp(region.Distance(Vector2.Transform(new Vector2(frame.Origin.X + x + 0.5f, frame.Origin.Y + y + 0.5f), field)) / feather, 0f, 1f), power);
-            }
-        };
-
-    public static Option<Action<PixelFrame, PixelPlane>> Depth(PixelFrame depth, Camera camera, double cap) =>
-        from focus in camera.Focus
-        from lens in camera.Lens is Projection.Rectilinear rectilinear ? Some(rectilinear) : None
-        let distance = focus.FocusDistance.Meters.ToDouble()
-        let focal = focus.FocalLength.Meters.ToDouble()
-        let scale = focal * lens.Extent.ShortSide / (2d * focus.FNumber * (distance - focal) * float.Min(lens.Window.Size.X, lens.Window.Size.Y))
-        select new Action<PixelFrame, PixelPlane>((frame, radii) => {
-            PixelPlane spread = new(radii.Size);
-            Span2D<float> radius = radii.View.Span;
-            Span2D<float> magnitude = spread.View.Span;
-            ReadOnlySpan2D<Vector4> distances = depth.View.Span;
-            for (int y = 0; y < radius.Height; y++) {
-                for (int x = 0; x < radius.Width; x++)
-                    magnitude[y, x] = float.Abs(radius[y, x] = (float)double.Clamp(
-                        scale * (1d - (distance / distances[int.Clamp(frame.Origin.Y + y - depth.Origin.Y, 0, distances.Height - 1), int.Clamp(frame.Origin.X + x - depth.Origin.X, 0, distances.Width - 1)].X)), -cap, cap));
-            }
-            spread.Blur(cap / 3d, WrapMode.Clamp);
-            TensorPrimitives.MinMagnitude(radii.Samples, spread.Samples, spread.Samples);
-            TensorPrimitives.CopySign(spread.Samples, radii.Samples, radii.Samples);
-        });
-
-    public static PixelPass Gathered(Iris iris, double fringe, Action<PixelFrame, PixelPlane> radii) =>
-        new PixelPass.Frame((frame, progress) => (
-            from source in use(frame.Premultiplied)
-            let field = new PixelPlane(frame.Size)
-            from radiused in IO.lift(() => radii(frame, field))
-            let circumradius = iris.Circumradius / double.Min(iris.Squeeze, 1d)
-            let near = double.Max(0d, -TensorPrimitives.Min<float>(field.Samples))
-            from side in IO.lift(Gaussian.Taps(double.Max(near, TensorPrimitives.Max<float>(field.Samples)) * circumradius))
-            let taps = (from y in Enumerable.Range(0, side) from x in Enumerable.Range(0, side) select (Outline: iris.Outline(new Vector2((side / 2) - x, (side / 2) - y)), Across: x - (side / 2), Down: y - (side / 2))).ToArray()
-            from gathered in IO.lift(new PixelPass.Positional((row, _, top) => {
-                ReadOnlySpan2D<Vector4> light = source.View<Vector4>();
-                ReadOnlySpan2D<float> radius = field.View.Span;
-                ReadOnlySpan2D<((double Reach, double Edge) Outline, int Across, int Down)> window = new(taps, side, side);
-                int y = top - frame.Origin.Y;
-                for (int x = 0; x < row.Length; x++) {
-                    float own = float.Abs(radius[y, x]);
-                    int reach = (int)double.Ceiling(double.Max(own, near) * circumradius);
-                    (Vector4 sum, Vector4 total) = (Vector4.Zero, Vector4.Zero);
-                    foreach (((double Reach, double Edge) outline, int across, int down) in window.Slice((side / 2) - reach, (side / 2) - reach, (2 * reach) + 1, (2 * reach) + 1)) {
-                        (int u, int v) = (int.Clamp(x + across, 0, radius.Width - 1), int.Clamp(y + down, 0, radius.Height - 1));
-                        Vector4 weights = Tap(iris, fringe, outline, float.Abs(float.Min(radius[v, u], own)));
-                        (sum, total) = (sum + (weights * light[v, u]), total + weights);
-                    }
-                    row[x] = sum / total;
-                }
-                PixelFrame.Unassociated(row);
-            }).Run(frame, progress))
-            select gathered).Bracket().RunSafe());
-
-    private static Vector4 Tap(Iris iris, double fringe, (double Reach, double Edge) outline, double radius) =>
-        outline.Reach is 0d ? Vector4.One : iris.Weights(outline.Reach, outline.Edge, radius, 1d, fringe);
+    public static PixelPass Focal(PixelPass input, Iris iris, double fringe, PixelExtent extent, DistanceField region, Matrix3x2 frame, float feather, int power, float cap) =>
+        new PixelPass.Filtered(input, new ImageFilter.BokehGather(iris, fringe, new PixelPass.Generated(extent, new ProceduralField.Focus(region, frame, feather, power, cap)), 0d));
 }
