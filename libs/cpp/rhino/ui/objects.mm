@@ -837,6 +837,21 @@ auto Overlay::list_of(RasmRhinoHandle list) const -> std::shared_ptr<display::Li
     return state == nullptr ? nullptr : state->lists.find(list).transform([](const std::shared_ptr<display::List>& found) { return found; }).value_or(nullptr);
 }
 
+// --- [HOSTS]
+
+Attachment::Attachment(RasmRhinoHandle list, std::shared_ptr<Overlay> overlay) noexcept
+    : Host{list}, overlay_{std::move(overlay)} {}
+
+Attachment::~Attachment() { overlay_->detach(list()); }
+
+auto Attachment::shows(const CRhinoViewport& viewport) const -> bool { return overlay_->shows(viewport); }
+
+auto Attachment::extends(const CRhinoViewport&) const -> bool { return false; }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [OBJECTS]
+
 auto adopt(const Binding& binding, const std::shared_ptr<CRhinoUserInterfaceObject>& object) -> bool {
     if (binding.viewport != 0U) {
         object->BindToViewport(binding.viewport);
@@ -852,19 +867,6 @@ auto retire(CRhinoUserInterfaceObject& object) -> void {
         static_cast<void>(object.UnregisterFromAllDocuments());
     }
 }
-
-// --- [HOSTS]
-
-Attachment::Attachment(RasmRhinoHandle list, std::shared_ptr<Overlay> overlay) noexcept
-    : Host{list}, overlay_{std::move(overlay)} {}
-
-Attachment::~Attachment() { overlay_->detach(list()); }
-
-auto Attachment::shows(const CRhinoViewport& viewport) const -> bool { return overlay_->shows(viewport); }
-
-auto Attachment::extends(const CRhinoViewport&) const -> bool { return false; }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [GESTURES]
 

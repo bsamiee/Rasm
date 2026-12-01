@@ -322,6 +322,9 @@ public:
                 static_cast<void>(AddItem(item.Array()));
             }
         }
+        if (row.placeholder.count != 0U && PlaceholderText() != display::text_of(list.rows, row.placeholder)) {
+            SetPlaceholderText(display::text_of(list.rows, row.placeholder).Array());
+        }
         const int chosen = static_cast<int>(std::lround(list.values[row.component].current));
         if (!IsListOpen() && chosen != SelectedIndex()) {
             choosing_ = true;
