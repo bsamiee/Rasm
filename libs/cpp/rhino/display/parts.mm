@@ -286,6 +286,10 @@ auto run(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhino
     return stack[top - 1U];
 }
 
+auto scalar_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoScalar& scalar, Source source) noexcept [[clang::nonallocating]] -> double {
+    return source == Source::Initial && scalar.program.count != 0U ? run(list, evaluation, part, scalar.program, Source::Initial) : evaluate(list, evaluation, part, scalar);
+}
+
 // --- [STATES]
 
 auto locked(const Rows& rows, const RasmRhinoInput& input) -> bool {
@@ -624,8 +628,8 @@ auto device_of(const RasmRhinoPart& part, const ON_Viewport& projection, const O
 
 // --- [PLACEMENTS]
 
-auto place_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPlace& place) -> ON_3dPoint {
-    return ON_3dPoint{evaluate(list, evaluation, part, place.x), evaluate(list, evaluation, part, place.y), evaluate(list, evaluation, part, place.z)};
+auto place_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPlace& place, Source source) -> ON_3dPoint {
+    return ON_3dPoint{scalar_of(list, evaluation, part, place.x, source), scalar_of(list, evaluation, part, place.y, source), scalar_of(list, evaluation, part, place.z, source)};
 }
 
 auto fraction_of(const RasmRhinoComponent& component, double value) -> double {
@@ -660,7 +664,7 @@ auto motion_of(const List& list, Evaluation& evaluation, std::uint32_t part, con
     const auto mapped = [&](std::size_t index) {
         const double value = value_at(index);
         return spans.size() >= (2U * index) + 2U
-                   ? std::lerp(evaluate(list, evaluation, part, spans[2U * index]), evaluate(list, evaluation, part, spans[(2U * index) + 1U]), fraction_of(components[index], value))
+                   ? std::lerp(scalar_of(list, evaluation, part, spans[2U * index], source), scalar_of(list, evaluation, part, spans[(2U * index) + 1U], source), fraction_of(components[index], value))
                    : value;
     };
     auto axes = std::views::zip(std::views::iota(0UZ), std::views::iota(0UZ, directions.size()) | std::views::filter([mask = motion.axes](std::size_t axis) { return (mask & (1U << axis)) != 0U; }));
@@ -706,7 +710,7 @@ auto scale_of(const View& view, const ON_3dPoint& point) -> double {
 
 auto framed_of(const List& list, Evaluation& evaluation, const View& view, std::uint32_t index, Source source) -> Framed {
     const RasmRhinoPart& part = list.rows.parts[index];
-    const ON_3dPoint origin = place_of(list, evaluation, index, part.origin);
+    const ON_3dPoint origin = place_of(list, evaluation, index, part.origin, source);
     const ON_Plane axes = frame_of(part.frame);
     const ON_Xform motion = motions_of(list, evaluation, index, part.motions, source);
     const ON_Xform xform = motion * ON_Xform::RotationTransformation(ON_Plane::World_xy, ON_Plane{origin, axes.xaxis, axes.yaxis});
@@ -754,7 +758,7 @@ auto place(List& list, Evaluation& evaluation, const View& view, std::uint32_t i
     const double target = std::clamp(evaluate(list, evaluation, index, part.shown), 0.0, 1.0);
     const double seconds = surface_of(style_of(list, evaluation, part.style), evaluation.placements[index].state).transition.seconds;
     const double step = seconds > 0.0 ? elapsed / seconds : std::numeric_limits<double>::infinity();
-    const ON_3dVector offset = place_of(list, evaluation, index, part.repeat_offset) - ON_3dPoint::Origin;
+    const ON_3dVector offset = place_of(list, evaluation, index, part.repeat_offset, Source::Current) - ON_3dPoint::Origin;
     const double turn = evaluate(list, evaluation, index, part.repeat_turn);
     const std::uint32_t copies = copies_of(evaluate(list, evaluation, index, part.repeat));
     Placement& placement = evaluation.placements[index];
@@ -988,7 +992,7 @@ auto aligned_of(const Run& run, const RasmRhinoLabel& label) -> ON_2dVector {
 auto label_of(List& list, Evaluation& evaluation, std::uint32_t index, std::uint32_t primitive, const ON_Xform& device, double depth, bool accepted) -> void {
     const RasmRhinoLabel& label = list.rows.primitives[primitive].data.label;
     const RasmRhinoStyle& row = style_of(list, evaluation, list.rows.parts[index].style);
-    const ON_3dPoint anchor = device * evaluation.placements[index].sized * place_of(list, evaluation, index, label.at);
+    const ON_3dPoint anchor = device * evaluation.placements[index].sized * place_of(list, evaluation, index, label.at, Source::Current);
     const double dpi = evaluation.dpi;
     for (const auto [run, lettered] : std::views::zip(std::views::iota(0U), list.built[primitive].runs)) {
         const ON_2dVector aligned = aligned_of(lettered, label);
@@ -1119,7 +1123,7 @@ auto collect(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline
         const bool active = placement.state == RasmRhinoStyleStatePressed || placement.state == RasmRhinoStyleStateHover || list.interaction.focused == index;
         const auto handle = [&list, active](std::uint32_t primitive) { return active && list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindPoint; };
         for (const std::uint32_t primitive : indices_of(part.primitives) | std::views::filter(handle)) {
-            const ON_3dPoint at = device * placement.sized * place_of(list, evaluation, index, list.rows.primitives[primitive].data.point);
+            const ON_3dPoint at = device * placement.sized * place_of(list, evaluation, index, list.rows.primitives[primitive].data.point, Source::Current);
             const double half = 0.5 * look.extent * view.dpi;
             evaluation.candidates.push_back(Candidate{
                 .at = at,
@@ -1266,13 +1270,14 @@ auto gather(CRhinoDisplayPipeline& pipeline, Evaluation& evaluation, std::option
     evaluation.points.push_back(point);
 }
 
-auto draw_primitives(List& list, State& state, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, std::uint32_t index, const ON_Xform& placed, const Look& look, std::optional<Look>& batch)
+auto draw_primitives(
+    List& list, State& state, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, std::uint32_t index, const ON_Xform& placed, const Look& look, Source source, std::optional<Look>& batch)
     -> void {
     const auto pointed = [&list](std::uint32_t primitive) { return list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindPoint; };
     for (const std::uint32_t copy : std::views::iota(0U, evaluation.placements[index].copies)) {
         const ON_Xform transform = placed * copy_of(evaluation.placements[index], copy);
         for (const std::uint32_t primitive : indices_of(list.rows.parts[index].primitives) | std::views::filter(pointed)) {
-            gather(pipeline, evaluation, batch, look, transform * place_of(list, evaluation, index, list.rows.primitives[primitive].data.point));
+            gather(pipeline, evaluation, batch, look, transform * place_of(list, evaluation, index, list.rows.primitives[primitive].data.point, source));
         }
         const PushedTransform pushed{pipeline, transform};
         for (const std::uint32_t primitive : indices_of(list.rows.parts[index].primitives) | std::views::filter(std::not_fn(pointed))) {
@@ -1311,15 +1316,15 @@ auto draw_part(List& list,
                                                                 : ON_Xform::IdentityTransformation;
     const ON_Xform placed = prefix * evaluation.placements[index].sized;
     if (primary && list.interaction.pressed == index && row.ghost > 0.0F) {
-        draw_primitives(list, state, evaluation, pipeline, index, prefix * framed_of(list, evaluation, view, index, Source::Initial).sized, faint(look, row.ghost), batch);
+        draw_primitives(list, state, evaluation, pipeline, index, prefix * framed_of(list, evaluation, view, index, Source::Initial).sized, faint(look, row.ghost), Source::Initial, batch);
     }
     if (primary && list.interaction.focused == index) {
-        draw_primitives(list, state, evaluation, pipeline, index, placed, look_with(list, evaluation, index, part.style, RasmRhinoStyleStateFocused, now), batch);
+        draw_primitives(list, state, evaluation, pipeline, index, placed, look_with(list, evaluation, index, part.style, RasmRhinoStyleStateFocused, now), Source::Current, batch);
     }
     if (primary && cell) {
         enlist(list, evaluation, pipeline, index, placed, *device, look, 0.0, true);
     }
-    draw_primitives(list, state, evaluation, pipeline, index, placed, look, batch);
+    draw_primitives(list, state, evaluation, pipeline, index, placed, look, Source::Current, batch);
     if (cell) {
         flush(pipeline, evaluation, batch);
     }
