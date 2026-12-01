@@ -89,8 +89,6 @@ public sealed partial class EdgeOperator {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Contours {
-    public static PixelPass Magnitudes(PixelPass input, PixelPass edges) => input.Recolored(edges);
-
     public static PixelPass Lines(PixelPass input, PixelPass edges, float threshold, float width, SignalLight line, SignalLight under, float floor, BlendingMode mode) =>
         mode.Composite(input, new PixelPass.Filtered(edges, new ImageFilter.Lines(threshold, width, line, under, floor)), 1f, []);
 }

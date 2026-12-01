@@ -24,7 +24,7 @@ internal sealed partial class EdgeChannel {
 
 [SmartEnum<string>]
 internal sealed partial class EdgeRendering {
-    public static readonly EdgeRendering Magnitude = new("magnitude", static (_, _, input, edges) => Contours.Magnitudes(input, edges));
+    public static readonly EdgeRendering Magnitude = new("magnitude", static (_, _, input, edges) => input.Recolored(edges));
     public static readonly EdgeRendering Lines = new("lines", static (state, context, input, edges) => state.Stroked(context, input, edges, state.Line, 0f));
     public static readonly EdgeRendering LinesOnFill = new("lines-on-fill", static (state, context, input, edges) => state.Stroked(context, input, edges, state.Fill, 1f));
 
