@@ -32,7 +32,7 @@ runs:
           uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
           with:
               path: ${{ steps.setup.outputs.analyzers }}
-              key: analyzers-${{ runner.os }}-${{ hashFiles('products/developer/nx/apple/analyzer/Package.swift', 'products/developer/nx/apple/analyzer/Package.resolved', 'products/developer/nx/apple/analyzer/Sources/**', 'products/developer/nx/dotnet/analyzer/*.cs', 'products/developer/nx/dotnet/analyzer/*.csproj', 'products/developer/nx/dotnet/analyzer/packages.lock.json', '.config/mise.lock') }}-${{ hashFiles('.config/mise.toml', '.config/mise.macos.toml', '.config/mise.linux.toml', '.config/mise.windows.toml') }}
+              key: analyzers-${{ runner.os }}-${{ hashFiles('products/developer/nx/apple/analyzer/Package.swift', 'products/developer/nx/apple/analyzer/Package.resolved', 'products/developer/nx/apple/analyzer/Sources/**', 'products/developer/nx/dotnet/analyzer/*.cs', 'products/developer/nx/dotnet/analyzer/*.csproj', 'products/developer/nx/dotnet/analyzer/packages.lock.json', 'Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', 'global.json', '.config/mise.lock') }}-${{ hashFiles('.config/mise.toml', '.config/mise.macos.toml', '.config/mise.linux.toml', '.config/mise.windows.toml') }}
               restore-keys: analyzers-${{ runner.os }}-
         - id: uv
           if: ${{ runner.environment == 'github-hosted' && runner.os == 'Linux' }}

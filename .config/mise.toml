@@ -132,7 +132,7 @@ run = "uv sync --locked --no-active"
 dir     = "products/developer/nx/dotnet/analyzer"
 outputs = ["dist/*"]
 run     = "dotnet publish --output dist"
-sources = ["*.cs", "MsbuildAnalyzer.csproj", "packages.lock.json"]
+sources = ["*.cs", "MsbuildAnalyzer.csproj", "packages.lock.json", "../../../../../Directory.Build.props", "../../../../../Directory.Build.targets", "../../../../../Directory.Packages.props", "../../../../../global.json"]
 
 # --- [WORKSPACE]
 
