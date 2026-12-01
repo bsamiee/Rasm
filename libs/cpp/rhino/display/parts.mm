@@ -231,10 +231,6 @@ auto run(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhino
     return stack[top - 1U];
 }
 
-auto scalar_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoScalar& scalar, Source source) noexcept [[clang::nonallocating]] -> double {
-    return source == Source::Initial && scalar.program.count != 0U ? run(list, evaluation, part, scalar.program, Source::Initial) : evaluate(list, evaluation, part, scalar);
-}
-
 // --- [STATES]
 
 auto locked(const Rows& rows, const RasmRhinoInput& input) -> bool {
@@ -514,13 +510,12 @@ auto along(const List& list, Evaluation& evaluation, std::uint32_t part, const R
     return ON_Xform::TranslationTransformation(points[0] - plane.origin) * turned;
 }
 
-auto motion_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, Source source) -> ON_Xform {
+template <std::invocable<std::size_t> Values>
+auto motion_at(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, Values value_at, Source source) -> ON_Xform {
     const ON_Plane plane = frame_of(motion.plane);
-    const std::span<const Value> values = std::span{list.values}.subspan(motion.components.first, motion.components.count);
     const std::span<const RasmRhinoComponent> components = slice(list.rows.components, motion.components);
     const std::span<const RasmRhinoScalar> spans = slice(list.rows.scalars, motion.spans);
     const std::array<ON_3dVector, 3> directions{plane.xaxis, plane.yaxis, plane.zaxis};
-    const auto value_at = [values, source](std::size_t index) { return source == Source::Initial ? values[index].initial : values[index].current; };
     const auto mapped = [&](std::size_t index) {
         const double value = value_at(index);
         return spans.size() >= (2U * index) + 2U
@@ -532,7 +527,7 @@ auto motion_of(const List& list, Evaluation& evaluation, std::uint32_t part, con
     auto axes = std::views::zip(std::views::iota(0UZ), std::views::iota(0UZ, directions.size()) | std::views::filter([mask = motion.axes](std::size_t axis) { return (mask & (1U << axis)) != 0U; }));
     switch (motion.kind) {
     case RasmRhinoMotionKindTranslate:
-        return values.size() >= 9U
+        return motion.components.count >= 9U
                    ? ON_Xform::RotationTransformation(
                          plane,
                          ON_Plane{ON_3dPoint{value_at(0U), value_at(1U), value_at(2U)}, ON_3dVector{value_at(3U), value_at(4U), value_at(5U)}, ON_3dVector{value_at(6U), value_at(7U), value_at(8U)}})
@@ -548,7 +543,7 @@ auto motion_of(const List& list, Evaluation& evaluation, std::uint32_t part, con
     case RasmRhinoMotionKindScale: {
         const std::array<double, 3> factors = std::ranges::fold_left(axes, std::array{1.0, 1.0, 1.0}, [&](std::array<double, 3> held, const auto& pair) {
             const auto [index, axis] = pair;
-            held[axis] = mapped(values.size() == 1U ? 0U : index);
+            held[axis] = mapped(motion.components.count == 1U ? 0U : index);
             return held;
         });
         return ON_Xform::ScaleTransformation(plane, factors[0], factors[1], factors[2]);
@@ -561,17 +556,16 @@ auto motion_of(const List& list, Evaluation& evaluation, std::uint32_t part, con
 
 auto motions_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange motions, Source source) -> ON_Xform {
     return std::ranges::fold_left(slice(list.rows.motions, motions), ON_Xform::IdentityTransformation, [&](const ON_Xform& product, const RasmRhinoMotion& motion) {
-        return product * motion_of(list, evaluation, part, motion, source);
+        const std::span<const Value> values = std::span{list.values}.subspan(motion.components.first, motion.components.count);
+        return product * motion_at(list, evaluation, part, motion, [values, source](std::size_t index) { return source == Source::Initial ? values[index].initial : values[index].current; }, source);
     });
 }
 
 auto framed_of(const List& list, Evaluation& evaluation, const View& view, std::uint32_t index, Source source) -> Framed {
     const RasmRhinoPart& part = list.rows.parts[index];
-    const ON_3dPoint origin = place_of(list, evaluation, index, part.origin, source);
-    const ON_Plane axes = frame_of(part.frame);
     const ON_Xform motion = motions_of(list, evaluation, index, part.motions, source);
-    const ON_Xform xform = motion * ON_Xform::RotationTransformation(ON_Plane::World_xy, ON_Plane{origin, axes.xaxis, axes.yaxis});
-    const ON_3dPoint placed = motion * origin;
+    const ON_Xform xform = motion * framing_of(list, evaluation, index, source);
+    const ON_3dPoint placed = motion * place_of(list, evaluation, index, part.origin, source);
     double pixels = 0.0;
     const ON_Xform scaled = ON_Xform::DiagonalTransformation(view.viewport && view.viewport->GetWorldToScreenScale(placed, &pixels) && pixels > 0.0 ? evaluation.dpi / pixels : 0.0);
     const bool ahead = !view.viewport || !view.viewport->IsPerspectiveProjection() || (view.camera * placed).z < 0.0;
@@ -1392,8 +1386,22 @@ auto evaluate(const List& list, Evaluation& evaluation, std::uint32_t part, cons
     return evaluation.results[first];
 }
 
+auto scalar_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoScalar& scalar, Source source) noexcept [[clang::nonallocating]] -> double {
+    return source == Source::Initial && scalar.program.count != 0U ? run(list, evaluation, part, scalar.program, Source::Initial) : evaluate(list, evaluation, part, scalar);
+}
+
 auto place_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPlace& place, Source source) -> ON_3dPoint {
     return ON_3dPoint{scalar_of(list, evaluation, part, place.x, source), scalar_of(list, evaluation, part, place.y, source), scalar_of(list, evaluation, part, place.z, source)};
+}
+
+auto motion_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::span<const double> values) -> ON_Xform {
+    return motion_at(list, evaluation, part, motion, [values](std::size_t index) { return values[index]; }, Source::Current);
+}
+
+auto framing_of(const List& list, Evaluation& evaluation, std::uint32_t part, Source source) -> ON_Xform {
+    const RasmRhinoPart& row = list.rows.parts[part];
+    const ON_Plane axes = frame_of(row.frame);
+    return ON_Xform::RotationTransformation(ON_Plane::World_xy, ON_Plane{place_of(list, evaluation, part, row.origin, source), axes.xaxis, axes.yaxis});
 }
 
 auto color_at(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange components, RasmRhinoColor color) -> ON_Color {

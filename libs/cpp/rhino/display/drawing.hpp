@@ -14,6 +14,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <type_traits>
 #include <vector>
 
 #include "rhino/display/drawing.h"
@@ -355,6 +356,13 @@ constexpr auto equal(double left, double right) noexcept [[clang::nonallocating]
     return gap <= ON_ZERO_TOLERANCE || gap <= (std::fabs(left) + std::fabs(right)) * ON_RELATIVE_TOLERANCE;
 }
 
+template <typename Face>
+    requires std::is_trivially_copyable_v<Face> && (sizeof(Face) % sizeof(std::uint64_t) == 0U)
+constexpr auto identical(const Face& left, const Face& right) noexcept -> bool {
+    using Words = std::array<std::uint64_t, sizeof(Face) / sizeof(std::uint64_t)>;
+    return std::bit_cast<Words>(left) == std::bit_cast<Words>(right);
+}
+
 inline auto fraction_of(ON_Interval range, bool logarithmic, double value) -> double {
     const auto scaled = [logarithmic](double held) { return logarithmic ? std::log(held) : held; };
     return ON_Interval{scaled(range[0]), scaled(range[1])}.NormalizedParameterAt(scaled(value));
@@ -417,6 +425,8 @@ inline auto surface_of(const RasmRhinoStyle& row [[clang::lifetimebound]], RasmR
 
 // --- [HOSTS]
 
+using rhino::same;
+
 inline auto hosts_of(const State& state [[clang::lifetimebound]], RasmRhinoHandle list) {
     return state.hosts.entries() | std::views::filter([list](const auto entry) noexcept { return same(entry.value.get()->list(), list); });
 }
@@ -429,6 +439,10 @@ auto define(List& list, Rows rows) -> void;
 
 auto transition_of(const RasmRhinoTransition& transition) -> std::expected<RasmRhinoTransition, Refusal>;
 
+auto same(const Rows& left_rows, const RasmRhinoScalar& left, const Rows& right_rows, const RasmRhinoScalar& right) -> bool;
+
+auto same(const Rows& left_rows, const RasmRhinoMotion& left, const Rows& right_rows, const RasmRhinoMotion& right) -> bool;
+
 // --- [VIEWS]
 
 auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View>;
@@ -439,7 +453,13 @@ auto unviewed() -> View;
 
 auto evaluate(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoScalar& scalar) noexcept [[clang::nonallocating]] -> double;
 
+auto scalar_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoScalar& scalar, Source source) noexcept [[clang::nonallocating]] -> double;
+
 auto place_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPlace& place, Source source) -> ON_3dPoint;
+
+auto motion_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::span<const double> values) -> ON_Xform;
+
+auto framing_of(const List& list, Evaluation& evaluation, std::uint32_t part, Source source) -> ON_Xform;
 
 auto color_at(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange components, RasmRhinoColor color) -> ON_Color;
 
@@ -501,6 +521,8 @@ auto drawn_of(const List& list, Evaluation& evaluation, std::uint32_t part, cons
 auto marks_of(const List& list, Evaluation& evaluation [[clang::lifetimebound]], std::uint32_t primitive, const Look& look, CRhinoDisplayPipeline& pipeline) -> const Marks&;
 
 auto format(const List& list, const RasmRhinoFormat& format, double value, std::optional<const CRhinoDoc&> document) -> ON_wString;
+
+auto tick_label_of(const List& list, const RasmRhinoGraduation& graduation, double value, double index, std::optional<const CRhinoDoc&> document) -> ON_wString;
 
 auto reading_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange readings, std::optional<const CRhinoDoc&> document) -> ON_wString;
 

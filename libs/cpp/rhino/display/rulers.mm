@@ -388,16 +388,8 @@ auto rank_of(const Ruling& ruling, const RasmRhinoGraduation& graduation, std::s
     std::vector<double> parameters = parameters_of(ruling.track, values);
     std::vector<ON_2dPoint> screen =
         points_at(ruling.track, parameters) | std::views::transform([&ruling](const ON_3dPoint& point) { return flat_of(ruling.view, point); }) | std::ranges::to<std::vector>();
-    const RasmRhinoFormat& stated = ruling.list.rows.formats[graduation.format];
-    const RasmRhinoFormat shown = [&] {
-        RasmRhinoFormat held = stated;
-        held.digits = stated.digits < 0 && regular ? digits_of(stated, step, ruling.document) : stated.digits;
-        return held;
-    }();
-    const double items = static_cast<double>(shown.items.count);
     const auto label = [&](const std::array<double, 2>& major) {
-        const double index = regular && items > 0.0 ? std::fmod(std::fmod(major[1], items) + items, items) : major[1];
-        return measure(format(ruling.list, shown, shown.kind == RasmRhinoFormatKindItem ? index : major[0], ruling.document), ruling.font, ruling.height, ruling.tracking, ruling.flags);
+        return measure(tick_label_of(ruling.list, graduation, major[0], major[1], ruling.document), ruling.font, ruling.height, ruling.tracking, ruling.flags);
     };
     std::vector<Run> runs = has_flag(ruling.ruler.flags, RasmRhinoRulerFlagBitsLabels) ? majors | std::views::transform(label) | std::ranges::to<std::vector>() : std::vector<Run>{};
     const double spacing = runs.empty() ? ruling.spacing : std::max(ruling.spacing, std::ranges::fold_left(runs, 0.0, [](double held, const Run& run) {
@@ -795,6 +787,16 @@ auto format(const List& list, const RasmRhinoFormat& format, double value, std::
     }();
     text += text_of(list.rows, format.suffix);
     return text;
+}
+
+auto tick_label_of(const List& list, const RasmRhinoGraduation& graduation, double value, double index, std::optional<const CRhinoDoc&> document) -> ON_wString {
+    const bool regular = graduation.marks.count == 0U;
+    const RasmRhinoFormat& stated = list.rows.formats[graduation.format];
+    RasmRhinoFormat shown = stated;
+    shown.digits = stated.digits < 0 && regular ? digits_of(stated, graduation.step, document) : stated.digits;
+    const double items = static_cast<double>(shown.items.count);
+    const double item = regular && items > 0.0 ? std::fmod(std::fmod(index, items) + items, items) : index;
+    return format(list, shown, shown.kind == RasmRhinoFormatKindItem ? item : value, document);
 }
 
 auto reading_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange readings, std::optional<const CRhinoDoc&> document) -> ON_wString {
