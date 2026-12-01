@@ -552,7 +552,7 @@ auto motion_of(const display::List& list, std::uint32_t part, RasmRhinoMotionKin
     }
     const RasmRhinoRange motions = list.rows.drags[input.drag].motions;
     const std::span<const RasmRhinoMotion> held = std::span{list.rows.motions}.subspan(motions.first, motions.count);
-    const auto found = std::ranges::find_if(held, [kind](const RasmRhinoMotion& motion) { return motion.kind == kind && (kind != RasmRhinoMotionKindTurn || motion.components.count == 1U); });
+    const auto found = std::ranges::find_if(held, [kind](const RasmRhinoMotion& motion) { return motion.kind == kind && (kind != RasmRhinoMotionKindRotate || motion.components.count == 1U); });
     return found == held.end() ? std::nullopt : std::optional{*found};
 }
 
@@ -609,7 +609,7 @@ auto handle_event(Gesture& gesture, NSEvent* event, display::Clock::time_point n
         return forced;
     }
     if (event.type == NSEventTypeRotate) {
-        return motion_of(*list, *part, RasmRhinoMotionKindTurn)
+        return motion_of(*list, *part, RasmRhinoMotionKindRotate)
             .transform([&](const RasmRhinoMotion& motion) {
                 const bool away = view && plane_of(motion.plane).transform([&view](const ON_Plane& plane) { return plane.zaxis * view->ActiveViewport().VP().CameraZ() < 0.0; }).value_or(false);
                 const double turned = (away ? -1.0 : 1.0) * ON_RadiansFromDegrees(static_cast<double>(event.rotation));

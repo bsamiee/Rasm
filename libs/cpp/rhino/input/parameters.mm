@@ -43,7 +43,7 @@ constexpr std::array<std::array<GUMBALL_MODE, axis_masks>, 3> gumball_modes{
     },
 };
 
-static_assert(gumball_modes[RasmRhinoMotionKindTurn][4] == gb_mode_rotatez && gumball_modes[RasmRhinoMotionKindScale][3] == gb_mode_scalexy);
+static_assert(gumball_modes[RasmRhinoMotionKindRotate][4] == gb_mode_rotatez && gumball_modes[RasmRhinoMotionKindScale][3] == gb_mode_scalexy);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -251,7 +251,7 @@ auto freedom_of(const display::List& list, display::Evaluation& evaluation, std:
     switch (motion.kind) {
     case RasmRhinoMotionKindTranslate:
         return spanned();
-    case RasmRhinoMotionKindTurn:
+    case RasmRhinoMotionKindRotate:
         return picked.size() == 1U ? Freedom{.normals = picked, .directions = {}, .open = false} : Freedom{.normals = {}, .directions = {}, .open = true};
     case RasmRhinoMotionKindScale:
         return motion.components.count == 1U && picked.size() > 1U ? Freedom{.normals = {}, .directions = {handle - plane.origin}, .open = handle.DistanceTo(plane.origin) <= ON_ZERO_TOLERANCE}
@@ -309,7 +309,7 @@ auto motion_constraint_of(const display::List& list, display::Evaluation& evalua
         return axes.size() == 1U   ? Constraint{ON_Line{handle, handle + directions[axes[0]]}}
                : axes.size() == 2U ? Constraint{ON_Plane{handle, directions[axes[0]], directions[axes[1]]}}
                                    : Constraint{std::monostate{}};
-    case RasmRhinoMotionKindTurn:
+    case RasmRhinoMotionKindRotate:
         return axes.size() == 1U ? turning_of(plane, directions[axes[0]], handle) : Constraint{std::monostate{}};
     case RasmRhinoMotionKindScale:
         return scaling_of(motion, plane, directions, axes, handle);
@@ -749,7 +749,7 @@ auto solve_motion(const display::List& list,
     switch (motion.kind) {
     case RasmRhinoMotionKindTranslate:
         return solve_translation(solving, sample.base.transform([&carry](const ON_3dPoint& point) { return carry.start * point; }));
-    case RasmRhinoMotionKindTurn:
+    case RasmRhinoMotionKindRotate:
         return solve_rotation(solving, sample.trackball, carry.pointer);
     case RasmRhinoMotionKindScale:
         return solve_scale(solving);
@@ -828,11 +828,11 @@ auto ruler_label(const display::List& list, display::Evaluation& evaluation, std
     return labels.empty() ? std::nullopt : labels.front();
 }
 
-auto over_ticks(const display::Marks& marks, const ON_Xform& sized, const ON_Xform& gauge, ON_2dPoint pointer, double reach) -> bool {
+auto over_ticks(const display::Marks& marks, const ON_Xform& sized, const ON_Xform& gauge, ON_2dPoint pointer, double pickbox_radius) -> bool {
     return std::ranges::any_of(marks.lines, [&](const ON_Line& line) {
         const ON_2dPoint from = pixel_of(gauge, sized * line.from);
         const ON_2dPoint to = pixel_of(gauge, sized * line.to);
-        return ON_Line{ON_3dPoint{from.x, from.y, 0.0}, ON_3dPoint{to.x, to.y, 0.0}}.MinimumDistanceTo(ON_3dPoint{pointer.x, pointer.y, 0.0}) <= reach;
+        return ON_Line{ON_3dPoint{from.x, from.y, 0.0}, ON_3dPoint{to.x, to.y, 0.0}}.MinimumDistanceTo(ON_3dPoint{pointer.x, pointer.y, 0.0}) <= pickbox_radius;
     });
 }
 
@@ -852,7 +852,7 @@ auto candidates_of(const display::List& list,
                    std::uint32_t component,
                    const ON_Xform& gauge,
                    ON_2dPoint pointer,
-                   double reach,
+                   double pickbox_radius,
                    std::optional<const CRhinoDoc&> document) -> std::vector<Magnet> {
     const display::Rows& rows = list.rows;
     const RasmRhinoFormat& format = rows.formats[rows.components[component].format];
@@ -868,7 +868,7 @@ auto candidates_of(const display::List& list,
         found.push_back(named(*rest));
     }
     const auto snapping = [&rows](std::uint32_t primitive) { return has_flag(rows.primitives[primitive].data.ruler.flags, RasmRhinoRulerFlagBitsSnaps); };
-    const auto touched = [&](std::uint32_t primitive) { return over_ticks(evaluation.marks[primitive], evaluation.placements[part_of(rows, primitive)].sized, gauge, pointer, reach); };
+    const auto touched = [&](std::uint32_t primitive) { return over_ticks(evaluation.marks[primitive], evaluation.placements[part_of(rows, primitive)].sized, gauge, pointer, pickbox_radius); };
     found.append_range(rails_of(rows, part, component) | std::views::transform([&rows](std::uint32_t rail) { return rulers_on(rows, rail); }) | std::views::join | std::views::filter(snapping)
                        | std::views::filter(touched) | std::views::transform([&](std::uint32_t primitive) { return ruler_magnets_of(list, evaluation, primitive, format, document); })
                        | std::views::join);
@@ -889,15 +889,15 @@ auto attract(const display::List& list,
              const ON_Xform& gauge,
              const ON_2dPoint& pointer,
              std::optional<const CRhinoDoc&> document) -> std::optional<Magnet> {
-    const auto reach = static_cast<double>(display::style_of(list, evaluation, list.rows.parts[*held.part].style).reach);
+    const auto pickbox_radius = static_cast<double>(display::style_of(list, evaluation, list.rows.parts[*held.part].style).pickbox_radius);
     const auto seen = [&](double value) {
         std::vector<double> trial = values | std::ranges::to<std::vector>();
         trial[component] = value;
         return pixel_of(gauge, grab_point_of(list, evaluation, held, trial));
     };
     const ON_2dPoint asked = seen(values[component]);
-    std::vector<Magnet> found = candidates_of(list, evaluation, *held.part, component, gauge, pointer, reach, document);
-    std::erase_if(found, [&](const Magnet& magnet) { return !limit.Includes(magnet.value) || seen(magnet.value).DistanceTo(asked) > reach; });
+    std::vector<Magnet> found = candidates_of(list, evaluation, *held.part, component, gauge, pointer, pickbox_radius, document);
+    std::erase_if(found, [&](const Magnet& magnet) { return !limit.Includes(magnet.value) || seen(magnet.value).DistanceTo(asked) > pickbox_radius; });
     const auto best = std::ranges::min_element(found, {}, [&](const Magnet& magnet) { return seen(magnet.value).DistanceTo(asked); });
     return best == found.end() ? std::nullopt : std::optional{*best};
 }

@@ -9,41 +9,41 @@ namespace Rasm.Rhino.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-// --- [READINGS]
+// --- [READOUTS]
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record ReadingRun {
-    public sealed record Text(string Content) : ReadingRun;
+public abstract partial record ReadoutRun {
+    public sealed record Text(string Content) : ReadoutRun;
 
-    public sealed record Value(Scalar Of, ValueFormat Format) : ReadingRun;
+    public sealed record Value(Scalar Of, ValueFormat Format) : ReadoutRun;
 
-    public sealed record Displacement : ReadingRun;
+    public sealed record Displacement : ReadoutRun;
 }
 
 [InterpolatedStringHandler]
-public sealed class Reading {
+public sealed class Readout {
     private static readonly ValueFormat Plain = new ValueFormat.Number();
 
-    public Reading(int _, int __) => Runs = [];
+    public Readout(int _, int __) => Runs = [];
 
-    public Reading(params Seq<ReadingRun> runs) => Runs = runs;
+    public Readout(params Seq<ReadoutRun> runs) => Runs = runs;
 
-    public Seq<ReadingRun> Runs { get; private set; }
+    public Seq<ReadoutRun> Runs { get; private set; }
 
-    public static implicit operator Reading(string text) => new(new ReadingRun.Text(text));
+    public static implicit operator Readout(string text) => new(new ReadoutRun.Text(text));
 
-    public static implicit operator Reading(Parameter value) => new(Valued(value));
+    public static implicit operator Readout(Parameter value) => new(Valued(value));
 
-    public void AppendLiteral(string text) => Runs = Runs.Add(new ReadingRun.Text(text));
+    public void AppendLiteral(string text) => Runs = Runs.Add(new ReadoutRun.Text(text));
 
     public void AppendFormatted<TParameter>(TParameter value) where TParameter : Parameter => Runs += Valued(value);
 
-    public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadingRun.Value(value, FormatOf(value).IfNone(Plain)));
+    public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadoutRun.Value(value, FormatOf(value).IfNone(Plain)));
 
-    private static readonly ReadingRun Separator = new ReadingRun.Text(", ");
+    private static readonly ReadoutRun Separator = new ReadoutRun.Text(", ");
 
-    private static Seq<ReadingRun> Valued(Parameter value) =>
-        value.Measure.Components.Map((component, index) => (Run: (ReadingRun)new ReadingRun.Value(value[index], component.Format), First: index is 0))
+    private static Seq<ReadoutRun> Valued(Parameter value) =>
+        value.Measure.Components.Map((component, index) => (Run: (ReadoutRun)new ReadoutRun.Value(value[index], component.Format), First: index is 0))
             .Bind(static held => held.First ? Seq(held.Run) : Seq(Separator, held.Run));
 
     private static Option<ValueFormat> FormatOf(Scalar scalar) =>
@@ -84,7 +84,7 @@ public abstract partial record Motion {
 
     public sealed record Translate(Parameter By, Plane Plane, Axes Axes) : Motion;
 
-    public sealed record Turn(Parameter By, Plane Plane) : Motion {
+    public sealed record Rotate(Parameter By, Plane Plane) : Motion {
         public Axes Axes { get; init; } = Axes.Z;
     }
 
@@ -262,7 +262,7 @@ public abstract partial record Primitive {
         public Option<Sweep> Sweep { get; init; }
     }
 
-    public sealed record Label(Reading Reading, Place At) : Primitive {
+    public sealed record Label(Readout Readout, Place At) : Primitive {
         public SizeF Offset { get; init; }
         public TextHorizontalAlignment Horizontal { get; init; } = TextHorizontalAlignment.Center;
         public TextVerticalAlignment Vertical { get; init; } = TextVerticalAlignment.Middle;
@@ -314,7 +314,7 @@ public sealed record Part(params Seq<Primitive> Primitives) {
     public PartInput Input { get; init; } = new PartInput.Passive();
     public Option<StateEdit> Secondary { get; init; }
     public Option<Parameter> Step { get; init; }
-    public Option<Reading> Readout { get; init; }
+    public Option<Readout> Readout { get; init; }
     public Option<string> Tooltip { get; init; }
     public Option<Scalar> Shown { get; init; }
     public Option<Part> Group { get; init; }

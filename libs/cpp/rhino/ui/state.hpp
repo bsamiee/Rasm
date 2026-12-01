@@ -280,6 +280,6 @@ auto enter_panels(const Overlay& overlay, CRhinoDoc& document, bool forward, dis
 
 auto cell_of(const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, std::uint32_t cell) -> Child;
 
-auto typed_entry_of(const std::shared_ptr<Overlay>& overlay, Part part, const ON_3dPoint& at, const ON_wString& reading) -> std::shared_ptr<CRhinoUserInterfaceTextBox>;
+auto typed_entry_of(const std::shared_ptr<Overlay>& overlay, Part part, const ON_3dPoint& at, const ON_wString& readout) -> std::shared_ptr<CRhinoUserInterfaceTextBox>;
 
 }

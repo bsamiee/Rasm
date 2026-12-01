@@ -121,7 +121,7 @@ struct Rows {
     std::vector<RasmRhinoStop> stops;
     std::vector<RasmRhinoGradient> gradients;
     std::vector<RasmRhinoStyle> styles;
-    std::vector<RasmRhinoReadingRun> readings;
+    std::vector<RasmRhinoReadoutRun> readout_runs;
     std::vector<RasmRhinoRail> rails;
     std::vector<RasmRhinoMotion> motions;
     std::vector<RasmRhinoJoin> joins;
@@ -276,7 +276,7 @@ struct Evaluation {
     std::vector<Placement> placements;
     std::vector<ON_Xform> cell_inverses;
     std::vector<PrimitiveCache> built;
-    std::vector<PrimitiveCache> ghost;
+    std::vector<PrimitiveCache> ghosted;
     std::vector<Marks> marks;
     std::vector<std::optional<Run>> readouts;
     std::vector<Candidate> candidates;
@@ -550,7 +550,7 @@ auto format(const List& list, const RasmRhinoFormat& format, double value, std::
 
 auto tick_label_of(const List& list, const RasmRhinoGraduation& graduation, double value, double index, std::optional<const CRhinoDoc&> document) -> ON_wString;
 
-auto reading_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange readings, std::optional<const CRhinoDoc&> document) -> ON_wString;
+auto readout_text_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange readout, std::optional<const CRhinoDoc&> document) -> ON_wString;
 
 auto measure(ON_wString text, const ON_Font& font, double height, double tracking, RasmRhinoStyleFlags flags) -> Run;
 

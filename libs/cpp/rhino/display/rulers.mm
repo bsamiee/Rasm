@@ -886,16 +886,16 @@ auto tick_label_of(const List& list, const RasmRhinoGraduation& graduation, doub
     return format(list, shown, shown.kind == RasmRhinoFormatKindItem ? item : value, document);
 }
 
-auto reading_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange readings, std::optional<const CRhinoDoc&> document) -> ON_wString {
+auto readout_text_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange readout, std::optional<const CRhinoDoc&> document) -> ON_wString {
     ON_wString text;
-    for (const RasmRhinoReadingRun& run : slice(list.rows.readings, readings)) {
+    for (const RasmRhinoReadoutRun& run : slice(list.rows.readout_runs, readout)) {
         text += [&] -> ON_wString {
             switch (run.kind) {
-            case RasmRhinoReadingKindText:
+            case RasmRhinoReadoutKindText:
                 return text_of(list.rows, run.text);
-            case RasmRhinoReadingKindValue:
+            case RasmRhinoReadoutKindValue:
                 return format(list, list.rows.formats[run.format], evaluate(list, evaluation, part, run.value), document);
-            case RasmRhinoReadingKindDisplacement:
+            case RasmRhinoReadoutKindDisplacement:
                 return displacement_of(list, document);
             }
             unreachable_enumerator();
@@ -907,7 +907,7 @@ auto reading_of(const List& list, Evaluation& evaluation, std::uint32_t part, Ra
 auto measure(ON_wString text, const ON_Font& font, double height, double tracking, RasmRhinoStyleFlags flags) -> Run {
     const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
     const double leading = scale * static_cast<double>(font.FontMetrics().LineSpace());
-    ON_wString cased = has_flag(flags, RasmRhinoStyleFlagBitsUpper) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
+    ON_wString cased = has_flag(flags, RasmRhinoStyleFlagBitsUppercase) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
     for (const wchar_t* const breaking : {L"\r\n", L"\r", L"\u2028", L"\u2029"}) {
         static_cast<void>(cased.Replace(breaking, L"\n"));
     }

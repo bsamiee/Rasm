@@ -88,6 +88,6 @@ internal static class ArchHandles {
 
     private static NumberRange Lengths(double resolution, double low, double high) => new(low, high) { Step = resolution, Origin = 0d };
 
-    private static Reading Reason(Error error) =>
+    private static Readout Reason(Error error) =>
         error.Filter<Fault<ArchReason>>().Head is Fault<ArchReason> { Reason.Case: ArchReason reason } ? reason.Message : error.Message;
 }

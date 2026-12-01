@@ -213,13 +213,13 @@ auto digest_of(const List& list, Evaluation& evaluation, std::uint32_t part, std
     }
     case RasmRhinoPrimitiveKindLabel: {
         const RasmRhinoStyleState state = evaluation.placements[part].state;
-        const std::span<const RasmRhinoReadingRun> readings = slice(rows.readings, row.data.label.readings);
+        const std::span<const RasmRhinoReadoutRun> runs = slice(rows.readout_runs, row.data.label.readout);
         const ON__UINT32 read_runs =
-            std::ranges::fold_left(readings,
+            std::ranges::fold_left(runs,
                                    read(crc_of(crc_of(filled, static_cast<double>(state)), evaluation.dpi), std::span{style_of(list, evaluation, rows.parts[part].style).states}[state].font_size),
-                                   [&](ON__UINT32 held, const RasmRhinoReadingRun& reading) { return read(held, reading.value); });
+                                   [&](ON__UINT32 held, const RasmRhinoReadoutRun& readout_run) { return read(held, readout_run.value); });
         const std::span<const std::uint32_t> moved =
-            std::ranges::contains(readings, RasmRhinoReadingKindDisplacement, &RasmRhinoReadingRun::kind)
+            std::ranges::contains(runs, RasmRhinoReadoutKindDisplacement, &RasmRhinoReadoutRun::kind)
                 ? list.interaction.pressed.transform([&rows](const Press& press) { return std::span<const std::uint32_t>{rows.writes[press.part]}; }).value_or(std::span<const std::uint32_t>{})
                 : std::span<const std::uint32_t>{};
         return digest(std::ranges::fold_left(
@@ -799,7 +799,7 @@ auto build_label(const List& list, Evaluation& evaluation, std::uint32_t part, c
     const RasmRhinoStyle& style = style_of(list, evaluation, list.rows.parts[part].style);
     const double height = evaluate(list, evaluation, part, std::span{style.states}[evaluation.placements[part].state].font_size) * evaluation.dpi;
     std::vector<Run> runs;
-    runs.push_back(measure(reading_of(list, evaluation, part, row.data.label.readings, document_of(evaluation)),
+    runs.push_back(measure(readout_text_of(list, evaluation, part, row.data.label.readout, document_of(evaluation)),
                            list.rows.fonts[style.font].get(),
                            height,
                            static_cast<double>(style.tracking) * evaluation.dpi,
@@ -1043,7 +1043,7 @@ auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, So
 auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, Source source, const Look& look, CRhinoDisplayPipeline& pipeline) -> void {
     const std::uint32_t part = list.rows.owners[primitive];
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
-    PrimitiveCache& built = source == Source::Initial ? evaluation.ghost[primitive] : evaluation.built[primitive];
+    PrimitiveCache& built = source == Source::Initial ? evaluation.ghosted[primitive] : evaluation.built[primitive];
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:
         draw_cache(list, evaluation, primitive, built, look, pipeline);
@@ -1160,9 +1160,9 @@ auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primiti
     const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
     const PrimitiveCache& built = evaluation.built[primitive];
     const Placement& placement = evaluation.placements[part];
-    const auto reach = static_cast<double>(style_of(list, evaluation, list.rows.parts[part].style).reach);
-    const std::optional<CRhinoPickContext> context = pick_context_of(viewport, pointer, reach * evaluation.dpi, placement);
-    const auto picked = [&](auto pick) { return context.and_then(pick).transform([reach](double normalized) { return normalized * reach; }); };
+    const auto pickbox_radius = static_cast<double>(style_of(list, evaluation, list.rows.parts[part].style).pickbox_radius);
+    const std::optional<CRhinoPickContext> context = pick_context_of(viewport, pointer, pickbox_radius * evaluation.dpi, placement);
+    const auto picked = [&](auto pick) { return context.and_then(pick).transform([pickbox_radius](double normalized) { return normalized * pickbox_radius; }); };
     const auto traced = [&built](const CRhinoPickContext& held) {
         return std::ranges::fold_left(built.strokes, inside_fill(held, built) ? std::optional{0.0} : std::nullopt, [&held](std::optional<double> nearest, const Stroke& stroke) {
             return nearer(nearest, curve_hit(held, *stroke.curve));
@@ -1170,7 +1170,7 @@ auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primiti
     };
     const auto reached = [&](ON_2dPoint min, ON_2dPoint max) {
         const double distance = ON_BoundingBox{ON_3dPoint{min.x, min.y, 0.0}, ON_3dPoint{max.x, max.y, 0.0}}.MinimumDistanceTo(ON_3dPoint{pointer.x, pointer.y, 0.0}) / evaluation.dpi;
-        return distance <= reach ? std::optional{distance} : std::nullopt;
+        return distance <= pickbox_radius ? std::optional{distance} : std::nullopt;
     };
     switch (row.kind) {
     case RasmRhinoPrimitiveKindGeometry:

@@ -33,7 +33,7 @@ public abstract partial record WidgetHost {
         public Option<Guid> Owner { get; init; }
     }
 
-    public sealed record Resident(RhinoDoc Document, string Singular, string Plural) : WidgetHost {
+    public sealed record ObjectHost(RhinoDoc Document, string Singular, string Plural) : WidgetHost {
         public Seq<Guid> Associated { get; init; }
         public bool Follows { get; init; }
     }
@@ -167,14 +167,14 @@ internal abstract unsafe class WidgetPeer : IDisposable {
     internal static IO<UnitsAndTolerances> Tolerances(WidgetHost host) =>
         IO.lift(() => host.Switch(
                 overlay: static held => held.Document.Match(Some: static doc => doc, None: static () => Conversions.Required(RhinoDoc.ActiveDoc)),
-                resident: static held => held.Document,
+                objectHost: static held => held.Document,
                 phantom: static held => held.Document)
             .Map(Space.Model.Read));
 
     private static Seq<RhinoDoc> Viewed(WidgetHost host) =>
         host.Switch(
             overlay: static held => held.Document.Match(Some: static doc => Seq(doc), None: static () => Conversions.Rows(RhinoDoc.OpenDocuments())),
-            resident: static held => Seq(held.Document),
+            objectHost: static held => Seq(held.Document),
             phantom: static held => Seq(held.Document));
 
     // --- [LIFECYCLE]
@@ -399,7 +399,7 @@ public static unsafe class Hosts {
             from recreated in host.Switch(
                 peer,
                 overlay: static (_, _) => IO.pure(unit),
-                resident: static (held, resident) => Opened(resident.Document).Attach(_ => held.Detached),
+                objectHost: static (held, objectHost) => Opened(objectHost.Document).Attach(_ => held.Detached),
                 phantom: static (held, phantom) => Subscriptions.Merged(Opened(phantom.Document), Scaled(phantom.Document)).Attach(_ => held.Detached))
             select (Peer: peer, Widget: widget))
         from ending in IO.lift(() => owned.Value.Peer.Ending(owned.Release))
@@ -427,8 +427,8 @@ public static unsafe class Hosts {
                 };
                 return NativeMethods.rasm_rhino_ui_object_add(session, list.Handle, &row, attached);
             }),
-            resident: static (list, held) => Resident(list, held.Document, held.Associated, held.Follows, &NativeMethods.rasm_rhino_widgets_object_add),
-            phantom: static (list, held) => Resident(list, held.Document, held.Associated, held.Follows, &NativeMethods.rasm_rhino_widgets_phantom_object_add));
+            objectHost: static (list, held) => AddObjectHost(list, held.Document, held.Associated, held.Follows, &NativeMethods.rasm_rhino_widgets_object_add),
+            phantom: static (list, held) => AddObjectHost(list, held.Document, held.Associated, held.Follows, &NativeMethods.rasm_rhino_widgets_phantom_object_add));
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<RasmRhinoHandle> Grips(ShownWidget shown, RhinoObject owner) =>
@@ -436,7 +436,7 @@ public static unsafe class Hosts {
             NativeMethods.rasm_rhino_grips_enable(session, shown.Handle, new RasmRhinoObject { document = owner.Document.RuntimeSerialNumber, id = owner.Id }, attached));
 
     [SupportedOSPlatform("macos27.0")]
-    private static IO<RasmRhinoHandle> Resident(
+    private static IO<RasmRhinoHandle> AddObjectHost(
         ShownWidget shown,
         RhinoDoc document,
         Seq<Guid> associated,

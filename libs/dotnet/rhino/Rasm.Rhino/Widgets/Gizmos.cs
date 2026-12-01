@@ -142,7 +142,7 @@ public static class Gizmos {
 
     public static Widget Polar(Parameter<double> angle, Parameter<double> radius, Plane plane, UnitsAndTolerances units) =>
         (Most: radius.Measure.Components[0].Range.High,
-         Grip: Handles.Grip(new Drag(new Motion.Turn(angle, plane), new Motion.Translate(radius, plane, Axes.X))) with { Readout = Some<Reading>($"{radius}<{angle}") }) switch {
+         Grip: Handles.Grip(new Drag(new Motion.Rotate(angle, plane), new Motion.Translate(radius, plane, Axes.X))) with { Readout = Some<Readout>($"{radius}<{angle}") }) switch {
              var (most, grip) =>
                  new Part(new Primitive.Ruler(new Rail(new ArcCurve(new Circle(plane, most)), 0d, Math.Tau), Graduations.Angular(DisplayOf(angle)))) { Role = WidgetRole.Tick }
                  + new Part(new Primitive.Ruler(new Rail(new Primitive.Path(plane.Origin, Place.Polar(plane, most, angle)), 0d, most), Graduations.Linear(units, most))) {
@@ -155,7 +155,7 @@ public static class Gizmos {
     public static Widget Sun(Parameter<double> azimuth, Parameter<double> altitude, Plane ground, double radius) =>
         (Ring: new Rail(new ArcCurve(new Circle(ground, radius)), 0d, Math.Tau),
          Arc: new Rail(new ArcCurve(new Arc(new Plane(ground.Origin, ground.XAxis, ground.ZAxis), radius, Math.PI / 2d)), 0d, Math.PI / 2d),
-         Facing: new Motion.Turn(azimuth, ground)) switch {
+         Facing: new Motion.Rotate(azimuth, ground)) switch {
              var (ring, arc, facing) => new Motion.Along(altitude, arc) switch {
                  var rising => Handles.Grip(rising) with { Motions = [facing, rising] } switch {
                      var sun =>
@@ -219,7 +219,7 @@ public static class Gizmos {
     private static Widget Corner(Parameter x, Parameter y, Plane plane, (Scalar Low, Scalar High) alongX, (Scalar Low, Scalar High) alongY) =>
         Handles.Ring(Handles.Grip(new Drag(new Motion.Translate(x, plane, Axes.X), new Motion.Translate(y, plane, Axes.Y)) { Limits = [alongX, alongY] }) with {
             Style = Handles.Square,
-            Readout = Some<Reading>($"{x} × {y}"),
+            Readout = Some<Readout>($"{x} × {y}"),
         });
 
     // --- [MEASURES]
@@ -238,7 +238,7 @@ public static class Gizmos {
     public static Widget Array(Parameter<int> count, Parameter<double> spacing, Guid source, Plane plane) =>
         new Motion.Translate(spacing, plane, Axes.X) switch {
             var step =>
-                Handles.Ring(Handles.Grip(step) with { Step = Some<Parameter>(count), Readout = Some<Reading>($"{count} × {spacing}") })
+                Handles.Ring(Handles.Grip(step) with { Step = Some<Parameter>(count), Readout = Some<Readout>($"{count} × {spacing}") })
                 + new Part(new Primitive.Object(source)) {
                     Role = WidgetRole.Preview,
                     Repeat = Some<(Scalar Count, Place Offset, Scalar Turn)>((count - 1d, Place.On(new Plane(Point3d.Origin, plane.XAxis, plane.YAxis), spacing, 0d), 0d)),
@@ -288,12 +288,12 @@ public static class Gizmos {
         (Radius: (double)GumballSettings.GumballRadius, Corner: (double)GumballSettings.PlaneLocation, Side: (double)GumballSettings.PlaneSize) switch {
             var (radius, corner, side) => (Math.Clamp(GumballSettings.TipLength / (2d * radius), 1d / 32d, 1d / 4d) * radius) switch {
                 var gap => Arms.Map(static (arm, index) => (Arm: arm, Series: (uint)index)).Fold(
-                    (Widget)(Handles.Grip(new Drag(new Motion.Translate(frame, Plane.WorldXY, Axes.XYZ))) with { Readout = Some(new Reading(new ReadingRun.Displacement())) }),
+                    (Widget)(Handles.Grip(new Drag(new Motion.Translate(frame, Plane.WorldXY, Axes.XYZ))) with { Readout = Some(new Readout(new ReadoutRun.Displacement())) }),
                     (held, next) => held
                         + Reach(frame, new Primitive.Path(next.Arm.Normal.Origin + (next.Arm.Normal.Normal * gap), next.Arm.Normal.Origin + (next.Arm.Normal.Normal * radius)) {
                             End = DimensionStyle.ArrowType.SolidTriangle,
                         }, new Motion.Translate(frame, Plane.WorldXY, next.Arm.Axis), next.Series, Lined)
-                        + Reach(frame, new Primitive.Sector(next.Arm.Normal, radius, radius, Math.PI, 1.5d * Math.PI), new Motion.Turn(frame, Plane.WorldXY) { Axes = next.Arm.Axis }, next.Series, Lined)
+                        + Reach(frame, new Primitive.Sector(next.Arm.Normal, radius, radius, Math.PI, 1.5d * Math.PI), new Motion.Rotate(frame, Plane.WorldXY) { Axes = next.Arm.Axis }, next.Series, Lined)
                         + Reach(frame, new Primitive.Path(
                             next.Arm.Normal.PointAt(corner, corner),
                             next.Arm.Normal.PointAt(corner + side, corner),
@@ -329,7 +329,7 @@ public static class Gizmos {
             Frame = new PartFrame.Sized(Plane.WorldXY),
             Motions = [new Motion.Translate(frame, Plane.WorldXY, Axes.XYZ)],
             Input = new PartInput.Hold(new Drag(moved)),
-            Readout = Some(new Reading(new ReadingRun.Displacement())),
+            Readout = Some(new Readout(new ReadoutRun.Displacement())),
         };
 
     private static RasmRhinoGumballFrame Lowered(GumballFrame frame) =>

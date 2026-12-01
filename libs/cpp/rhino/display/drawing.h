@@ -87,7 +87,7 @@ typedef enum RasmRhinoFormatKind {
 
 typedef enum RasmRhinoMotionKind {
     RasmRhinoMotionKindTranslate,
-    RasmRhinoMotionKindTurn,
+    RasmRhinoMotionKindRotate,
     RasmRhinoMotionKindScale,
     RasmRhinoMotionKindAlong,
 } RasmRhinoMotionKind;
@@ -155,7 +155,7 @@ typedef enum RasmRhinoStyleState {
 } RasmRhinoStyleState;
 
 typedef enum RasmRhinoStyleFlagBits {
-    RasmRhinoStyleFlagBitsUpper = 1U << 0U,
+    RasmRhinoStyleFlagBitsUppercase = 1U << 0U,
 } RasmRhinoStyleFlagBits;
 
 typedef uint32_t RasmRhinoStyleFlags;
@@ -174,11 +174,11 @@ typedef enum RasmRhinoPrimitiveKind {
     RasmRhinoPrimitiveKindObject,
 } RasmRhinoPrimitiveKind;
 
-typedef enum RasmRhinoReadingKind {
-    RasmRhinoReadingKindText,
-    RasmRhinoReadingKindValue,
-    RasmRhinoReadingKindDisplacement,
-} RasmRhinoReadingKind;
+typedef enum RasmRhinoReadoutKind {
+    RasmRhinoReadoutKindText,
+    RasmRhinoReadoutKindValue,
+    RasmRhinoReadoutKindDisplacement,
+} RasmRhinoReadoutKind;
 
 typedef enum RasmRhinoShapeKind {
     RasmRhinoShapeKindBox,
@@ -474,11 +474,11 @@ typedef struct RasmRhinoStyle {
     float inset_x;
     float inset_y;
     float gap;
-    float reach;
-    float behind;
-    float subdued;
-    float subdued_width;
-    float ghost;
+    float pickbox_radius;
+    float occluded_opacity;
+    float inactive_opacity;
+    float inactive_width;
+    float ghosted_opacity;
     float fade_low;
     float fade_high;
     float tracking;
@@ -512,12 +512,12 @@ typedef struct RasmRhinoGraduation {
     uint32_t format;
 } RasmRhinoGraduation;
 
-typedef struct RasmRhinoReadingRun {
+typedef struct RasmRhinoReadoutRun {
     RasmRhinoScalar value;
     RasmRhinoRange text;
     uint32_t format;
-    RasmRhinoReadingKind kind;
-} RasmRhinoReadingRun;
+    RasmRhinoReadoutKind kind;
+} RasmRhinoReadoutRun;
 
 typedef struct RasmRhinoSweep {
     RasmRhinoInterval horizontal;
@@ -578,7 +578,7 @@ typedef struct RasmRhinoShape {
 
 typedef struct RasmRhinoLabel {
     RasmRhinoPlace at;
-    RasmRhinoRange readings;
+    RasmRhinoRange readout;
     RasmRhinoRange along;
     RasmRhinoSize2f offset;
     int32_t priority;
@@ -700,8 +700,8 @@ typedef struct RasmRhinoDisplayList {
     size_t style_count;
     const RasmRhinoFont* _Nullable fonts;
     size_t font_count;
-    const RasmRhinoReadingRun* _Nullable readings;
-    size_t reading_count;
+    const RasmRhinoReadoutRun* _Nullable readout_runs;
+    size_t readout_run_count;
     const RasmRhinoRail* _Nullable rails;
     size_t rail_count;
     const RasmRhinoMotion* _Nullable motions;

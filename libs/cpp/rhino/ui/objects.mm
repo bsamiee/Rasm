@@ -247,7 +247,7 @@ auto perform(display::State& state, const std::shared_ptr<display::List>& list, 
             std::array dropped{std::move(committing.held)};
             const CRhinoCommand::result result = result_of(input::drop(*list, dropped, std::nullopt, clock()));
             if (part && result == CRhinoCommand::success) {
-                announce(display::reading_of(*list, display::viewless(*list, clock()), *part, list->rows.parts[*part].readout, document));
+                announce(display::readout_text_of(*list, display::viewless(*list, clock()), *part, list->rows.parts[*part].readout, document));
             }
             return result;
         },
@@ -496,7 +496,7 @@ auto DefinedUserInterfaceObject<Base>::take(CRhinoDoc& document, Part part, Focu
         this->SetKeyboardFocus(&document, reason);
     }
     if (const std::shared_ptr<display::List> list = reason == FocusReason::Pointer ? nullptr : overlay->list_of(part.list)) {
-        announce(display::reading_of(*list, display::viewless(*list, now), part.part, list->rows.parts[part.part].readout, document));
+        announce(display::readout_text_of(*list, display::viewless(*list, now), part.part, list->rows.parts[part.part].readout, document));
     }
 }
 

@@ -104,7 +104,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
 
     public Pool<RasmRhinoFont> Fonts { get; } = new();
 
-    private readonly Pool<RasmRhinoReadingRun> readings = new();
+    private readonly Pool<RasmRhinoReadoutRun> readoutRuns = new();
 
     private readonly Pool<RasmRhinoRail> rails = new();
 
@@ -131,7 +131,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
     private readonly Pool<char> characters = new();
 
     private Pool[] Shapes =>
-        field ??= new Pool[] { components, operations, Scalars, pieces, formats, graduations, Stops, gradients, styles, Fonts, readings, rails, motions, joins, drags, primitives, parts, cells, panels, keys, objects, texts, characters };
+        field ??= new Pool[] { components, operations, Scalars, pieces, formats, graduations, Stops, gradients, styles, Fonts, readoutRuns, rails, motions, joins, drags, primitives, parts, cells, panels, keys, objects, texts, characters };
 
     private Pool[] All => field ??= [Values, .. Shapes];
 
@@ -336,7 +336,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             Lowered(laid);
         (string singular, string plural) = host.Switch(
             overlay: static _ => ("", ""),
-            resident: static held => (held.Singular, held.Plural),
+            objectHost: static held => (held.Singular, held.Plural),
             phantom: static held => (held.Singular, held.Plural));
         header = new RasmRhinoDisplayList {
             refresh = refresh,
@@ -380,16 +380,16 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             },
             item: static (state, held) => state.Row with { kind = RasmRhinoFormatKind.Item, items = state.List.texts.Add(held.Labels, state.List.Lowered) }));
 
-    private RasmRhinoRange Lowered(Reading reading) =>
-        readings.Add(reading.Runs, run => run.Switch(
+    private RasmRhinoRange Lowered(Readout readout) =>
+        readoutRuns.Add(readout.Runs, run => run.Switch(
             this,
-            text: static (list, held) => new RasmRhinoReadingRun { kind = RasmRhinoReadingKind.Text, text = list.Lowered(held.Content) },
-            value: static (list, held) => new RasmRhinoReadingRun {
-                kind = RasmRhinoReadingKind.Value,
+            text: static (list, held) => new RasmRhinoReadoutRun { kind = RasmRhinoReadoutKind.Text, text = list.Lowered(held.Content) },
+            value: static (list, held) => new RasmRhinoReadoutRun {
+                kind = RasmRhinoReadoutKind.Value,
                 value = list.Lowered(held.Of),
                 format = list.Lowered(held.Format, held.Of is Scalar.Read { Of: var parameter, At: var at } ? parameter.Measure.Components[at].Range.Decimals.IfNone(-1) : -1),
             },
-            displacement: static (_, _) => new RasmRhinoReadingRun { kind = RasmRhinoReadingKind.Displacement }));
+            displacement: static (_, _) => new RasmRhinoReadoutRun { kind = RasmRhinoReadoutKind.Displacement }));
 
     // --- [PARTS]
 
@@ -462,7 +462,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
         motion.Switch(
             this,
             translate: static (_, held) => Moved(RasmRhinoMotionKind.Translate, held.By, held.Plane, held.Axes),
-            turn: static (_, held) => Moved(RasmRhinoMotionKind.Turn, held.By, held.Plane, held.Axes),
+            rotate: static (_, held) => Moved(RasmRhinoMotionKind.Rotate, held.By, held.Plane, held.Axes),
             scale: static (_, held) => Moved(RasmRhinoMotionKind.Scale, held.By, held.Plane, held.Axes),
             along: static (list, held) => new RasmRhinoMotion {
                 kind = RasmRhinoMotionKind.Along,
@@ -638,7 +638,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                 data = new() {
                     label = new() {
                         at = state.List.Lowered(held.At),
-                        readings = state.List.Lowered(held.Reading),
+                        readout = state.List.Lowered(held.Readout),
                         along = state.List.Lowered(held.Along.Map(static along => new Place(along.X, along.Y, along.Z)).ToSeq()),
                         offset = held.Offset,
                         priority = held.Priority,
@@ -763,7 +763,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
         fixed (RasmRhinoGradient* gradient = gradients.Rows)
         fixed (RasmRhinoStyle* style = styles.Rows)
         fixed (RasmRhinoFont* font = Fonts.Rows)
-        fixed (RasmRhinoReadingRun* reading = readings.Rows)
+        fixed (RasmRhinoReadoutRun* readoutRun = readoutRuns.Rows)
         fixed (RasmRhinoRail* rail = rails.Rows)
         fixed (RasmRhinoMotion* motion = motions.Rows)
         fixed (RasmRhinoJoin* join = joins.Rows)
@@ -800,8 +800,8 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                 style_count = (nuint)styles.Rows.Length,
                 fonts = font,
                 font_count = (nuint)Fonts.Rows.Length,
-                readings = reading,
-                reading_count = (nuint)readings.Rows.Length,
+                readout_runs = readoutRun,
+                readout_run_count = (nuint)readoutRuns.Rows.Length,
                 rails = rail,
                 rail_count = (nuint)rails.Rows.Length,
                 motions = motion,

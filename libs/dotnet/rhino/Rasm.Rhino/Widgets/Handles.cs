@@ -26,7 +26,7 @@ public static class Handles {
             Frame = new PartFrame.Model(drag.Motions.Head.Map(PlaneOf).IfNone(Plane.WorldXY)),
             Motions = drag.Motions,
             Input = new PartInput.Hold(drag),
-            Readout = drag.Motions.Last.Map(static motion => (Reading)motion.By),
+            Readout = drag.Motions.Last.Map(static motion => (Readout)motion.By),
         };
 
     public static Widget Ring(Drag drag) => Ring(Grip(drag));
@@ -68,7 +68,7 @@ public static class Handles {
             (Grip: grip, Component: component, Bounds: bounds),
             translate: static (state, held) =>
                 (Primitive)new Primitive.Path(Displaced(held.Plane, held.Axes, Mapped(held, state.Component, state.Bounds.Low)), Displaced(held.Plane, held.Axes, Mapped(held, state.Component, state.Bounds.High))),
-            turn: static (state, held) => Radius(state.Grip, held) switch {
+            rotate: static (state, held) => Radius(state.Grip, held) switch {
                 var radius => new Primitive.Sector(Turned(held.Plane, held.Axes), radius, radius, Mapped(held, state.Component, state.Bounds.Low), Mapped(held, state.Component, state.Bounds.High)) {
                     Origin = Some(Center(held)),
                 },
@@ -80,7 +80,7 @@ public static class Handles {
         motion.Switch(
             (Grip: grip, Component: component, Value: value),
             translate: static (state, held) => (Primitive)new Primitive.Path(Displaced(held.Plane, held.Axes, Mapped(held, state.Component, state.Value))),
-            turn: static (state, held) => (Radius: Radius(state.Grip, held), Angle: Mapped(held, state.Component, state.Value)) switch {
+            rotate: static (state, held) => (Radius: Radius(state.Grip, held), Angle: Mapped(held, state.Component, state.Value)) switch {
                 var (radius, angle) => new Primitive.Path(Center(held).Offset(Turned(held.Plane, held.Axes), radius.Cosine(angle), radius.Sine(angle))),
             },
             scale: static (state, held) => new Primitive.Path(Scaled(state.Grip, held, state.Component, state.Value)),
@@ -101,9 +101,9 @@ public static class Handles {
             ? (value / component.Range.Low).Logarithm(component.Range.High / component.Range.Low)
             : (value - component.Range.Low) / (component.Range.High - component.Range.Low);
 
-    private static Place Center(Motion.Turn turn) => turn.Origin.IfNone((Place)turn.Plane.Origin);
+    private static Place Center(Motion.Rotate rotation) => rotation.Origin.IfNone((Place)rotation.Plane.Origin);
 
-    private static Scalar Radius(Part grip, Motion.Turn turn) => Place.Of(grip).Distance(Center(turn));
+    private static Scalar Radius(Part grip, Motion.Rotate rotation) => Place.Of(grip).Distance(Center(rotation));
 
     private static Place Scaled(Part grip, Motion.Scale scale, MeasureComponent component, Scalar value) =>
         ((Place)scale.Plane.Origin).Toward(Place.Of(grip), Mapped(scale, component, value) / Mapped(scale, component, scale.By[0]));
@@ -115,10 +115,10 @@ public static class Handles {
         axes == Axes.X ? new Plane(plane.Origin, plane.YAxis, plane.ZAxis) : axes == Axes.Y ? new Plane(plane.Origin, plane.ZAxis, plane.XAxis) : plane;
 
     private static bool Lined(Motion motion) =>
-        motion.Switch(translate: static held => uint.IsPow2(held.Axes.Mask), turn: static held => uint.IsPow2(held.Axes.Mask), scale: static _ => true, along: static _ => true);
+        motion.Switch(translate: static held => uint.IsPow2(held.Axes.Mask), rotate: static held => uint.IsPow2(held.Axes.Mask), scale: static _ => true, along: static _ => true);
 
     private static Plane PlaneOf(Motion motion) =>
-        motion.Switch(translate: static held => held.Plane, turn: static held => held.Plane, scale: static held => held.Plane, along: static _ => Plane.WorldXY);
+        motion.Switch(translate: static held => held.Plane, rotate: static held => held.Plane, scale: static held => held.Plane, along: static _ => Plane.WorldXY);
 
     private static bool Discrete(Parameter parameter) =>
         parameter.Measure.Components.Head.Exists(static component => component.Format is ValueFormat.Item || component.Range.Decimals == Some(0));

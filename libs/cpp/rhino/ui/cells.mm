@@ -426,10 +426,10 @@ auto cell_of(const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, std:
     unreachable_enumerator();
 }
 
-auto typed_entry_of(const std::shared_ptr<Overlay>& overlay, Part part, const ON_3dPoint& at, const ON_wString& reading) -> std::shared_ptr<CRhinoUserInterfaceTextBox> {
+auto typed_entry_of(const std::shared_ptr<Overlay>& overlay, Part part, const ON_3dPoint& at, const ON_wString& readout) -> std::shared_ptr<CRhinoUserInterfaceTextBox> {
     const std::shared_ptr<Entry> entry = std::make_shared<Entry>(overlay, ReadoutEdit{.part = part});
     entry->SetTrackingPoint(at);
-    entry->SetText(reading.Array());
+    entry->SetText(readout.Array());
     entry->SelectAll();
     return entry;
 }

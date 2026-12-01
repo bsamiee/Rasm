@@ -67,18 +67,18 @@ public static class Fields {
         + new Part(cell.Outline(from, from + ((to - from) * Fraction(value)))) { Role = WidgetRole.Span }
         + new Part(new Primitive.Label(value, Middle(cell, from, to))) { Role = WidgetRole.Caption };
 
-    private static Part Step(CellSize cell, Scalar at, Reading caption, StateEdit run) =>
+    private static Part Step(CellSize cell, Scalar at, Readout caption, StateEdit run) =>
         new(cell.Outline(at, at + cell.Height), new Primitive.Label(caption, Middle(cell, at, at + cell.Height))) { Role = WidgetRole.Button, Input = new PartInput.Press(run) };
 
     // --- [ANGLES]
 
     public static PanelField Knob(Parameter angle) =>
         new PanelField.Drawn(cell => (Center: new Place(cell.Width * 0.5d, cell.Height * 0.5d, 0d), Outer: cell.Width.Min(cell.Height) * 0.45d, Sweep: angle.Measure.Components[0].Visible) switch {
-            var (center, outer, sweep) => new Motion.Turn(angle, Screen) { Origin = Some(center) } switch {
-                var turn =>
-                    new Part(new Primitive.Sector(Screen, outer * 0.7d, outer, sweep.T0, sweep.T1) { Origin = Some(center) }) { Role = WidgetRole.Track, Input = new PartInput.Hold(turn) }
+            var (center, outer, sweep) => new Motion.Rotate(angle, Screen) { Origin = Some(center) } switch {
+                var rotation =>
+                    new Part(new Primitive.Sector(Screen, outer * 0.7d, outer, sweep.T0, sweep.T1) { Origin = Some(center) }) { Role = WidgetRole.Track, Input = new PartInput.Hold(rotation) }
                     + new Part(new Primitive.Sector(Screen, outer * 0.7d, outer, sweep.T0, angle[0]) { Origin = Some(center) }) { Role = WidgetRole.Span }
-                    + new Part(new Primitive.Path(new Place(center.X + (outer * 0.85d), center.Y, 0d))) { Role = WidgetRole.Handle, Motions = [turn], Input = new PartInput.Hold(turn) }
+                    + new Part(new Primitive.Path(new Place(center.X + (outer * 0.85d), center.Y, 0d))) { Role = WidgetRole.Handle, Motions = [rotation], Input = new PartInput.Hold(rotation) }
                     + new Part(new Primitive.Label(angle, center)) { Role = WidgetRole.Caption },
             },
         });
@@ -139,16 +139,16 @@ public static class Fields {
                 static held => held,
                 static (_, held) => held)));
 
-    private static Seq<(double Value, Reading Label)> Choices(Parameter choice) =>
+    private static Seq<(double Value, Readout Label)> Choices(Parameter choice) =>
         choice.Measure.Components[0] switch {
-            { Format: ValueFormat.Item { Labels: var labels } } => labels.Map(static (label, index) => ((double)index, (Reading)label)),
+            { Format: ValueFormat.Item { Labels: var labels } } => labels.Map(static (label, index) => ((double)index, (Readout)label)),
             var component => component.Range.Step.ToSeq()
                 .Bind(step => component.Range.Origin.IfNone(component.Range.Low) switch {
                     var origin => (origin + (Math.Ceiling((component.Range.Low - origin) / step) * step)) switch {
                         var first => toSeq(Enumerable.Range(0, (int)Math.Floor((component.Range.High - first) / step) + 1)).Map(count => first + (count * step)),
                     },
                 })
-                .Map(value => (value, new Reading(new ReadingRun.Value(value, component.Format)))),
+                .Map(value => (value, new Readout(new ReadoutRun.Value(value, component.Format)))),
         };
 
     private static Widget Grouped(Seq<Part> parts) =>
@@ -184,7 +184,7 @@ public static class Fields {
 
     // --- [GROUPS]
 
-    public static Seq<PanelRow> Accordion(Parameter<bool> open, Reading caption, Seq<PanelRow> body) =>
+    public static Seq<PanelRow> Accordion(Parameter<bool> open, Readout caption, Seq<PanelRow> body) =>
         open.Is(true) switch {
             var opened => new PanelRow(new PanelField.Drawn(cell => Choices(open) switch {
                 var states => Grouped(states.Map((state, index) =>
@@ -209,7 +209,7 @@ public static class Fields {
 
     // --- [ACTIONS]
 
-    public static PanelField Action(Reading caption, PartInput input) =>
+    public static PanelField Action(Readout caption, PartInput input) =>
         new PanelField.Drawn(cell => new Part(cell.Outline(0d, cell.Width), new Primitive.Label(caption, Middle(cell, 0d, cell.Width))) { Role = WidgetRole.Button, Input = input });
 
     public static PanelField Icon(DisplayImage image, PartInput input) =>
@@ -260,7 +260,7 @@ public static class Fields {
 
     public static PanelField Wheel(Parameter<Unicolour> color) =>
         new PanelField.Drawn(cell => (Center: new Place(cell.Height * 0.5d, cell.Height * 0.5d, 0d), Outer: cell.Height * 0.5d, Left: cell.Height + Inset) switch {
-            var (center, outer, left) => (Hue: new Motion.Turn(color.Slice(0, 1), Screen) { Origin = Some(center) }, Field: Slide(color.Slice(1, 2), (left, cell.Width), (cell.Height, 0d))) switch {
+            var (center, outer, left) => (Hue: new Motion.Rotate(color.Slice(0, 1), Screen) { Origin = Some(center) }, Field: Slide(color.Slice(1, 2), (left, cell.Width), (cell.Height, 0d))) switch {
                 var (hue, field) =>
                     toSeq(Enumerable.Range(0, Hues)).Map(at => (Widget)new Part(new Primitive.Sector(Screen, outer * 0.75d, outer, at * Math.Tau / Hues, (at + 1) * Math.Tau / Hues) { Origin = Some(center) }) {
                         Role = WidgetRole.Track, Style = new WidgetStyle { Fill = Some<WidgetPaint>(new WidgetPaint.Hsv((at + 0.5d) * Math.Tau / Hues, 1d, 1d, 1d)) }, Input = new PartInput.Hold(hue),
