@@ -33,7 +33,7 @@ public static class Annotations {
         (from held in use(() => attributes.Match(Some: static given => given.Duplicate(), None: doc.CreateDefaultAttributes))
          from placed in IO.lift(() => { (held.Space, held.ViewportId) = (page.IsSome ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace, page.IfNone(Guid.Empty)); })
          from layer in Sdk.Find<Guid>(doc, (_, found) => NativeMethods.rasm_rhino_document_dimension_layer(doc.RuntimeSerialNumber, found))
-         from dimensions in IO.lift(() => layer.Traverse(dimension => Conversions.Required(doc.Layers.FindId(dimension), subject: dimension)).As())
+         from dimensions in IO.lift(layer.Traverse(dimension => Conversions.Required(doc.Layers.FindId(dimension), subject: dimension)).As())
          from layered in IO.lift(() => dimensions.Iter(dimension => held.LayerIndex = dimension.Index))
          from id in IO.lift(Conversions.Required(Conversions.Present(doc.Objects.Add(annotation, held))))
          select id).Bracket();

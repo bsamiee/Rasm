@@ -88,7 +88,8 @@ internal static unsafe class Sdk {
     public static IO<Option<T>> Find<T>(object subject, Entry<T> entry) where T : unmanaged =>
         IO.lift(() => Session.Native.Bind(session => session.Call(entry, Fin<Option<T>> (status, value) => status switch {
             RasmRhinoStatus.Declined => Option<T>.None,
-            _ => status.ToFin(subject, Some(value)),
+            RasmRhinoStatus.Done or RasmRhinoStatus.Missing or RasmRhinoStatus.Invalid or RasmRhinoStatus.Outside or RasmRhinoStatus.Mismatched or RasmRhinoStatus.Unsupported =>
+                status.ToFin(subject, Some(value)),
         })));
 
     [SupportedOSPlatform("macos27.0")]
