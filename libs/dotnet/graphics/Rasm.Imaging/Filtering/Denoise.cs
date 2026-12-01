@@ -5,10 +5,10 @@ namespace Rasm.Imaging.Filtering;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum DenoiseQuality {
-    Default,
-    Fast,
-    Balanced,
-    High,
+    Default = 0,
+    Fast = 1,
+    Balanced = 2,
+    High = 3,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------

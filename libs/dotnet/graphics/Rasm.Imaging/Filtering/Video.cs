@@ -23,8 +23,8 @@ public sealed partial class PhosphorMask {
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class TelevisionSystem {
-    public static readonly TelevisionSystem Ntsc = new(lines: 525, lineRate: 4.5e6d / 286d, cycles: 455d / 2d, alternates: false);
-    public static readonly TelevisionSystem Pal = new(lines: 625, lineRate: 15625d, cycles: (1135d / 4d) + (1d / 625d), alternates: true);
+    public static readonly TelevisionSystem Ntsc = new(lineRate: 4.5e6d / 286d, lines: 525, cycles: 455d / 2d, alternates: false);
+    public static readonly TelevisionSystem Pal = new(lineRate: 15625d, lines: 625, cycles: (1135d / 4d) + (1d / 625d), alternates: true);
 
     private const double ActiveSamples = 720d;
     private const double SamplingRate = 13.5e6d;

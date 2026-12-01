@@ -6,7 +6,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Calibration;
 using Rasm.Imaging.Tone;
 using Wacton.Unicolour;
-using Temperature = Wacton.Unicolour.Temperature;
 
 namespace Rasm.Imaging.Pixels;
 
@@ -90,5 +89,5 @@ public abstract partial record MeasuredValue {
 
     public sealed record Patches(ChartSamples Samples) : MeasuredValue;
     public sealed record Comparison(double Psnr, Option<double> Nrmse, PixelFrame Difference) : MeasuredValue;
-    public sealed record Cct(Temperature Value) : MeasuredValue;
+    public sealed record Cct(Wacton.Unicolour.Temperature Value) : MeasuredValue;
 }

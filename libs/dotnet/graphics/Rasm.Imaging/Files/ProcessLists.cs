@@ -338,7 +338,7 @@ public sealed partial class LutFormat {
 
     private static Fin<float> Depth(XElement node, string name) =>
         Attribute(node, name)
-            .Bind(token => toSeq(OutputDepth.Items).Filter(static depth => depth.Bits is not 14).Find(depth => string.Equals(Token(depth), token, StringComparison.Ordinal)))
+            .Bind(static token => toSeq(OutputDepth.Items).Filter(static depth => depth.Bits is not 14).Find(depth => string.Equals(Token(depth), token, StringComparison.Ordinal)))
             .ToFin(Malformed(node))
             .Map(static depth => depth.Levels.Match(Some: static levels => levels.MaxCode, None: 1f));
 

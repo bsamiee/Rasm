@@ -38,7 +38,7 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
 
     public PixelPass Legend(ColorEncoding working, float low, float high, PixelExtent samples) =>
         new PixelPass.Point(
-            new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, samples, samples, block => {
+            new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, samples, samples, static block => {
                 Span<Vector4> ramp = MemoryMarshal.Cast<float, Vector4>(block);
                 for (int x = 0; x < ramp.Length; x++)
                     ramp[x] = new Vector4(new Vector3((float)x / (ramp.Length - 1)), 1f);

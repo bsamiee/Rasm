@@ -228,7 +228,7 @@ public sealed partial class LutFormat {
                Across(prelut.Channels, static held => held.Inputs[0] + ((1f - held.Outputs[0]) * (held.Inputs[1] - held.Inputs[0]) / (held.Outputs[1] - held.Outputs[0]))))
             : UnitDomain
         from body in cube ? Lattice(shape.Edge, rows, domain) : Curve(rows, domain)
-        from shaper in linear || prelut.Channels.ForAll(static held => held.Inputs.AsSpan().SequenceEqual(held.Outputs)) ? Fin.Succ(Option<ColorTransform>.None) : Splined(prelut.Channels).Map(Some)
+        from shaper in linear || prelut.Channels.ForAll(static held => held.Inputs.AsSpan().SequenceEqual(held.Outputs)) ? Option<ColorTransform>.None : Splined(prelut.Channels).Map(Some)
         select ColorTransform.Of([.. shaper.ToSeq(), body]);
 
     private static Option<string> RenderCsp(ColorTransform table, string name) =>

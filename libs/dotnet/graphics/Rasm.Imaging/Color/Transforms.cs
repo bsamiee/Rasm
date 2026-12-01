@@ -50,8 +50,8 @@ public sealed record CurveInversion {
     private static Fin<MonotonicSpan> Monotonic(ReadOnlySpan<float> entries, int channel) {
         ReadOnlyTensorSpan<float> preceding = new(entries[..^1]);
         ReadOnlyTensorSpan<float> following = new(entries[1..]);
-        bool rising = Tensor.LessThanOrEqualAll(preceding, following);
-        return rising != Tensor.GreaterThanOrEqualAll(preceding, following)
+        bool rising = Tensor.LessThanOrEqualAll(in preceding, in following);
+        return rising != Tensor.GreaterThanOrEqualAll(in preceding, in following)
             ? new MonotonicSpan(rising, entries.IndexOfAnyExcept(entries[0]) - 1, entries.LastIndexOfAnyExcept(entries[^1]) + 1)
             : Fault.Of(ImagingReason.NoInverse, (entries[0], entries[^1]), channel);
     }

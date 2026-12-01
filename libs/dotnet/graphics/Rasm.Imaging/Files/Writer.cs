@@ -105,6 +105,7 @@ public abstract partial record ImageFile {
     public sealed record Dng(PixelFrame Frame, Gamut Gamut, string CameraModel, Option<float> Exposure, Option<Length> FocalLength, Option<float> Aperture) : ImageFile {
         private const Photometric LinearRaw = (Photometric)34892;
         private const short D65 = 21;
+        private static readonly float[] Neutral = [1f, 1f, 1f];
         private static readonly Seq<TiffFieldInfo> Optics = [
             new(TiffTag.EXIF_FNUMBER, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, "FNumber"),
             new(TiffTag.EXIF_FOCALLENGTH, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, "FocalLength"),
@@ -124,7 +125,7 @@ public abstract partial record ImageFile {
                 (TiffTag.DNGBACKWARDVERSION, [new byte[] { 1, 4, 0, 0 }]),
                 (TiffTag.COLORMATRIX1, [9, new[] { native.M11, native.M21, native.M31, native.M12, native.M22, native.M32, native.M13, native.M23, native.M33 }]),
                 (TiffTag.CALIBRATIONILLUMINANT1, [D65]),
-                (TiffTag.ASSHOTNEUTRAL, [3, new[] { 1f, 1f, 1f }]),
+                (TiffTag.ASSHOTNEUTRAL, [3, Neutral]),
                 .. Exposure.Map(static stops => (TiffTag.BASELINEEXPOSURE, new object[] { stops })).ToSeq(),
                 .. FocalLength.Map(static focal => (TiffTag.EXIF_FOCALLENGTH, new object[] { (float)focal.Millimeters })).ToSeq(),
                 .. Aperture.Map(static stop => (TiffTag.EXIF_FNUMBER, new object[] { stop })).ToSeq(),

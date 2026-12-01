@@ -80,7 +80,7 @@ public abstract partial record ImageFile {
             .Select(static layer => (Layer: layer.Key, Channels: toSeq(layer.Select(static held => (held.Channel, Name: held.Channel.Name[(held.Dot + 1)..]))))));
 
     private static Option<(Seq<(int Component, int Channel)> Rows, bool Associated)> Rows(Seq<string> names) =>
-        toSeq(names.Choose((channel, name) => Roles.TryGetValue(name, out (int Family, int Component) role) ? Some((role.Family, role.Component, Channel: channel)) : None)
+        toSeq(names.Choose(static (channel, name) => Roles.TryGetValue(name, out (int Family, int Component) role) ? Some((role.Family, role.Component, Channel: channel)) : None)
             .OrderBy(static row => row.Family)
             .DistinctBy(static row => row.Component)) switch {
                 [] => None,
