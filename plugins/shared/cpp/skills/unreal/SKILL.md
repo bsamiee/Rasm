@@ -97,6 +97,7 @@ Readings at a stop:
 - Deadlock -> `read` `{"of": "threads"}` names `GameThread`, `RenderThread`, `RHIThread`, and worker threads, and `read` `{"of": "frames", "thread": <id>}` reads each
 
 Session rules:
+- `Embedded script interpreter unavailable` at that import -> first `lldb-dap` on the PATH holds no Python, as LLVM's release archives build it
 - Formatters load per session through `initCommands`, so `Build/BatchFiles/Mac/GenerateLLDBInit.sh`, which writes `~/.lldbinit` with the import and LLDB's default `target.inline-breakpoint-strategy`, stays unrun
 - `UEDataFormatters.py` casts `TCHAR*` to a four-byte `wchar_t*`, while `TCHAR` is `char16_t` on a Mac, so the `_2ByteChars` file is the one loaded
 - UBT passes no prefix map on a Mac, so project modules record absolute paths and line breakpoints bind by them
