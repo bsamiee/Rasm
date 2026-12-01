@@ -105,8 +105,11 @@
 
     <Target Name="GetSupportedPlatforms" Returns="@(SupportedPlatform)" />
 
-    <Target Name="RemoveUnsupportedProjectReferences" BeforeTargets="AssignProjectConfiguration" Condition="'@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false'))' != ''">
-        <MSBuild Projects="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false'))" Targets="GetSupportedPlatforms" BuildInParallel="$(BuildInParallel)" RemoveProperties="TargetFramework" SkipNonexistentTargets="true">
+    <Target Name="RemoveUnsupportedProjectReferences" BeforeTargets="AssignProjectConfiguration">
+        <ItemGroup>
+            <_BuildOnlyReference Include="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false')->WithoutMetadataValue('OutputItemType', 'Analyzer'))" />
+        </ItemGroup>
+        <MSBuild Projects="@(_BuildOnlyReference)" Targets="GetSupportedPlatforms" BuildInParallel="$(BuildInParallel)" RemoveProperties="TargetFramework" SkipNonexistentTargets="true">
             <Output TaskParameter="TargetOutputs" ItemName="_ReferencedPlatform" />
         </MSBuild>
         <ItemGroup>
