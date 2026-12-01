@@ -652,7 +652,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
                             state.Pools,
                             svg: static (pools, svg) => new RasmRhinoImage { svg = pools.Lowered(svg.Text) },
                             pixels: static (pools, pixels) => new RasmRhinoImage { image = pools.Acquired(pixels) })
-                        with { at = state.Pools.Lowered(held.At), width = state.Pools.Lowered(held.Width), height = state.Pools.Lowered(held.Height), },
+                        with { at = state.Pools.Lowered(held.At), width = state.Pools.Lowered(held.Width), height = state.Pools.Lowered(held.Height) },
                 },
             },
             @object: static (_, held) => new RasmRhinoPrimitive { kind = RasmRhinoPrimitiveKind.Object, data = new() { @object = held.Id } });

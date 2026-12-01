@@ -254,7 +254,7 @@ public static class Gizmos {
                 var others => Handles.Grip(new Drag(new Motion.Along(key.Key, rail)) {
                     Joins = others.Map(static other => ((Scalar)other.Chosen, (Parameter)other.Key)),
                     Snaps = others.Map(static other => (Scalar)other.Key),
-                }) with { Look = Handles.Diamond, },
+                }) with { Look = Handles.Diamond },
             }) switch {
                 var marks =>
                     new Part(new Primitive.Ruler(rail, Graduations.Time())) {
