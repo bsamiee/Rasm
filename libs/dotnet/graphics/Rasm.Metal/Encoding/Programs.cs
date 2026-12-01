@@ -81,7 +81,7 @@ public sealed record Call(string Function, Terms Terms);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class Programs(IMTLDevice device) {
+internal sealed class Programs(IMTLDevice device) {
     private const string ProgramKernel = "color_program";
     private const string RunFunction = "color_run";
     private const string StepFunction = "next_step";

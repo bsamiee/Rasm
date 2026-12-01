@@ -16,21 +16,18 @@ internal sealed record Anchor(ulong Gpu, DateTimeOffset Wall, ActivityContext Pa
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class Timings {
+internal sealed class Timings {
     private const ulong CounterErrorValue = ulong.MaxValue;
 
     private readonly IMTLDevice device;
     private readonly Option<IMTLCounterSet> timestamps;
-    private readonly Option<IMTLSharedEvent> signal;
     private readonly MTLSharedEventListener listener = new(new DispatchQueue(nameof(Timings)));
-    private long signaled;
 
     internal Timings(IMTLDevice device) {
         this.device = device;
         timestamps = device.SupportsCounterSampling(MTLCounterSamplingPoint.StageBoundary)
             ? Optional(device.CounterSets).Bind(sets => toSeq(sets).Find(set => set.Name == MTLCommonCounter.SetTimestamp.GetConstant()?.ToString()))
             : None;
-        signal = Optional(device.CreateSharedEvent());
     }
 
     // --- [RECORDING]
@@ -38,10 +35,12 @@ public sealed class Timings {
     internal unsafe Recording Begin(Reporting reporting, int stages, int rows) {
         (ulong cpu, ulong gpu) = (0UL, 0UL);
         device.GetSampleTimestamps((nuint)(&cpu), (nuint)(&gpu));
-        return new Recording(this, reporting, new Anchor(gpu, reporting.Time.GetUtcNow(), Activity.Current?.Context ?? default), int.Max(stages, 1), rows, Interlocked.Add(ref signaled, stages) - stages);
+        return new Recording(
+            this, reporting, new Anchor(gpu, reporting.Time.GetUtcNow(), Activity.Current?.Context ?? default), int.Max(stages, 1), rows,
+            reporting.Progress.Bind(_ => Optional(device.CreateSharedEvent())));
     }
 
-    internal sealed class Recording(Timings timings, Reporting reporting, Anchor anchor, int stages, int rows, long origin) {
+    internal sealed class Recording(Timings timings, Reporting reporting, Anchor anchor, int stages, int rows, Option<IMTLSharedEvent> signal) {
         private Seq<Stage> recorded = [];
         private volatile bool abandoned;
         private Option<(IMTLCounterSampleBuffer Samples, nuint Used)> open;
@@ -52,9 +51,9 @@ public sealed class Timings {
                 None: () => Recorded(new Stage(name, node, None), buffer.ComputeCommandEncoder));
 
         internal Unit Staged(IMTLCommandBuffer buffer, int node) =>
-            ignore(from shared in timings.signal
+            ignore(from shared in signal
                    from progress in reporting.Progress
-                   select Signaled(buffer, shared, progress, (ulong)(origin + node + 1), (int)((long)rows * (node + 1) / stages)));
+                   select Signaled(buffer, shared, progress, (ulong)(node + 1), (int)((long)rows * (node + 1) / stages)));
 
         internal Unit Finished(IMTLCommandBuffer buffer, Seq<Node> nodes, Action<IMTLCommandBuffer> completed) {
             Seq<Stage> passes = recorded;

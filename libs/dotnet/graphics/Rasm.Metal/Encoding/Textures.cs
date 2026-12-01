@@ -56,11 +56,11 @@ internal sealed class TextureLease(Textures textures) {
     internal Unit Completed(bool succeeded) =>
         Interlocked.Exchange(ref state, LeaseState.Released) is LeaseState.Released ? unit : textures.Released(toSeq(held.Keys), made, succeeded);
 
-    internal Unit Dropped() =>
-        Interlocked.CompareExchange(ref state, LeaseState.Released, LeaseState.Open) is LeaseState.Open ? textures.Released(toSeq(held.Keys), [], succeeded: false) : unit;
+    internal Unit Dropped(bool joined) =>
+        Interlocked.CompareExchange(ref state, LeaseState.Released, LeaseState.Open) is LeaseState.Open ? textures.Released(toSeq(held.Keys), joined ? made : [], succeeded: false) : unit;
 }
 
-public sealed class Textures(IMTLDevice device) {
+internal sealed class Textures(IMTLDevice device) {
     private const int MaximumExtent = 16_384;
     private const MTLTextureUsage Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget;
 
@@ -76,6 +76,7 @@ public sealed class Textures(IMTLDevice device) {
                 return None;
             if (entry.Holds is 0 && entry.Texture.SetPurgeableState(MTLPurgeableState.NonVolatile) is MTLPurgeableState.Empty) {
                 entries.Remove(key);
+                Emptied(entry.Texture);
                 return None;
             }
             entries[key] = entry with { Holds = entry.Holds + 1 };
@@ -88,9 +89,12 @@ public sealed class Textures(IMTLDevice device) {
             long use = ++uses;
             foreach (TextureKey key in held)
                 Idled(key, entries[key] with { Holds = entries[key].Holds - 1, Use = use });
-            foreach ((TextureKey key, IMTLTexture texture) in made.AsIterable())
+            foreach ((TextureKey key, IMTLTexture texture) in made.AsIterable()) {
                 if (succeeded && !entries.ContainsKey(key))
                     Idled(key, new CacheEntry(texture, 0, use));
+                else
+                    Emptied(texture);
+            }
             Trimmed(use);
         }
         return unit;
@@ -108,12 +112,19 @@ public sealed class Textures(IMTLDevice device) {
             if (excess <= 0L)
                 return;
             excess -= (long)entry.Texture.AllocatedSize;
-            _ = entry.Texture.SetPurgeableState(MTLPurgeableState.Empty);
             entries.Remove(key);
+            Emptied(entry.Texture);
         }
     }
 
+    private static void Emptied(IMTLTexture texture) {
+        _ = texture.SetPurgeableState(MTLPurgeableState.Empty);
+        texture.Dispose();
+    }
+
     // --- [ALLOCATION]
+
+    internal static Fin<PixelExtent> Folded(int count) => PixelExtent.Validated(int.Min(count, MaximumExtent), (count + MaximumExtent - 1) / MaximumExtent);
 
     internal static Fin<PixelExtent> Bounded(PixelExtent extent) =>
         Fault.Unless(extent.Width <= MaximumExtent && extent.Height <= MaximumExtent, MetalReason.Oversize, (extent.Width, extent.Height)).Map(_ => extent);
@@ -138,23 +149,25 @@ public sealed class Textures(IMTLDevice device) {
 
     internal Fin<IMTLTexture> Uploaded(Table.Texels table) => Written(table.Values.AsSpan(), table.Width, table.Values.Length / table.Width);
 
-    internal Fin<IMTLTexture> Uploaded(Table.Lattice table) {
-        int nodes = table.Values.Size * table.Values.Size * table.Values.Size;
-        using SpanOwner<Vector4> lattice = SpanOwner<Vector4>.Allocate(nodes);
-        Span2D<float> channels = MemoryMarshal.Cast<Vector4, float>(lattice.Span).AsSpan2D(nodes, 4);
-        table.Values.Data.AsSpan2D(nodes, 3).CopyTo(channels[.., ..3]);
-        channels.GetColumn(3).Fill(1f);
-        return Written(lattice.Span, table.Values.Size, table.Values.Size * table.Values.Size);
-    }
+    internal Fin<IMTLTexture> Uploaded(Table.Lattice table) =>
+        (table.Values.Size * table.Values.Size * table.Values.Size) switch {
+            var nodes => Folded(nodes).Bind(extent => {
+                using SpanOwner<Vector4> lattice = SpanOwner<Vector4>.Allocate(extent.Width * extent.Height, AllocationMode.Clear);
+                Span2D<float> channels = MemoryMarshal.Cast<Vector4, float>(lattice.Span[..nodes]).AsSpan2D(nodes, 4);
+                table.Values.Data.AsSpan2D(nodes, 3).CopyTo(channels[.., ..3]);
+                channels.GetColumn(3).Fill(1f);
+                return Written(lattice.Span, extent.Width, extent.Height);
+            }),
+        };
 
-    internal Fin<IMTLTexture> Uploaded(Table.Curve table) {
-        (int width, int height) = (int.Min(table.Values.Length, MaximumExtent), (table.Values.Length + MaximumExtent - 1) / MaximumExtent);
-        using SpanOwner<Vector4> entries = SpanOwner<Vector4>.Allocate(width * height, AllocationMode.Clear);
-        Span2D<float> channels = MemoryMarshal.Cast<Vector4, float>(entries.Span).AsSpan2D(width * height, 4);
-        for (int channel = 0; channel < 3; channel++)
-            table.Values.Channel(channel).CopyTo(channels.GetColumn(channel));
-        return Written(entries.Span, width, height);
-    }
+    internal Fin<IMTLTexture> Uploaded(Table.Curve table) =>
+        Folded(table.Values.Length).Bind(extent => {
+            using SpanOwner<Vector4> entries = SpanOwner<Vector4>.Allocate(extent.Width * extent.Height, AllocationMode.Clear);
+            Span2D<float> channels = MemoryMarshal.Cast<Vector4, float>(entries.Span[..table.Values.Length]).AsSpan2D(table.Values.Length, 4);
+            for (int channel = 0; channel < 3; channel++)
+                table.Values.Channel(channel).CopyTo(channels.GetColumn(channel));
+            return Written(entries.Span, extent.Width, extent.Height);
+        });
 
     private unsafe Fin<IMTLTexture> Written(ReadOnlySpan<Vector4> texels, int width, int height) {
         Fin<IMTLTexture> created = Created(width, height, MTLStorageMode.Shared);

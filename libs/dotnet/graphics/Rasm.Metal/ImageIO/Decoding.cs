@@ -18,7 +18,7 @@ internal static class Decoding {
     internal static IO<PixelFrame> Decoded(CommandScope scope, ImageSource.File file) =>
         (from source in use(IO.lift(() => Optional(CGImageSource.FromUrl(NSUrl.FromFilename(file.Path))).ToFin(Fault.Of(ImagingReason.Unreadable, file.Path))))
          from held in IO.lift(() => Fault.Unless(source.ImageCount > 0, ImagingReason.UnknownFormat, file.Path))
-         from image in IO.lift(() => CIImage.FromCGImageSource(source, source.GetPrimaryImageIndex(), (NSDictionary?)null))
+         from image in IO.lift(() => CIImage.FromCGImageSource(source, source.GetPrimaryImageIndex(), new CIImageInitializationOptionsWithMetadata { ApplyOrientationProperty = true }))
          from extent in IO.lift(() => PixelExtent.Validated((int)image.Extent.Width, (int)image.Extent.Height))
          from context in IO.lift(() => Context(scope.Device))
          from space in IO.lift(() => Named(CGColorSpaceNames.ExtendedSrgb))
