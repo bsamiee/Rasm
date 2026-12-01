@@ -36,10 +36,10 @@ internal sealed partial class GridPattern {
     public GridPatternCode Code => Map(lines: GridPatternCode.Lines, checker: GridPatternCode.Checker, brick: GridPatternCode.Brick);
 }
 
-internal sealed record Gradient(GradientKind Kind, FieldPlacement Placement, ShortSideLength Width, ShortSideLength Height, Seq<RampStop> Colors, GeneratedLayer Layer) : IPixelStage<Gradient> {
-    public static Gradient Default { get; } = new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(1f / 2f), Presets.Grayscale, GeneratedLayer.Default);
+internal sealed record GradientFill(GradientKind Kind, FieldPlacement Placement, ShortSideLength Width, ShortSideLength Height, Seq<RampStop> Colors, GeneratedLayer Layer) : IPixelStage<GradientFill> {
+    public static GradientFill Default { get; } = new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(1f / 2f), Presets.Grayscale, GeneratedLayer.Default);
 
-    public static Fin<Option<PixelPass>> Pass(Gradient state, PixelPass input, PassContext context) =>
+    public static Fin<Option<PixelPass>> Pass(GradientFill state, PixelPass input, PassContext context) =>
         from colors in RampLight.Integral(state.Colors, context.Working)
         from sums in RampBlocks.Summed(colors, None, context)
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
