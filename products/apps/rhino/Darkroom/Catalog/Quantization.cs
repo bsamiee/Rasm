@@ -13,7 +13,7 @@ internal sealed record OutputDither(Dither Method, float Amount) : IPixelStage<O
     public static OutputDither Default { get; } = new(Dither.WhiteNoise, 1f);
 
     public static Fin<Option<PixelPass>> Pass(OutputDither state, PixelPass input, PassContext context) =>
-        context.Depth.Bind(static depth => depth.Levels).Map(PixelPass (levels) => new PixelPass.Quantized(input, state.Method.Quantized(levels, state.Amount)));
+        context.Depth.Bind(static depth => depth.Levels).Map(PixelPass (levels) => new PixelPass.Quantized(input, new QuantizationScheme.Uniform(levels, state.Method, state.Amount)));
 }
 
 [SmartEnum<string>]

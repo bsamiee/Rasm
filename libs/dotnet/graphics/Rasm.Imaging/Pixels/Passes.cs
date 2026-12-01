@@ -306,9 +306,9 @@ public static class PassEdges {
     extension(QuantizationScheme scheme) {
         private Seq<PixelPass> Inputs =>
             scheme.Switch<Seq<PixelPass>>(
-                threshold: static threshold => threshold.Thresholds.Inputs,
-                diffused: static _ => [],
-                palette: static palette => palette.Source.Inputs + palette.Method.Dithering.Inputs,
+                uniform: static uniform => uniform.Method.Inputs,
+                posterized: static _ => [],
+                palette: static palette => palette.Source.Inputs + palette.Method.Inputs,
                 jpeg: static _ => []);
     }
 
@@ -319,11 +319,8 @@ public static class PassEdges {
                 mapped: static mapped => [mapped.Lights]);
     }
 
-    extension(Dithering dithering) {
-        private Seq<PixelPass> Inputs =>
-            dithering.Switch<Seq<PixelPass>>(
-                threshold: static threshold => threshold.Thresholds.Inputs,
-                diffusion: static _ => []);
+    extension(Dither method) {
+        private Seq<PixelPass> Inputs => method.Pattern.Match<Seq<PixelPass>>(Left: static thresholds => thresholds.Inputs, Right: static _ => []);
     }
 
     extension(ThresholdMap thresholds) {
