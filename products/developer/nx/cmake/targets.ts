@@ -2,8 +2,8 @@ import { posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type CreateNodesContext, normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs, quoteShellArg } from '@nx/devkit/internal';
-import { above, type Anchor, EXECUTORS, inside, LISTED, PLATFORM, projected, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
-import { Array, Filter, Option, Record, Schema, UndefinedOr } from 'effect';
+import { above, type Anchor, EXECUTORS, inside, LISTED, PLATFORM, projected, resolveProviders, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
+import { Array, Filter, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 import { contained, MACRO, REGISTRY, rooted, type Tree, WORKING, type Workflow } from '#/workspace';
 
@@ -44,9 +44,11 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
     );
     const compiling: readonly Workflow[] = member.compiled ? workflows : [];
     const cached = compiling.filter((workflow) => contained(workflow.tree));
+    const reads = new Set(workflows.flatMap(({ reads: held }) => held));
+    const unread = new Set(tree.workflows.flatMap(({ reads: held }) => held)).difference(reads);
     const all = posix.join(member.build, 'all');
     const within = from(tree.root);
-    const sources = ['default', '^default', { externalDependencies: [] }];
+    const sources = ['default', '^default', ...Option.toArray(Option.map(resolveProviders(anchor, plugin.name), (projects) => ({ input: 'default', projects }))), { externalDependencies: [] }];
     const ran = (commands: readonly (readonly string[])[], forwarded?: readonly string[]) => ({
         cwd: tree.root,
         parallel: false,
@@ -166,14 +168,20 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
     const released = Option.isSome(cpack);
     return projected(member.root, 'cmake', tools, declared, anchor, {
         name: member.name,
-        tags: [...(released ? tagged(context.nxJsonConfiguration) : []), ...head.confined.map((platform) => `os:${platform}`)],
+        tags: ['technology:cmake', ...(released ? tagged(context.nxJsonConfiguration) : []), ...head.confined.map((platform) => `os:${platform}`)],
         ...(released && { release: { version: { versionActions: `${plugin.name}/release/version-actions` } } }),
         ...(member.compiled && {
             namedInputs: {
                 default: [
                     ...(getNamedInputs(member.root, context)['default'] ?? ['{projectRoot}/**/*']),
-                    ...tree.inputs.filter((file) => !tree.members.some(({ root }) => root !== tree.root && root !== member.root && inside(root)(file))).map(templated('.')),
-                    ...pathInputs(member.inputs),
+                    ...pathInputs(
+                        Array.dedupe([
+                            ...tree.inputs.filter((file) => !unread.has(file) && !tree.members.some(({ root }) => root !== tree.root && root !== member.root && inside(root)(file))),
+                            ...[...reads].filter(contained),
+                            ...cached.flatMap(({ reads: held }) => held.filter(Predicate.not(contained))),
+                            ...member.inputs,
+                        ]),
+                    ),
                     { runtime: 'cmake --version' },
                     ...Array.dedupe(cached.flatMap(({ toolchain }) => Array.fromNullishOr(toolchain))).map((file) => ({ runtime: line(['cmake', `-DTOOLCHAIN=${file}`, '-P', normalizePath(relative(context.workspaceRoot, PROBE))]) })),
                     ...(tree.inputs.some((file) => posix.basename(file) === REGISTRY.manifest) ? [{ runtime: 'vcpkg version' }] : []),

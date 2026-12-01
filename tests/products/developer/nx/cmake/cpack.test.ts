@@ -48,7 +48,7 @@ describe('release of a packaged member', () => {
 
         const { tasks } = taskGraph(graph, ['fixture_tool'], ['attach']);
 
-        expect(graph.nodes['fixture_tool']?.data).toMatchObject({ tags: ['release'], release: { version: { versionActions: '@rasm/nx-cmake/release/version-actions' } } });
+        expect(graph.nodes['fixture_tool']?.data).toMatchObject({ tags: ['technology:cmake', 'release'], release: { version: { versionActions: '@rasm/nx-cmake/release/version-actions' } } });
         expect(Object.keys(tasks).toSorted()).toStrictEqual(['fixture_tool:attach', 'fixture_tool:attach--gh', 'fixture_tool:pack--cpack']);
         expect(graph.nodes['fixture_core']?.data.targets).toHaveProperty('install--cmake');
         expect(graph.nodes['fixture_core']?.data.tags).not.toContain('release');

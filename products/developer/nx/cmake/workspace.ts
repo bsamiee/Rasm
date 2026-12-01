@@ -3,7 +3,7 @@ import { basename, delimiter, isAbsolute, join, posix, win32 } from 'node:path';
 import process from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { above, below, inside } from '@rasm/nx/inference';
-import { Array, Boolean, Cause, Combiner, Effect, Equal, FileSystem, Function, Graph, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, SemVer } from 'effect';
+import { Array, Boolean, Cause, Combiner, Effect, Equal, FileSystem, Function, Graph, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, SemVer, SemVerRange, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,6 +16,7 @@ type Condition = (typeof comparisons)[number]['Type'] | { readonly type: 'anyOf'
 const MANIFEST = 'CMakeLists.txt';
 const PRESETS = 'CMakePresets.json';
 const REGISTRY = { manifest: 'vcpkg.json', configuration: 'vcpkg-configuration.json' } as const;
+const REGISTRIES = new Set<string>(Record.values(REGISTRY));
 const VENDOR = 'rasm.dev/nx-cmake';
 const DEFINING = new Set(['add_library', 'add_executable', 'add_custom_target']);
 const INHERITED = Record.makeReducerUnion<string, string | null>(Combiner.first());
@@ -25,6 +26,8 @@ const DISABLING = /^CMAKE_DISABLE_FIND_PACKAGE_(?<name>.+)$/u;
 const WORKING = '$env{PWD}';
 const MACRO = /\$(?<space>env|penv)?\{(?<name>\w+)\}/gu;
 const REFERENCE = /\$(?:ENV|CACHE)?\{/u;
+const ENVIRONMENT = /\$ENV\{(?<name>\w+)\}/gu;
+const HASHED = 'VCPKG_HASH_ADDITIONAL_FILES';
 const TOKEN = /#\[(?<comment>=*)\[[\s\S]*?\]\k<comment>\]|#[^\n]*|\[(?<bracket>=*)\[[\s\S]*?\]\k<bracket>\]|"(?<quoted>(?:\\[\s\S]|[^"\\])*)"|(?<head>[A-Za-z_]\w*)[ \t]*\(|[^\s()#"]+|[()]/gu;
 const SPENCER = /\\(?<escaped>[\s\S])|\[(?<members>\^?[\]-]?[^\]]*)\]|[{}\]]/gu;
 const HOST = { hostSystemName: process.platform === 'win32' ? 'Windows' : type(), pathListSep: delimiter };
@@ -70,6 +73,8 @@ class Presets extends Schema.Struct({
     packagePresets: Schema.Array(Schema.Struct({ name: Schema.String, configurePreset: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     workflowPresets: Schema.Array(Schema.Struct({ name: Schema.String, steps: Schema.Array(Schema.Struct({ type: Schema.String, name: Schema.String })) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 }).pipe(Schema.fromJsonString, Schema.Opaque<Presets>()) {}
+const overlaid = { 'overlay-triplets': Schema.String.pipe(Schema.Array, Schema.optionalKey) };
+const Registry = Schema.Struct({ ...overlaid, 'vcpkg-configuration': Schema.Struct(overlaid).pipe(Schema.optionalKey) }).pipe(Schema.fromJsonString);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -92,20 +97,27 @@ const parse = (text: string) => {
     return tokens.flatMap(({ call, name }) => Option.toArray(name).map((named) => ({ name: named, args: argued.get(call) ?? [] })));
 };
 
+const findArgument = (text: string, keyword: string) => Array.findFirst(parse(text), ({ name }) => name === 'project').pipe(Option.flatMap(({ args }) => Array.findFirst(args, ({ value }, index) => (value === keyword ? Array.get(args, index + 1) : Option.none()))));
+
 const findVersion = (text: string, at: string) =>
-    Array.findFirst(parse(text), ({ name }) => name === 'project').pipe(
-        Option.flatMap(({ args }) => Array.findFirst(args, ({ value }, index) => (value === 'VERSION' ? Array.get(args, index + 1) : Option.none()))),
+    findArgument(text, 'VERSION').pipe(
         Effect.fromOption,
         Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} states no VERSION in a project() call, which nx release reads and writes`)),
     );
 
 const writeVersion = Effect.fnUntraced(function* (text: string, version: string, at: string) {
-    yield* Effect.fromResult(SemVer.parse(version)).pipe(
-        Effect.filterOrFail((parsed) => !(SemVer.isPrerelease(parsed) || SemVer.hasBuild(parsed))),
+    const parsed = yield* Effect.fromResult(SemVer.parse(version)).pipe(
+        Effect.filterOrFail((held) => !(SemVer.isPrerelease(held) || SemVer.hasBuild(held))),
         Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} takes a major.minor.patch version alone in project(VERSION), which ${version} is not`)),
     );
-    const { start, end } = yield* findVersion(text, at);
-    return `${text.slice(0, start)}${version}${text.slice(end)}`;
+    const stated = yield* findVersion(text, at);
+    const outgrown = yield* Effect.filterMapEffect(Option.toArray(findArgument(text, 'COMPAT_VERSION')), (compatible) =>
+        Effect.mapBoth(Effect.fromResult(SemVerRange.fromInput(`^${compatible.value}`)), {
+            onFailure: (cause) => new Cause.UnknownError(cause, `${at} takes a version semver reads in project(COMPAT_VERSION), which ${compatible.value} is not`),
+            onSuccess: (range) => (SemVerRange.matches(range, parsed) ? Result.failVoid : Result.succeed(compatible)),
+        }),
+    );
+    return [stated, ...outgrown].toSorted((left, right) => right.start - left.start).reduce((written, { start, end }) => `${written.slice(0, start)}${version}${written.slice(end)}`, text);
 });
 
 const expand = (named: Readonly<Record<string, string>>, environment: Readonly<Record<string, string>>) => (text: string) =>
@@ -180,6 +192,54 @@ const graph = <N>(nodes: readonly N[], key: (node: N) => string, successors: (no
     });
 };
 
+const appended = ({ name, args }: ReturnType<typeof parse>[number]) =>
+    Match.value({ name, first: args[0]?.value, second: args[1]?.value }).pipe(
+        Match.when({ name: 'set', first: HASHED }, () => args.slice(1)),
+        Match.when({ name: 'list', first: 'APPEND', second: HASHED }, () => args.slice(2)),
+        Match.orElse(() => []),
+    );
+
+const readScript = (file: string) => {
+    const expanded = expand({ CMAKE_CURRENT_LIST_DIR: posix.dirname(file) }, {});
+    const resolve = ({ value }: { readonly value: string }) => {
+        const at = expanded(value).replaceAll(ENVIRONMENT, '$$env{$<name>}');
+        return REFERENCE.test(at) ? [] : [rooted(at) ? at : posix.normalize(at)];
+    };
+    return (text: string) => {
+        const commands = parse(text);
+        return {
+            file,
+            includes: commands
+                .filter(({ name }) => name === 'include')
+                .flatMap(({ args }) => Array.take(args, 1))
+                .flatMap(resolve),
+            hashed: commands.flatMap(appended).flatMap(resolve),
+        };
+    };
+};
+
+const readsFrom = (scripts: readonly ReturnType<ReturnType<typeof readScript>>[]) => {
+    const indexes = new Map(scripts.map(({ file }, at) => [file, at] as const));
+    const including = graph(
+        scripts,
+        ({ file }) => file,
+        ({ includes }) => includes,
+    );
+    return (files: readonly string[]) => {
+        const reached = including.pipe(Graph.dfs({ start: files.flatMap((at) => Array.fromNullishOr(indexes.get(at))) }), Graph.values, Array.fromIterable);
+        return Array.dedupe(reached.flatMap(({ file, hashed }) => [file, ...hashed]));
+    };
+};
+
+const overlayFolders =
+    (file: string) =>
+    ({ 'overlay-triplets': stated = [], 'vcpkg-configuration': embedded }: typeof Registry.Type) => ({
+        folder: posix.dirname(file),
+        folders: [...stated, ...(embedded?.['overlay-triplets'] ?? [])].map((at) => (rooted(at) ? at : posix.normalize(posix.join(posix.dirname(file), at)))),
+    });
+
+const findTriplet = (searched: readonly string[], matched: ReadonlySet<string>) => (triplet: string) => Array.findFirst(searched, (folder) => Option.liftPredicate(posix.join(folder, `${triplet}.cmake`), (at) => matched.has(at)));
+
 const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: string, matched: ReadonlySet<string>) {
     const fs = yield* FileSystem.FileSystem;
     const root = posix.dirname(presets);
@@ -207,6 +267,22 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
     yield* Effect.when(new Cause.UnknownError(inheriting, `${presets} lists configure presets inheriting each other in a cycle, which cmake refuses`), Effect.succeed(!Graph.isAcyclic(inheriting)));
     const chains = new Map(configurePresets.map(({ name }, at) => [name, inheriting.pipe(Graph.dfs({ start: [at] }), Graph.values, Array.fromIterable)] as const));
     const conditionOf = (name: string): Option.Option<Condition> => Option.flatMap(Option.fromUndefinedOr(byName.get(name)), ({ condition, inherits = [] }) => (condition === undefined ? Array.findFirst(Array.ensure(inherits), conditionOf) : Option.fromNullOr(condition)));
+    const trees = Array.filter(matched, (file) => posix.basename(file) === PRESETS && file !== presets && inside(root)(file) && matched.has(posix.join(posix.dirname(file), MANIFEST))).map(posix.dirname);
+    const inputs = Array.filter(matched, (file) => inside(root)(file) && !trees.some((nested) => inside(nested)(file)));
+    const overlays = Map.groupBy(
+        yield* Effect.forEach(
+            inputs.filter((file) => REGISTRIES.has(posix.basename(file))),
+            (file) => Effect.map(Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), Schema.decodeEffect(Registry)), overlayFolders(file)),
+            { concurrency: 'unbounded' },
+        ),
+        ({ folder }) => folder,
+    );
+    const scripts = yield* Effect.forEach(
+        inputs.filter((file) => posix.extname(file) === '.cmake'),
+        (file) => Effect.map(fs.readFileString(join(workspaceRoot, file)), readScript(file)),
+        { concurrency: 'unbounded' },
+    );
+    const reads = readsFrom(scripts);
     const workflows = yield* Effect.filterMapEffect(
         workflowPresets,
         Effect.fnUntraced(function* ({ name, steps }) {
@@ -222,6 +298,14 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
                     () => '.',
                 ),
             );
+            const toolchain = Option.map(Option.firstSomeOf([Option.fromNullishOr(variables['VCPKG_CHAINLOAD_TOOLCHAIN_FILE']), Array.findFirst(chain, ({ toolchainFile }) => Option.fromUndefinedOr(toolchainFile)), Option.fromNullishOr(variables['CMAKE_TOOLCHAIN_FILE'])]), locate);
+            const searched = [
+                ...Array.fromNullishOr(variables['VCPKG_OVERLAY_TRIPLETS'])
+                    .flatMap((list) => list.split(';'))
+                    .map(locate),
+                ...(overlays.get(Option.getOrElse(Option.map(Option.fromNullishOr(variables['VCPKG_MANIFEST_DIR']), locate), () => root)) ?? []).flatMap(Struct.get('folders')),
+            ];
+            const triplets = Array.getSomes(Array.dedupe([variables['VCPKG_TARGET_TRIPLET'], variables['VCPKG_HOST_TRIPLET']].flatMap(Array.fromNullishOr)).map(findTriplet(searched, matched)));
             const platforms = yield* Effect.mapError(
                 Effect.fromResult(Result.all(Record.map(SYSTEMS, (system) => evaluate(macros(source, system))(Option.getOrElse(conditionOf(configure), Function.constTrue))))),
                 (undecided) => new Cause.UnknownError(undecided, `${presets} conditions configure preset ${configure} on ${undecided}, which this plugin cannot evaluate alike on every machine of a platform`),
@@ -236,7 +320,8 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
                         test: step(steps, 'test'),
                         after: Option.getOrUndefined(Array.findFirst(steps, (each, at) => (each.type === 'test' ? Option.fromUndefinedOr(step(steps.slice(at + 1), 'build')) : Option.none()))),
                         tree,
-                        toolchain: Option.getOrUndefined(Option.map(Option.firstSomeOf([Option.fromNullishOr(variables['VCPKG_CHAINLOAD_TOOLCHAIN_FILE']), Array.findFirst(chain, ({ toolchainFile }) => Option.fromUndefinedOr(toolchainFile)), Option.fromNullishOr(variables['CMAKE_TOOLCHAIN_FILE'])]), locate)),
+                        toolchain: Option.getOrUndefined(toolchain),
+                        reads: reads([...Option.toArray(toolchain), ...triplets]),
                         tidy: Record.collect(
                             Record.filterMap(variables, (stated, variable) => (TIDY.test(variable) && stated !== null && stated !== '' ? Result.succeed(stated) : Result.failVoid)),
                             (variable, launcher) => ({ variable, launcher: macros(WORKING)(launcher) }),
@@ -247,8 +332,6 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
             });
         }),
     );
-    const trees = Array.filter(matched, (file) => posix.basename(file) === PRESETS && file !== presets && inside(root)(file) && matched.has(posix.join(posix.dirname(file), MANIFEST))).map(posix.dirname);
-    const inputs = Array.filter(matched, (file) => inside(root)(file) && !trees.some((nested) => inside(nested)(file)));
     const parsed = yield* Effect.forEach(
         inputs.filter((file) => posix.basename(file) === MANIFEST),
         (file) => Effect.map(fs.readFileString(join(workspaceRoot, file)), (text) => ({ file, folder: posix.dirname(file), calls: parse(text) })),

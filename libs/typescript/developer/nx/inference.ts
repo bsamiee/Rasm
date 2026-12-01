@@ -286,16 +286,18 @@ const filled = (verbs: Verbs, technology: string, exec: string): Verbs => {
     };
 };
 
-const aggregated = (verbs: Verbs, stated: Stated, technology: string, { workspaceRoot, held, exec }: Anchor, own: Readonly<Record<string, TargetConfiguration>> = {}): Record<string, TargetConfiguration> => {
+const resolveProviders = ({ workspaceRoot, held }: Anchor, provider: string): Option.Option<readonly string[]> =>
+    Option.map(held(provider, workspaceRoot), ({ packageJson, folder }) => [packageJson.name, ...pipe(Record.keys(packageJson.dependencies ?? {}), Array.filterMap(Filter.fromPredicateOption((name: string) => Option.map(held(name, folder), (linked) => linked.packageJson.name))))]);
+
+const aggregated = (verbs: Verbs, stated: Stated, technology: string, anchor: Anchor, own: Readonly<Record<string, TargetConfiguration>> = {}): Record<string, TargetConfiguration> => {
     const unstated = ['default', '^default'];
     const provided = (target: TargetConfiguration): TargetConfiguration =>
         Option.fromUndefinedOr(target.executor).pipe(
             Option.map(parseExecutor),
-            Option.flatMap(([provider]) => held(provider, workspaceRoot)),
-            Option.map(({ packageJson, folder }) => [packageJson.name, ...pipe(Record.keys(packageJson.dependencies ?? {}), Array.filterMap(Filter.fromPredicateOption((name: string) => Option.map(held(name, folder), (linked) => linked.packageJson.name))))]),
+            Option.flatMap(([provider]) => resolveProviders(anchor, provider)),
             Option.match({ onNone: () => target, onSome: (projects) => ({ ...target, inputs: [...(target.inputs ?? unstated), { input: 'default', projects }] }) }),
         );
-    const rows = Record.collect(filled(verbs, technology, exec), (verb, tools) =>
+    const rows = Record.collect(filled(verbs, technology, anchor.exec), (verb, tools) =>
         Record.collect(Record.map(tools, provided), (tool, target) => ({
             verb,
             name: `${verb}${SEPARATOR}${tool}`,
@@ -344,4 +346,4 @@ const linking = () => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { above, aggregated, type Anchor, anchored, below, caching, contains, EXECUTORS, executors, extended, inferring, inferringFiles, inside, joined, line, linking, LISTED, manifested, Named, namedInput, child, parsed, type Pass, PLATFORM, projected, required, Root, Stated, tagged, templated, type Verbs, within };
+export { above, aggregated, type Anchor, anchored, below, caching, contains, EXECUTORS, executors, extended, inferring, inferringFiles, inside, joined, line, linking, LISTED, manifested, Named, namedInput, child, parsed, type Pass, PLATFORM, projected, required, resolveProviders, Root, Stated, tagged, templated, type Verbs, within };
