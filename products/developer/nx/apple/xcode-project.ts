@@ -102,12 +102,12 @@ done)
                     {
                         technologies: ['xcode'],
                         description: 'Builds each shared scheme with xcodebuild build for the architecture of this Mac, as app builds do, so a package scheme reuses the modules app builds compiled, pack--ditto archiving the schemes with installed products',
-                        help: { command: 'xcodebuild -help', example: { args: ['-quiet'] } },
+                        help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } },
                     },
                     { cache: true, parallelism: false, ...(!listing && { dependsOn: ['^build--*'] }), inputs: read, ...modes(builds, Option.none()) },
                 ),
             },
-            check: { xcodebuild: { dependsOn: ['build--xcodebuild'], inputs: read, metadata: { technologies: ['xcode'], description: 'Type-checks each shared scheme with xcodebuild build', help: { command: 'xcodebuild -help', example: { args: ['-quiet'] } } } } },
+            check: { xcodebuild: { dependsOn: ['build--xcodebuild'], inputs: read, metadata: { technologies: ['xcode'], description: 'Type-checks each shared scheme with xcodebuild build', help: { command: 'xcodebuild build -help', example: { args: ['-quiet'] } } } } },
             upgrade: {
                 xcodebuild: sequenced(
                     [
@@ -118,7 +118,7 @@ done)
                     {
                         technologies: ['xcode'],
                         description: `Removes the checkouts and state of ${name}'s upgrade package folder, keeping its git mirrors, links ${name}'s Package.resolved to the one of the local package it names, which upgrade--swift-package of that package moves, or removes it where ${name} names none, then resolves its package references with xcodebuild -resolvePackageDependencies, which keeps each pin their requirements allow and so resolves the versions the local package resolved, else the newest releases their requirements allow`,
-                        help: { command: 'xcodebuild -help', example: { args: ['-quiet'] } },
+                        help: { command: 'xcodebuild -resolvePackageDependencies -help', example: { args: ['-quiet'] } },
                     },
                     { inputs: read, ...(locals.length > 0 && { dependsOn: [{ projects: locals, target: 'upgrade--swift-package', params: 'forward' }] }) },
                 ),
@@ -150,7 +150,7 @@ done)
                         technologies: ['xcode'],
                         description:
                             "Tests the default test plan of each shared scheme with xcodebuild, or the scheme's own testables where it references no plan, each run first removing the result bundle an earlier run or cache restore left at <outputPath>/<scheme>[-<plan>][-<configuration>].xcresult, then writing its own there, and runs nothing under the configuration of another plan's name, which test--xcodebuild-plans runs",
-                        help: { command: 'xcodebuild -help', example: { args: ['-parallel-testing-enabled', 'YES'] } },
+                        help: { command: 'xcodebuild test -help', example: { args: ['-parallel-testing-enabled', 'YES'] } },
                     },
                     {
                         cache: true,
@@ -168,7 +168,7 @@ done)
                             technologies: ['xcode'],
                             description:
                                 "Tests each test plan a shared scheme references beside its default one with xcodebuild -testPlan, under the configuration of the plan's name in lowercase and never cached, as performance plans measure this Mac alone, writing <outputPath>/<scheme>-<plan>.xcresult, and runs nothing with no configuration",
-                            help: { command: 'xcodebuild -help', example: { args: ['-test-iterations', '3'] } },
+                            help: { command: 'xcodebuild test -help', example: { args: ['-test-iterations', '3'] } },
                         },
                         {
                             cache: false,
@@ -190,7 +190,7 @@ done)
                         technologies: ['xcode'],
                         description:
                             "Builds each shared scheme archiving an application that installs, under -configuration set to the scheme's archive configuration, with xcodebuild archive into a temporary archive, then swaps each application of the archive's Products over the one at its INSTALL_PATH, the LOCAL_APPS_DIR xcodebuild evaluates on this Mac, only once every scheme built, signed, and archived, then launches each one declaring launch agents in a new instance behind the user's windows so its SMAppService registration replaces the agents running the swapped-out build, after each install writing every installed application's PRODUCT_BUNDLE_IDENTIFIER row into replayd's ScreenCaptureApprovals.plist under the HOME xcodebuild -showBuildSettings states, both alert dates at 4000-01-01, and signaling a running replayd to read it where that HOME is the HOME replayd runs under, so the application's first screen capture raises no alert",
-                        help: { command: 'xcodebuild -help', example: { args: ['-jobs', '4'] } },
+                        help: { command: 'xcodebuild archive -help', example: { args: ['-jobs', '4'] } },
                     },
                     { parallelism: false, dependsOn: ['^build--*'], inputs: read, options: { applications: Array.dedupe(archives.flatMap(({ bundles }) => bundles)) } },
                 ),
@@ -214,7 +214,7 @@ done)
                     metadata: {
                         technologies: ['xcode'],
                         description: `Removes the build products of each shared scheme with xcodebuild clean, and under configuration cache removes the per-user DerivedData folder of ${name}, which the projects of a workspace build into and its workspace project alone removes, two folders above the BUILD_ROOT xcodebuild -showBuildSettings -json prints for the first scheme building an Xcode project through the workspace, as it prints no settings for a scheme building Swift packages alone, and the package folder upgrade--xcodebuild resolves into, its git mirrors included`,
-                        help: { command: 'xcodebuild -help', example: { args: ['-quiet'] } },
+                        help: { command: 'xcodebuild clean -help', example: { args: ['-quiet'] } },
                     },
                 },
             },
