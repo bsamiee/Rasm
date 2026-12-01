@@ -281,7 +281,7 @@ auto commanding(const Gesture& gesture) -> bool {
 }
 
 auto abandon(Overlay& overlay, display::Clock::time_point now) -> bool {
-    const auto released = [&overlay, now](RasmRhinoHandle handle, input::Held held) {
+    const auto released = [&overlay, now](RasmRhinoHandle handle, input::Hold held) {
         if (const std::shared_ptr<display::List> list = overlay.list_of(handle)) {
             input::cancel(*list, std::move(held), now);
             display::redraw(*list);
@@ -319,7 +319,7 @@ auto advance(Overlay& overlay, display::List& list, std::uint32_t component, NSE
             const double whole = std::trunc(stepping.steps);
             stepping.steps -= whole;
             if (whole != 0.0) {
-                input::move(list, stepping.held, component, input::stepped(list, component, list.values[component].current, whole), now);
+                input::move(list, stepping.held, component, input::step_value(list, component, list.values[component].current, whole), now);
                 display::redraw(list);
             }
             if ((phase & NSEventPhaseEnded) != 0U) {
@@ -551,7 +551,7 @@ auto DefinedUserInterfaceObject<Base>::OnMouseDown(const CRhinoMouseEventArgs& m
     case RasmRhinoInputKindHold:
         if (document->InGet() == nullptr) {
             dragged();
-        } else if (std::expected<input::Held, Refusal> solving = pressed()) {
+        } else if (std::expected<input::Hold, Refusal> solving = pressed()) {
             auto solver = std::make_unique<CRhinoGripUserInterfaceObject>(mouse.MousePosition3d());
             input::apply(solving->settings, *solver);
             overlay->gesture = Solving{.list = hit->list, .held = std::move(*solving), .solver = std::move(solver)};
@@ -691,7 +691,7 @@ auto DefinedUserInterfaceObject<Base>::step(const CRhinoMouseEventArgs& mouse, d
                                [](const auto&) { return false; },
                            });
     if (!continued) {
-        std::expected<input::Held, Refusal> held = input::press(list, focus->part.part, *viewport, pointer_of(mouse, mouse.MousePosition3d(), now), document->RuntimeSerialNumber());
+        std::expected<input::Hold, Refusal> held = input::press(list, focus->part.part, *viewport, pointer_of(mouse, mouse.MousePosition3d(), now), document->RuntimeSerialNumber());
         if (!held) {
             return;
         }
@@ -803,7 +803,7 @@ auto DefinedUserInterfaceObject<Base>::OnKeyDown(unsigned int key, unsigned int 
     }
     if (keyed.steps != 0.0 && part.step.count != 0U) {
         const std::uint32_t component = part.step.first;
-        commit(*overlay, mouse, focus->part.list, pressed(), component, input::stepped(*list, component, list->values[component].current, keyed.steps * gear_of(held)), now);
+        commit(*overlay, mouse, focus->part.list, pressed(), component, input::step_value(*list, component, list->values[component].current, keyed.steps * gear_of(held)), now);
         return true;
     }
     if (keyed.press && part.input.kind == RasmRhinoInputKindPress) {
@@ -984,11 +984,11 @@ auto run(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Waiting waiting) -
     }
 }
 
-auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, RasmRhinoHandle list, std::expected<input::Held, Refusal> held, std::uint32_t component, double value, display::Clock::time_point now)
+auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, RasmRhinoHandle list, std::expected<input::Hold, Refusal> held, std::uint32_t component, double value, display::Clock::time_point now)
     -> void {
     const std::shared_ptr<display::List> found = overlay.list_of(list);
     if (found != nullptr && held) {
-        if (input::moved(*found, *held, component, value, now)) {
+        if (input::apply_move(*found, *held, component, value, now)) {
             run(overlay, mouse, Waiting{.list = list, .action = Committing{.held = std::move(*held)}});
         } else {
             input::cancel(*found, std::move(*held), now);

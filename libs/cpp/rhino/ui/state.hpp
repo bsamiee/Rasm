@@ -76,7 +76,7 @@ struct Dragging {
 };
 
 struct Committing {
-    input::Held held;
+    input::Hold held;
 };
 
 struct Raising {
@@ -101,13 +101,13 @@ struct Running {
 
 struct Solving {
     RasmRhinoHandle list;
-    input::Held held;
+    input::Hold held;
     std::unique_ptr<CRhinoGripUserInterfaceObject> solver;
 };
 
 struct Stepping {
     RasmRhinoHandle list;
-    input::Held held;
+    input::Hold held;
     CRhinoMouseEventArgs mouse;
     std::uint32_t component;
     double steps;
@@ -257,7 +257,7 @@ auto mouse_at(CRhinoViewport& viewport) -> CRhinoMouseEventArgs;
 
 auto run(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Waiting waiting) -> void;
 
-auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, RasmRhinoHandle list, std::expected<input::Held, Refusal> held, std::uint32_t component, double value, display::Clock::time_point now)
+auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, RasmRhinoHandle list, std::expected<input::Hold, Refusal> held, std::uint32_t component, double value, display::Clock::time_point now)
     -> void;
 
 auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, RasmRhinoHandle list, std::uint32_t edit, ON_wString text) -> void;

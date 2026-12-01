@@ -258,7 +258,7 @@ public:
                                         {.point = ON_3dPoint::Origin, .ray = {}, .pixel = {}, .snap = {}, .typed = *parsed, .pressure = {}, .at = now, .modifiers = modifiers()},
                                         document->RuntimeSerialNumber()),
                            component,
-                           input::typed(format, *parsed),
+                           input::typed_value(format, *parsed),
                            now);
                     end(*overlay);
                 }

@@ -23,9 +23,9 @@ namespace rasm::rhino::widgets {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-inline constexpr std::uint32_t body_inputs = ~input::held_inputs;
+inline constexpr std::uint32_t body_inputs = ~input::hold_inputs;
 
-inline constexpr std::uint32_t entered_inputs = input::held_inputs | (1U << std::to_underlying(RasmRhinoInputKindChoose));
+inline constexpr std::uint32_t entered_inputs = input::hold_inputs | (1U << std::to_underlying(RasmRhinoInputKindChoose));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,7 +50,7 @@ struct Pending {
 
 struct Dropped {
     ON_UUID source;
-    std::vector<input::Held> held;
+    std::vector<input::Hold> held;
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -261,7 +261,7 @@ private:
         return {.port = std::nullopt, .inputs = inputs_of(), .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .depth = display::Depth::Every};
     }
 
-    auto candidate(std::vector<input::Held> held) const -> std::unique_ptr<CRhinoObject>;
+    auto candidate(std::vector<input::Hold> held) const -> std::unique_ptr<CRhinoObject>;
 };
 
 extern template class DefinedObject<CRhinoWidget>;

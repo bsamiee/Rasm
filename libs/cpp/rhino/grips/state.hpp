@@ -14,7 +14,7 @@ namespace rasm::rhino::grips {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-using Drop = std::function<std::unique_ptr<CRhinoObject>(const CRhinoObject& owner, display::List& list, std::vector<input::Held> held, display::Clock::time_point now)>;
+using Drop = std::function<std::unique_ptr<CRhinoObject>(const CRhinoObject& owner, display::List& list, std::vector<input::Hold> held, display::Clock::time_point now)>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

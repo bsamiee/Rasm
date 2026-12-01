@@ -119,7 +119,7 @@ public:
     auto begin(std::uint32_t part, const ON_3dPoint& at, display::Clock::time_point now) -> std::optional<const input::Settings&> {
         end(now);
         press(part, at, now);
-        const auto held = std::ranges::find(held_, std::optional{part}, &input::Held::part);
+        const auto held = std::ranges::find(held_, std::optional{part}, &input::Hold::part);
         return held == held_.end() ? std::nullopt : std::optional<const input::Settings&>{held->settings};
     }
 
@@ -169,7 +169,7 @@ private:
     std::optional<std::uint32_t> inputs_;
     Drop drop_;
     std::vector<std::unique_ptr<DefinedGrip>> grips_;
-    std::vector<input::Held> held_;
+    std::vector<input::Hold> held_;
     std::uint64_t revision_{0U};
 
     auto viewport_of() const -> std::optional<CRhinoViewport&> {
@@ -191,19 +191,19 @@ private:
         if (!shown || !viewport || m_owner_object == nullptr) {
             return;
         }
-        if (const auto stale = std::ranges::find(held_, std::optional{part}, &input::Held::part); stale != held_.end()) {
+        if (const auto stale = std::ranges::find(held_, std::optional{part}, &input::Hold::part); stale != held_.end()) {
             input::cancel(*shown->list, std::move(*stale), now);
             held_.erase(stale);
         }
-        if (std::expected<input::Held, Refusal> pressed = input::press(shown->list, part, *viewport, grips::pointer_of(*viewport, at, getter(), now), m_owner_object->DocumentRuntimeSerialNumber());
+        if (std::expected<input::Hold, Refusal> pressed = input::press(shown->list, part, *viewport, grips::pointer_of(*viewport, at, getter(), now), m_owner_object->DocumentRuntimeSerialNumber());
             pressed) {
             held_.push_back(*std::move(pressed));
         }
     }
 
     auto carry() -> void {
-        for (input::Held& held : held_) {
-            held.carried = held_ | std::views::filter([&held](const input::Held& other) { return &other != &held; }) | std::views::transform(&input::Held::components) | std::views::join
+        for (input::Hold& held : held_) {
+            held.carried = held_ | std::views::filter([&held](const input::Hold& other) { return &other != &held; }) | std::views::transform(&input::Hold::components) | std::views::join
                            | std::ranges::to<std::vector>();
         }
     }
@@ -215,12 +215,12 @@ private:
             const std::vector<std::reference_wrapper<const DefinedGrip>> moved = grips_ | std::views::transform([](const std::unique_ptr<DefinedGrip>& grip) -> const DefinedGrip& { return *grip; })
                                                                                  | std::views::filter(&DefinedGrip::GripMoved)
                                                                                  | std::ranges::to<std::vector<std::reference_wrapper<const DefinedGrip>>>();
-            for (const DefinedGrip& grip : moved | std::views::filter([this](const DefinedGrip& grip) { return !std::ranges::contains(held_, std::optional{grip.part()}, &input::Held::part); })) {
+            for (const DefinedGrip& grip : moved | std::views::filter([this](const DefinedGrip& grip) { return !std::ranges::contains(held_, std::optional{grip.part()}, &input::Hold::part); })) {
                 press(grip.part(), grip.GripBasePoint(), now);
             }
             carry();
             for (const DefinedGrip& grip : moved) {
-                if (const auto held = std::ranges::find(held_, std::optional{grip.part()}, &input::Held::part); held != held_.end()) {
+                if (const auto held = std::ranges::find(held_, std::optional{grip.part()}, &input::Hold::part); held != held_.end()) {
                     input::move(list, *held, *viewport, grips::pointer_of(*viewport, grip.GripLocation(), getter(), now));
                 }
             }
@@ -245,9 +245,9 @@ private:
     }
 
     auto end(display::Clock::time_point now) -> void {
-        std::vector<input::Held> ended = std::exchange(held_, {});
+        std::vector<input::Hold> ended = std::exchange(held_, {});
         if (const std::optional<Shown> shown = this->shown()) {
-            for (input::Held& held : ended) {
+            for (input::Hold& held : ended) {
                 input::cancel(*shown->list, std::move(held), now);
             }
         }
@@ -275,7 +275,7 @@ auto DefinedGrip::Pick(const CRhinoPickContext& context, CRhinoObjRefArray& pick
         return CRhinoGripObject::Pick(context, picked);
     }
     const std::optional<Shown> shown = owner_.shown();
-    return shown ? grips::pick(*this, *shown->list, context, {.port = std::nullopt, .inputs = input::held_inputs, .parts = {.first = part_, .count = 1U}, .depth = display::Depth::Every}, picked) : 0;
+    return shown ? grips::pick(*this, *shown->list, context, {.port = std::nullopt, .inputs = input::hold_inputs, .parts = {.first = part_, .count = 1U}, .depth = display::Depth::Every}, picked) : 0;
 }
 
 class ObjectGrips final : public display::Host {
@@ -321,7 +321,7 @@ auto register_enabler(const ON_UUID& id, State& state) -> std::optional<Enabler&
     return RhinoApp().RegisterGripsEnabler(made.get()) ? std::optional<Enabler&>{*made.release()} : std::nullopt;
 }
 
-auto replacement_of(const CRhinoObject&, display::List& list, std::vector<input::Held> held, display::Clock::time_point now) -> std::unique_ptr<CRhinoObject> {
+auto replacement_of(const CRhinoObject&, display::List& list, std::vector<input::Hold> held, display::Clock::time_point now) -> std::unique_ptr<CRhinoObject> {
     void* replacement = nullptr;
     return input::drop(list, held, std::optional<void*&>{replacement}, now) == RasmRhinoStatusDone ? std::unique_ptr<CRhinoObject>{static_cast<CRhinoObject*>(replacement)} : nullptr;
 }

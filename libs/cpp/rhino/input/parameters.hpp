@@ -30,7 +30,7 @@ using Now = auto() noexcept -> display::Clock::time_point;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-inline constexpr std::uint32_t held_inputs = 1U << std::to_underlying(RasmRhinoInputKindHold);
+inline constexpr std::uint32_t hold_inputs = 1U << std::to_underlying(RasmRhinoInputKindHold);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -111,7 +111,7 @@ private:
 
 // --- [HOLDING]
 
-struct Held {
+struct Hold {
     Settings settings;
     Lowering lowering;
     ON_Xform outer;
@@ -156,11 +156,11 @@ public:
     auto operator=(Subject&&) -> Subject& = delete("a getter holds its subject by reference");
     virtual ~Subject() = default;
 
-    virtual auto pressed(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<std::reference_wrapper<const Settings>> = 0;
+    virtual auto on_press(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<std::reference_wrapper<const Settings>> = 0;
 
-    virtual auto moved(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<ON_Xform> = 0;
+    virtual auto on_move(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<ON_Xform> = 0;
 
-    virtual auto drawn(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point, display::Clock::time_point now) -> void = 0;
+    virtual auto on_draw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point, display::Clock::time_point now) -> void = 0;
 
     virtual auto pane() const -> std::optional<Pane> = 0;
 
@@ -188,19 +188,19 @@ private:
 
 // --- [VALUES]
 
-auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const CRhinoViewport& viewport, const Pointer& pointer, std::uint32_t document) -> std::expected<Held, Refusal>;
+auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const CRhinoViewport& viewport, const Pointer& pointer, std::uint32_t document) -> std::expected<Hold, Refusal>;
 
-auto press(const std::shared_ptr<display::List>& list, std::span<const std::uint32_t> components, std::uint32_t document) -> std::expected<Held, Refusal>;
+auto press(const std::shared_ptr<display::List>& list, std::span<const std::uint32_t> components, std::uint32_t document) -> std::expected<Hold, Refusal>;
 
-auto move(display::List& list, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> void;
+auto move(display::List& list, Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> void;
 
-auto moved(display::List& list, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal>;
+auto apply_move(display::List& list, Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal>;
 
-auto move(display::List& list, Held& held, std::uint32_t component, double value, display::Clock::time_point now) -> void;
+auto move(display::List& list, Hold& held, std::uint32_t component, double value, display::Clock::time_point now) -> void;
 
-auto moved(display::List& list, Held& held, std::uint32_t component, double value, display::Clock::time_point now) -> std::expected<ON_Xform, Refusal>;
+auto apply_move(display::List& list, Hold& held, std::uint32_t component, double value, display::Clock::time_point now) -> std::expected<ON_Xform, Refusal>;
 
-auto stepped(const display::List& list, std::uint32_t component, double value, double steps) -> double;
+auto step_value(const display::List& list, std::uint32_t component, double value, double steps) -> double;
 
 auto increments_across(const display::List& list, std::uint32_t component) -> double;
 
@@ -210,7 +210,7 @@ auto rest_of(const display::List& list, std::uint32_t component) -> std::optiona
 
 auto parse(const display::List& list, const RasmRhinoFormat& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, Unparsed>;
 
-auto typed(const RasmRhinoFormat& format, double number) -> double;
+auto typed_value(const RasmRhinoFormat& format, double number) -> double;
 
 // --- [GETTERS]
 
@@ -224,11 +224,11 @@ auto raise(const display::List& list, RasmRhinoDisplayEvent event) -> RasmRhinoS
 
 auto notify(const display::List& list, RasmRhinoDisplayEvent event) -> void;
 
-auto drop(display::List& list, std::span<Held> held, std::optional<void*&> replacement, display::Clock::time_point now) -> RasmRhinoStatus;
+auto drop(display::List& list, std::span<Hold> held, std::optional<void*&> replacement, display::Clock::time_point now) -> RasmRhinoStatus;
 
-auto drop(display::List& list, std::span<Held> held, display::Clock::time_point now) -> void;
+auto drop(display::List& list, std::span<Hold> held, display::Clock::time_point now) -> void;
 
-auto cancel(display::List& list, Held held, display::Clock::time_point now) -> void;
+auto cancel(display::List& list, Hold held, display::Clock::time_point now) -> void;
 
 // --- [ROUTES]
 

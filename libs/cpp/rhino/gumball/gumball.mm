@@ -298,7 +298,7 @@ public:
 
     // --- [SUBJECT]
 
-    auto pressed(CRhinoViewport& viewport, const input::Pointer& pointer) -> std::optional<std::reference_wrapper<const input::Settings>> override {
+    auto on_press(CRhinoViewport& viewport, const input::Pointer& pointer) -> std::optional<std::reference_wrapper<const input::Settings>> override {
         m_pick_result.SetToDefaultPickResult();
         hovered_.SetToDefaultPickResult();
         const std::optional<CRhinoPickContext> context = context_of(viewport, pointer);
@@ -321,7 +321,7 @@ public:
         return std::cref(settings_);
     }
 
-    auto moved(CRhinoViewport& viewport, const input::Pointer& pointer) -> std::optional<ON_Xform> override {
+    auto on_move(CRhinoViewport& viewport, const input::Pointer& pointer) -> std::optional<ON_Xform> override {
         if (m_pick_result.m_gumball_mode == gb_mode_nothing) {
             hover(viewport, pointer);
             return std::nullopt;
@@ -334,7 +334,7 @@ public:
         return transform();
     }
 
-    auto drawn(CRhinoDisplayPipeline&, const ON_3dPoint&, display::Clock::time_point) -> void override {}
+    auto on_draw(CRhinoDisplayPipeline&, const ON_3dPoint&, display::Clock::time_point) -> void override {}
 
     auto pane() const -> std::optional<input::Pane> override { return std::nullopt; }
 

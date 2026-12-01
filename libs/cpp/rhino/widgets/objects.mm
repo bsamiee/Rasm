@@ -97,8 +97,8 @@ auto entry_of(const CRhinoDoc& document, const grips::Shown& shown, std::uint32_
     const RasmRhinoPart& part = list.rows.parts[index];
     const std::optional<const CRhinoDoc&> held_document{document};
     const CRhinoView* const view = document.ActiveView();
-    std::expected<input::Held, Refusal> pressed = part.input.kind != RasmRhinoInputKindHold ? input::press(shown.list, std::span{&part.input.component, 1U}, document.RuntimeSerialNumber())
-                                                  : view == nullptr ? std::expected<input::Held, Refusal>{std::unexpected{Refusal::Missing}}
+    std::expected<input::Hold, Refusal> pressed = part.input.kind != RasmRhinoInputKindHold ? input::press(shown.list, std::span{&part.input.component, 1U}, document.RuntimeSerialNumber())
+                                                  : view == nullptr ? std::expected<input::Hold, Refusal>{std::unexpected{Refusal::Missing}}
                                                                     : input::press(shown.list,
                                                                                    index,
                                                                                    view->ActiveViewport(),
@@ -107,7 +107,7 @@ auto entry_of(const CRhinoDoc& document, const grips::Shown& shown, std::uint32_
     if (!pressed) {
         return CRhinoCommand::failure;
     }
-    input::Held held = std::move(*pressed);
+    input::Hold held = std::move(*pressed);
     const RasmRhinoRange named = part.tooltip.count != 0U ? part.tooltip : list.rows.singular;
     const ON_wString prompt = named.count != 0U ? display::text_of(list.rows, named) : ON_wString{};
     for (const std::uint32_t component : held.components) {
@@ -115,7 +115,7 @@ auto entry_of(const CRhinoDoc& document, const grips::Shown& shown, std::uint32_
         ON_wString text = display::format(list, format, list.values[component].current, held_document);
         const CRhinoCommand::result got = RhinoGetString(static_cast<const wchar_t*>(prompt), FALSE, text);
         const std::expected<double, input::Unparsed> parsed = got == CRhinoCommand::success ? input::parse(list, format, text, held_document) : std::unexpected{input::Unparsed::Invalid};
-        if (!parsed || !input::moved(list, held, component, input::typed(format, *parsed), now)) {
+        if (!parsed || !input::apply_move(list, held, component, input::typed_value(format, *parsed), now)) {
             input::cancel(list, std::move(held), now);
             return got == CRhinoCommand::success ? CRhinoCommand::failure : got;
         }
@@ -247,8 +247,8 @@ auto DefinedObject<Base>::EnableGrips(bool enabled) -> void {
         residence_->display,
         residence_->list,
         residence_->grips,
-        input::held_inputs,
-        [this](const CRhinoObject&, display::List&, std::vector<input::Held> held, display::Clock::time_point) { return candidate(std::move(held)); },
+        input::hold_inputs,
+        [this](const CRhinoObject&, display::List&, std::vector<input::Hold> held, display::Clock::time_point) { return candidate(std::move(held)); },
         display::Clock::now());
     if (CRhinoObjectGrips* const adopted = made.release(); !this->EnableCustomGrips(adopted)) {
         made.reset(adopted);
@@ -256,7 +256,7 @@ auto DefinedObject<Base>::EnableGrips(bool enabled) -> void {
 }
 
 template <std::derived_from<CRhinoObject> Base>
-auto DefinedObject<Base>::candidate(std::vector<input::Held> held) const -> std::unique_ptr<CRhinoObject> {
+auto DefinedObject<Base>::candidate(std::vector<input::Hold> held) const -> std::unique_ptr<CRhinoObject> {
     std::unique_ptr<ON_Object> copied{this->Duplicate()};
     if (copied == nullptr || !copied->IsKindOf(&identity_.get())) {
         return nullptr;
@@ -276,7 +276,7 @@ auto DefinedObject<Base>::land(display::Clock::time_point now) -> void {
     if (this->ModelObjectId() == landed->source) {
         input::drop(*shown->list, landed->held, now);
     } else {
-        for (input::Held& held : landed->held) {
+        for (input::Hold& held : landed->held) {
             input::cancel(*shown->list, std::move(held), now);
         }
         post([document = this->DocumentRuntimeSerialNumber(), copy = this->ModelObjectId()] {
