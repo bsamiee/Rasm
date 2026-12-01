@@ -101,10 +101,10 @@ auto either(std::size_t size, RasmRhinoRange range, std::uint32_t count) -> std:
     return within(size, range).and_then([range, count] { return require(range.count == 0U || range.count == count, Refusal::Invalid); });
 }
 
-auto styled(const Rows& rows, std::uint32_t style) -> std::expected<void, Refusal> { return within(rows.alternate == 0U ? rows.styles.size() : std::size_t{rows.alternate}, style); }
+auto check_style(const Rows& rows, std::uint32_t style) -> std::expected<void, Refusal> { return within(rows.alternate == 0U ? rows.styles.size() : std::size_t{rows.alternate}, style); }
 
 template <auto Decode, std::integral Face>
-auto decoded(Face value) -> std::expected<std::invoke_result_t<decltype(Decode), unsigned int>, Refusal> {
+auto from_unsigned(Face value) -> std::expected<std::invoke_result_t<decltype(Decode), unsigned int>, Refusal> {
     return require(std::in_range<unsigned int>(value), Refusal::Invalid).and_then([value] {
         const auto host = Decode(static_cast<unsigned int>(value));
         return require(std::cmp_equal(std::to_underlying(host), value), Refusal::Invalid).transform([host] { return host; });
@@ -129,7 +129,7 @@ auto check(const Rows& rows, const RasmRhinoFormat& format) -> std::expected<voi
     return all(within(rows.texts.size(), format.items),
                within(rows.pieces.size(), format.pieces),
                enumerator_of<RasmRhinoFormatKindLength, RasmRhinoFormatKindAngle, RasmRhinoFormatKindNumber, RasmRhinoFormatKindSplit, RasmRhinoFormatKindItem>(format.kind),
-               decoded<&ON_DimStyle::AngleFormatFromUnsigned>(format.angle),
+               from_unsigned<&ON_DimStyle::AngleFormatFromUnsigned>(format.angle),
                require(format.dimension >= 0 && std::cmp_less_equal(format.dimension, coordinates), Refusal::Invalid));
 }
 
@@ -255,8 +255,8 @@ auto check(const Rows& rows, const RasmRhinoPath& path) -> std::expected<void, R
         within(scalars, path.places, coordinates),
         within(scalars, path.samples),
         either(scalars, path.spans, pair * pair),
-        decoded<&ON_Arrowhead::ArrowTypeFromUnsigned>(path.start_arrow),
-        decoded<&ON_Arrowhead::ArrowTypeFromUnsigned>(path.end_arrow),
+        from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(path.start_arrow),
+        from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(path.end_arrow),
         flag_set_of<RasmRhinoPathFlagBitsInterpolated, RasmRhinoPathFlagBitsClosed>(path.flags),
         require(path.degree >= 1 && (sampled ? path.places.count == 0U && path.samples.count >= pair && path.spans.count == pair * pair : path.places.count >= pair * coordinates), Refusal::Invalid));
 }
@@ -265,7 +265,7 @@ auto check(const Rows& rows, const RasmRhinoRuler& ruler) -> std::expected<void,
     return all(has_flag(ruler.flags, RasmRhinoRulerFlagBitsFacesPlane) ? plane_of(ruler.plane).transform([](const ON_Plane&) {}) : std::expected<void, Refusal>{},
                within(rows.graduations.size(), ruler.graduations),
                within(rows.rails.size(), ruler.rail),
-               styled(rows, ruler.label_style),
+               check_style(rows, ruler.label_style),
                flag_set_of<RasmRhinoRulerFlagBitsLabels,
                            RasmRhinoRulerFlagBitsLeft,
                            RasmRhinoRulerFlagBitsRight,
@@ -286,8 +286,8 @@ auto check(const RasmRhinoShape& shape) -> std::expected<void, Refusal> {
 auto check(const Rows& rows, const RasmRhinoLabel& label) -> std::expected<void, Refusal> {
     return all(within(rows.readings.size(), label.readings),
                either(rows.scalars.size(), label.along, coordinates),
-               decoded<&ON::TextHorizontalAlignmentFromUnsigned>(label.horizontal),
-               decoded<&ON::TextVerticalAlignmentFromUnsigned>(label.vertical));
+               from_unsigned<&ON::TextHorizontalAlignmentFromUnsigned>(label.horizontal),
+               from_unsigned<&ON::TextVerticalAlignmentFromUnsigned>(label.vertical));
 }
 
 auto check(const Rows& rows, const RasmRhinoPrimitive& primitive) -> std::expected<void, Refusal> {
@@ -301,7 +301,8 @@ auto check(const Rows& rows, const RasmRhinoPrimitive& primitive) -> std::expect
         case RasmRhinoPrimitiveKindObject:
             return {};
         case RasmRhinoPrimitiveKindSector:
-            return all(plane_of(data.sector.plane), decoded<&ON_Arrowhead::ArrowTypeFromUnsigned>(data.sector.start_arrow), decoded<&ON_Arrowhead::ArrowTypeFromUnsigned>(data.sector.end_arrow));
+            return all(
+                plane_of(data.sector.plane), from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(data.sector.start_arrow), from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(data.sector.end_arrow));
         case RasmRhinoPrimitiveKindPath:
             return check(rows, data.path);
         case RasmRhinoPrimitiveKindRuler:
@@ -324,8 +325,8 @@ auto check(const Rows& rows, const RasmRhinoPart& part) -> std::expected<void, R
                require(part.secondary.count <= 1U, Refusal::Invalid),
                either(rows.geometries.size(), part.projection, 1U),
                within(rows.parts.size(), part.group),
-               styled(rows, part.style),
-               styled(rows, part.readout_style),
+               check_style(rows, part.style),
+               check_style(rows, part.readout_style),
                plane_of(part.frame),
                enumerator_of<RasmRhinoFrameKindModel, RasmRhinoFrameKindSized, RasmRhinoFrameKindFacing, RasmRhinoFrameKindScreen>(part.frame_kind))
         .and_then(
@@ -333,7 +334,7 @@ auto check(const Rows& rows, const RasmRhinoPart& part) -> std::expected<void, R
 }
 
 auto check(const Rows& rows, const RasmRhinoCell& cell) -> std::expected<void, Refusal> {
-    return all(within(rows.parts.size(), cell.parts), within(rows.panels.size(), cell.panel), styled(rows, cell.style)).and_then([&rows, &cell] -> std::expected<void, Refusal> {
+    return all(within(rows.parts.size(), cell.parts), within(rows.panels.size(), cell.panel), check_style(rows, cell.style)).and_then([&rows, &cell] -> std::expected<void, Refusal> {
         switch (cell.kind) {
         case RasmRhinoCellKindRow:
         case RasmRhinoCellKindEntry:
@@ -351,7 +352,7 @@ auto check(const Rows& rows, const RasmRhinoPanel& panel) -> std::expected<void,
     return all(either(rows.scalars.size(), panel.tracked, coordinates),
                flag_set_of<RasmRhinoPanelFlagBitsFillsWidth, RasmRhinoPanelFlagBitsAtPointer>(panel.flags),
                require(panel.dismissed.count <= 1U, Refusal::Invalid),
-               styled(rows, panel.style),
+               check_style(rows, panel.style),
                enumerator_of<ControlHorizontalAlignment::Left, ControlHorizontalAlignment::Center, ControlHorizontalAlignment::Right, ControlHorizontalAlignment::Stretch>(
                    static_cast<ControlHorizontalAlignment>(panel.horizontal)),
                enumerator_of<ControlVerticalAlignment::Top, ControlVerticalAlignment::Center, ControlVerticalAlignment::Bottom, ControlVerticalAlignment::Stretch>(
@@ -440,7 +441,7 @@ auto copy_pools(const RasmRhinoDisplayList& face) -> std::expected<Rows, Refusal
         });
 }
 
-auto kept(std::optional<const Rows&> prior, std::size_t index) -> std::expected<std::shared_ptr<const ON_Geometry>, Refusal> {
+auto reuse(std::optional<const Rows&> prior, std::size_t index) -> std::expected<std::shared_ptr<const ON_Geometry>, Refusal> {
     return prior && index < prior->geometries.size() ? std::expected<std::shared_ptr<const ON_Geometry>, Refusal>{prior->geometries[index]} : std::unexpected{Refusal::Outside};
 }
 
@@ -456,7 +457,7 @@ auto adopt_geometries(Rows rows, const RasmRhinoDisplayList& face, std::optional
         .and_then([prior](std::span<const void* const> pointers) {
             const std::vector<std::size_t> indices = std::views::indices(pointers.size()) | std::ranges::to<std::vector>();
             return decode_each(std::span<const std::size_t>{indices},
-                               [prior, pointers](std::size_t index) { return pointers[index] == nullptr ? kept(prior, index) : adopt(*static_cast<const ON_Geometry*>(pointers[index])); });
+                               [prior, pointers](std::size_t index) { return pointers[index] == nullptr ? reuse(prior, index) : adopt(*static_cast<const ON_Geometry*>(pointers[index])); });
         })
         .transform([&rows](std::vector<std::shared_ptr<const ON_Geometry>> geometries) {
             rows.geometries = std::move(geometries);
@@ -524,9 +525,9 @@ auto font_of(const Rows& rows, const RasmRhinoFont& font) -> std::expected<std::
                                                           ON_Font::Default.LogfontCharSet()),
                                   Refusal::Invalid);
                },
-               decoded<&ON_Font::FontWeightFromUnsigned>(font.weight),
-               decoded<&ON_Font::FontStyleFromUnsigned>(font.style),
-               decoded<&ON_Font::FontStretchFromUnsigned>(font.stretch))
+               from_unsigned<&ON_Font::FontWeightFromUnsigned>(font.weight),
+               from_unsigned<&ON_Font::FontStyleFromUnsigned>(font.style),
+               from_unsigned<&ON_Font::FontStretchFromUnsigned>(font.stretch))
         .and_then(std::identity{});
 }
 
@@ -943,18 +944,18 @@ auto keeps(const Rows& live, const Rows& next, std::uint32_t held) -> bool {
            && (prior.input.kind != RasmRhinoInputKindHold || drag(live.drags[prior.input.drag], next.drags[part.input.drag])) && writes_of(live, prior.input) == writes_of(next, part.input);
 }
 
-auto values_of(std::span<const Value> live, std::span<const double> values, const std::optional<std::flat_set<std::uint32_t>>& kept) -> std::vector<Value> {
+auto values_of(std::span<const Value> live, std::span<const double> values, const std::optional<std::flat_set<std::uint32_t>>& writes) -> std::vector<Value> {
     const auto rest = [](double value) { return Value{.current = value, .initial = value, .requested = value, .from = value, .changed = {}, .transition = {}}; };
-    const auto defined = [&kept](const auto& row) {
+    const auto defined = [&writes](const auto& row) {
         const auto& [index, shown, value] = row;
         const bool targeted = identical(shown.requested, value);
-        return kept && kept->contains(index) ? shown
-                                             : Value{.current = targeted ? shown.current : value,
-                                                     .initial = kept ? shown.initial : value,
-                                                     .requested = value,
-                                                     .from = targeted ? shown.from : value,
-                                                     .changed = targeted ? shown.changed : Clock::time_point{},
-                                                     .transition = targeted ? shown.transition : RasmRhinoTransition{}};
+        return writes && writes->contains(index) ? shown
+                                                 : Value{.current = targeted ? shown.current : value,
+                                                         .initial = writes ? shown.initial : value,
+                                                         .requested = value,
+                                                         .from = targeted ? shown.from : value,
+                                                         .changed = targeted ? shown.changed : Clock::time_point{},
+                                                         .transition = targeted ? shown.transition : RasmRhinoTransition{}};
     };
     return live.size() != values.size()
                ? values | std::views::transform(rest) | std::ranges::to<std::vector>()
@@ -963,17 +964,17 @@ auto values_of(std::span<const Value> live, std::span<const double> values, cons
 
 // --- [ENDINGS]
 
-auto host_taken(State& state, RasmRhinoHandle handle) -> std::expected<std::shared_ptr<void>, Refusal> {
+auto take_host(State& state, RasmRhinoHandle handle) -> std::expected<std::shared_ptr<void>, Refusal> {
     return state.hosts.find(handle).transform([](std::unique_ptr<Host>& held) { return std::shared_ptr<void>{std::move(held)}; }).and_then([&state, handle](std::shared_ptr<void> taken) {
         return state.hosts.remove(handle).transform([&taken] { return std::move(taken); });
     });
 }
 
-auto list_taken(State& state, RasmRhinoHandle handle) -> std::expected<std::shared_ptr<void>, Refusal> {
+auto take_list(State& state, RasmRhinoHandle handle) -> std::expected<std::shared_ptr<void>, Refusal> {
     return state.lists.find(handle).transform([](const std::shared_ptr<List>& held) { return held; }).and_then([&state, handle](std::shared_ptr<List> taken) {
         return state.lists.remove(handle).transform([&state, &taken] {
             for (const RasmRhinoHandle host : taken->hosts) {
-                static_cast<void>(host_taken(state, host).transform(&ProtectedRegion::end));
+                static_cast<void>(take_host(state, host).transform(&ProtectedRegion::end));
             }
             return std::shared_ptr<void>{std::move(taken)};
         });
@@ -981,6 +982,8 @@ auto list_taken(State& state, RasmRhinoHandle handle) -> std::expected<std::shar
 }
 
 }
+
+// --- [DECODING]
 
 auto decode(const RasmRhinoDisplayList& face, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
     return copy_pools(face)
@@ -1016,8 +1019,8 @@ auto define(List& list, Rows rows) -> void {
 }
 
 auto release(State& state, RasmRhinoHandle handle) -> std::expected<void, Refusal> {
-    const std::expected<std::shared_ptr<void>, Refusal> list = list_taken(state, handle);
-    return (list || list.error() != Refusal::Mismatched ? list : host_taken(state, handle)).transform(&ProtectedRegion::end);
+    const std::expected<std::shared_ptr<void>, Refusal> list = take_list(state, handle);
+    return (list || list.error() != Refusal::Mismatched ? list : take_host(state, handle)).transform(&ProtectedRegion::end);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
