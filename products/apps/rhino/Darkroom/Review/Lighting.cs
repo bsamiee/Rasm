@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Darkroom.Catalog;
 using MathNet.Numerics.Distributions;
 using MathNet.Numerics.Random;
@@ -29,9 +28,6 @@ internal sealed partial class Gel {
 
 internal sealed record Blob(Vector2 Center, float Sharpness, float Intensity, Vector3 Color);
 
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct ReferenceScene(Vector3 Tint, float Base, Vector2 Gradient, float Rim, float Vignette, float Stripes, uint Blobs);
-
 internal sealed record ReferenceLighting {
     public float Base { get; init; } = 0.08f;
     public Vector2 Gradient { get; init; }
@@ -48,7 +44,7 @@ internal sealed record ReferenceLighting {
             new Vector2(random.Uniform(-1d, 1d), random.Uniform(-1d, 1d)), random.Uniform(8d, 22d), random.Uniform(0.3d, 0.8d), Tint)).Strict();
         return KernelTables.Data([.. blobs.Bind(static blob => Seq(new Vector4(blob.Center, blob.Sharpness, blob.Intensity), new Vector4(blob.Color, 0f))), Vector4.Zero])
             .Map(PixelPass (table) => new PixelPass.Kernel(
-                new PixelKernel<ReferenceScene>(new ReferenceScene(Tint, Base, Gradient, Rim, Vignette, Stripes, (uint)blobs.Count)), [table], extent));
+                new PixelKernel<ReferenceScene>(new ReferenceScene { Tint = Tint, Base = Base, Gradient = Gradient, Rim = Rim, Vignette = Vignette, Stripes = Stripes, Blobs = (uint)blobs.Count }), [table], extent));
     }
 }
 

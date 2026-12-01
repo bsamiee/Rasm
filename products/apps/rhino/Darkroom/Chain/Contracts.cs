@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using MathNet.Numerics.Integration;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -28,10 +27,6 @@ internal interface IPixelStage<TSelf> where TSelf : IPixelStage<TSelf> {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct DepthMeters(float Meters);
-
-[StructLayout(LayoutKind.Sequential)]
 internal readonly record struct UnitNormals;
 
 internal sealed record SceneLights(Option<Vector3> Sun, HashMap<Guid, Vector3> Points, HashMap<Guid, Vector3> Directions);
@@ -95,7 +90,7 @@ internal static class GuideRoles {
         public PixelPass Measured(PixelPass plane, PixelExtent extent, Option<float> meters) =>
             role.Switch(
                 (Plane: plane, Extent: extent, Meters: meters),
-                depth: static held => held.Meters.Map(PixelPass (scale) => new PixelPass.Kernel(new PixelKernel<DepthMeters>(new DepthMeters(scale)), [held.Plane], held.Extent)).IfNone(held.Plane),
+                depth: static held => held.Meters.Map(PixelPass (scale) => new PixelPass.Kernel(new PixelKernel<DepthMeters>(new DepthMeters { Meters = scale }), [held.Plane], held.Extent)).IfNone(held.Plane),
                 normal: static held => new PixelPass.Kernel(new PixelKernel<UnitNormals>(default), [held.Plane], held.Extent),
                 albedo: static held => held.Plane,
                 objectId: static held => held.Plane,

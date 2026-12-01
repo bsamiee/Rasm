@@ -415,7 +415,7 @@ public sealed class CommandScope {
         select unit;
 
     private unsafe Fin<IMTLBuffer> Arguments(byte[] terms, Seq<(int Offset, MPSImage Image)> handles) {
-        byte[] bytes = new byte[(int.Max(terms.Length, StepHeader.Span) + StepHeader.Span - 1) / StepHeader.Span * StepHeader.Span];
+        byte[] bytes = new byte[(int.Max(terms.Length, Terms.Span) + Terms.Span - 1) / Terms.Span * Terms.Span];
         terms.CopyTo(bytes, 0);
         foreach ((int offset, MPSImage image) in handles)
             BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(offset), image.Texture.GpuResourceId.Impl);

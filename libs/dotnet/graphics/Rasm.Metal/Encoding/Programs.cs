@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -31,13 +32,25 @@ public abstract partial record Table {
 
 public sealed record Binding(int Offset, Table Source);
 
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct StepHeader(uint Stride, Vector3 Reserved) {
-    internal static int Span => Unsafe.SizeOf<StepHeader>();
-}
-
 public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
+    internal static readonly int Span = Unsafe.SizeOf<StepHeader>();
+
     public static Terms Empty { get; } = new([], []);
+
+    public static Terms Of<T>(T value) where T : unmanaged => Of<T>(_ => value);
+
+    public static Terms Of<T>(Func<Func<Table, TableTexture>, T> written) where T : unmanaged {
+        Seq<Table> tables = [];
+        T value = written(table => {
+            tables = tables.Add(table);
+            return new TableTexture { Handle = (ulong)tables.Count };
+        });
+        ImmutableArray<byte> bytes = [.. MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))];
+        return new Terms(bytes, Slots<T>.Offsets
+            .Map(offset => (Offset: offset, Handle: BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(offset))))
+            .Filter(static slot => slot.Handle is not 0)
+            .Map(slot => new Binding(slot.Offset, tables[(int)slot.Handle - 1])));
+    }
 
     public Terms Scalar(float value) => Written(value, sizeof(float));
 
@@ -73,10 +86,10 @@ public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
     public Terms Texture(Option<Table> source) => source.Match(Some: Texture, None: () => Written(0UL, sizeof(ulong)));
 
     public Terms Record(Terms content) =>
-        content.Aligned(StepHeader.Span) switch {
-            var body => Written(new StepHeader((uint)(StepHeader.Span + body.Bytes.Length), Vector3.Zero), StepHeader.Span) switch {
-                var header => new Terms(header.Bytes.AddRange(body.Bytes), header.Bindings + body.Bindings.Map(binding => binding with { Offset = binding.Offset + header.Bytes.Length })),
-            },
+        (Aligned(Span), content.Aligned(Span)) switch {
+            var (at, body) => new Terms(
+                at.Bytes.AddRange(Of(new StepHeader { Stride = (uint)(Span + body.Bytes.Length) }).Bytes).AddRange(body.Bytes),
+                at.Bindings + body.Bindings.Map(binding => binding with { Offset = binding.Offset + at.Bytes.Length + Span })),
         };
 
     public Terms Record(Func<Terms, Terms> body) => Record(body(Empty));
@@ -84,13 +97,25 @@ public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
     internal Terms Values<T>(ReadOnlySpan<T> values) where T : unmanaged =>
         Count((uint)values.Length) switch { var counted => counted with { Bytes = counted.Bytes.AddRange(MemoryMarshal.AsBytes(values)) } };
 
-    public Call Called(string function) => new(function, Aligned(4 * sizeof(float)));
+    public Call Called(string function) => new(function, Aligned(Span));
 
     private Terms Aligned(int alignment) =>
         (Bytes.Length % alignment) switch { 0 => this, var over => this with { Bytes = Bytes.AddRange(new byte[alignment - over]) } };
 
     private Terms Written<T>(T value, int alignment) where T : unmanaged =>
         Aligned(alignment) switch { var at => at with { Bytes = at.Bytes.AddRange(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))) } };
+
+    private static class Slots<T> where T : unmanaged {
+        internal static readonly Seq<int> Offsets = Within(typeof(T), 0).Strict();
+    }
+
+    private static Seq<int> Within(Type type, int start) =>
+        type switch {
+            _ when type == typeof(TableTexture) => [start], { IsPrimitive: true } or { IsEnum: true } => [],
+            _ when type.GetCustomAttribute<InlineArrayAttribute>() is { Length: var length } && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) is [var element] =>
+                toSeq(Range(0, length)).Bind(index => Within(element.FieldType, start + index * Marshal.SizeOf(element.FieldType))),
+            _ => toSeq(type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)).Bind(field => Within(field.FieldType, start + (int)Marshal.OffsetOf(type, field.Name))),
+        };
 }
 
 public sealed record Call(string Function, Terms Terms);
