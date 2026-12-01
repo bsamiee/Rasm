@@ -123,10 +123,9 @@ internal static class Exports {
         from state in ChainState.Read(doc)
         from lens in IO.lift(state.Values.State(EntryKey.TypeOwner(Kinds.Lens.Id), LensProfile.Default))
         from scene in ChainScene.Sourced(doc, extent, None)
-        from rendering in IO.lift(scene.Camera.Bind(static camera => camera.Lens is Projection.Rectilinear rectilinear ? Some(rectilinear) : None)
-            .ToFin(Fault.Of(DarkroomReason.Missing, nameof(Projection.Rectilinear))))
+        from rendering in IO.lift(scene.Camera.Bind(static camera => camera.Rectilinear).ToFin(Fault.Of(DarkroomReason.Missing, nameof(Projection.Rectilinear))))
         from coordinates in PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.STMap(lens.Map(rendering), extent)), extent, DarkroomPlugIn.Reported(None))
-        let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, coordinates, ExrChannels.Rgba)], OutputDepth.Float32, OutputTarget.Default.Codec, None, Multipart: false)
+        let image = new ImageFile.Exr([new ExrLayer<PixelFrame>(None, coordinates, ExrChannels.Coordinates)], OutputDepth.Float32, OutputTarget.Default.Codec, None, Multipart: false)
         select new ExportFile(TargetFile.Exr.Extension, stream => image.Write(metadata, stream));
 
     private static IO<ExportFile> Reference(RhinoDoc doc, PixelExtent extent, FileMetadata metadata) =>

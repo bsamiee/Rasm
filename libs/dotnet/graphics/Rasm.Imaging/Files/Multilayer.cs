@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Numerics;
-using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Text;
 using CommunityToolkit.HighPerformance;
@@ -18,6 +17,7 @@ namespace Rasm.Imaging.Files;
 public sealed partial class ExrChannels {
     public static readonly ExrChannels Rgb = new(["R", "G", "B"], color: true);
     public static readonly ExrChannels Rgba = new(["R", "G", "B", "A"], color: true);
+    public static readonly ExrChannels Coordinates = new(["R", "G", "B", "A"], color: false);
     public static readonly ExrChannels Z = new(["Z"], color: false);
     public static readonly ExrChannels Xyz = new(["X", "Y", "Z"], color: false);
     public static readonly ExrChannels V = new(["V"], color: false);
@@ -29,21 +29,15 @@ public sealed partial class ExrChannels {
 public sealed record ExrLayer<TPixels>(Option<string> Name, TPixels Pixels, ExrChannels Channels) where TPixels : notnull;
 
 public sealed class ChannelNaming(string beautyLayer, string depthLayer, string positionLayer, Matrix4x4 fromZUp, Matrix4x4 viewAxes) {
-    public static ChannelNaming Blender { get; } = new("Combined", "Depth", "Position", Matrix4x4.Identity, Matrix4x4.Identity);
-    public static ChannelNaming Nuke { get; } =
-        new("rgba", "z", "Pworld", Matrix4x4.Create(Vector4.UnitX, -Vector4.UnitZ, Vector4.UnitY, Vector4.UnitW), Matrix4x4.CreateScale(1f, 1f, -1f));
+    public ExrLayer<PixelFrame> Beauty(PixelFrame beauty, bool alpha) => new(beautyLayer, beauty, alpha ? ExrChannels.Rgba : ExrChannels.Rgb);
 
-    public ExrLayer<TPixels> Beauty<TPixels>(TPixels beauty, bool alpha) where TPixels : notnull => new(beautyLayer, beauty, alpha ? ExrChannels.Rgba : ExrChannels.Rgb);
-
-    public ExrLayer<TPixels> Depth<TPixels>(TPixels distance) where TPixels : notnull => new(depthLayer, distance, ExrChannels.Z);
+    public ExrLayer<PixelPass> Depth(PixelPass distance) => new(depthLayer, distance, ExrChannels.Z);
 
     public ExrLayer<PixelPass> Position(PixelPass distance, Camera camera) =>
         new(positionLayer, new PixelPass.Positional(distance, new PositionalOperation.WorldPosition(camera, fromZUp)), ExrChannels.Xyz);
 
-    public ExrLayer<PixelPass> Normals(string name, PixelPass normals, Option<Camera> view = default) =>
+    public ExrLayer<PixelPass> Normals(string name, PixelPass normals, Option<Camera> view) =>
         new(name, new PixelPass.Point(normals, new ColorTransform.Affine(view.Map(camera => Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(camera.Orientation)) * viewAxes).IfNone(fromZUp))), ExrChannels.Xyz);
-
-    public static ExrLayer<PixelPass> Reciprocal(string name, PixelPass distance) => new(name, new PixelPass.Positional(distance, new PositionalOperation.Reciprocal()), ExrChannels.Z);
 }
 
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -78,7 +72,7 @@ public abstract partial record ImageFile {
             maximumBlocksPerPart: int.MaxValue, maximumTotalBlocks: long.MaxValue, maximumOffsetTableByteCount: long.MaxValue, maximumDimension: long.MaxValue,
             maximumUncompressedBlockByteCount: int.MaxValue, maximumEncodedBlockByteCount: int.MaxValue));
 
-        public override IO<Unit> Write(FileMetadata metadata, Stream stream, Option<SixLabors.ImageSharp.Configuration> configuration = default) =>
+        public override IO<Unit> Write(FileMetadata metadata, Stream stream) =>
             from floating in IO.lift(Fault.Unless(Depth.Levels.IsNone, ImagingReason.Unsupported, Depth))
             from canvas in IO.lift(Canvas(Layers.Map(static layer => layer.Pixels), windowed: !Multipart))
             from image in IO.lift(() => new Image((Multipart ? Layers.Map(static layer => Seq(layer)) : [Layers]).Map(layers => Assembled(layers, canvas.Extent, metadata))))
@@ -93,7 +87,7 @@ public abstract partial record ImageFile {
             Seq<(string Name, string Text)> text = [
                 ("capDate", metadata.Stamp),
                 ("Software", metadata.Software),
-                .. (layers.Exists(static layer => layer.Channels.Color) ? Gamut.Bind(static gamut => gamut.InteropId) : "data").Map(static id => (FileMetadata.InteropId, id)).ToSeq(),
+                .. (layers.Exists(static layer => layer.Channels.Color) ? Gamut.Bind(static gamut => gamut.InteropId) : FileMetadata.InteropData).Map(static id => (FileMetadata.InteropId, id)).ToSeq(),
                 .. metadata.Fields.ToSeq().Map(static field => (field.Key, field.Value)),
             ];
             Header header = new Header(
@@ -113,11 +107,11 @@ public abstract partial record ImageFile {
         }
 
         private Seq<ChannelBuffer> Buffers(ExrLayer<PixelFrame> layer) {
+            OutputDepth depth = layer.Channels.Color ? Depth : OutputDepth.Float32;
             int count = layer.Pixels.Size.Width * layer.Pixels.Size.Height;
-            bool half = layer.Channels.Color && Depth == OutputDepth.Float16;
             using SpanOwner<Vector4> associated = SpanOwner<Vector4>.Allocate(layer.Channels.Color ? count : 0);
             using SpanOwner<float> plane = SpanOwner<float>.Allocate(count);
-            using SpanOwner<Half> halves = SpanOwner<Half>.Allocate(half ? count : 0);
+            using SpanOwner<byte> encoded = SpanOwner<byte>.Allocate(count * depth.SampleBytes);
             ReadOnlySpan<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(layer.Pixels.Block);
             if (layer.Channels.Color) {
                 Associated(pixels, associated.Span);
@@ -126,14 +120,12 @@ public abstract partial record ImageFile {
             ReadOnlySpan2D<float> samples = MemoryMarshal.Cast<Vector4, float>(pixels).AsSpan2D(count, 4);
             ChannelBuffer[] buffers = new ChannelBuffer[layer.Channels.Names.Count];
             for (int component = 0; component < buffers.Length; component++) {
-                string channel = layer.Channels.Names[component];
                 samples.GetColumn(component).CopyTo(plane.Span);
-                if (half)
-                    TensorPrimitives.ConvertToHalf(plane.Span, halves.Span);
+                depth.Encode(plane.Span, encoded.Span);
                 buffers[component] = new ChannelBuffer(
-                    layer.Name.Map(named => $"{named}.{channel}").IfNone(channel),
-                    half ? PixelType.Half : PixelType.Float,
-                    half ? MemoryMarshal.AsBytes(halves.Span) : MemoryMarshal.AsBytes(plane.Span));
+                    layer.Name.Map(named => $"{named}.{layer.Channels.Names[component]}").IfNone(layer.Channels.Names[component]),
+                    depth.Bits is 16 ? PixelType.Half : PixelType.Float,
+                    encoded.Span);
             }
             return toSeq(buffers);
         }

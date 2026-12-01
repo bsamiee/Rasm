@@ -35,7 +35,8 @@ internal sealed partial class SavedChannel {
     private const ushort IdMask = 0x7FFF;
 
     public static readonly SavedChannel Distance = new(RenderWindow.StandardChannels.DistanceFromCamera, "Depth", None,
-        static (_, plane, reader, _) => Seq(reader.Naming.Depth(plane), ChannelNaming.Reciprocal("InverseDepth", plane)));
+        static (_, plane, reader, _) => Seq(
+            reader.Naming.Depth(plane), new ExrLayer<PixelPass>("InverseDepth", new PixelPass.Positional(plane, new PositionalOperation.Reciprocal()), ExrChannels.Z)));
     public static readonly SavedChannel Normals = new(RenderWindow.StandardChannels.NormalXYZ, "Normal", None,
         static (name, plane, reader, camera) => Seq(reader.Naming.Normals(name, plane, camera.Filter(_ => reader.View))));
     public static readonly SavedChannel Albedo = new(RenderWindow.StandardChannels.AlbedoRGB, "DiffCol", None,
