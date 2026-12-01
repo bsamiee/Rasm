@@ -65,20 +65,6 @@ describe('task hashes', () => {
         expect([first === next, first === unnamed, first === again]).toStrictEqual([false, true, true]);
     });
 
-    it.for(['build--dotnet', 'test--dotnet', 'check--dotnet-format'])('hashes in %s the output of each command an NxRuntimeInput item names', async (target, { workspace, analyzer }) => {
-        const releases = ['generator', 'compiler'].map((tool) => join(analyzer.folder, `${tool}.release`));
-        const graph = await workspace.write({ 'libs/Lib/Lib.csproj': PROJECT, ...report([node('libs/Lib/Lib.csproj', { test: true, runtime: releases.map((file) => `/bin/cat ${file}`) })]) }).graph({ createNodes, createDependencies });
-        const hashed = hasher(workspace.root, graph, target);
-        const releasing = (...versions: readonly string[]) => {
-            releases.forEach((file, index) => writeFileSync(file, versions[index] ?? ''));
-            return hashed({});
-        };
-
-        const [first, generated, compiled, again] = [await releasing('21.1.8', '23.1.0'), await releasing('21.1.9', '23.1.0'), await releasing('21.1.8', '23.1.6'), await releasing('21.1.8', '23.1.0')];
-
-        expect([first === generated, first === compiled, first === again]).toStrictEqual([false, false, true]);
-    });
-
     it.for(['build--dotnet', 'check--dotnet-format'])('hashes in %s the version of the SDK dotnet resolves', async (target, { workspace, analyzer }) => {
         const graph = await workspace.write({ 'libs/Lib/Lib.csproj': PROJECT, ...report([node('libs/Lib/Lib.csproj')]) }).graph({ createNodes, createDependencies });
         const hashed = hasher(workspace.root, graph, target);

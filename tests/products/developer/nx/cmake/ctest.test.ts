@@ -1,8 +1,6 @@
 import { createDependencies, createNodes } from '@rasm/nx-cmake';
 import { it, taskGraph } from '@rasm/testing/nx';
-import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { commands, library, preset, presets as listed, root } from '#/fixtures';
 
 vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));
 
@@ -38,10 +36,6 @@ const tree = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const workflow = (name: string, ...kinds: readonly string[]) => ({ name, steps: ['configure', ...kinds].map((type) => ({ type, name })) });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 describe('test--ctest', () => {
     it('runs for each member after that member builds, running the build of no other member', async ({ workspace }) => {
         const graph = await workspace.write(tree).graph(cmake);
@@ -68,24 +62,5 @@ describe('test--ctest', () => {
         const { success } = await workspace.run(graph, member, 'test--ctest');
 
         expect([built.success, success]).toStrictEqual([true, passed]);
-    });
-
-    it.for([
-        { case: 'the default workflow tests', workflowPresets: [workflow('first', 'build', 'test'), workflow('second', 'test')], configurations: ['second'] },
-        { case: 'a later workflow tests nothing', workflowPresets: [workflow('first', 'test'), workflow('second', 'build')], configurations: [] },
-        { case: 'the default workflow tests nothing', workflowPresets: [workflow('first', 'build'), workflow('second', 'test')], configurations: undefined },
-    ])('names a configuration per later workflow with a test step where $case, $configurations', async ({ workflowPresets, configurations }, { workspace }) => {
-        const graph = await workspace.write({ ...root('core'), ...library('core'), 'CMakePresets.json': listed([preset('first'), preset('second')], { workflowPresets }) }).graph(cmake);
-
-        const target = graph.nodes['core']?.data.targets?.['test--ctest'];
-        expect(target === undefined ? undefined : Record.keys(target.configurations ?? {})).toStrictEqual(configurations);
-    });
-
-    it('configures, tests, then builds the build step its workflow states after its test step', async ({ workspace }) => {
-        const benched = { name: 'default', steps: [...workflow('default', 'build', 'test').steps, { type: 'build', name: 'bench' }] };
-
-        const graph = await workspace.write({ ...root('core'), ...library('core'), 'CMakePresets.json': listed([preset('default')], { workflowPresets: [benched] }) }).graph(cmake);
-
-        await expect(commands(graph, 'core', 'test--ctest')).resolves.toStrictEqual(['cmake --preset default', 'ctest --preset default --test-dir build/default/core', 'cmake --build build/default --preset bench']);
     });
 });

@@ -21,10 +21,6 @@
                 "inputs": [
                     "...",
                     "{workspaceRoot}/products/developer/nx/dotnet/analyzer/{*.cs,MsbuildAnalyzer.csproj,packages.lock.json}",
-                    "{workspaceRoot}/Directory.Build.{props,targets}",
-                    "{workspaceRoot}/.config/xcode.xcconfig",
-                    "{workspaceRoot}/{libs/dotnet,products/apps/rhino}/**/*.{props,targets}",
-                    "{workspaceRoot}/libs/dotnet/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj",
                     {
                         "fileset": "{workspaceRoot}/products/developer/nx/dotnet/analyzer/dist/*",
                         "includeIgnored": true
