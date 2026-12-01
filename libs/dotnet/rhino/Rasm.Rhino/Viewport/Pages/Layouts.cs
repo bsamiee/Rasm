@@ -16,13 +16,11 @@ namespace Rasm.Rhino.Viewport.Pages;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ValueObject<string>(EqualityComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads, ComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads)]
+[ValueObject<string>(SkipFactoryMethods = true, EqualityComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads, ComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads)]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
-[ValidationError<Fault<RhinoReason>>]
 public sealed partial class LayoutName {
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value) =>
-        validationError = string.IsNullOrWhiteSpace(value) ? Fault.Of(RhinoReason.Invalid, value) : null;
+    public static Fin<LayoutName> Validated(string value) => Fault.Unless(!string.IsNullOrWhiteSpace(value), RhinoReason.Invalid, value).Map(_ => new LayoutName(value));
 }
 
 public sealed record FrameStyle(LineGroup Lines, ComponentRef<Layer> Layer, ComponentRef<DimensionStyle> Lettering);
@@ -30,6 +28,8 @@ public sealed record FrameStyle(LineGroup Lines, ComponentRef<Layer> Layer, Comp
 public sealed record LayoutSheet(LayoutName Name, Sheet Sheet, Option<string> Description, Option<FrameStyle> Frame, Option<string> Printer);
 
 public sealed record LayoutGroup(LayoutName Name, Option<string> Description, Seq<LayoutName> Members);
+
+internal sealed record DrawnMark(Func<XxHash128, XxHash128> Fields, Option<double> PlotWeight, Func<Fin<GeometryBase>> Shape);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -65,17 +65,20 @@ public static class Layouts {
 
     public static IO<Unit> Title(RhinoDoc doc, RhinoPageView page, DraftingConvention convention, HashMap<TitleField, TitleSource> sources, HashMap<TitleField, string> entries) =>
         from block in IO.lift(TitleBlock.Validated(toSeq(sources.Filter(static source => source.Key.IsSome).Keys), convention.Revisions, entries))
-        from written in toSeq(sources.Filter((field, _) => entries.ContainsKey(field)).AsIterable()).TraverseM(entry => entry.Value.Switch(
-            (Doc: doc, Page: page, Text: block.Values.Find(entry.Key).Map(static value => value.Switch(
+        from written in toSeq(sources.Filter((field, _) => entries.ContainsKey(field)).AsIterable()).TraverseM(entry =>
+            Stored(doc, page, entry.Value, block.Values.Find(entry.Key).Map(static value => value.Switch(
                 text: static text => text.Value,
                 revision: static revision => revision.Index.ToString(),
-                date: static date => LocalDatePattern.Iso.Format(date.Day)))),
-            documentText: static (state, document) => IO.lift(() => KeyName.Validated(document.Stored))
-                .Bind(name => UserStrings.Write(state.Doc, new DocumentKey(name), state.Text)).Map(static _ => unit),
+                date: static date => LocalDatePattern.Iso.Format(date.Day))))).As()
+        select unit;
+
+    private static IO<Unit> Stored(RhinoDoc doc, RhinoPageView page, TitleSource source, Option<string> text) =>
+        source.Switch(
+            (Doc: doc, Page: page, Text: text),
+            documentText: static (state, document) => IO.lift(() => KeyName.Validated(document.Stored)).Bind(name => UserStrings.Write(state.Doc, new DocumentKey(name), state.Text)).Map(unit),
             layoutText: static (state, layout) => UserStrings.Write(state.Page.MainViewport, toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(Seq((layout.Stored, state.Text)))),
             pageName: static (_, _) => IO.pure(unit),
-            sheetFact: static (_, _) => IO.pure(unit))).As()
-        select unit;
+            sheetFact: static (_, _) => IO.pure(unit));
 
     public static IO<Seq<(TextFields.InstanceAttributeField Attribute, Option<TitleField> Field)>> TitleFields(InstanceDefinition block, HashMap<TitleField, TitleSource> sources) =>
         IO.lift(() => toHashMap<EqStringOrdinalIgnoreCase, string, TitleField>(toSeq(sources.AsIterable()).Choose(static entry => entry.Value.Key.Map(key => (key, entry.Key)))) switch {
@@ -100,8 +103,8 @@ public static class Layouts {
         from members in IO.lift(() => (Conversions.Unique(grouping.Members, identity),
                 grouping.Members.Traverse(name => Find(doc, name).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
             .Apply(static (_, pages) => pages).As())
-        from row in Rows.Find(doc.PageViewGroups, new ComponentRef<PageViewGroup>.ByName(grouping.Name))
-            | @catch(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Missing, _ => Add(doc, grouping.Name))
+        from found in IO.lift(() => Optional(doc.PageViewGroups.FindName(grouping.Name)).Filter(static row => !row.IsDeleted))
+        from row in found.Match(Some: IO.pure, None: () => Add(doc, grouping.Name))
         from described in IO.lift(() => grouping.Description.Iter(text => Update(row.Description, text, value => row.Description = value)))
         from left in IO.lift(() => toSeq(row.GetMembers().Except(members)).Iter(member => member.RemoveFromPageViewGroup(row.Index)))
         from placed in IO.lift(() => members.Iter((position, page) => Update(page.PageViewGroupSortIndex(row.Index), position, index => page.SetPageViewGroupSortIndex(row.Index, index))))
@@ -137,11 +140,11 @@ public static class Layouts {
         let positions = toHashMap(StandardName.Positions(sheets).Map(static sheet => (sheet.Sheet.RuntimeSerialNumber, (sheet.Ordinal, sheet.Count))))
         from written in Viewports.Pages(doc.Views.GetPageViews()).TraverseM(page =>
             from position in IO.pure(positions.Find(page.RuntimeSerialNumber))
-            from stored in UserStrings.Write(page.MainViewport, toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(Seq(
+            from stored in Seq(
                     (Field: TitleField.Iso7200.SegmentNumber, Text: position.Map(static at => at.Ordinal.ToString(CultureInfo.InvariantCulture))),
                     (Field: TitleField.Iso7200.SegmentCount, Text: position.Map(static at => at.Count.ToString(CultureInfo.InvariantCulture))))
-                .Choose(entry => sources.Find(entry.Field).Bind(static source => source.Key).Map(key => (key, entry.Text)))))
-            select stored).As()
+                .TraverseM(entry => sources.Find(entry.Field).Traverse(source => Stored(doc, page, source, entry.Text)).As()).As()
+            select unit).As()
         select unit;
 
     public static IO<Unit> NumberFollowsPages(NamingStandard grammar, HashMap<TitleField, TitleSource> sources) =>
@@ -184,7 +187,7 @@ public static class Layouts {
             .Iter(unused => doc.InstanceDefinitions.Delete(unused.Index, deleteReferences: false, quiet: true)))))
         select unit;
 
-    private static IO<int> Defined(RhinoDoc doc, string name, int layer, Seq<(Func<XxHash128, XxHash128> Fields, Option<double> PlotWeight, Func<Fin<GeometryBase>> Shape)> marks) =>
+    private static IO<int> Defined(RhinoDoc doc, string name, int layer, Seq<DrawnMark> marks) =>
         Optional(doc.InstanceDefinitions.Find(name)).Match(
             Some: static held => IO.pure(held.Index),
             None: (from shapes in marks.TraverseM(static mark => IO.lift(mark.Shape).Bind(static made => use(() => made))).As()
@@ -197,16 +200,17 @@ public static class Layouts {
                    }))
                    select index).Bracket());
 
-    private static Seq<(Func<XxHash128, XxHash128> Fields, Option<double> PlotWeight, Func<Fin<GeometryBase>> Shape)> Marks(RhinoDoc doc, FrameStyle style, DimensionStyle lettering, Sheet sheet) =>
+    private static Seq<DrawnMark> Marks(RhinoDoc doc, FrameStyle style, DimensionStyle lettering, Sheet sheet) =>
         sheet.Frame.Map(mark => mark.Switch(
             (Doc: doc, Style: style, Lettering: lettering),
             stroke: static (state, stroke) => (PlotWeight.Of(state.Style.Lines.Width(stroke.Weight)).ToHost(), stroke.Points.Map(point => Placed(state.Doc, point)).Strict()) switch {
-                var (plotted, points) => ((Func<XxHash128, XxHash128>)(stream => stream.Text(nameof(FrameMark.Stroke)).Number(plotted).Rows(points, static (held, point) => held.Number(point.X).Number(point.Y))),
-                    Some(plotted), (Func<Fin<GeometryBase>>)(() => new PolylineCurve(points))),
+                var (plotted, points) => new DrawnMark(
+                    stream => stream.Text(nameof(FrameMark.Stroke)).Number(plotted).Rows(points, static (held, point) => held.Number(point.X).Number(point.Y)), plotted, () => new PolylineCurve(points)),
             },
             label: static (state, label) => (Center: Placed(state.Doc, label.Center), Height: Quantities.As(label.Height, state.Doc.PageUnits)) switch {
-                var placed => (stream => stream.Text(nameof(FrameMark.Label)).Id(state.Lettering.Id).Number(placed.Height).Text(label.Text).Number(placed.Center.X).Number(placed.Center.Y),
-                    Option<double>.None,
+                var placed => new DrawnMark(
+                    stream => stream.Text(nameof(FrameMark.Label)).Id(state.Lettering.Id).Number(placed.Height).Text(label.Text).Number(placed.Center.X).Number(placed.Center.Y),
+                    None,
                     () => Conversions.Required(TextEntity.Create(label.Text, new Plane(placed.Center, Vector3d.XAxis, Vector3d.YAxis), state.Lettering, wrapped: false, rectWidth: 0, rotationRadians: 0))
                         .Map(entity => {
                             (entity.Justification, entity.TextHeight) = (TextJustification.MiddleCenter, placed.Height);

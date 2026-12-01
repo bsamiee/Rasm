@@ -120,6 +120,7 @@ public static class Details {
         select moved.Flatten();
 
     private static Seq<(Guid Id, Vector3d Offset)> Spaced(PaperAxis axis, BoundingBox region, Seq<(Guid Id, BoundingBox Frame)> rows) =>
-        fun((Vector3d gap) => rows.Zip(rows.Scan(gap, (start, row) => start + axis.Along(row.Frame.Diagonal) + gap), (row, start) => (row.Id, Offset: axis.Along(region.Min - row.Frame.Min) + start)))(
-            rows.Fold(axis.Along(region.Diagonal), (free, row) => free - axis.Along(row.Frame.Diagonal)) / (rows.Count + 1));
+        (rows.Fold(axis.Along(region.Diagonal), (free, row) => free - axis.Along(row.Frame.Diagonal)) / (rows.Count + 1)) switch {
+            var gap => rows.Zip(rows.Scan(gap, (start, row) => start + axis.Along(row.Frame.Diagonal) + gap), (row, start) => (row.Id, Offset: axis.Along(region.Min - row.Frame.Min) + start)),
+        };
 }

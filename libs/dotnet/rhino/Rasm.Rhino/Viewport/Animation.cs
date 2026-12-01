@@ -59,6 +59,9 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, string Vi
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Animations {
+
+    // --- [DOCUMENTS]
+
     public static IO<Option<AnimationSequence>> Read(RhinoDoc doc) =>
         use(Products.Of(() => doc.AnimationProperties)).Bind(static held => IO.lift(Kind(held).Bind(found => found.Traverse(kind => Sequence(held, kind)).As()))).Bracket();
 
@@ -69,11 +72,9 @@ public static class Animations {
             sequence.Output.Iter(output => (held.FolderName, held.FileExtension, held.AnimationName) = (output.Folder, ((string)output.Extension).TrimStart(FileExtension.Mark), output.Name));
             sequence.Kind.Switch(
                 held,
-                turntable: static (target, orbit) => (target.CaptureType, (target.CameraPathId, target.CameraPoints), (target.TargetPathId, target.TargetPoints)) =
-                    (AnimationProperties.CaptureTypes.Turntable, new AnimationPath.FromPoints(orbit.Camera).Stored, new AnimationPath.FromPoints(orbit.Target).Stored),
-                cameraAndTarget: static (target, paths) => (target.CaptureType, (target.CameraPathId, target.CameraPoints), (target.TargetPathId, target.TargetPoints)) =
-                    (AnimationProperties.CaptureTypes.Path, paths.Camera.Stored, paths.Target.Stored),
-                flythrough: static (target, flight) => (target.CaptureType, (target.CameraPathId, target.CameraPoints)) = (AnimationProperties.CaptureTypes.Flythrough, flight.Path.Stored),
+                turntable: static (target, orbit) => Placed(target, AnimationProperties.CaptureTypes.Turntable, new AnimationPath.FromPoints(orbit.Camera), new AnimationPath.FromPoints(orbit.Target)),
+                cameraAndTarget: static (target, paths) => Placed(target, AnimationProperties.CaptureTypes.Path, paths.Camera, paths.Target),
+                flythrough: static (target, flight) => Placed(target, AnimationProperties.CaptureTypes.Flythrough, flight.Path, None),
                 sun: static (target, sun) => {
                     (target.Latitude, target.Longitude, target.NorthAngle) = (sun.Place.Latitude.Degrees.ToDouble(), sun.Place.Longitude.Degrees.ToDouble(), sun.North.Degrees.ToDouble());
                     sun.Window.Write(target);
@@ -86,6 +87,13 @@ public static class Animations {
             held.DisplayMode = target;
             doc.AnimationProperties = held;
         }))).Bracket();
+
+    // --- [PROPERTIES]
+
+    private static void Placed(AnimationProperties held, AnimationProperties.CaptureTypes type, AnimationPath camera, Option<AnimationPath> target) {
+        (held.CaptureType, (held.CameraPathId, held.CameraPoints)) = (type, camera.Stored);
+        target.Iter(path => (held.TargetPathId, held.TargetPoints) = path.Stored);
+    }
 
     private static Fin<Option<AnimationKind>> Kind(AnimationProperties held) =>
         held.CaptureType switch {
@@ -103,7 +111,7 @@ public static class Animations {
                     .Apply(static (existing, dotted, stem) => new AnimationOutput(existing, dotted, stem))
                     .As()).As(),
          toSeq(AnimationQuality.Items).Find(quality => (quality.RenderFull, quality.RenderPreview) == (held.RenderFull, held.RenderPreview))
-             .ToFin(Fault.Of(RhinoReason.Missing, $"animation capture (full, preview) = ({held.RenderFull}, {held.RenderPreview})")))
+             .ToFin(Fault.Of(RhinoReason.Missing, (typeof(AnimationQuality), held.RenderFull, held.RenderPreview))))
             .Apply((output, quality) => new AnimationSequence(kind, held.FrameCount, held.ViewportName, Conversions.Present(held.DisplayMode), output, quality))
             .As();
 }
