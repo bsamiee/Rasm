@@ -29,7 +29,7 @@ Acquisitions follow Blender dependency order and releases reverse it, an attachm
 |  [02]   | Parent panel    | Panel naming it in `bl_parent_id`                        | `RuntimeError` at registration                |
 |  [03]   | Operator        | Keymap item calling it                                   | Item property writes raising `AttributeError` |
 
-`Registration` acquires an extension's rows in that order whatever order they hold: groups before the attachments and operators naming them, operators before the keymap items calling them, each panel after its `bl_parent_id` panel. Each release joins one stack, `unregister` closing it in reverse. Rows sit in an extension module, the package `__init__.py` re-exporting `register` and `unregister`, and a class registered outside `Registration` takes the bare `bpy.props` annotation `register_class` reads:
+`register` acquires in that order: groups before the attachments and operators naming them, operators before the keymap items calling them, each panel after its `bl_parent_id` panel. Each release joins one stack, `unregister` closing it in reverse. Acquisitions sit in an extension module, the package `__init__.py` re-exporting `register` and `unregister`:
 
 ```python
 class Settings(bpy.types.PropertyGroup):
@@ -38,30 +38,54 @@ class Settings(bpy.types.PropertyGroup):
     amount: Annotated[int, bpy.props.IntProperty(name="Amount", min=1, default=1)]
 
 
-@Operator.of(Settings, options=frozenset({"UNDO", "INTERNAL"}))
-def run_item(call: Call[Settings]) -> Outcome[Answer]:
+class RunItem(bpy.types.Operator):
     """Run the item by its amount."""
-    return Ok(Done(notes=(("INFO", f"Ran {call.properties.amount} times"),)))
+
+    bl_idname = "object.run_item"
+    bl_label = "Run Item"
+
+    amount: Annotated[int, bpy.props.IntProperty(name="Amount", min=1, default=1)]
+
+    @override
+    def execute(self, context: bpy.types.Context) -> Returns:
+        self.report({"INFO"}, f"Ran {self.amount} times")
+        return {"FINISHED"}
 
 
-_REGISTRATION = Registration(
-    __name__.rpartition(".")[0],
-    (
-        Keymap(keymap="Object Mode", bindings=((Chord(type="J", ctrl=1), Placement(run_item, {"amount": 2})),)),
-        Attachment(key="item", form=Settings, owner=bpy.types.Scene),
-        Handler(handlers=bpy.app.handlers.load_post, body=loaded),
-    ),
-)
-register, unregister = _REGISTRATION.register, _REGISTRATION.unregister
+HELD = ExitStack()
+
+
+def registered(stack: ExitStack, form: type, /, **namespace: object) -> type:
+    kind = type(form.__name__, (form,), {"__annotations__": annotated(form), **namespace})
+    bpy.utils.register_class(kind)
+    stack.callback(bpy.utils.unregister_class, kind)
+    return kind
+
+
+def register() -> None:
+    with ExitStack() as stack:
+        setattr(bpy.types.Scene, "<id>_item", bpy.props.PointerProperty(type=registered(stack, Settings)))
+        stack.callback(delattr, bpy.types.Scene, "<id>_item")
+        operator = registered(stack, RunItem, bl_options={"UNDO", "INTERNAL"})
+        for addon in option.of_optional(bpy.context.window_manager).bind(lambda manager: option.of_optional(manager.keyconfigs.addon)).to_list():
+            keymap = addon.keymaps.new(name="Object Mode")
+            stack.callback(keymap.keymap_items.remove, keymap.keymap_items.new(operator.bl_idname, type="J", value="PRESS", ctrl=1))
+        bpy.app.handlers.load_post.append(loaded)
+        stack.callback(bpy.app.handlers.load_post.remove, loaded)
+        HELD.push(stack.pop_all())
+
+
+def unregister() -> None:
+    HELD.close()
 ```
 
-`Placement` registers `run_item` before the `J` item calling it, and `Attachment` registers `Settings` before pointing `Scene.<id>_item` at it. `loaded` is a `load_post` body returning `Outcome[None]`. A refused row releases every earlier acquisition, and `register` raises one `RuntimeError` listing the faults.
+`register` acquires `Settings` before pointing `Scene.<id>_item` at it and `RunItem` before the `J` item calling it, and `loaded` is a `persistent` `load_post` handler. A raise inside the `with` block leaves the stack unpopped, releasing every earlier acquisition before the raise reaches Blender.
 
 Attachments:
-- `Attachment(key=<key>, form=<group>, owner=<host type>)` points `<owner>.<id>_<key>` at its form group, `delattr` releasing it
+- `setattr(<host type>, "<id>_<key>", bpy.props.PointerProperty(type=<group>))` attaches a registered group, `delattr` releasing it
 - Group storage on an ID starts at its first read, saves with files, and outlives a release, reading back once the group attaches again
 - Static RNA members (`render`, `frame_current`) refuse an attachment with `ValueError`, and `name`, RNA functions, and `bl_rna` take a shadowing one
-- Second native attachments under one name replace the first with no raise, and `Attachment` refuses a held name with a `TAKEN` fault
+- Second attachments under one name replace the first with no raise, and a name `<host type>.bl_rna.properties` lists belongs to another extension
 
 ## [02]-[CLASSES]
 
@@ -158,7 +182,7 @@ def manual(root: str, classes: Iterable[type[Struct]], /) -> tuple[str, tuple[tu
     )
 ```
 
-`register_manual_map` and `unregister_manual_map` take one held `partial(manual, "<url>", <classes>)`, called at each lookup. `Registration` registers its own map over the manifest `website`.
+`register_manual_map` and `unregister_manual_map` take one held `partial(manual, "<url>", <classes>)`, called at each lookup.
 
 ## [07]-[IDENTITY]
 

@@ -349,7 +349,7 @@ class LightEnergy(bpy.types.GizmoGroup):
     @override
     def setup(self, context: bpy.types.Context) -> None:
         arrow = self.gizmos.new("GIZMO_GT_arrow_3d")
-        for ui in root_in(bpy.types.Preferences, context).map(lambda preferences: preferences.themes[0].user_interface).to_list():
+        for ui in option.of_optional(context.preferences).map(lambda preferences: preferences.themes[0].user_interface).to_list():
             arrow.color, arrow.color_highlight = ui.gizmo_primary, ui.gizmo_hi
         arrow.use_draw_value = True
 

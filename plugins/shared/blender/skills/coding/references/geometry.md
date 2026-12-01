@@ -158,13 +158,17 @@ Keys replace a channel's keys through one `keyframe_points.add(count)`, `foreach
 
 ```python
 def keyed(action: bpy.types.Action, owner: bpy.types.ID, path: str, points: NDArray[np.float32], interpolation: "rna_enums.BeztripleInterpolationModeItems", /, *, index: int = 0) -> Result[bpy.types.FCurve, RuntimeError]:
-    modes = Descriptor.of(bpy.types.Keyframe, ("interpolation",), bpy.types.EnumProperty).prop
+    match bpy.types.Keyframe.bl_rna.properties["interpolation"]:
+        case bpy.types.EnumProperty(enum_items=modes):
+            mode = modes[interpolation].value
+        case described:
+            raise TypeError(described)
 
     def filled(curve: bpy.types.FCurve) -> bpy.types.FCurve:
         curve.keyframe_points.clear()
         curve.keyframe_points.add(len(points))
         curve.keyframe_points.foreach_set("co", points.reshape(-1))
-        curve.keyframe_points.foreach_set("interpolation", np.full(len(points), modes.enum_items[interpolation].value, np.int32))
+        curve.keyframe_points.foreach_set("interpolation", np.full(len(points), mode, np.int32))
         curve.update()
         return curve
 

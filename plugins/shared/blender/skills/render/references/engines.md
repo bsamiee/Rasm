@@ -13,7 +13,7 @@ Engine classes subclass `bpy.types.RenderEngine`, and code selects one through `
 
 Final renders construct the class twice per frame and keep one instance across that frame's view layers, `render.use_persistent_data` or `bl_use_gpu_context` keeping it across frames. `__init__(self, *args, **kwargs)` calls `super().__init__(*args, **kwargs)` and acquires nothing, and `update` acquires render state and holds it on `self`.
 
-Built-in property panels poll `context.engine in cls.COMPAT_ENGINES`. `COMPAT_ENGINES` is optional class metadata; missing attributes raise `AttributeError`. Registration adds engine names to sets holding a reference engine; cleanup discards added names from the held sets.
+Built-in property panels poll `context.engine in cls.COMPAT_ENGINES`. `COMPAT_ENGINES` is optional class metadata; missing attributes raise `AttributeError`. Engines join built-in panels by adding their `bl_idname` to each `COMPAT_ENGINES` set holding a reference engine, and unregistration discards the names they added.
 
 `bpy.types.HydraRenderEngine` syncs, renders, and draws the viewport itself, and engines over a USD Hydra render delegate subclass it:
 - `bl_delegate_id` names an `HdRendererPlugin` type, Blender holding `HdStormRendererPlugin` alone

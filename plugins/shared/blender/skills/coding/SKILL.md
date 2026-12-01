@@ -197,7 +197,7 @@ def copied(owner: type[Struct], member: str, /, *, update: Callable[[bpy.types.P
 
 
 def retagged(self: bpy.types.PropertyGroup, _context: bpy.types.Context, /) -> None:
-    for owner in id_data(bpy.types.ID, self).to_list():
+    for owner in option.of_optional(self.id_data).to_list():
         owner.update_tag()
 
 
