@@ -114,7 +114,7 @@ auto edit_values(const CRhinoDoc& document, const grips::ListAccess& shown, std:
         const RasmRhinoFormat& format = list.rows.formats[list.rows.components[component].format];
         ON_wString text = display::format(list, format, list.values[component].current, held_document);
         const CRhinoCommand::result got = RhinoGetString(static_cast<const wchar_t*>(prompt), FALSE, text);
-        const std::expected<double, input::Unparsed> parsed = got == CRhinoCommand::success ? input::parse(list, format, text, held_document) : std::unexpected{input::Unparsed::Invalid};
+        const std::expected<double, input::ParseError> parsed = got == CRhinoCommand::success ? input::parse(list, format, text, held_document) : std::unexpected{input::ParseError::Invalid};
         if (!parsed || !input::apply_move(list, held, component, input::typed_value(format, *parsed), now)) {
             input::cancel(list, std::move(held), now);
             return got == CRhinoCommand::success ? CRhinoCommand::failure : got;

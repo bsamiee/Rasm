@@ -26,7 +26,7 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-using Showing = auto (Host::*)(const CRhinoViewport&) const -> bool;
+using HostQuery = auto (Host::*)(const CRhinoViewport&) const -> bool;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ struct DrawChannel {
 
 struct BoundsChannel {
     UINT channel;
-    Showing shows;
+    HostQuery shows;
 };
 
 struct Lighting {

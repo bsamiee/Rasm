@@ -133,7 +133,7 @@ auto sibling_of(const display::List& list, std::uint32_t part, double steps) -> 
     return next >= 0 && next < std::ssize(siblings) ? std::optional{siblings[static_cast<std::size_t>(next)]} : std::nullopt;
 }
 
-auto relist(display::List& list, display::Clock::time_point now, auto change) -> void {
+auto update_interaction(display::List& list, display::Clock::time_point now, auto change) -> void {
     display::Interaction next = list.interaction;
     std::invoke(change, next);
     const auto pressed = [](const display::Press& press) { return press.part; };
@@ -150,7 +150,7 @@ auto mark_hover(const Overlay& overlay, std::span<const Target> targets, std::op
             const std::optional<std::uint32_t> prior = list->interaction.hovered;
             const bool owned = prior.transform([&](std::uint32_t part) { return owns(list->rows, target, part); }).value_or(false);
             const std::optional<std::uint32_t> hovered = hit && rhino::same(hit->list, target.list) ? std::optional{hit->part} : owned ? std::nullopt : prior;
-            relist(*list, now, [&](display::Interaction& next) {
+            update_interaction(*list, now, [&](display::Interaction& next) {
                 next.hovered = hovered;
                 next.modifiers = held;
             });
@@ -161,7 +161,7 @@ auto mark_hover(const Overlay& overlay, std::span<const Target> targets, std::op
 auto blur(const Overlay& overlay, std::span<const Target> targets, display::Clock::time_point now) -> void {
     for (const Target& target : targets) {
         if (const std::shared_ptr<display::List> list = overlay.list_of(target.list)) {
-            relist(*list, now, [](display::Interaction& next) { next.focused.reset(); });
+            update_interaction(*list, now, [](display::Interaction& next) { next.focused.reset(); });
         }
     }
 }
@@ -487,7 +487,8 @@ auto DefinedUserInterfaceObject<Base>::take(CRhinoDoc& document, Part part, Focu
     }
     for (const RasmRhinoHandle handle : overlay->lists) {
         if (const std::shared_ptr<display::List> list = overlay->list_of(handle)) {
-            relist(*list, now, [&](display::Interaction& next) { next.focused = rhino::same(handle, part.list) && reason != FocusReason::Pointer ? std::optional{part.part} : std::nullopt; });
+            update_interaction(
+                *list, now, [&](display::Interaction& next) { next.focused = rhino::same(handle, part.list) && reason != FocusReason::Pointer ? std::optional{part.part} : std::nullopt; });
         }
     }
     overlay->focus = Focus{.part = part, .reason = reason};
@@ -545,7 +546,7 @@ auto DefinedUserInterfaceObject<Base>::OnMouseDown(const CRhinoMouseEventArgs& m
     case RasmRhinoInputKindPress:
     case RasmRhinoInputKindChoose:
         overlay->gesture = Pressing{.part = *hit};
-        relist(*list, now, [&](display::Interaction& next) { next.pressed = display::Press{.part = hit->part, .faulted = false}; });
+        update_interaction(*list, now, [&](display::Interaction& next) { next.pressed = display::Press{.part = hit->part, .faulted = false}; });
         this->SetMouseCapture(document);
         return;
     case RasmRhinoInputKindHold:
@@ -627,7 +628,7 @@ auto DefinedUserInterfaceObject<Base>::OnMouseUp(const CRhinoMouseEventArgs& mou
             if (list == nullptr) {
                 return;
             }
-            relist(*list, now, [](display::Interaction& next) { next.pressed.reset(); });
+            update_interaction(*list, now, [](display::Interaction& next) { next.pressed.reset(); });
             const RasmRhinoInput& input = list->rows.parts[pressing.part.part].input;
             if (hit && same(*hit, pressing.part) && input.kind == RasmRhinoInputKindPress) {
                 raise(*overlay, mouse, pressing.part.list, input.edit, {});

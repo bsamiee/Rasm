@@ -1073,23 +1073,23 @@ auto angle_unit_of(const RasmRhinoFormat& format) -> ON::AngleUnitSystem {
 }
 
 template <std::invocable<const wchar_t*, int, ON_ParseSettings*, double*> Parser>
-auto parse_with(const ON_wString& text, Parser parser) -> std::expected<double, Unparsed> {
+auto parse_with(const ON_wString& text, Parser parser) -> std::expected<double, ParseError> {
     ON_ParseSettings results = ON_ParseSettings::FalseSettings;
     double value = ON_UNSET_VALUE;
     const int length = text.Length();
     const int count = length == 0 ? 0 : std::invoke(parser, text.Array(), length, &results, &value);
-    return results.ParseDivideByZeroError()                                                               ? std::unexpected{Unparsed::DivideByZero}
-           : results.ParseOverflowError()                                                                 ? std::unexpected{Unparsed::Overflow}
-           : results.ParseInvalidExpressionError() || count <= 0 || count != length || !ON_IsValid(value) ? std::unexpected{Unparsed::Invalid}
-                                                                                                          : std::expected<double, Unparsed>{value};
+    return results.ParseDivideByZeroError()                                                               ? std::unexpected{ParseError::DivideByZero}
+           : results.ParseOverflowError()                                                                 ? std::unexpected{ParseError::Overflow}
+           : results.ParseInvalidExpressionError() || count <= 0 || count != length || !ON_IsValid(value) ? std::unexpected{ParseError::Invalid}
+                                                                                                          : std::expected<double, ParseError>{value};
 }
 
-auto number_of(const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, Unparsed> {
+auto number_of(const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, ParseError> {
     return parse_with(text,
                       [&settings](const wchar_t* characters, int count, ON_ParseSettings* results, double* value) { return ON_ParseNumberExpression(characters, count, settings, results, value); });
 }
 
-auto split_of(const display::List& list, const RasmRhinoFormat& format, const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, Unparsed> {
+auto split_of(const display::List& list, const RasmRhinoFormat& format, const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, ParseError> {
     const std::span<const RasmRhinoPiece> pieces = display::slice(list.rows.pieces, format.pieces);
     const auto separated = [&] -> std::optional<std::vector<ON_wString>> {
         std::vector<ON_wString> segments;
@@ -1110,8 +1110,8 @@ auto split_of(const display::List& list, const RasmRhinoFormat& format, const ON
         return number_of(text, settings);
     }
     return std::ranges::fold_left(*separated,
-                                  std::expected<std::vector<double>, Unparsed>{std::vector<double>{}},
-                                  [&settings](std::expected<std::vector<double>, Unparsed> numbers, const ON_wString& segment) {
+                                  std::expected<std::vector<double>, ParseError>{std::vector<double>{}},
+                                  [&settings](std::expected<std::vector<double>, ParseError> numbers, const ON_wString& segment) {
                                       return std::move(numbers).and_then([&](std::vector<double> held) {
                                           return number_of(segment, settings).transform([&held](double part) {
                                               held.push_back(part);
@@ -1119,21 +1119,21 @@ auto split_of(const display::List& list, const RasmRhinoFormat& format, const ON
                                           });
                                       });
                                   })
-        .and_then([&pieces, &text](std::vector<double> numbers) -> std::expected<double, Unparsed> {
+        .and_then([&pieces, &text](std::vector<double> numbers) -> std::expected<double, ParseError> {
             const bool negative = text[0] == static_cast<wchar_t>(ON_UnicodeCodePoint::ON_HyphenMinus);
             const double magnitude = std::ranges::fold_left(std::views::zip(pieces, numbers | std::views::drop(1)), std::fabs(numbers.front()), [](double held, const auto& pair) {
                 const auto& [piece, part] = pair;
                 return (held * piece.radix) + part;
             });
-            return std::ranges::all_of(numbers | std::views::drop(1), [](double part) { return part >= 0.0; }) ? std::expected<double, Unparsed>{negative ? -magnitude : magnitude}
-                                                                                                               : std::unexpected{Unparsed::Invalid};
+            return std::ranges::all_of(numbers | std::views::drop(1), [](double part) { return part >= 0.0; }) ? std::expected<double, ParseError>{negative ? -magnitude : magnitude}
+                                                                                                               : std::unexpected{ParseError::Invalid};
         });
 }
 
-auto item_of(const display::List& list, const RasmRhinoFormat& format, const ON_wString& text) -> std::expected<double, Unparsed> {
+auto item_of(const display::List& list, const RasmRhinoFormat& format, const ON_wString& text) -> std::expected<double, ParseError> {
     const std::span<const RasmRhinoRange> items = display::slice(list.rows.texts, format.items);
     const auto found = std::ranges::find_if(items, [&](RasmRhinoRange item) { return ON_wString::EqualOrdinal(display::text_of(list.rows, item), text, true); });
-    return found == items.end() ? std::unexpected{Unparsed::Invalid} : std::expected<double, Unparsed>{static_cast<double>(std::ranges::distance(items.begin(), found))};
+    return found == items.end() ? std::unexpected{ParseError::Invalid} : std::expected<double, ParseError>{static_cast<double>(std::ranges::distance(items.begin(), found))};
 }
 
 }
@@ -1277,7 +1277,7 @@ auto rest_of(const display::List& list, std::uint32_t component) -> std::optiona
 
 // --- [TEXT]
 
-auto parse(const display::List& list, const RasmRhinoFormat& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, Unparsed> {
+auto parse(const display::List& list, const RasmRhinoFormat& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, ParseError> {
     const ON_UnitSystem& units = document ? document->Properties().ModelUnitsAndTolerances().m_unit_system : ON_3dmUnitsAndTolerances::Millimeters.m_unit_system;
     const ON_ParseSettings settings{units, angle_unit_of(format), RhinoApp().AppSettings().AppearanceSettings().m_language_identifier};
     ON_wString trimmed{text};

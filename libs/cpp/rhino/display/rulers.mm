@@ -49,7 +49,7 @@ struct Track {
     bool closed;
 };
 
-struct Across {
+struct RulerFrame {
     ON_3dPoint point;
     ON_3dPoint screen;
     ON_3dVector facing;
@@ -80,7 +80,7 @@ struct Rank {
     double spacing;
 };
 
-struct Ruling {
+struct RulerContext {
     std::reference_wrapper<const List> list;
     std::reference_wrapper<const Track> track;
     std::reference_wrapper<const View> view;
@@ -376,66 +376,66 @@ auto is_crowded(std::span<const ON_2dPoint> screen, std::size_t index, double le
     return (index > 0U && close(index - 1U)) || close(index + 1U);
 }
 
-auto rank_of(const Ruling& ruling, const RasmRhinoGraduation& graduation, std::span<const double> marked) -> std::optional<Rank> {
+auto rank_of(const RulerContext& context, const RasmRhinoGraduation& graduation, std::span<const double> marked) -> std::optional<Rank> {
     const bool regular = graduation.marks.count == 0U;
     const double step = graduation.step;
-    const double first = regular ? std::ceil((ruling.visible.Min() / step) - ON_SQRT_EPSILON) : 0.0;
-    const double count = regular ? std::floor((ruling.visible.Max() / step) + ON_SQRT_EPSILON) - first + 1.0
-                                 : static_cast<double>(std::ranges::count_if(marked, [&ruling](double mark) { return ruling.visible.Includes(mark); }));
-    if (!(count <= ruling.cap)) {
+    const double first = regular ? std::ceil((context.visible.Min() / step) - ON_SQRT_EPSILON) : 0.0;
+    const double count = regular ? std::floor((context.visible.Max() / step) + ON_SQRT_EPSILON) - first + 1.0
+                                 : static_cast<double>(std::ranges::count_if(marked, [&context](double mark) { return context.visible.Includes(mark); }));
+    if (!(count <= context.cap)) {
         return std::nullopt;
     }
     std::vector<std::array<double, 2>> majors =
         regular ? std::views::indices(static_cast<std::size_t>(std::max(count, 0.0))) | std::views::transform([&](std::size_t index) {
                       const double value = (first + static_cast<double>(index)) * step;
-                      return std::array{value, std::round((value - ruling.track.get().start) / step)};
+                      return std::array{value, std::round((value - context.track.get().start) / step)};
                   }) | std::ranges::to<std::vector>()
-                : std::views::zip(std::views::indices(marked.size()), marked) | std::views::filter([&ruling](const auto& mark) { return ruling.visible.Includes(std::get<1>(mark)); })
+                : std::views::zip(std::views::indices(marked.size()), marked) | std::views::filter([&context](const auto& mark) { return context.visible.Includes(std::get<1>(mark)); })
                       | std::views::transform([](const auto& mark) { return std::array{std::get<1>(mark), static_cast<double>(std::get<0>(mark))}; }) | std::ranges::to<std::vector>();
     std::ranges::sort(majors, {}, [](const std::array<double, 2>& major) { return major[0]; });
     const double opening = majors.empty() ? 0.0 : majors.front()[0];
-    std::erase_if(majors, [&](const std::array<double, 2>& major) { return !within_turn(ruling.track, opening, major[0]); });
+    std::erase_if(majors, [&](const std::array<double, 2>& major) { return !within_turn(context.track, opening, major[0]); });
     std::vector<double> values = majors | std::views::transform([](const std::array<double, 2>& major) { return major[0]; }) | std::ranges::to<std::vector>();
-    std::vector<double> parameters = parameters_of(ruling.track, values);
+    std::vector<double> parameters = parameters_of(context.track, values);
     std::vector<ON_2dPoint> screen =
-        points_at(ruling.track, parameters) | std::views::transform([&ruling](const ON_3dPoint& point) { return flat_of(ruling.view, point); }) | std::ranges::to<std::vector>();
+        points_at(context.track, parameters) | std::views::transform([&context](const ON_3dPoint& point) { return flat_of(context.view, point); }) | std::ranges::to<std::vector>();
     const auto label = [&](const std::array<double, 2>& major) {
-        return measure(tick_label_of(ruling.list, graduation, major[0], major[1], ruling.document), ruling.font, ruling.height, ruling.tracking, ruling.flags);
+        return measure(tick_label_of(context.list, graduation, major[0], major[1], context.document), context.font, context.height, context.tracking, context.flags);
     };
-    std::vector<Run> runs = has_flag(ruling.ruler.get().flags, RasmRhinoRulerFlagBitsLabels) ? majors | std::views::transform(label) | std::ranges::to<std::vector>() : std::vector<Run>{};
-    const double spacing =
-        runs.empty() ? ruling.spacing
-                     : std::max(ruling.spacing, std::ranges::fold_left(runs, 0.0, [](double held, const Run& run) { return std::max(held, run.max.x - run.min.x); }) + (label_clearance * ruling.dpi));
+    std::vector<Run> runs = has_flag(context.ruler.get().flags, RasmRhinoRulerFlagBitsLabels) ? majors | std::views::transform(label) | std::ranges::to<std::vector>() : std::vector<Run>{};
+    const double spacing = runs.empty() ? context.spacing : std::max(context.spacing, std::ranges::fold_left(runs, 0.0, [](double held, const Run& run) {
+                                                                                          return std::max(held, run.max.x - run.min.x);
+                                                                                      }) + (label_clearance * context.dpi));
     return Rank{.graduation = graduation, .values = std::move(values), .parameters = std::move(parameters), .screen = std::move(screen), .runs = std::move(runs), .spacing = spacing};
 }
 
 // --- [TICKS]
 
-auto facing_of(const Ruling& ruling, double parameter, const ON_3dVector& tangent) -> ON_3dVector {
-    return ruling.plane                                                            ? direction_of(ON_CrossProduct(ruling.plane->zaxis, tangent))
-           : has_flag(ruling.ruler.get().flags, RasmRhinoRulerFlagBitsFacesNormal) ? [&] {
+auto facing_of(const RulerContext& context, double parameter, const ON_3dVector& tangent) -> ON_3dVector {
+    return context.plane                                                            ? direction_of(ON_CrossProduct(context.plane->zaxis, tangent))
+           : has_flag(context.ruler.get().flags, RasmRhinoRulerFlagBitsFacesNormal) ? [&] {
                  ON_Plane frame;
-                 return ruling.track.get().curve.get().FrameAt(parameter, frame) ? direction_of(frame.yaxis) : ON_3dVector::ZeroVector;
+                 return context.track.get().curve.get().FrameAt(parameter, frame) ? direction_of(frame.yaxis) : ON_3dVector::ZeroVector;
              }()
-                                                                                   : ON_3dVector::ZeroVector;
+                                                                                    : ON_3dVector::ZeroVector;
 }
 
-auto across_of(const Ruling& ruling, double parameter) -> std::optional<Across> {
+auto across_of(const RulerContext& context, double parameter) -> std::optional<RulerFrame> {
     ON_3dPoint point;
     ON_3dVector tangent;
-    if (!std::isfinite(parameter) || !ruling.track.get().curve.get().EvTangent(parameter, point, tangent)) {
+    if (!std::isfinite(parameter) || !context.track.get().curve.get().EvTangent(parameter, point, tangent)) {
         return std::nullopt;
     }
-    return screen_of(ruling.view, point).and_then([&](const ON_3dPoint& screen) {
-        const double pixel = pixel_of(ruling.view, point, screen);
-        return screen_of(ruling.view, point + (tangent * pixel)).transform([&](const ON_3dPoint& ahead) {
+    return screen_of(context.view, point).and_then([&](const ON_3dPoint& screen) {
+        const double pixel = pixel_of(context.view, point, screen);
+        return screen_of(context.view, point + (tangent * pixel)).transform([&](const ON_3dPoint& ahead) {
             const ON_2dVector step{ahead.x - screen.x, ahead.y - screen.y};
             const double foreshortening = step.Length();
             const ON_2dVector along = foreshortening > ON_ZERO_TOLERANCE ? step / foreshortening : ON_2dVector{1.0, 0.0};
-            return Across{
+            return RulerFrame{
                 .point = point,
                 .screen = screen,
-                .facing = facing_of(ruling, parameter, tangent),
+                .facing = facing_of(context, parameter, tangent),
                 .along = along,
                 .left = ON_2dVector{along.y, -along.x},
                 .pixel = pixel,
@@ -445,15 +445,15 @@ auto across_of(const Ruling& ruling, double parameter) -> std::optional<Across> 
     });
 }
 
-auto reach_of(const Ruling& ruling, const Across& across, double side, double length) -> ON_3dPoint {
-    return across.facing.IsZero() ? local_of(ruling.view, ON_3dPoint{across.screen.x + (side * length * across.left.x), across.screen.y + (side * length * across.left.y), across.screen.z})
+auto reach_of(const RulerContext& context, const RulerFrame& across, double side, double length) -> ON_3dPoint {
+    return across.facing.IsZero() ? local_of(context.view, ON_3dPoint{across.screen.x + (side * length * across.left.x), across.screen.y + (side * length * across.left.y), across.screen.z})
                                   : across.point + (across.facing * (side * length * across.pixel));
 }
 
-auto normal_of(const Ruling& ruling, const Across& across, double side) -> ON_2dVector {
+auto normal_of(const RulerContext& context, const RulerFrame& across, double side) -> ON_2dVector {
     const ON_2dVector flat = across.left * side;
     return across.facing.IsZero() ? flat
-                                  : screen_of(ruling.view, across.point + (across.facing * (side * across.pixel)))
+                                  : screen_of(context.view, across.point + (across.facing * (side * across.pixel)))
                                         .and_then([&across](const ON_3dPoint& ahead) {
                                             ON_2dVector toward{ahead.x - across.screen.x, ahead.y - across.screen.y};
                                             return toward.Unitize() ? std::optional{toward} : std::nullopt;
@@ -461,7 +461,7 @@ auto normal_of(const Ruling& ruling, const Across& across, double side) -> ON_2d
                                         .value_or(flat);
 }
 
-auto mark_of(const Run& run, std::uint32_t index, double fade, const Across& across, const ON_2dVector& normal, double clearance, bool turns) -> Mark {
+auto mark_of(const Run& run, std::uint32_t index, double fade, const RulerFrame& across, const ON_2dVector& normal, double clearance, bool turns) -> Mark {
     const bool turned = turns && across.foreshortening >= turn_limit;
     const double heading = std::atan2(-across.along.y, across.along.x);
     const double angle = !turned ? 0.0 : heading > std::numbers::pi / 2.0 ? heading - std::numbers::pi : heading < -std::numbers::pi / 2.0 ? heading + std::numbers::pi : heading;
@@ -474,59 +474,59 @@ auto mark_of(const Run& run, std::uint32_t index, double fade, const Across& acr
     return Mark{.at = ON_2dPoint{across.screen.x + (normal.x * offset) - middle.x, across.screen.y + (normal.y * offset) - middle.y}, .angle = angle, .fade = fade, .run = index};
 }
 
-auto ticks_of(const Ruling& ruling, const Rank& rank) -> std::vector<Tick> {
+auto ticks_of(const RulerContext& context, const Rank& rank) -> std::vector<Tick> {
     const RasmRhinoGraduation& graduation = rank.graduation.get();
     const double step = graduation.step;
-    const double major = static_cast<double>(ruling.ruler.get().major) * ruling.dpi;
+    const double major = static_cast<double>(context.ruler.get().major) * context.dpi;
     const auto divisions = static_cast<double>(graduation.divisions);
-    const double first = std::floor(ruling.visible.Min() / step);
+    const double first = std::floor(context.visible.Min() / step);
     const std::vector<std::array<double, 2>> intervals =
         graduation.marks.count == 0U
-            ? std::views::indices(static_cast<std::size_t>(std::floor(ruling.visible.Max() / step) - first + 1.0))
+            ? std::views::indices(static_cast<std::size_t>(std::floor(context.visible.Max() / step) - first + 1.0))
                   | std::views::transform([first, step](std::size_t multiple) { return std::array{(first + static_cast<double>(multiple)) * step, step}; }) | std::ranges::to<std::vector>()
             : rank.values | std::views::pairwise | std::views::transform([](const auto& pair) { return std::array{std::get<0>(pair), std::get<1>(pair) - std::get<0>(pair)}; })
                   | std::ranges::to<std::vector>();
-    const double shortest = std::max(static_cast<double>(std::min(ruling.ruler.get().medium, ruling.ruler.get().minor)), 1.0) * ruling.dpi;
-    const bool room = static_cast<double>(intervals.size()) * std::max(divisions - 1.0, 0.0) * shortest <= ruling.length;
+    const double shortest = std::max(static_cast<double>(std::min(context.ruler.get().medium, context.ruler.get().minor)), 1.0) * context.dpi;
+    const bool room = static_cast<double>(intervals.size()) * std::max(divisions - 1.0, 0.0) * shortest <= context.length;
     std::vector<Tick> ticks = rank.values | std::views::transform([major](double value) { return Tick{.value = value, .length = major, .fixed = true}; }) | std::ranges::to<std::vector>();
-    ticks.append_range(std::array{ruling.drawn.Min(), ruling.drawn.Max()} | std::views::filter([&rank, &ruling](double end) {
-                           return ruling.visible.Includes(end) && std::ranges::none_of(rank.values, [end](double value) { return equal(value, end); });
+    ticks.append_range(std::array{context.drawn.Min(), context.drawn.Max()} | std::views::filter([&rank, &context](double end) {
+                           return context.visible.Includes(end) && std::ranges::none_of(rank.values, [end](double value) { return equal(value, end); });
                        })
                        | std::views::transform([major](double end) { return Tick{.value = end, .length = major, .fixed = true}; }));
     const std::vector<Tick> divided =
         !room ? std::vector<Tick>{}
               : intervals | std::views::transform([&](const std::array<double, 2>& interval) {
-                    return std::views::iota(1U, std::max(graduation.divisions, 1U)) | std::views::transform([&ruling, &graduation, divisions, interval](std::uint32_t part) {
+                    return std::views::iota(1U, std::max(graduation.divisions, 1U)) | std::views::transform([&context, &graduation, divisions, interval](std::uint32_t part) {
                                const bool medium = 2U * part == graduation.divisions;
                                return Tick{
                                    .value = interval[0] + (interval[1] * static_cast<double>(part) / divisions),
-                                   .length = static_cast<double>(medium ? ruling.ruler.get().medium : ruling.ruler.get().minor) * ruling.dpi,
+                                   .length = static_cast<double>(medium ? context.ruler.get().medium : context.ruler.get().minor) * context.dpi,
                                    .fixed = false,
                                };
                            });
                 }) | std::views::join
                     | std::views::filter(
-                        [&](const Tick& tick) { return ruling.visible.Includes(tick.value) && std::ranges::none_of(ticks, [&tick](const Tick& held) { return equal(held.value, tick.value); }); })
+                        [&](const Tick& tick) { return context.visible.Includes(tick.value) && std::ranges::none_of(ticks, [&tick](const Tick& held) { return equal(held.value, tick.value); }); })
                     | std::ranges::to<std::vector>();
     ticks.append_range(divided);
     std::ranges::sort(ticks, {}, &Tick::value);
     const double opening = ticks.empty() ? 0.0 : ticks.front().value;
-    std::erase_if(ticks, [&](const Tick& tick) { return !within_turn(ruling.track, opening, tick.value); });
+    std::erase_if(ticks, [&](const Tick& tick) { return !within_turn(context.track, opening, tick.value); });
     return ticks;
 }
 
-auto rule_ticks(const Ruling& ruling, const Rank& rank, Marks& marks) -> void {
-    const std::vector<Tick> ticks = ticks_of(ruling, rank);
+auto rule_ticks(const RulerContext& context, const Rank& rank, Marks& marks) -> void {
+    const std::vector<Tick> ticks = ticks_of(context, rank);
     const std::vector<double> values = ticks | std::views::transform(&Tick::value) | std::ranges::to<std::vector>();
-    const std::vector<std::optional<Across>> crossings =
-        parameters_of(ruling.track, values) | std::views::transform([&ruling](double parameter) { return across_of(ruling, parameter); }) | std::ranges::to<std::vector>();
-    const std::vector<ON_2dPoint> screen = crossings | std::views::transform([](const std::optional<Across>& across) {
-                                               return across.transform([](const Across& held) { return ON_2dPoint{held.screen.x, held.screen.y}; }).value_or(ON_2dPoint::UnsetPoint);
+    const std::vector<std::optional<RulerFrame>> crossings =
+        parameters_of(context.track, values) | std::views::transform([&context](double parameter) { return across_of(context, parameter); }) | std::ranges::to<std::vector>();
+    const std::vector<ON_2dPoint> screen = crossings | std::views::transform([](const std::optional<RulerFrame>& across) {
+                                               return across.transform([](const RulerFrame& held) { return ON_2dPoint{held.screen.x, held.screen.y}; }).value_or(ON_2dPoint::UnsetPoint);
                                            })
                                            | std::ranges::to<std::vector>();
     const std::array<std::optional<double>, 2> sides{
-        has_flag(ruling.ruler.get().flags, RasmRhinoRulerFlagBitsLeft) ? std::optional{1.0} : std::nullopt,
-        has_flag(ruling.ruler.get().flags, RasmRhinoRulerFlagBitsRight) ? std::optional{-1.0} : std::nullopt,
+        has_flag(context.ruler.get().flags, RasmRhinoRulerFlagBitsLeft) ? std::optional{1.0} : std::nullopt,
+        has_flag(context.ruler.get().flags, RasmRhinoRulerFlagBitsRight) ? std::optional{-1.0} : std::nullopt,
     };
     for (const auto [index, tick, across] : std::views::zip(std::views::indices(ticks.size()), ticks, crossings)) {
         if (!across || (!tick.fixed && is_crowded(screen, index, tick.length))) {
@@ -534,29 +534,29 @@ auto rule_ticks(const Ruling& ruling, const Rank& rank, Marks& marks) -> void {
         }
         for (const std::optional<double>& side : sides) {
             if (side) {
-                marks.lines.emplace_back(across->point, reach_of(ruling, *across, *side, tick.length));
+                marks.lines.emplace_back(across->point, reach_of(context, *across, *side, tick.length));
             }
         }
         marks.values.push_back(tick.value);
     }
 }
 
-auto rule_labels(const Ruling& ruling, const Rank& rank, bool emerging, std::span<const double> covered, Marks& marks) -> void {
-    const bool left = has_flag(ruling.ruler.get().flags, RasmRhinoRulerFlagBitsLeft);
-    const bool right = has_flag(ruling.ruler.get().flags, RasmRhinoRulerFlagBitsRight);
+auto rule_labels(const RulerContext& context, const Rank& rank, bool emerging, std::span<const double> covered, Marks& marks) -> void {
+    const bool left = has_flag(context.ruler.get().flags, RasmRhinoRulerFlagBitsLeft);
+    const bool right = has_flag(context.ruler.get().flags, RasmRhinoRulerFlagBitsRight);
     const double side = right && !left ? 1.0 : -1.0;
     const bool ticked = side < 0.0 ? right : left;
-    const double major = static_cast<double>(ruling.ruler.get().major) * ruling.dpi;
-    const bool turns = has_flag(ruling.ruler.get().flags, RasmRhinoRulerFlagBitsTurned);
+    const double major = static_cast<double>(context.ruler.get().major) * context.dpi;
+    const bool turns = has_flag(context.ruler.get().flags, RasmRhinoRulerFlagBitsTurned);
     for (const auto [index, value, parameter, run] : std::views::zip(std::views::indices(rank.values.size()), rank.values, rank.parameters, rank.runs)) {
-        const double fade = emerging ? fade_of(rank.screen, index, ruling.view.get().port, rank.spacing) : 1.0;
-        const bool shown = fade > 0.0 && inside(ruling.view.get().port, rank.screen[index]) && std::ranges::none_of(covered, [value](double held) { return equal(held, value); });
-        if (const std::optional<Across> across = shown ? across_of(ruling, parameter) : std::nullopt) {
-            const double tick = ticked ? screen_of(ruling.view, reach_of(ruling, *across, side, major))
+        const double fade = emerging ? fade_of(rank.screen, index, context.view.get().port, rank.spacing) : 1.0;
+        const bool shown = fade > 0.0 && inside(context.view.get().port, rank.screen[index]) && std::ranges::none_of(covered, [value](double held) { return equal(held, value); });
+        if (const std::optional<RulerFrame> across = shown ? across_of(context, parameter) : std::nullopt) {
+            const double tick = ticked ? screen_of(context.view, reach_of(context, *across, side, major))
                                              .transform([&across](const ON_3dPoint& end) { return std::hypot(end.x - across->screen.x, end.y - across->screen.y); })
                                              .value_or(0.0)
                                        : 0.0;
-            marks.labels.push_back(mark_of(run, static_cast<std::uint32_t>(marks.runs.size()), fade, *across, normal_of(ruling, *across, side), tick + ruling.gap, turns));
+            marks.labels.push_back(mark_of(run, static_cast<std::uint32_t>(marks.runs.size()), fade, *across, normal_of(context, *across, side), tick + context.gap, turns));
             marks.runs.push_back(run);
         }
     }
@@ -618,7 +618,7 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     const auto tail = static_cast<std::size_t>(std::lround(seen->Max() * static_cast<double>(cull_chords)));
     const double spacing = static_cast<double>(ruler.spacing) * evaluation.dpi;
     const double length = projected_length(view, std::span{chords}.subspan(lead, tail - lead + 1U));
-    const Ruling ruling{
+    const RulerContext context{
         .list = list,
         .track = *track,
         .view = view,
@@ -643,7 +643,7 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     std::optional<Rank> chosen;
     std::optional<Rank> finer;
     for (const auto [graduation, values] : std::views::zip(graduations, marked)) {
-        std::optional<Rank> rank = rank_of(ruling, graduation, values);
+        std::optional<Rank> rank = rank_of(context, graduation, values);
         if (rank && fits(rank->screen, view.port, rank->spacing)) {
             chosen = std::move(rank);
             break;
@@ -653,12 +653,12 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
         }
     }
     if (const std::optional<Rank>& ticked = chosen ? chosen : finer) {
-        rule_ticks(ruling, *ticked, marks);
+        rule_ticks(context, *ticked, marks);
     }
     if (chosen && has_flag(ruler.flags, RasmRhinoRulerFlagBitsLabels)) {
-        rule_labels(ruling, *chosen, false, {}, marks);
+        rule_labels(context, *chosen, false, {}, marks);
         if (finer) {
-            rule_labels(ruling, *finer, true, chosen->values, marks);
+            rule_labels(context, *finer, true, chosen->values, marks);
         }
     }
 }

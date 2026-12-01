@@ -20,7 +20,7 @@ namespace rasm::rhino::input {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Unparsed : std::uint8_t {
+enum class ParseError : std::uint8_t {
     Invalid,
     DivideByZero,
     Overflow,
@@ -208,7 +208,7 @@ auto rest_of(const display::List& list, std::uint32_t component) -> std::optiona
 
 // --- [TEXT]
 
-auto parse(const display::List& list, const RasmRhinoFormat& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, Unparsed>;
+auto parse(const display::List& list, const RasmRhinoFormat& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, ParseError>;
 
 auto typed_value(const RasmRhinoFormat& format, double number) -> double;
 

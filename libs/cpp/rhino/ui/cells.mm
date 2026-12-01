@@ -241,7 +241,7 @@ public:
                 }
                 const std::uint32_t component = list->rows.parts[typed.part.part].step.first;
                 const RasmRhinoFormat& format = list->rows.formats[list->rows.components[component].format];
-                const std::expected<double, input::Unparsed> parsed = input::parse(*list, format, Text(), *document);
+                const std::expected<double, input::ParseError> parsed = input::parse(*list, format, Text(), *document);
                 refused_ = !parsed;
                 if (parsed) {
                     commit(*overlay,
