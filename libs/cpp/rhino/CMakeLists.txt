@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 4.5)
 
-if(CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp OR CMAKE_DISABLE_FIND_PACKAGE_macos_sdk)
+if(CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp)
     return()
 endif()
 
@@ -17,7 +17,6 @@ project(
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 find_package(rhino_sdk_cpp REQUIRED)
-find_package(macos_sdk REQUIRED COMPONENTS Foundation Metal)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -29,7 +28,7 @@ file(GLOB faces CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "*/*.h"
 target_sources(rasm-rhino PRIVATE ${units})
 target_sources(rasm-rhino PRIVATE FILE_SET concepts TYPE HEADERS FILES ${concepts})
 target_sources(rasm-rhino PUBLIC FILE_SET HEADERS FILES ${faces})
-target_link_libraries(rasm-rhino PRIVATE rhino_sdk_cpp::RhCore rhino_sdk_cpp::RhMaterialEditor macos_sdk::Foundation macos_sdk::Metal)
+target_link_libraries(rasm-rhino PRIVATE rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenNURBS rhino_sdk_cpp::RhMaterialEditor)
 
 # --- [INSTALL] --------------------------------------------------------------------------
 

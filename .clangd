@@ -1,4 +1,4 @@
-# --- [COMPILE_DATABASE] -----------------------------------------------------------------
+# --- [COMPILE_FLAGS] --------------------------------------------------------------------
 
 If:
     PathMatch: [libs/cpp/.*, tests/libs/cpp/.*]
@@ -6,6 +6,11 @@ CompileFlags:
     CompilationDatabase: .artifacts/cmake/default
 ---
 If:
-    PathMatch: [libs/cpp/macos/.*, libs/cpp/rhino/.*]
+    PathMatch: libs/cpp/rhino/.*
 CompileFlags:
     CompilationDatabase: .artifacts/cmake/xcode
+---
+If:
+    PathMatch: libs/cpp/rhino/.*\.hpp
+CompileFlags:
+    Add: [-xobjective-c++-header]
