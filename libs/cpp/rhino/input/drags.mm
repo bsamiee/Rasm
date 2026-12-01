@@ -1,3 +1,5 @@
+#include "rhino/input/drags.hpp"
+
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSView.h>
@@ -27,7 +29,6 @@
 #include "rhino/display/drawing.h"
 #include "rhino/display/drawing.hpp"
 #include "rhino/display/state.hpp"
-#include "rhino/input/parameters.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/interop.hpp"

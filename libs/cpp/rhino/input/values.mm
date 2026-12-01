@@ -1,5 +1,3 @@
-#include "rhino/input/parameters.hpp"
-
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSHapticFeedback.h>
 
@@ -21,6 +19,7 @@
 
 #include "rhino/display/drawing.h"
 #include "rhino/display/drawing.hpp"
+#include "rhino/input/drags.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/interop.hpp"
 #include "rhino/runtime/status.hpp"

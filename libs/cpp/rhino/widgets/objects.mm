@@ -22,7 +22,7 @@
 #include "rhino/display/drawing.hpp"
 #include "rhino/display/state.hpp"
 #include "rhino/grips/state.hpp"
-#include "rhino/input/parameters.hpp"
+#include "rhino/input/drags.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/interop.hpp"
