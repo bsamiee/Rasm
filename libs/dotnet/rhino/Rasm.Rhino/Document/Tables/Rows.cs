@@ -105,6 +105,16 @@ public sealed partial class Prune {
 // --- [TABLES] --------------------------------------------------------------------------
 
 public static class TableKinds {
+    public static TableKind<SectionStyle> SectionStyles { get; } = new(
+        static doc => doc.SectionStyles,
+        static () => new SectionStyle(),
+        static live => new SectionStyle(live),
+        static (doc, row) => doc.SectionStyles.Add(row),
+        static (doc, row, index) => doc.SectionStyles.Modify(row, index, quiet: true),
+        static doc => doc.SectionStyles.GetUnusedSectionStyleName()) {
+        InUse = static _ => static row => row.InUse,
+    };
+
     public static TableKind<Linetype> Linetypes { get; } = new(
         static doc => doc.Linetypes,
         static () => new Linetype(),
@@ -123,15 +133,7 @@ public static class TableKinds {
         static (doc, row, index) => doc.DimStyles.Modify(row, index, quiet: true),
         static doc => doc.DimStyles.GetUnusedStyleName()) {
         Parent = static row => Conversions.Present(row.ParentId),
-        InUse = static doc => toHashSet(Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
-            ObjectTypeFilter = ObjectType.Annotation | ObjectType.ClipPlane, HiddenObjects = true, ReferenceObjects = true, IdefObjects = true,
-        })).Choose(static user => user switch {
-            AnnotationObjectBase annotation => Some(annotation.AnnotationGeometry.DimensionStyleId),
-            ClippingPlaneObject plane => Some(plane.ClippingPlaneGeometry.DimensionStyleId),
-            _ => Option<Guid>.None,
-        })) switch {
-            var used => row => used.Contains(row.Id) || row.Index == doc.DimStyles.CurrentIndex || DimensionStyles.Live(doc).Exists(child => child.ParentId == row.Id),
-        },
+        InUse = DimensionStylesInUse,
     };
 
     public static TableKind<HatchPattern> HatchPatterns { get; } = new(
@@ -144,16 +146,6 @@ public static class TableKinds {
         InUse = static doc => row => row.InUse || row.Index == doc.HatchPatterns.CurrentHatchPatternIndex || SectionStyles.Live(doc).Exists(style => style.HatchIndex == row.Index),
     };
 
-    public static TableKind<SectionStyle> SectionStyles { get; } = new(
-        static doc => doc.SectionStyles,
-        static () => new SectionStyle(),
-        static live => new SectionStyle(live),
-        static (doc, row) => doc.SectionStyles.Add(row),
-        static (doc, row, index) => doc.SectionStyles.Modify(row, index, quiet: true),
-        static doc => doc.SectionStyles.GetUnusedSectionStyleName()) {
-        InUse = static _ => static row => row.InUse,
-    };
-
     public static TableKind<Markup> Markups { get; } = new(
         static doc => doc.Markups,
         static () => new Markup(),
@@ -161,6 +153,17 @@ public static class TableKinds {
         static (doc, row) => doc.Markups.Add(row),
         static (doc, row, index) => doc.Markups.Modify(row, index, quiet: true),
         static doc => doc.Markups.GetUnusedMarkupName());
+
+    private static Func<DimensionStyle, bool> DimensionStylesInUse(RhinoDoc doc) =>
+        toHashSet(Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
+            ObjectTypeFilter = ObjectType.Annotation | ObjectType.ClipPlane, HiddenObjects = true, ReferenceObjects = true, IdefObjects = true,
+        })).Choose(static user => user switch {
+            AnnotationObjectBase annotation => Some(annotation.AnnotationGeometry.DimensionStyleId),
+            ClippingPlaneObject plane => Some(plane.ClippingPlaneGeometry.DimensionStyleId),
+            _ => Option<Guid>.None,
+        })) switch {
+            var used => row => used.Contains(row.Id) || row.Index == doc.DimStyles.CurrentIndex || DimensionStyles.Live(doc).Exists(child => child.ParentId == row.Id),
+        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -98,7 +98,7 @@ public static class LayerStates {
     // --- [ROWS]
 
     public static NamedTable Table { get; } = new(nameof(LayerStates), StringComparer.Ordinal) {
-        Entries = static doc => IO.lift(() => Conversions.Rows(doc.NamedLayerStates.Names).Map(static name => new NamedEntry(Table, name, None)).Strict()),
+        Entries = Entries,
         Rename = NamedTable.Renaming(Renamed),
         Delete = static (doc, entry) => Aside(doc, entry.Name),
         Hold = static (doc, viewport) =>
@@ -107,6 +107,9 @@ public static class LayerStates {
             select new NamedWrite(Restored(doc, name, RestoreLayerProperties.All, viewport), Deleted(doc, name)),
         Import = Some(NamedTable.Whole(Imported)),
     };
+
+    private static IO<Seq<NamedEntry>> Entries(RhinoDoc doc) =>
+        IO.lift(() => Conversions.Rows(doc.NamedLayerStates.Names).Map(static name => new NamedEntry(Table, name, None)).Strict());
 
     // --- [WRITES]
 
