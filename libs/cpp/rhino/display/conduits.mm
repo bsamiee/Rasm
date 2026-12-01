@@ -110,7 +110,7 @@ public:
     // --- [HOST]
 
     auto shows(const CRhinoViewport& viewport) const -> bool override {
-        return IsEnabled(viewport.DocumentRuntimeSerialNumber()) && IsBound(viewport)
+        return IsEnabled(viewport.DocumentRuntimeSerialNumber()) && IsBound(viewport, true)
                && (space_ == ON::active_space::no_space || space_ == CRhinoViewport::ActiveSpaceFromViewType(viewport.View().m_view_type));
     }
 
