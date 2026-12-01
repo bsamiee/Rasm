@@ -159,14 +159,16 @@ Projects inherit versions and settings from their ecosystem root:
 |  [03]   | .NET        | `dotnet` row of mise, root `Directory.*.props`             | Root and folder `Directory.Build.props`, folder sets kind |
 |  [04]   | Rust        | `rust-toolchain.toml`, `[workspace.dependencies]`          | `Cargo.toml` `[workspace.*]`, `.cargo/config.toml`        |
 |  [05]   | Swift       | `xcode-select`, root `Package.swift` `dependencies`        | `Package.swift` `swiftSettings`                           |
-|  [06]   | C++         | LLVM rows of mise, `vcpkg.json` `builtin-baseline`         | `CMakeLists.txt` flags, `CMakePresets.json` presets       |
+|  [06]   | C++         | LLVM and Rhino SDK rows of mise, `builtin-baseline`        | Root `CMakeLists.txt`, `CMakePresets.json` families       |
 
 Roots split, nest, or hold more where a host or tool decides:
 - LLVM comes from its release archives on Linux and Windows and from conda-forge on macOS, as LLVM publishes no macOS archive for some releases
 - Each uv root resolves one Python range, host Pythons take a root pinned to what each host bundles, and shared members require the lowest version
 - `[tool.uv]` applies from the root being locked alone, and nested uv roots take a `[deps.<root>]` mise row
 - Pixi supplies native libraries for sdists, and `pixi run --locked python` runs Python with them on the library search path
-- Host SDKs come from packages, every OS builds, checks, and packs host projects, and only running a host needs it installed, Unreal Engine aside
+- Host SDKs come from packages, every OS builds, checks, and packs host projects with no host installed, Unreal Engine and native code aside
+- Projects compiling Metal sources build on macOS alone, and projects removing `SupportedPlatform` `Windows` take tag `os:darwin`
+- `pack` places each `NativeAsset` under `runtimes/<rid>/native/` and refuses one with a runtime identifier other than its host's
 - Host projects target their host's runtime and carry every dependency except SDK assemblies the host supplies
 - Imports of a package's build files take the property naming their users, as MSBuild reads imports before `ProjectReference` items
 - Folder `Directory.Build.props` files name a host, and `Update` rows of `Directory.Packages.props` hold packages to the runtime line of a project's target framework
@@ -183,7 +185,10 @@ Roots split, nest, or hold more where a host or tool decides:
 - Mise variable `XCODE_XCCONFIG_FILE` applies it to every target `xcodebuild` builds, as a package scheme otherwise compiles every module again
 - User default `CompilationCachingDiskSizeLimit` of mise `[bootstrap]` caps that cache, as Xcode otherwise lets it reach half the free disk
 - App projects base each configuration on `.config/app.xcconfig`, which sets app signing and packaging and includes both other xcconfig files
-- C++ packages each declare their own `project()`, and toolchain, presets, CI, and release stay whole before any package exists
+- C++ packages declare their own `project()`, and preset families `llvm`, `xcode`, and `unreal` build them through `.config/cmake/toolchains/`
+- `llvm` links mise LLVM's libc++ privately outside Windows, `xcode` takes Apple clang and system libc++, and `unreal` its engine's compiler
+- Mise row `http:rhino-sdk-cpp` installs the Rhino C++ SDK on macOS at `RHINO_SDK_CPP_ROOT`, and `xcode` alone finds it and builds `rasm-rhino`
+- `Rasm.Rhino` packs `librasm-rhino.dylib` for `osx-arm64`, and `.config/ClangSharp.targets` binds `rasm-rhino` headers into `NativeMethods.g.cs`
 - Unreal plug-ins sit beside the project enabling them, and name each C++ package they build with their engine's compiler in `.uplugin` `nx.packages`
 
 ## [06]-[NX]
@@ -226,7 +231,9 @@ Workspace commands run from the root:
 Suites sit in `tests/` except where their tool fixes the place:
 - Suites stay inside a nested tool root that stops discovery at its root (SwiftPM analyzer) or a plugin folder published whole
 - Projects needing no host run on every platform, and tags `os:<platform>` and `host:<host>` mark projects a toolchain, framework, or host limits, C++ aside
-- C++ projects take an Nx configuration per available workflow preset holding them (`nx test <project> -c asan`), and default to the first holding their tests, else the first
+- C++ projects take an Nx configuration per available workflow preset holding them (`nx test <project> -c asan`) and no `os:` tag
+- Preset conditions decide each OS's available workflows, and `xcode` configures on macOS alone
+- C++ targets default to their first workflow holding the project's tests, else their first
 
 Rhino suites boot Rhino once per test process, one run per machine, as concurrent processes opening views on one Cloud Zoo license each raise a prompt:
 - Local runs on a machine with Rhino open views, or none under `nx test <project> -c headless`, in a scratch profile seeded with license files
