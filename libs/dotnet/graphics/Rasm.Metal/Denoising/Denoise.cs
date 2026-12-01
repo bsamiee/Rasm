@@ -59,6 +59,8 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static unsafe class Denoise {
 
     // --- [STATUS]
