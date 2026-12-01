@@ -21,7 +21,7 @@ internal sealed record FlamencoSettings(Uri Manager, int Priority, Option<string
 internal sealed record FlamencoJob(string Name, string Type, string TypeEtag, int Priority, FlamencoJob.Parameters Settings, Guid? WorkerTag) {
     public string SubmitterPlatform { get; } = "darwin";
 
-    internal sealed record Parameters(string Copy, string[] Arguments);
+    internal sealed record Parameters(string Copy, string Arguments);
 }
 
 internal sealed record FlamencoReceipt(Guid Id);
@@ -33,6 +33,7 @@ internal sealed record FlamencoTypes(FlamencoTypes.JobType[] JobTypes) {
 [JsonSerializable(typeof(FlamencoJob))]
 [JsonSerializable(typeof(FlamencoReceipt))]
 [JsonSerializable(typeof(FlamencoTypes))]
+[JsonSerializable(typeof(string[]))]
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true)]
 internal sealed partial class FlamencoContext : JsonSerializerContext;
 

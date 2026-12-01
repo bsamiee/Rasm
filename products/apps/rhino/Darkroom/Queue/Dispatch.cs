@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Darkroom.Chain;
 using Darkroom.Output;
 using Foundation;
@@ -213,7 +214,7 @@ internal static partial class Dispatch {
          from submitted in IO.liftAsync(async environment => {
              using JsonContent content = JsonContent.Create(new FlamencoJob(
                  Path.GetFileNameWithoutExtension(copy), type, compiled.Etag, farm.Priority,
-                 new FlamencoJob.Parameters(copy, arguments), farm.WorkerTag.ToNullable()), FlamencoContext.Default.FlamencoJob);
+                 new FlamencoJob.Parameters(copy, JsonSerializer.Serialize(arguments, FlamencoContext.Default.StringArray)), farm.WorkerTag.ToNullable()), FlamencoContext.Default.FlamencoJob);
              using HttpResponseMessage response = await client.PostAsync(new Uri(farm.Manager, "/api/v3/jobs"), content, environment.Token).ConfigureAwait(false);
              return response.StatusCode is HttpStatusCode.OK
                  ? Conversions.Required(await response.Content.ReadFromJsonAsync(FlamencoContext.Default.FlamencoReceipt, environment.Token).ConfigureAwait(false))
