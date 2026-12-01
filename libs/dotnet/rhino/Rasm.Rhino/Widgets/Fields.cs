@@ -171,11 +171,11 @@ public static class Fields {
                 .Map(static held => Dated(held.Second, held.First.Second, held.First.First), static day => ((day.Day, day.Month), day.Year)),
             static held => held,
             static (_, held) => held) switch {
-            var declared => new(
-                new PanelField.List(declared.Slice(0, 1)),
-                new PanelField.List(declared.Slice(1, 1)),
-                Stepper(date, declared.Slice(2, 1), static (held, by) => Dated(held.Year + by, held.Month, held.Day))),
-        };
+                var declared => new(
+                    new PanelField.List(declared.Slice(0, 1)),
+                    new PanelField.List(declared.Slice(1, 1)),
+                    Stepper(date, declared.Slice(2, 1), static (held, by) => Dated(held.Year + by, held.Month, held.Day))),
+            };
 
     private static DateOnly Dated(int year, int month, int day) =>
         int.Clamp(year, DateOnly.MinValue.Year, DateOnly.MaxValue.Year) switch {
