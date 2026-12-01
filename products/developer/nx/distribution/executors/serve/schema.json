@@ -1,9 +1,21 @@
 {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "version": 2,
-    "not": {
-        "type": "null"
+    "type": "object",
+    "properties": {
+        "answerTimeout": {
+            "type": "string",
+            "description": "Longest wait for a host's answer to each request the development server sends it, as a number and a unit",
+            "default": "5 seconds"
+        },
+        "reloadDebounce": {
+            "type": "string",
+            "description": "Quiet time after the build's last write before the development server reloads it in each host, as a number and a unit",
+            "default": "1 second"
+        }
     },
+    "required": ["answerTimeout", "reloadDebounce"],
+    "additionalProperties": true,
     "title": "Serve",
     "description": "Serves what the project's build wrote to the running hosts that load it, through the development server its host row names, until the run ends"
 }

@@ -18,6 +18,7 @@ import { applyEdits, modify } from 'jsonc-parser';
 import { parseDocument, Scalar } from 'yaml';
 import { Association, UNREAL } from '#/engine';
 import collection from '#/executors.json' with { type: 'json' };
+import type { Serve } from '#/executors/serve/executor';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -72,7 +73,7 @@ interface Host {
         readonly pack?: (folder: Found, file: string, words: readonly string[]) => Step;
     };
     readonly install?: { readonly command: string; readonly help?: string; readonly platforms?: readonly string[]; readonly unpacked?: true; readonly run: (found: Found, words: readonly string[]) => Step };
-    readonly serve?: { readonly command: string; readonly run: (found: Found) => Step };
+    readonly serve?: { readonly command: string; readonly run: (found: Found, options: typeof Serve.Type) => Step };
     readonly publish?: { readonly store: string; readonly command: string; readonly credential: string; readonly held: (found: Found, store: string, token: string) => Stored<boolean>; readonly push: (found: Found, store: string, token: string, words: readonly string[]) => Stored<Option.Option<string>> };
 }
 
@@ -415,7 +416,7 @@ const HOSTS: readonly Host[] = [
         },
         serve: {
             command: 'a UXP developer-tools broker on 127.0.0.1:14001 that loads the build into each running host its manifest names, reloads it on each rebuild, and lists each session at /json/list',
-            run: ({ at }) => Effect.flatMap(Effect.tryPromise({ try: () => import('@rasm/uxp/serve'), catch: (cause) => new Cause.UnknownError(cause, '@rasm/uxp/serve does not load') }), ({ serve }) => serve(at)),
+            run: ({ at }, options) => Effect.flatMap(Effect.tryPromise({ try: () => import('@rasm/uxp/serve'), catch: (cause) => new Cause.UnknownError(cause, '@rasm/uxp/serve does not load') }), ({ serve }) => serve(at, options)),
         },
     },
     {
