@@ -191,17 +191,11 @@ public static class DisplayModes {
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<HashMap<Guid, (RhinoObject Found, Seq<(Guid Slot, Guid Target)> Rows)>> Overrides(RhinoDoc doc, HashMap<Guid, Guid> moved) =>
-        from slots in Viewports.Resolve(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true))
-            .Map(static rows => (Seq(Guid.Empty) + rows.Map(static row => row.Viewport.Id)).Strict()).Bracket()
         from candidates in new ObjectTarget.Lookup(static table => table.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, IncludeLights = true }))
             .Objects(doc)
-        from overridden in candidates.TraverseM(found => Overridden(doc, found.Id, slots, moved).Map(rows => (Found: found, Rows: rows))).As()
+        from overridden in candidates.TraverseM(found => DisplayModeRules.DisplayMaterials(doc, found.Id).Map(held => (
+            Found: found, Rows: toSeq<(Guid Slot, Guid Mode)>(held).Choose(row => moved.Find(row.Mode).Map(target => (row.Slot, Target: target))).Strict()))).As()
         select toHashMap(overridden.Filter(static row => !row.Rows.IsEmpty).Map(static row => (row.Found.Id, row)));
-
-    [SupportedOSPlatform("macos27.0")]
-    private static IO<Seq<(Guid Slot, Guid Target)>> Overridden(RhinoDoc doc, Guid id, Seq<Guid> slots, HashMap<Guid, Guid> moved) =>
-        slots.TraverseM(slot => DisplayModeRules.FindDisplayMaterial(doc, id, slot).Map(held => held.Bind(mode => moved.Find(mode)).Map(target => (Slot: slot, Target: target)))).As()
-            .Map(static rows => rows.Somes().Strict());
 
     private static Option<Guid> Shown(RhinoViewport viewport) {
         using DisplayModeDescription? mode = viewport.DisplayMode;

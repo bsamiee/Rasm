@@ -3,6 +3,7 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Runtime;
+using Rhino.Runtime.InteropWrappers;
 using Xunit;
 
 namespace Rasm.Rhino.Tests;
@@ -58,9 +59,11 @@ public sealed class NativeMethodsTests {
     }
 
     private static unsafe (RasmRhinoStatus Status, Guid Material) DisplayMaterial(uint document, Guid id, Guid viewport) {
-        Guid material = Guid.Empty;
-        RasmRhinoStatus status = NativeMethods.rasm_rhino_document_display_material_read(new() { document = document, id = id }, viewport, &material);
-        return (status, material);
+        using SimpleArrayGuid viewports = new();
+        using SimpleArrayGuid materials = new();
+        RasmRhinoStatus status = NativeMethods.rasm_rhino_document_display_materials_read(
+            new() { document = document, id = id }, (void*)viewports.NonConstPointer(), (void*)materials.NonConstPointer());
+        return (status, viewports.ToArray().Zip(materials.ToArray()).FirstOrDefault(row => row.First == viewport).Second);
     }
 
     private static RasmRhinoStatus RemoveDisplayMaterial(uint document, Guid id, Guid viewport) => NativeMethods.rasm_rhino_document_display_material_remove(new() { document = document, id = id }, viewport);
@@ -229,7 +232,7 @@ public sealed class NativeMethodsTests {
     [Fact]
     public async Task DisplayMaterialOfAnObjectFollowsItsDisplayModeOverrideAndRemovalClearsIt() {
         Guid viewport = Guid.NewGuid();
-        (RasmRhinoStatus before, (RasmRhinoStatus Status, Guid Material) read, RasmRhinoStatus removed, RasmRhinoStatus after, bool overridden) = await RhinoHost.RunAsync(
+        ((RasmRhinoStatus, Guid) before, (RasmRhinoStatus, Guid) read, RasmRhinoStatus removed, (RasmRhinoStatus, Guid) after, bool overridden) = await RhinoHost.RunAsync(
             RhinoHost.Headless(doc => IO.lift(() => {
                 ObjectAttributes attributes = new();
                 Guid id = doc.Objects.AddPoint(Point3d.Origin, attributes);
@@ -239,25 +242,25 @@ public sealed class NativeMethodsTests {
                 (RasmRhinoStatus Status, Guid Material) read = DisplayMaterial(doc.RuntimeSerialNumber, id, viewport);
                 RasmRhinoStatus removed = RemoveDisplayMaterial(doc.RuntimeSerialNumber, id, viewport);
                 (RasmRhinoStatus Status, Guid Material) after = DisplayMaterial(doc.RuntimeSerialNumber, id, viewport);
-                return (before.Status, read, removed, after.Status, doc.Objects.FindId(id).Attributes.HasDisplayModeOverride(viewport));
+                return (before, read, removed, after, doc.Objects.FindId(id).Attributes.HasDisplayModeOverride(viewport));
             })));
-        Assert.Equal((RasmRhinoStatus.Declined, (RasmRhinoStatus.Done, DisplayModeDescription.WireframeId), RasmRhinoStatus.Done), (before, read, removed));
-        Assert.Equal((RasmRhinoStatus.Declined, false), (after, overridden));
+        Assert.Equal(((RasmRhinoStatus.Done, Guid.Empty), (RasmRhinoStatus.Done, DisplayModeDescription.WireframeId), RasmRhinoStatus.Done), (before, read, removed));
+        Assert.Equal(((RasmRhinoStatus.Done, Guid.Empty), false), (after, overridden));
     }
 
     [Fact]
     public async Task DisplayMaterialRemovalOfAnObjectWithoutOneChangesNothing() {
         Guid viewport = Guid.NewGuid();
-        (RasmRhinoStatus removed, RasmRhinoStatus hidden, bool hides) = await RhinoHost.RunAsync(
+        (RasmRhinoStatus removed, (RasmRhinoStatus, Guid) hidden, bool hides) = await RhinoHost.RunAsync(
             RhinoHost.Headless(doc => IO.lift(() => {
                 ObjectAttributes attributes = new();
                 _ = attributes.AddHideInDetailOverride(viewport);
                 Guid id = doc.Objects.AddPoint(Point3d.Origin, attributes);
-                RasmRhinoStatus hidden = DisplayMaterial(doc.RuntimeSerialNumber, id, viewport).Status;
+                (RasmRhinoStatus, Guid) hidden = DisplayMaterial(doc.RuntimeSerialNumber, id, viewport);
                 RasmRhinoStatus removed = RemoveDisplayMaterial(doc.RuntimeSerialNumber, id, viewport);
                 return (removed, hidden, doc.Objects.FindId(id).Attributes.HasHideInDetailOverrideSet(viewport));
             })));
-        Assert.Equal((RasmRhinoStatus.Declined, RasmRhinoStatus.Done, true), (hidden, removed, hides));
+        Assert.Equal(((RasmRhinoStatus.Done, Guid.Empty), RasmRhinoStatus.Done, true), (hidden, removed, hides));
     }
 
     [Fact]

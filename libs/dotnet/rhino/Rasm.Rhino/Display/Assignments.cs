@@ -9,6 +9,7 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
+using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.Rhino.Display;
 
@@ -16,21 +17,25 @@ namespace Rasm.Rhino.Display;
 
 public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTarget> Viewport, Guid Mode);
 
+internal sealed record RuledObject(Guid Id, HashMap<Guid, Option<Guid>> Writes, HashMap<Guid, Guid> Mark);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DisplayModeRules {
 
-    // --- [SLOTS]
+    // --- [OVERRIDES]
 
     [SupportedOSPlatform("macos27.0")]
-    internal static unsafe IO<Option<Guid>> FindDisplayMaterial(RhinoDoc doc, Guid id, Guid viewport) =>
-        Native.Find<Guid>((id, viewport), (_, material) =>
-            NativeMethods.rasm_rhino_document_display_material_read(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, viewport, material));
+    internal static unsafe IO<HashMap<Guid, Guid>> DisplayMaterials(RhinoDoc doc, Guid id) =>
+        (from viewports in use(static () => new SimpleArrayGuid())
+         from materials in use(static () => new SimpleArrayGuid())
+         from read in Native.Call<Unit>(id, (_, _) => NativeMethods.rasm_rhino_document_display_materials_read(
+             new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, (void*)viewports.NonConstPointer(), (void*)materials.NonConstPointer()))
+         select toHashMap(viewports.ToArray().Zip(materials.ToArray()))).Bracket();
 
     [SupportedOSPlatform("macos27.0")]
     private static unsafe IO<Unit> RemoveDisplayMaterial(RhinoDoc doc, Guid id) =>
-        Native.Call<Unit>((id, Guid.Empty), (_, _) =>
-            NativeMethods.rasm_rhino_document_display_material_remove(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, Guid.Empty));
+        Native.Call<Unit>(id, (_, _) => NativeMethods.rasm_rhino_document_display_material_remove(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, Guid.Empty));
 
     internal static IO<Unit> SetDisplayModeOverride(ObjectAttributes staged, Guid slot, Guid mode) =>
         DisplayModes.With(mode, description =>
@@ -38,17 +43,17 @@ public static class DisplayModeRules {
             from written in IO.lift(() => { staged.SetDisplayModeOverride(description, slot); })
             select written);
 
-    internal static Fin<Unit> Assignable(DisplayModeDescription mode) => Fault.Unless(mode.AllowObjectAssignment, RhinoReason.Unsupported, mode.EnglishName);
+    private static Fin<Unit> Assignable(DisplayModeDescription mode) => Fault.Unless(mode.AllowObjectAssignment, RhinoReason.Unsupported, mode.EnglishName);
 
     // --- [MARKS]
 
-    private static readonly DictionaryCodec<ImmutableDictionary<Guid, Guid>> Mark = ArchivableDictionaries.Json<ImmutableDictionary<Guid, Guid>>(nameof(DisplayModeRules), 1);
+    private static readonly DictionaryCodec<HashMap<Guid, Guid>> Mark = ArchivableDictionaries.Json<HashMap<Guid, Guid>>(nameof(DisplayModeRules), 1);
 
     private static IO<HashMap<Guid, Guid>> Marked(ObjectAttributes attributes) =>
         IO.lift(() => attributes.HasUserData).Bind(held => held
             ? (from copy in use(() => attributes.Duplicate())
                from mark in ArchivableDictionaries.Read(DictionaryOwner.Of(IO.pure(copy)), Mark)
-               select mark.Match(Some: static stored => toHashMap(stored.Select(static pair => (pair.Key, pair.Value))), None: static () => HashMap<Guid, Guid>())).Bracket()
+               select mark.IfNone(HashMap<Guid, Guid>())).Bracket()
             : IO.pure(HashMap<Guid, Guid>()));
 
     // --- [RECONCILIATION]
@@ -61,40 +66,30 @@ public static class DisplayModeRules {
                 .Map(slot => (Slot: slot, Rule: rule))))
             from planned in Products.Each(objects.Map(found => Planned(doc, found, slots)))
             from written in Products.Each(planned.Somes().Map(row =>
-                from removed in when(row.Writes.Exists(static write => write.Slot == Guid.Empty && write.Mode.IsNone), RemoveDisplayMaterial(doc, row.Id)).As()
+                from removed in when(row.Writes.Find(Guid.Empty).Exists(static mode => mode.IsNone), RemoveDisplayMaterial(doc, row.Id)).As()
                 from found in new ObjectTarget.Ids(Seq(row.Id)).Objects(doc)
-                from modified in AttributeEdits.Modify(doc, found, _ => [Rows.Write<ObjectAttributes>(staged => Written(staged, row.Writes, row.Mark)).Write], quiet: true)
+                from modified in AttributeEdits.Modify(doc, found, _ => [Rows.Write<ObjectAttributes>(staged => Written(staged, row)).Write], quiet: true)
                 select modified))
             select written.Flatten());
 
     [SupportedOSPlatform("macos27.0")]
-    private static IO<Option<(Guid Id, Seq<(Guid Slot, Option<Guid> Mode)> Writes, HashMap<Guid, Guid> Mark)>> Planned(
-        RhinoDoc doc, RhinoObject found, Seq<(Guid Slot, DisplayModeRule Rule)> slots) =>
+    private static IO<Option<RuledObject>> Planned(RhinoDoc doc, RhinoObject found, Seq<(Guid Slot, DisplayModeRule Rule)> slots) =>
         from marked in Marked(found.Attributes)
-        from desired in IO.lift(() => slots.Fold(HashMap<Guid, Guid>(), (held, row) => held.ContainsKey(row.Slot) || !row.Rule.Applies(found) ? held : held.Add(row.Slot, row.Rule.Mode)))
-        from current in toSeq(toHashSet(desired.Keys.Concat(marked.Keys))).TraverseM(slot => FindDisplayMaterial(doc, found.Id, slot).Map(held => (Slot: slot, Current: held))).As()
-        let ruled = Ruled(desired, marked, current)
-        select Conversions.Present(!ruled.Writes.IsEmpty || ruled.Mark != marked, (found.Id, ruled.Writes, ruled.Mark));
+        from current in DisplayMaterials(doc, found.Id)
+        from desired in IO.lift(() => toHashMap(slots.Filter(row => row.Rule.Applies(found)).Map(static row => (row.Slot, row.Rule.Mode))))
+        let ruled = toHashSet(desired.Keys.Concat(marked.Keys).Filter(slot => current.Find(slot).ForAll(mode => marked.Find(slot) == Some(mode))))
+        let planned = new RuledObject(
+            found.Id,
+            toHashMap(toSeq(ruled).Filter(slot => current.Find(slot) != desired.Find(slot)).Map(slot => (slot, desired.Find(slot)))),
+            desired.Filter((slot, _) => ruled.Contains(slot)))
+        select Conversions.Present(!planned.Writes.IsEmpty || planned.Mark != marked, planned);
 
-    private static (Seq<(Guid Slot, Option<Guid> Mode)> Writes, HashMap<Guid, Guid> Mark) Ruled(
-        HashMap<Guid, Guid> desired, HashMap<Guid, Guid> marked, Seq<(Guid Slot, Option<Guid> Current)> current) =>
-        current.Fold(
-            (Writes: Seq<(Guid Slot, Option<Guid> Mode)>(), Mark: HashMap<Guid, Guid>()),
-            (state, row) => desired.Find(row.Slot) switch {
-                var wanted when row.Current.IsNone || row.Current == marked.Find(row.Slot) => (
-                    row.Current == wanted ? state.Writes : state.Writes.Add((row.Slot, wanted)),
-                    wanted.Match(Some: mode => state.Mark.Add(row.Slot, mode), None: () => state.Mark)),
-                _ => state,
-            });
-
-    private static IO<Unit> Written(ObjectAttributes staged, Seq<(Guid Slot, Option<Guid> Mode)> writes, HashMap<Guid, Guid> mark) =>
-        from overridden in Products.Each(writes.Map(write => write.Mode.Match(
+    private static IO<Unit> Written(ObjectAttributes staged, RuledObject row) =>
+        from overridden in Products.Each(toSeq<(Guid Slot, Option<Guid> Mode)>(row.Writes).Map(write => write.Mode.Match(
             Some: mode => SetDisplayModeOverride(staged, write.Slot, mode),
             None: () => when(write.Slot != Guid.Empty, IO.lift(() => staged.RemoveDisplayModeOverride(write.Slot))).As())))
         let owner = DictionaryOwner.Of(IO.pure(staged))
-        from marked in mark.IsEmpty
-            ? ArchivableDictionaries.Remove(owner, Mark)
-            : ArchivableDictionaries.Write(owner, Mark, mark.AsIterable().ToImmutableDictionary(static pair => pair.Key, static pair => pair.Value))
+        from marked in row.Mark.IsEmpty ? ArchivableDictionaries.Remove(owner, Mark) : ArchivableDictionaries.Write(owner, Mark, row.Mark)
         select unit;
 
     // --- [REGISTRATION]
@@ -111,24 +106,21 @@ public static class DisplayModeRules {
             Touches(Subscriptions.Watched<RhinoObjectEventArgs>(static (watcher, h) => {
                 watcher.AddRhinoObject += h;
                 watcher.UndeleteRhinoObject += h;
-            }).Documents(static args => args.TheObject?.Document),
-                static args => Optional(args.TheObject).Map(static found => Some(found.Id))),
+            }).Documents(static args => args.TheObject?.Document), static args => Optional(args.TheObject)),
             Touches(Subscriptions.On<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h)
-                    .Documents(static args => args.DocumentSerialNumber),
-                static args => Optional(args.RhinoObject).Map(static found => Some(found.Id))),
-            Touches(Subscriptions.On<LayerTableEventArgs>(static h => RhinoDoc.LayerTableEvent += h, static h => RhinoDoc.LayerTableEvent -= h).Documents(static args => args.Document),
-                static _ => Some(Option<Guid>.None)),
+                .Documents(static args => args.DocumentSerialNumber), static args => Optional(args.RhinoObject)),
+            Touches(Subscriptions.On<LayerTableEventArgs>(static h => RhinoDoc.LayerTableEvent += h, static h => RhinoDoc.LayerTableEvent -= h)
+                .Documents(static args => args.Document), static _ => Option<RhinoObject>.None),
             Documents.Arrived.Choose(static serial => Some((serial, Option<Guid>.None))));
 
-    private static HostEvent<(uint Document, Option<Guid> Object)> Touches<TArgs>(DocumentEvent<TArgs> row, Func<TArgs, Option<Option<Guid>>> touched) =>
-        row.Choose(args => from serial in row.Serial(args) from found in touched(args) select (serial, found));
+    private static HostEvent<(uint Document, Option<Guid> Object)> Touches<TArgs>(DocumentEvent<TArgs> row, Func<TArgs, Option<RhinoObject>> touched) =>
+        row.Choose(args => row.Serial(args).Map(serial => (serial, touched(args).Map(static found => found.Id))));
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<Unit> Drained(Seq<DisplayModeRule> rules, HashMap<(uint Document, Option<Guid> Object), Unit> pending) =>
-        Products.Each(toSeq(pending.Keys).Map(static key => key.Document).Distinct()
-            .Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))
-            .Map(doc => IO.lift(() => Candidates(doc, toSeq(pending.Keys).Filter(key => key.Document == doc.RuntimeSerialNumber).Map(static key => key.Object)))
-                .Bind(objects => Reconcile(doc, rules, objects, new RedrawPolicy.AllViews(Deferred: true)))))
+        Products.Each(toSeq(toSeq(pending.Keys).GroupBy(static key => key.Document, static key => key.Object))
+            .Choose(static touched => Optional(RhinoDoc.FromRuntimeSerialNumber(touched.Key)).Map(doc => (Document: doc, Objects: toSeq(touched))))
+            .Map(row => IO.lift(() => Candidates(row.Document, row.Objects)).Bind(objects => Reconcile(row.Document, rules, objects, new RedrawPolicy.AllViews(Deferred: true)))))
             .Map(unit);
 
     private static Seq<RhinoObject> Candidates(RhinoDoc doc, Seq<Option<Guid>> touched) =>
