@@ -98,7 +98,7 @@ public sealed record Call(string Function, Terms Terms);
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct AcesTables(Matrix4x4 ReachToCone, Matrix4x4 ReachFromCone, Matrix4x4 LimitToCone, Matrix4x4 LimitFromCone, float Peak) {
     private const int HueSamples = 360;
-    private const int WrappedSamples = 2;
+    private const int WrappedSamples = 3;
     private const int Rows = 3;
 
     internal static PixelExtent Extent { get; } = PixelExtent.Validated(HueSamples + WrappedSamples, Rows).ThrowIfFail();
@@ -448,7 +448,7 @@ public static class Calls {
         private Terms Shaped(ToneCurveShape shape, PixelPass input) =>
             shape.Switch((Terms: terms, Input: input),
                 sigmoid: static (state, sigmoid) => state.Terms.Scalar(sigmoid.White).Scalar(sigmoid.Paper).Scalar(sigmoid.Offset).Scalar(sigmoid.Exponent).Scalar(sigmoid.Skew),
-                segmented: static (state, segmented) => state.Terms.Pair(segmented.Toe).Pair(segmented.Shoulder).Scalar(segmented.End).Scalar(segmented.Top).Scalar(segmented.Gamma)
+                segmented: static (state, segmented) => state.Terms.Pair(segmented.Toe).Scalar(segmented.Shoulder).Scalar(segmented.End).Scalar(segmented.Top).Scalar(segmented.Gamma)
                     .Scalar(segmented.White),
                 drago: static (state, drago) => state.Terms.Scalar(drago.Bias).Level(drago.White, state.Input).Scalar(drago.Scale),
                 reinhard: static (state, _) => state.Terms,
