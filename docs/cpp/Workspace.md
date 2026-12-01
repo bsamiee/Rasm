@@ -72,6 +72,7 @@ Each family builds what its toolchain serves:
 - `package.cmake` makes each member source depend on the clang-tidy program and `--config-file` its launcher names, so a config or tool change lints every unit again
 - Members take `package.cmake`'s warning set as target options, so a member's CMake names no warning flag
 - `package.cmake` exports the prefix `rasm_` from each shared member, through the version script `exports.map` it writes on Linux
+- `package.cmake` removes `<library>.dSYM` and runs the compiler's `dsymutil` after each shared or module library links under `Debug` or `RelWithDebInfo` on macOS
 - `.clangd` reads database `.artifacts/cmake/default` for `libs/cpp` and `tests/libs/cpp` and `.artifacts/cmake/xcode` for `libs/cpp/rhino`, whose `.hpp` headers parse as Objective-C++ and whose faces parse as C17
 - `.clangd` parses Metal files as C++17 and reports none of their diagnostics
 
@@ -82,6 +83,7 @@ Toolchain files decide the compiler and standard library of a family's members, 
 - `xcode` is `.config/cmake/toolchain.cmake` alone, which gives it Apple clang and the system libc++
 - `unreal` compiles for the engine at `UNREAL_ENGINE_ROOT` as that engine compiles its modules, reading `Mac_SDK.json` or `Linux_SDK.json` there
 - Each toolchain includes `.config/cmake/toolchain.cmake`, which takes `/usr/bin/clang`, `/usr/bin/clang++`, and `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET` on macOS, each where its family names none, gives Objective-C++ the C++ flags, and includes `hardening.cmake`
+- `toolchain.cmake` records source paths relative to the source tree (`-ffile-prefix-map`, `-ffile-compilation-dir`), so a dSYM binds a checkout path on every machine
 - Toolchain files scope scratch names in `block(SCOPE_FOR VARIABLES PROPAGATE <result>)` and loop names through `CMP0124`, which vcpkg's policy version 3.16 leaves `OLD`
 - `.config/cmake/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family
 - Hardening defines a libc++ mode on every host and `_MSVC_STL_HARDENING` on Windows alone, where `llvm` compiles against the MSVC STL
@@ -155,6 +157,7 @@ Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.cspro
 - Section `[NativeMethods.g.cs]` of `.editorconfig` disables CS0649, and `.config/.globalconfig` disables CS8524
 - `_FaceRemap` rows bind each aggregate to its RhinoCommon value type and each flag mask to its `FlagBits` enumeration
 - Projects referencing Rasm.Rhino copy each `NativeAsset` row of their `RuntimeIdentifier`, else the SDK's, through root `Directory.Build.targets`
+- Builds with `DebugSymbols` copy each native library's dSYM beside it through target `ResolveReferencedNativeSymbols`, and `Release` builds and packs take the library alone
 - `librasm-rhino.dylib` sits beside `Rasm.Rhino.dll` in a `.rhp`'s `lib/` and a test project's output, and packs at `runtimes/osx-arm64/native/`
 
 `Rasm.Rhino/Native.cs` holds the managed side of every entry:
@@ -196,6 +199,9 @@ Every finding fails its run, and `.config/.clang-tidy` states each check, option
 
 Native stops run through the `debugger` MCP server (`mcp-debugger`, language `cpp`):
 - `CODELLDB_PATH` of mise `[env]` names the adapter of row `github:vadimcn/codelldb`, which `mcp-debugger` runs in place of the CodeLLDB it bundles
+- `nx install <product> -c debug` compiles C# unoptimized and copies the `xcode` dylib, which stays `RelWithDebInfo`, so native frames are optimized
+- Breakpoints take a unit's checkout path (`libs/cpp/rhino/runtime/library.mm`) or an exported `rasm_rhino_*` entry, in a session skill `rhino:host` describes
+- `rasm_rhino_open` runs once per product, as `Session.Bind` runs in its plug-in's load, and `rasm_rhino_close` as Rhino quits
 
 ## [10]-[CI]
 
