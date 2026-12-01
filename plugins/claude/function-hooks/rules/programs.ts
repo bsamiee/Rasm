@@ -45,7 +45,6 @@ const programs: Table = {
         ]),
     ),
     'git.worktree.second': { program: 'git', path: ['worktree', 'add'], when: ['-f', '--force'], deny: 'gives a branch a second worktree', values: { instead: 'work in the worktree `git worktree list` shows for that branch' } },
-    'git.worktree.remove': { program: 'git', path: ['worktree', 'remove'], when: ['-f', '--force'], deny: 'deletes a worktree with its uncommitted edits', values: { instead: 'commit or move its edits, then run `git worktree remove` without --force' } },
     'git.reflog.delete': { program: 'git', path: ['reflog', ['delete', 'drop', 'expire']], deny: 'erases the record that recovers lost commits', values: { instead: 'leave the reflog intact' } },
     'sed.suffix': {
         program: 'sed',
