@@ -40,6 +40,12 @@ public:
         return self.callbacks_.on(self.context_.get(), &event);
     }
 
+    template <typename Event>
+        requires Answering<Callbacks, Event>
+    auto tell(this Registration self, const Event& event) -> void {
+        self.callbacks_.on(self.context_.get(), &event);
+    }
+
 private:
     Callbacks callbacks_;
     std::shared_ptr<void> context_;
