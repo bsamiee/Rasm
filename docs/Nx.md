@@ -1,10 +1,16 @@
 # [NX]
 
-Nx behavior behind workspace plugins and `nx.json` that their files do not state.
+Rules workspace plugins and `nx.json` follow, and Nx behavior behind them that their files do not state.
 
 ## [01]-[PLUGINS]
 
-Plugin globs, `targetDefaults` rows, and what Nx does with each:
+Plugin rules, globs, `targetDefaults` rows, and what Nx does with each:
+- Plugins use what Nx and its official plugins provide, and behavior an `nx.json` field or plugin option can state stays out of plugin code
+- Plugins infer every project, target, and dependency from manifests and tool output, and manifest `nx` tables add only facts no tool reports
+- Plugin globs match only files marking a project at their path
+- Inferred targets hold one configuration on every machine of a platform, as Nx hashes every target of a project into each of its tasks
+- `mise install` builds .NET and Swift analyzers before graphs, and a missing one leaves its projects out with a warning naming its build
+- Stale analyzers fail the graph, and a missing Swift analyzer leaves out Xcode targets alone
 - Changed files matching a plugin's `createNodes` glob are a configuration change of the project owning their path, root project `rasm` for unowned files
 - Deleted or renamed matches select every task, as Nx checks only that a matching path is gone, never that it marked a project
 - Plugins read side files inside `createNodes` and hash them into their cache key, as Nx accepts results keyed by a file outside the glob
@@ -26,12 +32,14 @@ Plugin globs, `targetDefaults` rows, and what Nx does with each:
 
 Task hash contents:
 - Input files hash whole, and JSON files alone take a field filter
-- `nx.json`, `.gitignore`, and `tsconfig.base.json` hash into every task, and no setting removes them
+- Tool tables stay in the manifest their tool reads in place of a file per table, and an edit to one table reruns every task hashing that manifest
+- Hash inputs name a tool by identity (compiler version, platform, installer URL) and no machine path, as host state differs between machines
 - Each file belongs to the deepest project holding it, and a `{projectRoot}` fileset matches a project's own files alone
 - Plugins name files a tool loads from below a project folder by `{workspaceRoot}`, as no plugin sees projects another plugin infers there
 - Each task hashes its project's root, tags, named inputs, and each target's name, executor, outputs, options, configurations, and parallelism
 - Dependency and executor projects whose inputs a task hashes add their root, tags, named inputs, and targets to its hash
 - Tasks hash executor project files for `@nx/` and `@nrwl/` executors alone, and other workspace executors through an input naming their project
+- Tasks hash their executor's workspace package and that package's direct workspace dependencies
 - Target `dependsOn` and inputs stay out of other tasks' hashes
 - Inputs belong to a target and never to a configuration, and a task hash holds its configuration name and overrides
 - Runtime inputs hash a command's stdout and stderr whatever its exit code, so a probe a host cannot run hashes its refusal
@@ -66,6 +74,7 @@ Task runs and their order:
 
 Remote cache clients and the inputs deciding which machines share a result:
 - Owner's Mac reads Doppler `dev` through mise `[env]` with the `doppler` of its inherited PATH, and uses its local cache while `dev` holds no row
+- Pull request runs read the remote cache with a read-only token, and push and manual runs write it
 - Owner's Mac and CI jobs share one remote cache, and results serve each machine with matching hash inputs, row `macOS` the Mac's Swift and Xcode tasks
 - .NET targets hash no `CI`, as every build writes `/_/` in place of the repository root and restores in locked mode
 - Vitest targets hash no `CI`, as their executor refuses `.only` and writes no missing snapshot on every machine

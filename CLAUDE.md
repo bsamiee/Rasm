@@ -35,7 +35,8 @@ Values come from the code, host, or package that already states them:
 
 [CLI_TOOLING]:
 
-- Use `nx build`/`nx test` for Xcode builds and tests, `xcrun simctl` and `xcresulttool` for simulators and results
+- Use `hk check` and `hk fix` to lint and format changed files, and `nx affected -t <target>` to build, check, and test affected projects
+- Use `xcrun simctl` and `xcresulttool` for simulators and test results
 
 | [INDEX] | [TOOL]      | [GUIDANCE]                                                                                                                |
 | :-----: | :---------- | :------------------------------------------------------------------------------------------------------------------------ |

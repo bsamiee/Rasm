@@ -1,6 +1,7 @@
 {
     "$schema": "./node_modules/nx/schemas/nx-schema.json",
     "neverConnectToCloud": true,
+    "defaultBase": "origin/main",
     "cacheDirectory": ".cache/nx/workspace-data/cache",
     "maxCacheSize": "20GB",
     "useDaemonProcess": false,

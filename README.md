@@ -79,66 +79,13 @@ Rasm/
 - Tools read configuration from `.config/` where a setting names its path, else from their fixed path, and checkers report every finding as an error
 - Each ecosystem pins every version, root tooling included, in its root catalog and lock, and targets build from the committed lock
 - Changes start from reading the file and log line their claim cites, as docs and reviews state facts those files contradict
-- `hk check <paths>` and `hk fix <paths>` run `.config/hk.pkl` steps over named paths and its `commit-msg` hook over commit messages
-- Checkers reading named files or folders run as hk steps, tools reading an environment or repository as cached Nx targets, neither calling the other
 - `Doppler` project `rasm` and 1Password `op` hold every secret
 - SQL schemas reconcile the live database to owning types with no migration files, and drop or retype only what an owning type retires
 
-## [03]-[FLOW]
-
-Thick arrows supply tools and variables, solid arrows run, read, or write, and dotted arrows name a file by path:
-
-```mermaid
-flowchart LR
-    rust["rust-toolchain.toml"]
-    mise["mise<br/>.config/mise.toml"]
-    shell(["Shell"])
-    claude(["Claude Code session"])
-    ci(["CI job"])
-    hooks["plugins/claude/function-hooks"]
-
-    subgraph file["File level"]
-        hk(["hk check, hk fix"])
-        steps[".config/hk.pkl steps"]
-    end
-
-    subgraph project["Project level"]
-        nx(["nx #lt;target#gt; #lt;project#gt;"])
-        plugins["nx.json plugin rows"]
-        manifests["Ecosystem manifests and locks"]
-        build["Ecosystem build settings"]
-    end
-
-    subgraph config["Checker configuration"]
-        found["Tool's default file"]
-        named[".config/#lt;checker file#gt;"]
-    end
-
-    subgraph writes["Writes"]
-        cache[(".cache/#lt;tool#gt;")]
-        artifacts[(".artifacts/#lt;tool#gt;")]
-    end
-
-    mise -->|installs Rust from| rust
-    mise ==>|activation| shell
-    mise ==>|SessionStart hook| claude
-    mise ==>|jdx/mise-action| ci
-    shell & ci -->|runs| hk & nx
-    claude -->|tool call| hooks
-    hooks -->|rewrites calls to| hk & nx
-    hk -->|runs| steps
-    nx -->|runs targets of| plugins
-    plugins -->|infer graph from| manifests
-    nx -->|tools read| build
-    steps & plugins -->|tool finds| found
-    steps & build & mise -.->|names by path| named
-    hk -->|writes| cache
-    nx -->|writes| cache & artifacts
-```
-
-## [04]-[MISE]
+## [03]-[MISE]
 
 mise installs every tool, `[env]` holds process variables, and `[bootstrap]` holds what a machine's OS keeps across boots:
+- Shells, Claude Code sessions through a `SessionStart` hook, and CI jobs through `jdx/mise-action` activate mise
 - `mise bootstrap` configures a machine for the workspace after a clone or a pull changing a `[bootstrap]` table
 - `mise install` installs every tool and project dependency and sets the rustup default to the pinned toolchain
 - `mise install` runs `cargo clean` in a checkout with a build folder another compiler wrote, read from the `.rustc_info.json` Cargo keeps there
@@ -148,7 +95,7 @@ mise installs every tool, `[env]` holds process variables, and `[bootstrap]` hol
 - Lockfiles stay unwritten once one tool fails on a `lockfile_platforms` platform, so each row takes a source publishing every locked platform per release
 - `[env]` rows calling `exec()` take no `tools = true`, which multiplies their cost in every mise process, and run commands of the inherited PATH
 
-## [05]-[WORKSPACES]
+## [04]-[WORKSPACES]
 
 Projects inherit versions and settings from their ecosystem root:
 
@@ -177,7 +124,8 @@ Roots split, nest, or hold more where a host or tool decides:
 - Swift modules, app code included, are root `Package.swift` targets, and Xcode app targets hold bundle, icon, and signing over their app module
 - Xcode app projects build through `.config/Rasm.xcworkspace`, as projects built apart each clone every package and compile it again
 - Root `Package.swift` builds and tests in that workspace through shared scheme `Rasm-Package`, which lists every module, in place of SwiftPM
-- Scheme `Rasm-Package` tests through default plan `.config/Rasm-Package.xctestplan`, and `.config/Performance.xctestplan` measures
+- Scheme `Rasm-Package` tests through default plan `.config/Rasm-Package.xctestplan`, and `-c performance` runs `.config/Performance.xctestplan`
+- Xcode test targets run their default plan under xcodebuild's address and undefined-behavior sanitizers with `-c asan`, its thread sanitizer with `-c tsan`
 - Nx project `Rasm-Package` at `.config/Rasm.xcworkspace` holds the root package's Swift and Xcode targets, and root project `rasm` holds none
 - Workspace `Package.resolved` links to the root one, which `swift package update` moves and `xcodebuild` reads and writes through the link
 - User default `IDEPackageOnlyUseVersionsFromResolvedFile` of mise `[bootstrap]` holds Xcode windows to resolved versions, as builds are
@@ -191,42 +139,49 @@ Roots split, nest, or hold more where a host or tool decides:
 - `Rasm.Rhino` packs `librasm-rhino.dylib` for `osx-arm64`, and `.config/ClangSharp.targets` binds `rasm-rhino` headers into `NativeMethods.g.cs`
 - Unreal plug-ins sit beside the project enabling them, and name each C++ package they build with their engine's compiler in `.uplugin` `nx.packages`
 
-## [06]-[NX]
+## [05]-[COMMANDS]
 
-Nx runs project-level work over a graph its plugins infer:
-- Use `docs/Nx.md` for Nx behavior plugins and `nx.json` rows rely on
-- Plugins use what Nx and its official plugins provide, and behavior an `nx.json` field or plugin option can state stays out of plugin code
-- Plugins infer every project, target, and dependency from manifests and tool output, and manifest `nx` tables add only facts no tool reports
-- Plugin globs match only files marking a project at their path, as a changed match reconfigures its project and a deleted one selects every task
-- Inferred targets hold one configuration on every machine of a platform, as Nx hashes every target of a project into each of its tasks
-- Hash inputs name a tool by identity (compiler version, platform, installer URL) and no machine path, as host state differs between machines
-- Tool tables stay in the manifest their tool reads in place of a file per table, as Nx hashes input files whole
-- `mise install` builds .NET and Swift analyzers before graphs, and a missing one leaves its projects out with a warning naming its build
-- Stale analyzers fail the graph, and a missing Swift analyzer leaves out Xcode targets alone
-- `nx affected -t <target>` runs only the tasks whose inputs a change reaches, aggregate targets included
-- Nx hashes each input file whole and filters JSON fields alone, so an edit to one tool's table of a manifest reruns every task hashing that manifest
-- Tasks hash their executor's workspace package and that package's direct workspace dependencies
-- Tools keep their own incremental state, and Nx caches results around it in one remote cache that pull request runs read alone
-- `nx sync` writes executor schemas and tsconfig `references`, and non-terminal runs outside CI stop on stale ones until it runs, never `--skip-sync`
-- `nx conformance:check` runs `nx.json` conformance rules over the graph and every target
+hk checks files and Nx runs project tools, so a checker reading named files alone is an hk step and one reading a project is an Nx target.
 
-`nx <target> <project>` runs one project, each target one operation in every ecosystem:
-- `codegen` writes source a project's tools derive from its schemas and configuration
-- `typegen` writes declarations and compile databases a project's type checks and editors read and no build loads
+hk runs each `.config/hk.pkl` step whose glob matches a selected file:
+- `hk check` -> checks uncommitted files
+- `hk fix` -> applies fixes to uncommitted files
+- `hk check <paths>`, `hk fix <paths>` -> checks or fixes named files
+- `hk check --all` -> checks every tracked file
+- Commits run hook `commit-msg` alone, which checks each message's type and its scope against `nx show projects`
+
+Nx runs targets its `nx.json` plugins infer, and a task whose inputs match an earlier run replays from the local or remote cache:
+- `nx affected -t <target>` -> runs each task of a target whose inputs a change since `origin/main` reaches, uncommitted files included
+- `nx <target> <project>` -> runs one target in one project, and `nx <target>` inside a project's folder runs it there
+- `nx run-many -t <target>` -> runs one target in every project
+- `nx <target>--<tool> <project>` -> runs one tool of a target
+- `-c <configuration>` -> runs a target's named variant (`release`, `debug`, `headless`, `cache`, `asan`, `tsan`)
+- Edits to `nx.json`, `.gitignore`, `.nxignore`, or `tsconfig.base.json` outside `paths` rerun every task, as Nx hashes them into each one
+- Tools keep their own incremental state, and Nx caches whole task results around it
+
+Each target names one operation in every ecosystem:
+- `check` reports and `fix` applies findings of checkers reading a whole project
 - `build` compiles or packages a project into its declared outputs
-- `check` reports findings and `fix` applies fixes of checkers reading the project model
 - `test` runs a project's test runners
-- `serve` runs a project's development servers until the run ends
-- `preview` builds a project, then serves its build output as `serve` does
-- `upgrade` moves a project's dependency requirements and locks to newer releases, through its ecosystem's own tool where one moves them
-- `clean` removes the outputs a project's targets declare through its tool's clean, and configuration `cache` also empties the caches its tools keep
+- `typegen` writes declarations and compile databases that type checks and editors read and no build loads
+- `codegen` writes source a project's tools derive from its schemas and configuration
+- `serve` runs development servers until the run ends, and `preview` builds a project, then serves its build output
+- `install` puts a development build where its host loads it, replacing the last and skipping packaging where allowed, or starts local services
+- `pack` writes release files that differ from build output, in its host or ecosystem's form, a folder product in a `.zip` or `.dmg`
+- `deploy` applies a project's Pulumi stacks after its dependencies', `-c release` a released version's, `deploy--pulumi --stack=<name>` one stack
+- `dry-run` previews what `deploy` applies over build output on disk and runs no other task, `dry-run--pulumi --stack=<name>` one stack
+- `upgrade` moves dependency requirements and locks to newer releases, through the ecosystem's own tool where one moves them
+- `clean` removes declared outputs, and configuration `cache` empties the caches its tools keep
 
 Workspace commands run from the root:
-- `nx upgrade` moves every project to newer releases, then every mise tool row and the lock of each environment
-- `nx migrate <version>`, `nx migrate --run-migrations`, then `pnpm dedupe` apply a new Nx release
-- `nx clean` removes every output in and outside the repository, `nx clean -c cache` also every cache, workspace data through `nx reset` as tasks end
+- `nx sync` -> writes executor schemas and tsconfig `references`, as runs outside CI stop on stale ones, never `--skip-sync`
+- `nx conformance:check` -> runs the `nx.json` conformance rules over every target
+- `nx upgrade` -> moves every project to newer releases, then every mise row and the lock of each environment
+- `nx clean`, `nx clean -c cache` -> removes every output, then every cache and workspace data through `nx reset`
+- `nx migrate <version>`, `nx migrate --run-migrations`, then `pnpm dedupe` -> applies a new Nx release
+- Use `docs/Nx.md` for plugin and `nx.json` rules
 
-## [07]-[TESTING]
+## [06]-[TESTING]
 
 Suites sit in `tests/` except where their tool fixes the place:
 - Suites stay inside a nested tool root that stops discovery at its root (SwiftPM analyzer) or a plugin folder published whole
@@ -239,12 +194,10 @@ Rhino suites boot Rhino once per test process, one run per machine, as concurren
 - Local runs on a machine with Rhino open views, or none under `nx test <project> -c headless`, in a scratch profile seeded with license files
 - CI tests Rhino suites headless on Windows runners through Rhino.Inside, over the newest release of their pinned major
 
-## [08]-[DELIVERY]
+## [07]-[DELIVERY]
 
 Products deliver through the same targets in every ecosystem, development builds to a local host and releases to GitHub and each product's channel:
 - Targets write every deliverable from the built product, store screenshots and promo tiles included, with no hand-made file
-- `install` puts a development build where its host loads it, replacing the last and skipping packaging where allowed, or starts local services
-- `pack` writes release files that differ from build output, in its host or ecosystem's form, a folder product in a `.zip` or `.dmg`
 - `doppler run --config release --command 'nx pack <app>'` packs a Mac app with release signing, notarized as a `.dmg` holding the stapled ticket where `ASC_API_*` rows are set
 - Mac apps whose Info.plist states `SUFeedURL` take a Sparkle feed of their `.dmg` from `nx release publish`, and other Mac apps release through `attach` alone
 - Commit scopes name one project as `nx show projects` prints it, or none, as `nx release` refuses a scope matching more than one `release` project
@@ -259,10 +212,8 @@ Products deliver through the same targets in every ecosystem, development builds
 - `Release` publishes to npm, PyPI, NuGet, and crates.io by trusted publishing alone, elsewhere by a `rasm/release` row named as the variable a target reads
 - Rows `NUGET_API_KEY` and `CARGO_REGISTRY_TOKEN` serve first publishes by hand alone, as crates.io takes a trusted publisher on a published crate
 - Store items take their first upload by hand at the store dashboard, as store APIs publish only to listed items
-- `deploy` applies a project's Pulumi stacks after its dependencies', `-c release` a released version's, `deploy--pulumi --stack=<name>` one stack
-- `dry-run` previews what `deploy` applies over build output on disk and runs no other task, `dry-run--pulumi --stack=<name>` one stack
 
-## [09]-[MACHINES]
+## [08]-[MACHINES]
 
 `infra/` Pulumi programs declare what runs on each machine and how it is reached:
 - Stacks declare every image a machine runs, Unreal job images included, and build those no registry publishes, and `.github/` builds none

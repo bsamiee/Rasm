@@ -199,6 +199,4 @@ Each kind of change has one place:
 - Delivery into Claude Code -> `plugins/claude/risman`
 
 Builds and installs:
-- `nx build Rasm-Package` builds the Swift libraries
-- `nx run-many -t check -p @rasm/macos-automation @rasm/launchd @rasm/darwin @rasm/mcp @rasm/application-tools @rasm/rasad @rasm/atelier @rasm/risman` checks the TypeScript side
 - `nx install Rasad` and `nx install Atelier` rebuild an app and restart its server, while connected agents keep their connection
