@@ -4,17 +4,17 @@ namespace Rasm.Rhino.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public record Parameter(Measure Measure, uint First, string Caption) {
+public record Property(Measure Measure, uint First, string Caption) {
     public Scalar this[int component] => new Scalar.Read(this, component);
 
     public Scalar Initial(int component = 0) => new Scalar.Read(this, component) { Kind = RasmRhinoOperationKind.Initial };
 
     public Scalar Requested(int component = 0) => new Scalar.Read(this, component) { Kind = RasmRhinoOperationKind.Requested };
 
-    public Parameter Slice(int first, int count) => new(Measure with { Components = Measure.Components.Skip(first).Take(count) }, First + (uint)first, Caption);
+    public Property Slice(int first, int count) => new(Measure with { Components = Measure.Components.Skip(first).Take(count) }, First + (uint)first, Caption);
 }
 
-public sealed record Parameter<A>(Measure<A> Of, uint First, string Caption) : Parameter(Of, First, Caption) {
+public sealed record Property<A>(Measure<A> Of, uint First, string Caption) : Property(Of, First, Caption) {
     public Scalar Is(A item) {
         double[] values = new double[Of.Components.Count];
         Of.Write(item, values);
@@ -29,7 +29,7 @@ public abstract partial record Scalar {
 
     public sealed record Constant(double Value) : Scalar;
 
-    public sealed record Read(Parameter Of, int At) : Scalar {
+    public sealed record Read(Property Of, int At) : Scalar {
         internal RasmRhinoOperationKind Kind { get; init; } = RasmRhinoOperationKind.Component;
     }
 
@@ -65,11 +65,11 @@ public abstract partial record Scalar {
 
     public static implicit operator Scalar(double value) => new Constant(value);
 
-    public static implicit operator Scalar(Parameter<double> value) => value[0];
+    public static implicit operator Scalar(Property<double> value) => value[0];
 
-    public static implicit operator Scalar(Parameter<int> value) => value[0];
+    public static implicit operator Scalar(Property<int> value) => value[0];
 
-    public static implicit operator Scalar(Parameter<bool> value) => value[0];
+    public static implicit operator Scalar(Property<bool> value) => value[0];
 
     // --- [OPERATORS]
 
@@ -113,7 +113,7 @@ public abstract partial record Scalar {
 public sealed record Place(Scalar X, Scalar Y, Scalar Z) {
     public static implicit operator Place(Point3d at) => new(at.X, at.Y, at.Z);
 
-    public static implicit operator Place(Parameter<Point3d> at) => new(at[0], at[1], at[2]);
+    public static implicit operator Place(Property<Point3d> at) => new(at[0], at[1], at[2]);
 
     public static Place operator +(Place place, Vector3d by) => new(place.X + by.X, place.Y + by.Y, place.Z + by.Z);
 
@@ -139,43 +139,43 @@ public sealed record Place(Scalar X, Scalar Y, Scalar Z) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Scalars {
-    extension<A>(Parameter<A>) where A : System.Numerics.INumberBase<A> {
-        public static Scalar operator +(Parameter<A> left, Scalar right) => left[0] + right;
+    extension<A>(Property<A>) where A : System.Numerics.INumberBase<A> {
+        public static Scalar operator +(Property<A> left, Scalar right) => left[0] + right;
 
-        public static Scalar operator +(Scalar left, Parameter<A> right) => left + right[0];
+        public static Scalar operator +(Scalar left, Property<A> right) => left + right[0];
 
-        public static Scalar operator +(Parameter<A> left, Parameter<A> right) => left[0] + right[0];
+        public static Scalar operator +(Property<A> left, Property<A> right) => left[0] + right[0];
 
-        public static Scalar operator -(Parameter<A> left, Scalar right) => left[0] - right;
+        public static Scalar operator -(Property<A> left, Scalar right) => left[0] - right;
 
-        public static Scalar operator -(Scalar left, Parameter<A> right) => left - right[0];
+        public static Scalar operator -(Scalar left, Property<A> right) => left - right[0];
 
-        public static Scalar operator -(Parameter<A> left, Parameter<A> right) => left[0] - right[0];
+        public static Scalar operator -(Property<A> left, Property<A> right) => left[0] - right[0];
 
-        public static Scalar operator -(Parameter<A> value) => -value[0];
+        public static Scalar operator -(Property<A> value) => -value[0];
 
-        public static Scalar operator *(Parameter<A> left, Scalar right) => left[0] * right;
+        public static Scalar operator *(Property<A> left, Scalar right) => left[0] * right;
 
-        public static Scalar operator *(Scalar left, Parameter<A> right) => left * right[0];
+        public static Scalar operator *(Scalar left, Property<A> right) => left * right[0];
 
-        public static Scalar operator *(Parameter<A> left, Parameter<A> right) => left[0] * right[0];
+        public static Scalar operator *(Property<A> left, Property<A> right) => left[0] * right[0];
 
-        public static Scalar operator /(Parameter<A> left, Scalar right) => left[0] / right;
+        public static Scalar operator /(Property<A> left, Scalar right) => left[0] / right;
 
-        public static Scalar operator /(Scalar left, Parameter<A> right) => left / right[0];
+        public static Scalar operator /(Scalar left, Property<A> right) => left / right[0];
 
-        public static Scalar operator /(Parameter<A> left, Parameter<A> right) => left[0] / right[0];
+        public static Scalar operator /(Property<A> left, Property<A> right) => left[0] / right[0];
 
-        public static Scalar operator <(Parameter<A> left, Scalar right) => left[0] < right;
+        public static Scalar operator <(Property<A> left, Scalar right) => left[0] < right;
 
-        public static Scalar operator <(Scalar left, Parameter<A> right) => left < right[0];
+        public static Scalar operator <(Scalar left, Property<A> right) => left < right[0];
 
-        public static Scalar operator <(Parameter<A> left, Parameter<A> right) => left[0] < right[0];
+        public static Scalar operator <(Property<A> left, Property<A> right) => left[0] < right[0];
 
-        public static Scalar operator >(Parameter<A> left, Scalar right) => left[0] > right;
+        public static Scalar operator >(Property<A> left, Scalar right) => left[0] > right;
 
-        public static Scalar operator >(Scalar left, Parameter<A> right) => left > right[0];
+        public static Scalar operator >(Scalar left, Property<A> right) => left > right[0];
 
-        public static Scalar operator >(Parameter<A> left, Parameter<A> right) => left[0] > right[0];
+        public static Scalar operator >(Property<A> left, Property<A> right) => left[0] > right[0];
     }
 }

@@ -32,17 +32,17 @@ public sealed class Readout {
 
     public static implicit operator Readout(string text) => new(new ReadoutRun.Text(text));
 
-    public static implicit operator Readout(Parameter value) => new(Valued(value));
+    public static implicit operator Readout(Property value) => new(Valued(value));
 
     public void AppendLiteral(string text) => Runs = Runs.Add(new ReadoutRun.Text(text));
 
-    public void AppendFormatted<TParameter>(TParameter value) where TParameter : Parameter => Runs += Valued(value);
+    public void AppendFormatted<TProperty>(TProperty value) where TProperty : Property => Runs += Valued(value);
 
     public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadoutRun.Value(value, FormatOf(value).IfNone(Plain)));
 
     private static readonly ReadoutRun Separator = new ReadoutRun.Text(", ");
 
-    private static Seq<ReadoutRun> Valued(Parameter value) =>
+    private static Seq<ReadoutRun> Valued(Property value) =>
         value.Measure.Components.Map((component, index) => (Run: (ReadoutRun)new ReadoutRun.Value(value[index], component.Format), First: index is 0))
             .Bind(static held => held.First ? Seq(held.Run) : Seq(Separator, held.Run));
 
@@ -78,19 +78,19 @@ public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scal
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Motion {
-    public abstract Parameter By { get; init; }
+    public abstract Property By { get; init; }
     public Seq<(Scalar From, Scalar To)> Spans { get; init; }
     public Option<Place> Origin { get; init; }
 
-    public sealed record Translate(Parameter By, Plane Plane, Axes Axes) : Motion;
+    public sealed record Translate(Property By, Plane Plane, Axes Axes) : Motion;
 
-    public sealed record Rotate(Parameter By, Plane Plane) : Motion {
+    public sealed record Rotate(Property By, Plane Plane) : Motion {
         public Axes Axes { get; init; } = Axes.Z;
     }
 
-    public sealed record Scale(Parameter By, Plane Plane, Axes Axes) : Motion;
+    public sealed record Scale(Property By, Plane Plane, Axes Axes) : Motion;
 
-    public sealed record Along(Parameter By, Rail Rail) : Motion {
+    public sealed record Along(Property By, Rail Rail) : Motion {
         public bool Turns { get; init; }
     }
 
@@ -146,12 +146,12 @@ public sealed record Drag(params Seq<Motion> Motions) {
     public Option<ObjRef> BaseObject { get; init; }
     public Option<double> Distance { get; init; }
     public Seq<(Scalar Low, Scalar High)> Limits { get; init; }
-    public Seq<(Scalar When, Parameter Of)> Joins { get; init; }
+    public Seq<(Scalar When, Property Of)> Joins { get; init; }
     public Seq<Scalar> Snaps { get; init; }
     public Seq<Point3d> SnapPoints { get; init; }
     public Seq<Point3d> ConstructionPoints { get; init; }
     public Seq<Guid> Previews { get; init; }
-    public Option<Parameter> Pressure { get; init; }
+    public Option<Property> Pressure { get; init; }
     public DragPermits Permits { get; init; } = new();
 
     public static implicit operator Drag(Motion motion) => new(motion);
@@ -296,11 +296,11 @@ public abstract partial record PartInput {
 
     public sealed record Press(StateEdit Run) : PartInput;
 
-    public sealed record Choose(Parameter Of, double Value) : PartInput;
+    public sealed record Choose(Property Of, double Value) : PartInput;
 
     public sealed record Hold(Drag Drag) : PartInput;
 
-    public sealed record Enclose(params Seq<(Place At, Parameter Flag)> Members) : PartInput;
+    public sealed record Enclose(params Seq<(Place At, Property Flag)> Members) : PartInput;
 
     public sealed record Carry(StateEdit Drop, ObjectType Onto) : PartInput;
 }
@@ -313,7 +313,7 @@ public sealed record Part(params Seq<Primitive> Primitives) {
     public Seq<Motion> Motions { get; init; }
     public PartInput Input { get; init; } = new PartInput.Passive();
     public Option<StateEdit> Secondary { get; init; }
-    public Option<Parameter> Step { get; init; }
+    public Option<Property> Step { get; init; }
     public Option<Readout> Readout { get; init; }
     public Option<string> Tooltip { get; init; }
     public Option<Scalar> Shown { get; init; }
@@ -341,7 +341,7 @@ public abstract partial record PanelField {
         public Option<string> Placeholder { get; init; }
     }
 
-    public sealed record List(Parameter Of) : PanelField;
+    public sealed record List(Property Of) : PanelField;
 }
 
 public sealed record PanelRow(params Seq<PanelField> Fields) {
@@ -369,7 +369,7 @@ public sealed record Panel(params Seq<PanelRow> Rows) {
 // --- [WIDGETS]
 
 public sealed record Widget(Seq<Part> Parts) : Monoid<Widget> {
-    public Option<Parameter<Plane>> Frame { get; init; }
+    public Option<Property<Plane>> Frame { get; init; }
     public Seq<Panel> Panels { get; init; }
     public HashMap<(KeyboardKey Key, ModifierKey Modifier), StateEdit> Pressed { get; init; }
     public WidgetStyleSheet StyleSheet { get; init; } = WidgetStyleSheet.Empty;

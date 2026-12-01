@@ -15,13 +15,13 @@ internal static class Presences {
 
     // --- [RULES]
 
-    public static WidgetPresence Of<TState>(IDocumentObject owner, Seq<WidgetInput<TState>> inputs, Seq<DeclaredParameter<TState>> declared, WidgetPresence stated, Option<Color> tint) =>
+    public static WidgetPresence Of<TState>(IDocumentObject owner, Seq<WidgetInput<TState>> inputs, Seq<DeclaredProperty<TState>> declared, WidgetPresence stated, Option<Color> tint) =>
         (owner.Document?.Display.Guises ?? Defaults.UserDefault) switch {
             var guises => stated with {
                 Visible = stated.Visible && Drawn(owner),
                 Locked = stated.Locked + declared
-                    .Map(static (parameter, position) => (Parameter: parameter, Position: position))
-                    .Filter(bound => inputs.Exists(port => port.Driven && Moves(bound.Parameter, port)))
+                    .Map(static (property, position) => (Property: property, Position: position))
+                    .Filter(bound => inputs.Exists(port => port.Driven && Moves(bound.Property, port)))
                     .Map(static bound => bound.Position),
                 StyleSheet = Tinted((tint | inputs.Choose(static port => Optional(port.Parameter.ColourOverride)).Head.Map(static colour => colour.ToEto())).IfNone(guises.Standard.Curves.Colour))
                     .Combine(stated.StyleSheet)
@@ -34,9 +34,9 @@ internal static class Presences {
         && (display.DrawWires || display.DrawMeshes)
         && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible);
 
-    private static bool Moves<TState>(DeclaredParameter<TState> parameter, WidgetInput<TState> port) =>
-        parameter.Set(parameter.State, parameter.Measure.Components.Map((component, at) => parameter.Values[at].Equals(component.Range.High) ? component.Range.Low : component.Range.High).ToArray())
-            .Match(Succ: next => !port.Same(parameter.State, next), Fail: static _ => false);
+    private static bool Moves<TState>(DeclaredProperty<TState> property, WidgetInput<TState> port) =>
+        property.Set(property.State, property.Measure.Components.Map((component, at) => property.Values[at].Equals(component.Range.High) ? component.Range.Low : component.Range.High).ToArray())
+            .Match(Succ: next => !port.Same(property.State, next), Fail: static _ => false);
 
     private static WidgetStyleSheet Tinted(Color colour) => WidgetStyleSheet.Empty.Tinted(new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, colour.R, colour.G, colour.B, colour.A)));
 

@@ -192,13 +192,13 @@ internal sealed class WidgetInstances<TState>(
 
     // --- [DECLARATIONS]
 
-    private static readonly Func<(TState State, UnitsAndTolerances Tolerances, Func<WidgetState<TState>, Widget> Definition), Seq<DeclaredParameter<TState>>> Declare =
-        memo<(TState State, UnitsAndTolerances Tolerances, Func<WidgetState<TState>, Widget> Definition), Seq<DeclaredParameter<TState>>>(
+    private static readonly Func<(TState State, UnitsAndTolerances Tolerances, Func<WidgetState<TState>, Widget> Definition), Seq<DeclaredProperty<TState>>> Declare =
+        memo<(TState State, UnitsAndTolerances Tolerances, Func<WidgetState<TState>, Widget> Definition), Seq<DeclaredProperty<TState>>>(
             static held => Hosts.Declare(held.State, held.Tolerances, held.Definition));
 
     private static IO<UnitsAndTolerances> Tolerances => IO.lift(static () => Conversions.Required(RhinoDoc.ActiveDoc).Map(Space.Model.Read));
 
-    private Seq<DeclaredParameter<TState>> Declarations(TState state, UnitsAndTolerances tolerances) => Declare((state, tolerances, definition));
+    private Seq<DeclaredProperty<TState>> Declarations(TState state, UnitsAndTolerances tolerances) => Declare((state, tolerances, definition));
 
     private IO<Instance<TState>> Presented(Instance<TState> row, UnitsAndTolerances tolerances) =>
         IO.lift(() => row with { Presence = Presences.Of(owner, inputs, Declarations(row.State, tolerances), presence(row.State), row.Tint) });
@@ -224,13 +224,13 @@ internal sealed class WidgetInstances<TState>(
     private IO<Seq<Knob>> Knobbed(Ref<Instance<TState>> cell, UnitsAndTolerances tolerances) =>
         from row in IO.lift(() => cell.Value)
         select Declarations(row.State, tolerances)
-            .Map(static (parameter, position) => (Parameter: parameter, Position: position))
+            .Map(static (property, position) => (Property: property, Position: position))
             .Filter(bound => row.Presence.Enabled && !row.Presence.Locked.Exists(locked => locked == bound.Position))
-            .Bind(bound => bound.Parameter.Measure.Components.Map((component, at) => new Knob(
+            .Bind(bound => bound.Property.Measure.Components.Map((component, at) => new Knob(
                 new KnobAt(display, row.At.Twig, row.At.Item, bound.Position, at),
-                bound.Parameter.Captioned(at),
+                bound.Property.Captioned(at),
                 component,
-                bound.Parameter.Values[at],
+                bound.Property.Values[at],
                 edit => Sent(cell, bound.Position, at, edit))));
 
     private IO<Unit> Sent(Ref<Instance<TState>> cell, int position, int component, Edit<double> edit) =>
@@ -240,7 +240,7 @@ internal sealed class WidgetInstances<TState>(
                 from tolerances in Tolerances
                 let row = at.Cell.Value
                 from next in IO.lift(at.Self.Declarations(row.State, tolerances).At(at.Position).ToFin(Fault.Of(RhinoReason.OutOfRange, at.Position))
-                    .Bind(parameter => parameter.With(at.Component, changed.Value)))
+                    .Bind(property => property.With(at.Component, changed.Value)))
                 from edited in at.Self.Edited(at.Cell, new Edit<TState>.Changed(changed.Applies, next))
                 select edited,
             cancel: static (at, _) => at.Self.Edited(at.Cell, new Edit<TState>.Cancel()));
@@ -261,9 +261,9 @@ internal sealed class WidgetInstances<TState>(
 
     private TState Pose(Instance<TState> row, HashMap<KnobAt, double> values, UnitsAndTolerances tolerances) =>
         Declarations(row.State, tolerances)
-            .Map((parameter, position) => (Parameter: parameter, Values: parameter.Values.Map((value, at) => values.Find(new KnobAt(display, row.At.Twig, row.At.Item, position, at)).IfNone(value))))
-            .Filter(static posed => !posed.Values.Equals(posed.Parameter.Values))
-            .Fold(Fin.Succ(row.State), static (state, posed) => state.Bind(current => posed.Parameter.Set(current, posed.Values.ToArray())))
+            .Map((property, position) => (Property: property, Values: property.Values.Map((value, at) => values.Find(new KnobAt(display, row.At.Twig, row.At.Item, position, at)).IfNone(value))))
+            .Filter(static posed => !posed.Values.Equals(posed.Property.Values))
+            .Fold(Fin.Succ(row.State), static (state, posed) => state.Bind(current => posed.Property.Set(current, posed.Values.ToArray())))
             .IfFail(row.State);
 
     // --- [GESTURE]

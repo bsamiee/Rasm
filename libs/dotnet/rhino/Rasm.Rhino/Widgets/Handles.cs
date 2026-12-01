@@ -36,9 +36,9 @@ public static class Handles {
             ? drag.Motions.Map((motion, index) => Travel(grip, drag, motion, index)).Fold((Widget)grip, static (held, next) => held + next)
             : grip;
 
-    public static Widget Slide(Parameter<double> by, Plane along) => Ring(new Motion.Translate(by, along, Axes.X));
+    public static Widget Slide(Property<double> by, Plane along) => Ring(new Motion.Translate(by, along, Axes.X));
 
-    public static Widget Free(Parameter<Point3d> at) => Ring(new Motion.Translate(at, Plane.WorldXY, Axes.XYZ));
+    public static Widget Free(Property<Point3d> at) => Ring(new Motion.Translate(at, Plane.WorldXY, Axes.XYZ));
 
     internal static Scalar Engaged(Part grip) => grip.In(WidgetStyleState.Hover).Max(grip.In(WidgetStyleState.Pressed));
 
@@ -120,6 +120,6 @@ public static class Handles {
     private static Plane PlaneOf(Motion motion) =>
         motion.Switch(translate: static held => held.Plane, rotate: static held => held.Plane, scale: static held => held.Plane, along: static _ => Plane.WorldXY);
 
-    private static bool Discrete(Parameter parameter) =>
-        parameter.Measure.Components.Head.Exists(static component => component.Format is ValueFormat.Item || component.Range.Decimals == Some(0));
+    private static bool Discrete(Property property) =>
+        property.Measure.Components.Head.Exists(static component => component.Format is ValueFormat.Item || component.Range.Decimals == Some(0));
 }

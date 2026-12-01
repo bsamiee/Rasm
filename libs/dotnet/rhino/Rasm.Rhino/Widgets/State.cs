@@ -37,7 +37,7 @@ public sealed class WidgetState<T> {
 
     // --- [DECLARATIONS]
 
-    public Parameter<A> Parameter<A>(string caption, Measure<A> measure, Func<T, A> get, Func<T, A, Fin<T>> set) =>
+    public Property<A> Property<A>(string caption, Measure<A> measure, Func<T, A> get, Func<T, A, Fin<T>> set) =>
         new(measure, declare(caption, measure, (state, values) => measure.Write(get(state), values), (state, values) => set(state, measure.Read(values))), caption);
 
     public StateEdit Press(Func<T, Fin<T>> set) => edit((state, _) => IO.lift(set(state)));

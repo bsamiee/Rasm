@@ -127,7 +127,7 @@ public abstract partial record WidgetPaint {
 
     public static implicit operator WidgetPaint(Unicolour color) => new Fixed(new ColorBinding.Set(color));
 
-    public static WidgetPaint Of(Parameter<Unicolour> color) => new Hsv(color[0], color[1], color[2], color[3]);
+    public static WidgetPaint Of(Property<Unicolour> color) => new Hsv(color[0], color[1], color[2], color[3]);
 }
 
 public sealed record GradientStop {

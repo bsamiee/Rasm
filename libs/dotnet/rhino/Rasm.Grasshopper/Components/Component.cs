@@ -22,6 +22,7 @@ using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Widgets;
 using Rasm.Rhino;
 using Rasm.Rhino.Persistence;
+using Rasm.Rhino.Widgets;
 using Rhino;
 
 namespace Rasm.Grasshopper.Components;
@@ -300,7 +301,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
         WidgetInputs.Of(Bound(parameter, inputs, Access.Tree, Requirement.MayBeMissing, static held => held, Some(new Modularity("Values", OpenColor.Gray6, Hidden: true))), get, set);
 
     public Func<IDataAccess, TState, Fin<TState>> Widget<TState>(
-        Func<Rasm.Rhino.Widgets.WidgetState<TState>, Rasm.Rhino.Widgets.Widget> definition, Func<TState, Rasm.Rhino.Widgets.WidgetPresence> presence, params Seq<WidgetInput<TState>> widgetInputs)
+        Func<WidgetState<TState>, Widget> definition, Func<TState, WidgetPresence> presence, params Seq<WidgetInput<TState>> widgetInputs)
         where TState : notnull {
         WidgetInstances<TState> instances = new(Owner, Widgets.Count, definition, presence, widgetInputs, inputs.IndexOf);
         Widgets = Widgets.Add(instances);

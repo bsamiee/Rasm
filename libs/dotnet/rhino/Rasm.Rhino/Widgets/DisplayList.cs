@@ -296,7 +296,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
     private RasmRhinoCell Lay(PanelField.Drawn drawn, WidgetStyleSheet chain, WidgetStyleSheet over) {
         uint component = Declared(Cell);
         _ = Values.Reserve(Cell.Components.Count);
-        Parameter<(double First, double Second)> size = new(Cell, component, "");
+        Property<(double First, double Second)> size = new(Cell, component, "");
         Widget cell = drawn.Of(new CellSize(size[0], size[1]));
         uint first = (uint)lowering.Parts.Count;
         Lay(cell, chain.Combine(cell.StyleSheet), over, panel: true);
@@ -321,7 +321,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
     // --- [ROWS]
 
     private Unit Write(
-        Option<Parameter<Plane>> frame, WidgetPresence presence, WidgetHost host, RasmRhinoPresenceFlagBits stated, double refresh, StyleEnvironment first, Seq<(RasmRhinoStyle First, RasmRhinoStyle Alternate)> tables) {
+        Option<Property<Plane>> frame, WidgetPresence presence, WidgetHost host, RasmRhinoPresenceFlagBits stated, double refresh, StyleEnvironment first, Seq<(RasmRhinoStyle First, RasmRhinoStyle Alternate)> tables) {
         for (int position = 0; position < lowering.Declarations.Count; position++) {
             bool locked = presence.Locked.Exists(held => held == position);
             components.Add(lowering.Declarations[position].Measure.Components, component => Lowered(component, locked));
@@ -387,7 +387,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             value: static (list, held) => new RasmRhinoReadoutRun {
                 kind = RasmRhinoReadoutKind.Value,
                 value = list.Lowered(held.Of),
-                format = list.Lowered(held.Format, held.Of is Scalar.Read { Of: var parameter, At: var at } ? parameter.Measure.Components[at].Range.Decimals.IfNone(-1) : -1),
+                format = list.Lowered(held.Format, held.Of is Scalar.Read { Of: var property, At: var at } ? property.Measure.Components[at].Range.Decimals.IfNone(-1) : -1),
             },
             displacement: static (_, _) => new RasmRhinoReadoutRun { kind = RasmRhinoReadoutKind.Displacement }));
 
@@ -443,8 +443,8 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             },
             carry: static (state, held) => new RasmRhinoInput { kind = RasmRhinoInputKind.Carry, edit = held.Drop.Index, onto = held.Onto, candidate_style = state.Candidate });
 
-    private static Option<Parameter> Held(PartInput input) =>
-        input.Switch<Option<Parameter>>(
+    private static Option<Property> Held(PartInput input) =>
+        input.Switch<Option<Property>>(
             passive: static _ => None,
             press: static _ => None,
             choose: static held => Some(held.Of),
@@ -452,7 +452,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
             enclose: static _ => None,
             carry: static _ => None);
 
-    private static RasmRhinoRange Run(Parameter parameter) => new() { first = parameter.First, count = (uint)parameter.Measure.Components.Count };
+    private static RasmRhinoRange Run(Property property) => new() { first = property.First, count = (uint)property.Measure.Components.Count };
 
     private static RasmRhinoRange Indexed<T>(Option<T> held, Func<T, uint> first) => held.Map(value => new RasmRhinoRange { first = first(value), count = 1u }).IfNone(default(RasmRhinoRange));
 
@@ -474,7 +474,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, RasmRh
                 var row => row with { origin = Lowered(motion.Origin.IfNone((Place)row.plane.Origin)), spans = Lowered(motion.Spans.Bind(static span => Seq(span.From, span.To))) },
             };
 
-    private static RasmRhinoMotion Moved(RasmRhinoMotionKind kind, Parameter by, Plane plane, Axes axes) =>
+    private static RasmRhinoMotion Moved(RasmRhinoMotionKind kind, Property by, Plane plane, Axes axes) =>
         new() { kind = kind, plane = plane, axes = axes.Mask, components = Run(by) };
 
     private uint Lowered(Rail rail) =>

@@ -52,7 +52,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds) {
         Native.Call<Unit>(this, (session, _) => NativeMethods.rasm_rhino_display_list_draw(session, Handle, (void*)Interop.NativeNonConstPointer(pipeline)));
 }
 
-public sealed record DeclaredParameter<T>(string Caption, Measure Measure, T State, Seq<double> Values, Func<T, ReadOnlySpan<double>, Fin<T>> Set) {
+public sealed record DeclaredProperty<T>(string Caption, Measure Measure, T State, Seq<double> Values, Func<T, ReadOnlySpan<double>, Fin<T>> Set) {
     public string Captioned(int component) =>
         Measure.Components.Count is 1 ? Caption : string.Create(CultureInfo.InvariantCulture, $"{Caption} {component + 1}");
 
@@ -65,15 +65,15 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
 
     // --- [STATE]
 
-    private readonly List<(string Caption, Measure Measure, int First, Func<T, ReadOnlySpan<double>, Fin<T>> Set)> parameters = [];
+    private readonly List<(string Caption, Measure Measure, int First, Func<T, ReadOnlySpan<double>, Fin<T>> Set)> properties = [];
     private readonly List<Func<T, EditArgument, IO<T>>> edits = [];
 
     public bool Reads { get; private set; }
 
-    public int Width => parameters.Sum(static held => held.Measure.Components.Count);
+    public int Width => properties.Sum(static held => held.Measure.Components.Count);
 
-    public Seq<DeclaredParameter<T>> Parameters =>
-        toSeq(parameters).Map(held => new DeclaredParameter<T>(held.Caption, held.Measure, state, [.. values.Rows.Slice(held.First, held.Measure.Components.Count)], held.Set)).Strict();
+    public Seq<DeclaredProperty<T>> Properties =>
+        toSeq(properties).Map(held => new DeclaredProperty<T>(held.Caption, held.Measure, state, [.. values.Rows.Slice(held.First, held.Measure.Components.Count)], held.Set)).Strict();
 
     private bool Held() {
         Reads = true;
@@ -82,21 +82,21 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
 
     // --- [DECLARATIONS]
 
-    public WidgetState<T> State => new(state, tolerances, Held, refused, Parameter, Edit);
+    public WidgetState<T> State => new(state, tolerances, Held, refused, Property, Edit);
 
     public Option<WidgetState<TItem>> Each<TItem>(Func<T, Seq<TItem>> items, Func<T, Seq<TItem>, T> set) =>
         items(state).Head.Map(head => new WidgetState<TItem>(head, tolerances, Held, refused,
-            (caption, measure, read, change) => Parameter(
+            (caption, measure, read, change) => Property(
                 caption,
                 measure,
                 (whole, written) => Merged(items(whole), read, written),
                 (whole, given) => Spread(items(whole), read, change, given.ToArray()).Map(changed => set(whole, changed))),
             run => Edit((whole, given) => items(whole).TraverseM(item => run(item, given)).As().Map(changed => set(whole, changed)))));
 
-    private uint Parameter(string caption, Measure measure, Action<T, Span<double>> read, Func<T, ReadOnlySpan<double>, Fin<T>> set) {
+    private uint Property(string caption, Measure measure, Action<T, Span<double>> read, Func<T, ReadOnlySpan<double>, Fin<T>> set) {
         uint first = declared(measure);
         read(state, values.Reserve(measure.Components.Count));
-        parameters.Add((caption, measure, (int)first, set));
+        properties.Add((caption, measure, (int)first, set));
         return first;
     }
 
@@ -108,7 +108,7 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
     // --- [STEPS]
 
     public Fin<T> Stepped(double[] moved) =>
-        toSeq(parameters).Fold(Fin.Succ(state), (stepped, held) =>
+        toSeq(properties).Fold(Fin.Succ(state), (stepped, held) =>
             values.Rows.Slice(held.First, held.Measure.Components.Count).SequenceEqual(moved.AsSpan(held.First, held.Measure.Components.Count))
                 ? stepped
                 : stepped.Bind(current => held.Set(current, moved.AsSpan(held.First, held.Measure.Components.Count))));
@@ -551,7 +551,7 @@ public static unsafe class Hosts {
             from tolerances in IO.lift(scope.Document.Match(Some: static doc => doc, None: static () => Conversions.Required(RhinoDoc.ActiveDoc)).Map(Space.Model.Read))
             from presence in binding.Presence
             select Declare(state, tolerances, definition)
-                .Map((parameter, position) => parameter.Measure.Components.Map((component, at) => Field(binding, parameter, component, at, tolerances) with {
+                .Map((property, position) => property.Measure.Components.Map((component, at) => Field(binding, property, component, at, tolerances) with {
                     Enabled = Conversions.Present(!presence.Enabled || presence.Locked.Exists(locked => locked == position), new RowRule(static _ => IO.pure(value: false))),
                 }))
                 .Bind(static rows => rows)
@@ -559,37 +559,37 @@ public static unsafe class Hosts {
             Signals = _ => IO.pure(binding.Changed.ToSeq()),
         };
 
-    private static Row Field<T>(WidgetBinding<T> binding, DeclaredParameter<T> parameter, MeasureComponent component, int at, UnitsAndTolerances units) where T : notnull =>
+    private static Row Field<T>(WidgetBinding<T> binding, DeclaredProperty<T> property, MeasureComponent component, int at, UnitsAndTolerances units) where T : notnull =>
         component.Format.Switch(
-            (Binding: binding, Parameter: parameter, Component: component, At: at, Units: units),
-            length: static (held, _) => Row.Of(held.Parameter.Captioned(held.At), Values.Distance(
-                Some(Quantities.From(held.Parameter.Values[held.At], held.Units.LengthUnit)),
+            (Binding: binding, Property: property, Component: component, At: at, Units: units),
+            length: static (held, _) => Row.Of(held.Property.Captioned(held.At), Values.Distance(
+                Some(Quantities.From(held.Property.Values[held.At], held.Units.LengthUnit)),
                 Quantities.From(held.Component.Range.Low, held.Units.LengthUnit),
                 Quantities.From(held.Component.Range.High, held.Units.LengthUnit),
                 modelUnits: true,
-                edit => Sent(held.Binding, held.Parameter, held.At, edit.Mapped(length => Quantities.As(length, held.Units.LengthUnit))))),
-            angle: static (held, _) => Numbered(held.Binding, held.Parameter, held.Component, held.At),
-            number: static (held, _) => Numbered(held.Binding, held.Parameter, held.Component, held.At),
-            split: static (held, _) => Numbered(held.Binding, held.Parameter, held.Component, held.At),
-            item: static (held, item) => Listed(held.Binding, held.Parameter, item, held.At));
+                edit => Sent(held.Binding, held.Property, held.At, edit.Mapped(length => Quantities.As(length, held.Units.LengthUnit))))),
+            angle: static (held, _) => Numbered(held.Binding, held.Property, held.Component, held.At),
+            number: static (held, _) => Numbered(held.Binding, held.Property, held.Component, held.At),
+            split: static (held, _) => Numbered(held.Binding, held.Property, held.Component, held.At),
+            item: static (held, item) => Listed(held.Binding, held.Property, item, held.At));
 
-    private static Row Listed<T>(WidgetBinding<T> binding, DeclaredParameter<T> parameter, ValueFormat.Item item, int at) where T : notnull =>
-        parameter.Measure is Measure<bool> && item.Labels.Count is 2
-            ? Row.Of(parameter.Captioned(at), Values.Check(Some(parameter.Values[at] is not 0d), edit => Sent(binding, parameter, at, edit.Mapped(static flag => flag ? 1d : 0d))))
-            : Row.Of(parameter.Captioned(at), Values.Choice(
-                Some((int)Math.Round(parameter.Values[at], MidpointRounding.ToEven)),
+    private static Row Listed<T>(WidgetBinding<T> binding, DeclaredProperty<T> property, ValueFormat.Item item, int at) where T : notnull =>
+        property.Measure is Measure<bool> && item.Labels.Count is 2
+            ? Row.Of(property.Captioned(at), Values.Check(Some(property.Values[at] is not 0d), edit => Sent(binding, property, at, edit.Mapped(static flag => flag ? 1d : 0d))))
+            : Row.Of(property.Captioned(at), Values.Choice(
+                Some((int)Math.Round(property.Values[at], MidpointRounding.ToEven)),
                 item.Labels.Map(static (label, index) => new ChoiceItem<int>(index, label)),
-                edit => Sent(binding, parameter, at, edit.Mapped(static index => (double)index))));
+                edit => Sent(binding, property, at, edit.Mapped(static index => (double)index))));
 
-    private static Row Numbered<T>(WidgetBinding<T> binding, DeclaredParameter<T> parameter, MeasureComponent component, int at) where T : notnull =>
+    private static Row Numbered<T>(WidgetBinding<T> binding, DeclaredProperty<T> property, MeasureComponent component, int at) where T : notnull =>
         component.Displayed switch {
-            var (range, shown, held) => Row.Of(parameter.Captioned(at), Values.Number(Some(shown(parameter.Values[at])), range, edit => Sent(binding, parameter, at, edit.Mapped(held)))),
+            var (range, shown, held) => Row.Of(property.Captioned(at), Values.Number(Some(shown(property.Values[at])), range, edit => Sent(binding, property, at, edit.Mapped(held)))),
         };
 
-    private static IO<Unit> Sent<T>(WidgetBinding<T> binding, DeclaredParameter<T> parameter, int at, Edit<double> edit) where T : notnull =>
+    private static IO<Unit> Sent<T>(WidgetBinding<T> binding, DeclaredProperty<T> property, int at, Edit<double> edit) where T : notnull =>
         edit.Switch(
-            (Binding: binding, Parameter: parameter, At: at),
-            changed: static (held, changed) => IO.lift(held.Parameter.With(held.At, changed.Value)).Bind(next => held.Binding.Edited(new Edit<T>.Changed(changed.Applies, next))),
+            (Binding: binding, Property: property, At: at),
+            changed: static (held, changed) => IO.lift(held.Property.With(held.At, changed.Value)).Bind(next => held.Binding.Edited(new Edit<T>.Changed(changed.Applies, next))),
             cancel: static (held, _) => held.Binding.Edited(new Edit<T>.Cancel()));
 
     // --- [PROMPTS]
@@ -601,8 +601,8 @@ public static unsafe class Hosts {
             from tolerances in IO.lift(() => Space.Model.Read(doc))
             from step in Getters.Choice(doc, new GetterRequest<GetOption, StageStep<T, T>>(Finished) {
                 Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<T, T>>(None, transitions.Done(state))) },
-                Options = Declare(state, tolerances, definition).Bind(parameter => parameter.Measure.Components.Map((component, at) =>
-                    OptionSpecs.Of(parameter.Captioned(at), Typed(parameter.Measure, component), parameter.Values[at], value => parameter.With(at, value).Match(Succ: transitions.Advance, Fail: transitions.Retry)))),
+                Options = Declare(state, tolerances, definition).Bind(property => property.Measure.Components.Map((component, at) =>
+                    OptionSpecs.Of(property.Captioned(at), Typed(property.Measure, component), property.Values[at], value => property.With(at, value).Match(Succ: transitions.Advance, Fail: transitions.Retry)))),
             })
             select step);
 
@@ -633,10 +633,10 @@ public static unsafe class Hosts {
 
     // --- [DECLARATIONS]
 
-    public static Seq<DeclaredParameter<T>> Declare<T>(T state, UnitsAndTolerances tolerances, Func<WidgetState<T>, Widget> definition) where T : notnull {
+    public static Seq<DeclaredProperty<T>> Declare<T>(T state, UnitsAndTolerances tolerances, Func<WidgetState<T>, Widget> definition) where T : notnull {
         using Pool<double> values = new();
         Declarations<T> declarations = new(state, tolerances, held: false, refused: None, values, _ => (uint)values.Rows.Length);
         _ = definition(declarations.State);
-        return declarations.Parameters;
+        return declarations.Properties;
     }
 }

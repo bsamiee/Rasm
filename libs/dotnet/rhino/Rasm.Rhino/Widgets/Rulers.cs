@@ -5,9 +5,9 @@ namespace Rasm.Rhino.Widgets;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Rulers {
-    public static Widget Along(Parameter<double> value, Rail rail, Seq<Graduation> graduations) => Ruled(Handles.Grip(new Motion.Along(value, rail)), rail, graduations);
+    public static Widget Along(Property<double> value, Rail rail, Seq<Graduation> graduations) => Ruled(Handles.Grip(new Motion.Along(value, rail)), rail, graduations);
 
-    public static Widget Dial(Parameter<double> angle, Plane plane, double radius, DimensionStyle.AngleDisplayFormat display) =>
+    public static Widget Dial(Property<double> angle, Plane plane, double radius, DimensionStyle.AngleDisplayFormat display) =>
         new Rail(new ArcCurve(new Circle(plane, radius)), 0d, Math.Tau) switch {
             var rail => Handles.Grip(new Motion.Along(angle, rail)) switch {
                 var grip =>

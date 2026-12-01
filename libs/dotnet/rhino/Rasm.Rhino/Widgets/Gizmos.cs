@@ -125,13 +125,13 @@ public static class Gizmos {
 
     // --- [RANGES]
 
-    public static Widget Range(Parameter<double> low, Parameter<double> high, Rail rail, Seq<Graduation> graduations) =>
+    public static Widget Range(Property<double> low, Property<double> high, Rail rail, Seq<Graduation> graduations) =>
         new Part(new Primitive.Ruler(rail, graduations)) { Role = WidgetRole.Tick }
         + new Part(new Primitive.Ruler(rail, []) { Drawn = Some<(Scalar, Scalar)>((low, high)), Labeled = false }) { Role = WidgetRole.Span }
         + Handles.Ring(new Drag(new Motion.Along(low, rail)) { Limits = [(rail.From, high)] })
         + Handles.Ring(new Drag(new Motion.Along(high, rail)) { Limits = [(low, rail.To)] });
 
-    public static Widget Stops<A>(Parameter<A> choice, Curve curve) =>
+    public static Widget Stops<A>(Property<A> choice, Curve curve) =>
         choice.Measure.Components[0].Format is ValueFormat.Item { Labels: var labels } format
             ? new Rail(curve, 0d, labels.Count - 1d) switch {
                 var rail => new Part(new Primitive.Ruler(rail, [new Graduation(1d, 1, format)])) { Role = WidgetRole.Tick } + Handles.Ring(new Motion.Along(choice, rail)),
@@ -140,7 +140,7 @@ public static class Gizmos {
 
     // --- [DIALS]
 
-    public static Widget Polar(Parameter<double> angle, Parameter<double> radius, Plane plane, UnitsAndTolerances units) =>
+    public static Widget Polar(Property<double> angle, Property<double> radius, Plane plane, UnitsAndTolerances units) =>
         (Most: radius.Measure.Components[0].Range.High,
          Grip: Handles.Grip(new Drag(new Motion.Rotate(angle, plane), new Motion.Translate(radius, plane, Axes.X))) with { Readout = Some<Readout>($"{radius}<{angle}") }) switch {
              var (most, grip) =>
@@ -152,7 +152,7 @@ public static class Gizmos {
                  + Handles.Ring(grip),
          };
 
-    public static Widget Sun(Parameter<double> azimuth, Parameter<double> altitude, Plane ground, double radius) =>
+    public static Widget Sun(Property<double> azimuth, Property<double> altitude, Plane ground, double radius) =>
         (Ring: new Rail(new ArcCurve(new Circle(ground, radius)), 0d, Math.Tau),
          Arc: new Rail(new ArcCurve(new Arc(new Plane(ground.Origin, ground.XAxis, ground.ZAxis), radius, Math.PI / 2d)), 0d, Math.PI / 2d),
          Facing: new Motion.Rotate(azimuth, ground)) switch {
@@ -168,12 +168,12 @@ public static class Gizmos {
              },
          };
 
-    private static DimensionStyle.AngleDisplayFormat DisplayOf(Parameter<double> angle) =>
+    private static DimensionStyle.AngleDisplayFormat DisplayOf(Property<double> angle) =>
         angle.Measure.Components[0].Format is ValueFormat.Angle { Display: var display } ? display : DimensionStyle.AngleDisplayFormat.DecimalDegrees;
 
     // --- [FIELDS_OF_INFLUENCE]
 
-    public static Widget Falloff(Parameter<double> inner, Parameter<double> outer, Plane plane) =>
+    public static Widget Falloff(Property<double> inner, Property<double> outer, Plane plane) =>
         new ColorBinding.Inherit(new ThemeKey.Setting(typeof(SoftTransformSettings), nameof(SoftTransformSettings.FalloffColor)), []) switch {
             var falloff =>
                 new Part(new Primitive.Sector(plane, 0d, outer, 0d, Math.Tau) {
@@ -188,7 +188,7 @@ public static class Gizmos {
 
     // --- [BOUNDS]
 
-    public static Widget Bounds(Parameter<Interval> x, Parameter<Interval> y, Plane plane, Seq<Graduation> graduations) =>
+    public static Widget Bounds(Property<Interval> x, Property<Interval> y, Plane plane, Seq<Graduation> graduations) =>
         (Place.On(plane, x[0], y[0]), Place.On(plane, x[1], y[0]), Place.On(plane, x[1], y[1]), Place.On(plane, x[0], y[1])) switch {
             var (a, b, c, d) =>
                 new Part(new Primitive.Path(a, b, c, d) { Closed = true }) { Role = WidgetRole.Line }
@@ -200,7 +200,7 @@ public static class Gizmos {
                 + Corner(x.Slice(0, 1), y.Slice(1, 1), plane, (double.MinValue, x[1]), (y[0], double.MaxValue)),
         };
 
-    public static Widget Section(Parameter<double> depth, Plane plane, Interval extent, double half, UnitsAndTolerances units) =>
+    public static Widget Section(Property<double> depth, Plane plane, Interval extent, double half, UnitsAndTolerances units) =>
         new Motion.Translate(depth, plane, Axes.Z) switch {
             var push =>
                 new Part(new Primitive.Path(Place.On(plane, -half, -half), Place.On(plane, half, -half), Place.On(plane, half, half), Place.On(plane, -half, half)) { Closed = true }) {
@@ -216,7 +216,7 @@ public static class Gizmos {
                 }),
         };
 
-    private static Widget Corner(Parameter x, Parameter y, Plane plane, (Scalar Low, Scalar High) alongX, (Scalar Low, Scalar High) alongY) =>
+    private static Widget Corner(Property x, Property y, Plane plane, (Scalar Low, Scalar High) alongX, (Scalar Low, Scalar High) alongY) =>
         Handles.Ring(Handles.Grip(new Drag(new Motion.Translate(x, plane, Axes.X), new Motion.Translate(y, plane, Axes.Y)) { Limits = [alongX, alongY] }) with {
             Style = Handles.Square,
             Readout = Some<Readout>($"{x} × {y}"),
@@ -224,7 +224,7 @@ public static class Gizmos {
 
     // --- [MEASURES]
 
-    public static Widget Tape(Parameter<Point3d> from, Parameter<Point3d> to, Seq<Graduation> graduations) =>
+    public static Widget Tape(Property<Point3d> from, Property<Point3d> to, Seq<Graduation> graduations) =>
         ((Place)from, (Place)to) switch {
             var (start, end) =>
                 new Part(new Primitive.Ruler(new Rail(new Primitive.Path(start, end), 0d, start.Distance(end)), graduations)) { Role = WidgetRole.Tick }
@@ -235,10 +235,10 @@ public static class Gizmos {
 
     // --- [COUNTS]
 
-    public static Widget Array(Parameter<int> count, Parameter<double> spacing, Guid source, Plane plane) =>
+    public static Widget Array(Property<int> count, Property<double> spacing, Guid source, Plane plane) =>
         new Motion.Translate(spacing, plane, Axes.X) switch {
             var step =>
-                Handles.Ring(Handles.Grip(step) with { Step = Some<Parameter>(count), Readout = Some<Readout>($"{count} × {spacing}") })
+                Handles.Ring(Handles.Grip(step) with { Step = Some<Property>(count), Readout = Some<Readout>($"{count} × {spacing}") })
                 + new Part(new Primitive.Object(source)) {
                     Role = WidgetRole.Preview,
                     Repeat = Some<(Scalar Count, Place Offset, Scalar Turn)>((count - 1d, Place.On(new Plane(Point3d.Origin, plane.XAxis, plane.YAxis), spacing, 0d), 0d)),
@@ -248,17 +248,17 @@ public static class Gizmos {
 
     // --- [TIME]
 
-    public static Widget Timeline(Parameter<double> playhead, Seq<(Parameter<double> Key, Parameter<bool> Chosen)> keys, Curve path, double duration) =>
+    public static Widget Timeline(Property<double> playhead, Seq<(Property<double> Key, Property<bool> Chosen)> keys, Curve path, double duration) =>
         new Rail(path, 0d, duration) switch {
             var rail => keys.Map(key => keys.Filter(other => !ReferenceEquals(other.Key, key.Key)) switch {
                 var others => Handles.Grip(new Drag(new Motion.Along(key.Key, rail)) {
-                    Joins = others.Map(static other => ((Scalar)other.Chosen, (Parameter)other.Key)),
+                    Joins = others.Map(static other => ((Scalar)other.Chosen, (Property)other.Key)),
                     Snaps = others.Map(static other => (Scalar)other.Key),
                 }) with { Style = Handles.Diamond },
             }) switch {
                 var marks =>
                     new Part(new Primitive.Ruler(rail, Graduations.Time())) {
-                        Role = WidgetRole.Tick, Input = new PartInput.Enclose([.. marks.Zip(keys).Map(static pair => (Place.Of(pair.First), (Parameter)pair.Second.Chosen))]),
+                        Role = WidgetRole.Tick, Input = new PartInput.Enclose([.. marks.Zip(keys).Map(static pair => (Place.Of(pair.First), (Property)pair.Second.Chosen))]),
                     }
                     + new Part(new Primitive.Ruler(rail, []) { Drawn = Some<(Scalar, Scalar)>((0d, playhead)), Labeled = false }) { Role = WidgetRole.Span }
                     + Handles.Ring(Handles.Grip(new Motion.Along(playhead, rail)) with { Role = WidgetRole.Axis })
@@ -268,7 +268,7 @@ public static class Gizmos {
 
     // --- [GRAPHS]
 
-    public static Widget Graph(Seq<Parameter<Point3d>> nodes, Seq<(Parameter<Point3d> From, Parameter<Point3d> To)> joins) =>
+    public static Widget Graph(Seq<Property<Point3d>> nodes, Seq<(Property<Point3d> From, Property<Point3d> To)> joins) =>
         joins.Fold(Widget.Empty, static (held, join) => held + new Part(new Primitive.Path(join.From, join.To)) { Role = WidgetRole.Line })
         + nodes.Fold(Widget.Empty, static (held, node) => held + Handles.Free(node));
 
@@ -284,7 +284,7 @@ public static class Gizmos {
 
     private static readonly (float Low, float High) Planar = (0.25f, 0.40f);
 
-    public static Widget Triad(Parameter<Plane> frame) =>
+    public static Widget Triad(Property<Plane> frame) =>
         (Radius: (double)GumballSettings.GumballRadius, Corner: (double)GumballSettings.PlaneLocation, Side: (double)GumballSettings.PlaneSize) switch {
             var (radius, corner, side) => (Math.Clamp(GumballSettings.TipLength / (2d * radius), 1d / 32d, 1d / 4d) * radius) switch {
                 var gap => Arms.Map(static (arm, index) => (Arm: arm, Series: (uint)index)).Fold(
@@ -321,7 +321,7 @@ public static class Gizmos {
                 return NativeMethods.rasm_rhino_gumball_frame_read(doc.RuntimeSerialNumber, id, (nuint)ids.Length, plane.IsSome ? &stated : null, framed);
         }).Map(static framed => Raised(framed));
 
-    private static Part Reach(Parameter<Plane> frame, Primitive shape, Motion moved, uint series, (float Low, float High) fade) =>
+    private static Part Reach(Property<Plane> frame, Primitive shape, Motion moved, uint series, (float Low, float High) fade) =>
         new(shape) {
             Role = WidgetRole.Axis,
             Series = Some(series),
