@@ -5,15 +5,13 @@ namespace Rasm.Rhino.Modeling.Curves;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ComplexValueObject]
-[ValidationError<Fault<RhinoReason>>]
+[ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class AscendingParameters {
     public Seq<double> Values { get; }
 
-    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref Seq<double> values) =>
-        validationError = values.Count >= 2 && values.Zip(values.Tail).ForAll(static pair => pair.First < pair.Second)
-            ? null
-            : Fault.Of(RhinoReason.Outside, values);
+    public static Fin<AscendingParameters> Validated(Seq<double> values) =>
+        (Fault.Unless(values.Count >= 2, RhinoReason.Outside, values.Count), Products.Each(values.Zip(values.Tail), static (pair, index) => Fault.Unless(pair.First < pair.Second, RhinoReason.Outside, pair, index)))
+            .Apply((_, _) => new AscendingParameters(values)).As();
 }
 
 [SmartEnum]
@@ -36,7 +34,7 @@ public abstract partial record CurveAddress {
 }
 
 public sealed record CurveSample(double Parameter, Point3d Point) {
-    public static CurveSample Of(Curve curve, double parameter) => new(parameter, curve.PointAt(parameter));
+    internal static CurveSample Of(Curve curve, double parameter) => new(parameter, curve.PointAt(parameter));
 }
 
 public sealed record CurveJet(CurveSample At, Vector3d Tangent, Vector3d Curvature, double Torsion, Seq<Vector3d> Derivatives);

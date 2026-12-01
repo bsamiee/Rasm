@@ -3,6 +3,7 @@ using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.Modeling;
 using Rasm.Rhino.Modeling.Curves;
 using Rasm.Rhino.Modeling.Intersections;
+using Rasm.Rhino.Modeling.Solids;
 using Rhino.Geometry.Intersect;
 
 namespace Arches;
@@ -66,7 +67,7 @@ internal abstract partial record Intrados {
 
         private static IO<Curve> Line(Tolerances tolerances, ArchFrame frame, Seq<ArchArc> arcs) =>
             from segments in Products.Many(() => arcs.Map(frame.Drawn))
-            from line in ArchGeometry.Joined(tolerances, segments, preserveDirection: true)
+            from line in CurveConstruction.Joined(tolerances, segments, preserveDirection: true)
             select line;
     }
 
@@ -81,7 +82,7 @@ internal abstract partial record Intrados {
 
         private static IO<Curve> Offset(Tolerances tolerances, ArchFrame frame, Curve half, double ring) =>
             from pieces in Products.Many(() => half.Offset(frame.At(new(-1d, 1d)), frame.Plane.Normal, ring, tolerances.Absolute, CurveOffsetCornerStyle.None))
-            from line in ArchGeometry.Joined(tolerances, pieces, preserveDirection: true)
+            from line in CurveConstruction.Joined(tolerances, pieces, preserveDirection: true)
             select line;
     }
 }
@@ -128,11 +129,6 @@ internal static class ArchGeometry {
 
     // --- [LINES]
 
-    public static IO<Curve> Joined(Tolerances tolerances, Seq<Curve> pieces, bool preserveDirection) =>
-        from joined in Products.Many(() => Curve.JoinCurves(pieces, tolerances.Absolute, preserveDirection))
-        from single in IO.lift(Fault.Unless(joined.Count is 1, RhinoReason.Declined, joined.Count).Map(_ => joined[0]))
-        select single;
-
     private static IO<Curve> Mirrored(Plane plane, Curve curve) =>
         from copy in Products.Copied(curve)
         from moved in Transformations.Transformed(copy, Transform.Mirror(plane.Origin, plane.XAxis))
@@ -164,19 +160,19 @@ internal static class ArchGeometry {
     private static IO<Curve> Voussoir(Tolerances tolerances, Curve soffit, Curve back) =>
         from lower in Bed(soffit.PointAtStart, back.PointAtStart)
         from upper in Bed(soffit.PointAtEnd, back.PointAtEnd)
-        from outline in Joined(tolerances, Seq(soffit, back, lower, upper), preserveDirection: false)
+        from outline in CurveConstruction.Joined(tolerances, Seq(soffit, back, lower, upper), preserveDirection: false)
         select outline;
 
     private static IO<Curve> CrownVoussoir(Tolerances tolerances, Plane plane, Curve soffit, Curve back) =>
         from bed in Bed(soffit.PointAtStart, back.PointAtStart)
         from mirrored in Products.Each(Seq(soffit, back, bed).Map(curve => Mirrored(plane, curve)))
-        from outline in Joined(tolerances, Seq(soffit, back, bed) + mirrored, preserveDirection: false)
+        from outline in CurveConstruction.Joined(tolerances, Seq(soffit, back, bed) + mirrored, preserveDirection: false)
         select outline;
 
     private static IO<Curve> Bed(Point3d soffit, Point3d back) => Products.Of<Curve>(() => new LineCurve(soffit, back));
 
     private static IO<Brep> Stone(ArchState arch, Curve outline) =>
-        from extruded in Products.Of(() => Extrusion.Create(outline, arch.Span.Frame, arch.Body.Depth, cap: true))
+        from extruded in SolidAssembly.ProfiledExtrusion(arch.Span.Frame, arch.Body.Depth, outline, [], cap: true)
         from stone in Products.Of(() => extruded.ToBrep(splitKinkyFaces: true))
         select stone;
 

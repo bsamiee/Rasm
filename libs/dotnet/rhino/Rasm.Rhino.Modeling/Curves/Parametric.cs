@@ -1,6 +1,5 @@
 using Rasm.Geometry;
 using Rasm.Rhino.Document.Units;
-using SuperLinq;
 
 namespace Rasm.Rhino.Modeling.Curves;
 
@@ -10,7 +9,7 @@ namespace Rasm.Rhino.Modeling.Curves;
 public abstract partial record ParametricCurve {
     private ParametricCurve(Func<double, Point3d> point, Seq<double> joins) => (Point, Joins) = (point, joins);
     public Func<double, Point3d> Point { get; }
-    public Seq<double> Joins { get; }
+    internal Seq<double> Joins { get; }
 
     public IO<NurbsCurve> ToNurbs(Tolerances tolerances) => CurveLowerings.Traced(Point, Joins, tolerances);
 
@@ -18,12 +17,7 @@ public abstract partial record ParametricCurve {
         private Function(Func<double, Point3d> map, Seq<double> joins) : base(map, joins) { }
 
         public static Fin<Function> Validated(Func<double, Point3d> map, Interval domain, Seq<double> breaks) =>
-            (Seq(domain.T0) + breaks + Seq(domain.T1)) switch {
-                var joins => Products.Each(toSeq(joins.Window(2, static pair => (Before: pair[0], After: pair[1]))), static (pair, index) => pair.Before < pair.After
-                        ? Fin.Succ(unit)
-                        : Fault.Of(RhinoReason.Outside, pair, index))
-                    .Map(_ => new Function(map, joins)),
-            };
+            AscendingParameters.Validated(domain.T0.Cons(breaks).Add(domain.T1)).Map(joins => new Function(map, joins.Values));
     }
 
     public sealed record Involute : ParametricCurve {
@@ -64,17 +58,13 @@ public static class CurveLowerings {
 
     extension(RationalQuadratic conic) {
         public IO<NurbsCurve> ToNurbs(Plane frame) =>
-            from bezier in use(() => new BezierCurve([new Point4d(conic.Start.ToPoint3d(frame)), new Point4d(conic.Apex.ToPoint3d(frame)) * conic.Weight, new Point4d(conic.End.ToPoint3d(frame))]))
-            from nurbs in Products.Of(() => bezier.ToNurbsCurve())
-            select nurbs;
+            Nurbs(() => new BezierCurve([new Point4d(conic.Start.ToPoint3d(frame)), new Point4d(conic.Apex.ToPoint3d(frame)) * conic.Weight, new Point4d(conic.End.ToPoint3d(frame))]));
     }
 
     extension(HermiteSpline spline) {
         public IO<NurbsCurve> ToNurbs(Plane frame) =>
             from pieces in Products.Each(spline.Spans.Map(span =>
-                from bezier in use(() => new BezierCurve([span.Start.ToPoint3d(frame), span.StartControl.ToPoint3d(frame), span.EndControl.ToPoint3d(frame), span.End.ToPoint3d(frame)]))
-                from nurbs in Products.Of(() => bezier.ToNurbsCurve())
-                select nurbs))
+                Nurbs(() => new BezierCurve([span.Start.ToPoint3d(frame), span.StartControl.ToPoint3d(frame), span.EndControl.ToPoint3d(frame), span.End.ToPoint3d(frame)]))))
             from joined in Appended(pieces)
             select joined;
     }
@@ -86,10 +76,16 @@ public static class CurveLowerings {
             select circle;
     }
 
+    // --- [CONVERSIONS]
+
+    internal static IO<Seq<NurbsCurve>> Nurbs(Seq<Curve> curves) => Products.Many(() => curves.Map(static curve => curve.ToNurbsCurve()));
+
+    private static IO<NurbsCurve> Nurbs(Func<BezierCurve> create) => use(create).Bind(static bezier => Products.Of(() => bezier.ToNurbsCurve()));
+
     // --- [TRACING]
 
     internal static IO<NurbsCurve> Traced(Func<double, Point3d> point, Seq<double> joins, Tolerances tolerances) =>
-        from pieces in Products.Each(toSeq(joins.Window(2, static span => new Line(span[0], 0d, 0d, span[1], 0d, 0d))).Map(span =>
+        from pieces in Products.Each(joins.Zip(joins.Tail, static (start, end) => new Line(start, 0d, 0d, end, 0d, 0d)).Map(span =>
             from line in Products.Of(() => NurbsCurve.CreateFromLine(span))
             from morphed in Morphs.Morph(tolerances, Seq(line), new MorphKind.Point(at => point(at.X)), preserveStructure: false, quickPreview: false)
             select morphed[0]))

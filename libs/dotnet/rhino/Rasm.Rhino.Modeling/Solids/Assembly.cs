@@ -98,11 +98,19 @@ public static class SolidAssembly {
 
     // --- [EXTRUSIONS]
 
-    public static IO<Extrusion> ProfiledExtrusion(Line path, Vector3d up, Curve outerProfile, Seq<Curve> innerProfiles, bool cap) =>
-        (from made in use(static () => new Extrusion())
-         from pathed in Products.Accepted(() => made.SetPathAndUp(path.From, path.To, up))
-         from outer in Products.Accepted(() => made.SetOuterProfile(outerProfile, cap))
-         from inner in innerProfiles.TraverseM(profile => Products.Accepted(() => made.AddInnerProfile(profile))).As()
-         from valid in IO.lift(Fault.Unless(made.IsValidWithLog(out string log), RhinoReason.Invalid, log))
-         select made).BracketFail();
+    public static IO<Extrusion> ProfiledExtrusion(Plane plane, double height, Curve outerProfile, Seq<Curve> innerProfiles, bool cap) =>
+        from outer in Profile(plane, outerProfile)
+        from inner in Products.Each(innerProfiles.Map(profile => Profile(plane, profile)))
+        from extruded in (from made in use(static () => new Extrusion())
+                          from pathed in Products.Accepted(() => made.SetPathAndUp(plane.PointAt(0d, 0d, Math.Min(height, 0d)), plane.PointAt(0d, 0d, Math.Max(height, 0d)), plane.YAxis))
+                          from bounded in Products.Accepted(() => made.SetOuterProfile(outer, cap))
+                          from added in inner.TraverseM(profile => Products.Accepted(() => made.AddInnerProfile(profile))).As()
+                          from valid in IO.lift(Fault.Unless(made.IsValidWithLog(out string log), RhinoReason.Invalid, log))
+                          select made).BracketFail()
+        select extruded;
+
+    private static IO<Curve> Profile(Plane plane, Curve profile) =>
+        from copy in Products.Copied(profile)
+        from placed in Transformations.Transformed(copy, Transform.PlaneToPlane(plane, Plane.WorldXY))
+        select placed;
 }
