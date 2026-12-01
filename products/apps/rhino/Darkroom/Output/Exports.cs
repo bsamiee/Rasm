@@ -101,7 +101,7 @@ internal static class Exports {
     private static IO<ExportFile> Lut(RhinoDoc doc, PixelExtent extent, FileMetadata metadata) =>
         from state in ChainState.Read(doc)
         from integration in DarkroomPlugIn.Integration
-        let context = ChainScene.Unframed.Context(extent, [], None, integration) with { Lights = Some(new SceneLights(None, [], [])) }
+        let context = ChainScene.Empty.Context(extent, [], None, integration) with { Lights = Some(new SceneLights(None, [], [])) }
         from graph in IO.lift(state.Graph(new PixelPass.Frame(), context))
         let colors = graph.Steps.Filter(step => graph.Context.Formed || step.Stage is PostEffectType.Early)
             .Choose(static step => step.Pass is PixelPass.Point point && ReferenceEquals(point.Input, step.Input) && point.Transform.Statistics.IsEmpty ? Some((point.Transform, step.Mix)) : None)
@@ -123,7 +123,7 @@ internal static class Exports {
 
     private static IO<ExportFile> StMap(RhinoDoc doc, PixelExtent extent, FileMetadata metadata) =>
         from state in ChainState.Read(doc)
-        from lens in IO.lift(state.Values.State(EntryKey.TypeOwner(Kinds.Lens.Id), LensProfile.Default))
+        from lens in IO.lift(state.Values.State(EntryKey.TypeOwner(EffectKinds.Lens.Id), LensProfile.Default))
         from scene in ChainScene.Sourced(doc, extent, None)
         from rendering in IO.lift(scene.Camera.Bind(static camera => camera.Rectilinear).ToFin(Fault.Of(DarkroomReason.Missing, nameof(Projection.Rectilinear))))
         from coordinates in PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.STMap(lens.Map(rendering), extent)), extent, DarkroomPlugIn.Reported(None))
@@ -151,8 +151,8 @@ internal static class Exports {
         from extent in SaveSource.Extent(doc)
         from state in ChainState.Read(doc)
         from integration in DarkroomPlugIn.Integration
-        from formation in IO.lift(state.Values.State(EntryKey.TypeOwner(Kinds.ImageFormation.Id), ImageFormation.Default))
-        let context = ChainScene.Unframed.Context(extent, [], None, integration)
+        from formation in IO.lift(state.Values.State(EntryKey.TypeOwner(EffectKinds.ImageFormation.Id), ImageFormation.Default))
+        let context = ChainScene.Empty.Context(extent, [], None, integration)
         let stops = (Low: -16f, High: 8f)
         from view in IO.lift((formation.View as ToneMapping.AgXFalseColor ?? ToneMapping.AgXFalseColor.Default).Transform(context, formation.Device))
         from samples in IO.lift(PixelExtent.Validated(4096, 1))

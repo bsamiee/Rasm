@@ -12,7 +12,7 @@ namespace Darkroom.Catalog;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal static class Kinds {
+internal static class EffectKinds {
 
     // --- [ROWS]
 

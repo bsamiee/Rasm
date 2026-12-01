@@ -14,11 +14,13 @@ namespace Darkroom.Chain;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+internal sealed record SceneLights(Option<Vector3> Sun, HashMap<Guid, Vector3> Points, HashMap<Guid, Vector3> Directions);
+
 internal sealed record ChainScene {
 
     // --- [STATE]
 
-    public static ChainScene Unframed { get; } = new();
+    public static ChainScene Empty { get; } = new();
 
     public static ColorEncoding Working { get; } = new(Gamut.StandardRgb, new Transfer.Linear());
 

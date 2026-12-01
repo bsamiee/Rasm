@@ -44,7 +44,7 @@ internal abstract partial record LutInput {
 }
 
 internal sealed record LutLook(Option<string> Lut, LutInput Input) {
-    public static EffectRow<LutLook> Row() => new LatestFile<ColorTransform>(LutFormat.Read) switch {
+    public static EffectRow<LutLook> Row() => new FileCache<ColorTransform>(LutFormat.Read) switch {
         var tables => new(new LutLook(None, LutInput.Encoded.Default), (state, input, context) => state.Lut.Traverse(path =>
             tables.Read(path).RunSafe().Map(PixelPass (table) => new PixelPass.Point(input, state.Input.Space.Around(new ColorEncoding(context.Working, context.Signal), table)))).As()),
     };
