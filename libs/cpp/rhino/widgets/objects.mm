@@ -100,9 +100,6 @@ auto class_of(const ON_UUID& product, const ON_ClassId& base) -> const ON_ClassI
     ON_String product_text;
     ON_String id_text;
     const std::string class_name = std::format("{} {}", name, std::string_view{ON_UuidToString(product, product_text)});
-    if (class_name.size() > 79U) {
-        verbose_abort("ON_ClassId name past 79 characters");
-    }
     return *std::make_unique<ON_ClassId>(class_name.c_str(), name.data(), nullptr, ON_UuidToString(id, id_text)).release();
 }
 
@@ -114,9 +111,9 @@ auto event_of(RasmRhinoDisplayEventKind kind, const ObjectBinding& binding, cons
     return event;
 }
 
-auto notify_end(const std::shared_ptr<ObjectBinding>& binding, RasmRhinoDisplayEventKind kind) -> void {
-    if (const std::optional<display::ListAccess> shown = display::access_of(binding->display, binding->list); shown && binding->hosted) {
-        input::notify(*shown->list, event_of(kind, *binding, ON_Xform::IdentityTransformation));
+auto notify_end(const ObjectBinding& binding, RasmRhinoDisplayEventKind kind) -> void {
+    if (const std::optional<display::ListAccess> shown = display::access_of(binding.display, binding.list); shown && binding.hosted) {
+        input::notify(*shown->list, event_of(kind, binding, ON_Xform::IdentityTransformation));
     }
 }
 
@@ -423,9 +420,6 @@ public:
             made.reset(widget);
             return std::unexpected{Refusal::Declined};
         }
-        if (widget->IsDeleted()) {
-            return std::unexpected{Refusal::Declined};
-        }
         widget->Select(false);
         return id;
     }
@@ -462,16 +456,9 @@ public:
         const std::span<const display::Value> values = std::span{shown->list->values}.subspan(frame.first, frame.count);
         const auto at = [values](std::size_t first) { return ON_3dVector{values[first].current, values[first + 1U].current, values[first + 2U].current}; };
         const ON_Plane plane{ON_3dPoint{at(0U)}, at(3U), at(6U)};
-        std::array<ON_3dPoint, 8> corners{};
-        if (!plane.IsValid() || !display::bounds_of(*shown->list, std::nullopt, display::Clock::now()).GetCorners(corners.data())) {
-            return false;
-        }
-        const ON_BoundingBox local = std::ranges::fold_left(corners, ON_BoundingBox::EmptyBoundingBox, [&plane](ON_BoundingBox box, const ON_3dPoint& corner) {
-            const ON_3dVector offset = corner - plane.origin;
-            static_cast<void>(box.Set(ON_3dPoint{offset * plane.xaxis, offset * plane.yaxis, offset * plane.zaxis}, true));
-            return box;
-        });
-        return gumball.SetFromBoundingBox(plane, local);
+        ON_BoundingBox local = display::bounds_of(*shown->list, std::nullopt, display::Clock::now());
+        ON_Xform to_plane;
+        return plane.IsValid() && to_plane.ChangeBasis(ON_Plane::World_xy, plane) && local.Transform(to_plane) && gumball.SetFromBoundingBox(plane, local);
     }
 
     // --- [GEOMETRY]
@@ -505,7 +492,7 @@ protected:
 
     auto DeleteFromDocNotification() -> void override {
         CRhinoWidget::DeleteFromDocNotification();
-        post([binding = binding(), kind = std::exchange(deleted_, false) ? RasmRhinoDisplayEventKindRemoved : RasmRhinoDisplayEventKindDetached] { notify_end(binding, kind); });
+        post([binding = binding(), kind = std::exchange(deleted_, false) ? RasmRhinoDisplayEventKindRemoved : RasmRhinoDisplayEventKindDetached] { notify_end(*binding, kind); });
     }
 
 private:
@@ -542,7 +529,7 @@ public:
 
     auto DeleteFromDocNotification() -> void override {
         CRhinoPhantomObject::DeleteFromDocNotification();
-        post([binding = binding()] { notify_end(binding, RasmRhinoDisplayEventKindRemoved); });
+        post([binding = binding()] { notify_end(*binding, RasmRhinoDisplayEventKindRemoved); });
     }
 
 private:

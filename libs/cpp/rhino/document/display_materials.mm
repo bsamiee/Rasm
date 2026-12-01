@@ -19,7 +19,7 @@ auto remove_display_material(const CRhinoObject& object) -> std::expected<void, 
     }
     CRhinoObjectAttributes changed{object.Attributes()};
     changed.m_dmref.RemoveValue(*ref);
-    return object.Document()->ModifyObjectAttributes(CRhinoObjRef{&object}, changed, static_cast<BOOL32>(true)) ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Declined};
+    return object.Document()->ModifyObjectAttributes(CRhinoObjRef{&object}, changed, TRUE) ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Declined};
 }
 
 }

@@ -45,15 +45,14 @@ struct CageForm {
 // --- [CAGES]
 
 auto build_cage(ON_NurbsCage& cage, const RasmRhinoCage& definition) -> std::expected<void, Refusal> {
-    return points_of(definition.box_corners).and_then([&cage, &definition](const std::vector<ON_3dPoint>& corners) -> std::expected<void, Refusal> {
-        const auto [order0, order1, order2] = std::to_array(definition.order);
-        const auto [count0, count1, count2] = std::to_array(definition.cv_count);
-        int cv_capacity{static_cast<int>(sizeof(ON_3dPoint) / sizeof(double))};
-        if (ckd_mul(&cv_capacity, cv_capacity, count0) || ckd_mul(&cv_capacity, cv_capacity, count1) || ckd_mul(&cv_capacity, cv_capacity, count2)) {
-            return std::unexpected{Refusal::OutOfRange};
-        }
-        return require(cage.Create(corners.data(), order0, order1, order2, count0, count1, count2) && std::ranges::equal(cage.m_order, definition.order), Refusal::Invalid);
-    });
+    const auto corners = std::bit_cast<std::array<ON_3dPoint, corner_ends.size()>>(definition.box_corners);
+    const auto [order0, order1, order2] = std::to_array(definition.order);
+    const auto [count0, count1, count2] = std::to_array(definition.cv_count);
+    int cv_capacity{static_cast<int>(sizeof(ON_3dPoint) / sizeof(double))};
+    if (ckd_mul(&cv_capacity, cv_capacity, count0) || ckd_mul(&cv_capacity, cv_capacity, count1) || ckd_mul(&cv_capacity, cv_capacity, count2)) {
+        return std::unexpected{Refusal::OutOfRange};
+    }
+    return require(cage.Create(corners.data(), order0, order1, order2, count0, count1, count2) && std::ranges::equal(cage.m_order, definition.order), Refusal::Invalid);
 }
 
 template <std::predicate<CRhinoCageObject*> Place>
@@ -61,8 +60,8 @@ auto place_cage(const ON_3dmObjectAttributes& attributes, const RasmRhinoCage& d
     auto cage = std::make_unique<ON_NurbsCage>();
     return build_cage(*cage, definition).and_then([&attributes, &cage, &place] -> std::expected<RasmRhinoUuid, Refusal> {
         auto placed = std::make_unique<CRhinoCageObject>(attributes);
-        return placed->SetCage(cage.release()) && std::invoke(place, placed.get()) ? std::expected<RasmRhinoUuid, Refusal>{std::bit_cast<RasmRhinoUuid>(placed.release()->ModelObjectId())}
-                                                                                   : std::unexpected{Refusal::Declined};
+        placed->SetCage(cage.release());
+        return std::invoke(place, placed.get()) ? std::expected<RasmRhinoUuid, Refusal>{std::bit_cast<RasmRhinoUuid>(placed.release()->ModelObjectId())} : std::unexpected{Refusal::Declined};
     });
 }
 
