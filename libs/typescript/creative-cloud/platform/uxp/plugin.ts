@@ -25,7 +25,6 @@ type Panel<F> = (root: HTMLElement, fork: <A, X>(work: Effect.Effect<A, X, UxpHo
 const MANIFEST = `plugin:/${UxpManifest.file}`;
 const BUNDLE = /(?<=\.app)(?:\/.*)?$|(?<=[^/])$/u;
 const RENDERED = 'rendered.png';
-const BODY = 'body.js';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -69,26 +68,27 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
             Path.layer,
             Socket.layerWebSocketConstructorGlobal,
         );
-    static readonly toHostError = Effect.acquireRelease(
-        Effect.sync(() => {
-            const prepare: unknown = Reflect.get(Error, 'prepareStackTrace');
-            const lines = new WeakMap<object, number>();
-            Error.prepareStackTrace = (error, frames: readonly (NodeJS.CallSite & { readonly toString: () => string })[]) => {
-                const line = frames.find((frame) => frame.getScriptNameOrSourceURL() === BODY)?.getLineNumber();
-                if (Predicate.isNumber(line)) {
-                    lines.set(error, line);
-                }
-                return Schema.is(Callable)(prepare) ? prepare(error, frames) : [String(error), ...frames.map((frame) => `    at ${frame.toString()}`)].join('\n');
-            };
-            return { prepare, lines };
-        }),
-        ({ prepare }) => Effect.sync(() => Reflect.set(Error, 'prepareStackTrace', prepare)),
-    ).pipe(
-        Effect.map(({ lines }) => (cause: unknown): HostError => {
-            const line = Predicate.hasProperty(cause, 'stack') && Predicate.isString(cause.stack) ? Option.fromUndefinedOr(lines.get(cause)) : Option.none();
-            return HostError.thrown(Inspectable.toStringUnknown(Option.match(Schema.decodeUnknownOption(Thrown)(cause), { onNone: () => cause, onSome: Struct.get('message') }), 0), line)(cause);
-        }),
-    );
+    static readonly toHostError = (url: string) =>
+        Effect.acquireRelease(
+            Effect.sync(() => {
+                const prepare: unknown = Reflect.get(Error, 'prepareStackTrace');
+                const lines = new WeakMap<object, number>();
+                Error.prepareStackTrace = (error, frames: readonly (NodeJS.CallSite & { readonly toString: () => string })[]) => {
+                    const line = frames.find((frame) => frame.getScriptNameOrSourceURL() === url)?.getLineNumber();
+                    if (Predicate.isNumber(line)) {
+                        lines.set(error, line);
+                    }
+                    return Schema.is(Callable)(prepare) ? prepare(error, frames) : [String(error), ...frames.map((frame) => `    at ${frame.toString()}`)].join('\n');
+                };
+                return { prepare, lines };
+            }),
+            ({ prepare }) => Effect.sync(() => Reflect.set(Error, 'prepareStackTrace', prepare)),
+        ).pipe(
+            Effect.map(({ lines }) => (cause: unknown): HostError => {
+                const line = Predicate.hasProperty(cause, 'stack') && Predicate.isString(cause.stack) ? Option.fromUndefinedOr(lines.get(cause)) : Option.none();
+                return HostError.thrown(Inspectable.toStringUnknown(Option.match(Schema.decodeUnknownOption(Thrown)(cause), { onNone: () => cause, onSome: Struct.get('message') }), 0), line)(cause);
+            }),
+        );
     static readonly require = <S extends Schema.Top>(module: string, schema: S) => {
         const refused = HostError.refused(`require('${module}')`);
         return Effect.suspend(() => Schema.decodeUnknownEffect(GlobalRequire)(globalThis)).pipe(
@@ -108,9 +108,10 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
     };
     static readonly application = UxpHost.use(({ uxp: modules }) => Schema.decodeUnknownEffect(HostInfo)(modules.host)).pipe(Effect.flatMap(({ applicationPath }) => Path.Path.use((path) => path.toFileUrl(`${applicationPath}/`))));
     static readonly evaluate = Effect.fnUntraced(function* (scope: Record.ReadonlyRecord<string, unknown>, code: string) {
-        const toHostError = yield* UxpHost.toHostError;
+        const url = `body-${yield* Clock.currentTimeNanos}.js`;
+        const toHostError = yield* UxpHost.toHostError(url);
         const body = yield* Effect.try({
-            try: (): unknown => new globalThis.Function(`{ ${Record.keys(scope).join(', ')} }`, 'return eval(arguments[1])')(scope, `${code}\n//# sourceURL=${BODY}`),
+            try: (): unknown => new globalThis.Function(`{ ${Record.keys(scope).join(', ')} }`, 'return eval(arguments[1])')(scope, `${code}\n//# sourceURL=${url}`),
             catch: toHostError,
         }).pipe(Effect.filterOrFail(Schema.is(Callable), (value) => new Cause.IllegalArgumentError(`code evaluates to ${typeof value}, not a body function`)));
         return {

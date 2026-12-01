@@ -46,7 +46,11 @@ extension LogLine {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
         let listed = folders.map { folder in
             Result { () throws(FileFailure) in
-                try folder.match(FileFailure.ifPresent(folder.url) { try FileManager.default.contentsOfDirectory(at: folder.url, includingPropertiesForKeys: Array(keys)) } ?? [])
+                try folder.match(
+                    FileFailure.ifPresent(folder.url) {
+                        try FileManager.default.subpathsOfDirectory(atPath: folder.url.path(percentEncoded: false)).map { (path: String) -> URL in folder.url.appending(path: path) }
+                    } ?? []
+                )
             }
         }
         var (ranked, failures): ([(line: Self, at: Date)], [FileFailure]) = ([], listed.compactMap { listing in listing[case: \.failure] })

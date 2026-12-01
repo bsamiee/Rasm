@@ -429,8 +429,6 @@ catalog:
     '@adobe/cc-ext-uxp-types': 7.3.1 # UXP module and globals the InDesign, Photoshop, and Premiere Pro declarations read
     '@adobe/eslint-plugin-premierepro': 27.1.0-beta.23
     '@adobe/premierepro': 27.1.0-beta.23
-    '@bubblydoo/vitest-pool-cdp': 0.0.15
-    '@bubblydoo/vitest-pool-uxp': 0.0.15
     '@exodus/bytes': 1.16.0 # WHATWG TextEncoder and TextDecoder for hosts without them
     '@types/photoshop': 27.11.0
     core-js: 3.51.0 # Web APIs UXP lacks, URL.canParse that Effect's URL schemas call

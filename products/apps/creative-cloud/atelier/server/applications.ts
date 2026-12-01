@@ -50,11 +50,19 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
             installed,
             find,
             toolbar: flow(find, Effect.flatMap(tools)),
-            logs: Effect.fnUntraced(function* ({ name }: Pick<InstalledProduct, 'name'>) {
+            logs: Effect.fnUntraced(function* (row: Pick<InstalledProduct, 'url' | 'name'>) {
+                const { name, version } = yield* find(row);
                 const held = yield* files.readDirectory(folder).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
                 const named = words(name);
                 const matching = held.filter((each) => words(each).isSubsetOf(named));
-                return Array.match(matching, { onEmpty: () => [], onNonEmpty: (folders) => [{ url: pathToFileURL(join(folder, Array.max(folders, Order.mapInput(Order.Number, String.length)))), glob: 'UXPLogs_*.log' }] });
+                return yield* Array.match(matching, {
+                    onEmpty: () => Effect.succeed([]),
+                    onNonEmpty: (folders) => {
+                        const host = join(folder, Array.max(folders, Order.mapInput(Order.Number, String.length)));
+                        const build = join(host, version.split('.').slice(0, 2).join('.'));
+                        return Effect.map(files.exists(build), (versioned) => [{ url: pathToFileURL(versioned ? build : host), glob: 'UXPLogs_*.log' }]);
+                    },
+                });
             }),
             route: Effect.fnUntraced(function* (peers: Array.NonEmptyReadonlyArray<Upstream['peer']>) {
                 const [handle, known] = yield* Effect.all([Handle.current, SubscriptionRef.get(installed)]);

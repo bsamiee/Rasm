@@ -357,7 +357,7 @@ Debugger routes need UXP developer mode, `{"developer": true}` in `/Library/Appl
 
 | [INDEX] | [HOST]                  | [DEBUG]                                                  | [TEST]                                 |
 | :-----: | :---------------------- | :------------------------------------------------------- | :------------------------------------- |
-|  [01]   | Photoshop               | UXP Debugger, `debugger` MCP, `atelier` `execute_script` | `@bubblydoo/vitest-pool-uxp` `uxpPool` |
+|  [01]   | Photoshop               | UXP Debugger, `debugger` MCP, `atelier` `execute_script` | `atelier` `execute_script`             |
 |  [02]   | InDesign                | UXP Debugger, `debugger` MCP, `atelier` `execute_script` | `atelier` `execute_script`             |
 |  [03]   | Premiere, Media Encoder | UXP Debugger, `debugger` MCP, `atelier` `diagnostics`    | None                                   |
 |  [04]   | After Effects           | UXP Debugger, `debugger` MCP, `atelier` `execute_script` | `atelier` `execute_script`             |
@@ -397,8 +397,7 @@ xh -b 127.0.0.1:14001/__uxp_debugger__/hooks/watch manifestPath==<manifest>
 - `atelier` `execute_script` reaches Illustrator through its linked plugin while one is loaded, else through `do javascript`
 - Premiere and Media Encoder declare no script command
 - `atelier` `diagnostics` reads a host's reports and UXP logs whether the host runs or not
-- `uxp-cli` and `vitest-pool-uxp` find Photoshop alone and throw `Photoshop is not open` without it
-- `uxp-cli create-cdp-url` loads the folder as a plugin session and prints a `ws://` URL for any CDP client, `@bubblydoo/vitest-pool-cdp` included
+- `uxp-cli` finds Photoshop alone and throws `Photoshop is not open` without it
+- `uxp-cli create-cdp-url` loads the folder as a plugin session and prints a `ws://` URL for any CDP client
 - `uxp-cli open-devtools` brings Chrome forward through `open -a`, and agents take `create-cdp-url`
-- `vitest-pool-uxp` runs with `maxWorkers: 1`, `isolate: false`, `fileParallelism: false`, the settings its README requires
 - Installs write the plugin folder and its `PluginsInfo` row, and a running host loads the new code at its next launch

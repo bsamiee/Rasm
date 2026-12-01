@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { homedir } from 'node:os';
 import { AcrobatEnvelope } from '@rasm/acrobat/scripting/envelope.node';
 import { Report, Row } from '@rasm/agent-report';
@@ -107,7 +108,8 @@ const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnTy
                 const completion = yield* Effect.mapError(Schema.decodeUnknownEffect(Reply)(reply), HostError.refused(`${application.name} script reply`));
                 return { ...(yield* Completion.decode(ResultJson, label)(completion)), written, ...(released === undefined ? {} : { released }) };
             });
-            const linked = Effect.flatMap(links.call(serving, `linked plugin of ${application.name}`), (client) => client('evaluate', { code: lowered, label }));
+            const mapped = Option.match(Option.fromUndefinedOr(map), { onNone: () => lowered, onSome: (held) => `${lowered}\n//# sourceMappingURL=data:application/json;base64,${Buffer.from(held).toString('base64')}` });
+            const linked = Effect.flatMap(links.call(serving, `linked plugin of ${application.name}`), (client) => client('evaluate', { code: mapped, label }));
             const exited = SubscriptionRef.changes(server.running).pipe(
                 Stream.filter((rows) => !Record.has(Instance.running(rows), live.instance)),
                 Stream.runHead,
