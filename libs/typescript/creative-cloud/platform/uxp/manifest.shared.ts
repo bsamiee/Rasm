@@ -102,7 +102,11 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
 }
 
 const PluginsInfo = Object.assign(
-    Schema.fromJsonString(Schema.Struct({ plugins: Schema.Array(Schema.StructWithRest(Schema.Struct({ pluginId: UxpManifest.fields.id, path: Schema.optionalKey(Schema.String) }), [Schema.Record(Schema.String, Schema.Unknown)])) })).annotate({
+    Schema.fromJsonString(
+        Schema.Struct({
+            plugins: Schema.Array(Schema.StructWithRest(Schema.Struct({ pluginId: UxpManifest.fields.id, path: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Literals(['enabled', 'disabled'])), hostMinVersion: Schema.optionalKey(Schema.String) }), [Schema.Record(Schema.String, Schema.Unknown)])),
+        }),
+    ).annotate({
         description: 'PluginsInfo registry a UXP host reads from its machine, then its per-user, Adobe folder, one row per installed plugin',
     }),
     { file: (app: UxpManifest['host']['app']) => ['UXP', 'PluginsInfo', 'v1', `${app}.json`] as const },

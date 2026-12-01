@@ -1,6 +1,5 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { Report, Row } from '@rasm/agent-report';
 import { Target } from '@rasm/application-tools/target';
 import { readCatalogs } from '@rasm/creative-cloud-installation/catalogs.node';
@@ -17,14 +16,11 @@ import type { Upstream } from '@rasm/mcp/upstream';
 import { readShortcuts as photoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
 import { Link } from '@rasm/rpc/link';
 import { Unmatched } from '@rasm/search/unmatched';
+import { UxpLogs } from '@rasm/uxp/logs';
 import { UXP_HOSTS } from '@rasm/uxp/manifest';
-import { Array, Cache, Context, Duration, Effect, Exit, FileSystem, Function, flow, HashMap, Layer, Option, Order, Predicate, Record, Result, Schema, String, Struct, SubscriptionRef } from 'effect';
+import { Array, Cache, Context, Duration, Effect, Exit, type FileSystem, Function, flow, HashMap, Layer, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Flag } from 'effect/cli';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const WORDS = new Intl.Segmenter('en', { granularity: 'word' });
 
 // --- [TABLES] --------------------------------------------------------------------------
 
@@ -43,8 +39,7 @@ class ToolDeclarations extends Context.Service<ToolDeclarations, (product: Insta
 }
 class Applications extends Context.Service<Applications>()('@rasm/atelier/applications', {
     make: Effect.gen(function* () {
-        const [installed, tools, files] = yield* Effect.all([SubscriptionRef.make<readonly InstalledProduct[]>([]), ToolDeclarations, FileSystem.FileSystem]);
-        const folder = join(homedir(), 'Library', 'Logs', 'Adobe');
+        const [installed, tools, files] = yield* Effect.all([SubscriptionRef.make<readonly InstalledProduct[]>([]), ToolDeclarations, Effect.context<FileSystem.FileSystem>()]);
         const byBundle = Function.memoize((rows: readonly InstalledProduct[]) => Record.fromIterableBy(rows, ({ url }) => url.href));
         const find = ({ url, name }: Pick<InstalledProduct, 'url' | 'name'>) =>
             Effect.flatMap(SubscriptionRef.get(installed), (rows) => Effect.fromOption(Record.get(byBundle(rows), url.href), () => Unmatched.of({ subject: 'installed Adobe application', query: Option.some(name), candidates: rows.map(Struct.get('name')) })));
@@ -52,20 +47,7 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
             installed,
             find,
             toolbar: flow(find, Effect.flatMap(tools)),
-            logs: Effect.fnUntraced(function* (row: Pick<InstalledProduct, 'url' | 'name'>) {
-                const { name, version } = yield* find(row);
-                const held = yield* files.readDirectory(folder).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
-                const named = words(name);
-                const matching = held.filter((each) => words(each).isSubsetOf(named));
-                return yield* Array.match(matching, {
-                    onEmpty: () => Effect.succeed([]),
-                    onNonEmpty: (folders) => {
-                        const host = join(folder, Array.max(folders, Order.mapInput(Order.Number, String.length)));
-                        const build = join(host, version.split('.').slice(0, 2).join('.'));
-                        return Effect.map(files.exists(build), (versioned) => [{ url: pathToFileURL(versioned ? build : host), glob: 'UXPLogs_*.log' }]);
-                    },
-                });
-            }),
+            logs: flow(find, Effect.flatMap(UxpLogs.folders), Effect.provideContext(files)),
             route: Effect.fnUntraced(function* (peers: Array.NonEmptyReadonlyArray<Upstream['peer']>) {
                 const [handle, known] = yield* Effect.all([Handle.current, SubscriptionRef.get(installed)]);
                 const targeted = yield* Effect.transposeOption(Option.map(handle, (state) => state.get(Target)));
@@ -104,7 +86,6 @@ const read = Effect.fnUntraced(function* (product: InstalledProduct) {
     const declaration: ToolDeclaration = { tools: Array.reduce([...rows, ...catalogued], HashMap.empty<string, HashMap.HashMap.Value<ToolDeclaration['tools']>>(), (held, [key, tool]) => HashMap.set(held, key, { ...tool, ...Option.getOrUndefined(HashMap.get(held, key)) })), toolbar };
     return declaration;
 });
-const words = (text: string) => new Set(Array.filterMap(WORDS.segment(text), ({ isWordLike, segment }) => (isWordLike === true ? Result.succeed(segment) : Result.failVoid)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

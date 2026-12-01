@@ -1,89 +1,90 @@
 {
-    "name": "@rasm/uxp",
-    "version": "0.1.0",
-    "description": "UXP manifests and the hosts that load them, plugin and script runtimes linking a plugin to a server, evaluate and render requests a plugin serves, Spectrum panel controls, Vite plugin builds, and .ccx packing and per-user installs",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "libs/typescript/creative-cloud/platform/uxp"
-    },
-    "files": [
-        "dist/**/*.js",
-        "dist/**/*.d.ts",
-        "icons/*.svg",
-        "tsconfig.base.json"
-    ],
-    "type": "module",
-    "sideEffects": [
-        "plugin.*"
-    ],
+  "name": "@rasm/uxp",
+  "version": "0.1.0",
+  "description": "UXP manifests and the hosts that load them, plugin and script runtimes linking a plugin to a server, evaluate and render requests a plugin serves, Spectrum panel controls, Vite plugin builds, and .ccx packing and per-user installs",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bsamiee/Rasm.git",
+    "directory": "libs/typescript/creative-cloud/platform/uxp"
+  },
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "icons/*.svg",
+    "tsconfig.base.json"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "plugin.*"
+  ],
+  "imports": {
+    "#/*": "./*.ts",
+    "#/*.svg": "./*.svg"
+  },
+  "exports": {
+    "./logs": "./logs.node.ts",
+    "./manifest": "./manifest.shared.ts",
+    "./packaging": "./packaging.node.ts",
+    "./plugin": "./plugin.ts",
+    "./requests": "./requests.shared.ts",
+    "./serve": "./serve.node.ts",
+    "./spectrum": "./spectrum.ts",
+    "./vite": "./vite.node.ts",
+    "./tsconfig.base.json": "./tsconfig.base.json",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
     "imports": {
-        "#/*": "./*.ts",
-        "#/*.svg": "./*.svg"
+      "#/*": "./dist/*.js",
+      "#/*.svg": "./*.svg"
     },
     "exports": {
-        "./manifest": "./manifest.shared.ts",
-        "./packaging": "./packaging.node.ts",
-        "./plugin": "./plugin.ts",
-        "./requests": "./requests.shared.ts",
-        "./serve": "./serve.node.ts",
-        "./spectrum": "./spectrum.ts",
-        "./vite": "./vite.node.ts",
-        "./tsconfig.base.json": "./tsconfig.base.json",
-        "./package.json": "./package.json"
+      "./manifest": "./dist/manifest.shared.js",
+      "./packaging": "./dist/packaging.node.js",
+      "./plugin": "./dist/plugin.js",
+      "./requests": "./dist/requests.shared.js",
+      "./serve": "./dist/serve.node.js",
+      "./spectrum": "./dist/spectrum.js",
+      "./vite": "./dist/vite.node.js",
+      "./tsconfig.base.json": "./tsconfig.base.json",
+      "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js",
-            "#/*.svg": "./*.svg"
-        },
-        "exports": {
-            "./manifest": "./dist/manifest.shared.js",
-            "./packaging": "./dist/packaging.node.js",
-            "./plugin": "./dist/plugin.js",
-            "./requests": "./dist/requests.shared.js",
-            "./serve": "./dist/serve.node.js",
-            "./spectrum": "./dist/spectrum.js",
-            "./vite": "./dist/vite.node.js",
-            "./tsconfig.base.json": "./tsconfig.base.json",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
-    "dependencies": {
-        "@adobe-fixed-uxp/uxp-devtools-helper": "catalog:",
-        "@effect/platform-node": "catalog:",
-        "@exodus/bytes": "catalog:",
-        "@rasm/icons": "workspace:*",
-        "@rasm/object-model": "workspace:*",
-        "@rasm/rpc": "workspace:*",
-        "@rasm/search": "workspace:*",
-        "@rasm/telemetry": "workspace:*",
-        "@rasm/vite": "workspace:*",
-        "core-js": "catalog:",
-        "culori": "catalog:",
-        "image-size": "catalog:",
-        "jsonc-parser": "catalog:",
-        "unplugin-macros": "catalog:"
-    },
-    "devDependencies": {
-        "@adobe-uxp-types/uxp": "catalog:",
-        "@types/culori": "catalog:",
-        "@types/node": "catalog:",
-        "effect": "catalog:",
-        "vite": "catalog:"
-    },
-    "peerDependencies": {
-        "effect": "catalog:peers",
-        "vite": "catalog:peers"
-    },
-    "peerDependenciesMeta": {
-        "vite": {
-            "optional": true
-        }
-    },
-    "engines": {
-        "node": ">=27"
+    "access": "public"
+  },
+  "dependencies": {
+    "@adobe-fixed-uxp/uxp-devtools-helper": "catalog:",
+    "@effect/platform-node": "catalog:",
+    "@exodus/bytes": "catalog:",
+    "@rasm/icons": "workspace:*",
+    "@rasm/object-model": "workspace:*",
+    "@rasm/rpc": "workspace:*",
+    "@rasm/search": "workspace:*",
+    "@rasm/telemetry": "workspace:*",
+    "@rasm/vite": "workspace:*",
+    "core-js": "catalog:",
+    "culori": "catalog:",
+    "image-size": "catalog:",
+    "jsonc-parser": "catalog:",
+    "unplugin-macros": "catalog:"
+  },
+  "devDependencies": {
+    "@adobe-uxp-types/uxp": "catalog:",
+    "@types/culori": "catalog:",
+    "@types/node": "catalog:",
+    "effect": "catalog:",
+    "vite": "catalog:"
+  },
+  "peerDependencies": {
+    "effect": "catalog:peers",
+    "vite": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
     }
+  },
+  "engines": {
+    "node": ">=27"
+  }
 }

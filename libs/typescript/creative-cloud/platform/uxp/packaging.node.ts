@@ -12,6 +12,7 @@ const ADOBE: Partial<Record<NodeJS.Platform, Config.Config<string>>> = {
     darwin: Config.succeed(join(homedir(), 'Library', 'Application Support', 'Adobe')),
     win32: Config.map(Config.String('APPDATA'), (roaming) => join(roaming, 'Adobe')),
 };
+const MACHINE: Partial<Record<NodeJS.Platform, string>> = { darwin: join('/', 'Library', 'Application Support', 'Adobe') };
 const UNLISTED = '{"plugins":[]}';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -35,9 +36,26 @@ const placement = Effect.fnUntraced(function* ({ id, name, version, host }: type
     };
 });
 
+const installed = Effect.fnUntraced(function* (app: UxpManifest['host']['app']) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const user = yield* Effect.flatten(Effect.fromOption(Option.fromNullishOr(ADOBE[platform]), () => new Cause.NoSuchElementError(`${platform} holds no per-user Adobe folder`)));
+    const registries = [...Array.fromNullishOr(MACHINE[platform]), user].map((root) => path.join(root, ...PluginsInfo.file(app)));
+    const listed = yield* Effect.forEach(
+        registries,
+        (registry) =>
+            fs.readFileString(registry).pipe(
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(UNLISTED)),
+                Effect.flatMap((text) => Effect.mapError(Schema.decodeEffect(PluginsInfo)(text), HostError.refused(`plugins array of ${registry}`))),
+            ),
+        { concurrency: 'unbounded' },
+    );
+    return listed.flatMap(Struct.get('plugins'));
+});
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const UxpPackage = { archive: '.ccx', platforms: Struct.keys(ADOBE), placement } as const;
+const UxpPackage = { archive: '.ccx', platforms: Struct.keys(ADOBE), placement, installed } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

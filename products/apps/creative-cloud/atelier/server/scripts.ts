@@ -1,11 +1,10 @@
 import { Buffer } from 'node:buffer';
-import { homedir } from 'node:os';
 import { AcrobatEnvelope } from '@rasm/acrobat/scripting/envelope.node';
 import { Report, Row } from '@rasm/agent-report';
 import type { Target } from '@rasm/application-tools/target';
 import { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
 import { Completion } from '@rasm/extendscript/completion';
-import { lower, originalLine } from '@rasm/extendscript/lowering';
+import { ExtendScriptEnvelope, lower, originalLine } from '@rasm/extendscript/lowering';
 import { bundle } from '@rasm/extendscript/vite' with { type: 'macro' };
 import { AlertSuppression } from '@rasm/illustrator/scripting/alerts.es5';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
@@ -15,9 +14,10 @@ import { ToolCall } from '@rasm/mcp/toolkit';
 import { HostError } from '@rasm/object-model/host-object';
 import { Link } from '@rasm/rpc/link';
 import { Unmatched } from '@rasm/search/unmatched';
-import { PluginsInfo, UXP_HOSTS, UxpManifest } from '@rasm/uxp/manifest';
+import { UXP_HOSTS, UxpManifest } from '@rasm/uxp/manifest';
+import { UxpPackage } from '@rasm/uxp/packaging';
 import { Evaluation } from '@rasm/uxp/requests';
-import { Array, Cache, Data, Duration, Effect, Exit, FileSystem, Function, Match, Option, Order, Path, Predicate, pipe, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cache, Data, Duration, Effect, Exit, type FileSystem, Match, Option, Order, type Path, Predicate, pipe, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import type { RpcGroup } from 'effect/rpc';
 import { Applications } from '#/applications';
 import { Declarations } from '#/declarations';
@@ -36,7 +36,6 @@ type Route = Data.TaggedEnum<{
 
 const UXP: Record.ReadonlyRecord<string, typeof DoScriptEnvelope> = { [UXP_HOSTS.ID.product]: DoScriptEnvelope };
 const EXTENDSCRIPT: Record.ReadonlyRecord<string, typeof AlertSuppression> = { [UXP_HOSTS.AI.product]: AlertSuppression };
-const AROUND = String(<A>(_: unknown, body: () => A): A => body());
 const HOST = await bundle('@rasm/extendscript/host', 'host');
 const DIALOGS = await bundle('@rasm/acrobat/scripting/dialogs.es5', 'dialogs');
 const SHIM = await bundle('es5-shim', 'shim');
@@ -56,23 +55,20 @@ const reline = (line: (at: number) => Option.Option<number>) => (error: HostErro
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnType<typeof Link.listen<RpcGroup.Rpcs<typeof Evaluation.Rpcs>>>>, 'peers' | 'changes' | 'call'>, identifier: string) {
-    const [server, applications, declarations, files, path] = yield* Effect.all([AutomationClient, Applications, Declarations, FileSystem.FileSystem, Path.Path]);
+    const [server, applications, declarations, platform] = yield* Effect.all([AutomationClient, Applications, Declarations, Effect.context<FileSystem.FileSystem | Path.Path>()]);
     const dictionaries = yield* Cache.makeWith(({ url }: InstalledProduct) => server.dictionary({ url }), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
-    const readPlugin = Schema.decodeUnknownOption(Schema.Struct({ pluginId: Schema.TemplateLiteral([`${identifier}.`, Schema.String]), status: Schema.Literal('enabled'), hostMinVersion: Schema.String }));
     const route = Effect.fnUntraced(function* (application: InstalledProduct) {
         const app = Array.findFirst(Struct.keys(UXP_HOSTS), (key) => UXP_HOSTS[key].pluginsInfo && UXP_HOSTS[key].product === application.product);
-        const registries = Array.cartesianWith(Option.toArray(app), ['/', homedir()], (key, root) => path.join(root, 'Library', 'Application Support', 'Adobe', ...PluginsInfo.file(key)));
-        const listed = yield* Effect.forEach(registries, (file) => files.readFileString(file).pipe(Effect.flatMap(Schema.decodeEffect(PluginsInfo)), Effect.map(Struct.get('plugins')), Effect.catchReason('PlatformError', 'NotFound', Function.constant(Effect.succeed([])))), { concurrency: 'unbounded' });
-        const plugged = listed
-            .flat()
-            .flatMap((row) => Option.toArray(readPlugin(row)))
-            .some(({ hostMinVersion }) => Order.isGreaterThanOrEqualTo(InstalledProduct.VersionOrder)(application.version, hostMinVersion));
+        const listed = yield* Effect.provideContext(Effect.transposeOption(Option.map(app, UxpPackage.installed)), platform);
+        const plugged = Option.getOrElse(listed, Array.empty)
+            .filter(({ pluginId, status }) => pluginId.startsWith(`${identifier}.`) && status === 'enabled')
+            .some(({ hostMinVersion }) => hostMinVersion !== undefined && Order.isGreaterThanOrEqualTo(InstalledProduct.VersionOrder)(application.version, hostMinVersion));
         const uxp = Record.get(UXP, application.product);
         const stated = yield* Effect.when(Cache.get(dictionaries, application), Effect.succeed(Option.isSome(uxp) || !plugged));
         const command = Option.flatMap(stated, ({ script }) => script);
         const parameters = Option.toArray(command).flatMap(({ parameters: held }) => held);
         const commands = Option.toArray(stated).flatMap(({ command: held }) => held.map(Struct.get('name')));
-        const around = Option.match(Record.get(EXTENDSCRIPT, application.product), { onNone: () => AROUND, onSome: (script) => script.around });
+        const around = Option.match(Record.get(EXTENDSCRIPT, application.product), { onNone: () => ExtendScriptEnvelope.around, onSome: (script) => script.around });
         const scripted = Option.flatMap(stated, ({ suite }) => Option.as(command, Array.contains(suite.map(Struct.get('code')), AcrobatEnvelope.suite) ? Route.Acrobat() : Route.Script({ around })));
         const found = pipe(
             Option.match(uxp, {
@@ -96,7 +92,7 @@ const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnTy
             const { program, engine, offset } = Match.value(found).pipe(
                 Match.tag('Uxp', ({ script }) => ({ program: Evaluation.expression(code, false), engine: { targets: UxpManifest.engine }, offset: script.offset })),
                 Match.tag('Acrobat', () => ({ program: AcrobatEnvelope.program(Evaluation.expression(code, false)), engine: { targets: AcrobatEnvelope.engine }, offset: AcrobatEnvelope.offset })),
-                Match.tag('Script', ({ around }) => ({ program: `var body = ${Evaluation.expression(code, false)};\nvar around = ${around};`, engine: lower.extendscript, offset: 1 })),
+                Match.tag('Script', ({ around }) => ({ program: ExtendScriptEnvelope.program(Evaluation.expression(code, false), around), engine: lower.extendscript, offset: ExtendScriptEnvelope.offset })),
                 Match.orElse(() => ({ program: Evaluation.expression(code, true), engine: { targets: UxpManifest.engine }, offset: 0 })),
             );
             yield* declarations.check(application, program, bodyLine);
@@ -128,10 +124,7 @@ const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnTy
                     ),
                 Uxp: ({ parameter, script }) => execute({ direct: script.wrap(lowered, HOST, label), [parameter]: { _tag: 'enumerator', name: script.language } }),
                 Acrobat: () => execute({ direct: AcrobatEnvelope.wrap(lowered, HOST, DIALOGS) }),
-                Script: () =>
-                    execute({
-                        direct: `(function (self) {\n${lowered}\nif (typeof Object.keys !== 'function') {\n${SHIM}\n${SHAM}\n}\n${HOST}\nreturn encodeURIComponent(host.reply(function () { return around(self, function () { return { result: body.call(self) }; }, host); }));\n})(this)`,
-                    }),
+                Script: () => execute({ direct: ExtendScriptEnvelope.wrap(lowered, HOST, SHIM, SHAM) }),
             });
             return yield* Effect.catchTag(
                 sent,

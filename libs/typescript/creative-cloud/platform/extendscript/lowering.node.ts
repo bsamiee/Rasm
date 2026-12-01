@@ -72,7 +72,14 @@ const originalLine = (map: string | undefined) =>
                 Option.map((entry) => entry.originalLine + 1),
             );
     });
+const ExtendScriptEnvelope = {
+    offset: 1,
+    around: String(<A>(_: unknown, body: () => A): A => body()),
+    program: (expression: string, around: string) => `var body = ${expression};\nvar around = ${around};`,
+    wrap: (source: string, host: string, shim: string, sham: string) =>
+        ['(function (self) {', source, "if (typeof Object.keys !== 'function') {", shim, sham, '}', host, 'return encodeURIComponent(host.reply(function () { return around(self, function () { return { result: body.call(self) }; }, host); }));', '})(this)'].join('\n'),
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { lower, originalLine };
+export { ExtendScriptEnvelope, lower, originalLine };
