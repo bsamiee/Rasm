@@ -3,7 +3,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Metal;
 using MetalPerformanceShaders;
-using Microsoft.Win32.SafeHandles;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Encoding;
@@ -13,92 +12,45 @@ using Rasm.Metal.PerformanceShaders;
 
 namespace Rasm.Metal.Denoising;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-internal enum OidnError {
-    None = 0,
-    Unknown = 1,
-    InvalidArgument = 2,
-    InvalidOperation = 3,
-    OutOfMemory = 4,
-    UnsupportedHardware = 5,
-    Cancelled = 6,
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record OidnFilter(string Type, string Image, Seq<(string Name, bool Value)> Parameters);
+internal sealed record OidnFilter(ImmutableArray<byte> Type, ImmutableArray<byte> Image, Seq<(ImmutableArray<byte> Name, bool Value)> Parameters);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal static partial class Denoise {
+internal static unsafe class Denoise {
 
-    // --- [NATIVES]
+    // --- [STATUS]
 
-    private const string Library = "OpenImageDenoiseMetal";
-
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    [return: MarshalAs(UnmanagedType.U1)]
-    private delegate bool ProgressMonitor(nint userPtr, double n);
-
-    private abstract class Handle(Action<nint> release) : SafeHandleZeroOrMinusOneIsInvalid(ownsHandle: true) {
-        protected override bool ReleaseHandle() {
-            release(handle);
-            return true;
-        }
-    }
-
-    private sealed class DeviceHandle() : Handle(oidnReleaseDevice);
-    private sealed class FilterHandle() : Handle(oidnReleaseFilter);
-    private sealed class BufferHandle() : Handle(oidnReleaseBuffer);
-
-    [LibraryImport(Library)]
-    [return: MarshalAs(UnmanagedType.U1)]
-    private static partial bool oidnIsMetalDeviceSupported(nint device);
-
-    [LibraryImport(Library)] private static partial DeviceHandle oidnNewMetalDevice(in nint commandQueues, int numQueues);
-    [LibraryImport(Library)] private static partial void oidnCommitDevice(DeviceHandle device);
-    [LibraryImport(Library)] private static partial OidnError oidnGetDeviceError(DeviceHandle device, out nint outMessage);
-    [LibraryImport(Library)] private static partial BufferHandle oidnNewSharedBufferFromMetal(DeviceHandle device, nint buffer);
-    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)] private static partial FilterHandle oidnNewFilter(DeviceHandle device, string type);
-
-    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    private static partial void oidnSetFilterImage(
-        FilterHandle filter, string name, BufferHandle buffer, int format, nuint width, nuint height, nuint byteOffset, nuint pixelByteStride, nuint rowByteStride);
-
-    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)] private static partial void oidnSetFilterBool(FilterHandle filter, string name, [MarshalAs(UnmanagedType.U1)] bool value);
-    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)] private static partial void oidnSetFilterInt(FilterHandle filter, string name, DenoiseQuality value);
-    [LibraryImport(Library)] private static partial void oidnSetFilterProgressMonitorFunction(FilterHandle filter, nint func, nint userPtr);
-    [LibraryImport(Library)] private static partial void oidnCommitFilter(FilterHandle filter);
-    [LibraryImport(Library)] private static partial void oidnExecuteFilter(FilterHandle filter);
-    [LibraryImport(Library)] private static partial void oidnReleaseDevice(nint device);
-    [LibraryImport(Library)] private static partial void oidnReleaseFilter(nint filter);
-    [LibraryImport(Library)] private static partial void oidnReleaseBuffer(nint buffer);
-
-    private static Fin<Unit> Status(DeviceHandle device) =>
-        oidnGetDeviceError(device, out nint message) switch {
-            OidnError.None => unit,
-            OidnError.Cancelled => Errors.Cancelled,
-            (OidnError.Unknown or OidnError.InvalidArgument or OidnError.InvalidOperation or OidnError.OutOfMemory or OidnError.UnsupportedHardware) and var error =>
-                Fault.Of(MetalReason.Refused, (error, Marshal.PtrToStringUTF8(message))),
+    private static Fin<Unit> Status(nint device) {
+        sbyte* message = null;
+        return NativeMethods.oidnGetDeviceError((OIDNDeviceImpl*)device, &message) switch {
+            OIDNError.OIDN_ERROR_NONE => unit,
+            OIDNError.OIDN_ERROR_CANCELLED => Errors.Cancelled,
+            (OIDNError.OIDN_ERROR_UNKNOWN or OIDNError.OIDN_ERROR_INVALID_ARGUMENT or OIDNError.OIDN_ERROR_INVALID_OPERATION or OIDNError.OIDN_ERROR_OUT_OF_MEMORY or OIDNError.OIDN_ERROR_UNSUPPORTED_HARDWARE) and var error =>
+                Fault.Of(MetalReason.Refused, (error, Marshal.PtrToStringUTF8((nint)message))),
         };
+    }
 
     // --- [DEVICES]
 
-    private static readonly AtomHashMap<ulong, Fin<DeviceHandle>> Devices = AtomHashMap<ulong, Fin<DeviceHandle>>();
+    private static readonly AtomHashMap<ulong, Fin<nint>> Devices = AtomHashMap<ulong, Fin<nint>>();
 
-    private static Fin<DeviceHandle> Device(IMTLCommandQueue queue) =>
+    private static Fin<nint> Device(IMTLCommandQueue queue) =>
         Devices.FindOrAdd(queue.Device.RegistryId, () =>
-            from loaded in Fault.Unless(NativeLibrary.TryLoad(Library, typeof(Denoise).Assembly, DllImportSearchPath.AssemblyDirectory, out nint _), MetalReason.Missing, Library)
-            from supported in Fault.Unless(oidnIsMetalDeviceSupported(queue.Device.Handle), MetalReason.Missing, queue.Device.Name)
+            from supported in Try.lift(() => NativeMethods.oidnIsMetalDeviceSupported((void*)queue.Device.Handle)).Run()
+                .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: Some(error)) : error)
+            from metal in Fault.Unless(supported, MetalReason.Missing, queue.Device.Name)
             from opened in Opened(queue)
             select opened);
 
-    private static Fin<DeviceHandle> Opened(IMTLCommandQueue queue) {
-        DeviceHandle created = oidnNewMetalDevice(queue.Handle, 1);
-        oidnCommitDevice(created);
+    private static Fin<nint> Opened(IMTLCommandQueue queue) {
+        nint queued = queue.Handle;
+        nint created = (nint)NativeMethods.oidnNewMetalDevice((void**)&queued, 1);
+        NativeMethods.oidnCommitDevice((OIDNDeviceImpl*)created);
         return Status(created).Map(_ => created).MapFail(fault => {
-            created.Dispose();
+            if (created is not 0)
+                NativeMethods.oidnReleaseDevice((OIDNDeviceImpl*)created);
             return fault;
         });
     }
@@ -109,11 +61,11 @@ internal static partial class Denoise {
         pass.Filter.Switch(
             beauty: beauty =>
                 from unguided in IO.lift(Fault.Unless(beauty.Guides.IsNone, ImagingReason.Unsupported, nameof(DenoiseGuides.Albedo)))
-                from filtered in Filtered(scope, new OidnFilter("RT", "color", [("hdr", true)]), pass.Quality, color, destination)
+                from filtered in Filtered(scope, new OidnFilter([.. "RT\0"u8], [.. "color\0"u8], [([.. "hdr\0"u8], true)]), pass.Quality, color, destination)
                 select filtered,
-            lightmap: lightmap => Filtered(scope, new OidnFilter("RTLightmap", "color", [("directional", lightmap.Directional)]), pass.Quality, color, destination),
+            lightmap: lightmap => Filtered(scope, new OidnFilter([.. "RTLightmap\0"u8], [.. "color\0"u8], [([.. "directional\0"u8], lightmap.Directional)]), pass.Quality, color, destination),
             albedo: albedo => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, Calls.Named(albedo))),
-            normal: _ => Filtered(scope, new OidnFilter("RT", "normal", []), pass.Quality, color, destination));
+            normal: _ => Filtered(scope, new OidnFilter([.. "RT\0"u8], [.. "normal\0"u8], []), pass.Quality, color, destination));
 
     private static IO<Unit> Filtered(CommandScope scope, OidnFilter filter, DenoiseQuality quality, MPSImage source, MPSImage destination) =>
         from extent in source.Colored
@@ -139,21 +91,39 @@ internal static partial class Denoise {
         })
         select loaded;
 
-    private static Fin<Unit> Executed(DeviceHandle device, OidnFilter stated, DenoiseQuality quality, PixelExtent extent, IMTLBuffer shared, CancellationToken token) {
-        const int Float3 = 3;
-        nuint stride = (nuint)Unsafe.SizeOf<Vector4>();
-        ProgressMonitor monitor = (_, _) => !token.IsCancellationRequested;
-        using BufferHandle buffer = oidnNewSharedBufferFromMetal(device, shared.Handle);
-        using FilterHandle filter = oidnNewFilter(device, stated.Type);
-        Seq(stated.Image, "output").Iter(name => oidnSetFilterImage(
-            filter, name, buffer, Float3, (nuint)extent.Width, (nuint)extent.Height, 0, stride, (nuint)extent.Width * stride));
-        stated.Parameters.Iter(parameter => oidnSetFilterBool(filter, parameter.Name, parameter.Value));
-        oidnSetFilterInt(filter, "quality", quality);
-        oidnSetFilterProgressMonitorFunction(filter, Marshal.GetFunctionPointerForDelegate(monitor), 0);
-        oidnCommitFilter(filter);
-        oidnExecuteFilter(filter);
-        GC.KeepAlive(monitor);
-        GC.KeepAlive(shared);
-        return Status(device);
+    private static Fin<Unit> Executed(nint device, OidnFilter stated, DenoiseQuality quality, PixelExtent extent, IMTLBuffer shared, CancellationToken token) {
+        nuint pixel = (nuint)Unsafe.SizeOf<Vector4>();
+        nuint width = (nuint)extent.Width;
+        nuint height = (nuint)extent.Height;
+        using GCHandle<object> monitor = new(token);
+        OIDNBufferImpl* buffer = NativeMethods.oidnNewSharedBufferFromMetal((OIDNDeviceImpl*)device, (void*)shared.Handle);
+        fixed (byte* type = stated.Type.AsSpan(), image = stated.Image.AsSpan(), output = "output\0"u8, level = "quality\0"u8) {
+            OIDNFilterImpl* filter = NativeMethods.oidnNewFilter((OIDNDeviceImpl*)device, (sbyte*)type);
+            NativeMethods.oidnSetFilterImage(filter, (sbyte*)image, buffer, OIDNFormat.OIDN_FORMAT_FLOAT3, width, height, 0, pixel, width * pixel);
+            NativeMethods.oidnSetFilterImage(filter, (sbyte*)output, buffer, OIDNFormat.OIDN_FORMAT_FLOAT3, width, height, 0, pixel, width * pixel);
+            foreach ((ImmutableArray<byte> name, bool value) in stated.Parameters) {
+                fixed (byte* parameter = name.AsSpan())
+                    NativeMethods.oidnSetFilterBool(filter, (sbyte*)parameter, value);
+            }
+            NativeMethods.oidnSetFilterInt(filter, (sbyte*)level, (int)(quality switch {
+                DenoiseQuality.Default => OIDNQuality.OIDN_QUALITY_DEFAULT,
+                DenoiseQuality.Fast => OIDNQuality.OIDN_QUALITY_FAST,
+                DenoiseQuality.Balanced => OIDNQuality.OIDN_QUALITY_BALANCED,
+                DenoiseQuality.High => OIDNQuality.OIDN_QUALITY_HIGH,
+            }));
+            NativeMethods.oidnSetFilterProgressMonitorFunction(filter, &Progressed, (void*)GCHandle<object>.ToIntPtr(monitor));
+            NativeMethods.oidnCommitFilter(filter);
+            NativeMethods.oidnExecuteFilter(filter);
+            Fin<Unit> status = Status(device);
+            if (filter != null)
+                NativeMethods.oidnReleaseFilter(filter);
+            if (buffer != null)
+                NativeMethods.oidnReleaseBuffer(buffer);
+            GC.KeepAlive(shared);
+            return status;
+        }
     }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static bool Progressed(void* context, double _) => GCHandle<object>.FromIntPtr((nint)context).Target is not CancellationToken { IsCancellationRequested: true };
 }
