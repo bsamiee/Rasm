@@ -4,14 +4,7 @@ if(CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp)
     return()
 endif()
 
-project(
-    rasm-rhino
-    VERSION 0.1.0
-    SPDX_LICENSE MIT
-    DESCRIPTION "Rhino SDK capabilities RhinoCommon lacks, behind a C face"
-    HOMEPAGE_URL "https://github.com/bsamiee/Rasm"
-    LANGUAGES C OBJCXX
-)
+project(rasm-rhino VERSION 0.1.0 SPDX_LICENSE MIT DESCRIPTION "Rhino SDK capabilities RhinoCommon lacks, behind a C face" HOMEPAGE_URL "https://github.com/bsamiee/Rasm" LANGUAGES C OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
