@@ -58,7 +58,7 @@ file sealed class PickFilter : IDisposable {
     private readonly Lazy<GetObject> getter;
 
     public bool Accepts(PickCandidate candidate) =>
-        (definition.GeometryAttributeFilter is 0 || candidate.Object.Exists(target => getter.Value.PassesGeometryAttributeFilter(target, target.Geometry, ComponentIndex.Unset)))
+        (definition.GeometryAttributeFilter is default(GeometryAttributeFilter) || candidate.Object.Exists(target => getter.Value.PassesGeometryAttributeFilter(target, target.Geometry, ComponentIndex.Unset)))
         && definition.IsAcceptableCandidate(candidate);
 
     public void Dispose() {

@@ -165,7 +165,7 @@ public static class Plans {
             (Table: table, Index: index),
             shape: static Fin<IO<GeometryBase>> (_, shape) => IO.pure(shape.Geometry),
             instance: static Fin<IO<GeometryBase>> (state, nested) => Conversions.Required(state.Table.Find(nested.Definition), state.Index, nested.Definition)
-                .Map(found => use(() => new InstanceReferenceGeometry(found.Id, nested.Xform)).Map(GeometryBase (made) => made)));
+                .Map(found => use(() => new InstanceReferenceGeometry(found.Id, nested.Xform)).Map(static GeometryBase (made) => made)));
 
     private static IO<(GeometryBase Geometry, ObjectAttributes Attributes)> Owned(RhinoDoc doc, PlannedMember member, int index) =>
         from shape in IO.lift(() => Shaped(doc.InstanceDefinitions, member, index))
