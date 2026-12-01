@@ -64,7 +64,7 @@ internal static class Digests {
                 sorted: static (state, sorted) => ignore(state.Digest.Integer(state.Pass(sorted.Pass.Input)).Terms(Parameters.Order(sorted.Pass.Order), state.Pass)),
                 palettized: static (state, palettized) => ignore(state.Digest.Integer(state.Pass(palettized.Input)).Terms(Parameters.Palette(palettized.Palette), state.Pass)),
                 glyphs: static (state, glyphs) => ignore(state.Digest.Extent(Some(glyphs.Extent)).Terms(Parameters.Field(glyphs.Field), state.Pass)),
-                denoised: static (state, denoised) => ignore(state.Digest.Integer(state.Pass(denoised.Pass.Color)).Terms(Parameters.Denoised(denoised.Pass), state.Pass)));
+                denoised: static (state, denoised) => ignore(state.Digest.Integer(state.Pass(denoised.Pass.Input)).Terms(Parameters.Denoised(denoised.Pass), state.Pass)));
             return digest.GetCurrentHashAsUInt128();
         }
     }
@@ -196,19 +196,11 @@ internal static class Parameters {
     // --- [DENOISING]
 
     internal static Terms Denoised(PixelPass.Denoised denoised) =>
-        (denoised.Guides, denoised.Filter, denoised.Quality) switch {
-            (var guides, var filter, var quality) => guides.Match(
-                Some: held => held switch {
-                    (var albedo, var normal, var clean) => Terms.Empty.Flag(true).Texture(new Table.Pass(albedo)).Flag(normal.IsSome).Texture(normal.Map(static pass => (Table)new Table.Pass(pass))).Flag(clean),
-                },
-                None: static () => Terms.Empty.Flag(false)) switch {
-                    var terms => filter.Switch(terms.Signed((int)quality).Case(filter),
-                        beauty: static (written, _) => written,
-                        lightmap: static (written, lightmap) => lightmap switch { DenoiseFilter.Lightmap(var directional) => written.Flag(directional) },
-                        albedo: static (written, _) => written,
-                        normal: static (written, _) => written),
-                },
-        };
+        denoised.Filter.Switch(Terms.Empty.Signed((int)denoised.Quality).Case(denoised.Filter),
+            beauty: static (terms, beauty) => beauty switch { DenoiseFilter.Beauty(var guides) => terms.Guides(guides) },
+            lightmap: static (terms, lightmap) => lightmap switch { DenoiseFilter.Lightmap(var directional) => terms.Flag(directional) },
+            albedo: static (terms, _) => terms,
+            normal: static (terms, _) => terms);
 
     // --- [WRITERS]
 
@@ -250,6 +242,13 @@ internal static class Parameters {
                         None: () => written.Flag(false)),
                 },
             };
+
+        private Terms Guides(Option<DenoiseGuides> guides) =>
+            guides.Match(
+                Some: held => held switch {
+                    (var albedo, var normal, var clean) => terms.Flag(true).Texture(new Table.Pass(albedo)).Flag(normal.IsSome).Texture(normal.Map(static pass => (Table)new Table.Pass(pass))).Flag(clean),
+                },
+                None: () => terms.Flag(false));
 
         private Terms Placement(ChartPlacement placement) =>
             placement.Switch(terms.Case(placement).Chart(placement.Chart).Quad(placement.Quad).Scalar(placement.Footprint),
