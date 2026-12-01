@@ -24,7 +24,7 @@ struct Pairs {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto pairs_of(std::span<const RasmRhinoScreenPoint> screen, std::span<const RasmRhinoPoint> world) noexcept -> std::expected<Pairs, Refusal> {
-    return !std::in_range<int>(screen.size()) ? std::unexpected{Refusal::Outside} : std::expected<Pairs, Refusal>{Pairs{.screen = screen, .world = world}};
+    return screen.size() < 6UZ || !std::in_range<int>(screen.size()) ? std::unexpected{Refusal::Outside} : std::expected<Pairs, Refusal>{Pairs{.screen = screen, .world = world}};
 }
 
 auto view_of(std::uint32_t serial) noexcept -> std::expected<std::reference_wrapper<CRhinoView>, Refusal> {

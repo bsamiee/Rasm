@@ -1,8 +1,6 @@
-#include <stdckdint.h>
-
 #include <cstddef>
 #include <expected>
-#include <optional>
+#include <utility>
 
 #include "display/display.h"
 #include "display/state.hpp"
@@ -42,20 +40,27 @@ auto format_of(RasmRhinoPixelFormat format) noexcept -> std::expected<Format, Re
     return std::unexpected{Refusal::Invalid};
 }
 
-auto extent_of(const RasmRhinoBitmap& bitmap, std::size_t pixel_size) noexcept -> std::optional<std::size_t> {
-    std::size_t row{};
-    std::size_t leading{};
-    std::size_t extent{};
-    return bitmap.width > 0 && bitmap.height > 0 && bitmap.row_stride >= 0 && !ckd_mul(&row, static_cast<std::size_t>(bitmap.width), pixel_size)
-                   && !ckd_mul(&leading, static_cast<std::size_t>(bitmap.height - 1), bitmap.row_stride == 0 ? row : static_cast<std::size_t>(bitmap.row_stride)) && !ckd_add(&extent, leading, row)
-               ? std::optional{extent}
-               : std::nullopt;
+auto row_of(const RasmRhinoBitmap& bitmap, std::size_t pixel_size) noexcept -> std::expected<std::size_t, Refusal> {
+    return bitmap.width > 0 && bitmap.height > 0 && bitmap.row_stride >= 0 ? std::expected<std::size_t, Refusal>{static_cast<std::size_t>(bitmap.width) * pixel_size}
+                                                                           : std::unexpected{Refusal::Invalid};
 }
 
-auto check_extent(const RasmRhinoBitmap& bitmap, std::size_t pixel_size) noexcept -> std::expected<void, Refusal> {
-    return bitmap.pixels == nullptr ? (bitmap.length == 0 ? std::expected<void, Refusal>{} : std::unexpected{Refusal::Invalid})
-           : extent_of(bitmap, pixel_size).transform([&bitmap](std::size_t extent) { return extent <= bitmap.length; }).value_or(false) ? std::expected<void, Refusal>{}
-                                                                                                                                        : std::unexpected{Refusal::Outside};
+auto extent_of(const RasmRhinoBitmap& bitmap, std::size_t pixel_size) noexcept -> std::expected<std::size_t, Refusal> {
+    return row_of(bitmap, pixel_size).and_then([&bitmap, pixel_size](std::size_t row) {
+        const std::size_t stride = bitmap.row_stride == 0 ? row : static_cast<std::size_t>(bitmap.row_stride);
+        return std::in_range<int>(row) && stride >= row && stride % pixel_size == 0 ? std::expected<std::size_t, Refusal>{((static_cast<std::size_t>(bitmap.height) - 1UZ) * stride) + row}
+                                                                                    : std::unexpected{Refusal::Invalid};
+    });
+}
+
+auto check_pixels(const RasmRhinoBitmap& bitmap, std::size_t extent) noexcept -> std::expected<void, Refusal> {
+    return bitmap.pixels == nullptr && bitmap.length != 0       ? std::unexpected{Refusal::Invalid}
+           : bitmap.pixels != nullptr && extent > bitmap.length ? std::unexpected{Refusal::Outside}
+                                                                : std::expected<void, Refusal>{};
+}
+
+auto check_destination(const RasmRhinoViewportRectangle& destination) noexcept -> std::expected<void, Refusal> {
+    return destination.width < 0 || destination.height < 0 ? std::unexpected{Refusal::Invalid} : std::expected<void, Refusal>{};
 }
 
 auto layout_of(const RasmRhinoBitmap& bitmap) noexcept -> std::expected<Layout, Refusal> {
@@ -63,12 +68,15 @@ auto layout_of(const RasmRhinoBitmap& bitmap) noexcept -> std::expected<Layout, 
         .and_then([&bitmap](Format format) {
             return boolean_of<RasmRhinoRowOrderTopDown, RasmRhinoRowOrderBottomUp>(bitmap.row_order).transform([format](bool bottom_up) { return Layout{.format = format, .bottom_up = bottom_up}; });
         })
-        .and_then([&bitmap](Layout layout) { return check_extent(bitmap, layout.format.pixel_size).transform([layout] { return layout; }); });
+        .and_then([&bitmap](Layout layout) {
+            return extent_of(bitmap, layout.format.pixel_size).and_then([&bitmap](std::size_t extent) { return check_pixels(bitmap, extent); }).transform([layout] { return layout; });
+        });
 }
 
-auto draw_bitmap(State& state, CRhinoDisplayPipeline& pipeline, RasmRhinoHandle cache, const RasmRhinoBitmap& bitmap, const RasmRhinoViewportRectangle& destination) -> std::expected<void, Refusal> {
-    return layout_of(bitmap).and_then([&state, &pipeline, cache, &bitmap, &destination](const Layout& layout) {
-        return state.caches.find(cache).and_then([&pipeline, &bitmap, &destination, &layout](CRhinoCacheHandle& handle) {
+auto draw_bitmap(Pool<CRhinoCacheHandle>& caches, const CRhinoDisplayPipeline& pipeline, RasmRhinoHandle cache, const RasmRhinoBitmap& bitmap, const RasmRhinoViewportRectangle& destination)
+    -> std::expected<void, Refusal> {
+    return check_destination(destination).and_then([&bitmap] { return layout_of(bitmap); }).and_then([&caches, &pipeline, cache, &bitmap, &destination](const Layout& layout) {
+        return caches.find(cache).and_then([&pipeline, &bitmap, &destination, &layout](CRhinoCacheHandle& handle) {
             CRhinoDisplayEngine* const engine = pipeline.Engine();
             return engine != nullptr
                            && engine->DrawBitmap(bitmap.pixels,
@@ -107,7 +115,7 @@ extern "C" RasmRhinoStatus rasm_rhino_display_cache_handle_remove(RasmRhinoSessi
 
 extern "C" RasmRhinoStatus
 rasm_rhino_display_bitmap_draw(RasmRhinoSession* _Nonnull session, void* _Nonnull pipeline, RasmRhinoCacheHandle cache, RasmRhinoBitmap bitmap, RasmRhinoViewportRectangle destination) noexcept {
-    return status_of(draw_bitmap(*session->display, *static_cast<CRhinoDisplayPipeline*>(pipeline), cache.handle, bitmap, destination));
+    return status_of(draw_bitmap(session->display->caches, *static_cast<const CRhinoDisplayPipeline*>(pipeline), cache.handle, bitmap, destination));
 }
 
 }
