@@ -918,6 +918,20 @@ auto bisector_of(const List& list, Evaluation& evaluation, std::uint32_t index, 
     return ON_Line{ON_3dPoint{rim.x, rim.y, 0.0}, ON_3dPoint{(2.0 * rim.x) - center.x, (2.0 * rim.y) - center.y, 0.0}};
 }
 
+auto ticked_of(const List& list, const Evaluation& evaluation, std::uint32_t index, const ON_Xform& device) -> std::optional<ON_2dVector> {
+    const ON_Xform placed = device * evaluation.placements[index].sized;
+    const auto ruler = [&list](std::uint32_t primitive) { return list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler; };
+    ON_2dVector outward =
+        std::ranges::fold_left(indices_of(list.rows.parts[index].primitives) | std::views::filter(ruler)
+                                   | std::views::transform([&evaluation](std::uint32_t primitive) -> const std::vector<ON_Line>& { return evaluation.marks[primitive].lines; }) | std::views::join,
+                               ON_2dVector::ZeroVector,
+                               [&placed](const ON_2dVector& sum, const ON_Line& tick) {
+                                   const ON_3dVector reach = (placed * tick.to) - (placed * tick.from);
+                                   return sum + ON_2dVector{reach.x, reach.y};
+                               });
+    return outward.Unitize() ? std::optional{outward} : std::nullopt;
+}
+
 auto readout_candidate(const List& list, Evaluation& evaluation, std::uint32_t index, const Run& run, const ON_Xform& device, const ON_4iRect& port, double depth, Verdict verdict) -> Candidate {
     const RasmRhinoStyle& row = style_of(list, evaluation, list.rows.parts[index].readout_style);
     const double dpi = evaluation.dpi;
@@ -931,17 +945,27 @@ auto readout_candidate(const List& list, Evaluation& evaluation, std::uint32_t i
         const ON_3dPoint origin = device * evaluation.placements[index].origin;
         return drawn.IsValid() ? drawn : ON_BoundingBox{ON_3dPoint{origin.x, origin.y, 0.0}, ON_3dPoint{origin.x, origin.y, 0.0}};
     }();
-    const ON_2dPoint center =
-        bisector_of(list, evaluation, index, device)
-            .and_then([&](const ON_Line& ray) -> std::optional<ON_2dPoint> {
-                ON_3dVector direction = ray.Direction();
-                return direction.Unitize() ? std::optional{ON_2dPoint{ray.from.x + (direction.x * (clearance + (0.5 * width))), ray.from.y + (direction.y * (clearance + (0.5 * height)))}}
-                                           : std::nullopt;
+    const ON_2dPoint middle{0.5 * (box.m_min.x + box.m_max.x), 0.5 * (box.m_min.y + box.m_max.y)};
+    const ON_2dPoint placed =
+        ticked_of(list, evaluation, index, device)
+            .transform([&](const ON_2dVector& outward) {
+                const auto half = [&outward](double across, double up) { return 0.5 * ((std::fabs(outward.x) * across) + (std::fabs(outward.y) * up)); };
+                return middle - (outward * (half(box.m_max.x - box.m_min.x, box.m_max.y - box.m_min.y) + clearance + half(width, height)));
+            })
+            .or_else([&] {
+                return bisector_of(list, evaluation, index, device).and_then([&](const ON_Line& ray) -> std::optional<ON_2dPoint> {
+                    ON_3dVector direction = ray.Direction();
+                    return direction.Unitize() ? std::optional{ON_2dPoint{ray.from.x + (direction.x * (clearance + (0.5 * width))), ray.from.y + (direction.y * (clearance + (0.5 * height)))}}
+                                               : std::nullopt;
+                });
             })
             .value_or([&] {
                 const double left = box.m_max.x + clearance + width <= static_cast<double>(std::max(port.left, port.right)) ? box.m_max.x + clearance : box.m_min.x - clearance - width;
-                return ON_2dPoint{left + (0.5 * width), 0.5 * (box.m_min.y + box.m_max.y)};
+                return ON_2dPoint{left + (0.5 * width), middle.y};
             }());
+    const double top = static_cast<double>(std::min(port.top, port.bottom)) + (0.5 * height);
+    const double bottom = static_cast<double>(std::max(port.top, port.bottom)) - (0.5 * height);
+    const ON_2dPoint center{placed.x, top <= bottom ? std::clamp(placed.y, top, bottom) : placed.y};
     const ON_2dPoint at{center.x - (0.5 * width) + inset_x - run.min.x, center.y + (0.5 * (run.max.y + run.min.y))};
     const ON_BoundingBox drawn = turned_of(run, at, 0.0, inset_x, inset_y);
     return {
