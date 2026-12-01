@@ -12,13 +12,7 @@ vcpkg_extract_source_archive(SOURCE_PATH ARCHIVE "${archive}")
 
 vcpkg_find_acquire_program(PYTHON3)
 string(COMPARE EQUAL "${VCPKG_LIBRARY_LINKAGE}" static static_library)
-vcpkg_cmake_configure(
-    SOURCE_PATH "${SOURCE_PATH}"
-    OPTIONS
-        "-DOIDN_STATIC_LIB=${static_library}"
-        -DOIDN_APPS=OFF
-        "-DPython_EXECUTABLE=${PYTHON3}"
-)
+vcpkg_cmake_configure(SOURCE_PATH "${SOURCE_PATH}" OPTIONS "-DOIDN_STATIC_LIB=${static_library}" -DOIDN_APPS=OFF "-DPython_EXECUTABLE=${PYTHON3}")
 
 # --- [INSTALL] --------------------------------------------------------------------------
 
