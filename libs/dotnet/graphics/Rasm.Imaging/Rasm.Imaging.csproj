@@ -39,10 +39,6 @@
         <PackageReference Include="System.Numerics.Tensors" />
     </ItemGroup>
 
-    <ItemGroup Label="Algorithms and Data Structures">
-        <PackageReference Include="SuperLinq" />
-    </ItemGroup>
-
     <ItemGroup Label="Color">
         <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>

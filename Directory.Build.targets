@@ -61,7 +61,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino Host" Condition="'$(RhinoHost)' != ''">
-        <PackageReference Update="Grasshopper2;RhinoCommon" ExcludeAssets="runtime" PrivateAssets="all" />
+        <PackageReference Update="Grasshopper2;Microsoft.Win32.SystemEvents;RhinoCommon" ExcludeAssets="runtime" PrivateAssets="all" />
         <_NonRhinoPlatform Include="@(SupportedPlatform)" Exclude="macOS;Windows" />
         <SupportedPlatform Remove="@(_NonRhinoPlatform)" />
         <Using Include="Rhino.Geometry" />

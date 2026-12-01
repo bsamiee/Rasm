@@ -86,7 +86,7 @@
         <PackageVersion Include="DotNext.Threading"                                       Version="6.14.0" />                              <!-- Async locks, events, barriers, and triggers -->
         <PackageVersion Include="DotNext.Unsafe"                                          Version="6.14.0" />                              <!-- Type-safe unmanaged memory allocators and pointer abstractions -->
         <PackageVersion Include="Microsoft.IO.RecyclableMemoryStream"                     Version="4.0.1" />                               <!-- Pooled memory stream allocator reducing garbage collection pressure -->
-        <PackageVersion Include="Microsoft.VisualStudio.Threading"                        Version="18.12.1" />                             <!-- Joinable tasks, async locks, and main-thread switching for applications with a UI thread -->
+        <PackageVersion Include="Microsoft.VisualStudio.Threading.Only"                   Version="18.12.1" />                             <!-- Joinable tasks, async locks, and main-thread switching for applications with a UI thread -->
     </ItemGroup>
 
     <ItemGroup Label="Processes and Platform">

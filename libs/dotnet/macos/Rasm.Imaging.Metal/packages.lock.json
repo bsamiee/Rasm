@@ -98,7 +98,6 @@
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "Rasm.Telemetry.Api": "[0.1.0-alpha.0, )",
           "SixLabors.ImageSharp": "[4.1.4, )",
-          "SuperLinq": "[6.5.0, )",
           "System.Numerics.Tensors": "[11.0.0, )",
           "Thinktecture.Runtime.Extensions": "[10.6.0, )",
           "Thinktecture.Runtime.Extensions.Json": "[10.6.0, )",
@@ -150,12 +149,6 @@
         "dependencies": {
           "System.IO.Hashing": "8.0.0"
         }
-      },
-      "SuperLinq": {
-        "type": "CentralTransitive",
-        "requested": "[6.5.0, )",
-        "resolved": "6.5.0",
-        "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA+hOE+zJkFHA=="
       },
       "System.Numerics.Tensors": {
         "type": "CentralTransitive",

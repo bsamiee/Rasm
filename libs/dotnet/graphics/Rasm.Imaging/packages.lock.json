@@ -59,12 +59,6 @@
           "System.IO.Hashing": "8.0.0"
         }
       },
-      "SuperLinq": {
-        "type": "Direct",
-        "requested": "[6.5.0, )",
-        "resolved": "6.5.0",
-        "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA+hOE+zJkFHA=="
-      },
       "System.Numerics.Tensors": {
         "type": "Direct",
         "requested": "[11.0.0, )",

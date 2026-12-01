@@ -16,6 +16,7 @@
         <PackageReference Include="NLog" />
         <PackageReference Include="NLog.Extensions.Logging" />
         <PackageReference Include="OpenTelemetry" />
+        <PackageReference Include="OpenTelemetry.Api" />
         <PackageReference Include="OpenTelemetry.Api.ProviderBuilderExtensions" />
         <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
         <PackageReference Include="OpenTelemetry.Instrumentation.Process" />

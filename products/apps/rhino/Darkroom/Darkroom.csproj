@@ -38,6 +38,7 @@
 
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="LanguageExt.Streaming" />
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
@@ -51,7 +52,7 @@
 
     <ItemGroup Label="Memory and Concurrency">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="Microsoft.VisualStudio.Threading" />
+        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
     </ItemGroup>
 
     <ItemGroup Label="Quantities">

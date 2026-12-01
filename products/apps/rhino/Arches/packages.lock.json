@@ -82,14 +82,6 @@
           "Thinktecture.Runtime.Extensions": "10.6.0"
         }
       },
-      "Microsoft.VisualStudio.Threading.Only": {
-        "type": "Transitive",
-        "resolved": "18.12.1",
-        "contentHash": "2i4Gy3X3M0W7KM9ZfAQBH0C5xEPXfy3JpgH8DPPkGcIe0bSEbuG1cIJlxlq2COGf8NeKGmUWRQOI1OjDVDndZg==",
-        "dependencies": {
-          "Microsoft.VisualStudio.Validation": "17.13.22"
-        }
-      },
       "Microsoft.VisualStudio.Validation": {
         "type": "Transitive",
         "resolved": "17.13.22",
@@ -141,7 +133,7 @@
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, 11.0.0)",
           "Microsoft.Extensions.Logging": "[10.0.15, 11.0.0)",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, 11.0.0)",
-          "Microsoft.VisualStudio.Threading": "[18.12.1, )",
+          "Microsoft.VisualStudio.Threading.Only": "[18.12.1, )",
           "Mono.Unix": "[7.1.0-final.1.21458.1, )",
           "NodaTime": "[3.3.7, )",
           "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
@@ -184,7 +176,6 @@
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78, )",
-          "Microsoft.Extensions.Configuration": "[10.0.15, 11.0.0)",
           "Microsoft.Extensions.Configuration.Abstractions": "[10.0.15, 11.0.0)",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.15, 11.0.0)",
           "Microsoft.Extensions.Logging": "[10.0.15, 11.0.0)",
@@ -378,14 +369,12 @@
         "resolved": "10.0.15",
         "contentHash": "NjzLiZ1/bYx8VwLqHxNnCfDTQQbCY7P1dwT7JM5FiANiaSfI6UKHi0/sla+jyRbOIbPAMJkhWQ/9pH3tMf+IrQ=="
       },
-      "Microsoft.VisualStudio.Threading": {
+      "Microsoft.VisualStudio.Threading.Only": {
         "type": "CentralTransitive",
         "requested": "[18.12.1, )",
         "resolved": "18.12.1",
-        "contentHash": "2+fsNegeifo4xVC8z4xJuWgr8H+GRjKuEk5gJT6HM0iujWkaLQ1Helaa8LWnXVKq/9e9Sqvefu4iacaQhB7RXA==",
+        "contentHash": "2i4Gy3X3M0W7KM9ZfAQBH0C5xEPXfy3JpgH8DPPkGcIe0bSEbuG1cIJlxlq2COGf8NeKGmUWRQOI1OjDVDndZg==",
         "dependencies": {
-          "Microsoft.VisualStudio.Threading.Analyzers": "18.12.1",
-          "Microsoft.VisualStudio.Threading.Only": "18.12.1",
           "Microsoft.VisualStudio.Validation": "17.13.22"
         }
       },
