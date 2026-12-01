@@ -6,6 +6,7 @@ using CoreImage;
 using Foundation;
 using ImageIO;
 using Rasm.Imaging;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.ImageIO;
@@ -91,15 +92,19 @@ internal sealed record SampleLayout(int Bits, bool Floating, bool Little, int Wo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class Decoding {
-    internal static IO<PixelFrame> Decoded(ImageSource.File file) =>
-        (from source in use(IO.lift(() => Optional(CGImageSource.FromUrl(NSUrl.FromFilename(file.Path))).ToFin(Fault.Of(ImagingReason.Unreadable, file.Path))))
-         from held in IO.lift(Fault.Unless(source.ImageCount > 0, ImagingReason.UnknownFormat, file.Path))
+public static class Decoding {
+    public static IO<PixelFrame> Read(string path, Option<string> layer = default) =>
+        ImageFile.Read(path, layer)
+        | @catch(static error => error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> fault && fault.Reason == ImagingReason.UnknownFormat, _ => Decoded(path));
+
+    private static IO<PixelFrame> Decoded(string path) =>
+        (from source in use(IO.lift(() => Optional(CGImageSource.FromUrl(NSUrl.FromFilename(path))).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
+         from held in IO.lift(Fault.Unless(source.ImageCount > 0, ImagingReason.UnknownFormat, path))
          let index = (int)source.GetPrimaryImageIndex()
-         from image in use(IO.lift(() => Optional(source.CreateImage(index, new CGImageOptions())).ToFin(Fault.Of(ImagingReason.Unreadable, file.Path))))
+         from image in use(IO.lift(() => Optional(source.CreateImage(index, new CGImageOptions())).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
          from layout in IO.lift(SampleLayout.Of(image))
-         from data in use(IO.lift(() => Optional(image.DataProvider?.CopyData()).ToFin(Fault.Of(ImagingReason.Unreadable, file.Path))))
-         from whole in IO.lift(Fault.Unless((long)data.Length >= ((image.Height - 1L) * layout.Stride) + (image.Width * layout.Pixel), ImagingReason.Unreadable, file.Path))
+         from data in use(IO.lift(() => Optional(image.DataProvider?.CopyData()).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
+         from whole in IO.lift(Fault.Unless((long)data.Length >= ((image.Height - 1L) * layout.Stride) + (image.Width * layout.Pixel), ImagingReason.Unreadable, path))
          let orientation = source.GetProperties(index).Orientation ?? CIImageOrientation.TopLeft
          let turned = orientation is CIImageOrientation.LeftTop or CIImageOrientation.RightTop or CIImageOrientation.RightBottom or CIImageOrientation.LeftBottom
          from extent in IO.lift(turned ? PixelExtent.Validated((int)image.Height, (int)image.Width) : PixelExtent.Validated((int)image.Width, (int)image.Height))

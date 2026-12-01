@@ -10,7 +10,6 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.PerformanceShaders;
 using TinyEXR;
@@ -461,11 +460,7 @@ internal sealed class CommandScope {
     private IO<IMTLTexture> Uploaded(UInt128 digest, ImageSource source) =>
         Content(TextureKey.Pass(digest), source.Switch(Encoder.Textures,
             frame: static (textures, held) => IO.lift(() => textures.Uploaded(held.Data)),
-            file: static (textures, file) => Decoded(file).Bind(decoded => IO.lift(textures.Uploaded(decoded)))));
-
-    private static IO<PixelFrame> Decoded(ImageSource.File file) =>
-        ImageFile.Read(file.Path, file.Layer)
-        | @catch(static error => error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> fault && fault.Reason == ImagingReason.UnknownFormat, _ => ImageIO.Decoding.Decoded(file));
+            file: static (textures, file) => ImageIO.Decoding.Read(file.Path, file.Layer).Bind(decoded => IO.lift(textures.Uploaded(decoded)))));
 
     private IO<Seq<(int Offset, MPSImage Image)>> Handles(Seq<Binding> bindings) => bindings.TraverseM(binding => Handle(binding.Source).Map(image => (binding.Offset, image))).As();
 
