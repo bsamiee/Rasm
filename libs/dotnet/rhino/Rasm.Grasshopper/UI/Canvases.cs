@@ -134,20 +134,7 @@ public static class Canvases {
     public static IO<Unit> Inline<T>(Canvas canvas, RectangleF frame, IDocumentObject owner, T current, Func<T, IO<Unit>> assign, Func<Grasshopper2.Undo.Action> snapshot) =>
         from assistant in IO.lift(static () => Conversions.Required(TypeAssistantServer.Find<T>(), subject: typeof(T).Name))
         from undo in IO.lift(snapshot)
-        let recorded = memo(() => Optional(owner.Document).Bind(document => {
-            VerbNoun name = new("Edit", owner.Nomen.Name);
-            Option<Node> added = None;
-            EventHandler<UndoNodeEventArgs> capture = (_, args) => {
-                if (ReferenceEquals(args.Node.Record.Name, name)) added = Some(args.Node);
-            };
-            document.Undo.NodeAdded += capture;
-            try {
-                owner.AddUndoRecord(name, undo);
-            } finally {
-                document.Undo.NodeAdded -= capture;
-            }
-            return added.Map(node => (Document: document, Node: node));
-        }))
+        let recorded = memo(() => Session.Run(DocumentEdits.Recorded(owner, new Record(new VerbNoun("Edit", owner.Nomen.Name), undo)), unitIO))
         from last in IO.lift(() => Atom((Value: current, Changed: false, Recorded: false)))
         from shown in IO.lift(() => canvas.ShowInlineEditor(frame, assistant.Format(current),
             text => Session.Run(
@@ -158,7 +145,7 @@ public static class Canvases {
                 Result<T>.Fail("", text)),
             () => Session.Run(
                 when(!assistant.Same(last.Value.Value, current), assign(current)).As()
-                >> when(last.Value.Recorded, IO.lift(() => recorded.Value.Iter(static held => held.Document.Undo.Remove(held.Node)))).As(),
+                >> when(last.Value.Recorded, recorded.Value).As(),
                 unit)))
         select unit;
 

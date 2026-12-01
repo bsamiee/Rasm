@@ -45,6 +45,13 @@ public static class DocumentEdits {
             parameter.Set(data);
         })));
 
+    public static IO<IO<Unit>> Recorded(IDocumentObject owner, Record record) =>
+        IO.lift(() => Optional(owner.Document).Bind(document => {
+            document.Undo.Do(record);
+            if (record.Response is not Effects.ExpireLayout) owner.SetModificationInfo();
+            return Optional(document.Undo.FirstUndo).Filter(node => ReferenceEquals(node.Record, record)).Map(node => IO.lift(() => document.Undo.Remove(node)));
+        }).IfNone(unitIO));
+
     public static IO<Unit> Restore(History history, Node node) =>
         IO.lift(() => {
             if (node.IsRoot || node.Record.State is Grasshopper2.Undo.State.Undo) history.Undo(node);

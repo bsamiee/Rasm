@@ -4,6 +4,7 @@ using System.Reflection;
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
+using Grasshopper2.Display;
 using Grasshopper2.Doc;
 using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Parameters;
@@ -16,9 +17,12 @@ using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.UI.Toolbar;
 using Rasm.Grasshopper.Data;
+using Rasm.Grasshopper.Widgets;
 using Rasm.Rhino;
 using Rasm.Rhino.Persistence;
 using Rhino;
+using Widget = Rasm.Rhino.Widgets.Widget;
+using WidgetPresence = Rasm.Rhino.Widgets.WidgetPresence;
 
 namespace Rasm.Grasshopper.Components;
 
@@ -82,6 +86,18 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
         Seq<Error> leaves = toSeq(error.AsIterable()).Filter(static leaf => !leaf.Is(Errors.Cancelled)).Strict();
         leaves.Iter(leaf => access.AddError(leaf.Message, leaf.Inner.Map(static cause => cause.Message).ValueUnsafe()));
         return leaves.Filter(static leaf => leaf.IsExceptional).Iter(static leaf => Session.Run(IO.fail<Unit>(leaf), unit));
+    }
+
+    // --- [DISPLAY]
+
+    public sealed override bool DisplayCapable => base.DisplayCapable || declared.Exists(static held => !held.Ports.Widgets.IsEmpty);
+
+    public sealed override BoundingBox DisplayBounds() =>
+        declared.ToSeq().Bind(static held => held.Ports.Widgets).Fold(base.DisplayBounds(), static (box, widget) => BoundingBox.Union(box, widget.Bounds));
+
+    protected sealed override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) {
+        base.PopulateDisplay(result, bag, token);
+        declared.Iter(held => held.Ports.Widgets.Iter(widget => widget.Published(result, Optional(bag.Rules))));
     }
 
     // --- [PANELS]
@@ -167,11 +183,14 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     public Func<IDataAccess, Fin<T>> Item<T>(Parameter<T> parameter, Option<T> initial = default, Option<Modularity> modularity = default) where T : notnull =>
         Read(Input(parameter, Access.Item, Requirement.MustExist, initial, modularity), static (access, at) => Present(access, at, access.GetItem(at, out T item), item));
 
+    public Func<IDataAccess, Fin<T>> Item<T>(Parameter parameter) where T : notnull =>
+        Read(Bound(parameter, inputs, Access.Item, Requirement.MustExist, static held => held, None), static (access, at) => Present(access, at, access.GetItem(at, out T item), item));
+
     public Func<IDataAccess, Fin<Pear<T>>> Pear<T>(Parameter<T> parameter, Option<T> initial = default, Option<Modularity> modularity = default) where T : notnull =>
         Read(Input(parameter, Access.Item, Requirement.MustExist, initial, modularity), static (access, at) => Present(access, at, access.GetPear(at, out Pear<T> pear), pear));
 
     public Func<IDataAccess, Fin<Option<T>>> Maybe<T>(Parameter<T> parameter, Option<T> initial = default, Option<Modularity> modularity = default) where T : notnull =>
-        Read<T, Option<T>>(Input(parameter, Access.Item, Requirement.MayBeMissing, initial, modularity), static (access, at) => Conversions.Present(access.GetItem(at, out T item), item));
+        Read<Option<T>>(Input(parameter, Access.Item, Requirement.MayBeMissing, initial, modularity), static (access, at) => Conversions.Present(access.GetItem(at, out T item), item));
 
     public Func<IDataAccess, Fin<TEnum>> Choice<TEnum>(Parameter<int> parameter, TEnum initial, Option<Modularity> modularity = default) where TEnum : struct, Enum {
         Parameter<int> bound = Input(parameter, Access.Item, Requirement.MustExist, Some(Convert.ToInt32(initial, CultureInfo.InvariantCulture)), modularity);
@@ -180,10 +199,10 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     }
 
     public Func<IDataAccess, Fin<Twig<T>>> Twig<T>(Parameter<T> parameter, Option<Modularity> modularity = default) where T : notnull =>
-        Read<T, Twig<T>>(Input(parameter, Access.Twig, parameter.Requirement, None, modularity), static (access, at) => access.GetTwig(at, out Twig<T> twig) ? twig : Garden.TwigEmpty<T>());
+        Read<Twig<T>>(Input(parameter, Access.Twig, parameter.Requirement, None, modularity), static (access, at) => access.GetTwig(at, out Twig<T> twig) ? twig : Garden.TwigEmpty<T>());
 
     public Func<IDataAccess, Fin<Tree<T>>> Tree<T>(Parameter<T> parameter, Option<Modularity> modularity = default) where T : notnull =>
-        Read<T, Tree<T>>(Input(parameter, Access.Tree, parameter.Requirement, None, modularity), static (access, at) => access.GetTree(at, out Tree<T> tree) ? tree : Garden.TreeEmpty<T>());
+        Read<Tree<T>>(Input(parameter, Access.Tree, parameter.Requirement, None, modularity), static (access, at) => access.GetTree(at, out Tree<T> tree) ? tree : Garden.TreeEmpty<T>());
 
     public Func<IDataAccess, Fin<Length>> Length(Parameter<double> parameter, Option<double> initial = default, Option<Modularity> modularity = default) {
         Func<IDataAccess, Fin<double>> read = Item(parameter, initial, modularity);
@@ -191,11 +210,11 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
         return access => read(access).Map(value => UnitsNet.Length.FromMeters(UnitsNet.QuantityValue.FromDoubleRounded(value / scale(access), RoundTripDigits)));
     }
 
-    private Func<IDataAccess, Fin<TOut>> Read<T, TOut>(Parameter<T> bound, Func<IDataAccess, int, Fin<TOut>> get) where T : notnull =>
+    private Func<IDataAccess, Fin<TOut>> Read<TOut>(IParameter bound, Func<IDataAccess, int, Fin<TOut>> get) =>
         access => get(access, inputs.IndexOf(bound));
 
     private Parameter<T> Input<T>(Parameter<T> declared, Access access, Requirement requirement, Option<T> initial, Option<Modularity> modularity) where T : notnull =>
-        Bound(declared, inputs, access, requirement, initial, modularity.Filter(_ => requirement is Requirement.MayBeMissing || initial.IsSome));
+        Bound(declared, inputs, access, requirement, held => initial.Fold(held, static (seeded, value) => seeded.Set(value)), modularity.Filter(_ => requirement is Requirement.MayBeMissing || initial.IsSome));
 
     private static Fin<T> Present<T>(IDataAccess access, int at, bool present, T value) =>
         present ? value : Fault.Of(RhinoReason.Missing, access.NameIn(at));
@@ -221,24 +240,41 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     }
 
     private Func<IDataAccess, TValue, Unit> Write<T, TValue>(Parameter<T> declared, Access access, Option<Modularity> modularity, Action<IDataAccess, int, TValue> set) where T : notnull {
-        Parameter<T> bound = Bound(declared, outputs, access, declared.Requirement, None, modularity);
+        Parameter<T> bound = Bound(declared, outputs, access, declared.Requirement, static held => held, modularity);
         return fun((IDataAccess data, TValue value) => set(data, outputs.IndexOf(bound), value));
     }
 
     // --- [BINDING]
 
-    private Parameter<T> Bound<T>(Parameter<T> declared, PortSide side, Access access, Requirement requirement, Option<T> initial, Option<Modularity> modularity) where T : notnull {
-        Seq<Parameter<T>> candidates = toSeq(restored.OfType<Parameter<T>>()).Filter(held => held.GetType() == declared.GetType() && side.IndexOf(held) >= 0).Strict();
-        Option<Parameter<T>> matched = candidates.Find(held => string.Equals(held.UserName, declared.UserName, StringComparison.Ordinal))
+    private TParameter Bound<TParameter>(TParameter declared, PortSide side, Access access, Requirement requirement, Func<TParameter, IParameter> seeded, Option<Modularity> modularity)
+        where TParameter : AbstractParameter {
+        Seq<TParameter> candidates = toSeq(restored.OfType<TParameter>()).Filter(held => held.GetType() == declared.GetType() && side.IndexOf(held) >= 0).Strict();
+        Option<TParameter> matched = candidates.Find(held => string.Equals(held.UserName, declared.UserName, StringComparison.Ordinal))
             || candidates.Find(held => string.Equals(held.Nomen.Name, declared.Nomen.Name, StringComparison.Ordinal));
-        Parameter<T> bound = matched.IfNone(() => {
-            side.Add(initial.Fold(declared, static (held, value) => held.Set(value)), requirement, modularity);
+        TParameter bound = matched.IfNone(() => {
+            side.Add(seeded(declared), requirement, modularity);
             return declared;
         });
         restored = restored.Filter(held => !ReferenceEquals(held, bound)).Strict();
         bound.OverrideAccess(access, expire: false);
         bound.Requirement = requirement;
         return bound;
+    }
+
+    // --- [WIDGETS]
+
+    internal Seq<IWidgetDisplay> Widgets { get; private set; }
+
+    public Held<TState> Held<TState, T>(Parameter<T> parameter, Func<TState, T> get, Func<TState, T, Fin<TState>> set) where T : notnull =>
+        Holding.Of(Bound(parameter, inputs, Access.Tree, Requirement.MayBeMissing, static held => held, Some(new Modularity("Values", OpenColor.Gray6, Hidden: true))), get, set);
+
+    public Func<IDataAccess, TState, Fin<TState>> Widget<TState>(
+        Func<Rasm.Rhino.Widgets.WidgetState<TState>, Widget> definition, Func<TState, WidgetPresence> presence, params Seq<Held<TState>> held)
+        where TState : notnull {
+        WidgetInstances<TState> instances = new(Owner, definition, presence, held, inputs.IndexOf);
+        Widgets = Widgets.Add(instances);
+        Attached(_ => instances.Attached);
+        return instances.Read;
     }
 
     // --- [CONTEXT]
