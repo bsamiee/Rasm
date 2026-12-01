@@ -3,9 +3,9 @@ import { fileURLToPath } from 'node:url';
 import { type CreateNodesContext, normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs, quoteShellArg } from '@nx/devkit/internal';
 import { above, type Anchor, EXECUTORS, inside, PLATFORM, projected, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
-import { Array, Option, Record, Schema, UndefinedOr } from 'effect';
+import { Array, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
-import { MACRO, REGISTRY, type Tree, WORKING, type Workflow } from '#/workspace';
+import { contained, MACRO, REGISTRY, type Tree, WORKING, type Workflow } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -27,6 +27,8 @@ const shelled = (word: string) => (word.search(MACRO) === -1 ? quoteShellArg(wor
 
 const line = (argv: readonly string[]) => argv.map(shelled).join(' ');
 
+const contents = (file: string) => ({ runtime: line(['cmake', '-E', 'cat', file]) });
+
 const preset = (name: string | undefined) => Array.fromNullishOr(name).flatMap((stated) => ['--preset', stated]);
 
 const flagged = (workflow: Workflow, flag: string) => workflow.tidy.map(({ launcher }) => Array.findFirst(launcher.split(';'), (word) => (word.startsWith(flag) ? Option.some(word.slice(flag.length)) : Option.none())));
@@ -40,12 +42,9 @@ const varied = <A>(workflows: readonly Workflow[], each: (workflow: Workflow) =>
 const from = (base: string) => (at: string) => (isAbsolute(at) ? at : posix.normalize(posix.relative(base, at)));
 
 const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath }: Options, workflows: Array.NonEmptyReadonlyArray<Workflow>, declared: Stated, context: CreateNodesContext, anchor: Anchor) => {
-    const head = Option.getOrElse(
-        Array.findFirst(workflows, ({ contained }) => contained),
-        () => Array.headNonEmpty(workflows),
-    );
+    const head = Option.getOrElse(Array.findFirst(workflows, Struct.get('contained')), () => Array.headNonEmpty(workflows));
     const compiling: readonly Workflow[] = member.compiled ? workflows : [];
-    const cached = compiling.filter(({ contained }) => contained);
+    const cached = compiling.filter(Struct.get('contained'));
     const tested = head.test === undefined ? [] : cached.filter(({ test }) => test !== undefined);
     const within = from(tree.root);
     const removal = (at: string) => ['cmake', '-E', 'rm', '-rf', within(at)];
@@ -58,14 +57,10 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
     const packing = Array.findFirst(member.packaged ? tree.packages : [], ({ name: stated, configurePreset }) => Array.findFirst(cached, ({ configure }) => configure === configurePreset).pipe(Option.map((workflow) => ({ workflow, stated }))));
     const sources = ['default', '^default', { externalDependencies: [] }];
     const looked = [...above(posix.dirname(member.root)), posix.join(member.root, '**')].map((at) => posix.join(at, '.clang-tidy'));
-    const tidied = (workflow: Workflow) => [
-        ...Array.dedupe(
-            flagged(workflow, '--config-file=')
-                .flatMap(Option.match({ onNone: () => looked, onSome: (at) => [posix.normalize(at.replaceAll(WORKING, tree.root))] }))
-                .map(templated('.')),
-        ),
-        ...Array.dedupe(workflow.tidy.flatMap(({ launcher }) => launcher.split(';', 1))).map((program) => ({ runtime: `${line([program])} --version` })),
-    ];
+    const tidied = (workflow: Workflow) => {
+        const [files, outside] = Array.partition(Array.dedupe(flagged(workflow, '--config-file=').flatMap(Option.match({ onNone: () => looked, onSome: (at) => [posix.normalize(at.replaceAll(WORKING, tree.root))] }))), (at) => (contained(at) ? Result.succeed(at) : Result.fail(at)));
+        return [...files.map(templated('.')), ...outside.map(contents), ...Array.dedupe(workflow.tidy.flatMap(({ launcher }) => launcher.split(';', 1))).map((program) => ({ runtime: `${line([program])} --version` }))];
+    };
     const planned = (workflow: Workflow, defines: Readonly<Record<string, string>> = {}) => {
         const reset: Readonly<Record<string, string>> = Record.fromIterableWith(workflow.tidy, ({ variable }) => [`${variable}_EXPORT_FIXES_DIR`, ''] as const);
         const build = ['cmake', '--build', within(workflow.tree), ...preset(workflow.build), '--target', posix.join(member.build, 'all')];
@@ -181,7 +176,7 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
                     ...(getNamedInputs(member.root, context)['default'] ?? ['{projectRoot}/**/*']),
                     ...tree.inputs.filter((file) => !tree.members.some(({ root }) => root !== tree.root && root !== member.root && inside(root)(file))).map(templated('.')),
                     ...member.inputs.files.map(templated('.')),
-                    ...member.inputs.outside.map((file) => ({ runtime: line(['cmake', '-E', 'cat', file]) })),
+                    ...member.inputs.outside.map(contents),
                     { runtime: 'cmake --version' },
                     ...Array.dedupe(cached.flatMap(({ toolchain }) => Array.fromNullishOr(toolchain))).map((file) => ({ runtime: line(['cmake', `-DTOOLCHAIN=${file}`, '-P', normalizePath(relative(context.workspaceRoot, PROBE))]) })),
                     ...(tree.inputs.some((file) => posix.basename(file) === REGISTRY.manifest) ? [{ runtime: 'vcpkg version' }] : []),
