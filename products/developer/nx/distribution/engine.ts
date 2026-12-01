@@ -4,7 +4,8 @@ import { argv, platform } from 'node:process';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { above } from '@rasm/nx/inference';
-import { Array, Cause, Console, Effect, FileSystem, Option, Path, Record, Schema, String, Struct } from 'effect';
+import { spawned } from '@rasm/nx/runtime';
+import { Array, Cause, Config, Console, Effect, FileSystem, Option, Path, Record, Schema, String } from 'effect';
 import { Ini } from 'effect/encoding';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -20,6 +21,7 @@ const Association = Schema.Struct({ EngineAssociation: Schema.OptionFromOptional
 const Engined = Schema.fromJsonString(Association);
 const Launcher = Schema.fromJsonString(Schema.Struct({ InstallationList: Schema.Array(Schema.Struct({ AppName: Schema.String, InstallLocation: Schema.String })) }));
 const Registered = Schema.Struct({ Installations: Schema.Record(Schema.String, Schema.String) });
+const Sdk = Schema.fromJsonString(Schema.Struct({ MainVersion: Schema.String }));
 const Built = Schema.fromJsonString(Schema.Struct({ MajorVersion: Schema.Int, MinorVersion: Schema.Int }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -46,10 +48,33 @@ const engine = Effect.fnUntraced(function* (descriptor: string) {
     return { root, stamp, platform: host.name, version: `${MajorVersion}.${MinorVersion}`, binaries: path.join(root, 'Engine', 'Binaries', host.name), scripts: path.join(root, 'Engine', 'Build', 'BatchFiles') };
 });
 
+const compiler = {
+    darwin: () => Effect.succeed(['xcrun', 'clang'] as const),
+    linux: Effect.fnUntraced(function* (root: string) {
+        const [fs, path, stated] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('LINUX_MULTIARCH_ROOT'))]);
+        const bundled = Effect.map(Effect.flatMap(fs.readFileString(path.join(root, 'Engine', 'Config', 'Linux', 'Linux_SDK.json')), Schema.decodeEffect(Sdk)), ({ MainVersion }) => path.join(root, 'Engine', 'Extras', 'ThirdPartyNotUE', 'SDKs', 'HostLinux', 'Linux_x64', MainVersion));
+        const sdk = yield* Option.match(stated, { onNone: () => bundled, onSome: Effect.succeed });
+        return [path.join(sdk, 'x86_64-unknown-linux-gnu', 'bin', 'clang')] as const;
+    }),
+};
+
+const identity = Effect.fnUntraced(function* (descriptor: string) {
+    const { root, stamp } = yield* engine(descriptor);
+    const command = yield* platform === 'linux' ? compiler.linux(root) : compiler.darwin();
+    const reported = yield* spawned([...command, '--version']);
+    return `${stamp}${reported.split('\n', 1).join('')}`;
+});
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 if (import.meta.main) {
-    runMain(Effect.match(engine(resolve(argv[2] ?? '')), { onFailure: () => 'absent', onSuccess: Struct.get('stamp') }).pipe(Effect.flatMap(Console.log), Effect.provide(layer)));
+    runMain(
+        identity(resolve(argv[2] ?? '')).pipe(
+            Effect.orElseSucceed(() => 'absent'),
+            Effect.flatMap(Console.log),
+            Effect.provide(layer),
+        ),
+    );
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

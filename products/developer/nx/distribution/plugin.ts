@@ -4,7 +4,7 @@ import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, n
 import { combineGlobPatterns } from '@nx/devkit/internal';
 import { above, aggregated, type Anchor, anchored, executors, inferring, inside, line, manifested, namedInput, tagged, templated, type Verbs } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
-import { Array, Effect, FileSystem, Function, Option, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Function, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
 import { FOLDERS, HOSTS, type Host, routed } from '#/host-packages';
 import plugin from '#/package.json' with { type: 'json' };
@@ -16,6 +16,7 @@ const PACKAGE = 'package.json';
 const FILES = combineGlobPatterns(Array.dedupe([...HOSTS.map(({ manifest }) => `**/${manifest}`), `**/${PACKAGE}`]));
 const UPSTREAM = { dependentTasksOutputFiles: '**/*' } as const;
 const RECEIVED: NonNullable<TargetConfiguration['inputs']> = [UPSTREAM, { externalDependencies: [] }];
+const DONE = { typegen: 'Writes the compile database of', check: 'Checks', test: 'Tests', pack: 'Packs', install: 'Installs' } as const satisfies Record<keyof NonNullable<Host['operations']>, string>;
 const UNSTATED: NonNullable<TargetConfiguration['inputs']> = ['default', '^default', { externalDependencies: [] }];
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -126,7 +127,7 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
                 parallelism: false,
                 ...extra,
                 options: { ...options, operation: verb, ...extra.options },
-                metadata: { description: `${String.capitalize(verb)}s the ${technology} project its ${manifest} declares with ${command}`, help: { command: ran, example: { options: { operation: verb } } } },
+                metadata: { description: `${DONE[verb]} the ${technology} project its ${manifest} declares with ${command}`, help: { command: ran, example: { options: { operation: verb } } } },
             }));
         const written = [
             ...UndefinedOr.match(operations.pack, {
@@ -158,6 +159,7 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
                 ...forwarded,
                 metadata: { description: `Builds the ${technology} project its ${manifest} declares with ${command}`, help: { command: help, example: { options: { outputPath } } } },
             })),
+            typegen: operated('typegen', { inputs: UNSTATED }),
             check: Option.firstSomeOf([
                 operated('check', { cache: true, inputs: engined, ...Array.match(required, { onEmpty: () => ({}), onNonEmpty: (dependsOn) => ({ dependsOn }) }), outputs: [] }),
                 Option.as(

@@ -36,12 +36,15 @@ const Unreal = Schema.Struct({
         description: `Packages installed into folders of a .uplugin before each BuildPlugin run, each target reading the engine root from ${INSTALL.variable} and taking its install folder under ${INSTALL.argument}, absent installing none`,
     }),
     users: Schema.Array(Schema.String).annotate({ description: '.uproject files enabling a plug-in that sits outside their plug-in folders, each receiving the package on install', default: [] }),
-    operation: Schema.Literals(['build', 'check', 'test', 'pack', 'install']).annotate({ description: 'What runs: the build with its compile database, the build under UnrealBuildTool static analysis, the automation tests named after the plug-in, the archives, or the copy into each user project', default: 'build' }),
+    operation: Schema.Literals(['build', 'typegen', 'check', 'test', 'pack', 'install']).annotate({
+        description: 'What runs: the build, the compile database clangd reads, the build under UnrealBuildTool static analysis, the automation tests named after the plug-in, the archives, or the copy into each user project',
+        default: 'build',
+    }),
     __unparsed__: Words,
 }).annotate({
     title: 'Unreal',
     description:
-        "Builds a .uproject's editor target through UnrealBuildTool once its GenerateClangDatabase mode writes compile_commands.json beside the .uproject and into each AdditionalPluginDirectories folder outside the project folder, with its Clang static analyzer, unity builds off, and no precompiled headers and no database for a check, or for a .uplugin packages it through AutomationTool's BuildPlugin with strict includes once per engine on this machine its hosts name, skipping a host whose engine is absent, after each package its descriptor maps to a folder installs there under a .gitignore holding *, runs the automation tests named after it through UnrealEditor-Cmd in each host and reads their result from the exported report, zips the tracked sources with those installed packages and the engine's EngineVersion once per engine after the Fab store checks pass, or copies the package into the Plugins folder of each user project, swapped in for the one installed there",
+        "Builds a .uproject's editor target through UnrealBuildTool, with its Clang static analyzer, unity builds off, and no precompiled headers for a check, or writes its compile_commands.json through mode GenerateClangDatabase beside the .uproject and into each AdditionalPluginDirectories folder outside the project folder, or for a .uplugin packages it through AutomationTool's BuildPlugin with strict includes once per engine on this machine its hosts name, skipping a host whose engine is absent, after each package its descriptor maps to a folder installs there under a .gitignore holding *, runs the automation tests named after it through UnrealEditor-Cmd in each host and reads their result from the exported report, zips the tracked sources with those installed packages and the engine's EngineVersion once per engine after the Fab store checks pass, or copies the package into the Plugins folder of each user project, swapped in for the one installed there",
 });
 const Report = Schema.fromJsonString(Schema.Struct({ tests: Schema.NonEmptyArray(Schema.Struct({ fullTestPath: Schema.String, state: Schema.String })) }));
 const Listed = Schema.fromJsonString(Schema.Struct({ FabURL: Schema.optionalKey(Schema.String), Modules: Schema.Array(Schema.Struct({ Name: Schema.String, PlatformAllowList: Schema.String.pipe(Schema.Array, Schema.optionalKey), PlatformDenyList: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) }));
@@ -69,7 +72,7 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
     const indexed = Effect.fnUntraced(function* (each: Loading) {
         const folder = path.dirname(each.project);
         const database = path.join(folder, 'compile_commands.json');
-        yield* edited(each, ['DebugGame', '-Mode=GenerateClangDatabase', `-OutputDir=${folder}`], ['build']);
+        yield* edited(each, ['DebugGame', '-Mode=GenerateClangDatabase', `-OutputDir=${folder}`], ['typegen']);
         const { AdditionalPluginDirectories = [] } = yield* Effect.flatMap(fs.readFileString(each.project), Schema.decodeEffect(Project));
         const beside = yield* Effect.filter(AdditionalPluginDirectories.map((at) => path.resolve(folder, at)).filter(Predicate.not(inside(folder))), (at) => fs.exists(at));
         yield* Effect.forEach(beside, (at) => fs.copyFile(database, path.join(at, path.basename(database))), { discard: true });
@@ -154,7 +157,8 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
         yield* Effect.forEach(engines, (each) => archived(text, tracked, each), { discard: true });
     });
     yield* {
-        build: compiled((each) => Effect.andThen(indexed(each), edited(each, ['Development'], ['build']))),
+        build: compiled((each) => edited(each, ['Development'], ['build'])),
+        typegen: Effect.forEach(loading, indexed, { discard: true }),
         check: compiled((each) => edited(each, ['Development', ...ANALYSIS], ['check'])),
         test: Effect.forEach(loading, tested, { discard: true }),
         pack: packed,

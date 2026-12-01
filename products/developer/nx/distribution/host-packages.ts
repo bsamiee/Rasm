@@ -57,7 +57,7 @@ interface Host {
     readonly hosted?: true;
     readonly configurations?: readonly string[];
     readonly engine?: { readonly fields: readonly string[] };
-    readonly operations?: Partial<Record<'check' | 'test' | 'pack' | 'install', string>>;
+    readonly operations?: Partial<Record<'typegen' | 'check' | 'test' | 'pack' | 'install', string>>;
     readonly output: string;
     readonly read: (text: string, file: string) => Effect.Effect<Option.Option<Fields>, Cause.UnknownError>;
     readonly write?: (text: string, version: string, file: string) => Effect.Effect<string, Cause.UnknownError>;
@@ -388,7 +388,7 @@ const HOSTS: readonly Host[] = [
             }),
         engine: { fields: Struct.keys(Association.fields) },
         build: { executor: 'unreal-build', command: 'UnrealBuildTool', outputs: ({ folders = [] }) => ['Binaries', ...folders.map((folder) => posix.join(folder, '**', 'Binaries'))] },
-        operations: { check: ['UnrealBuildTool', ...ANALYSIS].join(' ') },
+        operations: { typegen: 'UnrealBuildTool -Mode=GenerateClangDatabase, which writes compile_commands.json beside it and into each AdditionalPluginDirectories folder outside its own', check: ['UnrealBuildTool', ...ANALYSIS].join(' ') },
     },
     {
         manifest: '*.uplugin',
