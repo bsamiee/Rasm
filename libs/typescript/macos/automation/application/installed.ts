@@ -38,7 +38,8 @@ class Entry extends Schema.Class<Entry, { readonly brand: unique symbol }>('Entr
         return { matched: Array.isReadonlyArrayNonEmpty(own) ? own : held, foreign };
     };
     static readonly lookup = Effect.fnUntraced(function* <E>(rows: readonly Entry[], query: string, further: Effect.Effect<readonly Entry[], E>) {
-        const named = (held: readonly Entry[]) => held.filter((row) => Array.containsWith(Unmatched.named)([row.name, row.product, row.identifier, ...Option.toArray(row.bundleName), row.url.href], query));
+        const formNames = (row: Entry) => [row.name, row.identifier, row.url.href];
+        const named = (held: readonly Entry[]) => held.filter((row) => Array.containsWith(Unmatched.named)([...formNames(row), row.product, ...Option.toArray(row.bundleName)], query));
         const listed = named(rows);
         const more = Array.isReadonlyArrayEmpty(listed) ? yield* further : [];
         const all = [...rows, ...more];
@@ -47,7 +48,14 @@ class Entry extends Schema.Class<Entry, { readonly brand: unique symbol }>('Entr
             Option.orElse(() => Option.liftPredicate(Array.intersection(all, Unmatched.rank(query, all, Struct.get('name'))), Array.isReadonlyArrayNonEmpty)),
         );
         const forms = Array.dedupeWith(
-            Option.getOrElse(matched, Array.empty),
+            Option.getOrElse(matched, Array.empty).map((row) =>
+                Array.containsWith(Unmatched.named)(formNames(row), query)
+                    ? row
+                    : Option.getOrElse(
+                          Array.findFirst(all, ({ product }) => product === row.product),
+                          () => row,
+                      ),
+            ),
             Equivalence.mapInput(Equivalence.String, (row: Entry) => row.product),
         );
         return Predicate.isTupleOf(forms, 1)
