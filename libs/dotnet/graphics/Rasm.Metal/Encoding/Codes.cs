@@ -61,6 +61,10 @@ public static class Codes {
                 sourceRed: ChannelSourceCode.SourceRed, sourceGreen: ChannelSourceCode.SourceGreen, sourceBlue: ChannelSourceCode.SourceBlue, sourceAlpha: ChannelSourceCode.SourceAlpha);
     }
 
+    extension(GradingStyle item) {
+        internal GradingStyleCode Code => item.Map(log: GradingStyleCode.Log, linear: GradingStyleCode.Linear, video: GradingStyleCode.Video);
+    }
+
     extension(HueCurveKind item) {
         internal HueCurveKindCode Code =>
             item.Map(
@@ -221,7 +225,7 @@ public static class Codes {
     extension(GradingStyle style) {
         internal GradingStyleTerms Terms =>
             new() {
-                SaturationScale = style.SaturationScale, HasEncoding = style.Encoding.IsSome.Flag, Encoding = style.Encoding.Map(static encoding => encoding.Terms).IfNone(new LogCurveTerms()),
+                SaturationScale = style.SaturationScale, Style = style.Code, Encoding = style.Encoding.Map(static encoding => encoding.Terms).IfNone(new LogCurveTerms()),
             };
     }
 
