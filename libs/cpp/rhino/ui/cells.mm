@@ -51,11 +51,6 @@ auto cell_row_of(const std::shared_ptr<Overlay>& overlay, RasmRhinoHandle list, 
     return found == nullptr || cell >= found->rows.cells.size() ? std::nullopt : std::optional{CellRow{.list = found, .row = std::cref(found->rows.cells[cell])}};
 }
 
-auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
-    const auto pixel = [](float coordinate) { return static_cast<int>(std::lround(coordinate)); };
-    return {pixel(rectangle.left), pixel(rectangle.top), pixel(rectangle.right), pixel(rectangle.bottom)};
-}
-
 auto state_of(const display::List& list, bool faulted) -> RasmRhinoStyleState {
     return faulted ? RasmRhinoStyleStateFaulted : has_flag(list.rows.presence, RasmRhinoPresenceFlagBitsDisabled) ? RasmRhinoStyleStateDisabled : RasmRhinoStyleStateIdle;
 }
@@ -104,7 +99,7 @@ public:
             .value_or(std::vector<Target>{});
     }
 
-    auto port_of(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON_4iRect> override { return pixels_of(ComputedRect(&pipeline, false)); }
+    auto port_of(const CRhinoDisplayPipeline& pipeline) const -> std::optional<ON_4iRect> override { return display::pixels_of(ComputedRect(&pipeline, false)); }
 
     auto ComputeSize() const -> ON_2fSize override {
         const display::Clock::time_point now = display::Clock::now();
@@ -135,7 +130,7 @@ public:
         display::List& list = *found->list;
         const display::Clock::time_point now = display::Clock::now();
         const ON_4fRect rectangle = ComputedRect(&pipeline, false);
-        const ON_4iRect port = pixels_of(rectangle);
+        const ON_4iRect port = display::pixels_of(rectangle);
         const auto dpi = static_cast<double>(pipeline.DpiScale());
         if (row.kind == RasmRhinoCellKindDrawn) {
             const std::array size{static_cast<double>(port.Width()) / dpi, static_cast<double>(port.Height()) / dpi};

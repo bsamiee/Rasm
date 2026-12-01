@@ -63,11 +63,6 @@ auto contains(const ON_4iRect& rectangle, const ON_2fPoint& point) -> bool {
            && point.y <= static_cast<float>(rectangle.bottom);
 }
 
-auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
-    const auto pixel = [](float coordinate) { return static_cast<int>(std::lround(coordinate)); };
-    return {pixel(rectangle.left), pixel(rectangle.top), pixel(rectangle.right), pixel(rectangle.bottom)};
-}
-
 auto groups_of(const Overlay& overlay) -> std::vector<Group> {
     std::vector<Group> groups;
     for (const RasmRhinoHandle handle : overlay.lists) {
@@ -195,7 +190,7 @@ public:
         display::shade(*state, pipeline, rectangle, look);
         CRhinoUserInterfaceGrid::Draw(pipeline);
         std::erase_if(footprints_, [serial = viewport->RuntimeSerialNumber()](const Footprint& footprint) { return footprint.viewport == serial; });
-        footprints_.push_back(Footprint{.viewport = viewport->RuntimeSerialNumber(), .rectangle = pixels_of(rectangle)});
+        footprints_.push_back(Footprint{.viewport = viewport->RuntimeSerialNumber(), .rectangle = display::pixels_of(rectangle)});
     }
 
     auto covers(const CRhinoMouseEventArgs& mouse) const -> bool {

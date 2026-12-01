@@ -35,11 +35,6 @@ struct Band {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
-    const auto pixel = [](float coordinate) { return static_cast<int>(std::lround(coordinate)); };
-    return {pixel(rectangle.left), pixel(rectangle.top), pixel(rectangle.right), pixel(rectangle.bottom)};
-}
-
 auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle, double spread, const Look& look, const ON_Color& fill_color) -> void {
     const auto dpi = static_cast<float>(look.dpi);
     const float outset = static_cast<float>(spread) * dpi;
@@ -92,6 +87,11 @@ auto draw_nine_slice(CRhinoDisplayEngine& engine, Bitmap& bitmap, const ON_4iRec
     }
 }
 
+}
+
+auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
+    const auto pixel = [](float coordinate) { return static_cast<int>(std::lround(coordinate)); };
+    return {pixel(rectangle.left), pixel(rectangle.top), pixel(rectangle.right), pixel(rectangle.bottom)};
 }
 
 auto fill(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void { draw_rounded_rectangle(pipeline, rectangle, 0.0, look, with_opacity(look.fill, look.opacity)); }

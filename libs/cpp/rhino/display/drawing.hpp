@@ -554,6 +554,8 @@ auto measure(ON_wString text, const ON_Font& font, double height, double trackin
 
 // --- [SCREEN]
 
+auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect;
+
 auto fill(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
 
 auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
