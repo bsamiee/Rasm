@@ -67,9 +67,9 @@ public abstract partial record ChartPlacement {
     public float Footprint { get; }
 
     public Seq<(int Patch, FrameQuad Footprint)> Footprints =>
-        (Quad.Mapping(), new Vector2(Footprint / 2f) / new Vector2(Chart.Columns, Chart.Rows)) switch {
-            var (map, half) => toSeq(Enumerable.Range(0, Chart.D50.Count)).Map(patch => Center(patch) switch {
-                var center => Mapped([center - half, center + new Vector2(half.X, -half.Y), center + half, center + new Vector2(-half.X, half.Y)], map).Map(quad => (patch, quad)),
+        (Quad.Homography, new Vector2(Footprint / 2f) / new Vector2(Chart.Columns, Chart.Rows)) switch {
+            var (homography, half) => toSeq(Enumerable.Range(0, Chart.D50.Count)).Map(patch => Center(patch) switch {
+                var center => Mapped([center - half, center + new Vector2(half.X, -half.Y), center + half, center + new Vector2(-half.X, half.Y)], homography).Map(quad => (patch, quad)),
             }).Somes(),
         };
 
@@ -96,8 +96,10 @@ public abstract partial record ChartPlacement {
 
     private static Seq<Vector2> Corners(FrameQuad quad) => [quad.TopLeft, quad.TopRight, quad.BottomRight, quad.BottomLeft];
 
-    private static Option<FrameQuad> Mapped(Seq<Vector2> corners, Func<Vector2, Option<Vector2>> map) =>
-        corners.Traverse(corner => map(corner)).As().Bind(static points => FrameQuad.Validated(points[0], points[1], points[2], points[3]).ToOption());
+    private static Option<FrameQuad> Mapped(Seq<Vector2> corners, Matrix4x4 homography) =>
+        corners.Map(corner => Vector4.Transform(new Vector4(corner, 0f, 1f), homography))
+            .Traverse(static at => at.W > 0f && Vector4.AllWhereAllBitsSet(Vector4.IsFinite(at / at.W)) ? Some(new Vector2(at.X, at.Y) / at.W) : None).As()
+            .Bind(static points => FrameQuad.Validated(points[0], points[1], points[2], points[3]).ToOption());
 
     public sealed record Flat(ColorChart Chart, FrameQuad Quad, float Footprint) : ChartPlacement(Chart, Quad, Footprint) {
         public static Fin<Flat> Centered(ColorChart chart, RectangleF bounds, float share, float footprint) {
@@ -118,6 +120,5 @@ public abstract partial record ChartPlacement {
 public abstract partial record ChartFinding {
     public sealed record Reversed : ChartFinding;
     public sealed record Distorted(Angle Smallest, Angle Largest) : ChartFinding;
-    public sealed record WideView(Angle Field, Angle Span) : ChartFinding;
     public sealed record PatchesOutside(Seq<int> Patches) : ChartFinding;
 }

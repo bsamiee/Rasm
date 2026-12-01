@@ -30,7 +30,7 @@ public sealed record GradingRgbm(float Red, float Green, float Blue, float Maste
 }
 
 public sealed record PrimaryCorrection(
-    Vector3 Offset, float Anchor, Vector3 Scale, float Black, float White, Vector3 Power, Vector3 Luma, float Saturation, float Vibrance, float ClampBlack, float ClampWhite);
+    Vector3 Offset, float Anchor, Vector3 Scale, float Black, float White, Vector3 Power, float Saturation, float Vibrance, float ClampBlack, float ClampWhite);
 
 public sealed record GradingPrimary(
     GradingRgbm Brightness, GradingRgbm Contrast, GradingRgbm Gamma, GradingRgbm Offset, GradingRgbm Exposure, GradingRgbm Lift, GradingRgbm Gain,
@@ -51,11 +51,11 @@ public sealed record GradingPrimary(
             linear: (Offset.Sum, 0f, Vector3.Exp(Exposure.Sum * float.Log(2f)), 0f, Metering.MiddleGray * float.Exp2(Pivot), Vector3.Max(Contrast.Product, new(0.01f))),
             video: (Offset.Sum + Lift.Sum, PivotBlack, new Vector3(span) / Nonzero((new Vector3(PivotWhite) / Nonzero(Gain.Product)) + Lift.Sum - new Vector3(PivotBlack)),
                 PivotBlack, PivotBlack + span, Vector3.One / Vector3.Max(Gamma.Product, new(0.01f))));
-        return Some<ColorTransform>(new ColorTransform.Primary(new PrimaryCorrection(offset, anchor, scale, black, white, power, working.Luminance, Saturation, Vibrance, ClampBlack, ClampWhite)));
+        return Some<ColorTransform>(new ColorTransform.Primary(new PrimaryCorrection(offset, anchor, scale, black, white, power, Saturation, Vibrance, ClampBlack, ClampWhite), working));
     }
 }
 
 public sealed record GradingWheels(GradingRgbm Global, GradingRgbm Shadows, GradingRgbm Midtones, GradingRgbm Highlights, float ShadowsEnd, float HighlightsStart, float HighlightsWidth) {
     public Option<ColorTransform> Graded(Gamut working) =>
-        Seq(Global, Shadows, Midtones, Highlights).ForAll(static wheel => wheel.Product == Vector3.One) ? None : Some<ColorTransform>(new ColorTransform.Wheels(this, working.Luminance));
+        Seq(Global, Shadows, Midtones, Highlights).ForAll(static wheel => wheel.Product == Vector3.One) ? None : Some<ColorTransform>(new ColorTransform.Wheels(this, working));
 }

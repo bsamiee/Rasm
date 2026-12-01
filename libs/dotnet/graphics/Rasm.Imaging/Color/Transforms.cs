@@ -131,7 +131,7 @@ public abstract partial record ToneLevel {
 
     public sealed record Fixed(float Value) : ToneLevel;
 
-    public sealed record Measured(FrameStatistic Statistic) : ToneLevel {
+    public sealed record Measured(FrameStatistic Statistic, Gamut Working) : ToneLevel {
         public override Seq<FrameStatistic> Statistics => [Statistic];
     }
 }
@@ -191,19 +191,19 @@ public abstract partial record ColorTransform {
         public override Fin<ColorTransform> Inverse() => this with { Inverted = !Inverted };
     }
 
-    public sealed record Primary(PrimaryCorrection Correction) : ColorTransform;
+    public sealed record Primary(PrimaryCorrection Correction, Gamut Working) : ColorTransform;
 
     public sealed record Tone(GradingStyle Style, Seq<ToneZone> Zones) : ColorTransform;
 
     public sealed record RgbCurve(GradingStyle Style, CurveKnots Red, CurveKnots Green, CurveKnots Blue, CurveKnots Master, float PreserveHue) : ColorTransform;
 
-    public sealed record HueCurve(GradingStyle Style, Vector3 Luma, HashMap<HueCurveKind, CurveKnots> Curves) : ColorTransform;
+    public sealed record HueCurve(GradingStyle Style, Gamut Working, HashMap<HueCurveKind, CurveKnots> Curves) : ColorTransform;
 
-    public sealed record HueRange(Grade.HueRange Qualifier, GradingStyle Style, Vector3 Luma, float Shift, float Saturation, float Gain, bool Isolated) : ColorTransform;
+    public sealed record HueRange(Grade.HueRange Qualifier, GradingStyle Style, Gamut Working, float Shift, float Saturation, float Gain, bool Isolated) : ColorTransform;
 
-    public sealed record Wheels(GradingWheels Controls, Vector3 Luma) : ColorTransform;
+    public sealed record Wheels(GradingWheels Controls, Gamut Working) : ColorTransform;
 
-    public sealed record Ramp(ColorRamp Colors, Vector3 Luma, ColorTransform TableEncoding) : ColorTransform;
+    public sealed record Ramp(ColorRamp Colors, Gamut Working, ColorTransform TableEncoding) : ColorTransform;
 
     public sealed record ToneCurve(ToneCurveShape Shape, float PreserveHue) : ColorTransform {
         public override Seq<FrameStatistic> Statistics => Shape.Statistics;
@@ -219,7 +219,7 @@ public abstract partial record ColorTransform {
 
     public sealed record PbrNeutral : ColorTransform;
 
-    public sealed record Photoreceptor(float Intensity, Option<float> Contrast, float Light, float Chromatic, Vector3 Luma) : ColorTransform {
+    public sealed record Photoreceptor(float Intensity, Option<float> Contrast, float Light, float Chromatic, Gamut Working) : ColorTransform {
         public override Seq<FrameStatistic> Statistics =>
             Contrast.IsSome ? [FrameStatistic.MeanColor] : [FrameStatistic.LogMean, FrameStatistic.LogMaximum, FrameStatistic.LogMinimum, FrameStatistic.MeanColor];
     }

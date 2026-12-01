@@ -72,7 +72,7 @@ public sealed partial class GradingHueCurve {
     public GradingHueCurve With(HueCurveKind kind, PointCurve curve) => new(Curves.SetItem(kind, curve));
 
     public Option<ColorTransform> Graded(GradingStyle style, Gamut working) =>
-        this == Neutral(style) ? None : Some<ColorTransform>(new ColorTransform.HueCurve(style, working.Luminance, Curves.Map(static (kind, curve) => kind.Fit(curve))));
+        this == Neutral(style) ? None : Some<ColorTransform>(new ColorTransform.HueCurve(style, working, Curves.Map(static (kind, curve) => kind.Fit(curve))));
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref HashMap<HueCurveKind, PointCurve> curves) =>
         validationError = toSeq(HueCurveKind.Items.Except(curves.Keys)) switch { [] => null, var missing => Fault.Of(ImagingReason.Missing, missing) };

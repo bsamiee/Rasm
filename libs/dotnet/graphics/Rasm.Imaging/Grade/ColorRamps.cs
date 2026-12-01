@@ -4,28 +4,28 @@ namespace Rasm.Imaging.Grade;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed class ColorRamp {
-    private ColorRamp(ImmutableArray<Vector4> samples) => Samples = samples;
+[SmartEnum]
+public sealed partial class RampSampling {
+    public static readonly RampSampling Endpoint = new(0f);
+    public static readonly RampSampling Midpoint = new(0.5f);
 
-    public ImmutableArray<Vector4> Samples { get; }
+    public float Offset { get; }
 
-    public static Fin<ColorRamp> From(ImmutableArray<Vector4> samples) =>
-        Fault.Unless(!samples.IsDefaultOrEmpty, ImagingReason.Empty, samples).Map(_ => new ColorRamp(samples));
-
-    public static Fin<ColorRamp> Sampled(int intervals, Func<float, Vector4> sample) =>
-        Fault.Unless(intervals > 0 && intervals < System.Array.MaxLength, ImagingReason.Range, intervals)
-            .Map(_ => new ColorRamp([.. Enumerable.Range(0, intervals + 1).Select(at => sample(at / (float)intervals))]));
+    public Fin<Seq<float>> Positions(int count) =>
+        (count - 1 + (2f * Offset)) switch {
+            var span => Fault.Unless(span > 0f && count < System.Array.MaxLength, ImagingReason.Range, count).Map(_ => toSeq(Enumerable.Range(0, count)).Map(at => (at + Offset) / span)),
+        };
 }
 
-public sealed class RampIntegral {
-    private RampIntegral(ImmutableArray<Vector4> bins) => Bins = bins;
+public sealed class ColorRamp {
+    private ColorRamp(RampSampling sampling, ImmutableArray<Vector4> samples) => (Sampling, Samples) = (sampling, samples);
 
-    public ImmutableArray<Vector4> Bins { get; }
+    public RampSampling Sampling { get; }
+    public ImmutableArray<Vector4> Samples { get; }
 
-    public static Fin<RampIntegral> From(ImmutableArray<Vector4> samples) =>
-        Fault.Unless(!samples.IsDefaultOrEmpty, ImagingReason.Empty, samples).Map(_ => new RampIntegral(samples));
+    public static Fin<ColorRamp> From(RampSampling sampling, ImmutableArray<Vector4> samples) =>
+        Fault.Unless(!samples.IsDefaultOrEmpty, ImagingReason.Empty, samples).Map(_ => new ColorRamp(sampling, samples));
 
-    public static Fin<RampIntegral> Sampled(int bins, Func<float, Vector4> sample) =>
-        Fault.Unless(bins > 0 && bins < System.Array.MaxLength, ImagingReason.Range, bins)
-            .Map(_ => new RampIntegral([.. Enumerable.Range(0, bins).Select(at => sample((at + 0.5f) / bins))]));
+    public static Fin<ColorRamp> Sampled(RampSampling sampling, int count, Func<float, Vector4> sample) =>
+        sampling.Positions(count).Map(positions => new ColorRamp(sampling, [.. positions.Map(sample)]));
 }

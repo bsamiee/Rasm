@@ -290,19 +290,15 @@ public sealed partial class LutFormat {
         return text;
     }
 
-    private static PixelFrame Filled(PixelExtent extent, Lut3D cube, Func<int, int, int, int, int> start) {
-        PixelFrame frame = new(default, extent, extent);
-        Span2D<Vector4> pixels = frame.View.Span;
-        (int edge, int runs) = (cube.Size, extent.Width / cube.Size);
-        for (int y = 0; y < extent.Height; y++) {
-            Span<Vector4> row = pixels.GetRowSpan(y);
-            row.Fill(Vector4.UnitW);
-            for (int run = 0; run < runs; run++)
-                cube.Data.Slice(3 * start(y, run, runs, edge), 3 * edge).AsSpan2D(edge, 3)
-                    .CopyTo(MemoryMarshal.Cast<Vector4, float>(row.Slice(run * edge, edge)).AsSpan2D(edge, 4)[.., ..3]);
-        }
-        return frame;
-    }
+    private static PixelFrame Filled(PixelExtent extent, Lut3D cube, Func<int, int, int, int, int> start) =>
+        new(default, extent, extent, block => {
+            Span2D<float> texels = block.AsSpan2D(block.Length / 4, 4);
+            (int edge, int runs) = (cube.Size, extent.Width / cube.Size);
+            texels.GetColumn(3).Fill(1f);
+            for (int row = 0; row < extent.Height; row++)
+                for (int run = 0; run < runs; run++)
+                    cube.Data.Slice(3 * start(row, run, runs, edge), 3 * edge).AsSpan2D(edge, 3).CopyTo(texels.Slice((row * extent.Width) + (run * edge), 0, edge, 3));
+        });
 
     private static Fin<ColorTransform> Volume(ReadOnlyMemory<byte> bytes) {
         const int header = 148;

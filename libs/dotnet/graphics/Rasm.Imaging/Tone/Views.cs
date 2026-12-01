@@ -64,7 +64,7 @@ public sealed partial record ViewTransform(ColorEncoding Scene, Seq<ColorTransfo
             new ColorTransform.Affine(basis.MatrixTo(basis.Inset(purity * inset, rotation))));
 
     public static ViewTransform Photoreceptor(Gamut working, float intensity, Option<float> contrast, float light, float chromatic) =>
-        Shaped(working, new ColorTransform.Photoreceptor(intensity, contrast, light, chromatic, working.Luminance));
+        Shaped(working, new ColorTransform.Photoreceptor(intensity, contrast, light, chromatic, working));
 
     private static ViewTransform Shaped(Gamut basis, params ReadOnlySpan<ColorTransform> steps) =>
         new ColorEncoding(basis, new Transfer.Linear()) switch { var linear => new(linear, [new ColorTransform.NegativeDesaturation(), .. steps], Some(linear)) };
