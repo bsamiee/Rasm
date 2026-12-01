@@ -19,7 +19,8 @@ public sealed partial class FrameQuad {
     public bool Mirrored => Turn(BottomLeft, TopLeft, TopRight) < 0f;
 
     public static Fin<FrameQuad> Validated(Vector2 topLeft, Vector2 topRight, Vector2 bottomRight, Vector2 bottomLeft) =>
-        Fault.Unless((Turn(bottomLeft, topLeft, topRight), Turn(topLeft, topRight, bottomRight), Turn(topRight, bottomRight, bottomLeft), Turn(bottomRight, bottomLeft, topLeft))
+        Fault.Unless(Seq(topLeft, topRight, bottomRight, bottomLeft).ForAll(static corner => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(corner)))
+            && (Turn(bottomLeft, topLeft, topRight), Turn(topLeft, topRight, bottomRight), Turn(topRight, bottomRight, bottomLeft), Turn(bottomRight, bottomLeft, topLeft))
             is ( > 0f, > 0f, > 0f, > 0f) or ( < 0f, < 0f, < 0f, < 0f), ImagingReason.Degenerate, (topLeft, topRight, bottomRight, bottomLeft))
             .Map(_ => Solved([(Vector2.Zero, topLeft), (Vector2.UnitX, topRight), (Vector2.One, bottomRight), (Vector2.UnitY, bottomLeft)]) switch {
                 var map => new FrameQuad(topLeft, topRight, bottomRight, bottomLeft, Planar(map), Planar(map.Inverse())),
