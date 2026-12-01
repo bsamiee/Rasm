@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text;
 using MathNet.Numerics.Integration;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -103,6 +104,8 @@ public abstract partial record CoordinateMap {
             displacement: static _ => [],
             polar: static _ => [],
             shaken: static _ => []);
+
+    protected virtual bool PrintMembers(StringBuilder builder) => false;
 
     // --- [INTEGRATION]
 

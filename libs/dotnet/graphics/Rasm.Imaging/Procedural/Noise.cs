@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text;
 using System.Text.Json.Serialization;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -63,6 +64,24 @@ public sealed partial class MagicNoise {
         validationError = depth is >= 0 and <= 10 && float.IsFinite(distortion) ? null : Fault.Of(ImagingReason.Range, (depth, distortion));
 }
 
+[ComplexValueObject]
+[ValidationError<Fault<ImagingReason>>]
+public sealed partial class VoronoiNoise {
+    public NoiseDimensions Dimensions { get; }
+    public Octaves Octaves { get; }
+    public VoronoiFeature Feature { get; }
+    public float Exponent { get; }
+    public float Randomness { get; }
+    public float Smoothness { get; }
+
+    public static Fin<VoronoiNoise> Validated(NoiseDimensions dimensions, Octaves octaves, VoronoiFeature feature, float exponent, float randomness, float smoothness) =>
+        TryCreate(dimensions, octaves, feature, exponent, randomness, smoothness, out VoronoiNoise? noise, out Fault<ImagingReason>? fault) ? noise : fault;
+
+    static partial void ValidateFactoryArguments(
+        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness) =>
+        validationError = feature != VoronoiFeature.NSphereRadius && octaves is { Lacunarity: 0f, Detail: > 0f, Roughness: > 0f } ? Fault.Of(ImagingReason.Degenerate, octaves) : null;
+}
+
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 [JsonPolymorphic]
 [JsonDerivedType(typeof(Perlin), nameof(Perlin))]
@@ -72,23 +91,13 @@ public sealed partial class MagicNoise {
 [JsonDerivedType(typeof(Wave), nameof(Wave))]
 [JsonDerivedType(typeof(White), nameof(White))]
 public abstract partial record NoiseBasis {
-
-    // --- [VALIDATION]
-
-    public virtual Fin<NoiseBasis> Validate() => this;
-
-    // --- [CASES]
-
     public sealed record Perlin(NoiseDimensions Dimensions, Octaves Octaves, float Distortion, Fractal Fractal, float Offset, float Gain) : NoiseBasis {
         public static Perlin Default { get; } = new(NoiseDimensions.Three, new Octaves(2f, 0.5f, 2f), 0f, Fractal.Fbm, 0f, 1f);
         public static Perlin Plain { get; } = Default with { Octaves = Default.Octaves with { Detail = 0f } };
     }
 
-    public sealed record Voronoi(NoiseDimensions Dimensions, Octaves Octaves, VoronoiFeature Feature, float Exponent, float Randomness, float Smoothness) : NoiseBasis {
-        public static Voronoi Default { get; } = new(NoiseDimensions.Three, Perlin.Default.Octaves, VoronoiFeature.F1, 2f, 1f, 0f);
-
-        public override Fin<NoiseBasis> Validate() =>
-            Fault.Unless(Feature == VoronoiFeature.NSphereRadius || Octaves is not { Lacunarity: 0f, Detail: > 0f, Roughness: > 0f }, ImagingReason.Degenerate, Octaves).Map(_ => (NoiseBasis)this);
+    public sealed record Voronoi(VoronoiNoise Noise) : NoiseBasis {
+        public static Voronoi Default { get; } = new(VoronoiNoise.Create(NoiseDimensions.Three, Perlin.Default.Octaves, VoronoiFeature.F1, 2f, 1f, 0f));
     }
 
     public sealed record Gabor(NoiseDimensions Dimensions, float Frequency, float Anisotropy, Angle Orientation) : NoiseBasis {
@@ -128,6 +137,8 @@ public abstract partial record ProceduralField {
             surface: static _ => [],
             glyphs: static _ => [],
             noise: static _ => []);
+
+    protected virtual bool PrintMembers(StringBuilder builder) => false;
 
     // --- [CASES]
 
