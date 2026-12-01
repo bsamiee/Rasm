@@ -14,3 +14,10 @@ If:
     PathMatch: libs/cpp/rhino/.*\.hpp
 CompileFlags:
     Add: [-xobjective-c++-header]
+---
+If:
+    PathMatch: .*\.metal
+CompileFlags:
+    Add: [-xc++, -std=c++17]
+Diagnostics:
+    Suppress: '*'
