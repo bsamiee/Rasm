@@ -10,6 +10,9 @@
     <Folder Name="/libs/dotnet/graphics/">
         <Project Path="libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
     </Folder>
+    <Folder Name="/libs/dotnet/macos/">
+        <Project Path="libs/dotnet/macos/Rasm.Imaging.Metal/Rasm.Imaging.Metal.csproj" />
+    </Folder>
     <Folder Name="/libs/dotnet/rhino/">
         <Project Path="libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
         <Project Path="libs/dotnet/rhino/Rasm.Rhino.Modeling/Rasm.Rhino.Modeling.csproj" />
