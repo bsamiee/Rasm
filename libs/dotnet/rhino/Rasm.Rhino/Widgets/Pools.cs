@@ -393,7 +393,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
 
     private RasmRhinoPart Lowered(LaidPart laid, Unicolour on, Backdrop backdrop) =>
         laid.Part switch {
-            var part => Framed(part.Frame) with {
+            var part => Framed(part.Frame, laid.Panel) with {
                 shown = Lowered(part.Shown.IfNone(1d)),
                 repeat = Lowered(part.Repeat.Map(static held => held.Count).IfNone(1d)),
                 repeat_offset = Lowered(part.Repeat.Map(static held => held.Offset).IfNone(Point3d.Origin)),
@@ -412,7 +412,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             },
         };
 
-    private RasmRhinoPart Framed(PartFrame frame) =>
+    private RasmRhinoPart Framed(PartFrame frame, bool celled) =>
         frame.Switch(
             this,
             model: static (pools, held) => new RasmRhinoPart { frame_kind = RasmRhinoFrameKind.Model, frame = held.Plane, origin = pools.Lowered((Place)held.Plane.Origin) },
@@ -423,7 +423,9 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
                 frame = Plane.WorldXY,
                 origin = pools.Lowered((Place)Point3d.Origin),
                 projection = Indexed(held.Projection, pools.Crossed),
-            });
+            }) switch {
+                var row => celled ? row with { frame_kind = RasmRhinoFrameKind.Screen } : row,
+            };
 
     private RasmRhinoInput Lowered(PartInput input, uint candidate) =>
         input.Switch(
