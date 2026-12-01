@@ -1007,7 +1007,7 @@ auto label_of(List& list, Evaluation& evaluation, std::uint32_t index, std::uint
     const RasmRhinoStyle& row = style_of(list, evaluation, list.rows.parts[index].style);
     const ON_3dPoint anchor = device * evaluation.placements[index].sized * place_of(list, evaluation, index, label.at);
     const double dpi = evaluation.dpi;
-    for (const auto& [run, lettered] : std::views::zip(std::views::iota(0U), list.built[primitive].runs)) {
+    for (const auto [run, lettered] : std::views::zip(std::views::iota(0U), list.built[primitive].runs)) {
         const ON_2dVector aligned = aligned_of(lettered, label);
         const ON_2dPoint at{anchor.x + (static_cast<double>(label.offset.width) * dpi) + aligned.x, anchor.y - (static_cast<double>(label.offset.height) * dpi) - aligned.y};
         evaluation.candidates.push_back(candidate_of(at,
@@ -1027,7 +1027,7 @@ auto ruler_of(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipelin
     const RasmRhinoStyle& row = style_of(list, evaluation, list.rows.primitives[primitive].data.ruler.label_style);
     const Marks& marks = marks_of(list, evaluation, primitive, look, pipeline);
     const double dpi = evaluation.dpi;
-    for (const auto& [label, mark] : std::views::zip(std::views::iota(0U), marks.labels)) {
+    for (const auto [label, mark] : std::views::zip(std::views::iota(0U), marks.labels)) {
         evaluation.candidates.push_back(candidate_of(mark.at,
                                                      turned_of(marks.runs[mark.run], mark.at, mark.angle, static_cast<double>(row.inset_x) * dpi, static_cast<double>(row.inset_y) * dpi),
                                                      mark.angle,
@@ -1155,7 +1155,7 @@ auto board_of(List& list, unsigned int viewport, unsigned int frame) noexcept [[
 }
 
 auto overlapped(const State& state, unsigned int viewport, unsigned int frame, const Candidate& tested) noexcept [[clang::nonallocating]] -> bool {
-    for (const auto& entry : state.lists.entries()) {
+    for (const auto entry : state.lists.entries()) {
         for (const Candidate& candidate : board_of(*entry.value.get(), viewport, frame)) {
             if (candidate.accepted && overlaps(candidate, tested)) {
                 return true;
@@ -1165,23 +1165,22 @@ auto overlapped(const State& state, unsigned int viewport, unsigned int frame, c
     return false;
 }
 
-auto head_of(const State& state, unsigned int viewport, unsigned int frame) noexcept [[clang::nonallocating]] -> std::optional<std::reference_wrapper<Candidate>> {
-    std::optional<std::reference_wrapper<Candidate>> best;
-    for (const auto& entry : state.lists.entries()) {
+auto head_of(const State& state, unsigned int viewport, unsigned int frame) noexcept [[clang::nonallocating]] -> std::optional<Candidate&> {
+    std::optional<Candidate&> best;
+    for (const auto entry : state.lists.entries()) {
         const std::span<Candidate> board = board_of(*entry.value.get(), viewport, frame);
         const auto head = std::ranges::find_if(board, [](const Candidate& candidate) noexcept { return !decided(candidate); });
-        if (head != board.end() && (!best || order_of(*head) < order_of(best->get()))) {
-            best = std::ref(*head);
+        if (head != board.end() && (!best || order_of(*head) < order_of(*best))) {
+            best.emplace(*head);
         }
     }
     return best;
 }
 
 auto accept(const State& state, unsigned int viewport, unsigned int frame) noexcept [[clang::nonallocating]] -> void {
-    for (std::optional<std::reference_wrapper<Candidate>> head = head_of(state, viewport, frame); head; head = head_of(state, viewport, frame)) {
-        Candidate& candidate = head->get();
-        candidate.accepted = !overlapped(state, viewport, frame, candidate);
-        candidate.min.x = candidate.accepted ? candidate.min.x : std::numeric_limits<double>::infinity();
+    for (std::optional<Candidate&> head = head_of(state, viewport, frame); head; head = head_of(state, viewport, frame)) {
+        head->accepted = !overlapped(state, viewport, frame, *head);
+        head->min.x = head->accepted ? head->min.x : std::numeric_limits<double>::infinity();
     }
 }
 
@@ -1192,7 +1191,7 @@ auto shows(const State& state, const List& list, const CRhinoViewport& viewport)
 }
 
 auto labels(State& state, List& drawing, CRhinoDisplayPipeline& pipeline, const CRhinoViewport& viewport, const View& view, Clock::time_point now, unsigned int frame) -> void {
-    for (const auto& entry : state.lists.entries()) {
+    for (const auto entry : state.lists.entries()) {
         List& list = *entry.value.get();
         if (&list == &drawing || shows(state, list, viewport)) {
             Evaluation& evaluation = prepare(list, view, now).evaluation.get();
