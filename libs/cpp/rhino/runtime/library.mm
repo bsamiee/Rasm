@@ -11,7 +11,7 @@
 #include "rhino/events/state.hpp"
 #include "rhino/grips/state.hpp"
 #include "rhino/input/state.hpp"
-#include "rhino/runtime/retirement.hpp"
+#include "rhino/runtime/main_thread.hpp"
 #include "rhino/runtime/runtime.h"
 #include "rhino/runtime/session.hpp"
 #include "rhino/runtime/status.hpp"

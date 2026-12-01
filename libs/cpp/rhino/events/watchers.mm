@@ -346,9 +346,9 @@ protected:
             announce(Event::of(arguments...));
             return;
         }
-        post([this, current, event = std::make_shared<const Event>(Event::of(arguments...))] {
+        post([this, current, event = Event::of(arguments...)] {
             if (epoch_.load(std::memory_order_relaxed) == current) {
-                announce(*event);
+                announce(event);
             }
         });
     }

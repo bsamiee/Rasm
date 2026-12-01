@@ -12,7 +12,7 @@
 #include "rhino/display/state.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/handles.hpp"
-#include "rhino/runtime/retirement.hpp"
+#include "rhino/runtime/main_thread.hpp"
 #include "rhino/runtime/runtime.h"
 #include "rhino/ui/state.hpp"
 

@@ -151,8 +151,9 @@ Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, an
 - `runtime/decoding.hpp` holds the forms of elements, aggregates, enumerations, and flag sets, `all` and `build_from` refusing with the first refused part
 - `enumerator_of` and `flag_set_of` accept the enumerators and flag bits magic_enum reflects from an enumeration's declaration, and a mask of no bit, which no `FlagBits` enumeration names
 - `runtime/interop.hpp` holds the document and object lookups, `identity_of` (a document object's `RasmRhinoObject`), and the scalar and geometry decoders, `valid` and `positive` refusing openNURBS's unset values through `ON_IsValid`
-- `runtime/main_thread.hpp` holds `post`, which runs work on Rhino's main run loop in its common modes, so nested run loops run it, and every concept posts main-thread work through it
-- `runtime/retirement.hpp` holds `ProtectedRegion`, and an object retired through it ends through `post` once no region is in progress
+- `runtime/main_thread.hpp` holds `post`, through which every concept runs work in the main run loop's common modes, which nested run loops run too
+- `post` moves its work into a heap object its block alone owns, so the work ends on the main thread once it runs
+- `runtime/main_thread.hpp` holds `ProtectedRegion`, and an object retired through it ends through `post` once no region is in progress
 - `runtime` opens namespace `rasm::rhino`, and every other concept `rasm::rhino::<concept>`, which resolves `runtime` unqualified
 - Interface headers are the public `HEADERS` file set, and file set `private_headers` holds each `.hpp`
 - `install(TARGETS)` puts interface headers under `${CMAKE_INSTALL_INCLUDEDIR}/rhino`, and `rasm-rhino.cps` names `${CMAKE_INSTALL_INCLUDEDIR}` as the include directory
@@ -194,7 +195,7 @@ Interface headers of the package take one form per decision:
 - `Registration::ask` takes its registration by value, so every call in flight holds the callback set and `released` runs once, after every call in flight returned
 - `ask` answers `Missing` where its engine's slot went during the call, and an engine reads an event's answer after `Done` alone
 - `rasm_rhino_close` ends every registration, so an engine Rhino destroys later calls nothing
-- Registrations end at once on the main thread outside every `ProtectedRegion`, and on the next main queue turn elsewhere
+- Registrations end at once on the main thread outside every `ProtectedRegion`, and on the next main run loop turn elsewhere
 - `Pool` stamps each handle with the serial its session numbers it by at open, so a handle of another pool of the session answers `Mismatched`
 - Callers pass a handle only to the session that issued it, as every session numbers its pools from 1
 - `rasm_rhino_release` asks each concept's ending in `runtime/library.mm` in turn, and the first answer other than `Mismatched` is its own
