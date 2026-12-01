@@ -11,11 +11,22 @@ public static class PlugInRegistry {
     // --- [READS]
 
     public static IO<Seq<PlugInInfo>> InstalledPlugIns =>
-        IO.lift(static () => toSeq(PlugIn.GetInstalledPlugIns().Keys).Strict()).Bind(static ids => ids.TraverseM(static id => Products.Of(() => PlugIn.GetPlugInInfo(id))).As());
+        Products.Many(static () => PlugIn.GetInstalledPlugIns().Keys.Select(PlugIn.GetPlugInInfo), required: false);
 
     public static Seq<Type> Types(Assembly plugIn) =>
-        toSeq(Try.lift<Type?[]>(plugIn.GetTypes).Run().IfFail(static error => error.Exception.Map(static held => held is ReflectionTypeLoadException { Types: var loaded } ? loaded : throw held).IfNone([])))
+        toSeq(Try.lift<Type?[]>(plugIn.GetTypes).Run()
+                .BindFail(static error => error.Exception.Case is ReflectionTypeLoadException { Types: var loaded } ? loaded : error)
+                .ThrowIfFail())
             .Choose(Optional);
+
+    extension(PlugInInfo info) {
+        private bool LoadsSilently {
+            get {
+                info.IsLoadProtected(out bool loadSilently);
+                return loadSilently;
+            }
+        }
+    }
 
     // --- [LOADS]
 
@@ -31,10 +42,7 @@ public static class PlugInRegistry {
 
     private static IO<Unit> LoadInstalled(Guid id) =>
         from info in Products.Of(() => PlugIn.GetPlugInInfo(id))
-        from silent in IO.lift(() => {
-            info.IsLoadProtected(out bool loadSilently);
-            return Fault.Unless(loadSilently, RhinoReason.Unavailable, id);
-        })
+        from silent in IO.lift(() => Fault.Unless(info.LoadsSilently, RhinoReason.Unavailable, id))
         from loaded in when(!info.IsLoaded, Products.Accepted(() => PlugIn.LoadPlugIn(id))).As()
         select unit;
 
@@ -42,11 +50,7 @@ public static class PlugInRegistry {
 
     public static IO<Unit> SetLoadProtection(Guid id, bool loadSilently) =>
         from info in Products.Of(() => PlugIn.GetPlugInInfo(id))
-        from current in IO.lift(() => {
-            info.IsLoadProtected(out bool held);
-            return held;
-        })
-        let changed = current != loadSilently
+        from changed in IO.lift(() => info.LoadsSilently != loadSilently)
         from loaded in IO.lift(Fault.Unless(!changed || !info.IsLoaded, RhinoReason.Unavailable, id))
         from written in when(changed, IO.lift(() => PlugIn.SetLoadProtection(id, loadSilently))).As()
         select unit;

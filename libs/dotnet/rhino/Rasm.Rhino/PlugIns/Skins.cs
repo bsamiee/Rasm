@@ -29,10 +29,6 @@ using SkinMembers = (
 
 namespace Rasm.Rhino.PlugIns;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-internal sealed record Splash(Form Window, Label Status, ProgressBar Bar);
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined<SkinDefinition> {
@@ -53,6 +49,8 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
         public sealed record Ready : SkinLoad;
     }
+
+    private sealed record Splash(Form Window, Label Status, ProgressBar Bar);
 
     private readonly Atom<SkinLoad> load = Atom<SkinLoad>(new SkinLoad.Starting());
     private readonly Ref<Option<Owned<Splash>>> splash = Ref(Option<Owned<Splash>>.None);
@@ -84,7 +82,9 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
         });
 
     private static System.Drawing.Bitmap? MainRhinoIcon =>
-        IconResource.PlugIn(typeof(TDefinition).Assembly).Traverse(static art => IconSlot.Application.Square.Bind(pixels => Icons.Raster(art, pixels))).As().Map(static bitmap => bitmap.ValueUnsafe()).Run();
+        Session.Run(
+            IconResource.PlugIn(typeof(TDefinition).Assembly).Traverse(static art => IconSlot.Application.Square.Bind(pixels => Icons.Raster(art, pixels))).As(),
+            Option<System.Drawing.Bitmap>.None).ValueUnsafe();
 
     private static IO<Option<Control>> Mark =>
         TDefinition.Definition.Splash.Match(
@@ -99,17 +99,10 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
         Session.Run(Advanced(current => expectedCount > 0 ? new SkinLoad.Loading(expectedCount, None, Ended: 0) : current) >> PlugInRegistry.LoadPlugIns(TDefinition.Definition.PlugIns));
 
     private void OnBeginLoadPlugIn(string description) =>
-        Session.Run(Advanced(current => current.Switch<string, SkinLoad>(
-            description,
-            starting: static (_, starting) => starting,
-            loading: static (begun, loading) => loading with { Current = Some(begun) },
-            ready: static (_, ready) => ready)));
+        Session.Run(Advanced(current => current is SkinLoad.Loading loading ? loading with { Current = Some(description) } : current));
 
     private void OnEndLoadPlugIn() =>
-        Session.Run(Advanced(static current => current.Switch<SkinLoad>(
-                starting: static starting => starting,
-                loading: static loading => loading with { Ended = loading.Ended + 1 },
-                ready: static ready => ready))
+        Session.Run(Advanced(static current => current is SkinLoad.Loading loading ? loading with { Ended = loading.Ended + 1 } : current)
             .Bind(next => IO.lift(() => next.Percent.Iter(setBootSplashProgress))));
 
     private void OnEndLoadAtStartPlugIns() => Session.Run(Advanced(static _ => new SkinLoad.Ready()).Bind(_ => IO.lift(dismissBootSplash)));
@@ -127,11 +120,11 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
     // --- [HOOKS]
 
-    private void OnMainFrameWindowCreated() => Session.Run(TDefinition.Definition.MainFrameCreated.IfNone(IO.pure(unit)));
+    private void OnMainFrameWindowCreated() => Session.Run(TDefinition.Definition.MainFrameCreated);
 
-    private void OnLicenseCheckCompleted() => Session.Run(TDefinition.Definition.LicenseChecked.IfNone(IO.pure(unit)));
+    private void OnLicenseCheckCompleted() => Session.Run(TDefinition.Definition.LicenseChecked);
 
-    private void OnBuiltInCommandsRegistered() => Session.Run(TDefinition.Definition.CommandsRegistered.IfNone(IO.pure(unit)));
+    private void OnBuiltInCommandsRegistered() => Session.Run(TDefinition.Definition.CommandsRegistered);
 
     // --- [SPLASH]
 
@@ -200,9 +193,8 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
     private void ShowChooseRecent() =>
         Session.Run(
             Chosen(
-                from recent in TDefinition.Definition.Recent.IfNone(static () => IO.lift(static () => toSeq(FileSettings.RecentlyOpenedFiles())))
-                from files in IO.pure(recent.Map(static path => new ChoiceItem<string>(path, path)).AsIterableNE())
-                from opened in files.TraverseM(Reopened).As()
+                from recent in TDefinition.Definition.Recent
+                from opened in recent.Map(static path => new ChoiceItem<string>(path, path)).AsIterableNE().TraverseM(Reopened).As()
                 select unit));
 
     private static IO<Unit> Chosen(IO<Unit> choice) => choice | @catch(Errors.Cancelled, IO.pure(unit));

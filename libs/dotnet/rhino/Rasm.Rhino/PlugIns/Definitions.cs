@@ -8,6 +8,7 @@ using Rasm.Rhino.Render.Content;
 using Rasm.Rhino.Render.Sessions;
 using Rasm.Rhino.UI;
 using Rhino;
+using Rhino.ApplicationSettings;
 using Rhino.PlugIns;
 using Rhino.Render;
 
@@ -66,8 +67,8 @@ public sealed record SkinDefinition {
     public Option<IO<Control>> Splash { get; init; }
     public Option<IO<Control>> About { get; init; }
     public Option<string> TemplateFolder { get; init; }
-    public Option<IO<Seq<string>>> Recent { get; init; }
-    public Option<IO<Unit>> MainFrameCreated { get; init; }
-    public Option<IO<Unit>> LicenseChecked { get; init; }
-    public Option<IO<Unit>> CommandsRegistered { get; init; }
+    public IO<Seq<string>> Recent { get; init; } = IO.lift(static () => toSeq(FileSettings.RecentlyOpenedFiles()));
+    public IO<Unit> MainFrameCreated { get; init; } = IO.pure(unit);
+    public IO<Unit> LicenseChecked { get; init; } = IO.pure(unit);
+    public IO<Unit> CommandsRegistered { get; init; } = IO.pure(unit);
 }

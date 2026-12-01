@@ -11,9 +11,13 @@ namespace Rasm.Rhino.PlugIns.Licenses;
 public abstract partial record Entitlement {
     public sealed record Entitled(Option<string> Signature) : Entitlement;
 
-    public sealed record Denied(string Reason) : Entitlement;
+    public sealed record Denied(Option<string> Reason) : Entitlement;
 
     public sealed record NotApplicable : Entitlement;
+}
+
+public sealed record AuthTokens(IOpenIDConnectToken OpenId, IOAuth2Token OAuth) {
+    internal static AuthTokens Of(Tuple<IOpenIDConnectToken, IOAuth2Token> held) => new(held.Item1, held.Item2);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -28,23 +32,23 @@ public static class Accounts {
 
     // --- [TOKENS]
 
-    public static IO<Option<(IOpenIDConnectToken OpenId, IOAuth2Token OAuth)>> TryGetAuthTokens(string clientId, Option<Seq<string>> scope = default) =>
+    public static IO<Option<AuthTokens>> TryGetAuthTokens(string clientId, Option<Seq<string>> scope = default) =>
         Protected(key => Optional(scope.Match(
             Some: requested => RhinoAccountsManager.TryGetAuthTokens(clientId, requested, key),
-            None: () => RhinoAccountsManager.TryGetAuthTokens(clientId, key))).Map(static pair => (pair.Item1, pair.Item2)));
+            None: () => RhinoAccountsManager.TryGetAuthTokens(clientId, key))).Map(AuthTokens.Of));
 
-    public static IO<(IOpenIDConnectToken OpenId, IOAuth2Token OAuth)> GetAuthTokens(string clientId, string clientSecret) =>
-        Protected((key, token) => RhinoAccountsManager.GetAuthTokensAsync(clientId, clientSecret, key, token)).Map(static pair => (pair.Item1, pair.Item2));
+    public static IO<AuthTokens> GetAuthTokens(string clientId, string clientSecret) =>
+        Protected((key, token) => RhinoAccountsManager.GetAuthTokensAsync(clientId, clientSecret, key, token)).Map(AuthTokens.Of);
 
-    public static IO<(IOpenIDConnectToken OpenId, IOAuth2Token OAuth)> GetAuthTokens(
+    public static IO<AuthTokens> GetAuthTokens(
         string clientId, string clientSecret, Seq<string> scope, Option<string> prompt, Option<Duration> maxAge, bool showUI, Option<IProgress<RhinoAccoountsProgressInfo>> progress) =>
         IO.lift(maxAge.Traverse(static age => Conversions.Whole(age, Duration.FromSeconds(1))).As())
             .Bind(seconds => Protected((key, token) => RhinoAccountsManager.GetAuthTokensAsync(
                 clientId, clientSecret, scope, prompt.ValueUnsafe(), seconds.ToNullable(), showUI, progress.ValueUnsafe(), key, token)))
-            .Map(static pair => (pair.Item1, pair.Item2));
+            .Map(AuthTokens.Of);
 
-    public static IO<IOpenIDConnectToken> UpdateOpenIDConnectToken(IOpenIDConnectToken openId, IOAuth2Token oauth) =>
-        Protected((key, token) => RhinoAccountsManager.UpdateOpenIDConnectTokenAsync(openId, oauth, key, token));
+    public static IO<AuthTokens> UpdateOpenIDConnectToken(AuthTokens held) =>
+        Protected((key, token) => RhinoAccountsManager.UpdateOpenIDConnectTokenAsync(held.OpenId, held.OAuth, key, token)).Map(updated => held with { OpenId = updated });
 
     public static IO<Unit> RevokeAuthToken(IOAuth2Token oauth) =>
         Protected((key, token) => RhinoAccountsManager.RevokeAuthTokenAsync(oauth, key, token).ToUnit());
@@ -59,9 +63,12 @@ public static class Accounts {
     // --- [ENTITLEMENT]
 
     public static IO<Entitlement> CheckEntitlement =>
-        IO.lift(CloudHostUtils.CheckEntitlement).Map(static _ => CloudHostUtils.IsEntitled
-            ? new Entitlement.Entitled(Conversions.Present(CloudHostUtils.Signature))
-            : Conversions.Present(CloudHostUtils.DenyReason).Match<Entitlement>(
-                Some: static reason => new Entitlement.Denied(reason),
-                None: static () => new Entitlement.NotApplicable()));
+        IO.lift(static Entitlement () => {
+            CloudHostUtils.CheckEntitlement();
+            return (CloudHostUtils.AppliesToThisInstance, CloudHostUtils.IsEntitled) switch {
+                (false, _) => new Entitlement.NotApplicable(),
+                (_, true) => new Entitlement.Entitled(Conversions.Present(CloudHostUtils.Signature)),
+                _ => new Entitlement.Denied(Conversions.Present(CloudHostUtils.DenyReason)),
+            };
+        });
 }
