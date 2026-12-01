@@ -1,9 +1,7 @@
 #pragma once
 
 #include <expected>
-#include <functional>
 #include <memory>
-#include <optional>
 #include <variant>
 
 #include "input/input.h"
@@ -13,7 +11,6 @@ namespace rasm::rhino::input {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class UserInterfaceEngine;
 struct State;
 
 class DefinedPickFilter final : public CRhinoPickFilter {
@@ -32,14 +29,13 @@ public:
 private:
     std::weak_ptr<State> state_;
     RasmRhinoHandle handle_;
-    unsigned int object_types_;
-    CRhinoGetObject attributes_;
+    CRhinoGetObject filter_;
 };
 
 template <typename Geometry, typename Slider>
 class EdgeSlide {
 public:
-    EdgeSlide(const Geometry& geometry, const ON_SimpleArray<int>& edges, const ON_SimpleArray<int>& vertices, double minimum_edge_length);
+    EdgeSlide(Geometry geometry, const ON_SimpleArray<int>& edges, const ON_SimpleArray<int>& vertices, double minimum_edge_length);
 
     EdgeSlide(const EdgeSlide&) = delete("the slider holds the address of the geometry it slides");
     EdgeSlide(EdgeSlide&&) = delete("the slider holds the address of the geometry it slides");
@@ -48,7 +44,7 @@ public:
 
     ~EdgeSlide() = default;
 
-    auto pick(const ON_3dPoint& point, bool across) const -> RasmRhinoEdgeSliderPick;
+    auto pick(const ON_3dPoint& point, bool across) const -> std::expected<RasmRhinoEdgeSliderPick, Refusal>;
 
     auto slide(ON_Geometry& output, bool across, bool absolute, double amount, double smoothness) -> std::expected<void, Refusal>;
 
@@ -59,27 +55,21 @@ private:
 
 using EdgeSlider = std::variant<EdgeSlide<ON_Mesh, RhinoMeshEdgeSlider>, EdgeSlide<ON_SubD, RhinoSubDEdgeSlider>>;
 
-struct UserInterfaceObject {
-    Registration<RasmRhinoUserInterfaceCallbacks> registration;
-    std::reference_wrapper<UserInterfaceEngine> engine;
-};
-
 struct PickFilter {
-    std::optional<Registration<RasmRhinoPickFilterCallbacks>> registration;
+    Registration<RasmRhinoPickFilterCallbacks> registration;
     std::unique_ptr<DefinedPickFilter> filter;
 };
 
 struct State {
     State() = default;
 
-    State(const State&) = delete("engines hold a weak pointer to the state their session holds");
-    State(State&&) = delete("engines hold a weak pointer to the state their session holds");
-    auto operator=(const State&) -> State& = delete("engines hold a weak pointer to the state their session holds");
-    auto operator=(State&&) -> State& = delete("engines hold a weak pointer to the state their session holds");
+    State(const State&) = delete("pick filters hold a weak pointer to the state their session holds");
+    State(State&&) = delete("pick filters hold a weak pointer to the state their session holds");
+    auto operator=(const State&) -> State& = delete("pick filters hold a weak pointer to the state their session holds");
+    auto operator=(State&&) -> State& = delete("pick filters hold a weak pointer to the state their session holds");
 
-    ~State();
+    ~State() = default;
 
-    Pool<UserInterfaceObject> user_interface_objects;
     Pool<PickFilter> pick_filters;
     Pool<std::unique_ptr<EdgeSlider>> edge_sliders;
 };
