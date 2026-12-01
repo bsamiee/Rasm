@@ -31,6 +31,14 @@ public sealed partial class LutFormat {
         public bool Inverted { get; }
     }
 
+    [SmartEnum<string>]
+    private sealed partial class FixedFunctionStyle {
+        public static readonly FixedFunctionStyle GamutComp13Fwd = new("GamutComp13Fwd", inverted: false);
+        public static readonly FixedFunctionStyle GamutComp13Rev = new("GamutComp13Rev", inverted: true);
+
+        public bool Inverted { get; }
+    }
+
     [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
     [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
     [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
@@ -44,6 +52,7 @@ public sealed partial class LutFormat {
         public static readonly ClfNode Exponent = new("Exponent", Some<Func<XElement, Fin<ColorTransform>>>(static node => ReadExponent(node, ExponentParams, ExponentValue)), ctf: false);
         public static readonly ClfNode Gamma = new("Gamma", Some<Func<XElement, Fin<ColorTransform>>>(static node => ReadExponent(node, "GammaParams", "gamma")), ctf: true);
         public static readonly ClfNode Cdl = new("ASC_CDL", Some(ReadCdl), ctf: false);
+        public static readonly ClfNode FixedFunction = new("FixedFunction", Some(ReadFixed), ctf: true);
         public static readonly ClfNode Description = new("Description", None, ctf: false);
         public static readonly ClfNode InputDescriptor = new("InputDescriptor", None, ctf: false);
         public static readonly ClfNode OutputDescriptor = new("OutputDescriptor", None, ctf: false);
@@ -69,6 +78,9 @@ public sealed partial class LutFormat {
     private const string InBitDepth = "inBitDepth";
     private const string OutBitDepth = "outBitDepth";
     private const string Style = "style";
+    private const string FixedParams = "params";
+    private const float LeastLimit = 1.001f;
+    private const float MostThreshold = 0.9995f;
     private const string Interpolation = "interpolation";
     private const string HalfDomain = "halfDomain";
     private const string HueAdjust = "hueAdjust";
@@ -119,7 +131,7 @@ public sealed partial class LutFormat {
                     .As()
                 select ColorTransform.Of(steps.Somes()),
             (table, name) => table.Steps.TraverseM(step => Nodes(step, ctf)).As().Map(nodes =>
-                new XElement(ProcessListNode, new XAttribute(Identifier, name), ctf ? new XAttribute("version", "2") : new XAttribute("compCLFversion", "3"),
+                new XElement(ProcessListNode, new XAttribute(Identifier, name), ctf ? new XAttribute("version", table.Steps.Exists(static step => step is ColorTransform.GamutCompression) ? "2.1" : "2") : new XAttribute("compCLFversion", "3"),
                     nodes.Flatten() switch { { IsEmpty: true } => Seq(Matrix(Matrix4x4.Identity)), var written => written })));
 
     private static LutFormat Correction(string key, Seq<string> ancestors) =>
@@ -217,6 +229,18 @@ public sealed partial class LutFormat {
             style,
             Across(channels, held => held.Find(exponent).Map(power => monCurve ? float.Max(power, 1f + 1e-6f) : power).IfNone(monCurve ? 1f + 1e-6f : 1f)),
             Across(channels, held => held.Find(OffsetValue).Map(offset => monCurve ? float.Max(offset, 1e-6f) : offset).IfNone(monCurve ? 1e-6f : 0f)));
+
+    private static Fin<ColorTransform> ReadFixed(XElement node) =>
+        from token in Attribute(node, Style).ToFin(Malformed(node))
+        from style in (FixedFunctionStyle.TryGet(token, out FixedFunctionStyle? found) ? Some(found) : None).ToFin(Fault.Of(ImagingReason.Unsupported, token, Line(node)))
+        from compression in Attribute(node, FixedParams).Bind(static text => Numbers<float>(text)).ToFin(Malformed(node)).Bind(Fin<GamutCompression> (values) =>
+            values is [var limitCyan, var limitMagenta, var limitYellow, var thresholdCyan, var thresholdMagenta, var thresholdYellow, var power]
+                ? GamutCompression.TryCreate(
+                    new Vector3(thresholdCyan, thresholdMagenta, thresholdYellow), new Vector3(limitCyan, limitMagenta, limitYellow), power, out GamutCompression? held, out Fault<ImagingReason>? fault)
+                    ? held
+                    : fault
+                : Malformed(node))
+        select (ColorTransform)new ColorTransform.GamutCompression(compression, style.Inverted);
 
     private static Fin<ColorTransform> ReadCdl(XElement node) =>
         from read in (
@@ -370,7 +394,13 @@ public sealed partial class LutFormat {
                     : Seq((ExponentValue, exponent.Power[channel])))))),
             cdl: static (_, cdl) => Some(Seq(Node(ClfNode.Cdl.Key, new XAttribute(Style, cdl.Style.Key), CorrectionNodes(XNamespace.None, cdl)))),
             transfer: static (_, _) => Option<Seq<XElement>>.None,
-            gamutCompression: static (_, _) => Option<Seq<XElement>>.None,
+            gamutCompression: static (ctf, compression) => (ctf, compression.Compression) switch {
+                (true, var held) when Interchanged(held) => Some(Seq(Node(
+                    ClfNode.FixedFunction.Key,
+                    new XAttribute(Style, FixedFunctionStyle.Items.First(style => style.Inverted == compression.Inverted).Key),
+                    new XAttribute(FixedParams, string.Join(' ', Seq(held.Limit.X, held.Limit.Y, held.Limit.Z, held.Threshold.X, held.Threshold.Y, held.Threshold.Z, held.Power).Map(Invariant)))))),
+                _ => None,
+            },
             primary: static (_, _) => Option<Seq<XElement>>.None,
             tone: static (_, _) => Option<Seq<XElement>>.None,
             rgbCurve: static (_, _) => Option<Seq<XElement>>.None,
@@ -386,6 +416,10 @@ public sealed partial class LutFormat {
             photoreceptor: static (_, _) => Option<Seq<XElement>>.None,
             film: static (_, _) => Option<Seq<XElement>>.None,
             sequence: static (ctf, sequence) => sequence.Steps.TraverseM(step => Nodes(step, ctf)).As().Map(static nodes => nodes.Flatten()));
+
+    private static bool Interchanged(GamutCompression compression) =>
+        Vector3.GreaterThanOrEqualAll(compression.Limit, new Vector3(LeastLimit)) && Vector3.LessThanOrEqualAll(compression.Limit, new Vector3((float)Half.MaxValue))
+        && Vector3.LessThanOrEqualAll(compression.Threshold, new Vector3(MostThreshold)) && compression.Power >= 1f && compression.Power <= (float)Half.MaxValue;
 
     private static XElement[] CorrectionNodes(XNamespace space, ColorTransform.Cdl cdl) => [
         new(space + SopNode, new XElement(space + nameof(cdl.Slope), Spaced(cdl.Slope)), new XElement(space + nameof(cdl.Offset), Spaced(cdl.Offset)), new XElement(space + nameof(cdl.Power), Spaced(cdl.Power))),
