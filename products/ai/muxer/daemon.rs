@@ -367,14 +367,18 @@ pub(crate) async fn serve(endpoint: Endpoint, cache: &Utf8Path, idle: Option<Dur
         }
     };
     drop(listener);
-    if daemon.superseded.is_cancelled() {
+    let held = if daemon.superseded.is_cancelled() {
+        drop(held);
         tasks.close();
         tokio::select! {
             biased;
             _ = signals.next() => {}
             () = tasks.wait() => {}
         }
-    }
+        None
+    } else {
+        Some(held)
+    };
     tokio::select! {
         biased;
         _ = signals.next() => {}
