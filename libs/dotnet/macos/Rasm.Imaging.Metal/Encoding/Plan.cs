@@ -12,7 +12,6 @@ namespace Rasm.Imaging.Metal.Encoding;
 public abstract partial record Work {
     public sealed record Frame : Work;
     public sealed record Guide(GuideRole Role) : Work;
-    public sealed record Image(ImageSource Source) : Work;
     public sealed record Data(ImageSource Source) : Work;
     public sealed record Cached(IMTLTexture Texture) : Work;
     public sealed record Program(PixelPass Source, Seq<Call> Steps) : Work;
@@ -72,7 +71,6 @@ public static class Plan {
         work.Switch<Seq<PixelPass>>(
             frame: static _ => [],
             guide: static _ => [],
-            image: static _ => [],
             data: static _ => [],
             cached: static _ => [],
             program: static program => program.Steps.Bind(Sources),
@@ -98,6 +96,7 @@ public static class Plan {
 
     internal static PixelPass Resolved(PixelPass pass) =>
         pass switch {
+            PixelPass.Image image => new PixelPass.Positional(new PixelPass.Data(image.Source), new PositionalOperation.Premultiply()),
             PixelPass.Point { Transform.Steps.IsEmpty: true } point => Resolved(point.Input),
             PixelPass.Quantized { Scheme: QuantizationScheme.Jpeg { Encoding: not Transfer.Linear } jpeg } quantized => new PixelPass.Point(
                 new PixelPass.Quantized(new PixelPass.Point(quantized.Input, jpeg.Encoding.Encode), jpeg with { Encoding = new Transfer.Linear() }), jpeg.Encoding.Decode),
@@ -135,7 +134,7 @@ public static class Plan {
         pass.Switch<Work>(
             frame: static _ => new Work.Frame(),
             guide: static guide => new Work.Guide(guide.Role),
-            image: static image => new Work.Image(image.Source),
+            image: static image => Lowering(Resolved(image)),
             data: static data => new Work.Data(data.Source),
             point: static point => new Work.Program(Resolved(point.Input), Calls.Unpremultiply.Cons(point.Transform.Steps.Bind(step => Calls.Color(step, point.Input))).Add(Calls.Premultiply)),
             positional: static positional => new Work.Program(Resolved(positional.Input), [Calls.Positional(positional.Operation)]),

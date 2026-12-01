@@ -50,7 +50,6 @@ internal static class Digests {
             work.Switch((Digest: digest, Pass: pass, Content: content),
                 frame: static (_, _) => unit,
                 guide: static (state, guide) => ignore(state.Digest.Integer(KernelCodes.Ordinal(GuideRole.Items, guide.Role))),
-                image: static (state, image) => ignore(state.Digest.Integer(state.Content(image.Source))),
                 data: static (state, data) => ignore(state.Digest.Integer(state.Content(data.Source))),
                 cached: static (_, _) => unit,
                 program: static (state, program) => ignore(program.Steps.Fold(state.Digest.Integer(state.Pass(program.Source)), (hash, step) => hash.Call(step, state.Pass))),

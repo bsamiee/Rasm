@@ -71,7 +71,7 @@ public sealed class PassEncoder {
         from recording in IO.lift(() => Timings.Begin(reporting, nodes.Count, output.Switch(nodes.Count, frame: static (_, frame) => (int)frame.Target.Height, readBack: static (stages, _) => stages)))
         let scope = new CommandScope(this, buffer, frame, recording, graph)
         from root in scope.Encoded(nodes, output).MapFail(recording.Abandoned)
-        from joined in IO.lift(() => buffer.Joined().MapFail(recording.Abandoned))
+        from joined in IO.lift(buffer.Joined().MapFail(recording.Abandoned))
         from _ in IO.lift(() => scope.Finished(nodes))
         select root;
 
@@ -102,13 +102,13 @@ public sealed class PassEncoder {
         select ColorTransform.Of([space.Into, new ColorTransform.Cube(table, LutInterpolation.Tetrahedral)]);
 
     private static IO<(PixelExtent Extent, ReadOnlyMemory<Vector4> Texels)> ReadBack(PixelPass pass, Reporting reporting) =>
-        from device in IO.lift(Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault))))
+        from device in IO.lift(() => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault))))
         from encoder in For(device)
         from buffer in encoder.Opened()
         from root in encoder.Encoded(buffer, None, pass, new Output.ReadBack(), reporting)
         from extent in IO.lift(PixelExtent.Validated((int)root.Width, (int)root.Height))
         from shared in IO.lift(Optional(encoder.Device.CreateBuffer((nuint)extent.Width * (nuint)extent.Height * (nuint)Unsafe.SizeOf<Vector4>(), MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, extent)))
-        from texels in IO.lift(() => Committed(buffer, root, shared, extent))
+        from texels in IO.lift(Committed(buffer, root, shared, extent))
         select (extent, texels);
 
     private static unsafe Fin<ReadOnlyMemory<Vector4>> Committed(MPSCommandBuffer buffer, MPSImage root, IMTLBuffer shared, PixelExtent extent) {
@@ -210,8 +210,7 @@ public sealed class CommandScope {
         node.Work.Switch<IO<MPSImage>>(
             frame: _ => Bound(frame.Map(static bound => new MPSImage(bound.Read, 4)), nameof(Work.Frame), output),
             guide: guide => Bound(frame.Bind(bound => bound.Guides.Find(guide.Role)).Map(static texture => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float ? 1u : 4u)), guide.Role, output),
-            image: image => Uploaded(image.Source, typeof(PixelPass.Image), encoder.Textures.Associated).Bind(texture => Placed(new MPSImage(texture, 4), output)),
-            data: data => Uploaded(data.Source, typeof(PixelPass.Data), encoder.Textures.Uploaded).Bind(texture => Placed(new MPSImage(texture, 4), output)),
+            data: data => Uploaded(data.Source).Bind(texture => Placed(new MPSImage(texture, 4), output)),
             cached: cached => IO.lift(() => Kept(node.Digest, cached.Texture)).Bind(texture => Placed(new MPSImage(texture, 4), output)),
             program: program =>
                 from source in Image(program.Source)
@@ -322,7 +321,7 @@ public sealed class CommandScope {
             ? Persisted(extent).Bind(image => IO.lift(() => Kept(node.Digest, image.Texture)).Map(_ => image))
             : Temporary(extent, node.Readers).Map(static image => (MPSImage)image);
 
-    private IO<MPSImage> Persisted(PixelExtent extent) => IO.lift(encoder.Textures.Persistent(extent).Map(static texture => new MPSImage(texture, 4)));
+    private IO<MPSImage> Persisted(PixelExtent extent) => IO.lift(() => encoder.Textures.Persistent(extent).Map(static texture => new MPSImage(texture, 4)));
 
     private IO<MPSImage> Matched(MPSImage target, PixelExtent extent) =>
         Extent(target).Bind(bound => IO.lift(Fault.Unless(bound == extent, MetalReason.Mismatch, (bound, extent)).Map(_ => target)));
@@ -357,12 +356,12 @@ public sealed class CommandScope {
             return texture;
         }));
 
-    private IO<IMTLTexture> Uploaded(ImageSource source, Type pass, Func<PixelFrame, Fin<IMTLTexture>> made) =>
+    private IO<IMTLTexture> Uploaded(ImageSource source) =>
         source.Switch<IO<IMTLTexture>>(
-            frame: held => Content((pass, Textures.Digest(held.Data)), IO.lift(() => made(held.Data))),
+            frame: held => Content((typeof(ImageSource.Frame), Textures.Digest(held.Data)), IO.lift(() => encoder.Textures.Uploaded(held.Data))),
             file: file =>
                 from written in IO.lift(() => File.GetLastWriteTimeUtc(file.Path))
-                from texture in Content((pass, Textures.Digest(file, written)), Decoded(file).Bind(decoded => IO.lift(() => made(decoded))))
+                from texture in Content((typeof(ImageSource.File), Textures.Digest(file, written)), Decoded(file).Bind(decoded => IO.lift(encoder.Textures.Uploaded(decoded))))
                 select texture);
 
     private IO<PixelFrame> Decoded(ImageSource.File file) =>

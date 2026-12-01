@@ -59,15 +59,6 @@ public sealed class Textures(IMTLDevice device) {
 
     internal Fin<IMTLTexture> Uploaded(PixelFrame frame) => Written(MemoryMarshal.Cast<float, Vector4>(frame.Block), frame.Size.Width, frame.Size.Height);
 
-    internal Fin<IMTLTexture> Associated(PixelFrame frame) {
-        using SpanOwner<Vector4> associated = SpanOwner<Vector4>.Allocate(frame.Size.Width * frame.Size.Height);
-        ReadOnlySpan<Vector4> straight = MemoryMarshal.Cast<float, Vector4>(frame.Block);
-        Span<Vector4> pixels = associated.Span;
-        for (int x = 0; x < pixels.Length; x++)
-            pixels[x] = straight[x].Premultiplied();
-        return Written(pixels, frame.Size.Width, frame.Size.Height);
-    }
-
     internal Fin<IMTLTexture> Uploaded(Table.Texels table) => Written(table.Values.AsSpan(), table.Width, table.Values.Length / table.Width);
 
     internal Fin<IMTLTexture> Uploaded(Table.Lattice table) {
@@ -122,12 +113,6 @@ public sealed class Textures(IMTLDevice device) {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class Association {
-    extension(Vector4 color) {
-        internal Vector4 Premultiplied() => color.W is > 0f and < 1f ? new Vector4(color.AsVector3() * color.W, color.W) : color;
-    }
-}
 
 internal static class Canonical {
     extension(XxHash128 digest) {
