@@ -37,13 +37,11 @@ public abstract partial record DisplayImage {
         Native.Acquire(this, Switch<Entry<RasmRhinoHandle>>(
             svg: static svg => (session, image) => {
                 using StringWrapper text = new(svg.Text);
-                return NativeMethods.rasm_rhino_display_image_define(session, bitmap: null, (void*)text.ConstPointer, image);
+                return NativeMethods.rasm_rhino_display_svg_image_define(session, (void*)text.ConstPointer, image);
             },
             pixels: static pixels => (session, image) => {
-                fixed (byte* bytes = pixels.Bgra.Span) {
-                    RasmRhinoBitmap bitmap = new() { pixels = bytes, length = (nuint)pixels.Bgra.Length, width = pixels.Size.Width, height = pixels.Size.Height };
-                    return NativeMethods.rasm_rhino_display_image_define(session, &bitmap, svg: null, image);
-                }
+                fixed (byte* bytes = pixels.Bgra.Span)
+                    return NativeMethods.rasm_rhino_display_bitmap_image_define(session, new RasmRhinoBitmap { pixels = bytes, length = (nuint)pixels.Bgra.Length, width = pixels.Size.Width, height = pixels.Size.Height }, image);
             }));
 
     [SupportedOSPlatform("macos27.0")]

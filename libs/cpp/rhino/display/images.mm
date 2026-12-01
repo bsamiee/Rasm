@@ -22,12 +22,12 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto bitmap_of(const RasmRhinoBitmap& face) -> std::expected<Bitmap, Refusal> {
-    return elements_of(face.pixels, face.length).and_then([&face](std::span<const std::uint8_t> pixels) -> std::expected<Bitmap, Refusal> {
+auto bitmap_of(const RasmRhinoBitmap& face) -> std::expected<Image, Refusal> {
+    return elements_of(face.pixels, face.length).and_then([&face](std::span<const std::uint8_t> pixels) -> std::expected<Image, Refusal> {
         const std::size_t rows = face.height > 0 ? static_cast<std::size_t>(face.height) : 0U;
         const std::size_t stride = rows == 0U ? 0U : pixels.size() / rows;
         const bool laid = face.width > 0 && rows != 0U && pixels.size() == stride * rows && stride % 4U == 0U && stride >= static_cast<std::size_t>(face.width) * 4U && std::in_range<int>(stride);
-        return laid ? std::expected<Bitmap, Refusal>{Bitmap{
+        return laid ? std::expected<Image, Refusal>{Bitmap{
                           .pixels = std::as_bytes(pixels) | std::ranges::to<std::vector>(),
                           .width = face.width,
                           .height = face.height,
@@ -133,14 +133,12 @@ auto paint(Image& image, CRhinoDisplayPipeline& pipeline, const RasmRhinoViewpor
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" RasmRhinoStatus
-rasm_rhino_display_image_define(RasmRhinoSession* _Nonnull session, const RasmRhinoBitmap* _Nullable bitmap, const void* _Nullable svg, RasmRhinoHandle* _Nonnull image) noexcept {
-    return status_of(session->display->images.add([bitmap, svg](RasmRhinoHandle) -> std::expected<Image, Refusal> {
-        return (bitmap == nullptr) == (svg == nullptr) ? std::unexpected{Refusal::Invalid}
-               : bitmap != nullptr                     ? bitmap_of(*bitmap).transform([](Bitmap made) { return Image{std::move(made)}; })
-                                                       : svg_of(*static_cast<const ON_wString*>(svg));
-    }),
-                     *image);
+extern "C" RasmRhinoStatus rasm_rhino_display_bitmap_image_define(RasmRhinoSession* _Nonnull session, RasmRhinoBitmap bitmap, RasmRhinoHandle* _Nonnull image) noexcept {
+    return status_of(session->display->images.add([&bitmap](RasmRhinoHandle) { return bitmap_of(bitmap); }), *image);
+}
+
+extern "C" RasmRhinoStatus rasm_rhino_display_svg_image_define(RasmRhinoSession* _Nonnull session, const void* _Nonnull svg, RasmRhinoHandle* _Nonnull image) noexcept {
+    return status_of(session->display->images.add([svg](RasmRhinoHandle) { return svg_of(*static_cast<const ON_wString*>(svg)); }), *image);
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_display_image_draw(RasmRhinoSession* _Nonnull session, void* _Nonnull pipeline, RasmRhinoHandle image, RasmRhinoViewportRectangle destination) noexcept {
