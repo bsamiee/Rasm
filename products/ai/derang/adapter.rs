@@ -12,6 +12,7 @@ use std::{env, io};
 
 use backon::{ConstantBuilder, Retryable as _};
 use camino::{Utf8Path, Utf8PathBuf};
+use dap_types::ExceptionBreakpointsFilter;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use itertools::Itertools as _;
 use memchr::memmem;
@@ -36,7 +37,7 @@ use tokio::net::{TcpStream, UnixListener};
 use tokio::process::Command;
 use tokio::time;
 
-use crate::tools::{Attach, Attached, Launch, Launched, Start};
+use crate::tools::{Attach, Attached, Launch, Launched};
 use crate::{DerangError, Fault, Retry};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -65,13 +66,6 @@ pub(crate) enum Language {
 pub(crate) enum Request {
     Launch { test: bool },
     Attach { pid: Option<u32> },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Implied {
-    Defaults,
-    Also(&'static str),
-    Nothing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,12 +148,17 @@ pub(crate) struct Environment {
 
 #[derive(Debug, Clone, derive_more::Display)]
 pub(crate) enum Reach {
-    #[display("{_0}")]
     Address(SocketAddr),
     #[display("{program}")]
-    Pipes { program: Utf8PathBuf, arguments: Vec<String> },
+    Pipes {
+        program: Utf8PathBuf,
+        arguments: Vec<String>,
+    },
     #[display("{program}")]
-    Announced { program: Utf8PathBuf, arguments: Vec<String> },
+    Announced {
+        program: Utf8PathBuf,
+        arguments: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -172,7 +171,7 @@ pub(crate) struct Adapter {
 #[derive(Debug, Clone)]
 pub(crate) struct Target {
     pub(crate) pid: u32,
-    pub(crate) folder: Option<Utf8PathBuf>,
+    folder: Option<Utf8PathBuf>,
     executable: Option<Utf8PathBuf>,
     arguments: Vec<OsString>,
     environ: Environ,
@@ -257,13 +256,14 @@ impl Language {
         }
     }
 
-    pub(crate) const fn implied(self, request: Request) -> Implied {
+    pub(crate) fn arms(self, request: Request, filter: &ExceptionBreakpointsFilter) -> bool {
+        let named = |implied: &str| filter.default.unwrap_or_default() || filter.filter == implied;
         match (self, request) {
-            (Self::Rust, Request::Launch { test: _ } | Request::Attach { pid: _ }) => Implied::Also("rust_panic"),
-            (Self::Python, Request::Launch { test: true }) => Implied::Also("userUnhandled"),
-            (Self::Python, Request::Attach { pid: _ }) => Implied::Nothing,
+            (Self::Python, Request::Attach { pid: _ }) => false,
+            (Self::Python, Request::Launch { test: true }) => named("userUnhandled"),
+            (Self::Rust, Request::Launch { test: _ } | Request::Attach { pid: _ }) => named("rust_panic"),
             (Self::Python, Request::Launch { test: false })
-            | (Self::Javascript | Self::Dotnet | Self::Cpp | Self::Swift | Self::Extendscript, Request::Launch { test: _ } | Request::Attach { pid: _ }) => Implied::Defaults,
+            | (Self::Javascript | Self::Dotnet | Self::Cpp | Self::Swift | Self::Extendscript, Request::Launch { test: _ } | Request::Attach { pid: _ }) => filter.default.unwrap_or_default(),
         }
     }
 }
@@ -290,12 +290,8 @@ impl Step {
         }
     }
 
-    async fn run(self, folder: &Utf8Path, variables: &BTreeMap<OsString, OsString>, extra: &[&str]) -> Result<String, DerangError> {
-        self.spawned(OsStr::new(self.argv().0), folder, variables, extra).await
-    }
-
-    async fn spawned(self, program: &OsStr, folder: &Utf8Path, variables: &BTreeMap<OsString, OsString>, extra: &[&str]) -> Result<String, DerangError> {
-        let mut command = Command::new(program);
+    async fn run(self, program: Option<&Utf8Path>, folder: &Utf8Path, variables: &BTreeMap<OsString, OsString>, extra: &[&str]) -> Result<String, DerangError> {
+        let mut command = Command::new(program.map_or_else(|| OsStr::new(self.argv().0), |program| program.as_os_str()));
         command.args(self.argv().1).args(extra).current_dir(folder).env_clear().envs(variables).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let failed = |source| Fault::Tool { step: self, folder: folder.to_owned(), source };
         let child = rasm_process::grouped(command, GRACE).wrap(KillOnDrop).spawn().map_err(failed)?;
@@ -304,9 +300,9 @@ impl Step {
         output.status.success().then(|| text(output.stdout)).ok_or_else(|| Fault::Exit { step: self, folder: folder.to_owned(), status: output.status, stderr: text(output.stderr) }.into())
     }
 
-    fn decoded<T>(self, folder: &Utf8Path, text: &[u8]) -> Result<T, DerangError>
+    fn decoded<T>(self, folder: &Utf8Path, text: &str) -> Result<T, DerangError>
     where T: DeserializeOwned {
-        serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_slice(text)).map_err(|source| Fault::Decoded { step: self, folder: folder.to_owned(), source }.into())
+        serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_str(text)).map_err(|source| Fault::Decoded { step: self, folder: folder.to_owned(), source }.into())
     }
 }
 
@@ -315,9 +311,9 @@ impl Environment {
         let server = env::vars_os().filter(|(name, _)| !["VIRTUAL_ENV", "CONDA_PREFIX"].map(OsStr::new).contains(&name.as_os_str())).collect::<BTreeMap<_, _>>();
         let project = async |within: &Utf8Path| match which::which_in(Step::Mise.argv().0, server.get(OsStr::new("PATH")), within) {
             Err(which::Error::CannotFindBinaryPath) => Ok(server.clone()),
-            Err(source) => Err(Fault::Missing { program: Step::Mise.argv().0, folder: within.to_owned(), source }.into()),
+            Err(source) => Err(Fault::Missing { name: Step::Mise.argv().0, folder: within.to_owned(), source: Some(source) }.into()),
             Ok(_) => {
-                let stated = Step::Mise.decoded::<BTreeMap<String, String>>(within, Step::Mise.run(within, &server, &[]).await?.as_bytes())?;
+                let stated = Step::Mise.decoded::<BTreeMap<String, String>>(within, &Step::Mise.run(None, within, &server, &[]).await?)?;
                 Ok::<_, DerangError>(iter::chain(server.clone(), stated.into_iter().map(|(name, value)| (name.into(), value.into()))).collect())
             }
         };
@@ -329,8 +325,8 @@ impl Environment {
         Ok(Self { folder, root: marked.unwrap_or(caller).to_owned(), variables, path })
     }
 
-    fn find(&self, program: &'static str) -> Result<Utf8PathBuf, DerangError> {
-        let found = which::which_in(program, Some(&self.path), &self.folder).map_err(|source| Fault::Missing { program, folder: self.folder.clone(), source })?;
+    fn find(&self, name: &'static str) -> Result<Utf8PathBuf, DerangError> {
+        let found = which::which_in(name, Some(&self.path), &self.folder).map_err(|source| Fault::Missing { name, folder: self.folder.clone(), source: Some(source) })?;
         Ok(Utf8PathBuf::try_from(found)?)
     }
 
@@ -341,10 +337,10 @@ impl Environment {
             Err(error) => Err(error),
         };
         let found = env::split_paths(&self.path).map(|folder| present(folder.join(name))).find_map(Result::transpose).transpose()?;
-        Ok(Utf8PathBuf::try_from(found.ok_or_else(|| Fault::Unfound { name, folder: self.folder.clone() })?)?)
+        Ok(Utf8PathBuf::try_from(found.ok_or_else(|| Fault::Missing { name, folder: self.folder.clone(), source: None })?)?)
     }
 
-    async fn run(&self, step: Step, extra: &[&str]) -> Result<String, DerangError> { step.run(&self.folder, &self.variables, extra).await }
+    async fn run(&self, step: Step, extra: &[&str]) -> Result<String, DerangError> { step.run(None, &self.folder, &self.variables, extra).await }
 
     async fn adapter(&mut self, language: Language, address: Option<SocketAddr>, interpreter: Option<Utf8PathBuf>) -> Result<(Reach, Value), DerangError> {
         let piped = |program| Reach::Pipes { program, arguments: Vec::new() };
@@ -361,7 +357,7 @@ impl Environment {
                 };
                 self.variables.insert("ELECTRON_RUN_AS_NODE".into(), "1".into());
                 let bases = [self.folder.as_str(), self.root.as_str()];
-                let adapter = Step::Extendscript.spawned(self.find("node")?.as_os_str(), &self.folder, &self.variables, &bases).await?;
+                let adapter = Step::Extendscript.run(Some(&self.find("node")?), &self.folder, &self.variables, &bases).await?;
                 Reach::Pipes { program: helper.ok_or(Fault::Helper)?.into(), arguments: vec![adapter] }
             }
             (Language::Python | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift, Some(address)) => Reach::Address(address),
@@ -447,8 +443,8 @@ impl Environment {
             }
         });
         let Some(Named { name }) = pin!(declared.try_filter_map(|project| ready(Ok(project)))).try_next().await? else { return Ok(json!({})) };
-        let shown = Step::Project.run(&self.root, &self.variables, &[name.as_str()]).await?;
-        let Shown { targets: Targets { pytest } } = Step::Project.decoded(&self.root, shown.as_bytes())?;
+        let shown = Step::Project.run(None, &self.root, &self.variables, &[name.as_str()]).await?;
+        let Shown { targets: Targets { pytest } } = Step::Project.decoded(&self.root, &shown)?;
         let Some(Tested { options: Placed { cwd, env: Exported { environment } } }) = pytest else { return Ok(json!({})) };
         let venv = self.root.join(environment);
         let inherited = self.variables.get(OsStr::new("PATH")).into_iter().flat_map(env::split_paths);
@@ -500,15 +496,12 @@ impl Target {
 
     async fn debugpy(&self, environment: &Environment) -> Result<SocketAddr, DerangError> {
         const INJECTED: Duration = Duration::from_secs(10);
-        const INJECT: &str = include_str!("inject.py");
         if let Some(address) = self.served(false)? {
             return Ok(address);
         }
         let refused = |python: &Utf8Path, cause| DerangError::from(Fault::Debugpy { pid: self.pid, python: python.to_owned(), cause });
         let python = self.executable.as_deref().ok_or_else(|| refused(Utf8Path::new("python3"), Unreachable::Unread))?;
-        let probe = async |interpreter: &Utf8Path| {
-            Step::Probe.decoded::<Probed>(&environment.folder, Step::Probe.spawned(interpreter.as_os_str(), &environment.folder, &environment.variables, &[]).await?.as_bytes())
-        };
+        let probe = async |interpreter: &Utf8Path| Step::Probe.decoded::<Probed>(&environment.folder, &Step::Probe.run(Some(interpreter), &environment.folder, &environment.variables, &[]).await?);
         let Probed { version: (major, minor), site: _ } = probe(python).await?;
         let flagged =
             self.arguments.iter().tuple_windows().any(|(option, value)| option == "-X" && value == "disable-remote-debug") || self.arguments.iter().any(|option| option == "-Xdisable-remote-debug");
@@ -518,22 +511,22 @@ impl Target {
             (false, true) => return Err(refused(python, Unreachable::Disabled)),
             (false, false) => (),
         }
-        let Probed { version: _, site } = probe(Utf8Path::new(&Step::Python.run(&environment.root, &environment.variables, &[format!("{major}.{minor}").as_str()]).await?)).await?;
+        let Probed { version: _, site } = probe(Utf8Path::new(&Step::Python.run(None, &environment.root, &environment.variables, &[format!("{major}.{minor}").as_str()]).await?)).await?;
         let held = tempfile::Builder::new().prefix("derang-").tempdir_in(&self.environ.temporary)?;
         let folder = Utf8PathBuf::try_from(held.path().to_owned())?;
         let (script, answer) = (folder.join("inject.py"), folder.join("answer.sock"));
         let listener = UnixListener::bind(&answer)?;
         let arguments = json!({ "site": site, "host": LOOPBACK, "answer": answer });
-        fs_err::tokio::write(&script, [INJECT, &format!("answered({arguments})\n")].concat()).await?;
+        fs_err::tokio::write(&script, [include_str!("inject.py"), &format!("answered({arguments})\n")].concat()).await?;
         let remote = [python.as_str(), "-c", "import sys; sys.remote_exec(int(sys.argv[1]), sys.argv[2])", &self.pid.to_string(), script.as_str()];
-        Step::Remote.run(&environment.folder, &environment.variables, &remote).await?;
+        Step::Remote.run(None, &environment.folder, &environment.variables, &remote).await?;
         let answered = async {
             let (mut stream, _) = listener.accept().await?;
-            let mut bytes = Vec::new();
-            stream.read_to_end(&mut bytes).await.map(|_| bytes)
+            let mut text = String::new();
+            stream.read_to_string(&mut text).await.map(|_| text)
         };
-        let bytes = time::timeout(INJECTED, answered).await.map_err(|source| Retry::Injection { pid: self.pid, limit: INJECTED, source })??;
-        match Step::Remote.decoded(&folder, &bytes)? {
+        let text = time::timeout(INJECTED, answered).await.map_err(|source| Retry::Injection { pid: self.pid, limit: INJECTED, source })??;
+        match Step::Remote.decoded(&folder, &text)? {
             Injected::Listening(port) => Ok(SocketAddr::from((Ipv4Addr::LOCALHOST, port))),
             Injected::Listened => self.served(true)?.ok_or_else(|| refused(python, Unreachable::Unserved)),
             Injected::Refused(refusal) => Err(Fault::Injected { pid: self.pid, refusal }.into()),
@@ -572,16 +565,16 @@ impl Target {
 
 impl Adapter {
     pub(crate) async fn launched(launch: &Launch, caller: &Utf8Path, sources: &[Utf8PathBuf]) -> Result<(Self, Value), DerangError> {
-        let Launch { language, target, args, env, python, children, start: Start { cwd, stop_on_entry, settings, breakpoints: _, functions: _, exceptions: _, wait_seconds: _ } } = launch;
+        let Launch { language, target, args, env, python, children, start } = launch;
         let target = match target {
-            Launched::Test(test) => Launched::Test(cwd.as_deref().unwrap_or(caller).join(test).into_string()),
+            Launched::Test(test) => Launched::Test(start.cwd.as_deref().unwrap_or(caller).join(test).into_string()),
             Launched::Program(_) | Launched::Module(_) | Launched::Url(_) => target.clone(),
         };
         let program = match &target {
             Launched::Program(program) => Some(program),
             Launched::Module(_) | Launched::Test(_) | Launched::Url(_) => None,
         };
-        let mut environment = Environment::of(cwd.clone().or_else(|| program.and_then(|program| program.parent()).map(Utf8Path::to_owned)), caller).await?;
+        let mut environment = Environment::of(start.cwd.clone().or_else(|| program.and_then(|program| program.parent()).map(Utf8Path::to_owned)), caller).await?;
         if let Some(program) = program.filter(|_| language.profile().has(Feature::Built)) {
             environment.verified(program, args, sources).await?;
         }
@@ -596,7 +589,7 @@ impl Adapter {
             }
             (Language::Python, Launched::Module(module)) => (merged(json!({ "module": module, "program": null }), [debugpy]), python.clone()),
             (Language::Python, Launched::Program(script)) => (debugpy, Some(environment.interpreter(python.as_deref(), script).await?)),
-            (Language::Dotnet, Launched::Program(_)) => (json!({ "stopAtEntry": stop_on_entry, "stopOnEntry": null, "justMyCode": true, "console": "internalConsole" }), None),
+            (Language::Dotnet, Launched::Program(_)) => (json!({ "stopAtEntry": start.stop_on_entry, "stopOnEntry": null, "justMyCode": true, "console": "internalConsole" }), None),
             (Language::Cpp | Language::Rust | Language::Swift | Language::Extendscript, Launched::Program(_)) => (json!({}), None),
             (
                 language @ (Language::Javascript | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift | Language::Extendscript),
@@ -605,24 +598,29 @@ impl Adapter {
             | (language @ Language::Python, unlaunched @ Launched::Url(_)) => return Err(Retry::Unsupported { language: *language, target: unlaunched.into() }.into()),
         };
         let (reach, base) = environment.adapter(*language, None, interpreter).await?;
-        let launched = json!({ "request": "launch", "program": program, "args": args, "cwd": environment.folder, "env": env, "stopOnEntry": stop_on_entry });
-        Ok((Self { language: *language, reach, environment }, merged(launched, [base, specific, Value::Object(settings.clone())])))
+        let launched = json!({ "request": "launch", "program": program, "args": args, "cwd": environment.folder, "env": env, "stopOnEntry": start.stop_on_entry });
+        Ok((Self { language: *language, reach, environment }, merged(launched, [base, specific, Value::Object(start.settings.clone())])))
     }
 
     pub(crate) async fn attached(attach: &Attach, caller: &Utf8Path) -> Result<(Self, Value), DerangError> {
-        let Attach { language, target, start: Start { cwd, stop_on_entry, settings, breakpoints: _, functions: _, exceptions: _, wait_seconds: _ } } = attach;
-        let target = target.clone().read()?;
-        let folder = cwd.clone().or_else(|| match &target {
+        let Attach { language, target, start } = attach;
+        let target = match target {
+            Attached::Pid(pid) => Attached::Pid(Target::read(*pid)?),
+            Attached::Address(address) => Attached::Address(*address),
+            Attached::Websocket(websocket) => Attached::Websocket(websocket.clone()),
+            Attached::Specifier(specifier) => Attached::Specifier(specifier.clone()),
+        };
+        let folder = match &target {
             Attached::Pid(process) => process.folder.clone(),
             Attached::Address(_) | Attached::Websocket(_) | Attached::Specifier(_) => None,
-        });
-        let mut environment = Environment::of(folder, caller).await?;
-        let inspected = |address: SocketAddr| json!({ "continueOnAttach": !stop_on_entry, "address": address.ip().to_string(), "port": address.port() });
+        };
+        let mut environment = Environment::of(start.cwd.clone().or(folder), caller).await?;
+        let inspected = |address: SocketAddr| json!({ "continueOnAttach": !start.stop_on_entry, "address": address.ip().to_string(), "port": address.port() });
         let connected = |address: SocketAddr| json!({ "connect": { "host": address.ip().to_string(), "port": address.port() }, "justMyCode": false });
         let (address, specific) = match (language, &target) {
             (Language::Javascript, Attached::Pid(process)) => (None, inspected(process.inspector().await?)),
             (Language::Javascript, Attached::Address(address)) => (None, inspected(*address)),
-            (Language::Javascript, Attached::Websocket(websocket)) => (None, json!({ "continueOnAttach": !stop_on_entry, "websocketAddress": websocket })),
+            (Language::Javascript, Attached::Websocket(websocket)) => (None, json!({ "continueOnAttach": !start.stop_on_entry, "websocketAddress": websocket })),
             (Language::Python, Attached::Pid(process)) => {
                 let address = process.debugpy(&environment).await?;
                 (Some(address), connected(address))
@@ -633,8 +631,8 @@ impl Adapter {
                 (None, json!({ "processId": process.pid }))
             }
             (Language::Dotnet, Attached::Address(address)) => (Some(*address), json!({})),
-            (Language::Cpp | Language::Rust | Language::Swift, Attached::Pid(process)) => (None, json!({ "pid": process.pid, "stopOnEntry": stop_on_entry })),
-            (Language::Cpp | Language::Rust | Language::Swift, Attached::Address(address)) => (Some(*address), json!({ "stopOnEntry": stop_on_entry })),
+            (Language::Cpp | Language::Rust | Language::Swift, Attached::Pid(process)) => (None, json!({ "pid": process.pid, "stopOnEntry": start.stop_on_entry })),
+            (Language::Cpp | Language::Rust | Language::Swift, Attached::Address(address)) => (Some(*address), json!({ "stopOnEntry": start.stop_on_entry })),
             (Language::Extendscript, Attached::Specifier(specifier)) => (None, json!({ "specifier": specifier })),
             (language @ Language::Extendscript, unattached @ (Attached::Pid(_) | Attached::Address(_) | Attached::Websocket(_)))
             | (
@@ -643,7 +641,7 @@ impl Adapter {
             ) => return Err(Retry::Unsupported { language: *language, target: unattached.into() }.into()),
         };
         let (reach, base) = environment.adapter(*language, address, None).await?;
-        Ok((Self { language: *language, reach, environment }, merged(json!({ "request": "attach" }), [base, specific, Value::Object(settings.clone())])))
+        Ok((Self { language: *language, reach, environment }, merged(json!({ "request": "attach" }), [base, specific, Value::Object(start.settings.clone())])))
     }
 
     pub(crate) async fn outward(&self, file: &Utf8Path) -> Result<String, DerangError> {

@@ -31,7 +31,7 @@ use tracing_subscriber::layer::Identity;
 
 use crate::adapter::{CODE, Language, Step, Unreachable};
 use crate::session::{Capability, Stranded};
-use crate::tools::{Action, Derang, Lifecycle, Of, Read, Resume, Sessions};
+use crate::tools::{Action, Derang, Lifecycle, Of, Read, Resume};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -111,7 +111,7 @@ enum Retry {
     Undeclared { capability: Capability },
     #[error("{language} takes no {target}")]
     Unsupported { language: Language, target: &'static str },
-    #[error("initialized event absent after {} s", limit.as_secs())]
+    #[error("adapter session unconfigured after {} s", limit.as_secs())]
     Handshake { limit: Duration, source: Elapsed },
     #[error("process {pid} ran no Python in {} s, blocked in a call", limit.as_secs())]
     Injection { pid: u32, limit: Duration, source: Elapsed },
@@ -141,10 +141,8 @@ enum Fault {
     Exit { step: Step, folder: Utf8PathBuf, status: ExitStatus, stderr: String },
     #[error("{step} in {folder} printed undecodable output")]
     Decoded { step: Step, folder: Utf8PathBuf, source: serde_path_to_error::Error<serde_json::Error> },
-    #[error("{program} absent from the PATH of {folder}")]
-    Missing { program: &'static str, folder: Utf8PathBuf, source: which::Error },
     #[error("{name} absent from the PATH of {folder}")]
-    Unfound { name: &'static str, folder: Utf8PathBuf },
+    Missing { name: &'static str, folder: Utf8PathBuf, source: Option<which::Error> },
     #[error("{CODE} absent, whose Code Helper (Plugin) runs the ExtendScript adapter")]
     Helper,
     #[error("CoreCLR debugger pipe of process {pid} absent from {folder}")]
@@ -194,13 +192,13 @@ enum Serving {
 impl Remedy for DerangError {
     fn next(&self) -> Option<Next> {
         let called = match self {
-            Self::Session { asked: _, held: _ } => tools::followed(Derang::session_tool_attr, &Sessions { lifecycle: Lifecycle::List }),
-            Self::Exited { code: _ } | Self::Failed { source: _ } | Self::Detached => tools::followed(Derang::session_tool_attr, &Sessions { lifecycle: Lifecycle::Restart { session: None } }),
-            Self::Absent { part: _ } => tools::followed(Derang::read_tool_attr, &Read { session: None, of: Of::Frames { thread: None, start: None }, target: None }),
-            Self::Expired { reference: _ } => tools::followed(Derang::read_tool_attr, &Read { session: None, of: Of::Scopes { thread: None, frame: 0, scope: None }, target: None }),
-            Self::Died { stranded: _, source: _ } => tools::followed(Derang::read_tool_attr, &Read { session: None, of: Of::Output { since: 0 }, target: None }),
-            Self::Unpaused { waited: _ } => tools::followed(Derang::resume_tool_attr, &Resume { action: Action::Wait, session: None, thread: None, target: None, wait_seconds: None }),
-            Self::Running => tools::followed(Derang::resume_tool_attr, &Resume { action: Action::Pause, session: None, thread: None, target: None, wait_seconds: None }),
+            Self::Session { asked: _, held: _ } => tools::followed(Derang::session_tool_attr, &Lifecycle::List),
+            Self::Exited { code: _ } | Self::Failed { source: _ } | Self::Detached => tools::followed(Derang::session_tool_attr, &Lifecycle::Restart { .. }),
+            Self::Absent { part: _ } => tools::followed(Derang::read_tool_attr, &Read { of: Of::Frames { .. }, .. }),
+            Self::Expired { reference: _ } => tools::followed(Derang::read_tool_attr, &Read { of: Of::Scopes { .. }, .. }),
+            Self::Died { stranded: _, source: _ } => tools::followed(Derang::read_tool_attr, &Read { of: Of::Output { since: 0 }, .. }),
+            Self::Unpaused { waited: _ } => tools::followed(Derang::resume_tool_attr, &Resume { action: Action::Wait, .. }),
+            Self::Running => tools::followed(Derang::resume_tool_attr, &Resume { action: Action::Pause, .. }),
             Self::Retry(_) => return Some(Next::Retry),
             Self::Fault(_) | Self::File(_) | Self::Path(_) | Self::Joined(_) | Self::Processes(_) | Self::Sockets(_) => None,
         };
@@ -245,8 +243,9 @@ fn main() -> ExitCode {
             let settings = Settings {
                 instructions: Some(
                     concat!(
-                        "Answers of a stopped session carry the stop, its frames, and the locals of the first frame with source, or the locals that changed since the last stop in that frame, ",
-                        "and every answer leads with what any session did since the last call.",
+                        "Calls act on the target session, the last launched or attached, unless session names another; target names a program of the session, 0 the root and higher its children, ",
+                        "and defaults to the one that stopped, as thread defaults to its stopped thread. Answers of a stopped session carry the stop, its frames, and the locals of the first frame ",
+                        "with source, or the locals that changed since the last stop in that frame, and every answer leads with what any session did since the last call.",
                     )
                     .to_owned(),
                 ),
@@ -275,8 +274,6 @@ fn main() -> ExitCode {
 }
 
 mod adapter;
-mod breakpoints;
 mod dap;
-mod report;
 mod session;
 mod tools;
