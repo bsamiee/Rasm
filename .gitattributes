@@ -12,13 +12,13 @@
 *.hpp diff=cpp
 *.ixx diff=cpp
 *.metal diff=cpp
+*.mm diff=cpp
 *.cs diff=csharp
 *.css diff=css
 *.html diff=html
 *.java diff=java
 *.m diff=objc
 *.md diff=markdown
-*.mm diff=objc
 *.py diff=python
 *.rs diff=rust
 *.swift diff=swift
