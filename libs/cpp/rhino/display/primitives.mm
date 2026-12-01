@@ -1088,7 +1088,8 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
                  state,
                  primitive,
                  pipeline,
-                 ON_4fRect{static_cast<float>(at.x - half_width), static_cast<float>(at.y - half_height), static_cast<float>(at.x + half_width), static_cast<float>(at.y + half_height)});
+                 ON_4fRect{static_cast<float>(at.x - half_width), static_cast<float>(at.y - half_height), static_cast<float>(at.x + half_width), static_cast<float>(at.y + half_height)},
+                 look);
         }
         return;
     case RasmRhinoPrimitiveKindObject: {

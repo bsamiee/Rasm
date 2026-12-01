@@ -153,14 +153,15 @@ auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Candidate& can
     write(pipeline, run, candidate.at, candidate.angle, look);
 }
 
-auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle) -> void {
+auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
     const RasmRhinoImage& image = list.rows.primitives[primitive].data.image;
     const ON_4iRect pixels = pixels_of(rectangle);
     const RasmRhinoViewportRectangle destination{.left = pixels.left, .top = pixels.top, .width = pixels.Width(), .height = pixels.Height()};
-    if (image.svg.count != 0U) {
-        paint(list.images.try_emplace(key_of(image.svg), Svg{.text = text_of(list.rows, image.svg), .rasters = {}}).first->second, pipeline, destination);
-    } else if (const std::expected<std::reference_wrapper<Image>, Refusal> found = state.images.find(image.image)) {
-        paint(found->get(), pipeline, destination);
+    const std::expected<void, Refusal> drawn = image.svg.count != 0U
+                                                   ? draw(list.images.try_emplace(key_of(image.svg), Svg{.text = text_of(list.rows, image.svg), .rasters = {}}).first->second, pipeline, destination)
+                                                   : state.images.find(image.image).and_then([&](Image& found) { return draw(found, pipeline, destination); });
+    if (!drawn) {
+        outline(pipeline, rectangle, look);
     }
 }
 
