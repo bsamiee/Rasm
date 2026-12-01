@@ -8,9 +8,6 @@ self-hosted-runner:
     labels: [self-hosted, unreal, ubuntu-slim, ubuntu-26.04, xcode-27, windows-2025]
     strict-labels: true
 
-shellcheck:
-    rcfile: .config/shellcheckrc
-
 update:
     freeze: true
 

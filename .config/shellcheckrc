@@ -1,5 +1,0 @@
-# --- [SHELLCHECK] -----------------------------------------------------------------------
-
-enable=all
-external-sources=true
-shell=bash
