@@ -200,6 +200,34 @@ steps {
     }
   }
   ["tombi-format"] = (Builtins.tombi_format) { depends = "tombi" }
+  ["vcpkg"] {
+    glob = "**/vcpkg.json"
+    local formatted =
+      #"dir="$(mktemp -d)" && trap 'rm -rf "$dir"' EXIT && cp "$1" "$dir/vcpkg.json" && vcpkg format-manifest "$dir/vcpkg.json" >&2 && cat "$dir/vcpkg.json""#
+    check_diff = new CommandSpec {
+      command = new Command {
+        argv =
+          List(
+            "hk",
+            "util",
+            "format-diff",
+            "--no-stdin",
+            "{{files}}",
+            "--",
+            "sh",
+            "-c",
+            formatted,
+            "sh",
+            "{}",
+          )
+      }
+      effect = "read"
+    }
+    fix = new CommandSpec {
+      command = new Command { argv = List("vcpkg", "format-manifest", "{{files}}") }
+      effect = "write"
+    }
+  }
   ["vulture"] {
     glob = "**/*.py"
     workspace_indicator = "pyproject.toml"
