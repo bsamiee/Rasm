@@ -4,7 +4,7 @@ import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Layer, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef } from 'effect';
 import type { Installation } from '#/application/installation';
 import { Instance } from '#/application/instance';
-import { AutomationServer } from '#/client';
+import { AutomationClient } from '#/client';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,7 +38,7 @@ const Location = Schema.String.pipe(
 
 class Installed extends Context.Service<Installed>()('@rasm/macos-automation/application/installed', {
     make: Effect.fnUntraced(function* <E, R>(lister: Lister<E, R>) {
-        const server = yield* AutomationServer;
+        const server = yield* AutomationClient;
         const installations = Effect.map(SubscriptionRef.get(server.installed), Struct.get('installations'));
         const list = Effect.gen(function* () {
             const installed = yield* installations;
@@ -93,9 +93,9 @@ class Installed extends Context.Service<Installed>()('@rasm/macos-automation/app
 
 const byBundle = Function.memoize((rows: readonly Entry[]) => Record.fromIterableBy(rows, (row) => row.url.href));
 const instancesOf = (rows: readonly Instance[], holder: { readonly attaches: (instance: Instance) => boolean }) => (row: Pick<Entry, 'url' | 'identifier'>) => {
-    const [own, apart] = Array.partition(Option.getOrElse(Record.get(byIdentifier(rows), row.identifier), Array.empty), (each) => (each.url.href === row.url.href ? Result.succeed(each) : Result.fail(each)));
-    const [held, foreign] = Array.partition(apart, (each) => (holder.attaches(each) ? Result.succeed(each) : Result.fail(each)));
-    return { meant: Array.isReadonlyArrayNonEmpty(own) ? own : held, apart: foreign };
+    const [own, elsewhere] = Array.partition(Option.getOrElse(Record.get(byIdentifier(rows), row.identifier), Array.empty), (each) => (each.url.href === row.url.href ? Result.succeed(each) : Result.fail(each)));
+    const [held, foreign] = Array.partition(elsewhere, (each) => (holder.attaches(each) ? Result.succeed(each) : Result.fail(each)));
+    return { matched: Array.isReadonlyArrayNonEmpty(own) ? own : held, foreign };
 };
 const lookup = Effect.fnUntraced(function* <E>(rows: readonly Entry[], query: string, further: Effect.Effect<readonly Entry[], E>) {
     const named = (held: readonly Entry[]) => held.filter((row) => Array.containsWith(Unmatched.named)([row.name, row.product, row.identifier, ...row.aliases, row.url.href], query));

@@ -4,13 +4,13 @@ import { Target } from '@rasm/application-tools/target';
 import type { InstalledProduct } from '@rasm/creative-cloud-installation/registry.node';
 import { readPreferences } from '@rasm/illustrator/preferences/preferences.node';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationServer } from '@rasm/macos-automation/client';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { Endpoint, Upstream } from '@rasm/mcp/upstream';
 import { run } from '@rasm/process';
 import { Unmatched } from '@rasm/search/unmatched';
 import { UXP_HOSTS } from '@rasm/uxp/manifest';
-import { Array, Data, Effect, Equivalence, FileSystem, Function, Glob, Option, Order, Path, Predicate, Record, Result, Schema, Stream, SubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Data, Duration, Effect, Equivalence, FileSystem, Function, Glob, Option, Order, Path, Predicate, Record, Result, Schema, Stream, SubscriptionRef, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 import { Host, NetAddress } from 'effect/net';
 import { Applications } from '#/applications';
@@ -111,15 +111,16 @@ const Native = {
     instruction: `A running application's own MCP server adds its tools under its prefix, one of ${Report.format.list(Record.values(NATIVE).map(({ prefix }) => prefix))}.`,
     upstreams: Stream.unwrap(
         Effect.gen(function* () {
-            const [{ installed }, server] = yield* Effect.all([Applications, AutomationServer]);
+            const [{ installed }, server] = yield* Effect.all([Applications, AutomationClient]);
             const proxy = ([row, entry]: readonly [InstalledProduct, NativeServer]) => {
                 const { settings, token } = readStore(row, entry);
                 const ports = (instances: readonly Instance[]) => Result.transposeMapOption(Array.findFirst(instances, Instance.runs(row)), ({ listeningPorts }) => listeningPorts);
                 const port = (open: Option.Option<readonly number[]>, stated: Pick<NativeServer, 'ports'>) => Option.flatMap(open, (held) => Array.head(Array.intersection(stated.ports, held)));
-                const early = ToolCall.use(({ returnEarly }) => Target.blocking(row).pipe(Effect.provideService(AutomationServer, server), Effect.flatMap(returnEarly)));
+                const early = ToolCall.use(({ returnEarly }) => Target.blocking(row.name, Array.findFirst(Instance.runs(row))).pipe(Effect.provideService(AutomationClient, server), Effect.flatMap(returnEarly)));
                 return Upstream.fromHttp({
                     peer: Endpoint.make({ application: row.url, path: entry.path }),
                     prefix: entry.prefix,
+                    refresh: Duration.seconds(30),
                     endpoint: Effect.gen(function* () {
                         const [instances, stated] = yield* Effect.all([SubscriptionRef.get(server.running), settings]);
                         const open = yield* Effect.fromResult(ports(instances));

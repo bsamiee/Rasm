@@ -3,10 +3,10 @@ import { Format } from '@rasm/format';
 import { type Entry, Installed } from '@rasm/macos-automation/application/installed';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
-import { AutomationServer } from '@rasm/macos-automation/client';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
-import { setting } from '@rasm/mcp/cli';
+import { Count, setting } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { Array, Cause, Context, DateTime, Duration, Effect, Equal, Match, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple } from 'effect';
@@ -22,10 +22,10 @@ const LIMIT = 6;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Side = setting('longest-side', Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Int.check(Schema.isGreaterThan(0)))), Flag.withDefault(1568), 'Longest side in pixels of each image a view returns');
+const Side = setting('longest-side', Count, Flag.withDefault(1568), 'Longest side in pixels of each image a view returns');
 const tool = Tool.make('view', {
     description:
-        "Shows the target as images: its front window, every window, one container or control, a document, an object, or a pixel rectangle of a window image enlarged, and with seconds the key frames of a recording, each naming the step or event it follows. Each image line names the window it shows and the pixel size of the image. A point an act step takes counts pixels of one window's whole image, which a crop, a view of one element, a failed view, and a cropped key frame leave in place, and marks draws the references a pointer step takes in place of a point. A changed rectangle of a key frame counts pixels of the first key frame, and of takes it to show that part at screen resolution. Calls on one handle answer in order",
+        'Shows the target as images: front window, every window, one container or control, a document, an object, or an enlarged pixel rectangle of a window image; with seconds, key frames of a recording, each naming the step or event before it. Image lines name their window and pixel size. Act points count pixels of the last whole window image, and crops, element views, failed views, and cropped key frames keep it in place; marks draws each reference a pointer step takes. Changed rectangles of key frames count pixels of the first key frame, and of shows one at screen resolution',
     parameters: Schema.Struct({
         of: Schema.optionalKey(
             Schema.Union([
@@ -72,7 +72,7 @@ const bounds = (listed: ReturnType<typeof windows>): Record.ReadonlyRecord<strin
 const captions = (state: Instance['state']) =>
     Record.fromIterableWith(windows(state), ({ number, container, kind = 'window', title, frame: [origin] }) => [
         `${number}`,
-        container === undefined && title === undefined ? ['untitled', ...Outline.caption(kind), 'at', Address.print('region')({ _tag: 'point', value: origin })] : Outline.caption(kind, container, title),
+        container === undefined && title === undefined ? ['untitled', ...Outline.caption(kind), 'at', Address.formatFact('region')({ _tag: 'point', value: origin })] : Outline.caption(kind, container, title),
     ]);
 const front = (state: Instance['state']) => {
     const shown = windows(state).filter((window) => window.presented && window.kind !== 'menu');
@@ -87,18 +87,18 @@ const point = (viewed: (typeof Viewed)['Service'], { instance, state, window }: 
     const token = Option.flatMap(window, (node) => node.token);
     const refresh = (value: string) => new Cause.NoSuchElementError(Report.text(new Report({ rows: [new Row({ head: [Option.getOrElse(token, () => 'pixels')], value })], next: new Call({ tool: tool.name, given: Record.getSomes({ of: token }) }) })));
     const placed: Result.Result<(typeof Viewed)['Service'][string], Error> = Array.match(held, {
-        onEmpty: () => Result.fail(refresh('no image held of a shown window')),
+        onEmpty: () => Result.fail(refresh('no image of shown window')),
         onNonEmpty: (several) => (Predicate.isTupleOf(several, 1) ? Result.succeed(several[0]) : Result.fail(new Cause.IllegalArgumentError(Report.text(Report.of({ in: 'required', images: several.map(Struct.get('named')) }))))),
     });
     const current = Result.filterOrFail(
         placed,
         ({ bounds: captured, moved }) => !moved && !Record.some(captured, (frame, number) => !Equal.equals(frame, live[number])),
-        () => refresh('window geometry changed. Take a new image'),
+        () => refresh('window moved since image'),
     );
     return ([x, y]: readonly [x: number, y: number], to: 'pixel' | 'corner' = 'pixel') =>
         Result.flatMap(current, ({ named, frame: [[left, top], [across, down]], width, height, windows: shown }) => {
             const within = x >= 0 && y >= 0 && width > 0 && height > 0 && (to === 'corner' ? x <= width && y <= height : x < width && y < height);
-            return within ? Result.succeed({ at: Tuple.make(left + (x * across) / width, top + (y * down) / height), windows: shown }) : Result.fail(ApplicationFailure.of('unplaced', `${x},${y}`, [named, Address.print('region')({ _tag: 'size', value: Tuple.make(width, height) })]));
+            return within ? Result.succeed({ at: Tuple.make(left + (x * across) / width, top + (y * down) / height), windows: shown }) : Result.fail(ApplicationFailure.of('unplaced', `${x},${y}`, [named, Address.formatFact('region')({ _tag: 'size', value: Tuple.make(width, height) })]));
         });
 };
 const frames = ({ instance, state, before = state }: Pick<Instance, 'instance' | 'state'> & { readonly before?: Instance['state'] }, source: Capture['source'], taken: readonly (typeof Capture.Frame.Type)[], crop: readonly string[] = []) => {
@@ -116,7 +116,7 @@ const frames = ({ instance, state, before = state }: Pick<Instance, 'instance' |
         const changed = Option.zipWith(first, Option.fromUndefinedOr(frame.changed), ({ frame: [[x, y], [across, down]], width, height }, [[left, top], [wide, high]]) => [((left - x) * width) / across, ((top - y) * height) / down, (wide * width) / across, (high * height) / down].map(Math.round).join(','));
         const facts = [
             ...beside.map(Array.join(' ')),
-            Address.print('region')({ _tag: 'size', value: Tuple.make(frame.width, frame.height) }),
+            Address.formatFact('region')({ _tag: 'size', value: Tuple.make(frame.width, frame.height) }),
             ...Option.toArray(elapsed).map((span) => (index === 0 ? 'start' : Report.format.duration(span))),
             ...(Array.isReadonlyArrayEmpty(follows) ? [] : [`after ${Report.format.list(follows)}`]),
             ...Option.toArray(changed).map((rectangle) => `changed [${rectangle}]`),
@@ -138,7 +138,7 @@ const present = Effect.fnUntraced(function* (drawn: readonly { readonly line: Ro
     return drawn.map(({ line }) => line);
 });
 const capture = Effect.fnUntraced(function* (snapshot: Pick<Instance, 'instance' | 'state' | 'name' | 'identifier'>, source: Capture['source'], mode: (instance: Instance['instance']) => Capture['mode'], crop: readonly string[] = []) {
-    const [server, side] = yield* Effect.all([AutomationServer, Side]);
+    const [server, side] = yield* Effect.all([AutomationClient, Side]);
     const { instance, name = snapshot.identifier } = snapshot;
     const asked = mode(instance);
     const read = yield* server.capture({ instance, source, longestSide: Option.some(side), mode: asked });
@@ -176,7 +176,7 @@ const element = Effect.fnUntraced(function* (target: Effect.Success<typeof Targe
     return [...drawn.flat(), ...outline.flat().map((line) => ({ line }))];
 });
 const document = Effect.fnUntraced(function* (id: string, mode: Parameters<typeof capture>[2]) {
-    const { running } = yield* AutomationServer;
+    const { running } = yield* AutomationClient;
     const showing = Array.filterMap(yield* SubscriptionRef.get(running), (each) => {
         const numbers = windows(each.state).flatMap((shown) => (shown.document === id ? [shown.number] : []));
         return Array.isReadonlyArrayNonEmpty(numbers) ? Result.succeed({ each, numbers }) : Result.failVoid;
@@ -218,10 +218,10 @@ const View = {
             Match.when(
                 'object',
                 Effect.fnUntraced(function* () {
-                    const [{ row }, render, server, side, held] = yield* Effect.all([target, Render, AutomationServer, Side, named]);
+                    const [{ row }, render, server, side, held] = yield* Effect.all([target, Render, AutomationClient, Side, named]);
                     const { image, title } = yield* render(row, held);
                     const { png, width, height } = yield* server.scale({ image, longestSide: side });
-                    return [{ line: new Row({ head: ['object', Format.quoted(title)], facts: [Address.print('region')({ _tag: 'size', value: Tuple.make(width, height) })] }), frame: { png } }];
+                    return [{ line: new Row({ head: ['object', Format.quoted(title)], facts: [Address.formatFact('region')({ _tag: 'size', value: Tuple.make(width, height) })] }), frame: { png } }];
                 }),
             ),
             Match.when(Predicate.isString, (at) => Effect.flatMap(Effect.all([target, read]), ([aim, held]) => element(aim, held, at, mode))),

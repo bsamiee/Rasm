@@ -3,7 +3,7 @@ import { Catalog } from '@rasm/database/catalog';
 import { Column } from '@rasm/database/column';
 import { Relation } from '@rasm/database/relation';
 import { sqliteNodeEngine } from '@rasm/database/sqlite-node';
-import { Array, Cause, Context, Effect, Exit, type Fiber, type FiberSet, Function, Layer, Option, RcMap, Record, Redacted, Ref, Result, Schema, SchemaGetter, Stream, Struct, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Cause, Context, Effect, Exit, type Fiber, type FiberSet, Function, Layer, Option, RcMap, Record, Redacted, Ref, Schema, Stream, Struct, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Jwk } from 'effect/jose';
 import { SqlClient } from 'effect/sql';
@@ -22,7 +22,7 @@ interface HandleState {
     readonly blocks: readonly McpSchema.ContentBlock[];
     readonly calls: number;
     readonly polls: number;
-    readonly answering: number;
+    readonly inProgress: number;
     readonly running: readonly { readonly call: number; readonly tool: string; readonly fiber: Fiber.Fiber<McpSchema.CallToolResult | McpSchema.InputRequired, McpSchema.InternalError>; readonly ends: Stream.Stream<string> }[];
 }
 
@@ -37,36 +37,11 @@ const HandleRecord = Schema.Struct({
     calls: Schema.Int,
     running: Schema.Array(Schema.Struct({ call: Schema.Int, tool: Schema.String })),
 });
-const Standing = Schema.TaggedUnion({ Waiting: { key: Schema.String }, Settled: { key: Schema.String } });
-const Earlier = Schema.Struct({
-    ...Struct.pick(HandleRecord.fields, ['state', 'dropped', 'calls']),
-    entries: Schema.Array(Schema.Struct({ ...Struct.pick(Notice.fields, ['sequence', 'text']), standing: Schema.optionalKey(Standing), delivers: Schema.optionalKey(Schema.Json) })),
-    ended: Schema.Array(Schema.Struct({ ...HandleRecord.fields.running.value.fields, result: McpSchema.CallToolResult })),
-}).pipe(
-    Schema.decodeTo(HandleRecord, {
-        decode: SchemaGetter.transform(({ entries, ended, ...kept }) => {
-            const last = Option.match(Array.last(entries), { onNone: () => 0, onSome: Struct.get('sequence') });
-            const items = Array.reduce(entries, Array.empty<(typeof HandlesApi.Rows.Type)['items'][number]>(), (held, { text, standing }) =>
-                UndefinedOr.match(standing, { onUndefined: () => held, onDefined: (mark) => [...Array.filter(held, (item) => item.key !== mark.key), ...Standing.match({ Waiting: ({ key }) => [{ key, text }], Settled: () => [] })(mark)] }),
-            );
-            return {
-                ...kept,
-                notices: [
-                    ...Array.map(entries, ({ sequence, text, delivers }) => ({ sequence, text, push: delivers !== undefined, wake: false })),
-                    ...Array.map(ended, ({ call, tool, result }) => ({ sequence: last, text: [`finished: call ${call} ${tool}`, ...Array.filterMap(result.content, (block) => (block.type === 'text' ? Result.succeed(block.text) : Result.failVoid))].join(' '), push: true, wake: false })),
-                ],
-                handed: [],
-                rows: { revision: items.length, items },
-                running: [],
-            };
-        }),
-        encode: SchemaGetter.forbiddenEncoding,
-    }),
-);
 const STORED = [...Struct.keys(HandleRecord.fields), 'pending'] as const;
+const COPIED = Struct.keys(Struct.omit(HandleRecord.fields, ['state', 'running']));
 const tables = {
     servers: Relation.make('servers', { scheme: Schema.String, sequence: Schema.Int, secret: Schema.fromJsonString(Jwk.SecretJwk) }, { key: ['scheme'], withoutRowid: true }),
-    handles: Relation.make('handles', { handle: Column.Uuid, body: Schema.fromJsonString(HandleRecord) }, { key: ['handle'], withoutRowid: true, retired: ['touched'], documents: { body: [Schema.fromJsonString(Earlier)] } }),
+    handles: Relation.make('handles', { handle: Column.Uuid, body: Schema.fromJsonString(HandleRecord) }, { key: ['handle'], withoutRowid: true, retired: ['touched'] }),
 };
 const catalog = Catalog.make({ tables: [tables.servers, tables.handles] });
 
@@ -84,7 +59,7 @@ const callResult = (exit: Exit.Exit<McpSchema.CallToolResult | McpSchema.InputRe
 const encodeHandle = (handle: string, slot: HandleState, registry: Record.ReadonlyRecord<string, (state: Context.Context<never>) => Effect.Effect<Schema.Json>>) =>
     Effect.map(Effect.all(Record.map(registry, Function.apply(slot.state))), (state) => ({
         handle,
-        body: { state: { ...slot.pending, ...state }, dropped: slot.dropped, notices: slot.notices, handed: slot.handed, rows: slot.rows, calls: slot.calls, running: Array.map(slot.running, ({ call, tool }) => ({ call, tool })) },
+        body: { ...Struct.pick(slot, COPIED), state: { ...slot.pending, ...state }, running: Array.map(slot.running, Struct.pick(['call', 'tool'])) },
     }));
 
 const openStore = Effect.fnUntraced(function* ({
@@ -106,11 +81,11 @@ const openStore = Effect.fnUntraced(function* ({
     const counted = Option.match(Array.head(servers), { onNone: () => 0, onSome: Struct.get('sequence') });
     yield* Effect.provideContext(Relation.upsert(tables.servers, [{ scheme, sequence: counted, secret: Redacted.value(secret) }]), context);
     const sequence = yield* TxRef.make(counted);
-    const cut = yield* Effect.forEach(
+    const interrupted = yield* Effect.forEach(
         stored,
         Effect.fnUntraced(function* ({ handle, body }: (typeof stored)[number]) {
             const { row } = yield* RcMap.get(handles, handle);
-            yield* TxSubscriptionRef.update(row, (slot) => ({ ...slot, pending: body.state, dropped: body.dropped, notices: body.notices, handed: body.handed, rows: body.rows, calls: body.calls }));
+            yield* TxSubscriptionRef.update(row, (slot) => ({ ...slot, ...Struct.pick(body, COPIED), pending: body.state }));
             return Array.map(body.running, (each) => ({ ...each, row }));
         }, Effect.scoped),
     );
@@ -151,7 +126,7 @@ const openStore = Effect.fnUntraced(function* ({
         Stream.runForEach(() => flush(false)),
         Effect.forkScoped,
     );
-    return { secret, sequence, cut: Array.flatten(cut) };
+    return { secret, sequence, interrupted: Array.flatten(interrupted) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

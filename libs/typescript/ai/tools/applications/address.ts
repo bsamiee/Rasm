@@ -1,14 +1,14 @@
 import { Report } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
 import type { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationServer } from '@rasm/macos-automation/client';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import { InterfaceDescription, type Source as DescriptionSource } from '@rasm/macos-automation/interface/description';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { Handle } from '@rasm/mcp/server';
 import { Unmatched } from '@rasm/search/unmatched';
-import { Array, Context, DateTime, Effect, Function, HashMap, HashSet, Match, Option, Order, Predicate, pipe, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Context, DateTime, Effect, Function, HashMap, HashSet, Match, Option, Order, Predicate, pipe, Record, Result, Schema, String, Struct } from 'effect';
 import type { Target } from '#/target';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -45,9 +45,8 @@ const At = Schema.NonEmptyString.annotate({
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Held = Context.Reference<Option.Option<Address>>('@rasm/application-tools/address/Held', { defaultValue: Option.none });
+const Last = Context.Reference<Option.Option<Address>>('@rasm/application-tools/address/Last', { defaultValue: Option.none });
 const Source = Context.Reference<(row: Current['row']) => Effect.Effect<Option.Option<Pick<DescriptionSource<Error>, 'describe' | 'operate'>>, Error>>('@rasm/application-tools/address/Source', { defaultValue: () => () => Effect.succeedNone });
-const Toolbar = Context.Reference<(row: Current['row']) => Effect.Effect<Parameters<typeof InterfaceDescription.fold>[1], Error>>('@rasm/application-tools/address/Toolbar', { defaultValue: () => () => Effect.succeed({ tools: HashMap.empty(), toolbar: [] }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -66,13 +65,13 @@ const trace = (above: readonly string[], name: Option.Option<string>) => ({ abov
 const parse = (at: string) => Option.map(Option.fromNullishOr(REFERENCE.exec(at)?.groups?.['ref']), Number);
 const measure = (values: readonly number[], by: string) => values.map((each) => Report.format.count(each)).join(by);
 const refer = (kind: string, ref: typeof Element.Ref.Type) => `@${kind.charAt(0)}${ref}`;
-const print =
+const formatFact =
     (kind: (typeof Element.cases.control.Type)['kind']) =>
     (value: typeof Element.Fact.Type | typeof Element.Value.Type): string =>
         Match.value(value).pipe(
-            Match.when(Match.boolean, (on) => print(kind)({ _tag: 'bool', value: on })),
-            Match.when(Match.number, (amount) => print(kind)({ _tag: Number.isInteger(amount) ? 'integer' : 'real', value: amount })),
-            Match.when(Match.string, (text) => print(kind)({ _tag: 'text', value: text })),
+            Match.when(Match.boolean, (on) => formatFact(kind)({ _tag: 'bool', value: on })),
+            Match.when(Match.number, (amount) => formatFact(kind)({ _tag: Number.isInteger(amount) ? 'integer' : 'real', value: amount })),
+            Match.when(Match.string, (text) => formatFact(kind)({ _tag: 'text', value: text })),
             Match.tagsExhaustive({
                 bool: (fact) => (fact.value ? 'on' : 'off'),
                 integer: (fact) => (kind === 'toggle' ? ((['off', 'on', 'mixed'] as const)[fact.value] ?? `${fact.value}`) : `${fact.value}`),
@@ -87,8 +86,8 @@ const print =
                 range: ({ location, length }) => `${location}+${length}`,
                 element: ({ id }) => `element ${id}`,
                 refused: ({ error }) => `unread, AXError ${error}`,
-                list: ({ values }) => `[${values.map(print(kind)).join(', ')}]`,
-                record: ({ fields }) => `{${Record.collect(fields, (field, each) => `${field}: ${print(kind)(each)}`).join(', ')}}`,
+                list: ({ values }) => `[${values.map(formatFact(kind)).join(', ')}]`,
+                record: ({ fields }) => `{${Record.collect(fields, (field, each) => `${field}: ${formatFact(kind)(each)}`).join(', ')}}`,
             }),
         );
 const segment = (text: string) =>
@@ -108,16 +107,11 @@ const split = (at: string) => {
         descends: (above: readonly string[]) => Array.isReadonlyArrayEmpty(above.reduce((left, held) => (Option.exists(Array.head(left), (test) => test(held)) ? Array.drop(left, 1) : left), tests)),
     };
 };
-const sift = (elements: readonly Element[], place: (held: Container, nested: () => readonly Element[], keep: (adopted: readonly Element[]) => readonly Element[]) => readonly Element[]): readonly Element[] =>
-    elements.filter(isContainer).flatMap((held) => {
-        const nested = () => sift(held.children, place);
-        return place(held, nested, (adopted) => [{ ...held, children: [...held.children.filter(Predicate.not(isContainer)), ...nested(), ...adopted] }]);
-    });
 const flatten = (elements: readonly Element[], above: readonly string[], containers: readonly Container[]): readonly Extract<Node, { readonly live: true }>[] =>
     elements.flatMap((element) => {
         const { kind, named, value } = Element.match(element, {
             container: (held) => ({ kind: held.kind, named: held.title, value: Option.none<string>() }),
-            control: (held) => (held.kind === 'label' && Predicate.isTagged(held.value, 'text') ? { kind: held.kind, named: held.value.value, value: Option.none<string>() } : { kind: held.kind, named: held.label?.text, value: Option.map(Option.fromUndefinedOr(held.value), print(held.kind)) }),
+            control: (held) => (held.kind === 'label' && Predicate.isTagged(held.value, 'text') ? { kind: held.kind, named: held.value.value, value: Option.none<string>() } : { kind: held.kind, named: held.label?.text, value: Option.map(Option.fromUndefinedOr(held.value), formatFact(held.kind)) }),
             option: (held) => ({ kind: held._tag, named: held.label, value: Option.none<string>() }),
         });
         const traced = trace(element._tag === 'control' ? [...above, ...Array.fromNullishOr(element.section)] : above, label(named));
@@ -161,7 +155,7 @@ const remember = Function.memoize((read: Address) => {
             { ...traced, live: false, element: container, containers: [container], token: traced.path, value: Option.none() },
             ...controls.map(([at, control]) => {
                 const named = trace([...traced.above, ...Option.toArray(title), ...lineage(entry.controls, control.parent, HashSet.make(at)), ...Option.toArray(control.section)], Option.flatMap(Option.map(control.label, Struct.get('text')), label));
-                return { ...named, live: false as const, element: { ...control, _tag: 'control' as const, locator: at }, containers: [container] as const, token: Option.zipRight(named.name, named.path), value: Option.map(control.value, print(control.kind)) };
+                return { ...named, live: false as const, element: { ...control, _tag: 'control' as const, locator: at }, containers: [container] as const, token: Option.zipRight(named.name, named.path), value: Option.map(control.value, formatFact(control.kind)) };
             }),
         ];
     });
@@ -186,7 +180,8 @@ const list = (read: Address) => walk(read).nodes;
 const recall = (read: Address, within?: string): readonly Node[] => (within === undefined ? remember(read).nodes : Option.getOrElse(Record.get(remember(read).under, within), Array.empty<Node>));
 const route = (read: Address, ref: typeof Element.Ref.Type) => Record.get(read.routes, `${ref}`);
 const narrow = (read: Address, elements: readonly Element[]): Address => ({ ...read, model: { ...read.model, elements }, left: HashMap.empty() });
-const intern = (instance: Instance['instance'], node: Node) => Effect.flatMap(node.live ? Effect.succeed([node.element.ref]) : AutomationServer.use((server) => server.intern({ instance, locators: [node.element.locator] })), (refs) => Effect.fromOption(Array.head(refs)));
+const intern = (instance: Instance['instance'], node: Node) =>
+    node.live ? Effect.succeed(node.element.ref) : AutomationClient.use((server) => server.intern({ instance, locators: [node.element.locator] })).pipe(Effect.flatMap((refs) => Effect.fromOption(Array.head(refs), () => new Cause.NoSuchElementError(`locator ${node.element.locator}: no reference interned`))));
 const caption = (kind: Container['kind'], title: Option.Option<string>, ref: Option.Option<number>) => [...Option.toArray(Option.map(ref, (held) => refer(kind, held))), String.noCase()(kind), ...Option.toArray(Option.map(title, Format.quoted))].join(' ');
 const show = (read: Address, locator: string) =>
     Option.toArray(Record.get(walk(read).located, locator))
@@ -283,24 +278,20 @@ const open = (read: Address, wanted: Node): Result.Result<readonly Node[], Appli
     );
 };
 const resolve = (read: Address, at: string): ReturnType<typeof seek> => {
-    const shown = () => seek(read, at, Option.none());
-    const recalled = () => seek(read, at, Option.some(remember(read)));
-    if (Option.isSome(parse(at))) {
-        return Result.orElse(shown(), recalled);
-    }
-    const remembered = remember(read);
-    return Option.match(Record.get(remembered.paths, at), {
-        onNone: () => Result.orElse(shown(), recalled),
-        onSome: (known) => {
+    const either = () => Result.orElse(seek(read, at, Option.none()), () => seek(read, at, Option.some(remember(read))));
+    const known = Option.isSome(parse(at)) ? Option.none<Node>() : Record.get(remember(read).paths, at);
+    return Option.match(known, {
+        onNone: either,
+        onSome: (found) => {
             const live = walk(read).nodes.filter(({ path }) => Option.exists(path, (title) => Unmatched.named(title, at)));
             if (Predicate.isTupleOf(live, 1)) {
                 return Result.succeed(live[0]);
             }
-            if (known.live || !Option.contains(known.path, at) || Result.isSuccess(open(read, known))) {
-                return Result.succeed(known);
+            if (found.live || !Option.contains(found.path, at) || Result.isSuccess(open(read, found))) {
+                return Result.succeed(found);
             }
-            const reachable = remembered.nodes.filter((node) => Option.contains(node.path, at) && Result.isSuccess(open(read, node)));
-            return Result.succeed(Predicate.isTupleOf(reachable, 1) ? reachable[0] : known);
+            const reachable = remember(read).nodes.filter((node) => Option.contains(node.path, at) && Result.isSuccess(open(read, node)));
+            return Result.succeed(Predicate.isTupleOf(reachable, 1) ? reachable[0] : found);
         },
     });
 };
@@ -317,9 +308,15 @@ const settle = (before: Address, stated: typeof Element.Model.Type, cause: typeo
     const adopt = (ref: number) => (Option.contains(host, ref) ? rooted.filter((root) => Option.isNone(held(root.ref))).map(graft) : []);
     const graft = (version: Container): Container => ({
         ...version,
-        children: [...version.children.filter((child) => !isContainer(child) || HashMap.has(fresh, child.ref)).map((child) => (isContainer(child) ? graft(child) : child)), ...Option.match(held(version.ref), { onNone: Array.empty<Element>, onSome: ({ children }) => sift(children, place) }), ...adopt(version.ref)],
+        children: [...version.children.filter((child) => !isContainer(child) || HashMap.has(fresh, child.ref)).map((child) => (isContainer(child) ? graft(child) : child)), ...Option.match(held(version.ref), { onNone: Array.empty<Element>, onSome: ({ children }) => sift(children) }), ...adopt(version.ref)],
     });
-    const place: Parameters<typeof sift>[1] = (prior, nested, keep) => Option.match(HashMap.get(fresh, prior.ref), { onSome: (version) => (roots.has(version.ref) && !top.has(version.ref) ? [graft(version)] : []), onNone: () => (gone(prior) ? nested() : keep(adopt(prior.ref))) });
+    const place = (prior: Container, nested: () => readonly Element[], keep: (adopted: readonly Element[]) => readonly Element[]): readonly Element[] =>
+        Option.match(HashMap.get(fresh, prior.ref), { onSome: (version) => (roots.has(version.ref) && !top.has(version.ref) ? [graft(version)] : []), onNone: () => (gone(prior) ? nested() : keep(adopt(prior.ref))) });
+    const sift = (elements: readonly Element[]): readonly Element[] =>
+        elements.filter(isContainer).flatMap((kept) => {
+            const nested = () => sift(kept.children);
+            return place(kept, nested, (adopted) => [{ ...kept, children: [...kept.children.filter(Predicate.not(isContainer)), ...nested(), ...adopted] }]);
+        });
     const raised = rooted.filter(({ ref }) => top.has(ref) || (Option.isNone(host) && Option.isNone(held(ref))));
     const owned = (listed: typeof said) =>
         Map.groupBy(
@@ -340,7 +337,7 @@ const settle = (before: Address, stated: typeof Element.Model.Type, cause: typeo
     const marks = [...HashMap.keys(fresh), ...dropped.flatMap(({ element }) => (isContainer(element) ? [element.ref] : []))].map((ref) => [ref, { sequence: stated.sequence, whole: whole || Option.exists(HashMap.get(before.reads, ref), (read) => read.whole) }] as const);
     return {
         instance: before.instance,
-        model: { sequence: Math.max(before.model.sequence, stated.sequence), elements: [...raised.map(graft), ...sift(before.model.elements, place)], ...(pointer === undefined ? {} : { pointer }) },
+        model: { sequence: Math.max(before.model.sequence, stated.sequence), elements: [...raised.map(graft), ...sift(before.model.elements)], ...(pointer === undefined ? {} : { pointer }) },
         map,
         reads: HashMap.setMany(before.reads, marks),
         left: pipe(
@@ -355,40 +352,50 @@ const settle = (before: Address, stated: typeof Element.Model.Type, cause: typeo
     };
 };
 const close = (read: Address, sequence: number, ref: typeof Element.Ref.Type, facts: readonly string[]) => (HashMap.has(walk(read).byRef, ref) || HashMap.has(read.left, ref) ? settle(read, { sequence, elements: [] }, { _tag: 'closed', ref, facts }, read.map, {}) : read);
+const lastOf = (instance: Instance['instance']) =>
+    Effect.map(
+        Handle.use((handle) => handle.get(Last)),
+        Option.filter((read: Address) => read.instance === instance),
+    );
 const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof Element.Scope.Type) {
-    const [server, maps, handle, source, toolbar] = yield* Effect.all([AutomationServer, InterfaceMap.Store, Handle, Source, Toolbar]);
-    const [map, last, client] = yield* Effect.all([maps.recall(live), handle.get(Held), source(row)], { concurrency: 'unbounded' });
-    const own = Option.filter((held: Address) => held.instance === live.instance);
+    const [server, maps, handle, source] = yield* Effect.all([AutomationClient, InterfaceMap.Store, Handle, Source]);
+    const [map, last, client] = yield* Effect.all([maps.recall(live), lastOf(live.instance), source(row)], { concurrency: 'unbounded' });
     const whole = scope._tag === 'application';
-    const within = Option.flatMap(Option.liftPredicate(scope, Element.Scope.isAnyOf(['container', 'menu', 'rows'])), ({ ref }) => Option.flatMap(own(last), (held) => route(held, ref)));
+    const within = Option.flatMap(Option.liftPredicate(scope, Element.Scope.isAnyOf(['container', 'menu', 'rows'])), ({ ref }) => Option.flatMap(last, (held) => route(held, ref)));
     const linked = Option.filter(client, () => whole || Option.isSome(within));
     const scopes: readonly (typeof Element.Scope.Type)[] = [...(whole || Option.isNone(linked) ? [scope] : []), ...(whole ? [{ _tag: 'menus' as const }] : [])];
     const known = Option.getOrUndefined(Option.map(map.known, (verified) => ({ known: verified })));
     const models = yield* Effect.forEach(scopes, (each) => server.model({ instance: live.instance, scope: each, ...(each._tag === 'application' ? known : {}) }), { concurrency: 'unbounded' });
-    const accessible = Option.getOrElse(Array.head(models), (): typeof Element.Model.Type => ({ sequence: Option.match(own(last), { onNone: () => 0, onSome: (held) => held.model.sequence }), elements: [] }));
-    const described = yield* Effect.transposeOption(Option.map(linked, (from) => Effect.all([from.describe(Option.match(within, { onNone: () => ({}), onSome: (at) => ({ within: at }) })), toolbar(row)])));
+    const accessible = Option.getOrElse(Array.head(models), (): typeof Element.Model.Type => ({ sequence: Option.match(last, { onNone: () => 0, onSome: (held) => held.model.sequence }), elements: [] }));
+    const described = yield* Effect.transposeOption(Option.map(linked, (from) => from.describe(Option.match(within, { onNone: () => ({}), onSome: (at) => ({ within: at }) }))));
     const { model, routes } = yield* Option.match(described, {
         onNone: () => Effect.succeed({ model: accessible, routes: {} }),
-        onSome: ([hosted, tools]) => Effect.flatMap(maps.learn(live, InterfaceDescription.fold(hosted, tools)), (learned) => InterfaceDescription.compose(accessible, learned, (locators) => server.intern({ instance: live.instance, locators }))),
+        onSome: (hosted) => Effect.flatMap(maps.learn(live, hosted), (learned) => InterfaceDescription.compose(accessible, learned, (locators) => server.intern({ instance: live.instance, locators }))),
     });
     yield* Effect.when(maps.sight(live, model.pointer), Effect.succeed(whole));
     const menus = Array.drop(models, 1).flatMap(Struct.get('elements'));
     const stated = { ...model, elements: Array.unionWith(model.elements, menus, (left, right) => left.ref === right.ref) };
     const merge = (state: Option.Option<Address>) =>
         settle(
-            Option.getOrElse(own(state), (): Address => ({ instance: live.instance, model: { sequence: 0, elements: [] }, map, reads: HashMap.empty(), left: HashMap.empty(), routes: {} })),
+            Option.getOrElse(
+                Option.filter(state, (held) => held.instance === live.instance),
+                (): Address => ({ instance: live.instance, model: { sequence: 0, elements: [] }, map, reads: HashMap.empty(), left: HashMap.empty(), routes: {} }),
+            ),
             stated,
             scope,
             map,
             routes,
         );
-    yield* handle.update(Held, (state) => state.pipe(merge, Option.some));
-    return { stated, held: Option.getOrElse(own(yield* handle.get(Held)), () => merge(Option.none())) };
+    const held = yield* handle.modify(Last, (state) => {
+        const merged = merge(state);
+        return [merged, Option.some(merged)] as const;
+    });
+    return { stated, held };
 });
 const read = (target: Current, scope: typeof Element.Scope.Type = APPLICATION) => Effect.map(scan(target, scope), ({ stated, held }) => (scope._tag === 'application' ? held : narrow(held, stated.elements)));
 const rows = (multi: Extract<Element, { readonly _tag: 'control' }>) => multi.children.filter((child) => child._tag === 'control' && child.kind === 'row').length;
 const fill = Effect.fnUntraced(function* (target: Current) {
-    const held = Option.filter(yield* Handle.use((handle) => handle.get(Held)), (last) => last.instance === target.live.instance);
+    const held = yield* lastOf(target.live.instance);
     const lists = Option.toArray(held)
         .flatMap((last) => walk(last).nodes.filter(({ element }) => !HashMap.has(last.left, element.ref)))
         .flatMap(({ element }) => (element._tag === 'control' && element.kind === 'multi' ? [{ multi: element, count: element.total ?? 0 }] : []))
@@ -403,7 +410,7 @@ const fill = Effect.fnUntraced(function* (target: Current) {
     );
 });
 const reach = Effect.fnUntraced(function* (target: Current, at: string) {
-    const held = Option.filter(yield* Handle.use((handle) => handle.get(Held)), (last) => last.instance === target.live.instance);
+    const held = yield* lastOf(target.live.instance);
     const shown = Option.flatMap(held, (last) => Option.filter(Result.getSuccess(resolve(last, at)), ({ live }) => live));
     const sat = Option.flatMap(held, (last) =>
         Option.map(
@@ -422,10 +429,10 @@ const reach = Effect.fnUntraced(function* (target: Current, at: string) {
     });
     const tried = yield* Option.match(shown, { onSome: (found) => Effect.succeed(Result.succeed(found)), onNone: () => Effect.map(again, (now) => resolve(now, at)) });
     const pages = yield* Effect.when(fill(target), Effect.succeed(Result.isFailure(tried) && Option.isNone(parse(at))));
-    const filled = Option.filter(yield* Handle.use((handle) => handle.get(Held)), () => Option.exists(pages, Array.isReadonlyArrayNonEmpty));
+    const filled = Option.filter(yield* Handle.use((handle) => handle.get(Last)), () => Option.exists(pages, Array.isReadonlyArrayNonEmpty));
     return yield* Effect.fromResult(Option.match(filled, { onNone: () => tried, onSome: (now) => resolve(now, at) }));
 });
-const Address = { At, Held, Source, Toolbar, refer, print, read, reach, fill, get, locate, list, recall, route, resolve, find, open, intern, narrow, close } as const;
+const Address = { At, Last, Source, lastOf, refer, formatFact, read, reach, fill, get, locate, list, recall, route, resolve, find, open, intern, narrow, close } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
 import { Entry } from '@rasm/macos-automation/application/installed';
-import { AutomationServer } from '@rasm/macos-automation/client';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { Folders } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
 import { Array, Context, DateTime, Effect, Formatter, Option, Order, Predicate, Record, Result, Schema, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
@@ -20,12 +20,12 @@ const BY_VALUE = Order.mapInput(Order.Number, Number.parseFloat);
 
 const LogRecord = Schema.fromJsonString(Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, severity_text: Schema.String, scope: Schema.optionalKey(Schema.String), body: Schema.String, attributes: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)) }));
 const tool = Tool.make('diagnostics', {
-    description: 'Reads diagnostics newest first: without application, the log lines of the server; with one, its crash, hang, and diagnostic reports, the samples taken while it did not respond, and the errors, faults, and lines of its own in its unified log',
+    description: 'Reads diagnostics newest first: server log lines without application; with one, its crash, hang, and diagnostic reports, samples taken while unresponsive, and its own errors, faults, and lines in the unified log',
     parameters: Schema.Struct({
         application: Schema.optionalKey(Schema.String.annotate({ description: 'Application as applications lists it, the server itself when absent' })),
-        since: AutomationServer.Diagnostics.fields.since.annotate({ description: 'Seconds back from now, else since the instance launched' }),
-        limit: AutomationServer.Diagnostics.fields.limit.annotate({ description: 'Most reports, log lines, and unified log events returned', default: LIMIT }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(LIMIT))),
-        find: AutomationServer.Diagnostics.fields.find.annotate({ description: 'Text a log line or unified log event holds, ignoring case, searched before the limit applies' }),
+        since: AutomationClient.Diagnostics.fields.since.annotate({ description: 'Seconds back from now, else since the instance launched' }),
+        limit: AutomationClient.Diagnostics.fields.limit.annotate({ description: 'Most reports, log lines, and unified log events returned', default: LIMIT }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(LIMIT))),
+        find: AutomationClient.Diagnostics.fields.find.annotate({ description: 'Text a log line or unified log event holds, ignoring case, searched before the limit applies' }),
     }),
     success: Report.schema,
     failure: Schema.ErrorInstance(),
@@ -34,7 +34,7 @@ const tool = Tool.make('diagnostics', {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Logs = Context.Reference<(row: Entry) => Effect.Effect<(typeof AutomationServer.Diagnostics.Type)['folders'], Error>>('@rasm/application-tools/diagnostics/Logs', { defaultValue: () => () => Effect.succeed([]) });
+const Logs = Context.Reference<(row: Entry) => Effect.Effect<(typeof AutomationClient.Diagnostics.Type)['folders'], Error>>('@rasm/application-tools/diagnostics/Logs', { defaultValue: () => () => Effect.succeed([]) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,13 +55,13 @@ const Diagnostics = {
     tool,
     Logs,
     run: Effect.fnUntraced(function* ({ application, ...query }: Tool.Parameters<typeof tool>) {
-        const [server, { logs: logFolder }] = yield* Effect.all([AutomationServer, Folders]);
+        const [server, { logs: logFolder }] = yield* Effect.all([AutomationClient, Folders]);
         const read = yield* UndefinedOr.match(application, {
             onUndefined: () => Effect.succeed({ folders: [{ url: pathToFileURL(logFolder), glob: '*.log' }] }),
             onDefined: Effect.fnUntraced(function* (given: string) {
                 const [row, handle, logs] = yield* Effect.all([Target.resolve(given), Handle, Logs]);
                 const [rows, target, folders] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target), logs(row)]);
-                return { application: { url: row.url, ...Option.getOrUndefined(Option.map(Array.head(Entry.instancesOf(rows, target)(row).meant), Struct.pick(['instance']))) }, folders };
+                return { application: { url: row.url, ...Option.getOrUndefined(Option.map(Array.head(Entry.instancesOf(rows, target)(row).matched), Struct.pick(['instance']))) }, folders };
             }),
         });
         const { reports, samples, logs, unified, unreadable } = yield* server.diagnostics({ ...query, ...read });

@@ -3,7 +3,7 @@ import { Format } from '@rasm/format';
 import { Act as Wire } from '@rasm/macos-automation/act';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Capture } from '@rasm/macos-automation/capture';
-import { AutomationServer } from '@rasm/macos-automation/client';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { ApplicationFailure } from '@rasm/macos-automation/failure';
 import type { Source } from '@rasm/macos-automation/interface/description';
@@ -25,7 +25,16 @@ type Delivered = (typeof Wire.Outcome.Type)['outcomes'][number];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PROOFS: Partial<Record<Result.Result.Success<Delivered>['proof'], string>> = { answer: 'accepted', change: 'change observed', standing: 'already showing', posting: 'posted' };
+const PROOFS = {
+    answer: 'accepted',
+    change: 'change observed',
+    value: 'value read back',
+    limit: 'at scroll limit',
+    posting: 'posted',
+    unanswered: 'unanswered, may have run',
+    exit: 'application exited',
+    standing: 'already showing',
+} as const satisfies Record<Result.Result.Success<Delivered>['proof'], string>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -42,7 +51,8 @@ const timing = {
 const bodies = {
     key: Wire.Step.cases.key.mapFields(
         (fields) => ({
-            ...Struct.omit(fields, ['from', '_tag']),
+            ...Struct.omit(fields, ['from']),
+            _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
             key: fields.key.annotate({ description: 'One character, a key name, or a virtual key code' }),
             at: Schema.optionalKey(Address.At.annotate({ description: 'Element the key goes to, the key window when absent' })),
             ...timing,
@@ -51,7 +61,8 @@ const bodies = {
     ),
     pointer: Wire.Step.cases.pointer.mapFields(
         (fields) => ({
-            ...Struct.omit(fields, ['from', 'windows', '_tag']),
+            ...Struct.omit(fields, ['from', 'windows']),
+            _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
             pointer: Position.annotate({ description: 'Element, or [x, y] in pixels of a window image view returned, pen pressure 0 to 1 and tilt x, y -1 to 1 following' }),
             path: Schema.optionalKey(Schema.Array(Position).annotate({ description: 'Positions moved through after the first: a drag, stroke, or hover path' })),
             button: fields.button.annotate({ description: 'left when absent, none hovers' }),
@@ -64,7 +75,8 @@ const bodies = {
     ),
     press: Wire.Step.cases.press.mapFields(
         (fields) => ({
-            ...Struct.omit(fields, ['from', '_tag']),
+            ...Struct.omit(fields, ['from']),
+            _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
             at: Address.At,
             action: fields.action.annotate({ description: 'Accessibility action as inspect prints it, default press when absent' }),
             to: fields.to.annotate({ description: 'Value set: toggle state, number, ISO 8601 date, text, option label, or window frame [[x, y], [width, height]]; text on the clipboard reference copies it' }),
@@ -72,17 +84,12 @@ const bodies = {
         }),
         { unsafePreserveChecks: true },
     ),
-    hold: Wire.Step.cases.hold.mapFields((fields) => ({ modifiers: fields.modifiers.annotate({ description: 'Modifiers held for hold, no key or pointer' }), hold: timing.hold.schema })),
+    hold: Wire.Step.cases.hold.mapFields((fields) => ({ _tag: Schema.tagDefaultOmit(fields._tag.schema.literal), modifiers: fields.modifiers.annotate({ description: 'Modifiers held for hold, no key or pointer' }), hold: timing.hold.schema })),
 };
-const Step = Schema.Union([
-    bodies.key.pipe(Schema.decodeTo(Schema.toType(Schema.TaggedStruct('key', bodies.key.fields)), SchemaTransformation.transform({ decode: (given) => ({ ...given, _tag: Wire.Step.cases.key.fields._tag.schema.literal }), encode: Struct.omit(['_tag']) }))),
-    bodies.pointer.pipe(Schema.decodeTo(Schema.toType(Schema.TaggedStruct('pointer', bodies.pointer.fields)), SchemaTransformation.transform({ decode: (given) => ({ ...given, _tag: Wire.Step.cases.pointer.fields._tag.schema.literal }), encode: Struct.omit(['_tag']) }))),
-    bodies.press.pipe(Schema.decodeTo(Schema.toType(Schema.TaggedStruct('press', bodies.press.fields)), SchemaTransformation.transform({ decode: (given) => ({ ...given, _tag: Wire.Step.cases.press.fields._tag.schema.literal }), encode: Struct.omit(['_tag']) }))),
-    bodies.hold.pipe(Schema.decodeTo(Schema.toType(Schema.TaggedStruct('hold', bodies.hold.fields)), SchemaTransformation.transform({ decode: (given) => ({ ...given, _tag: Wire.Step.cases.hold.fields._tag.schema.literal }), encode: Struct.omit(['_tag']) }))),
-]).pipe(Schema.toTaggedUnion('_tag'));
+const Step = Schema.Union([bodies.key, bodies.pointer, bodies.press, bodies.hold]).pipe(Schema.toTaggedUnion('_tag'));
 const tool = Tool.make('act', {
     description:
-        'Runs steps on the target in order until one fails, the rest not run. A step is at (press an element, to sets its value, range selects its text), key, pointer (click, drag, hover, or scroll at an element or at a pixel of a window image view returned), or modifiers with hold. An element is a reference or label path as inspect prints it: one in a closed container is reached by pressing what opens it first, and one an earlier step opens resolves once that step ran. Calls on one handle answer in order',
+        'Runs steps on the target in order and stops at the first failure. A step is at (press an element, to sets its value, range selects its text), key, pointer (click, drag, hover, or scroll at an element or at a pixel of a window image view returned), or modifiers with hold. An element is a reference or label path as inspect prints it: pressing its opener first reaches one in a closed container, and one an earlier step opens resolves after the opening step. Results on one handle answer in call order',
     parameters: Schema.Struct({
         steps: Schema.Array(Step).check(Schema.isMinLength(1)),
         record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Record the front window, else what the first step aims at, while the steps run, and return key frames' })),
@@ -90,17 +97,17 @@ const tool = Tool.make('act', {
     success: Report.schema,
     failure: Schema.ErrorInstance(),
     dependencies: [Handle],
-}).annotateMerge(Context.make(Tool.Destructive, false).pipe(Context.add(Tool.OpenWorld, false), Context.add(Tool.Meta, { 'anthropic/alwaysLoad': true })));
+}).annotateMerge(Context.make(Tool.Destructive, true).pipe(Context.add(Tool.OpenWorld, false), Context.add(Tool.Meta, { 'anthropic/alwaysLoad': true })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const print = (value: Schema.Json): string =>
+const formatJson = (value: Schema.Json): string =>
     Match.value(value).pipe(
         Match.when(Match.string, Format.quoted),
         Match.when(Match.number, (amount) => Report.format.count(amount)),
         Match.when(
             (held: Schema.Json): held is Schema.JsonArray => Array.isArray(held),
-            (held) => held.map(print).join(held.some((each) => Array.isArray(each)) ? ' ' : ','),
+            (held) => held.map(formatJson).join(held.some((each) => Array.isArray(each)) ? ' ' : ','),
         ),
         Match.orElse(Formatter.format),
     );
@@ -109,7 +116,7 @@ const echo = (written: Record.ReadonlyRecord<string, Schema.Json>): readonly str
         Match.value({ key, value }).pipe(
             Match.when({ value: (held: Schema.Json) => Array.isArray(held) && Array.isReadonlyArrayEmpty(held) }, Array.empty<string>),
             Match.when({ key: Match.is('to', 'range'), value: Match.string }, ({ value: text }) => [key, `text of ${Report.format.count(text.length, Outline.nouns.character)}`]),
-            Match.orElse(() => [key, print(value)]),
+            Match.orElse(() => [key, formatJson(value)]),
         ),
     ).flat();
 const aim = Wire.Step.match({
@@ -135,7 +142,7 @@ const unread =
     ({ message }: Error) =>
         new Row({ head: [subject], value: 'unread', facts: [message] });
 const read = Effect.fnUntraced(function* (target: Current) {
-    const held = Option.filter(yield* Handle.use((handle) => handle.get(Address.Held)), ({ instance }) => instance === target.live.instance);
+    const held = yield* Address.lastOf(target.live.instance);
     return yield* Option.match(held, { onNone: () => Address.read(target), onSome: (last) => Effect.succeed(last) });
 });
 const resolve = (target: Current, state: Instance['state'], { number, step, label }: { readonly number: number; readonly step: typeof Step.Type; readonly label: readonly string[] }) => {
@@ -198,7 +205,7 @@ const resolve = (target: Current, state: Instance['state'], { number, step, labe
     });
 };
 const send = Effect.fnUntraced(function* (target: Current, state: Instance['state'], entries: Array.NonEmptyReadonlyArray<Effect.Success<ReturnType<typeof resolve>>[number]>, record: boolean) {
-    const [server, side, linked] = yield* Effect.all([AutomationServer, View.Side, Address.Source]);
+    const [server, side, linked] = yield* Effect.all([AutomationClient, View.Side, Address.Source]);
     const { operation, step } = Array.headNonEmpty(entries);
     const drawn = yield* Effect.transposeOption(Option.map(operation, (payload) => Effect.result(Effect.flatMap(linked(target.row), Option.match({ onNone: () => new Cause.NoSuchElementError(`linked source of ${target.row.name}`), onSome: (from) => from.operate(payload) })))));
     const source = Option.filter(Option.firstSomeOf([Option.map(View.front(state), (number): Capture['source'] => ({ _tag: 'windows', numbers: [number] })), Option.map(aim(step), (ref): Capture['source'] => ({ _tag: 'element', ref }))]), () => record);
@@ -239,7 +246,7 @@ const round = (target: Current, record: boolean) =>
         const more = Option.liftPredicate(next, () => Array.isReadonlyArrayNonEmpty(left) && Array.isReadonlyArrayEmpty(refused) && !ran.some(({ outcomes }) => outcomes.some(ends)));
         return [[...ran.map((each) => Result.succeed(each)), ...refused], more] as const;
     });
-const diagnose = ({ usage, load }: NonNullable<(typeof Wire.Outcome.Type)['diagnosis']>) => [
+const reportUsage = ({ usage, load }: NonNullable<(typeof Wire.Outcome.Type)['diagnosis']>) => [
     Result.match(usage, {
         onFailure: unread('usage'),
         onSuccess: ({ cause, duration, end, ...spent }) => {
@@ -279,7 +286,7 @@ const line = ({ shown, numbered, remedies: offered }: { readonly shown: Address;
             const said = Match.value({ resolved, proof, hover: !wheel && Option.exists(pointing, ({ button }) => button === 'none') }).pipe(
                 Match.when({ resolved: Match.defined }, ({ resolved: found }) => [found.effect, ...name(found.ref)]),
                 Match.when({ proof: 'posting', hover: true }, Array.empty<string>),
-                Match.orElse(() => [PROOFS[proof] ?? proof, ...[...Array.fromNullishOr(surface), ...proved].flatMap(name)]),
+                Match.orElse(() => [PROOFS[proof], ...[...Array.fromNullishOr(surface), ...proved].flatMap(name)]),
             );
             const drawn = Wire.Route.match({
                 source: ({ member, approximated }) => [`drawn by ${member}`, ...(Array.isReadonlyArrayEmpty(approximated) ? [] : [`without ${Report.format.list(approximated)}`])],
@@ -365,9 +372,9 @@ const Act = {
                 ...Array.match(unrun, { onEmpty: Array.empty, onNonEmpty: (rest) => [new Row({ head: ['not run'], value: Report.format.list(rest.map(({ number, label }) => ['step', `${number}`, ...label].join(' '))) })] }),
                 ...Result.match(changes, {
                     onFailure: (failure) => [unread('changes')(failure)],
-                    onSuccess: Option.match({ onNone: Array.empty<Row>, onSome: (lines) => (Array.isReadonlyArrayEmpty(lines) ? [new Row({ head: ['no net change in the interface outline'] })] : lines) }),
+                    onSuccess: Option.match({ onNone: Array.empty<Row>, onSome: (lines) => (Array.isReadonlyArrayEmpty(lines) ? [new Row({ head: ['outline unchanged'] })] : lines) }),
                 }),
-                ...(answering && !unanswered ? [] : Option.toArray(Option.flatMapNullishOr(Array.last(acted), (held) => held.diagnosis)).flatMap(diagnose)),
+                ...(answering && !unanswered ? [] : Option.toArray(Option.flatMapNullishOr(Array.last(acted), (held) => held.diagnosis)).flatMap(reportUsage)),
                 ...Array.match(faults, {
                     onEmpty: Array.empty,
                     onNonEmpty: (held) => [new Row({ head: ['faults'], rows: held.map(({ messageType, subsystem, category, eventMessage }) => new Row({ head: [String.toLowerCase(messageType), subsystem, category].filter(String.isNonEmpty), value: Format.quoted(eventMessage) })) })],
@@ -379,7 +386,7 @@ const Act = {
                 ...clipboard.flat(),
                 ...Array.getFailures(recordings.map((each) => each.frames)).map(unread('recording')),
                 ...frames,
-                ...(record && Array.isReadonlyArrayNonEmpty(runs) && Array.isReadonlyArrayEmpty(recordings) ? [new Row({ head: ['not recorded'], value: ran.some(({ operation }) => Option.isSome(operation)) ? 'a linked source ran a step' : 'no window shown and no element aimed at' })] : []),
+                ...(record && Array.isReadonlyArrayNonEmpty(runs) && Array.isReadonlyArrayEmpty(recordings) ? [new Row({ head: ['not recorded'], value: ran.some(({ operation }) => Option.isSome(operation)) ? 'linked source ran step' : 'no window shown, no element aimed at' })] : []),
             ],
         });
     }, Effect.scoped),

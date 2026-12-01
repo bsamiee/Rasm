@@ -1,8 +1,8 @@
-import { Program } from '@rasm/launchd';
+import { Job } from '@rasm/launchd';
 import { spawn } from '@rasm/process';
 import { layerProtocolChildProcess } from '@rasm/rpc/transport';
-import { Array, Cause, Context, Deferred, Effect, Fiber, Function, Layer, MutableRef, Number, Option, Path, PubSub, Queue, Ref, Result, Schema, Sink, Stream, Struct, SubscriptionRef } from 'effect';
-import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcMessage } from 'effect/rpc';
+import { Array, Cause, Context, Deferred, type Duration, Effect, Fiber, Function, Layer, Number, Option, Path, PubSub, Queue, Result, Schema, Sink, Stream, Struct, SubscriptionRef } from 'effect';
+import { Rpc, RpcClient, type RpcClientError, RpcGroup } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { Act } from '#/act';
 import { Installation } from '#/application/installation';
@@ -90,8 +90,8 @@ const AutomationRpcs = RpcGroup.make(
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class AutomationServer extends Context.Service<AutomationServer>()('@rasm/macos-automation/client/AutomationServer', {
-    make: Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof AutomationRpcs, RpcClientError.RpcClientError>, connections: SubscriptionRef.SubscriptionRef<number>, traffic: Effect.Effect<{ readonly requests: number; readonly bytes: number }>) {
+class AutomationClient extends Context.Service<AutomationClient>()('@rasm/macos-automation/client/AutomationClient', {
+    make: Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof AutomationRpcs, RpcClientError.RpcClientError>, connections: SubscriptionRef.SubscriptionRef<number>) {
         const first = Effect.fnUntraced(function* <A, X>(subject: string, stream: Stream.Stream<A, X>) {
             const [head, rest] = yield* Stream.peel(stream, Sink.head());
             const state = yield* SubscriptionRef.make(yield* Effect.fromOption(head, () => new Cause.NoSuchElementError(`${subject} ended before its first value`)));
@@ -168,22 +168,20 @@ class AutomationServer extends Context.Service<AutomationServer>()('@rasm/macos-
             pressure,
             connected,
             ended,
-            traffic,
         };
     }),
 }) {
     static readonly Diagnostics = Diagnostics;
-    static readonly fromBundle = Effect.gen(function* () {
-        const [path, started, program, connections, requests, bytes] = yield* Effect.all([Path.Path, Deferred.make<AutomationServer['Service']>(), Program, SubscriptionRef.make(0), Effect.sync(() => MutableRef.make(0)), Ref.make(0)]);
-        const child = Effect.map(spawn([program.executable], { stderr: 'inherit', forceKillAfter: Option.getOrUndefined(program.share) }), ({ stdin, stdout, exitCode }) => ({ stdin, exitCode, stdout: Stream.tap(stdout, (chunk) => Ref.update(bytes, Number.sum(chunk.byteLength))) }));
-        const traffic = Effect.all({ requests: Effect.sync(() => MutableRef.get(requests)), bytes: Ref.get(bytes) });
-        const linked = RpcClient.make(AutomationRpcs, { generateRequestId: () => requests.pipe(MutableRef.incrementAndGet, RpcMessage.RequestId) }).pipe(Effect.flatMap((client) => AutomationServer.make(client, connections, traffic)));
+    static readonly fromBundle = Effect.fnUntraced(function* (forceKillAfter: Option.Option<Duration.Duration>) {
+        const [path, started, job, connections] = yield* Effect.all([Path.Path, Deferred.make<AutomationClient['Service']>(), Job, SubscriptionRef.make(0)]);
+        const child = spawn([job.executable], { stderr: 'inherit', forceKillAfter: Option.getOrUndefined(forceKillAfter) });
+        const linked = RpcClient.make(AutomationRpcs, { spanPrefix: AutomationClient.key }).pipe(Effect.flatMap((client) => AutomationClient.make(client, connections)));
         const hooks = Layer.succeed(RpcClient.ConnectionHooks)({ onConnect: SubscriptionRef.update(connections, Number.increment), onDisconnect: Effect.void });
         return {
-            layer: Layer.tap(Layer.provide(Layer.effect(AutomationServer, linked), Layer.provide(layerProtocolChildProcess(child), hooks)), (context) => Deferred.succeed(started, Context.get(context, AutomationServer))),
+            layer: Layer.tap(Layer.provide(Layer.effect(AutomationClient, linked), Layer.provide(layerProtocolChildProcess(child), hooks)), (context) => Deferred.succeed(started, Context.get(context, AutomationClient))),
             ended: Deferred.await(started).pipe(
                 Effect.flatMap(Struct.get('ended')),
-                Effect.mapError((cause) => new Cause.UnknownError(cause, `${path.basename(program.executable)} ended before it answered`)),
+                Effect.mapError((cause) => new Cause.UnknownError(cause, `${path.basename(job.executable)} ended before it answered`)),
             ),
         };
     });
@@ -205,4 +203,4 @@ const latest = <A, X>(stream: Stream.Stream<A, X>) =>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { AutomationServer };
+export { AutomationClient };

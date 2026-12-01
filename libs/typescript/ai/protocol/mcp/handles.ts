@@ -3,7 +3,7 @@ import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup } from 'effect/htt
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Binding extends Schema.Opaque<Binding>()(Schema.Struct({ handle: Schema.String, server: Schema.String })) {}
+class Binding extends Schema.Opaque<Binding>()(Schema.Struct({ handle: Schema.String })) {}
 const Row = Schema.Struct({ key: Schema.String, text: Schema.String });
 class Notice extends Schema.Class<Notice, { readonly brand: unique symbol }>('Notice')({
     sequence: Schema.Int,

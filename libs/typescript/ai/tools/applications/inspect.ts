@@ -1,6 +1,6 @@
 import { Call, Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
-import { AutomationServer } from '@rasm/macos-automation/client';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { Event } from '@rasm/macos-automation/event';
 import { Handle, Handles } from '@rasm/mcp/server';
@@ -15,7 +15,7 @@ import { Target } from '#/target';
 
 const Clipboard = Schema.Literal('clipboard');
 const tool = Tool.make('inspect', {
-    description: 'Reads the target interface as an outline of containers and controls, each led by a reference act and view take, and searches what shows now with what its interface map remembers',
+    description: 'Reads the target interface as an outline of containers and controls led by the references act and view take, and searches shown and remembered items of its interface map',
     parameters: Schema.Struct({
         in: Schema.optionalKey(
             Schema.Union([Clipboard, Address.At]).annotate({
@@ -24,11 +24,11 @@ const tool = Tool.make('inspect', {
         ),
         find: Schema.optionalKey(Schema.String.annotate({ description: 'Text searched in labels, values, and help of everything shown and remembered, or of in alone; each hit prints the reference or path act takes' })),
         kind: Schema.optionalKey(Element.cases.control.fields.kind.annotate({ description: 'Kind of control find keeps, or every control of that kind without find' })),
-        unopened: Schema.optionalKey(Schema.Boolean.annotate({ description: 'true lists the items whose menu, dialog, popover, or options the interface map never saw open' })),
+        unopened: Schema.optionalKey(Schema.Boolean.annotate({ description: 'true lists items with a menu, dialog, popover, or options the interface map never saw open' })),
         after: Schema.optionalKey(Address.At.annotate({ description: 'Reference a more line names, continuing its list' })),
         wait: Schema.optionalKey(
             Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 60, exclusiveMinimum: true })).annotate({
-                description: 'Most seconds to wait for a change of the target, none when it changed since your last read; act results already list what their steps changed',
+                description: 'Most seconds to wait for a target change, with no wait after a change since the last read',
             }),
         ),
     }),
@@ -36,7 +36,7 @@ const tool = Tool.make('inspect', {
     failure: Schema.ErrorInstance(),
     dependencies: [Handle],
 }).annotateMerge(
-    Context.make(Tool.Readonly, true).pipe(Context.add(Tool.Meta, { 'anthropic/alwaysLoad': true }), Context.add(Handles.Instructions, ['Containers read in an application join its interface map: search it with inspect find before opening a menu or dialog, and act on a remembered hit by the path find prints.'])),
+    Context.make(Tool.Readonly, true).pipe(Context.add(Tool.Meta, { 'anthropic/alwaysLoad': true }), Context.add(Handles.Instructions, ['Containers read in an application join its interface map; search the map with inspect find before opening a menu or dialog, and act on a remembered hit by its printed path.'])),
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -46,14 +46,14 @@ const list = (multi: typeof Element.cases.control.Type) => multi.children.filter
 const Inspect = {
     tool,
     run: Effect.fnUntraced(function* ({ in: within, find: query, kind, after, wait, unopened = false }: Tool.Parameters<typeof tool>) {
-        const [server, target, handle] = yield* Effect.all([AutomationServer, Target.current, Handle]);
+        const [server, target, handle] = yield* Effect.all([AutomationClient, Target.current, Handle]);
         const { row, live } = target;
         if (within === Clipboard.literal) {
             const [subject, clipboard] = yield* Effect.all([Outline.subject(row.name, live), Effect.flatMap(server.pasteboard({ content: true }), (pasteboard) => Outline.clipboard(live.instance, pasteboard, true))]);
             return new Report({ rows: [...subject, ...clipboard] });
         }
         const searched = Option.liftPredicate(Record.getSomes({ find: Option.fromUndefinedOr(query), kind: Option.fromUndefinedOr(kind), unopened: Option.liftPredicate<Schema.Json>(unopened, Boolean) }), (given) => !Record.isEmptyRecord(given));
-        const before = Option.filter(yield* handle.get(Address.Held), ({ instance }) => instance === live.instance);
+        const before = yield* Address.lastOf(live.instance);
         const next = yield* Option.fromUndefinedOr(wait).pipe(
             Option.map((seconds) =>
                 server.changes.pipe(
@@ -66,11 +66,7 @@ const Inspect = {
             ),
             Effect.transposeOption,
         );
-        const [opening, [elapsed, first], closing] = yield* Effect.all([server.traffic, Effect.timed(Address.read(target)), server.traffic]);
-        yield* Effect.when(
-            Effect.annotateLogs(Effect.logInfo('Inspect read'), { application: row.identifier, build: Option.getOrElse(first.map.coverage.build, () => 'unmapped'), calls: closing.requests - opening.requests, bytes: closing.bytes - opening.bytes, milliseconds: Duration.toMillis(elapsed) }),
-            Effect.succeed(within === undefined && Option.isNone(searched)),
-        );
+        const first = yield* Address.read(target).pipe(Effect.withSpan('Inspect.read', { attributes: { application: row.identifier } }));
         const waiting = Option.filter(next, () => Option.exists(before, ({ model }) => first.model.sequence <= model.sequence));
         const event = Option.flatten(yield* Effect.transposeOption(Option.map(waiting, Fiber.join)));
         const read = Option.isSome(waiting) ? yield* Address.read(target) : first;
@@ -123,7 +119,7 @@ const Inspect = {
             const refused = Result.match(fetched, { onSuccess: Array.empty<string>, onFailure: ({ message }) => [message] });
             return left > 0 ? [new Row({ head: [token], facts: [`${Report.format.count(left, Outline.nouns.row)} unread`, ...refused], call: new Call({ tool: tool.name, given: { in: token } }), pinned: true })] : [];
         });
-        const merged = Option.getOrElse(yield* handle.get(Address.Held), () => read);
+        const merged = Option.getOrElse(yield* handle.get(Address.Last), () => read);
         const lines = yield* Effect.fromResult(
             Option.match(searched, {
                 onNone: () => Outline.render(shown, { in: at, after: resume, changed }),

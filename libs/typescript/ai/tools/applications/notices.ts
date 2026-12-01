@@ -1,11 +1,11 @@
 import { Call, Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationServer } from '@rasm/macos-automation/client';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { Event } from '@rasm/macos-automation/event';
 import { Handles } from '@rasm/mcp/server';
-import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Option, Record, Ref, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Option, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Address } from '#/address';
 import { Outline } from '#/outline';
 import { Target } from '#/target';
@@ -35,7 +35,8 @@ const WINDOWED = Schema.is(Element.cases.container.fields.kind.pick(['window', '
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const notify = <Rest extends object>(push: boolean, lines: readonly Row[], rest?: Rest) => Option.some({ push, ...rest, ...(Array.isReadonlyArrayNonEmpty(lines) ? { text: Report.text(new Report({ rows: lines })) } : {}) });
+const notify = (push: boolean, lines: readonly Row[], { key, ...rest }: { readonly key?: string; readonly row?: ReturnType<typeof Handles.RowChange.Shown | typeof Handles.RowChange.Cleared>; readonly state?: Context.Context<never> } = {}) =>
+    Option.some({ ...rest, ...(Array.isReadonlyArrayNonEmpty(lines) ? { notice: { text: Report.text(new Report({ rows: lines })), push, ...UndefinedOr.match(key, { onUndefined: () => ({}), onDefined: (held) => ({ key: held }) }) } } : {}) });
 const observe = (standing: Standing, { changed, targets }: Pick<Occurrence, 'changed' | 'targets'>): readonly [Standing, readonly Occurrence[]] => {
     const write = (held: Standing, instance: Instance['instance'], change: (each: HashMap.HashMap.Value<Standing>) => HashMap.HashMap.Value<Standing>) =>
         HashMap.modifyAt(held, instance, (found) => Option.some(change(Option.getOrElse(found, () => ({ name: Option.none(), url: Option.none(), unresponsive: Option.none(), secure: [] })))));
@@ -74,13 +75,13 @@ const route = ({ instance, changed, before, after, targets }: Occurrence, state:
     const named = (each: Instance['instance']) => Option.flatMap(HashMap.get(before, each), Struct.get('name'));
     const application = Option.getOrElse(named(instance), () => instance);
     const stalled = Option.flatMap(HashMap.get(before, instance), Struct.get('unresponsive'));
-    const held = Option.filter(Context.get(state, Address.Held), (read) => read.instance === instance);
+    const held = Option.filter(Context.get(state, Address.Last), (read) => read.instance === instance);
     const stated = (container: number, sequence: number) => Option.exists(held, ({ reads }) => Option.exists(HashMap.get(reads, container), (read) => sequence <= read.sequence));
     const head = ({ _tag, kind, container, title }: Extract<(typeof Event.Changed.Type)['change'], { readonly container: number }>) => [application, _tag, ...Outline.caption(kind, container, title)];
     const ask = (asked: HashMap.HashMap.Value<Standing>['secure'][number]) => {
         const roles = Record.fromEntries(Record.collect(Record.getSomes({ default: Option.fromUndefinedOr(asked.default), cancel: Option.fromUndefinedOr(asked.cancel) }), (role, ref) => [`${ref}`, role] as const));
         const answers = asked.answers.map(({ ref, label }) => [...Array.fromNullishOr(label).map(Format.quoted), Address.refer('action', ref), ...Option.toArray(Record.get(roles, `${ref}`)).map((role) => `(${role})`)].join(' '));
-        const field = Array.fromNullishOr(asked.secure).flatMap(({ ref, label }) => [['secure', Address.refer('text', ref), ...Array.fromNullishOr(label).map(Format.quoted)].join(' '), 'person fills it']);
+        const field = Array.fromNullishOr(asked.secure).flatMap(({ ref, label }) => [['secure', Address.refer('text', ref), ...Array.fromNullishOr(label).map(Format.quoted)].join(' '), 'person fills field']);
         const answer = Option.map(Option.fromUndefinedOr(asked.default), (ref) => new Call({ tool: 'act', given: { steps: [{ at: Address.refer('action', ref) }] } }));
         const read = new Call({ tool: 'inspect', given: { in: Address.refer(asked.kind, asked.container) } });
         return new Row({
@@ -91,7 +92,7 @@ const route = ({ instance, changed, before, after, targets }: Occurrence, state:
         });
     };
     const prompt = Option.flatMap(HashMap.get(after, instance), ({ secure }) => Array.last(secure));
-    const row = Option.match(attached ? prompt : Option.none(), { onNone: () => ({ clears: instance }), onSome: (asked) => ({ row: { key: instance, text: Report.text(new Report({ rows: [ask(asked)] })) } }) });
+    const row = Option.match(attached ? prompt : Option.none(), { onNone: () => ({ row: Handles.RowChange.Cleared({ key: instance }) }), onSome: (asked) => ({ row: Handles.RowChange.Shown({ row: { key: instance, text: Report.text(new Report({ rows: [ask(asked)] })) } }) }) });
     const told = Option.filter(changed, () => attached);
     return Option.match(told, {
         onNone: () => (Option.isNone(changed) ? notify(false, [], row) : Option.none()),
@@ -102,16 +103,16 @@ const route = ({ instance, changed, before, after, targets }: Occurrence, state:
                     opened: (opening) => (narrated && WINDOWED(opening.kind) && !stated(opening.container, sequence) ? notify(false, [new Row({ head: head(opening) })]) : Option.none()),
                     closed: (closing) => {
                         const drives = ({ holds }: Target) => holds.some((hold) => Option.exists(named(hold.instance), (name) => name === closing.front));
-                        const fronted = Array.fromNullishOr(closing.front).flatMap((front) => [`front ${Format.quoted(front)}`, ...(Array.countBy(targets, drives) > (drives(target) ? 1 : 0) ? ["another agent's call took the front"] : [])]);
-                        const left = Option.match(held, { onNone: () => state, onSome: (read) => Context.add(state, Address.Held, Option.some(Address.close(read, sequence, closing.container, [`${closing._tag} ${DateTime.formatIso(at)}`, ...fronted]))) });
+                        const fronted = Array.fromNullishOr(closing.front).flatMap((front) => [`front ${Format.quoted(front)}`, ...(Array.countBy(targets, drives) > (drives(target) ? 1 : 0) ? ['front taken by another agent'] : [])]);
+                        const left = Option.match(held, { onNone: () => state, onSome: (read) => Context.add(state, Address.Last, Option.some(Address.close(read, sequence, closing.container, [`${closing._tag} ${DateTime.formatIso(at)}`, ...fronted]))) });
                         const shown = narrated && (WINDOWED(closing.kind) || closing.front !== undefined) && !stated(closing.container, sequence);
                         return notify(false, shown ? [new Row({ head: head(closing), facts: fronted })] : [], { ...row, state: left });
                     },
                     asking: (asked) => notify(true, [ask(asked)], row),
                     consenting: ({ _tag, granted }) =>
                         UndefinedOr.match(granted, {
-                            onUndefined: () => notify(true, [new Row({ head: [application, _tag], facts: ['person answers it'] })], { row: { key: instance, text: `${application}: Automation consent waits` } }),
-                            onDefined: (answered) => notify(true, [new Row({ head: [application, _tag], facts: [answered ? 'granted' : 'denied'] })], { clears: instance }),
+                            onUndefined: () => notify(true, [new Row({ head: [application, _tag], facts: ['awaits person'] })], { row: Handles.RowChange.Shown({ row: { key: instance, text: `${application}: Automation consent waits` } }) }),
+                            onDefined: (answered) => notify(true, [new Row({ head: [application, _tag], facts: [answered ? 'granted' : 'denied'] })], { row: Handles.RowChange.Cleared({ key: instance }) }),
                         }),
                     hidden: ({ _tag, hidden }) => (!narrated || targets.some(({ holds }) => holds.some((hold) => hold._tag === 'Launching' && hold.instance === instance)) ? Option.none() : notify(false, [new Row({ head: [application, _tag], value: `${hidden}` })])),
                     status: ({ status }) => {
@@ -141,15 +142,18 @@ const route = ({ instance, changed, before, after, targets }: Occurrence, state:
 const Notices = {
     layer: Layer.effectDiscard(
         Effect.gen(function* () {
-            const [server, served, targets] = yield* Effect.all([AutomationServer, Handles, Ref.make<Occurrence['targets']>([])]);
-            const retargeted = served.states(Target).pipe(
-                Stream.changes,
-                Stream.tap((held) => Ref.set(targets, held)),
-                Stream.as(Option.none<typeof Event.Changed.Type>()),
-            );
-            const stream = Stream.merge(Stream.map(server.changes, Option.some), retargeted).pipe(
-                Stream.mapEffect((changed) => Effect.map(Ref.get(targets), (held) => ({ changed, targets: held }))),
-                Stream.mapAccum((): Standing => HashMap.empty(), observe),
+            const [server, served] = yield* Effect.all([AutomationClient, Handles]);
+            const stream = Stream.merge(
+                Stream.map(server.changes, (changed): { readonly changed: Occurrence['changed']; readonly targets?: Occurrence['targets'] } => ({ changed: Option.some(changed) })),
+                Stream.map(Stream.changes(served.states(Target)), (targets) => ({ changed: Option.none<typeof Event.Changed.Type>(), targets })),
+            ).pipe(
+                Stream.mapAccum(
+                    (): { readonly standing: Standing; readonly targets: Occurrence['targets'] } => ({ standing: HashMap.empty(), targets: [] }),
+                    (held, { changed, targets = held.targets }) => {
+                        const [standing, found] = observe(held.standing, { changed, targets });
+                        return [{ standing, targets }, found] as const;
+                    },
+                ),
             );
             yield* served.events({ stream, route, press: (key) => Effect.flatMap(Schema.decodeEffect(Instance.fields.instance)(key), (instance) => Effect.asVoid(server.activate({ instance }))) });
         }),

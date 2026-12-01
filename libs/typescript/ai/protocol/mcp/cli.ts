@@ -39,9 +39,9 @@ const Settings = {
     output: setting('output-dir', Schema.String, Flag.optional, 'Folder holding logs, call results, and every folder a tool names, per application, the platform log and cache folders when absent'),
     state: setting('state-dir', Schema.String, Flag.optional, 'Folder holding state that outlives a run, the platform data folder when absent'),
     hosts: setting('allowed-hosts', Schema.String.pipe(Schema.decodeTo(Schema.Array(Schema.String), { decode: SchemaGetter.split(), encode: SchemaGetter.forbiddenEncoding })), Flag.withDefault([]), 'Comma-separated Host headers accepted beyond loopback and the bound address'),
-    retention: setting('retention', Schema.DurationFromString, Flag.withDefault(Duration.hours(1)), 'How long an idle handle and a finished execution stay'),
-    limit: setting('events', Count, Flag.withDefault(256), 'Events a handle can fall behind by before the oldest drop'),
-    budget: setting('event-characters', Count, Flag.withDefault(8000), 'Characters of events a result leads with, the rest waiting for the next call'),
+    retention: setting('retention', Schema.DurationFromString, Flag.withDefault(Duration.hours(1)), 'How long an idle handle stays'),
+    limit: setting('notices', Count, Flag.withDefault(256), 'Notices a handle can fall behind by before the oldest drop'),
+    budget: setting('notice-characters', Count, Flag.withDefault(8000), 'Characters of notices a result leads with, the rest waiting for the next call'),
     within: setting('answer-within', Schema.DurationFromString, Flag.withDefault(Duration.seconds(50)), 'How long a call runs before its result returns early, the call finishing as an event of a later result, inside the minute a host waits for an answer'),
 };
 const CallArguments = {
@@ -57,14 +57,14 @@ class Folders extends Context.Service<Folders, { readonly folder: (app: string, 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const serve = Effect.fnUntraced(function* <E, R, E2, R2, const Declared extends Parameters<typeof Command.withGlobalFlags>[1]>(
-    { identifier, ...manifest }: Pick<Parameters<typeof McpServer.layerHttp>[0], 'name' | 'version' | 'description' | 'websiteUrl' | 'icons' | 'extensions' | 'cacheHints'> & { readonly identifier: string },
+    { identifier, ...manifest }: Pick<Parameters<typeof McpServer.layerHttp>[0], 'version' | 'description' | 'websiteUrl' | 'icons' | 'extensions' | 'cacheHints'> & { readonly identifier: string },
     { instructions, settings }: { readonly instructions: readonly string[]; readonly settings: Declared },
-    { address: declared, descriptors, share, provider }: { readonly address: Option.Option<Host.HostPort>; readonly descriptors: Option.Option<readonly number[]>; readonly share: Option.Option<Duration.Duration>; readonly provider: ConfigProvider.ConfigProvider },
+    { address: declared, descriptors, gracefulShutdownTimeout, provider }: { readonly address: Option.Option<Host.HostPort>; readonly descriptors: Option.Option<readonly number[]>; readonly gracefulShutdownTimeout: Option.Option<Duration.Duration>; readonly provider: ConfigProvider.ConfigProvider },
     app: Layer.Layer<never, E, R>,
     ending: Effect.Effect<never, E2, R2>,
 ) {
-    const [named, files] = yield* Effect.all([Effect.map(Handles.scheme(manifest.name), (scheme) => ({ ...manifest, name: scheme })), FileSystem.FileSystem]);
     const name = identifier.slice(identifier.lastIndexOf('.') + 1);
+    const [named, files] = yield* Effect.all([Effect.map(Handles.scheme(name), (scheme) => ({ ...manifest, name: scheme })), FileSystem.FileSystem]);
     const Listen = setting('listen', Schema.HostPortFromString, (flag) => Flag.optional(flag).pipe(Flag.map(Option.orElse(() => declared))), 'Endpoint as host:port or [IPv6]:port, a host name binding every address it resolves to, the address its service manager listens on when absent');
     const folders = Effect.map(Effect.all([Settings.output, Settings.state]), ([output, state]) => {
         const paths = envPaths(identifier, { suffix: '' });
@@ -177,7 +177,7 @@ const serve = Effect.fnUntraced(function* <E, R, E2, R2, const Declared extends 
                 const served = Effect.zipWith(handler, Effect.isSuccess(HttpServerRequest.HttpServerRequest.pipe(Effect.flatMap(Struct.get('text')), Effect.flatMap(Schema.decodeEffect(Subscription)))), (response, subscribed) =>
                     subscribed && response.body._tag === 'Stream' ? HttpServerResponse.setBody(response, HttpBody.stream(Stream.interruptWhen(response.body.stream, Deferred.await(draining)), response.body.contentType, response.body.contentLength)) : response,
                 );
-                yield* Effect.forEach(servers, ({ listen, server }) => HttpServer.serve(served).pipe(HttpServer.withLogAddress, Layer.provide(layerServer(Function.constant(server), { ...listen, ...Record.getSomes({ gracefulShutdownTimeout: share }) })), Layer.build), {
+                yield* Effect.forEach(servers, ({ listen, server }) => HttpServer.serve(served).pipe(HttpServer.withLogAddress, Layer.provide(layerServer(Function.constant(server), { ...listen, ...Record.getSomes({ gracefulShutdownTimeout }) })), Layer.build), {
                     discard: true,
                 });
                 yield* Effect.addFinalizer(() => Effect.asVoid(Deferred.succeed(draining, undefined)));
@@ -198,4 +198,4 @@ const serve = Effect.fnUntraced(function* <E, R, E2, R2, const Declared extends 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Folders, serve, setting };
+export { Count, Folders, serve, setting };

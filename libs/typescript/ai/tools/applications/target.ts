@@ -3,7 +3,7 @@ import { Format } from '@rasm/format';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import { Entry, Installed } from '@rasm/macos-automation/application/installed';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationServer } from '@rasm/macos-automation/client';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { Handle, Handles } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { Array, Cause, Context, Data, Effect, Equal, Equivalence, Function, HashMap, HashSet, Layer, Number, Option, Predicate, RcMap, Record, Ref, Result, Schema, SchemaGetter, Semaphore, Stream, String, Struct, SubscriptionRef } from 'effect';
@@ -62,10 +62,10 @@ class State extends Data.Class<{
 
 const Key = Context.Reference<State>('@rasm/application-tools/target/Target', { defaultValue: () => new State({ held: Option.none(), named: Option.none(), attached: {}, holds: [], opened: HashSet.empty() }) });
 class Watches extends Context.Service<Watches, (instance: Instance['instance']) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>>()('@rasm/application-tools/target/Watches') {
-    static readonly layer: Layer.Layer<Watches, never, AutomationServer | Installed | Handles> = Layer.effect(
+    static readonly layer: Layer.Layer<Watches, never, AutomationClient | Installed | Handles> = Layer.effect(
         Watches,
         Effect.gen(function* () {
-            const [server, installed, served, turns] = yield* Effect.all([AutomationServer, Installed, Handles, RcMap.make({ lookup: (_: Instance['instance']) => Semaphore.make(1) })]);
+            const [server, installed, served, turns] = yield* Effect.all([AutomationClient, Installed, Handles, RcMap.make({ lookup: (_: Instance['instance']) => Semaphore.make(1) })]);
             const turn =
                 (instance: Instance['instance']) =>
                 <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -114,7 +114,7 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
                 route: ({ row, instance }, state) => {
                     const target = Context.get(state, Key);
                     const line = new Row({ head: [row.name, Instance.State.cases.exited.fields._tag.schema.literal], facts: ['during server restart'] });
-                    return target.targets(instance) ? Option.some({ text: Report.text(new Report({ rows: [line] })), push: true, state: Context.add(state, Key, target.without([instance])) }) : Option.none();
+                    return target.targets(instance) ? Option.some({ notice: { text: Report.text(new Report({ rows: [line] })), push: true }, state: Context.add(state, Key, target.without([instance])) }) : Option.none();
                 },
             });
             const latest = yield* Ref.make(HashMap.empty<Instance['instance'], typeof Instance.Depth.Type>());
@@ -143,7 +143,7 @@ class Watches extends Context.Service<Watches, (instance: Instance['instance']) 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const retarget = (change: (target: State) => Partial<Pick<State, 'held' | 'named' | 'attached' | 'holds' | 'opened'>>) => Handle.use((handle) => handle.update(Key, (target) => new State({ ...target, ...change(target) })));
-const remember =
+const attach =
     <E, R>(lookup: (installed: Installed['Service']) => (given: string) => Effect.Effect<Entry, E, R>) =>
     (given: string) =>
         Effect.tap(
@@ -157,7 +157,7 @@ const depths = (targets: readonly State[], listed: readonly Instance[]) =>
             .map((row) => [row.instance, targets.some((target) => HashSet.has(target.holding, row.instance)) ? 'driven' : 'attended'] as const),
     );
 const open = (application: string) => new Call({ tool: 'applications', given: { action: 'open', application } });
-const diagnose = (name: string) => (found: Option.Option<Instance>) => {
+const reportStanding = (name: string) => (found: Option.Option<Instance>) => {
     const lines = Option.match(Option.map(found, Struct.get('state')), {
         onNone: () => [new Row({ head: [name, 'not running'] })],
         onSome: Instance.State.match({
@@ -171,19 +171,19 @@ const diagnose = (name: string) => (found: Option.Option<Instance>) => {
     });
     return Array.isReadonlyArrayEmpty(lines) ? Result.failVoid : Result.succeed(Report.text(new Report({ rows: lines })));
 };
-const track = (running: AutomationServer['Service']['running'], instance: Instance['instance'], name: string, quitting = false) =>
+const track = (running: AutomationClient['Service']['running'], instance: Instance['instance'], name: string, quitting = false) =>
     SubscriptionRef.changes(running).pipe(
         Stream.map((rows) => Record.get(Instance.byInstance(rows), instance)),
         Stream.dropWhile(Option.isNone),
         Stream.takeWhile((found) => !quitting || Option.exists(found, ({ state }) => !Instance.State.isAnyOf(['exited'])(state))),
-        Stream.filterMap(diagnose(name)),
+        Stream.filterMap(reportStanding(name)),
     );
 const set = Effect.fnUntraced(function* ({ row, instance }: { readonly row: Entry; readonly instance: Instance['instance'] }) {
-    const [server, turn] = yield* Effect.all([AutomationServer, Watches]);
+    const [server, turn] = yield* Effect.all([AutomationClient, Watches]);
     return yield* turn(instance)(Effect.tap(server.watch({ instance, depth: 'driven' }), ({ language }) => retarget(({ attached, opened }) => ({ held: Option.some({ row, instance, language }), named: Option.some(row), attached: Record.set(attached, row.url.href, row), opened: HashSet.add(opened, instance) }))));
 });
 const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
-    const [{ running }, { returnEarly }] = yield* Effect.all([AutomationServer, ToolCall]);
+    const [{ running }, { returnEarly }] = yield* Effect.all([AutomationClient, ToolCall]);
     const rows = Instance.byInstance(yield* SubscriptionRef.get(running));
     const release = Effect.gen(function* () {
         const live = Instance.running(yield* SubscriptionRef.get(running));
@@ -204,14 +204,14 @@ const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
     yield* Array.match(early, { onEmpty: () => Effect.void, onNonEmpty: (streams) => returnEarly(Stream.mergeAll(streams, { concurrency: 'unbounded' })) });
 });
 const current = Effect.gen(function* () {
-    const [installed, { running }, handle] = yield* Effect.all([Installed, AutomationServer, Handle]);
+    const [installed, { running }, handle] = yield* Effect.all([Installed, AutomationClient, Handle]);
     const [target, rows, entries] = yield* Effect.all([handle.get(Key), SubscriptionRef.get(running), SubscriptionRef.get(installed.entries)]);
     const { held, named } = target;
     const found = Option.flatMap(held, ({ row, instance, language }) => Option.map(Record.get(Instance.running(rows), instance), (seen): { readonly row: Entry; readonly live: typeof Instance.Watched.Type } => ({ row, live: { ...seen, language } })));
     const aimed = yield* Effect.fromOption(found, () => {
         const last = Option.orElse(Option.map(held, Struct.get('row')), () => named);
-        const meant = Option.flatMap(last, (application) => Array.head(Entry.instancesOf(rows, target)(application).meant));
-        const standing = Option.match(Option.map(meant, Struct.get('state')), {
+        const matched = Option.flatMap(last, (application) => Array.head(Entry.instancesOf(rows, target)(application).matched));
+        const standing = Option.match(Option.map(matched, Struct.get('state')), {
             onNone: () => 'not running',
             onSome: Instance.State.matchOrElse({ failed: ({ failure }) => failure.message }, ({ _tag }) => _tag),
         });
@@ -228,12 +228,12 @@ const current = Effect.gen(function* () {
     yield* hold([Hold.Using({ instance: aimed.live.instance })]);
     return aimed;
 });
-const ends = Effect.gen(function* () {
-    const [{ held }, { running }] = yield* Effect.all([Handle.use((handle) => handle.get(Key)), AutomationServer]);
-    return Option.match(held, { onNone: () => Stream.never, onSome: ({ row, instance }) => track(running, instance, row.name) });
-});
-const blocking = ({ name, ...row }: Pick<Entry, 'url' | 'name'>) => Effect.map(AutomationServer, ({ running }) => SubscriptionRef.changes(running).pipe(Stream.map(Array.findFirst(Instance.runs(row))), Stream.filterMap(diagnose(name))));
-const Target = Object.assign(Key, { layer: Watches.layer, Hold, current, find: remember((installed) => installed.find), resolve: remember((installed) => installed.resolve), set, hold, ends, blocking, open });
+const blocking = (name: string, find: (rows: readonly Instance[]) => Option.Option<Instance>) => Effect.map(AutomationClient, ({ running }) => SubscriptionRef.changes(running).pipe(Stream.map(find), Stream.filterMap(reportStanding(name))));
+const ends = Effect.flatMap(
+    Handle.use((handle) => handle.get(Key)),
+    ({ held }) => Option.match(held, { onNone: () => Effect.succeed(Stream.never), onSome: ({ row, instance }) => blocking(row.name, (rows) => Record.get(Instance.byInstance(rows), instance)) }),
+);
+const Target = Object.assign(Key, { layer: Watches.layer, Hold, current, find: attach((installed) => installed.find), resolve: attach((installed) => installed.resolve), set, hold, ends, blocking, open });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

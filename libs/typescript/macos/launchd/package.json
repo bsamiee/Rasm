@@ -15,12 +15,12 @@
     "type": "module",
     "sideEffects": false,
     "exports": {
-        ".": "./program.ts",
+        ".": "./job.ts",
         "./package.json": "./package.json"
     },
     "publishConfig": {
         "exports": {
-            ".": "./dist/program.js",
+            ".": "./dist/job.js",
             "./package.json": "./package.json"
         },
         "access": "public"

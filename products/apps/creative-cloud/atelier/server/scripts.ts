@@ -10,7 +10,7 @@ import { bundle } from '@rasm/extendscript/vite' with { type: 'macro' };
 import { AlertSuppression } from '@rasm/illustrator/scripting/alerts.es5';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script.node';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationServer } from '@rasm/macos-automation/client';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { ToolCall } from '@rasm/mcp/toolkit';
 import { HostError } from '@rasm/object-model/host-object';
 import { Link } from '@rasm/rpc/link';
@@ -56,7 +56,7 @@ const reline = (line: (at: number) => Option.Option<number>) => (error: HostErro
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const scripts = Effect.fnUntraced(function* (links: Pick<Effect.Success<ReturnType<typeof Link.listen<RpcGroup.Rpcs<typeof Evaluation.Rpcs>>>>, 'peers' | 'changes' | 'call'>, identifier: string) {
-    const [server, applications, declarations, files, path] = yield* Effect.all([AutomationServer, Applications, Declarations, FileSystem.FileSystem, Path.Path]);
+    const [server, applications, declarations, files, path] = yield* Effect.all([AutomationClient, Applications, Declarations, FileSystem.FileSystem, Path.Path]);
     const dictionaries = yield* Cache.makeWith(({ url }: InstalledProduct) => server.dictionary({ url }), { capacity: Number.POSITIVE_INFINITY, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
     const readPlugin = Schema.decodeUnknownOption(Schema.Struct({ pluginId: Schema.TemplateLiteral([`${identifier}.`, Schema.String]), status: Schema.Literal('enabled'), hostMinVersion: Schema.String }));
     const route = Effect.fnUntraced(function* (application: InstalledProduct) {

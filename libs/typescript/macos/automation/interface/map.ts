@@ -7,7 +7,7 @@ import { Array, Context, Data, DateTime, Duration, Effect, Equal, Function, Hash
 import { SqlClient } from 'effect/sql';
 import { Act } from '#/act';
 import { Instance } from '#/application/instance';
-import { AutomationServer } from '#/client';
+import { AutomationClient } from '#/client';
 import { Element } from '#/element';
 import { InterfaceDescription } from '#/interface/description';
 import { applications, catalog, containers } from '#/interface/map-relations';
@@ -349,7 +349,7 @@ class InterfaceMap extends Data.Class<{ readonly application: (typeof applicatio
         Layer.effect(
             InterfaceMap.Store,
             Effect.gen(function* () {
-                const [server, scope, stored] = yield* Effect.all([AutomationServer, Effect.scope, Effect.context<Effect.Services<ReturnType<typeof InterfaceMap.read>>>()]);
+                const [server, scope, stored] = yield* Effect.all([AutomationClient, Effect.scope, Effect.context<Effect.Services<ReturnType<typeof InterfaceMap.read>>>()]);
                 const exited = (instance: Instance['instance']) =>
                     SubscriptionRef.changes(server.running).pipe(
                         Stream.dropWhile((rows) => !Record.has(Instance.byInstance(rows), instance)),

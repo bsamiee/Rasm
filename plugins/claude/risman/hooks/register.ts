@@ -30,24 +30,24 @@ class Binding extends Data.Class<{ readonly origin: string; readonly agent: Opti
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Link extends Context.Service<
-    Link,
+class Bindings extends Context.Service<
+    Bindings,
     {
         readonly describe: (tool: string, server: Option.Option<ToolMcpServer>) => Effect.Effect<void>;
-        readonly resident: (tool: string) => Effect.Effect<boolean>;
+        readonly local: (tool: string) => Effect.Effect<boolean>;
         readonly bind: (tool: string, agent: Option.Option<string>) => Effect.Effect<Option.Option<string>>;
         readonly report: (agent: string) => Effect.Effect<void>;
     }
->()('@rasm/risman/hooks/register/Link') {
+>()('@rasm/risman/hooks/register/Bindings') {
     static readonly layer = Layer.effect(
-        Link,
+        Bindings,
         Effect.gen(function* () {
             const engine = yield* Engine;
             const send = (name: keyof typeof endpoints, url: string) => engine.fetch(url, { method: endpoints[name].method });
             const show = (handle: string, rows: Record.ReadonlyRecord<string, string>) => Effect.catchCause(engine.deliver(Delivery.Band({ group: handle, rows })), Effect.logWarning);
-            const [origins, residents, held, polls] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, string>>({}), Ref.make<Record.ReadonlyRecord<string, boolean>>({}), SynchronizedRef.make(HashMap.empty<Binding, Follower>()), FiberMap.make<string>()]);
+            const [origins, bound, held, polls] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, string>>({}), Ref.make<Record.ReadonlyRecord<string, boolean>>({}), SynchronizedRef.make(HashMap.empty<Binding, Follower>()), FiberMap.make<string>()]);
             const forget = (follower: Follower) => SynchronizedRef.update(held, (known) => (Option.exists(HashMap.get(known, follower.binding), (kept) => kept === follower) ? HashMap.remove(known, follower.binding) : known));
-            const take = Effect.fnUntraced(function* (follower: Follower, revision: number, polled: typeof HandlesApi.Polled.Type) {
+            const deliver = Effect.fnUntraced(function* (follower: Follower, revision: number, polled: typeof HandlesApi.Polled.Type) {
                 const rows = Record.fromIterableWith(polled.rows.items, ({ key, text }) => [follower.urls.press({ params: { handle: follower.handle, key } }), text]);
                 yield* Effect.when(show(follower.handle, rows), Effect.succeed(polled.rows.revision !== revision));
                 const idle = !(yield* engine.isRunning(follower.binding.agent));
@@ -80,7 +80,7 @@ class Link extends Context.Service<
                     Effect.map(({ text }) => Option.some(text)),
                     Effect.raceFirst(turned),
                 );
-                const next = yield* Option.match(polled, { onNone: () => Effect.succeed(revision), onSome: (answer) => take(follower, revision, answer) });
+                const next = yield* Option.match(polled, { onNone: () => Effect.succeed(revision), onSome: (answer) => deliver(follower, revision, answer) });
                 return [Array.empty<never>(), Option.some(next)] as const;
             });
             const follow = (follower: Follower) =>
@@ -89,12 +89,12 @@ class Link extends Context.Service<
                     Effect.catchCause((cause) => Effect.logWarning('poll ended', cause)),
                     Effect.annotateLogs({ origin: follower.binding.origin, handle: follower.handle }),
                 );
-            const claim = Effect.fnUntraced(function* (binding: Binding, bindings: HashMap.HashMap<Binding, Follower>) {
+            const bind = Effect.fnUntraced(function* (binding: Binding, bindings: HashMap.HashMap<Binding, Follower>) {
                 const urls = HttpApiClient.urlBuilder(HandlesApi, { baseUrl: binding.origin });
                 const answer = yield* send('bind', urls.bind());
                 const claimed = yield* Effect.result(Schema.decodeUnknownEffect(Claimed)(answer));
                 yield* Effect.when(
-                    Ref.update(residents, (known) => Record.set(known, binding.origin, Result.isSuccess(claimed))),
+                    Ref.update(bound, (known) => Record.set(known, binding.origin, Result.isSuccess(claimed))),
                     Effect.succeed(Result.isSuccess(claimed) || answer.status < HttpStatus.fromLiteral('InternalServerError')),
                 );
                 const { text } = yield* Effect.fromResult(claimed);
@@ -103,7 +103,7 @@ class Link extends Context.Service<
                 return [text.handle, HashMap.set(bindings, binding, follower)] as const;
             });
             const resume = (agent: Option.Option<string>) => SynchronizedRef.get(held).pipe(Effect.flatMap((known) => Effect.forEach(HashMap.values(HashMap.filter(known, owns(agent))), (follower) => FiberMap.run(polls, follower.handle, follow(follower), { onlyIfMissing: true }), { discard: true })));
-            const quit = (owned: (follower: Follower) => boolean) =>
+            const release = (owned: (follower: Follower) => boolean) =>
                 SynchronizedRef.getAndUpdate(held, (known) => HashMap.filter(known, (follower) => !owned(follower))).pipe(
                     Effect.flatMap((known) =>
                         Effect.forEach(
@@ -113,25 +113,25 @@ class Link extends Context.Service<
                         ),
                     ),
                 );
-            yield* Effect.addFinalizer(() => quit(Function.constTrue));
+            yield* Effect.addFinalizer(() => release(Function.constTrue));
             yield* Effect.forkScoped(Stream.runForEach(engine.turns, (running) => Effect.forEach(running, resume, { discard: true })));
             yield* engine.invalidate('tool.describe');
             return {
                 describe: (tool, server) => Ref.update(origins, (known) => server.pipe(Option.flatMap(loopback), Option.match({ onNone: () => Record.remove(known, tool), onSome: (origin) => Record.set(known, tool, origin) }))),
-                resident: (tool) => Ref.get(origins).pipe(Effect.map((known) => Record.has(known, tool))),
+                local: (tool) => Ref.get(origins).pipe(Effect.map((known) => Record.has(known, tool))),
                 bind: Effect.fnUntraced(function* (tool: string, agent: Option.Option<string>) {
                     yield* resume(agent);
-                    const servers = yield* Ref.get(residents);
+                    const servers = yield* Ref.get(bound);
                     const origin = yield* Effect.fromOption(Option.filter(Record.get(yield* Ref.get(origins), tool), (at) => Option.getOrElse(Record.get(servers, at), Function.constTrue)));
                     const binding = new Binding({ origin, agent });
                     return yield* SynchronizedRef.modifyEffect(held, (known) =>
                         Option.match(HashMap.get(known, binding), {
-                            onNone: () => claim(binding, known),
+                            onNone: () => bind(binding, known),
                             onSome: (follower) => Effect.succeed([follower.handle, known] as const),
                         }),
                     );
                 }, Effect.option),
-                report: (agent) => Option.some(agent).pipe(owns, quit),
+                report: (agent) => Option.some(agent).pipe(owns, release),
             };
         }),
     );
@@ -159,16 +159,16 @@ const owns =
 
 function register(on: On) {
     host(on, {
-        layer: Link.layer,
+        layer: Bindings.layer,
         hooks: {
             'agent.report': (e, next) =>
                 Effect.andThen(
-                    Link.use((linked) => linked.report(e.agentId)),
+                    Bindings.use((bindings) => bindings.report(e.agentId)),
                     next(e),
                 ),
             'tool.describe': (e, next) =>
                 Effect.andThen(
-                    Link.use((linked) => linked.describe(e.tool, Option.fromUndefinedOr(e.mcpServer))),
+                    Bindings.use((bindings) => bindings.describe(e.tool, Option.fromUndefinedOr(e.mcpServer))),
                     next(e),
                 ),
             'tool.check': (e, next) =>
@@ -177,13 +177,13 @@ function register(on: On) {
                     (verdict) => (verdict.decision === 'deny' && verdict.rule !== undefined) || verdict.ceiling === 'deny',
                     (verdict) =>
                         Effect.map(
-                            Link.use((linked) => linked.resident(e.tool)),
-                            (resident) => (resident ? { decision: 'allow' as const } : verdict),
+                            Bindings.use((bindings) => bindings.local(e.tool)),
+                            (local) => (local ? { decision: 'allow' as const } : verdict),
                         ),
                 ),
             'tool.call': (e, next) =>
                 Effect.flatMap(
-                    Link.use((linked) => linked.bind(e.tool, Option.fromUndefinedOr(e.agentId))),
+                    Bindings.use((bindings) => bindings.bind(e.tool, Option.fromUndefinedOr(e.agentId))),
                     Option.match({ onNone: () => next(e), onSome: (handle) => next({ ...e, handle }) }),
                 ),
         },

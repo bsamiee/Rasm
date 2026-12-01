@@ -1,7 +1,8 @@
 import { ATTR_ERROR_TYPE, ATTR_GEN_AI_OPERATION_NAME, ATTR_GEN_AI_PROMPT_NAME, ATTR_GEN_AI_TOOL_NAME, ATTR_MCP_METHOD_NAME, ATTR_MCP_RESOURCE_URI, ERROR_TYPE_VALUE_OTHER, GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL, METRIC_MCP_SERVER_OPERATION_DURATION } from '@opentelemetry/semantic-conventions/incubating';
+import { Report, Row } from '@rasm/agent-report';
 import { Column } from '@rasm/database/column';
 import { Unmatched } from '@rasm/search/unmatched';
-import { Array, Boolean, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Function, Layer, Match, Metric, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, SchemaGetter, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Boolean, Cause, Context, Data, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Function, Layer, Match, Metric, Number, Option, Order, Predicate, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, type Tool, type Toolkit } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -14,36 +15,45 @@ import { registerToolkit, ToolCall } from '#/toolkit';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Settled {
+interface CallEnd {
     readonly exit: Option.Option<Parameters<typeof callResult>[0]>;
     readonly detached: Option.Option<HandleState['running'][number]>;
 }
-type Routed = Option.Option<{ readonly text?: string; readonly push: boolean; readonly key?: string; readonly row?: (typeof HandlesApi.Rows.Type)['items'][number]; readonly clears?: string; readonly state?: Context.Context<never> }>;
+type RowChange = Data.TaggedEnum<{ Shown: { readonly row: (typeof HandlesApi.Rows.Type)['items'][number] }; Cleared: { readonly key: string } }>;
+type Routed = Option.Option<{ readonly notice?: { readonly text: string; readonly push: boolean; readonly key?: string }; readonly row?: RowChange; readonly state?: Context.Context<never> }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const FRESH: HandleState = { state: Context.empty(), pending: {}, dropped: 0, held: [], notices: [], handed: [], rows: { revision: 0, items: [] }, blocks: [], calls: 0, polls: 0, answering: 0, running: [] };
+const FRESH: HandleState = { state: Context.empty(), pending: {}, dropped: 0, held: [], notices: [], handed: [], rows: { revision: 0, items: [] }, blocks: [], calls: 0, polls: 0, inProgress: 0, running: [] };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Coded = Schema.Struct({ code: McpSchema.McpErrorBase.fields.code });
 const Resumed = Schema.Struct({ handle: Schema.String, issued: Schema.Boolean, state: Schema.OptionFromOptionalKey(Schema.String), aud: Schema.String });
-const Given = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: 'Handle a result gave, omit to start one' })) });
+const HandleArgument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: 'Handle a result gave, omit to start one' })) });
+const RowChange = Data.taggedEnum<RowChange>();
 const isUuidV7 = Schema.is(Column.Uuid);
 const sameRows = Schema.toEquivalence(HandlesApi.Rows.fields.items);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-const Row = Context.Reference<Option.Option<TxSubscriptionRef.TxSubscriptionRef<HandleState>>>('@rasm/mcp/server/Row', { defaultValue: Option.none });
-const callRow = Row.pipe(Effect.flatMap(Effect.fromOption), Effect.orDie);
+const CurrentHandle = Context.Reference<Option.Option<TxSubscriptionRef.TxSubscriptionRef<HandleState>>>('@rasm/mcp/server/CurrentHandle', { defaultValue: Option.none });
+const callRow = CurrentHandle.pipe(Effect.flatMap(Effect.fromOption), Effect.orDie);
 const callState = {
     get: <A>(key: Context.Reference<A>) => Effect.map(Effect.flatMap(callRow, TxSubscriptionRef.get), ({ state }) => Context.get(state, key)),
     update: <A>(key: Context.Reference<A>, change: (current: A) => A) => Effect.flatMap(callRow, (slot) => TxSubscriptionRef.update(slot, (before) => ({ ...before, state: Context.add(before.state, key, change(Context.get(before.state, key))) }))),
     set: <A>(key: Context.Reference<A>, value: A) => callState.update(key, () => value),
+    modify: <A, B>(key: Context.Reference<A>, change: (current: A) => readonly [B, A]) =>
+        Effect.flatMap(callRow, (slot) =>
+            TxSubscriptionRef.modify(slot, (before): [B, HandleState] => {
+                const [result, next] = change(Context.get(before.state, key));
+                return [result, { ...before, state: Context.add(before.state, key, next) }];
+            }),
+        ),
 };
 class Handle extends Context.Service<Handle, typeof callState>()('@rasm/mcp/server/Handle') {
     static readonly current = Effect.map(
-        Row,
+        CurrentHandle,
         Option.map(() => callState),
     );
 }
@@ -64,17 +74,10 @@ class Handles extends Context.Service<
     }
 >()('@rasm/mcp/server/Handles') {
     static readonly protocols = Option.getOrThrow(Option.liftPredicate(Array.sort(Object.values(McpProtocol), Order.flip(Order.mapInput(Order.String, (adapter: McpProtocol.ProtocolAdapter) => adapter.protocolVersion))), Array.isArrayNonEmpty));
-    static readonly scheme = Schema.decodeEffect(
-        Schema.String.pipe(
-            Schema.decodeTo(Schema.String.check(Schema.isPattern(/^[A-Za-z][\d+.A-Za-z-]*$/u)).pipe(Schema.brand('Scheme')), {
-                decode: SchemaGetter.transform((name: string) => name.slice(name.lastIndexOf('/') + 1)),
-                encode: SchemaGetter.forbiddenEncoding,
-            }),
-        ),
-    );
+    static readonly scheme = Schema.decodeEffect(Schema.String.check(Schema.isPattern(/^[A-Za-z][\d+.A-Za-z-]*$/u)).pipe(Schema.brand('Scheme')));
     static readonly Instructions = Context.Reference<readonly string[]>('@rasm/mcp/server/Instructions', { defaultValue: () => [] });
     static readonly Visibility = Context.Reference<Effect.Effect<boolean, Error>>('@rasm/mcp/server/Visibility', { defaultValue: () => Effect.succeed(true) });
-    static readonly Icons = Context.Reference<readonly McpSchema.Icon[]>('@rasm/mcp/server/Icons', { defaultValue: () => [] });
+    static readonly RowChange = RowChange;
     static readonly orInternalError = Effect.mapError(({ message }: Error) => McpSchema.InternalError.make({ message }));
     static readonly persist = <A, RD, RE>(key: string, reference: Context.Reference<A>, schema: Schema.Codec<A, unknown, RD, RE>) => Handles.use((served) => served.persist(key, reference, schema));
     static readonly progress =
@@ -114,14 +117,14 @@ class Handles extends Context.Service<
             lookup: (id: string) => Effect.tap(Effect.all({ id: Effect.succeed(id), row: TxSubscriptionRef.make(FRESH), fibers: FiberSet.make() }), ({ row }) => Effect.acquireRelease(TxSubscriptionRef.update(live, Record.set(id, row)), () => TxSubscriptionRef.update(live, Record.remove(id)))),
             idleTimeToLive: retention,
         });
-        const { secret, sequence, cut } = yield* openStore({ scheme, folder, live, handles, persisted });
+        const { secret, sequence, interrupted } = yield* openStore({ scheme, folder, live, handles, persisted });
         const numbered = TxRef.modify(sequence, (count) => [count + 1, count + 1]);
-        yield* Effect.forEach(cut, ({ row, ...call }) => Effect.tx(Effect.flatMap(numbered, (at) => TxSubscriptionRef.update(row, finish(limit, at, call, Exit.interrupt())))), { discard: true });
+        yield* Effect.forEach(interrupted, ({ row, ...call }) => Effect.tx(Effect.flatMap(numbered, (at) => TxSubscriptionRef.update(row, finish(limit, at, call, Exit.interrupt())))), { discard: true });
         const key = yield* Effect.orDie(Jwk.importSecret(secret, 'dir'));
         const kept = Duration.format(retention);
         const findHandle = (known: string) => Effect.flatMap(RcMap.getOption(handles, known), Effect.fromOption);
         const issueHandle = Effect.flatMap(random.uuidV7(), (id) => RcMap.get(handles, id));
-        const added = Record.map(Given.fields, (field) => Schema.toJsonSchemaDocument(field).schema);
+        const added = Record.map(HandleArgument.fields, (field) => Schema.toJsonSchemaDocument(field).schema);
         const open = (tool: string, sealed: string) =>
             Effect.provideContext(Effect.mapBoth(Jwt.decrypt(Resumed, sealed, key, { audience: tool }), { onFailure: () => McpSchema.InvalidParams.make({ message: 'requestState came from no input request of this server and tool, call again without it' }), onSuccess: ({ claims }) => claims }), crypto);
         const gate = (subject: Readonly<Record<string, string>>, { annotations, services = Context.empty() }: Pick<Parameters<McpServer.McpServer['Service']['addResource']>[0], 'annotations' | 'services'>) =>
@@ -143,20 +146,20 @@ class Handles extends Context.Service<
         const gatedServer = McpServer.McpServer.of({
             ...server,
             addTool: (options) => {
-                const tool = McpSchema.Tool.make({ ...Struct.omit(options.tool, ['outputSchema']), icons: withIcons(options.annotations, options.tool.icons), inputSchema: { ...options.tool.inputSchema, properties: { ...options.tool.inputSchema.properties, ...added } } });
+                const tool = McpSchema.Tool.make({ ...Struct.omit(options.tool, ['outputSchema']), inputSchema: { ...options.tool.inputSchema, properties: { ...options.tool.inputSchema.properties, ...added } } });
                 const handle = Effect.fnUntraced(
                     function* (payload: Record.ReadonlyRecord<string, Schema.Json>) {
-                        const [{ handle: given }, request] = yield* Effect.all([Effect.mapError(Schema.decodeEffect(Given)(payload), ({ issue }) => ToolCall.invalidParams(issue)), McpSchema.McpRequestContext]);
+                        const [{ handle: given }, request] = yield* Effect.all([Effect.mapError(Schema.decodeEffect(HandleArgument)(payload), ({ issue }) => ToolCall.invalidParams(issue)), McpSchema.McpRequestContext]);
                         const resumed = yield* Effect.transposeOption(Option.map(Option.fromUndefinedOr(request.requestState), (sealed) => open(options.tool.name, sealed)));
                         const wanted = Option.firstSomeOf([Option.map(resumed, Struct.get('handle')), Option.fromUndefinedOr(given)]);
                         const { id, row, fibers } = yield* Option.match(wanted, {
                             onNone: () => issueHandle,
-                            onSome: (known) => Effect.mapError(findHandle(known), () => McpSchema.InvalidParams.make({ message: `Handle ${known} ${isUuidV7(known) ? `expired after ${kept} without a call` : 'is not one this server issued'}, call again without handle to start one` })),
+                            onSome: (known) => Effect.mapError(findHandle(known), () => McpSchema.InvalidParams.make({ message: `handle ${known}: ${isUuidV7(known) ? `expired after ${kept} idle` : 'not issued here'}, omit handle for a new one` })),
                         });
-                        const issued = Option.isNone(wanted) || Option.exists(resumed, Struct.get('issued')) ? Option.some(`handle ${id} holds your state, pass it on later calls`) : Option.none<string>();
-                        const left = TxSubscriptionRef.update(row, (slot) => ({ ...settle(slot), answering: slot.answering - 1 }));
+                        const issued = Option.isNone(wanted) || Option.exists(resumed, Struct.get('issued')) ? Option.some(new Row({ head: ['handle'], value: id, facts: ['pass on later calls'] })) : Option.none<Row>();
+                        const left = TxSubscriptionRef.update(row, (slot) => ({ ...applyHeld(slot), inProgress: slot.inProgress - 1 }));
                         const call = yield* Effect.acquireRelease(
-                            TxSubscriptionRef.modify(row, (slot): [number, HandleState] => [slot.calls + 1, { ...slot, calls: slot.calls + 1, answering: slot.answering + 1 }]),
+                            TxSubscriptionRef.modify(row, (slot): [number, HandleState] => [slot.calls + 1, { ...slot, calls: slot.calls + 1, inProgress: slot.inProgress + 1 }]),
                             () => left,
                         );
                         const [blocks, asked, pace, early, settled] = yield* Effect.all([
@@ -181,7 +184,7 @@ class Handles extends Context.Service<
                             ),
                         );
                         const answer = Effect.zipWith(Effect.catchTag(options.handle(Record.remove(payload, 'handle')), 'InvalidParams', refused), Ref.get(blocks), (outcome, more) =>
-                            outcome instanceof McpSchema.InputRequired ? outcome : McpSchema.CallToolResult.make({ ...outcome, content: [...outcome.content, ...more] }),
+                            outcome instanceof McpSchema.InputRequired ? outcome : McpSchema.CallToolResult.make({ ...Struct.omit(outcome, ['structuredContent']), content: [...textual(outcome), ...more] }),
                         ).pipe(
                             Effect.raceFirst(Deferred.await(asked)),
                             Effect.provideService(ToolCall, {
@@ -192,16 +195,16 @@ class Handles extends Context.Service<
                                 awaitRunning: Effect.map(TxSubscriptionRef.get(row), Struct.get('running')).pipe(Effect.flatMap(Effect.forEach((each) => (each.call < call ? Effect.raceFirst(Fiber.await(each.fiber), Stream.runHead(each.ends)) : Effect.void), { concurrency: 'unbounded', discard: true }))),
                                 call,
                             }),
-                            Effect.provideService(Row, Option.some(row)),
+                            Effect.provideService(CurrentHandle, Option.some(row)),
                             Effect.updateService(McpSchema.McpRequestContext, (context) => ({ ...context, requestState: Option.getOrUndefined(Option.flatMap(resumed, Struct.get('state'))) })),
                             Effect.scoped,
                         );
                         const fiber = yield* answer.pipe(
-                            Effect.onExit((exit) => settleCall(row, limit, numbered, settled, { exit: Option.some(exit) })),
+                            Effect.onExit((exit) => endCall(row, limit, numbered, settled, { exit: Option.some(exit) })),
                             FiberSet.run(fibers),
                         );
                         const started = { call, tool: options.tool.name, fiber, ends };
-                        const detach = settleCall(row, limit, numbered, settled, { detached: Option.some(started) });
+                        const detach = endCall(row, limit, numbered, settled, { detached: Option.some(started) });
                         yield* Effect.addFinalizer((exit) => (Exit.hasInterrupts(exit) ? Effect.andThen(detach, fiber.pipe(Fiber.interrupt, Effect.when(Deferred.isDone(draining)), Effect.asVoid)) : Effect.void));
                         const returned = yield* Fiber.await(fiber).pipe(Effect.as(Option.none<Option.Option<string>>()), Effect.raceFirst(Effect.filterOrElse(ended, Option.isSome, () => Effect.never)), Effect.interruptible);
                         yield* Effect.when(detach, Effect.succeed(Option.isSome(returned)));
@@ -226,15 +229,9 @@ class Handles extends Context.Service<
                     onNonEmpty: (taken) => Effect.annotateLogs(Effect.logError(`Tool ${options.tool.name} takes ${taken.join(', ')}, which the server adds to every tool, and stays unregistered`), { [ATTR_GEN_AI_TOOL_NAME]: options.tool.name }),
                 });
             },
-            addResource: (options) => Effect.flatMap(gate({ [ATTR_MCP_RESOURCE_URI]: options.resource.uri }, options), (services) => server.addResource({ ...options, services, resource: McpSchema.Resource.make({ ...options.resource, icons: withIcons(options.annotations, options.resource.icons) }) })),
-            addResourceTemplate: (options) =>
-                Effect.flatMap(gate({ [ATTR_MCP_RESOURCE_URI]: options.template.uriTemplate }, options), (services) =>
-                    server.addResourceTemplate({ ...options, services, template: McpSchema.ResourceTemplate.make({ ...options.template, icons: withIcons(options.annotations, options.template.icons) }), completions: Record.map(options.completions, rankCompletions) }),
-                ),
-            addPrompt: (options) =>
-                Effect.flatMap(gate({ [ATTR_GEN_AI_PROMPT_NAME]: options.prompt.name }, options), (services) =>
-                    server.addPrompt({ ...options, services, prompt: McpSchema.Prompt.make({ ...options.prompt, icons: withIcons(options.annotations, options.prompt.icons) }), completions: Record.map(options.completions, rankCompletions) }),
-                ),
+            addResource: (options) => Effect.flatMap(gate({ [ATTR_MCP_RESOURCE_URI]: options.resource.uri }, options), (services) => server.addResource({ ...options, services })),
+            addResourceTemplate: (options) => Effect.flatMap(gate({ [ATTR_MCP_RESOURCE_URI]: options.template.uriTemplate }, options), (services) => server.addResourceTemplate({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
+            addPrompt: (options) => Effect.flatMap(gate({ [ATTR_GEN_AI_PROMPT_NAME]: options.prompt.name }, options), (services) => server.addPrompt({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
         });
         const service = Handles.of({
             uri: (path) => `${scheme}://${path}`,
@@ -245,7 +242,7 @@ class Handles extends Context.Service<
                             Effect.tx(
                                 Effect.flatMap(Effect.all([numbered, TxSubscriptionRef.get(live)]), ([at, rows]) => {
                                     const routed = (slot: HandleState) => place(limit, at, route(event, slot.state), false)(slot);
-                                    const raised = (slot: HandleState): HandleState => (slot.answering > 0 ? { ...slot, held: [...slot.held, routed] } : routed(slot));
+                                    const raised = (slot: HandleState): HandleState => (slot.inProgress > 0 ? { ...slot, held: [...slot.held, routed] } : routed(slot));
                                     return Effect.forEach(Record.values(rows), TxSubscriptionRef.update(raised), { discard: true });
                                 }),
                             ),
@@ -297,7 +294,7 @@ class Handles extends Context.Service<
                 yield* Fiber.interruptAll(Record.values(slots).flatMap(({ running }) => running.map(Struct.get('fiber'))));
             }),
             notifyListChanged,
-            bind: Effect.scoped(Effect.map(issueHandle, ({ id }) => ({ handle: id, server: scheme }))),
+            bind: Effect.scoped(Effect.map(issueHandle, ({ id }) => ({ handle: id }))),
             poll: Effect.fnUntraced(function* (handle: string, { after, wait, ...query }: Parameters<Handles['Service']['poll']>[1]) {
                 const { id, row } = yield* findHandle(handle);
                 const turn = yield* TxSubscriptionRef.modify(row, (slot) => [slot.polls + 1, claim(after)(slot)]);
@@ -373,7 +370,6 @@ const serverOptions = Effect.fnUntraced(function* <E, R>(
     const shown = yield* Effect.filter([...server.tools, ...server.resources, ...server.resourceTemplates, ...server.prompts], ({ annotations }) => Context.get(annotations, Handles.Visibility));
     return { options: { ...manifest, protocols: Handles.protocols, instructions: Array.dedupe([...instructions, ...Array.flatMap(shown, ({ annotations }) => Context.get(annotations, Handles.Instructions))]).join('\n') }, served };
 });
-const withIcons = (annotations: Context.Context<never>, own: readonly McpSchema.Icon[] | undefined) => Array.match(Context.get(annotations, Handles.Icons), { onEmpty: () => own, onNonEmpty: Function.identity });
 const operationDuration = Metric.mapInput(
     Metric.histogram(METRIC_MCP_SERVER_OPERATION_DURATION, {
         description: 'Duration of MCP server operations',
@@ -411,6 +407,14 @@ const rankCompletions =
             const ordered = Unmatched.rank(input, values);
             return McpSchema.CompleteResult.make({ ...rest, completion: { values: ordered, total: ordered.length } });
         });
+const textual = ({ content, structuredContent }: McpSchema.CallToolResult) =>
+    UndefinedOr.match(structuredContent, {
+        onUndefined: () => content,
+        onDefined: (stated) => {
+            const shown = Predicate.isString(stated) ? stated : Report.text(Report.of(stated));
+            return [...content.filter((block) => !(block.type === 'text' && (block.text === shown || block.text === JSON.stringify(stated)))), McpSchema.TextContent.make({ text: shown })];
+        },
+    });
 const split = ({ content }: McpSchema.CallToolResult) => Array.partition(content, (block) => (block.type === 'text' ? Result.succeed(block.text) : Result.fail(block)));
 const refused = ({ message }: McpSchema.InvalidParams) => Effect.succeed(McpSchema.CallToolResult.make({ isError: true, content: [McpSchema.TextContent.make({ text: message })] }));
 const place =
@@ -418,15 +422,20 @@ const place =
     (slot: HandleState): HandleState =>
         Option.match(routed, {
             onNone: () => slot,
-            onSome: ({ text, push, key, row, clears, state = slot.state }) => {
-                const kept = Array.filter(slot.rows.items, (item) => item.key !== clears);
-                const items = UndefinedOr.match(row, { onUndefined: () => kept, onDefined: (shown) => (kept.some((item) => item.key === shown.key) ? Array.map(kept, (item) => (item.key === shown.key ? shown : item)) : [...kept, shown]) });
+            onSome: ({ notice, row, state = slot.state }) => {
+                const items = UndefinedOr.match(row, {
+                    onUndefined: () => slot.rows.items,
+                    onDefined: RowChange.$match({
+                        Shown: ({ row: shown }) => (slot.rows.items.some((item) => item.key === shown.key) ? Array.map(slot.rows.items, (item) => (item.key === shown.key ? shown : item)) : [...slot.rows.items, shown]),
+                        Cleared: ({ key }) => Array.filter(slot.rows.items, (item) => item.key !== key),
+                    }),
+                });
                 const rows = sameRows(items, slot.rows.items) ? slot.rows : { revision: slot.rows.revision + 1, items };
-                const merged = UndefinedOr.match(text, {
+                const merged = UndefinedOr.match(notice, {
                     onUndefined: () => slot.notices,
-                    onDefined: (line) => {
+                    onDefined: ({ text, push, key }) => {
                         const unread = Array.filter(slot.notices, (each) => !Option.exists(each.key, (held) => held === key));
-                        const raised = Notice.make({ sequence, text: line, push, wake: push && (woken || Array.isReadonlyArrayNonEmpty(slot.running)), key: Option.fromUndefinedOr(key) });
+                        const raised = Notice.make({ sequence, text, push, wake: push && (woken || Array.isReadonlyArrayNonEmpty(slot.running)), key: Option.fromUndefinedOr(key) });
                         return Array.sortWith([...unread, raised], Struct.get('sequence'), Number.Order);
                     },
                 });
@@ -444,20 +453,20 @@ const claim =
 const hand =
     (turn: number, { rows, idle }: Pick<Parameters<Handles['Service']['poll']>[1], 'rows' | 'idle'>) =>
     (slot: HandleState): Option.Option<readonly [typeof HandlesApi.Polled.Type, HandleState]> => {
-        const notices = slot.answering > 0 || slot.polls !== turn ? [] : Array.filter(slot.notices, (each) => (idle ? each.wake : each.push));
+        const notices = slot.inProgress > 0 || slot.polls !== turn ? [] : Array.filter(slot.notices, (each) => (idle ? each.wake : each.push));
         const next: HandleState = Array.isReadonlyArrayEmpty(notices) ? slot : { ...slot, handed: notices, notices: Array.difference(slot.notices, notices) };
         return next === slot && slot.polls === turn && slot.rows.revision <= rows ? Option.none() : Option.some([{ notices, rows: slot.rows }, next]);
     };
-const settle = (slot: HandleState): HandleState => (slot.answering > 1 ? slot : slot.held.reduce<HandleState>((next, routed) => routed(next), { ...slot, held: [] }));
+const applyHeld = (slot: HandleState): HandleState => (slot.inProgress > 1 ? slot : slot.held.reduce<HandleState>((next, routed) => routed(next), { ...slot, held: [] }));
 const finish =
     (limit: number, sequence: number, { call, tool }: Pick<HandleState['running'][number], 'call' | 'tool'>, exit: Parameters<typeof callResult>[0]) =>
     (slot: HandleState): HandleState => {
         const result = callResult(exit);
         const [texts, blocks] = split(result);
-        const text = [`finished: call ${call} ${tool}${blocks.length > 0 ? ` +${blocks.length} blocks` : ''}${result.isError === true ? ' failed:' : ''}`, ...texts].join(' ');
-        return place(limit, sequence, Option.some({ text, push: true }), true)({ ...slot, running: Array.filter(slot.running, (each) => each.call !== call), blocks: [...slot.blocks, ...blocks] });
+        const line = new Row({ head: ['finished'], value: `call ${call} ${tool}`, facts: [...(blocks.length > 0 ? [Report.format.count(blocks.length, { one: 'block', other: 'blocks' })] : []), ...(result.isError === true ? ['failed'] : []), ...texts] });
+        return place(limit, sequence, Option.some({ notice: { text: Report.text(new Report({ rows: [line], budget: globalThis.Number.POSITIVE_INFINITY })), push: true } }), true)({ ...slot, running: Array.filter(slot.running, (each) => each.call !== call), blocks: [...slot.blocks, ...blocks] });
     };
-const settleCall = (row: TxSubscriptionRef.TxSubscriptionRef<HandleState>, limit: number, numbered: Effect.Effect<number>, settled: TxRef.TxRef<Settled>, change: Partial<Settled>) =>
+const endCall = (row: TxSubscriptionRef.TxSubscriptionRef<HandleState>, limit: number, numbered: Effect.Effect<number>, settled: TxRef.TxRef<CallEnd>, change: Partial<CallEnd>) =>
     Effect.tx(
         Effect.gen(function* () {
             const before = yield* TxRef.get(settled);
@@ -478,12 +487,13 @@ const settleCall = (row: TxSubscriptionRef.TxSubscriptionRef<HandleState>, limit
             );
         }),
     );
-const composeResult = Effect.fnUntraced(function* (outcome: McpSchema.CallToolResult, { row, issued, started, budget }: { readonly row: TxSubscriptionRef.TxSubscriptionRef<HandleState>; readonly issued: Option.Option<string>; readonly started: HandleState['running'][number]; readonly budget: number }) {
+const noticeCount = (amount: number) => Report.format.count(amount, { one: 'notice', other: 'notices' });
+const composeResult = Effect.fnUntraced(function* (outcome: McpSchema.CallToolResult, { row, issued, started, budget }: { readonly row: TxSubscriptionRef.TxSubscriptionRef<HandleState>; readonly issued: Option.Option<Row>; readonly started: HandleState['running'][number]; readonly budget: number }) {
     const taken = yield* TxSubscriptionRef.modify(row, (held) => {
-        const slot = settle(held);
+        const slot = applyHeld(held);
         const runs = Array.match(slot.notices, { onEmpty: Array.empty, onNonEmpty: (all) => Array.groupWith(all, (left, right) => left.text === right.text) });
         const [, fitted] = Array.mapAccum(runs, budget, (left, run, index) => {
-            const line = [Array.headNonEmpty(run).text, ...(run.length > 1 ? [`${run.length} times`] : [])].join(', ').replaceAll('\n', '\n  ');
+            const line = [Array.headNonEmpty(run).text, ...(run.length > 1 ? [Report.format.count(run.length, { other: 'times' })] : [])].join(', ').replaceAll('\n', '\n  ');
             return [left - line.length - 1, index === 0 || left > line.length ? Result.succeed(line) : Result.fail(run)];
         });
         const [shown, deferred] = Array.separate(fitted);
@@ -499,17 +509,17 @@ const composeResult = Effect.fnUntraced(function* (outcome: McpSchema.CallToolRe
     const [texts, blocks] = split(outcome);
     const leading = [
         ...Option.toArray(issued),
-        ...(taken.dropped > 0 ? [`dropped: ${taken.dropped} notices`] : []),
-        ...taken.shown,
-        ...(taken.later > 0 ? [`more: ${taken.later} notices`] : []),
-        ...(taken.running.includes(started) ? [`early: call ${started.call} ${started.tool} keeps running`] : []),
+        ...(taken.dropped > 0 ? [new Row({ head: ['dropped'], value: noticeCount(taken.dropped) })] : []),
+        ...taken.shown.map((shown) => new Row({ head: [shown] })),
+        ...(taken.later > 0 ? [new Row({ head: ['more'], value: noticeCount(taken.later) })] : []),
+        ...(taken.running.includes(started) ? [new Row({ head: ['early'], value: `call ${started.call} ${started.tool} keeps running` })] : []),
         ...Array.match(
             Array.filter(taken.running, (each) => each !== started),
-            { onEmpty: Array.empty, onNonEmpty: (calls) => [`pending: ${Array.map(calls, (each) => `call ${each.call} ${each.tool}`).join(', ')}`] },
+            { onEmpty: Array.empty, onNonEmpty: (calls) => [new Row({ head: ['pending'], value: Report.format.list(Array.map(calls, (each) => `call ${each.call} ${each.tool}`)) })] },
         ),
     ];
-    const text = [...leading, ...(Array.isReadonlyArrayNonEmpty(leading) && Array.isReadonlyArrayNonEmpty(texts) ? [''] : []), ...texts];
-    return McpSchema.CallToolResult.make({ ...Struct.omit(outcome, ['structuredContent']), content: [...Array.match(text, { onEmpty: () => [], onNonEmpty: (lines) => [McpSchema.TextContent.make({ text: lines.join('\n') })] }), ...blocks, ...taken.blocks] });
+    const text = [...Array.match(leading, { onEmpty: Array.empty, onNonEmpty: (rows) => [Report.text(new Report({ rows, budget: globalThis.Number.POSITIVE_INFINITY }))] }), ...(Array.isReadonlyArrayNonEmpty(leading) && Array.isReadonlyArrayNonEmpty(texts) ? [''] : []), ...texts];
+    return McpSchema.CallToolResult.make({ ...outcome, content: [...Array.match(text, { onEmpty: () => [], onNonEmpty: (lines) => [McpSchema.TextContent.make({ text: lines.join('\n') })] }), ...blocks, ...taken.blocks] });
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

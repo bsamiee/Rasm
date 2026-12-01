@@ -15,7 +15,7 @@ import { View } from '#/view';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SEAMS = { script: ExecuteScript.Script, render: View.Render, logs: Diagnostics.Logs, source: Address.Source, toolbar: Address.Toolbar } as const;
+const SEAMS = { script: ExecuteScript.Script, render: View.Render, logs: Diagnostics.Logs, source: Address.Source } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -47,7 +47,6 @@ const ApplicationTools = Object.assign(tools, {
                         Context.addOrOmit(SEAMS.render, Option.fromUndefinedOr(seams.render)),
                         Context.addOrOmit(SEAMS.logs, Option.fromUndefinedOr(seams.logs)),
                         Context.addOrOmit(SEAMS.source, Option.fromUndefinedOr(seams.source)),
-                        Context.addOrOmit(SEAMS.toolbar, Option.fromUndefinedOr(seams.toolbar)),
                     ),
                 ),
             ),

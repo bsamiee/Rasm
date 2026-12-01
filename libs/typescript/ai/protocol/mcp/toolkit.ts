@@ -1,4 +1,3 @@
-import { Report } from '@rasm/agent-report';
 import { Unmatched } from '@rasm/search/unmatched';
 import { Array, Context, Effect, Formatter, Match, Number, Option, Order, Predicate, Record, Result, Schema, SchemaAST, SchemaIssue, type Stream, Struct, UndefinedOr } from 'effect';
 import { McpSchema, McpServer, Tool, Toolkit } from 'effect/ai';
@@ -100,14 +99,6 @@ const registerToolkit: <Tools extends Record.ReadonlyRecord<string, Tool.Any & {
                                 onNone: () => Effect.fail(refused),
                                 onSome: (decode) => Effect.matchEffect(decode(payload, { errors: 'all', onExcessProperty: 'error' }), { onFailure: ({ issue }) => ToolCall.invalidParams(issue), onSuccess: () => refused }),
                             }),
-                        ),
-                        Effect.map((outcome) =>
-                            outcome instanceof McpSchema.InputRequired
-                                ? outcome
-                                : McpSchema.CallToolResult.make({
-                                      ...Struct.omit(outcome, ['structuredContent']),
-                                      content: UndefinedOr.match(outcome.structuredContent, { onUndefined: () => outcome.content, onDefined: (encoded) => [McpSchema.TextContent.make({ text: Predicate.isString(encoded) ? encoded : Report.text(Report.of(encoded)) })] }),
-                                  }),
                         ),
                         Effect.updateContext((request: Context.Context<McpSchema.McpRequestContext>) => Context.merge(services, request)),
                     ),

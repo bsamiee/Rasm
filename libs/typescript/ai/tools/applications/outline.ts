@@ -2,7 +2,7 @@ import { Call, Report, Row } from '@rasm/agent-report';
 import { Format } from '@rasm/format';
 import type { Act } from '@rasm/macos-automation/act';
 import { Instance } from '@rasm/macos-automation/application/instance';
-import { AutomationServer } from '@rasm/macos-automation/client';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { Element } from '@rasm/macos-automation/element';
 import { Handle } from '@rasm/mcp/server';
 import { Unmatched } from '@rasm/search/unmatched';
@@ -118,7 +118,7 @@ const container = (marks: Marks, held: Container): Row => {
     const below = nest(marks, Option.some(held), held.children);
     const rows = [
         ...below.rows,
-        ...held.text.filter((text) => !said.has(text) && !said.has(Address.print('text')(text))).map((text) => new Row({ head: [], value: Address.print('text')(text), cut: CUTS.indexOf('text') })),
+        ...held.text.filter((text) => !said.has(text) && !said.has(Address.formatFact('text')(text))).map((text) => new Row({ head: [], value: Address.formatFact('text')(text), cut: CUTS.indexOf('text') })),
         ...Array.fromNullishOr(gone.get(held.ref))
             .filter(Array.isReadonlyArrayNonEmpty)
             .map((tokens) => new Row({ head: ['gone'], value: tokens.join(', ') })),
@@ -147,7 +147,7 @@ const container = (marks: Marks, held: Container): Row => {
 };
 const control = (marks: Marks, within: Option.Option<Container>, held: typeof Element.cases.control.Type, whole: boolean): Row => {
     const { read, changed } = marks;
-    const [token, print] = [Address.refer(held.kind, held.ref), Address.print(held.kind)];
+    const [token, print] = [Address.refer(held.kind, held.ref), Address.formatFact(held.kind)];
     const attribute = Predicate.hasProperty(held.label, 'attribute') ? held.label.attribute : undefined;
     const text = Predicate.isTagged(held.value, 'text') ? held.value.value : undefined;
     const [cells, listed]: readonly [readonly Element[], readonly Element[]] = held.kind === 'row' ? [held.children, []] : [[], held.children];
@@ -273,7 +273,7 @@ const mention =
                 Option.getOrUndefined,
             );
         const when = Element.Condition.match({
-            Value: ({ at: locator, value }) => Array.take(Address.locate(read, locator), 1).flatMap(({ name, element }) => (element._tag === 'control' && Option.isSome(name) ? [`when ${name.value} is ${Address.print(element.kind)(value)}`] : [])),
+            Value: ({ at: locator, value }) => Array.take(Address.locate(read, locator), 1).flatMap(({ name, element }) => (element._tag === 'control' && Option.isSome(name) ? [`when ${name.value} is ${Address.formatFact(element.kind)(value)}`] : [])),
             Documents: ({ held }) => [held ? 'when a document is open' : 'when no document is open'],
             Modal: ({ at: locator }) => (locator === null ? ['when no dialog is open'] : Array.take(Address.locate(read, locator), 1).flatMap(({ name }) => Option.toArray(name).map((title) => `when ${title} is open`))),
         });
@@ -410,10 +410,10 @@ const clipboard = (instance: Instance['instance'], { locator, types, accessBehav
         }),
         ...(content?._tag === 'withheld' ? [`Paste from Other Apps ${accessBehavior} in System Settings > Privacy & Security`] : []),
     ];
-    return AutomationServer.use((server) => server.intern({ instance, locators: [locator] })).pipe(Effect.map(Array.map((ref) => new Row({ head: [Address.refer('clipboard', ref), 'clipboard'], facts, ...(shown === undefined ? {} : { value: Address.print('text')(shown) }) }))));
+    return AutomationClient.use((server) => server.intern({ instance, locators: [locator] })).pipe(Effect.map(Array.map((ref) => new Row({ head: [Address.refer('clipboard', ref), 'clipboard'], facts, ...(shown === undefined ? {} : { value: Address.formatFact('text')(shown) }) }))));
 };
 const subject = Effect.fnUntraced(function* (name: string, { instance, state }: Pick<Instance, 'instance' | 'state'>, { verb, facts = [], troubled = false, keyed = false }: { readonly verb?: string; readonly facts?: readonly string[]; readonly troubled?: boolean; readonly keyed?: boolean } = {}) {
-    const [{ session, pressure }, handle] = yield* Effect.all([AutomationServer, Handle]);
+    const [{ session, pressure }, handle] = yield* Effect.all([AutomationClient, Handle]);
     const [screen, strain, target] = yield* Effect.all([session, pressure, handle.get(Target)]);
     const stalled = Instance.State.match(state, {
         running: ({ status }) => Instance.State.Status.matchOrElse(status, { responding: Array.empty<string> }, (standing) => [standing._tag, ...Instance.State.Status.facts(standing)]),
@@ -433,7 +433,7 @@ const subject = Effect.fnUntraced(function* (name: string, { instance, state }: 
         ),
         ...facts,
     ];
-    return verb !== undefined || Array.isReadonlyArrayNonEmpty(departures) || !Option.exists(target.held, (each) => each.instance === instance) ? [new Row({ head: [name, ...Array.fromNullishOr(verb)], facts: departures, pinned: true })] : [];
+    return verb !== undefined || Array.isReadonlyArrayNonEmpty(departures) || !target.targets(instance) ? [new Row({ head: [name, ...Array.fromNullishOr(verb)], facts: departures, pinned: true })] : [];
 });
 const Outline = { subject, caption, render, hits, changes, clipboard, scroll, shortcut, nouns: NOUNS, say: SAY, rows: KEPT.rows } as const;
 

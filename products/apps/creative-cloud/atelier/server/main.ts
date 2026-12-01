@@ -6,9 +6,9 @@ import { Target } from '@rasm/application-tools/target';
 import { ApplicationTools } from '@rasm/application-tools/toolkit';
 import { Darwin } from '@rasm/darwin';
 import { FontName, Typeset } from '@rasm/indesign/requests/records';
-import { Program } from '@rasm/launchd';
+import { Job } from '@rasm/launchd';
 import { Installed } from '@rasm/macos-automation/application/installed';
-import { AutomationServer } from '@rasm/macos-automation/client';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { serve } from '@rasm/mcp/cli';
 import { LinkedTools } from '@rasm/mcp/linked-tools';
@@ -19,7 +19,7 @@ import { teardown } from '@rasm/telemetry/node';
 import { TypographyTools } from '@rasm/typography-tools';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Dialogs, Evaluation, Render } from '@rasm/uxp/requests';
-import { Array, Context, Effect, FileSystem, Layer, Option, Predicate, Schema, Struct } from 'effect';
+import { Array, Context, Duration, Effect, FileSystem, Layer, Option, Predicate, Schema, Struct } from 'effect';
 import { Applications } from '#/applications';
 import { Declarations, declarations } from '#/declarations';
 import { Native } from '#/native';
@@ -30,7 +30,7 @@ import { scripts } from '#/scripts';
 
 const tools = Effect.fnUntraced(function* (identifier: string) {
     const links = yield* Link.listen(Evaluation.Rpcs.merge(Render.Rpcs, Typeset.Rpcs, InterfaceDescription.Rpcs, LinkedTools.Rpcs).middleware(Dialogs), UxpManifest.origin);
-    const [applications, files, built] = yield* Effect.all([Applications, FileSystem.FileSystem, Effect.map(Effect.context<AutomationServer | Installed>(), Context.pick(AutomationServer, Installed))]);
+    const [applications, files, built] = yield* Effect.all([Applications, FileSystem.FileSystem, Effect.map(Effect.context<AutomationClient | Installed>(), Context.pick(AutomationClient, Installed))]);
     yield* Upstream.serve([Upstream.fromLinks(links), Native.upstreams], { route: applications.route });
     yield* declarations;
     const typesetting = Link.serves(Typeset.Rpcs);
@@ -62,11 +62,13 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
             source: (row) => {
                 const serving = Predicate.and(Link.runsIn(row), Link.serves(InterfaceDescription.Rpcs));
                 return Effect.when(
-                    Effect.map(links.call(serving, `linked plugin of ${row.name} describing its interface`), (client) => ({ describe: (payload) => client('describe', payload), operate: (operation) => client('operate', operation) })),
+                    Effect.map(links.call(serving, `linked plugin of ${row.name} describing its interface`), (client) => ({
+                        describe: (payload) => Effect.map(Effect.all([client('describe', payload), applications.toolbar(row)]), ([described, declared]) => InterfaceDescription.fold(described, declared)),
+                        operate: (operation) => client('operate', operation),
+                    })),
                     Effect.map(links.peers, Array.some(serving)),
                 );
             },
-            toolbar: applications.toolbar,
         }),
         TypographyTools.layer({
             available: Effect.map(links.peers, Array.some(typesetting)),
@@ -81,10 +83,11 @@ const tools = Effect.fnUntraced(function* (identifier: string) {
     );
 }, Layer.unwrap);
 Effect.gen(function* () {
-    const { identifier, version, address, descriptors, share, preferences } = yield* Program;
-    const { layer: application, ended } = yield* AutomationServer.fromBundle;
+    const { identifier, version, address, descriptors, exitTimeout, preferences } = yield* Job;
+    const exitWindow = Option.map(exitTimeout, Duration.divideUnsafe(2));
+    const { layer: application, ended } = yield* AutomationClient.fromBundle(exitWindow);
     return yield* serve(
-        { name: manifest.name, description: manifest.description, version, identifier },
+        { description: manifest.description, version, identifier },
         {
             instructions: [
                 'Atelier drives the Adobe applications installed on this Mac (InDesign, Photoshop, Illustrator, After Effects, Premiere Pro, Media Encoder, Acrobat): their documents, windows, dialogs, scripts, and typography. Search for its tools for any task in one of those applications, and work in the Beta of each, which a product code or name opens, opening a year release by its listed name only for a file that needs it.',
@@ -96,8 +99,8 @@ Effect.gen(function* () {
             ],
             settings: [...ApplicationTools.settings, Applications.Registry],
         },
-        { address, descriptors, share, provider: preferences },
+        { address, descriptors, gracefulShutdownTimeout: exitWindow, provider: preferences },
         tools(identifier).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Layer.provideMerge(Installed.layer(Applications.fromInstallations), Applications.layer))), Layer.provide([layerNodeHttpOptions({ keepAlive: true }), layerDigest]), Layer.provideMerge(application)),
         ended,
     );
-}).pipe(Effect.provide(Layer.provideMerge(Layer.merge(Program.layer, Darwin.layerTelemetry), layer)), runMain({ teardown }));
+}).pipe(Effect.provide(Layer.provideMerge(Layer.merge(Job.layer, Darwin.layerTelemetry), layer)), runMain({ teardown }));

@@ -15,7 +15,7 @@ const Agent = Schema.Struct({
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Program extends Context.Service<Program>()('@rasm/launchd/program', {
+class Job extends Context.Service<Job>()('@rasm/launchd/job', {
     make: Effect.gen(function* () {
         const [darwin, files] = yield* Effect.all([Darwin, FileSystem.FileSystem]);
         const location = resolve(process.execPath, '..', '..', '..');
@@ -39,16 +39,16 @@ class Program extends Context.Service<Program>()('@rasm/launchd/program', {
             Effect.transposeOption,
             Effect.map(Option.flatMap((answers) => Option.map(Option.all(answers), Array.flatten))),
         );
-        const share = agent.pipe(
+        const exitTimeout = agent.pipe(
             Option.flatMapNullishOr(({ ExitTimeOut }) => ExitTimeOut),
             Option.filter((seconds) => seconds > 0),
-            Option.map((seconds) => Duration.seconds(seconds / 2)),
+            Option.map(Duration.seconds),
         );
         const preferences = ConfigProvider.make((path) => {
             const [keys, indices] = Array.span(path, Predicate.isString);
             return darwin.preference(info.CFBundleIdentifier, keys.join('.')).pipe(Effect.flatMap((found) => found.pipe(Option.getOrUndefined, ConfigProvider.fromUnknown).load(indices)));
         });
-        return { identifier: info.CFBundleIdentifier, version: info.CFBundleShortVersionString, executable, address, descriptors, share, preferences };
+        return { identifier: info.CFBundleIdentifier, version: info.CFBundleShortVersionString, executable, address, descriptors, exitTimeout, preferences };
     }),
 }) {
     static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Darwin.layer));
@@ -56,4 +56,4 @@ class Program extends Context.Service<Program>()('@rasm/launchd/program', {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Program };
+export { Job };
