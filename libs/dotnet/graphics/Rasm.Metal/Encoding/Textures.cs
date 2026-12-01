@@ -20,9 +20,9 @@ internal readonly record struct TextureKey(Type Kind, UInt128 Digest) {
 internal sealed record CacheEntry(IMTLTexture Texture, int Holds, long Use);
 
 internal enum LeaseState {
-    Open,
-    Committed,
-    Released,
+    Open = 0,
+    Committed = 1,
+    Released = 2,
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -170,16 +170,16 @@ internal sealed class Textures(IMTLDevice device) {
 
     internal Fin<IMTLTexture> Uploaded(Table.Curve table) =>
         Folded(table.Values.Length).Bind(extent => {
-            using SpanOwner<Vector4> entries = SpanOwner<Vector4>.Allocate(extent.Width * extent.Height, AllocationMode.Clear);
-            Span2D<float> channels = MemoryMarshal.Cast<Vector4, float>(entries.Span[..table.Values.Length]).AsSpan2D(table.Values.Length, 4);
+            using SpanOwner<Vector4> curve = SpanOwner<Vector4>.Allocate(extent.Width * extent.Height, AllocationMode.Clear);
+            Span2D<float> channels = MemoryMarshal.Cast<Vector4, float>(curve.Span[..table.Values.Length]).AsSpan2D(table.Values.Length, 4);
             for (int channel = 0; channel < 3; channel++)
                 table.Values.Channel(channel).CopyTo(channels.GetColumn(channel));
-            return Written(entries.Span, extent.Width, extent.Height);
+            return Written(curve.Span, extent.Width, extent.Height);
         });
 
     private unsafe Fin<IMTLTexture> Written(ReadOnlySpan<Vector4> texels, int width, int height) {
         Fin<IMTLTexture> created = Created(width, height, MTLStorageMode.Shared, 1);
-        if (created.Case is IMTLTexture texture) {
+        if (created is Fin<IMTLTexture>.Succ { Value: var texture }) {
             fixed (Vector4* start = texels)
                 texture.ReplaceRegion(MTLRegion.Create2D(0, 0, width, height), 0, (nint)start, (nuint)(width * sizeof(Vector4)));
         }

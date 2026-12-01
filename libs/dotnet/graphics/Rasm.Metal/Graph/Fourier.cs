@@ -173,7 +173,7 @@ internal static class Fourier {
                     Taps = (long)extent.Width * ((extent.Height + strip.Height - 1) / strip.Height),
                 },
                 swept, [energy])
-            from summed in scope.Encode(new MPSImageReduceColumnSum(scope.Device), swept, sums)
+            from summed in scope.Encode(new MPSImageReduceColumnSum(scope.Encoder.Device), swept, sums)
             from spread in Blocked(scope, extent, destination, block => Lines(block).Called(Calls.Named(diffraction)) with { Taps = rows.Count }, [energy, sums])
             select spread).Bracket();
     }

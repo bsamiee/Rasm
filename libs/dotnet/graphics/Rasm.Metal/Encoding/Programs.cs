@@ -47,7 +47,7 @@ public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
         });
         ImmutableArray<byte> bytes = [.. MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))];
         return new Terms(bytes, Slots<T>.Offsets
-            .Map(offset => (Offset: offset, Handle: BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(offset))))
+            .Map(offset => (Offset: offset, Handle: BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(offset..))))
             .Filter(static slot => slot.Handle is not 0)
             .Map(slot => new Binding(slot.Offset, tables[(int)slot.Handle - 1])));
     }
@@ -113,7 +113,7 @@ internal sealed class Programs(IMTLDevice device) {
     private Fin<IMTLComputePipelineState> Stitched(Seq<string> functions) =>
         from library in Library(typeof(Programs).Assembly)
         from linked in functions.Distinct().Add(StepFunction).Traverse(name => Function(library, name)).As()
-        from stitched in Refused(device.CreateLibrary(new MTLStitchedLibraryDescriptor { FunctionGraphs = [Graph(functions)], Functions = [.. linked] }, out NSError? error), error, functions)
+        from stitched in Refused(device.CreateLibrary(new MTLStitchedLibraryDescriptor { FunctionGraphs = new MTLFunctionStitchingGraph[] { Graph(functions) }, Functions = [.. linked] }, out NSError? error), error, functions)
         from run in Function(stitched, RunFunction)
         from program in Function(library, ProgramKernel)
         from pipeline in Refused(
@@ -481,9 +481,9 @@ public static class Calls {
                 frosted: static (held, frosted) => Terms.Of(new SurfaceFrostedTerms { Surface = held, Octaves = frosted.Octaves.Terms }),
                 tinyLens: static (held, _) => Terms.Of(held)).Called(Named(surface, surface.Glass)),
             glyphs: static _ => None,
+            noise: static noise => Terms.Of(new NoiseTerms { Source = noise.Source.Terms(noise.Time), Frame = noise.Frame, Seed = noise.Seed.Terms }).Called(Named(noise)),
             stMap: static stMap => Terms.Of(new STMapTerms { Width = (uint)stMap.Source.Width, Height = (uint)stMap.Source.Height }).Record(Mapped(Terms.Empty, stMap.Map))
-                .Called(Named(stMap)),
-            noise: static noise => Terms.Of(new NoiseTerms { Source = noise.Source.Terms(noise.Time), Frame = noise.Frame, Seed = noise.Seed.Terms }).Called(Named(noise)));
+                .Called(Named(stMap)));
 
     // --- [TABLES]
 
@@ -509,8 +509,8 @@ public static class Calls {
             dilate: static _ => [],
             scale: static _ => [],
             transpose: static _ => [],
-            rowMinimum: static _ => [],
             cumulativeSum: static _ => [],
+            rowMinimum: static _ => [],
             normalScores: static _ => [],
             bloom: static _ => [],
             ghosts: static _ => [],
@@ -522,14 +522,14 @@ public static class Calls {
             lines: static lines => [lines.Line, lines.Under],
             outlines: static outlines => outlines.Strokes.Map(static stroke => stroke.Color) + outlines.Paper.ToSeq()).Map(Lit);
 
-    private static Table Texels(ReadOnlyMemory2D<float> values) =>
+    private static Table.Texels Texels(ReadOnlyMemory2D<float> values) =>
         new Table.Texels([.. values.Span.ToArray().Cast<float>().Select(static value => new Vector4(value, 0f, 0f, 0f))], values.Width);
 
     private static PixelPass Colors(ColorRamp ramp) =>
         Ramps.GetValue(ramp, static held =>
-            PixelFrame.Row([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).Map(PixelPass (frame) => new PixelPass.Data(new ImageSource.Frame(frame))).ThrowIfFail());
+            PixelFrame.Row([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).Map(static PixelPass (frame) => new PixelPass.Data(new ImageSource.Frame(frame))).ThrowIfFail());
 
-    private static Table Zones(Seq<ToneZone> zones) =>
+    private static Table.Texels Zones(Seq<ToneZone> zones) =>
         Rows(zones.Bind(static zone => Seq(zone.Red, zone.Green, zone.Blue, zone.Master)).Map(static curve => curve.Switch(
             kept: static kept => Seq(new Vector4((float)kept.Code, 0f, 0f, 0f), Vector4.Zero) + Knots(None),
             forward: static forward => Seq(new Vector4((float)forward.Code, 0f, 0f, 0f), Vector4.Zero) + Knots(Some(forward.Knots)),
@@ -537,7 +537,7 @@ public static class Calls {
             tailed: static tailed => Seq(new Vector4((float)tailed.Code, tailed.Below.Anchor, tailed.Below.Gain, 0f), new Vector4(tailed.Start, tailed.Quadratic, tailed.Linear, tailed.Constant))
                 + Knots(Some(tailed.Below.Knots)))));
 
-    private static Table Knotted(Seq<Option<CurveKnots>> curves) => Rows(curves.Map(Knots));
+    private static Table.Texels Knotted(Seq<Option<CurveKnots>> curves) => Rows(curves.Map(Knots));
 
     private static Seq<Vector4> Knots(Option<CurveKnots> knots) =>
         knots.Match(
@@ -545,7 +545,7 @@ public static class Calls {
                 .Cons(toSeq(Range(0, curve.X.Length)).Map(knot => new Vector4(curve.X[knot], curve.Y[knot], curve.Slopes[knot], 0f))),
             None: static () => Seq(Vector4.Zero));
 
-    private static Table Rows(Seq<Seq<Vector4>> rows) =>
+    private static Table.Texels Rows(Seq<Seq<Vector4>> rows) =>
         rows.Map(static row => row.Count).Max(1) switch {
             var width => new Table.Texels([.. rows.Bind(row => row + toSeq(Enumerable.Repeat(Vector4.Zero, width - row.Count)))], width),
         };
@@ -595,7 +595,7 @@ public static class Calls {
             @fixed: static (_, held) => new WhiteLevelTerms { Value = held.Value },
             measured: static (state, measured) => new WhiteLevelTerms { Statistic = state.Bind(Statistic(state.Input, measured.Statistic, measured.Working)) });
 
-    private static Table Statistic(PixelPass input, FrameStatistic statistic, Gamut working) => new Table.Pass(new PixelPass.Measured(input, new Measurement.Luminance(statistic, working)));
+    private static Table.Pass Statistic(PixelPass input, FrameStatistic statistic, Gamut working) => new Table.Pass(new PixelPass.Measured(input, new Measurement.Luminance(statistic, working)));
 
     // --- [FIELDS]
 

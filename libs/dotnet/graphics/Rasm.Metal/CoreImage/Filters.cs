@@ -116,7 +116,7 @@ internal static class Filters {
         from generator in use(() => new CIAttributedTextImageGenerator { Text = text, ScaleFactor = 1f, Padding = 0f })
         from image in Output(generator, element)
         from placed in use(() => image.ImageByApplyingTransform(CGAffineTransform.MakeTranslation(
-            (NFloat)(((double)cell.X * side) + double.Round((side - image.Extent.Width) / 2d) - image.Extent.X), (NFloat)(((double)cell.Y * side) - image.Extent.Y))))
+            (NFloat)(((double)cell.X * side) + double.Round((side - image.Extent.Width) / 2d, MidpointRounding.ToEven) - image.Extent.X), (NFloat)(((double)cell.Y * side) - image.Extent.Y))))
         from tile in use(() => placed.ImageByCroppingToRect(new CGRect((double)cell.X * side, (double)cell.Y * side, side, side)))
         select tile;
 
@@ -125,13 +125,15 @@ internal static class Filters {
     private static readonly nint Symbols = Dlfcn.dlopen(Constants.CoreImageLibrary, 0);
 
     internal static Fin<CIContext> Context(IMTLDevice device) =>
-        Options([
+        from format in Optional(CIFormat.Rgbaf.GetConstant()).ToFin(Fault.Of(MetalReason.Missing, CIFormat.Rgbaf))
+        from options in Options([
             ("kCIContextWorkingColorSpace", NSNull.Null), ("kCIContextOutputColorSpace", NSNull.Null),
-            ("kCIContextWorkingFormat", NSNumber.FromInt32(CIImage.FormatRGBAf)), ("kCIContextCacheIntermediates", NSNumber.FromBoolean(false)),
-        ]).Map(options => CIContext.FromMetalDevice(device, options));
+            ("kCIContextWorkingFormat", NSNumber.FromInt32(format)), ("kCIContextCacheIntermediates", NSNumber.FromBoolean(value: false)),
+        ])
+        select CIContext.FromMetalDevice(device, options);
 
     private static IO<CIImage> Textured(MPSImage image) =>
-        from options in use(IO.lift(() => Options([("kCIImageColorSpace", NSNull.Null)])))
+        from options in use(IO.lift(static () => Options([("kCIImageColorSpace", NSNull.Null)])))
         from textured in use(IO.lift(() => Optional(CIImage.FromMetalTexture(image.Texture, options)).ToFin(Fault.Of(MetalReason.Refused, image.PixelFormat))))
         select textured;
 
@@ -143,7 +145,7 @@ internal static class Filters {
 
     private static IO<Unit> Render(CommandScope scope, CIImage image, MPSImage destination, bool flipped) =>
         from extent in destination.Colored
-        from context in IO.lift(() => scope.Encoder.Context.Value)
+        from context in IO.lift(scope.Encoder.Context.Value)
         from target in use(() => new CIRenderDestination(destination.Texture, scope.Buffer.RootCommandBuffer) {
             AlphaMode = CIRenderDestinationAlphaMode.Premultiplied, ColorSpace = null, Clamped = false, Dithered = false, Flipped = flipped,
         })

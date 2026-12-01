@@ -22,7 +22,7 @@ internal sealed record SampleLayout(int Bits, bool Floating, bool Little, int Wo
         let first = image.AlphaInfo is CGImageAlphaInfo.PremultipliedFirst or CGImageAlphaInfo.First or CGImageAlphaInfo.NoneSkipFirst
         let extra = image.AlphaInfo is not (CGImageAlphaInfo.None or CGImageAlphaInfo.Only)
         let bits = (int)image.BitsPerComponent
-        let floating = (image.BitmapInfo & CGBitmapFlags.FloatComponents) != 0
+        let floating = image.BitmapInfo.HasFlag(CGBitmapFlags.FloatComponents)
         from sized in Fault.Unless(
             image.AlphaInfo is not CGImageAlphaInfo.Only && (floating ? bits is 16 or 32 : bits is 8 or 16 or 32) && image.BitsPerPixel == bits * (color + (extra ? 1 : 0)),
             ImagingReason.Unsupported, (bits, image.BitsPerPixel, image.AlphaInfo))
@@ -55,13 +55,13 @@ internal sealed record SampleLayout(int Bits, bool Floating, bool Little, int Wo
     }
 
     private Vector3 Colored(ReadOnlySpan<byte> pixel) =>
-        Table.Match(
-            Some: table => (int)Sample(pixel, Offset) switch {
+        Table.ToNullable() is { } table
+            ? (int)Sample(pixel, Offset) switch {
                 var index => table.Components is 1
                     ? new Vector3(table.Entries[index] / 255f)
                     : new Vector3(table.Entries[index * 3], table.Entries[(index * 3) + 1], table.Entries[(index * 3) + 2]) / 255f,
-            },
-            None: () => Color is 1 ? new Vector3(Sample(pixel, Offset)) : new Vector3(Sample(pixel, Offset), Sample(pixel, Offset + 1), Sample(pixel, Offset + 2)));
+            }
+            : Color is 1 ? new Vector3(Sample(pixel, Offset)) : new Vector3(Sample(pixel, Offset), Sample(pixel, Offset + 1), Sample(pixel, Offset + 2));
 
     private float Sample(ReadOnlySpan<byte> pixel, int component) =>
         pixel.Slice(component * Bits / 8, Bits / 8) switch {

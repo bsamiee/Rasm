@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Metal;
 using MetalPerformanceShaders;
+using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Encoding;
@@ -80,9 +81,9 @@ internal static unsafe class Denoise {
         from extent in source.Colored
         from written in destination.Colored
         from matched in IO.lift(Fault.Unless(written == extent, MetalReason.Mismatch, (written, extent)))
-        from device in IO.lift(() => scope.Encoder.Oidn.Open())
+        from device in IO.lift(scope.Encoder.Oidn.Open())
         let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
-        from shared in use(IO.lift(() => Optional(scope.Device.CreateBuffer(row * (nuint)extent.Height, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, (extent.Width, extent.Height)))))
+        from shared in use(IO.lift(() => Optional(scope.Encoder.Device.CreateBuffer(row * (nuint)extent.Height, MTLResourceOptions.StorageModePrivate)).ToFin(Fault.Of(MetalReason.Refused, (extent.Width, extent.Height)))))
         from stored in IO.lift(() => {
             using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
             blit.CopyFromTexture(source.Texture, 0, 0, new MTLOrigin(0, 0, 0), new MTLSize(extent.Width, extent.Height, 1), shared, 0, row, row * (nuint)extent.Height);
@@ -91,7 +92,7 @@ internal static unsafe class Denoise {
             return unit;
         })
         from token in cancelToken
-        from executed in IO.lift(() => Executed(device, filter, quality, extent, shared, token))
+        from executed in IO.lift(Executed(device, filter, quality, extent, shared, token))
         from loaded in IO.lift(() => {
             using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
             blit.CopyFromBuffer(shared, 0, row, row * (nuint)extent.Height, new MTLSize(extent.Width, extent.Height, 1), destination.Texture, 0, 0, new MTLOrigin(0, 0, 0));
@@ -124,9 +125,9 @@ internal static unsafe class Denoise {
             NativeMethods.oidnCommitFilter(filter);
             NativeMethods.oidnExecuteFilter(filter);
             Fin<Unit> status = Status(device);
-            if (filter != null)
+            if (filter is not null)
                 NativeMethods.oidnReleaseFilter(filter);
-            if (buffer != null)
+            if (buffer is not null)
                 NativeMethods.oidnReleaseBuffer(buffer);
             GC.KeepAlive(shared);
             return status;

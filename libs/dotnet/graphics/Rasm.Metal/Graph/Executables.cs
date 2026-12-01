@@ -115,7 +115,7 @@ internal static class Tensors {
                  (operation.Feeds.Count, operation.Targets.Count) == (feeds.Count, targets.Count), MetalReason.Mismatch, (operation.Feeds.Count, feeds.Count, operation.Targets.Count, targets.Count)))
              from _ in IO.lift((operation.Feeds.Zip(feeds) + operation.Targets.Zip(targets))
                  .Traverse(static entry => Fault.Unless(entry.First.Holds(entry.Second), MetalReason.Mismatch, (entry.First, entry.Second.PixelFormat, entry.Second.Width, entry.Second.Height))).As())
-             from executable in IO.lift(() => scope.Encoder.Executables.Cached(operation))
+             from executable in IO.lift(scope.Encoder.Executables.Cached(operation))
              from inputs in Data(executable.Feeds.Map(at => feeds[at]))
              from outputs in Data(executable.Targets.Map(at => targets[at]))
              from results in use(() => executable.Compiled.Encode(scope.Buffer, [.. inputs], [.. outputs], executionDescriptor: null), static results => toSeq(results).Iter(static result => result.Dispose()))

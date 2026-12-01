@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -86,14 +87,17 @@ public sealed class PassEncoder {
         IO.lift(() => Optional(Queue.CommandBuffer()).ToFin(Fault.Of(MetalReason.Refused, Device.Name)).Map(first => new CommandSegments(first, new TextureLease(Textures))));
 
     private IO<IMTLTexture> Encoded(CommandSegments buffer, Option<FrameTextures> frame, PixelPass pass, Output output, Reporting reporting) =>
-        (from graph in IO.lift(() => new PassGraph(Contents))
+        (from graph in IO.lift(static () => new PassGraph(Contents))
          from nodes in IO.lift(() => Plan.Of(graph, pass, buffer.Lease.Constant))
          from recording in IO.lift(() => Timings.Begin(buffer, reporting, Calls.Named(output), nodes.Count, output.Switch(nodes.Count, frame: static (_, frame) => (int)frame.Target.Height, readBack: static (stages, _) => stages)))
          let scope = new CommandScope(this, buffer, frame, recording, graph)
          from root in scope.Encoded(nodes, output).Map(static root => root.Texture).Bracket().MapFail(recording.Abandon)
          from joined in IO.lift(buffer.Joined().MapFail(recording.Abandon))
          from _ in IO.lift(() => scope.Finished(nodes))
-         select root).MapFail(buffer.Abandoned);
+         select root).MapFail(error => {
+             buffer.Dispose();
+             return error;
+         });
 
     private static UInt128 Contents(ImageSource source) =>
         source.Switch(
@@ -132,7 +136,7 @@ public sealed class PassEncoder {
         select (ColorTransform)new ColorTransform.ChannelCurve(table);
 
     private static IO<(PixelExtent Extent, ReadOnlyMemory<Vector4> Texels)> ReadBack(PixelPass pass, Reporting reporting) =>
-        from device in IO.lift(() => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault))))
+        from device in IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault))))
         from encoder in For(device)
         from read in (from buffer in use(encoder.Opened())
                       from root in encoder.Encoded(buffer, None, pass, new Output.ReadBack(), reporting)
@@ -183,7 +187,7 @@ internal sealed class CommandSegments(IMTLCommandBuffer first, TextureLease leas
 
     internal TextureLease Lease { get; } = lease;
 
-    internal event Action? Dropped;
+    internal event EventHandler? Dropped;
 
     public override void Commit() {
         ignore(Lease.Began());
@@ -234,21 +238,16 @@ internal sealed class CommandSegments(IMTLCommandBuffer first, TextureLease leas
         return segments.Find(static segment => segment.Status is not MTLCommandBufferStatus.Completed).Match<Fin<Unit>>(Some: static failed => Refused(failed), None: static () => unit);
     }
 
-    internal Error Abandoned(Error error) {
-        Dispose();
-        return error;
-    }
-
     protected override void Dispose(bool disposing) {
         if (disposing)
             ignore(Joined());
         if (Lease.Dropped(joined: disposing) && disposing)
-            Dropped?.Invoke();
+            Dropped?.Invoke(this, EventArgs.Empty);
         base.Dispose(disposing);
     }
 
     internal static Fault<MetalReason> Refused(IMTLCommandBuffer buffer) =>
-        Fault.Of(MetalReason.Failed, buffer.Status, inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error))));
+        Fault.Of(MetalReason.Failed, buffer.Status, inner: Optional(buffer.Error).Map(static error => LanguageExt.Common.Error.New(new NSErrorException(error))));
 }
 
 internal sealed class CommandScope {
@@ -264,7 +263,6 @@ internal sealed class CommandScope {
     internal CommandScope(PassEncoder encoder, CommandSegments buffer, Option<FrameTextures> frame, Timings.Recording recording, PassGraph graph) =>
         (Encoder, Buffer, this.frame, this.recording, this.graph, lease) = (encoder, buffer, frame, recording, graph, buffer.Lease);
 
-    public IMTLDevice Device => Encoder.Device;
     public CommandSegments Buffer { get; }
     internal PassEncoder Encoder { get; }
 
@@ -403,7 +401,7 @@ internal sealed class CommandScope {
     private IO<MPSImage> Destination(Node node, Option<Output> output, Graph.TensorImage shape) =>
         output.Match(
             Some: root => root.Switch((Scope: this, Node: node, Shape: shape),
-                frame: static (state, frame) => state.Scope.Matched(frame.Target, state.Shape.Extent),
+                frame: static (state, frame) => Matched(frame.Target, state.Shape.Extent),
                 readBack: static (state, _) => state.Scope.Leased(state.Node, state.Shape)),
             None: () => node.Constant ? Leased(node, shape) : Temporary(shape.Extent, node.Readers, shape.Channels).Map(static image => (MPSImage)image));
 
@@ -479,7 +477,7 @@ internal sealed class CommandScope {
         foreach ((int offset, MPSImage image) in handles)
             BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(offset), image.Texture.GpuResourceId.Impl);
         fixed (byte* start = bytes)
-            return Optional(Device.CreateBuffer((nint)start, (nuint)bytes.Length, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, bytes.Length));
+            return Optional(Encoder.Device.CreateBuffer((nint)start, (nuint)bytes.Length, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, bytes.Length));
     }
 
     private unsafe Unit Issued(

@@ -47,7 +47,9 @@ internal sealed record Visit(PixelPass Self, Func<PixelPass, UInt128> Pass, Func
     internal Seq<UInt128> Appended(XxHash128 digest, object? value) =>
         value is null
             ? Wrote(digest.Integer((byte)0))
-            : Shapes.FindOrAdd(value.GetType(), Shape.Of) switch { var shape => Typed(digest.Integer(shape.Key), value, shape) };
+            : value.GetType() switch {
+                var type => Shapes.FindOrAdd(type, () => Shape.Of(type)) switch { var shape => Typed(digest.Integer(shape.Key), value, shape) },
+            };
 
     private Seq<UInt128> Typed(XxHash128 digest, object value, Shape shape) =>
         value switch {

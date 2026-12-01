@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using CoreAnimation;
-using CoreFoundation;
 using Foundation;
 using Metal;
 
@@ -25,16 +24,15 @@ internal sealed record Origin(ulong Gpu, double Host, DateTimeOffset Wall, Activ
 
 internal sealed class Timings {
     private const ulong CounterErrorValue = ulong.MaxValue;
-    private const nuint CounterDontSample = nuint.MaxValue;
+    private static readonly nuint CounterDontSample = nuint.MaxValue;
 
     private readonly IMTLDevice device;
     private readonly Option<IMTLCounterSet> timestamps;
-    private readonly MTLSharedEventListener listener = new(new DispatchQueue(nameof(Timings)));
 
     internal Timings(IMTLDevice device) {
         this.device = device;
         timestamps = device.SupportsCounterSampling(MTLCounterSamplingPoint.StageBoundary)
-            ? Optional(device.CounterSets).Bind(sets => toSeq(sets).Find(set => set.Name == MTLCommonCounter.SetTimestamp.GetConstant()?.ToString()))
+            ? Optional(device.CounterSets).Bind(static sets => toSeq(sets).Find(static set => string.Equals(set.Name, MTLCommonCounter.SetTimestamp.GetConstant()?.ToString(), StringComparison.Ordinal)))
             : None;
     }
 
@@ -43,7 +41,7 @@ internal sealed class Timings {
     internal Recording Begin(CommandSegments buffer, Reporting reporting, string name, int stages, int rows) {
         Option<Origin> origin = reporting.Activities.HasListeners() ? Some(Now(reporting)) : None;
         Recording recording = new(this, buffer, reporting, name, stages, rows, origin, origin.Bind(_ => timestamps), reporting.Progress.Bind(_ => Optional(device.CreateSharedEvent())));
-        buffer.Dropped += recording.Drop;
+        buffer.Dropped += (_, _) => recording.Drop();
         return recording;
     }
 
@@ -131,7 +129,7 @@ internal sealed class Timings {
         }
 
         private Unit Signal(IMTLSharedEvent shared, IProgress<int> progress, ulong value, int completedRows) {
-            shared.NotifyListener(timings.listener, value, (_, _) => {
+            shared.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) => {
                 if (!abandoned)
                     progress.Report(completedRows);
             });

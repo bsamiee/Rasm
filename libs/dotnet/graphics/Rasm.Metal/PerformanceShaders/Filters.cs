@@ -76,19 +76,19 @@ internal static class Filters {
             convolution: static (target, convolution) => Convolve(target, convolution),
             box: static (target, box) =>
                 int.IsOddInteger(box.Width) && int.IsOddInteger(box.Height)
-                    ? Run(target, new MPSImageBox(target.Scope.Device, (nuint)box.Width, (nuint)box.Height), MPSImageEdgeMode.Clamp, (long)box.Width * box.Height)
+                    ? Run(target, new MPSImageBox(target.Scope.Encoder.Device, (nuint)box.Width, (nuint)box.Height), MPSImageEdgeMode.Clamp, (long)box.Width * box.Height)
                     : Convolve(target, new ImageFilter.Convolution(box.Width, box.Height, [.. Enumerable.Repeat(1f / (box.Width * box.Height), box.Width * box.Height)], WrapMode.Clamp)),
             integral: static (target, integral) =>
-                target.Scope.Encode(integral.Squares ? new MPSImageIntegralOfSquares(target.Scope.Device) : new MPSImageIntegral(target.Scope.Device), target.Source, target.Destination),
-            laplacian: static (target, _) => Run(target, new MPSImageLaplacian(target.Scope.Device), MPSImageEdgeMode.Clamp, 1L),
+                target.Scope.Encode(integral.Squares ? new MPSImageIntegralOfSquares(target.Scope.Encoder.Device) : new MPSImageIntegral(target.Scope.Encoder.Device), target.Source, target.Destination),
+            laplacian: static (target, _) => Run(target, new MPSImageLaplacian(target.Scope.Encoder.Device), MPSImageEdgeMode.Clamp, 1L),
             dilate: static (target, dilate) =>
                 from probe in IO.lift(Odd(dilate.Width, dilate.Height, dilate.Probe.AsSpan(), float.MaxValue))
-                from dilated in target.Scope.Encode(new MPSImageDilate(target.Scope.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values), target.Source, target.Destination, (long)probe.Width * probe.Height)
+                from dilated in target.Scope.Encode(new MPSImageDilate(target.Scope.Encoder.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values), target.Source, target.Destination, (long)probe.Width * probe.Height)
                 select dilated,
             scale: Resample,
-            transpose: static (target, _) => target.Scope.Encode(new MPSImageTranspose(target.Scope.Device), target.Source, target.Destination),
+            transpose: static (target, _) => target.Scope.Encode(new MPSImageTranspose(target.Scope.Encoder.Device), target.Source, target.Destination),
             cumulativeSum: static (target, sum) => Sorting.Accumulate(target.Scope, sum, target.Extent, target.Source, target.Destination),
-            rowMinimum: static (target, _) => target.Scope.Encode(new MPSImageReduceRowMin(target.Scope.Device), target.Source, target.Destination),
+            rowMinimum: static (target, _) => target.Scope.Encode(new MPSImageReduceRowMin(target.Scope.Encoder.Device), target.Source, target.Destination),
             normalScores: static (target, scores) => Sorting.Score(target.Scope, scores, target.Extent, target.Source, target.Destination),
             bloom: Bloom,
             ghosts: Ghosts,
@@ -120,7 +120,7 @@ internal static class Filters {
 
     private static IO<Unit> Convolve(Target target, ImageFilter.Convolution convolution) =>
         from taps in IO.lift(Odd(convolution.Width, convolution.Height, convolution.Weights.AsSpan(), 0f))
-        from kernel in IO.lift(() => Weighted(target.Scope.Device, taps.Width, taps.Height, taps.Values))
+        from kernel in IO.lift(() => Weighted(target.Scope.Encoder.Device, taps.Width, taps.Height, taps.Values))
         from convolved in Bordered(target, kernel, convolution.Border, (long)taps.Width * taps.Height)
         select convolved;
 
@@ -180,9 +180,9 @@ internal static class Filters {
     private static IO<Unit> Resample(Target target, ImageFilter.Scale scale) =>
         scale.Sampling.Switch((Target: target, scale.Extent),
             nearest: static state => Warp(state.Target, state.Extent, Sampling.Nearest),
-            linear: static state => Run(state.Target, new MPSImageBilinearScale(state.Target.Scope.Device), MPSImageEdgeMode.Clamp, 1L),
+            linear: static state => Run(state.Target, new MPSImageBilinearScale(state.Target.Scope.Encoder.Device), MPSImageEdgeMode.Clamp, 1L),
             cubic: static state => Warp(state.Target, state.Extent, Sampling.Cubic),
-            lanczos: static state => Run(state.Target, new MPSImageLanczosScale(state.Target.Scope.Device), MPSImageEdgeMode.Clamp, 1L));
+            lanczos: static state => Run(state.Target, new MPSImageLanczosScale(state.Target.Scope.Encoder.Device), MPSImageEdgeMode.Clamp, 1L));
 
     private static IO<Unit> Warp(Target target, PixelExtent extent, Sampling sampling) =>
         target.Dispatch(
@@ -253,7 +253,7 @@ internal static class Filters {
          from radii in gather.Smoothing > 0d ? Smooth(target, radius, gather.Smoothing) : IO.pure(radius)
          from strip in IO.lift(PixelExtent.Validated(2, 1))
          from extremes in target.Scope.Scratch(strip)
-         from bounded in target.Scope.Encode(new MPSImageStatisticsMinAndMax(target.Scope.Device), radii, extremes)
+         from bounded in target.Scope.Encode(new MPSImageStatisticsMinAndMax(target.Scope.Encoder.Device), radii, extremes)
          from across in IO.lift(Gaussian.Taps(gather.Cap * gather.Iris.Circumradius / gather.Iris.Squeeze))
          from down in IO.lift(Gaussian.Taps(gather.Cap * gather.Iris.Circumradius))
          from gathered in target.Dispatch(
@@ -308,7 +308,7 @@ internal static class Filters {
         (from reach in IO.lift(Fault.Unless(quadrants.Radius is >= 0d and < int.MaxValue, ImagingReason.Range, quadrants.Radius).Map(_ => (int)quadrants.Radius))
          from squares in target.Scratch
          from squared in IO.lift(() => {
-             new MPSImageMultiply(target.Scope.Device).EncodeToCommandBuffer(target.Scope.Buffer, target.Source, target.Source, squares);
+             new MPSImageMultiply(target.Scope.Encoder.Device).EncodeToCommandBuffer(target.Scope.Buffer, target.Source, target.Source, squares);
              return unit;
          })
          from means in Box(target, reach)
@@ -323,8 +323,8 @@ internal static class Filters {
         from row in target.Scope.Scratch(wide)
         from mean in target.Scope.Scratch(grown)
         from kernels in IO.lift(() => {
-            MPSImageConvolution across = Weighted(target.Scope.Device, taps.Width, 1, taps.Values);
-            MPSImageConvolution down = Weighted(target.Scope.Device, 1, taps.Width, taps.Values);
+            MPSImageConvolution across = Weighted(target.Scope.Encoder.Device, taps.Width, 1, taps.Values);
+            MPSImageConvolution down = Weighted(target.Scope.Encoder.Device, 1, taps.Width, taps.Values);
             (across.EdgeMode, down.EdgeMode) = (MPSImageEdgeMode.Clamp, MPSImageEdgeMode.Clamp);
             (across.Offset, down.Offset) = (new MPSOffset { X = (taps.Width / 2) - reach }, new MPSOffset { Y = (taps.Width / 2) - reach });
             return (Across: across, Down: down);
@@ -379,7 +379,7 @@ internal static class Filters {
          from seeds in target.Scope.Scratch(target.Extent, 1)
          from distances in target.Scope.Scratch(target.Extent, 1)
          from marked in target.Scope.Dispatch(new EdgeSeeds { Threshold = lines.Threshold }, seeds, [target.Source])
-         from measured in target.Scope.Encode(new MPSImageEuclideanDistanceTransform(target.Scope.Device) { SearchLimitRadius = lines.Width / 2f }, seeds, distances)
+         from measured in target.Scope.Encode(new MPSImageEuclideanDistanceTransform(target.Scope.Encoder.Device) { SearchLimitRadius = lines.Width / 2f }, seeds, distances)
          from drawn in target.Dispatch(Terms.Of(new LinesTerms { Width = lines.Width, Floor = lines.Floor }).Called(Calls.Named(lines)), [distances, line, under])
          select drawn).Bracket();
 
@@ -400,7 +400,7 @@ internal static class Filters {
         from light in target.Scope.Image(Calls.Lit(paper))
         from sheet in target.Scratch
         from filled in IO.lift(() => {
-            MPSImageAdd covered = new(target.Scope.Device) {
+            MPSImageAdd covered = new(target.Scope.Encoder.Device) {
                 PrimaryScale = paper.Linear.W, SecondaryScale = 0f, PrimaryStrideInPixels = new MTLSize(0, 0, 0), SecondaryStrideInPixels = new MTLSize(0, 0, 0),
             };
             covered.EncodeToCommandBuffer(target.Scope.Buffer, light, light, sheet);

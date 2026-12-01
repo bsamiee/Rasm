@@ -33,20 +33,10 @@ internal sealed record LuminanceBand(float Low, float High, bool Placed, bool Li
     internal static Seq<LuminanceBand> Items { get; } = [Key, Fill, Ambient, Bright, Dark, Upper];
     internal static Seq<float> Ranks { get; } = (Items.Bind(static band => Seq(band.Low, band.High)) + Seq(0.95f, 0.05f, 0.9f, 0.1f)).Distinct().Strict();
     internal static FrozenDictionary<float, int> Places { get; } = Ranks.Index().ToFrozenDictionary(static entry => entry.Item, static entry => entry.Index);
-
-    internal LightingBand Terms => new() { Floor = FrameStatistic.Floor, Low = Places[Low], High = Places[High], Placed = Placed.Flag, Lifted = Lifted.Flag };
 }
 
 internal sealed record LightingRegions(Rectangle Frame, Rectangle Subject, Rectangle Center, Rectangle Rim) {
     internal static LightingRegions Of(PixelExtent extent) => new(Inset(extent, 0f), Inset(extent, 0.12f), Inset(extent, 0.25f), Inset(extent, 0.18f));
-
-    internal Seq<Rectangle> Items => [
-        Frame, Subject, Center, Rim,
-        Rectangle.Intersect(Rectangle.FromLTRB((Frame.Width + 1) / 2, 0, Frame.Width, Frame.Height), Subject),
-        Rectangle.Intersect(Rectangle.FromLTRB(0, 0, Frame.Width / 2, Frame.Height), Subject),
-        Rectangle.Intersect(Rectangle.FromLTRB(0, 0, Frame.Width, Frame.Height / 2), Subject),
-        Rectangle.Intersect(Rectangle.FromLTRB(0, (Frame.Height + 1) / 2, Frame.Width, Frame.Height), Subject),
-    ];
 
     private static Rectangle Inset(PixelExtent extent, float share) => Metering.Validated(0f, 1f, 0f, new Vector2(share), new Vector2(1f - share)).ThrowIfFail().Window(extent);
 }
@@ -139,8 +129,8 @@ internal static class Statistics {
         from rows in IO.lift(Fault.Unless(!region.IsEmpty, ImagingReason.Empty, region).Bind(_ => PixelExtent.Validated(Bounds.Width, region.Height)))
         from column in scope.Scratch(rows)
         from total in scope.Scratch(Bounds)
-        from across in scope.Encode(new MPSImageReduceRowSum(scope.Device) { ClipRectSource = Clipped(region) }, values, column)
-        from down in scope.Encode(new MPSImageReduceColumnSum(scope.Device) { ClipRectSource = Clipped(new Rectangle(0, 0, 1, region.Height)) }, column, total)
+        from across in scope.Encode(new MPSImageReduceRowSum(scope.Encoder.Device) { ClipRectSource = Clipped(region) }, values, column)
+        from down in scope.Encode(new MPSImageReduceColumnSum(scope.Encoder.Device) { ClipRectSource = Clipped(new Rectangle(0, 0, 1, region.Height)) }, column, total)
         select total;
 
     private static IO<Unit> Tabled(CommandScope scope, Seq<(MPSImage Values, Rectangle Region)> parts, MPSImage destination) =>
@@ -163,7 +153,7 @@ internal static class Statistics {
         (from values in target.Scratch
          from pair in target.Scope.Scratch(Bounds)
          from sampled in target.Scope.Dispatch(samples, values, [target.Source])
-         from bounded in target.Scope.Encode(new MPSImageStatisticsMinAndMax(target.Scope.Device), values, pair)
+         from bounded in target.Scope.Encode(new MPSImageStatisticsMinAndMax(target.Scope.Encoder.Device), values, pair)
          from written in target.Scope.Dispatch(new StatisticTexel { Reduced = reduction }, target.Destination, [pair])
          select written).Bracket();
 
@@ -236,7 +226,7 @@ internal static class Statistics {
     }
 
     private static IO<Unit> Binned(Target target, Scope.Histogram histogram) {
-        IMTLDevice device = target.Scope.Device;
+        IMTLDevice device = target.Scope.Encoder.Device;
         int entries = int.Max((int)BitOperations.RoundUpToPowerOf2((uint)histogram.Bins), (int)device.GetMinimumLinearTextureAlignment(MTLPixelFormat.RGBA8Unorm) / sizeof(uint));
         MPSImageHistogramInfo info = new() { NumberOfHistogramEntries = (nuint)entries, HistogramForAlpha = true, MinPixelValue = Vector4.Zero, MaxPixelValue = new Vector4(entries) };
         return (
@@ -284,6 +274,13 @@ internal static class Statistics {
     private static IO<Unit> Light(Target target, Measurement.Lighting lighting) {
         PixelExtent bound = target.Extent.Fitted(lighting.Analysis);
         LightingRegions regions = LightingRegions.Of(bound);
+        Seq<Rectangle> areas = [
+            regions.Frame, regions.Subject, regions.Center, regions.Rim,
+            Rectangle.Intersect(Rectangle.FromLTRB((regions.Frame.Width + 1) / 2, 0, regions.Frame.Width, regions.Frame.Height), regions.Subject),
+            Rectangle.Intersect(Rectangle.FromLTRB(0, 0, regions.Frame.Width / 2, regions.Frame.Height), regions.Subject),
+            Rectangle.Intersect(Rectangle.FromLTRB(0, 0, regions.Frame.Width, regions.Frame.Height / 2), regions.Subject),
+            Rectangle.Intersect(Rectangle.FromLTRB(0, (regions.Frame.Height + 1) / 2, regions.Frame.Width, regions.Frame.Height), regions.Subject),
+        ];
         int clusters = Clusters(lighting.PaletteSize);
         return (
             from sized in IO.lift(Fault.Unless(lighting.PaletteSize > 0, ImagingReason.Range, lighting.PaletteSize))
@@ -313,9 +310,9 @@ internal static class Statistics {
             from logged in target.Scope.Dispatch(Luminance(Region(regions.Subject), lighting.Working) with { Logarithmic = true.Flag }, logs, [sample])
             from summed in Tabled(
                 target.Scope,
-                [(moments, regions.Subject), .. regions.Items.Map(region => ((MPSImage)levels, region)), .. bands.Map(band => ((MPSImage)band, regions.Subject)), (logs, regions.Subject)],
+                [(moments, regions.Subject), .. areas.Map(region => ((MPSImage)levels, region)), .. bands.Map(band => ((MPSImage)band, regions.Subject)), (logs, regions.Subject)],
                 target.Destination)
-            from extreme in target.Scope.Encode(new MPSImageStatisticsMinAndMax(target.Scope.Device) { ClipRectSource = Clipped(regions.Subject) }, slopes, steepest)
+            from extreme in target.Scope.Encode(new MPSImageStatisticsMinAndMax(target.Scope.Encoder.Device) { ClipRectSource = Clipped(regions.Subject) }, slopes, steepest)
             from first in target.Scope.Copy(steepest, target.Destination, new Rectangle(1, 0, 1, 1), new Point(Steepest, 0))
             from second in target.Scope.Copy(ranks, target.Destination, new Rectangle(0, 0, LuminanceBand.Ranks.Count, 1), new Point(Steepest + 1, 0))
             from clustered in Cluster(whole with { Destination = palette }, Region(regions.Subject), clusters)
@@ -325,7 +322,11 @@ internal static class Statistics {
 
     private static IO<MPSTemporaryImage> Banded(Target whole, LuminanceBand band, MPSImage levels) =>
         from banded in whole.Scratch
-        from written in whole.Scope.Dispatch(band.Terms, banded, [whole.Source, levels, whole.Destination])
+        from written in whole.Scope.Dispatch(
+            new LightingBand {
+                Floor = FrameStatistic.Floor, Low = LuminanceBand.Places[band.Low], High = LuminanceBand.Places[band.High], Placed = band.Placed.Flag, Lifted = band.Lifted.Flag,
+            },
+            banded, [whole.Source, levels, whole.Destination])
         select banded;
 
     // --- [CHARTS]
@@ -357,9 +358,9 @@ internal static class Statistics {
 
     internal static Fin<MeasuredValue> Read(Measurement measurement, ReadOnlyMemory2D<Vector4> texels) =>
         measurement.Switch<ReadOnlyMemory2D<Vector4>, Fin<MeasuredValue>>(texels,
-            luminance: static (texels, luminance) => Counted(texels.Span[0, 0], luminance.Statistic).Map(MeasuredValue (texel) => new MeasuredValue.Statistic(texel)),
+            luminance: static (texels, luminance) => Counted(texels.Span[0, 0], luminance.Statistic).Map(static MeasuredValue (texel) => new MeasuredValue.Statistic(texel)),
             percentiles: static (texels, percentiles) => Counted(texels.Span[0, 0], (percentiles.Low, percentiles.High)).Map(MeasuredValue (low) => new MeasuredValue.Levels(low.X, texels.Span[0, 1].X)),
-            metering: static (texels, metering) => Counted(texels.Span[0, 0], metering.Meter).Map(MeasuredValue (texel) => new MeasuredValue.Stops((float)(double.Log2(Metering.MiddleGray) - texel.X))),
+            metering: static (texels, metering) => Counted(texels.Span[0, 0], metering.Meter).Map(static MeasuredValue (texel) => new MeasuredValue.Stops((float)(double.Log2(Metering.MiddleGray) - texel.X))),
             scope: static (texels, scope) => new MeasuredValue.Counts(Planes(texels, scope.Kind.Planes)),
             clipping: static (texels, _) => new MeasuredValue.Clipped(Channels(texels.Span[0, 0]), Channels(texels.Span[0, 1])),
             palette: static (texels, palette) => PaletteEntry.Merge(Entries(texels, 0), palette.Working) switch {
@@ -371,14 +372,14 @@ internal static class Statistics {
                 .Map((texel, patch) => Fault.Unless(texel.W > 0f, ImagingReason.Empty, patches.Placement.Chart.D50.Count, patch).Map(_ => texel.AsVector3()))
                 .Traverse(identity).As()
                 .Bind(colors => ChartSamples.Validated(patches.Placement.Chart, patches.Working, colors))
-                .Map(MeasuredValue (samples) => new MeasuredValue.Patches(samples)),
+                .Map(static MeasuredValue (samples) => new MeasuredValue.Patches(samples)),
             comparison: static (texels, _) => Compared(texels),
             temperature: static (texels, temperature) =>
-                Counted(texels.Span[0, 0], temperature.Region).Bind(texel => temperature.Working.Temperature(texel.AsVector3() / texel.W)).Map(MeasuredValue (value) => new MeasuredValue.Cct(value)));
+                Counted(texels.Span[0, 0], temperature.Region).Bind(texel => temperature.Working.Temperature(texel.AsVector3() / texel.W)).Map(static MeasuredValue (value) => new MeasuredValue.Cct(value)));
 
     private static Fin<Vector4> Counted(Vector4 texel, object subject) => Fault.Unless(texel.W > 0f, ImagingReason.Empty, subject).Map(_ => texel);
 
-    private static ImmutableArray<int> Channels(Vector4 counts) => [.. Seq(counts.X, counts.Y, counts.Z).Map(static count => int.CreateSaturating(float.Round(count)))];
+    private static ImmutableArray<int> Channels(Vector4 counts) => [.. Seq(counts.X, counts.Y, counts.Z).Map(static count => int.CreateSaturating(float.Round(count, MidpointRounding.ToEven)))];
 
     private static Seq<ReadOnlyMemory2D<float>> Planes(ReadOnlyMemory2D<Vector4> texels, int planes) =>
         toSeq(Range(0, planes)).Map(plane => {
