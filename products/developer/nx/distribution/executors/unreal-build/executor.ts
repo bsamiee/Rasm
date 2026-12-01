@@ -14,7 +14,7 @@ import { ANALYSIS, FOLDERS, Linked, Project, zipped } from '#/host-packages';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MARK = /^\u{FEFF}/u;
-const INSTALL = { variable: 'UNREAL_ENGINE_ROOT', argument: '--prefix', identity: 'CMAKE_SYSTEM_ENVIRONMENT_ID' } as const;
+const INSTALL = { variable: 'UNREAL_ENGINE_ROOT', argument: '--prefix', identity: 'CMAKE_SYSTEM_ENVIRONMENT_ID', configure: 'typegen--cmake' } as const;
 const STORE = {
     path: 170,
     notice: /^\/\/ Copyright (?!.*Epic Games)(?=.*\b\d{4}\b)/u,
@@ -35,7 +35,7 @@ const Unreal = Schema.Struct({
     hosts: Schema.Array(Schema.String).annotate({ description: '.uproject files loading a plug-in, whose engine associations name each engine it builds, tests, and packs on' }),
     dependencies: Schema.Array(Schema.String).annotate({ description: 'Workspace plug-ins a .uplugin names, passed to BuildPlugin as -Dependencies' }),
     packages: Schema.optionalKey(Linked).annotate({
-        description: `Packages installed into folders of a .uplugin before each BuildPlugin run, each target run through nx run with ${INSTALL.variable} naming the engine, ${INSTALL.identity} extended by its Build.version, and its install folder under ${INSTALL.argument}, absent installing none`,
+        description: `Packages installed into folders of a .uplugin before each BuildPlugin run, each target run through nx run after ${INSTALL.configure} records the tree of its configuration, with ${INSTALL.variable} naming the engine, ${INSTALL.identity} extended by its Build.version, and its install folder under ${INSTALL.argument}, absent installing none`,
     }),
     users: Schema.Array(Schema.String).annotate({ description: '.uproject files enabling a plug-in that sits outside their plug-in folders, each receiving the package on install', default: [] }),
     operation: Schema.Literals(['build', 'typegen', 'check', 'test', 'pack', 'install']).annotate({
@@ -86,12 +86,15 @@ const execute = executor(Unreal, function* ({ outputPath, descriptor, hosts, dep
             Effect.fnUntraced(function* ([folder, { project, target, configuration }]) {
                 const prefix = path.join(absolute(path.dirname(descriptor)), folder, platform);
                 yield* fs.remove(prefix, { recursive: true, force: true });
-                yield* spawned([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx.js')), 'run', [project, target, ...Array.fromNullishOr(configuration)].join(':'), `--args=${INSTALL.argument} ${quoteShellArg(prefix)}`], {
-                    cwd: workspaceRoot,
-                    env: { [INSTALL.variable]: root, [INSTALL.identity]: hash('sha256', [env[INSTALL.identity] ?? '', stamp, env['LINUX_MULTIARCH_ROOT'] ?? ''].join('\n')) },
-                    stdout: 'inherit',
-                    stderr: 'inherit',
-                });
+                const nx = (words: Array.NonEmptyReadonlyArray<string>) =>
+                    spawned([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx.js')), ...words], {
+                        cwd: workspaceRoot,
+                        env: { [INSTALL.variable]: root, [INSTALL.identity]: hash('sha256', [env[INSTALL.identity] ?? '', stamp, env['LINUX_MULTIARCH_ROOT'] ?? ''].join('\n')) },
+                        stdout: 'inherit',
+                        stderr: 'inherit',
+                    });
+                yield* nx(['run-many', `--targets=${INSTALL.configure}`, ...Array.fromNullishOr(configuration).map((named) => `--configuration=${named}`)]);
+                yield* nx(['run', [project, target, ...Array.fromNullishOr(configuration)].join(':'), `--args=${INSTALL.argument} ${quoteShellArg(prefix)}`]);
                 yield* fs.writeFileString(path.join(prefix, '.gitignore'), '*\n');
             }),
             { discard: true },

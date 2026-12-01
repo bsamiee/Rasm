@@ -1,8 +1,8 @@
 import { join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, normalizePath, type ProjectConfiguration, type TargetConfiguration } from '@nx/devkit';
+import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { combineGlobPatterns } from '@nx/devkit/internal';
-import { above, aggregated, type Anchor, anchored, executors, inferring, inside, line, manifested, namedInput, tagged, templated, type Verbs } from '@rasm/nx/inference';
+import { above, aggregated, type Anchor, anchored, executors, inferring, inside, line, linking, manifested, namedInput, tagged, templated, type Verbs } from '@rasm/nx/inference';
 import { Folder, run } from '@rasm/nx/runtime';
 import { Array, Effect, FileSystem, Function, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
@@ -98,7 +98,7 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
         const forwarded = Array.match(configurations, { onEmpty: () => ({}), onNonEmpty: (names) => ({ configurations: Record.fromIterableWith(names, (name) => [name, {}] as const) }) });
         const manifest = posix.relative(item.root, item.file);
         const packages = item.fields.packages ?? {};
-        const linked = Array.dedupe([...[...declared.filter((other) => other !== item && hosts(other).includes(item)), ...uses(item)].map((other) => other.fields.name), ...Object.values(packages).map(({ project }) => project)]);
+        const linked = Array.dedupe([...declared.filter((other) => other !== item && hosts(other).includes(item)), ...uses(item)].map((other) => other.fields.name));
         const outputPath = settings.outputPath ?? posix.join('{projectRoot}', output);
         const sdks = Array.match(settings.nativeSdks?.[technology] ?? [], { onEmpty: () => ({}), onNonEmpty: (nativeSdks) => ({ nativeSdks }) });
         const options = standalone ? { outputPath, descriptor: item.file, hosts: loading.map((other) => other.file), dependencies: uses(item).map((other) => other.file), ...(Record.isEmptyRecord(packages) ? {} : { packages }) } : { outputPath, ...sdks };
@@ -212,16 +212,20 @@ const projects = (declared: Effect.Success<ReturnType<typeof read>>['declared'],
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const { link, createDependencies } = linking();
+
 const createNodes: CreateNodes = [
     FILES,
     inferring(Options, run, function* (files, settings, context) {
         const anchor = anchored(context.workspaceRoot);
         const { declared, failures } = yield* read(files, anchor, context);
-        const results = projects(
-            declared.filter(({ fields }) => fields.installed !== true),
-            settings,
-            context,
-            anchor,
+        const kept = declared.filter(({ fields }) => fields.installed !== true);
+        const results = projects(kept, settings, context, anchor);
+        const packaged = kept.map(({ root, host, fields }) => ({ root, named: host.standalone === true ? Record.values(fields.packages ?? {}).map(Struct.get('project')) : [] }));
+        yield* link(context.workspaceRoot, ({ projects: graphed }) =>
+            Array.cartesian(packaged, Record.toEntries(graphed))
+                .filter(([{ named }, [, { name }]]) => name !== undefined && named.includes(name))
+                .map(([{ root }, [target]]): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit })),
         );
         return yield* Array.match(failures, { onEmpty: () => Effect.succeed(results), onNonEmpty: (refused) => Effect.fail(new AggregateCreateNodesError(refused, results)) });
     }),
@@ -229,4 +233,4 @@ const createNodes: CreateNodes = [
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { createNodes };
+export { createDependencies, createNodes };
