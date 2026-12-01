@@ -1,3 +1,5 @@
+#include <dispatch/dispatch.h>
+
 #include <bit>
 #include <concepts>
 #include <cstdint>
@@ -125,20 +127,22 @@ public:
     ~Watching() override = default;
 
 protected:
-    auto emit(RasmRhinoEventKind kind, const RasmRhinoEventInput& input) const -> void {
+    auto emit(RasmRhinoEventKind kind, const RasmRhinoEventInput& input, std::shared_ptr<const void> read = nullptr) const -> void {
         if (kind != watch_.kind) {
             return;
         }
-        const std::shared_ptr<Subscriptions> held = subscriptions_.lock();
-        RasmRhinoEventAnswer unread{.layer_index_list = nullptr, .layer_deletion = RasmRhinoLayerDeletionAll};
-        const RasmRhinoEvent event{.input = input, .answer = &unread, .kind = kind};
-        for (const RasmRhinoHandle handle : held == nullptr ? std::vector<RasmRhinoHandle>{} : held->select(watch_)) {
-            notify(subscriptions_, &Subscriptions::callbacks, handle, event);
+        if (::RhinoIsMainThread()) {
+            deliver(input);
+            return;
         }
+        dispatch_async_f(dispatch_get_main_queue(), std::make_unique<Delivery>(Delivery{.watcher = *this, .input = input, .read = std::move(read)}).release(), [](void* context) {
+            const std::unique_ptr<Delivery> delivery{static_cast<Delivery*>(context)};
+            delivery->watcher.get().deliver(delivery->input);
+        });
     }
 
     auto decide_layer_deletion(std::uint32_t document, ON_SimpleArray<int>& layer_index_list, RasmRhinoPrompt prompt) const -> std::optional<RasmRhinoLayerDeletion> {
-        if (watch_.kind != RasmRhinoEventKindDeleteLayerCheck) {
+        if (watch_.kind != RasmRhinoEventKindDeleteLayerCheck || !::RhinoIsMainThread()) {
             return std::nullopt;
         }
         const std::shared_ptr<Subscriptions> held = subscriptions_.lock();
@@ -154,6 +158,21 @@ protected:
     }
 
 private:
+    struct Delivery {
+        std::reference_wrapper<const Watching> watcher;
+        RasmRhinoEventInput input;
+        std::shared_ptr<const void> read;
+    };
+
+    auto deliver(const RasmRhinoEventInput& input) const -> void {
+        const std::shared_ptr<Subscriptions> held = subscriptions_.lock();
+        RasmRhinoEventAnswer unread{.layer_index_list = nullptr, .layer_deletion = RasmRhinoLayerDeletionAll};
+        const RasmRhinoEvent event{.input = input, .answer = &unread, .kind = watch_.kind};
+        for (const RasmRhinoHandle handle : held == nullptr ? std::vector<RasmRhinoHandle>{} : held->select(watch_)) {
+            notify(subscriptions_, &Subscriptions::callbacks, handle, event);
+        }
+    }
+
     std::weak_ptr<Subscriptions> subscriptions_;
     Watch watch_;
 };
@@ -163,6 +182,11 @@ private:
 // --- [WATCHERS]
 
 namespace {
+
+struct OldAlias {
+    ON_wString alias;
+    ON_wString macro;
+};
 
 auto content_of(const CRhRdkContent& content) -> RasmRhinoContent {
     return {.document = CRhinoDoc::RuntimeSerialNumber(content.DocumentAssoc()), .id = std::bit_cast<RasmRhinoUuid>(content.InstanceId())};
@@ -210,13 +234,14 @@ public:
     }
 
     void AliasTableEvent(alias_event event, const CRhinoAppAliasList&, int alias_index, const CRhinoCommandAlias* old_settings) override {
+        const std::shared_ptr<const OldAlias> old = old_settings == nullptr ? nullptr : std::make_shared<const OldAlias>(old_settings->m_alias, old_settings->m_macro);
         const RasmRhinoAliasTable alias_table{
-            .old_alias = old_settings == nullptr ? nullptr : &old_settings->m_alias,
-            .old_macro = old_settings == nullptr ? nullptr : &old_settings->m_macro,
+            .old_alias = old == nullptr ? nullptr : &old->alias,
+            .old_macro = old == nullptr ? nullptr : &old->macro,
             .event = static_cast<RasmRhinoAliasEvent>(event),
             .alias_index = alias_index,
         };
-        emit(RasmRhinoEventKindAliasTable, {.alias_table = alias_table});
+        emit(RasmRhinoEventKindAliasTable, {.alias_table = alias_table}, old);
     }
 };
 
