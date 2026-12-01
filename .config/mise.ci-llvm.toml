@@ -6,4 +6,4 @@ llvm = "github:llvm/llvm-project"
 # --- [TOOLS] ----------------------------------------------------------------------------
 
 [tools]
-llvm = { bin_path = "bin", matching_regex = '^(clang\+)?(?i:llvm)-\d', os = ["linux", "windows"], strip_components = 1, version = "latest", version_prefix = "llvmorg-", version_regex = '^llvmorg-\d+\.\d+\.\d+$' }
+llvm = { bin_path = '{{ read_toml(path=config_root ~ "/.config/mise.toml")["tools"]["github:llvm/llvm-project"]["bin_path"] }}', matching_regex = '{{ read_toml(path=config_root ~ "/.config/mise.toml")["tools"]["github:llvm/llvm-project"]["matching_regex"] }}', os = ["linux"], strip_components = 1, version = '{{ read_toml(path=config_root ~ "/.config/mise.lock")["tools"]["github:llvm/llvm-project"][0]["version"] }}', version_prefix = '{{ read_toml(path=config_root ~ "/.config/mise.toml")["tools"]["github:llvm/llvm-project"]["version_prefix"] }}', version_regex = '{{ read_toml(path=config_root ~ "/.config/mise.toml")["tools"]["github:llvm/llvm-project"]["version_regex"] }}' }

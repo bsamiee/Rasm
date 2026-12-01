@@ -5,7 +5,7 @@ lockfile_version = 5
 [[tools.llvm]]
 version = "23.1.6"
 backend = "github:llvm/llvm-project"
-specifiers = ["latest"]
+specifiers = ["23.1.6"]
 
 [tools.llvm.options]
 matching_regex = '^(clang\+)?(?i:llvm)-\d'
@@ -17,9 +17,3 @@ checksum = "sha256:59e14234f145927f982b50627e8bafaf2fca50151b7d973d6a0b40796ddcf
 checksum_source = "mise-versions"
 url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/LLVM-23.1.6-Linux-X64.tar.zst"
 url_api = "https://api.github.com/repos/llvm/llvm-project/releases/assets/760398335"
-
-[tools.llvm."platforms.windows-x64"]
-checksum = "sha256:7623f582089983c1cb51030cf1996514b19464e5669099571b399e8543770155"
-checksum_source = "mise-versions"
-url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/clang%2Bllvm-23.1.6-x86_64-pc-windows-msvc.tar.zst"
-url_api = "https://api.github.com/repos/llvm/llvm-project/releases/assets/759987142"

@@ -83,7 +83,9 @@ Composite actions and the mise environments jobs load:
 - Environment `ci-linux` sets `disable_tools` to the tools no Linux job runs, as the full Linux set outgrows the free disk, and a new tool row joins Linux jobs by itself
 - Environment `ci-linux` skips the Blender and darkroom environments, as Nx Python targets sync their own environments through `uv run`
 - Mise environments replace each other's arrays, so Linux jobs take an environment of their own in place of rows added to `ci`
-- Environment `ci-llvm` adds LLVM to rows `Linux` and `Windows` under alias `llvm`, as both environments match the configured name and keep the base row off
+- Environment `ci-llvm` states alias `llvm`, which `enable_tools` of `ci` names, so rows `Windows` install the base LLVM row
+- Rows `Linux` install a second LLVM row under that alias, as `disable_tools` of `ci-linux` names the base row alone
+- Second LLVM row takes its values from the base row and its version from `mise.lock`, so `mise lock --check` fails once their versions differ
 - Row `Windows` loads LLVM for the resource directory Rasm.Rhino's binding generation reads
 - Row `Linux` frees disk before its tools install, as LLVM unpacks to about 12 GB, and other rows free it in the background
 - Environment `ci-no-uv` disables mise's uv dependency provider on rows whose tasks read no root Python environment
