@@ -1,0 +1,553 @@
+#include "rhino/gumball/gumball.h"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "rhino/input/parameters.hpp"
+#include "rhino/runtime/decoding.hpp"
+#include "rhino/runtime/interop.hpp"
+#include "rhino/runtime/runtime.h"
+#include "rhino/runtime/status.hpp"
+
+namespace rasm::rhino::gumball {
+
+namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+using Objects = std::vector<std::reference_wrapper<const CRhinoObject>>;
+
+using Write = void (*)(CRhinoGumballAppearance& appearance, bool enabled);
+
+using Scale = auto (*)(CRhinoGumballFrame& frame, const ON_Plane& plane, const CRhinoObject& object, double tolerance) -> std::optional<bool>;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Control {
+    RasmRhinoGumballControlBits bit;
+    Write write;
+};
+
+template <typename Face, typename Slot, typename Accepts>
+struct Field {
+    RasmRhinoGumballFieldBits bit;
+    Face RasmRhinoGumballAppearance::* face;
+    Slot slot;
+    Accepts accepts;
+};
+
+struct Dragged {
+    CRhinoGumballFrame frame;
+    ON_Xform xform;
+    GUMBALL_MODE mode;
+};
+
+// --- [TABLES] --------------------------------------------------------------------------
+
+// --- [APPEARANCE]
+
+template <bool CRhinoGumballAppearance::* Member>
+constexpr Write enabling = [](CRhinoGumballAppearance& appearance, bool enabled) { appearance.*Member = enabled; };
+
+template <auto Member>
+constexpr auto own = [](CRhinoGumballAppearance& appearance) -> auto& { return appearance.*Member; };
+
+template <auto Group, auto Member>
+constexpr auto nested = [](CRhinoGumballAppearance& appearance) -> auto& { return appearance.*Group.*Member; };
+
+constexpr auto any = [](auto) { return true; };
+
+constexpr auto pixels = [](std::int32_t size) { return size >= 0; };
+
+constexpr auto controls = std::to_array<Control>({
+    {.bit = RasmRhinoGumballControlBitsRelocate, .write = enabling<&CRhinoGumballAppearance::m_bEnableRelocate>},
+    {.bit = RasmRhinoGumballControlBitsMenu, .write = enabling<&CRhinoGumballAppearance::m_bEnableMenu>},
+    {.bit = RasmRhinoGumballControlBitsTranslateX, .write = enabling<&CRhinoGumballAppearance::m_bEnableXTranslate>},
+    {.bit = RasmRhinoGumballControlBitsTranslateY, .write = enabling<&CRhinoGumballAppearance::m_bEnableYTranslate>},
+    {.bit = RasmRhinoGumballControlBitsTranslateZ, .write = enabling<&CRhinoGumballAppearance::m_bEnableZTranslate>},
+    {.bit = RasmRhinoGumballControlBitsTranslateXY, .write = enabling<&CRhinoGumballAppearance::m_bEnableXYTranslate>},
+    {.bit = RasmRhinoGumballControlBitsTranslateYZ, .write = enabling<&CRhinoGumballAppearance::m_bEnableYZTranslate>},
+    {.bit = RasmRhinoGumballControlBitsTranslateZX, .write = enabling<&CRhinoGumballAppearance::m_bEnableZXTranslate>},
+    {.bit = RasmRhinoGumballControlBitsRotateX, .write = enabling<&CRhinoGumballAppearance::m_bEnableXRotate>},
+    {.bit = RasmRhinoGumballControlBitsRotateY, .write = enabling<&CRhinoGumballAppearance::m_bEnableYRotate>},
+    {.bit = RasmRhinoGumballControlBitsRotateZ, .write = enabling<&CRhinoGumballAppearance::m_bEnableZRotate>},
+    {.bit = RasmRhinoGumballControlBitsScaleX, .write = enabling<&CRhinoGumballAppearance::m_bEnableXScale>},
+    {.bit = RasmRhinoGumballControlBitsScaleY, .write = enabling<&CRhinoGumballAppearance::m_bEnableYScale>},
+    {.bit = RasmRhinoGumballControlBitsScaleZ, .write = enabling<&CRhinoGumballAppearance::m_bEnableZScale>},
+    {.bit = RasmRhinoGumballControlBitsExtrudeX, .write = enabling<&CRhinoGumballAppearance::m_bEnableXExtrude>},
+    {.bit = RasmRhinoGumballControlBitsExtrudeY, .write = enabling<&CRhinoGumballAppearance::m_bEnableYExtrude>},
+    {.bit = RasmRhinoGumballControlBitsExtrudeZ, .write = enabling<&CRhinoGumballAppearance::m_bEnableZExtrude>},
+    {.bit = RasmRhinoGumballControlBitsUvn, .write = [](CRhinoGumballAppearance& appearance, bool enabled) { appearance.SetIsUvnGumball(enabled); }},
+});
+
+constexpr std::tuple fields{
+    Field{.bit = RasmRhinoGumballFieldBitsCutAxis,
+          .face = &RasmRhinoGumballAppearance::cut_axis,
+          .slot = own<&CRhinoGumballAppearance::m_iCutAxis>,
+          .accepts = [](std::int8_t axes) { return axes >= 0 && axes <= 7; }},
+    Field{.bit = RasmRhinoGumballFieldBitsExtendAxis,
+          .face = &RasmRhinoGumballAppearance::extend_axis,
+          .slot = own<&CRhinoGumballAppearance::m_iExtendAxis>,
+          .accepts = [](std::int8_t axis) { return axis >= -1 && axis <= 2; }},
+    Field{.bit = RasmRhinoGumballFieldBitsFreeTranslate,
+          .face = &RasmRhinoGumballAppearance::free_translate,
+          .slot = own<&CRhinoGumballAppearance::m_nEnableFreeTranslate>,
+          .accepts = [](std::int32_t mode) { return mode >= 0 && mode <= 2; }},
+    Field{.bit = RasmRhinoGumballFieldBitsXAxisColor,
+          .face = &RasmRhinoGumballAppearance::x_axis_color,
+          .slot = nested<&CRhinoGumballAppearance::m_colors, &CRhinoGumballColors::m_xcolor>,
+          .accepts = any},
+    Field{.bit = RasmRhinoGumballFieldBitsYAxisColor,
+          .face = &RasmRhinoGumballAppearance::y_axis_color,
+          .slot = nested<&CRhinoGumballAppearance::m_colors, &CRhinoGumballColors::m_ycolor>,
+          .accepts = any},
+    Field{.bit = RasmRhinoGumballFieldBitsZAxisColor,
+          .face = &RasmRhinoGumballAppearance::z_axis_color,
+          .slot = nested<&CRhinoGumballAppearance::m_colors, &CRhinoGumballColors::m_zcolor>,
+          .accepts = any},
+    Field{.bit = RasmRhinoGumballFieldBitsMenuBallColor,
+          .face = &RasmRhinoGumballAppearance::menu_ball_color,
+          .slot = nested<&CRhinoGumballAppearance::m_colors, &CRhinoGumballColors::m_menubuttoncolor>,
+          .accepts = any},
+    Field{.bit = RasmRhinoGumballFieldBitsRadius,
+          .face = &RasmRhinoGumballAppearance::radius,
+          .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_radius>,
+          .accepts = pixels},
+    Field{.bit = RasmRhinoGumballFieldBitsTipLength,
+          .face = &RasmRhinoGumballAppearance::tip_length,
+          .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_tip_length>,
+          .accepts = pixels},
+    Field{.bit = RasmRhinoGumballFieldBitsTipWidth,
+          .face = &RasmRhinoGumballAppearance::tip_width,
+          .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_tip_width>,
+          .accepts = pixels},
+    Field{.bit = RasmRhinoGumballFieldBitsScaleHandleSize,
+          .face = &RasmRhinoGumballAppearance::scale_handle_size,
+          .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_tail_size>,
+          .accepts = pixels},
+    Field{.bit = RasmRhinoGumballFieldBitsPlaneLocation,
+          .face = &RasmRhinoGumballAppearance::plane_location,
+          .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_ptran_dist>,
+          .accepts = pixels},
+    Field{.bit = RasmRhinoGumballFieldBitsPlaneSize,
+          .face = &RasmRhinoGumballAppearance::plane_size,
+          .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_ptran_size>,
+          .accepts = pixels},
+    Field{.bit = RasmRhinoGumballFieldBitsAxisThickness,
+          .face = &RasmRhinoGumballAppearance::axis_thickness,
+          .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_axis_thickness>,
+          .accepts = pixels},
+    Field{.bit = RasmRhinoGumballFieldBitsArcThickness,
+          .face = &RasmRhinoGumballAppearance::arc_thickness,
+          .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_arc_thickness>,
+          .accepts = pixels},
+    Field{.bit = RasmRhinoGumballFieldBitsMenuBallLocation,
+          .face = &RasmRhinoGumballAppearance::menu_ball_location,
+          .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_menu_dist>,
+          .accepts = pixels},
+    Field{.bit = RasmRhinoGumballFieldBitsMenuBallSize,
+          .face = &RasmRhinoGumballAppearance::menu_ball_size,
+          .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_menu_size>,
+          .accepts = pixels},
+    Field{.bit = RasmRhinoGumballFieldBitsPlaneVisibilityAngle,
+          .face = &RasmRhinoGumballAppearance::plane_visibility_angle,
+          .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_ptran_angle>,
+          .accepts = [](double degrees) { return std::isfinite(degrees) && degrees >= 0.0 && degrees <= 90.0; }},
+    Field{.bit = RasmRhinoGumballFieldBitsExtrudeBallSize,
+          .face = &RasmRhinoGumballAppearance::extrude_ball_size,
+          .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_extrude_ball_size>,
+          .accepts = pixels},
+};
+
+constexpr RasmRhinoGumballControls every_control =
+    std::ranges::fold_left(controls, RasmRhinoGumballControls{}, [](RasmRhinoGumballControls held, const Control& control) { return held | control.bit; });
+
+constexpr RasmRhinoGumballFields every_field = std::apply([](const auto&... field) { return (RasmRhinoGumballFields{} | ... | field.bit); }, fields);
+
+static_assert(std::cmp_equal(std::popcount(every_control), controls.size()) && std::cmp_equal(std::popcount(every_field), std::tuple_size_v<decltype(fields)>));
+
+// --- [FRAMES]
+
+template <typename Kind, bool (CRhinoGumballFrame::*Set)(const ON_Plane&, const Kind&, double)>
+constexpr Scale by_object = [](CRhinoGumballFrame& frame, const ON_Plane& plane, const CRhinoObject& object, double tolerance) -> std::optional<bool> {
+    const Kind* const kind = Kind::Cast(&object);
+    return kind == nullptr ? std::nullopt : std::optional{(frame.*Set)(plane, *kind, tolerance)};
+};
+
+template <typename Shape>
+constexpr auto borrowed(const Shape& shape) -> const Shape* {
+    return &shape;
+}
+
+template <typename Shape>
+constexpr auto borrowed(const Shape* shape) -> const Shape* {
+    return shape;
+}
+
+template <typename Kind, typename Shape, bool (CRhinoGumballFrame::*Set)(const ON_Plane&, const Shape&), auto Read>
+constexpr Scale by_shape = [](CRhinoGumballFrame& frame, const ON_Plane& plane, const CRhinoObject& object, double) -> std::optional<bool> {
+    const Kind* const kind = Kind::Cast(&object);
+    const Shape* const shape = kind == nullptr ? nullptr : borrowed(std::invoke(Read, *kind));
+    return shape == nullptr ? std::nullopt : std::optional{(frame.*Set)(plane, *shape)};
+};
+
+constexpr auto scales = std::to_array<Scale>({
+    by_shape<CRhinoLight, ON_Light, &CRhinoGumballFrame::SetScaleFromLight, &CRhinoLight::Light>,
+    by_shape<CRhinoHatch, ON_Hatch, &CRhinoGumballFrame::SetScaleFromHatch, &CRhinoHatch::Hatch>,
+    by_shape<CRhinoCurveObject, ON_Curve, &CRhinoGumballFrame::SetScaleFromCurve, &CRhinoCurveObject::Curve>,
+    by_shape<CRhinoAnnotation, CRhinoAnnotation, &CRhinoGumballFrame::SetScaleFromAnnotation, std::identity{}>,
+    by_shape<CRhinoClippingPlaneObject, ON_PlaneSurface, &CRhinoGumballFrame::SetScaleFromClippingPlane, &CRhinoClippingPlaneObject::PlaneSurface>,
+    by_object<CRhinoBrepObject, &CRhinoGumballFrame::SetScaleFromBrepObject>,
+    by_object<CRhinoSubDObject, &CRhinoGumballFrame::SetScaleFromSubDObject>,
+    by_object<CRhinoExtrusionObject, &CRhinoGumballFrame::SetScaleFromExtrusionObject>,
+    by_object<CRhinoMeshObject, &CRhinoGumballFrame::SetScaleFromMeshObject>,
+    by_object<CRhinoMorphControl, &CRhinoGumballFrame::SetScaleFromMorphControlObject>,
+});
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Dragger final : public CRhinoGumballDisplayConduit, public input::Subject {
+public:
+    // --- [LIFETIME]
+
+    Dragger(const CRhinoGumball& base, std::vector<CRhinoObjRef> previews)
+        : CRhinoGumballDisplayConduit{base.ActiveSpace()}, previews_{std::move(previews)} {
+        SetBaseGumball(base);
+        EnableGumballDraw(true);
+    }
+
+    // --- [ANSWERS]
+
+    [[nodiscard]] auto dragged() const -> std::optional<Dragged> {
+        return m_pick_result.m_gumball_mode == gb_mode_nothing ? std::nullopt : std::optional{Dragged{.frame = Gumball().m_frame, .xform = transform(), .mode = m_pick_result.m_gumball_mode}};
+    }
+
+    // --- [DRAWING]
+
+    auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool& terminate) -> bool override {
+        const bool held = m_pick_result.m_gumball_mode != gb_mode_nothing;
+        if (channel == CSupportChannels::SC_CALCBOUNDINGBOX) {
+            if (const CRhinoViewport* const viewport = pipeline.GetRhinoVP(); viewport != nullptr && m_pChannelAttrs != nullptr) {
+                ON_BoundingBox drawn = BaseGumball().BoundingBox(*viewport);
+                if (held) {
+                    drawn.Union(Gumball().BoundingBox(*viewport));
+                }
+                if (drawn.IsValid()) {
+                    m_pChannelAttrs->m_BoundingBox.Union(drawn);
+                }
+            }
+            return true;
+        }
+        if (channel == CSupportChannels::SC_DRAWOVERLAY && !held) {
+            BaseGumball().DrawStaticGumball(pipeline, hovered_.m_gumball_mode);
+            return true;
+        }
+        return CRhinoGumballDisplayConduit::ExecConduit(pipeline, channel, terminate);
+    }
+
+    // --- [SUBJECT]
+
+    auto pressed(CRhinoViewport& viewport, const input::Pointer& pointer) -> std::optional<std::reference_wrapper<const input::Settings>> override {
+        m_pick_result.SetToDefaultPickResult();
+        hovered_.SetToDefaultPickResult();
+        const std::optional<CRhinoPickContext> context = context_of(viewport, pointer);
+        if (!context || !PickGumball(*context, nullptr) || m_pick_result.m_gumball_mode == gb_mode_nothing) {
+            m_pick_result.SetToDefaultPickResult();
+            return std::nullopt;
+        }
+        const ON_3dPoint center = BaseGumball().m_frame.Center();
+        settings_ = input::Settings{
+            .constraint = constraint_of(m_pick_result),
+            .base = center,
+            .base_object = std::nullopt,
+            .distance = std::nullopt,
+            .snap_points = {},
+            .construction_points = {center},
+            .previews = previews_,
+            .flags = flag_of(CRhinoGumballAppearance::default_bSnappy || m_pick_result.m_gumball_mode == gb_mode_translatefree, RasmRhinoDragFlagBitsObjectSnap) | RasmRhinoDragFlagBitsOrtho,
+            .elevator = 0,
+        };
+        return std::cref(settings_);
+    }
+
+    auto moved(CRhinoViewport& viewport, const input::Pointer& pointer) -> std::optional<ON_Xform> override {
+        if (m_pick_result.m_gumball_mode == gb_mode_nothing) {
+            hover(viewport, pointer);
+            return std::nullopt;
+        }
+        CheckShiftAndControlKeys();
+        if (!UpdateGumball(pointer.point, pointer.ray)) {
+            return std::nullopt;
+        }
+        UpdateRhinoStatusBar();
+        return transform();
+    }
+
+    auto drawn(CRhinoDisplayPipeline&, const ON_3dPoint&) -> void override {}
+
+    [[nodiscard]] auto pane() const -> std::optional<input::Pane> override { return std::nullopt; }
+
+    [[nodiscard]] auto prompt() const -> ON_wString override { return {}; }
+
+private:
+    // --- [PICKING]
+
+    static auto context_of(CRhinoViewport& viewport, const input::Pointer& pointer) -> std::optional<CRhinoPickContext> {
+        const auto pixel = [](double coordinate) { return static_cast<int>(std::lround(coordinate)); };
+        CRhinoPickContext context;
+        context.m_view = viewport.ParentView();
+        context.m_pick_style = CRhinoPickContext::point_pick;
+        return viewport.SetClippingRegionTransformation(pixel(pointer.pixel.x), pixel(pointer.pixel.y), context.m_pick_region)
+                       && viewport.VP().GetFrustumLine(pointer.pixel.x, pointer.pixel.y, context.m_pick_line)
+                   ? std::optional{context}
+                   : std::nullopt;
+    }
+
+    static auto constraint_of(const CRhinoGumballPickResult& picked) -> input::Constraint {
+        return picked.m_drag_constraint == 1 || picked.m_drag_constraint == 2 ? input::Constraint{picked.m_line_constraint}
+               : picked.m_drag_constraint == 3                                ? input::Constraint{picked.CircleConstraint(CRhinoGumballAppearance::default_bSnappy)}
+               : picked.m_drag_constraint == 4                                ? input::Constraint{picked.m_plane_constraint}
+                                                                              : input::Constraint{std::monostate{}};
+    }
+
+    auto hover(CRhinoViewport& viewport, const input::Pointer& pointer) -> void {
+        CRhinoGumballPickResult picked;
+        const std::optional<CRhinoPickContext> context = context_of(viewport, pointer);
+        if (!context || !BaseGumball().Pick(*context, picked)) {
+            picked.SetToDefaultPickResult();
+        }
+        if (picked.m_gumball_mode == hovered_.m_gumball_mode && picked.m_uvn_extraordinary_index == hovered_.m_uvn_extraordinary_index) {
+            return;
+        }
+        if (picked.m_uvn_extraordinary_index != hovered_.m_uvn_extraordinary_index) {
+            CRhinoGumball shown = BaseGumball();
+            shown.m_frame.SetActiveUvnExtraordinaryDirection(picked.m_uvn_extraordinary_index);
+            SetBaseGumball(shown);
+        }
+        hovered_ = picked;
+        if (CRhinoView* const view = viewport.ParentView(); view != nullptr) {
+            view->Redraw();
+        }
+    }
+
+    // --- [TRANSFORM]
+
+    [[nodiscard]] auto transform() const -> ON_Xform { return m_drag_settings.m_bRelocateGumball ? ON_Xform::IdentityTransformation : TotalTransform(); }
+
+    // --- [STATE]
+
+    std::vector<CRhinoObjRef> previews_;
+    input::Settings settings_{};
+    CRhinoGumballPickResult hovered_;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [APPEARANCE]
+
+auto appearance_of(const RasmRhinoGumballAppearance& face) -> std::expected<CRhinoGumballAppearance, Refusal> {
+    const auto stated = [&face](const auto& field) { return has_flag(face.stated, field.bit); };
+    return require((face.shown & face.hidden) == 0U && ((face.shown | face.hidden) & ~every_control) == 0U && (face.stated & ~every_field) == 0U
+                       && std::apply([&](const auto&... field) { return ((!stated(field) || field.accepts(face.*field.face)) && ...); }, fields),
+                   Refusal::Invalid)
+        .transform([&face, &stated] {
+            const Overloaded sdk_value{[](RasmRhinoColor color) { return color_of(color); }, [](auto value) { return value; }};
+            CRhinoGumballAppearance appearance;
+            for (const Control& control : controls) {
+                if (has_flag(face.shown | face.hidden, control.bit)) {
+                    control.write(appearance, has_flag(face.shown, control.bit));
+                }
+            }
+            const auto assign = [&](const auto& field) {
+                if (stated(field)) {
+                    field.slot(appearance) = sdk_value(face.*field.face);
+                }
+            };
+            std::apply([&assign](const auto&... field) { (assign(field), ...); }, fields);
+            return appearance;
+        });
+}
+
+// --- [FRAMES]
+
+auto face_of(const ON_Plane& plane) -> RasmRhinoPlane {
+    return RasmRhinoPlane{
+        .origin = std::bit_cast<RasmRhinoPoint>(plane.origin),
+        .xaxis = std::bit_cast<RasmRhinoVector>(plane.xaxis),
+        .yaxis = std::bit_cast<RasmRhinoVector>(plane.yaxis),
+        .zaxis = std::bit_cast<RasmRhinoVector>(plane.zaxis),
+        .equation = {plane.plane_equation.x, plane.plane_equation.y, plane.plane_equation.z, plane.plane_equation.d},
+    };
+}
+
+auto face_of(const CRhinoGumballFrame& frame, const RasmRhinoGumballFrame& lent) -> RasmRhinoGumballFrame {
+    std::array<ON_3dVector, std::extent_v<decltype(RasmRhinoGumballFrame::uvn)>> uvn;
+    frame.GetUvnDirections(uvn[0], uvn[1], uvn[2], uvn[3], uvn[4]);
+    return RasmRhinoGumballFrame{
+        .plane = face_of(frame.m_plane),
+        .scale_grip_distance = std::bit_cast<RasmRhinoVector>(frame.m_scale_grip_distance),
+        .uvn = {std::bit_cast<RasmRhinoVector>(uvn[0]),
+                std::bit_cast<RasmRhinoVector>(uvn[1]),
+                std::bit_cast<RasmRhinoVector>(uvn[2]),
+                std::bit_cast<RasmRhinoVector>(uvn[3]),
+                std::bit_cast<RasmRhinoVector>(uvn[4])},
+        .extraordinary = lent.extraordinary,
+        .extraordinary_count = lent.extraordinary_count,
+        .active_extraordinary = frame.ActiveUvnExtraordinaryDirection(),
+        .scale_mode = frame.m_scale_mode,
+        .extend_axis = frame.m_iExtendAxis,
+    };
+}
+
+auto frame_of(const RasmRhinoGumballFrame& face) -> std::expected<CRhinoGumballFrame, Refusal> {
+    const auto vector_of = [](const RasmRhinoVector& vector) { return std::bit_cast<ON_3dVector>(vector); };
+    return build_from([](const ON_Plane& plane, std::span<const RasmRhinoVector> extraordinary) { return std::pair{plane, extraordinary}; },
+                      plane_of(face.plane),
+                      elements_of(face.extraordinary, face.extraordinary_count))
+        .and_then([&face, &vector_of](const std::pair<ON_Plane, std::span<const RasmRhinoVector>>& decoded) {
+            const auto& [plane, extraordinary] = decoded;
+            const bool cardinal = std::ranges::any_of(face.uvn, [&vector_of](const RasmRhinoVector& direction) { return !vector_of(direction).IsZero(); });
+            return require(face.scale_mode >= 0 && face.scale_mode <= 4 && face.extend_axis >= -1 && face.extend_axis <= 2 && face.active_extraordinary >= -1
+                               && std::cmp_less(face.active_extraordinary, extraordinary.size()) && vector_of(face.scale_grip_distance).IsValid(),
+                           Refusal::Invalid)
+                .and_then([&]() -> std::expected<CRhinoGumballFrame, Refusal> {
+                    CRhinoGumballFrame frame;
+                    const bool set = frame.SetFromPlane(plane)
+                                     && (!cardinal || frame.SetUvnDirections(vector_of(face.uvn[0]), vector_of(face.uvn[1]), vector_of(face.uvn[2]), vector_of(face.uvn[3]), vector_of(face.uvn[4])))
+                                     && (extraordinary.empty() || frame.SetUvnExtraordinaryDirections(simple_array_of(extraordinary, vector_of)));
+                    frame.m_scale_grip_distance = vector_of(face.scale_grip_distance);
+                    frame.m_scale_mode = face.scale_mode;
+                    frame.m_iExtendAxis = face.extend_axis;
+                    frame.SetActiveUvnExtraordinaryDirection(face.active_extraordinary);
+                    return set ? std::expected<CRhinoGumballFrame, Refusal>{std::move(frame)} : std::unexpected{Refusal::Invalid};
+                });
+        });
+}
+
+auto box_in(const ON_Plane& plane, const Objects& objects) -> ON_BoundingBox {
+    ON_Xform to_plane;
+    ON_BoundingBox box;
+    if (to_plane.ChangeBasis(ON_Plane::World_xy, plane)) {
+        for (const CRhinoObject& object : objects) {
+            static_cast<void>(object.GetTightBoundingBox(box, true, &to_plane));
+        }
+    }
+    return box;
+}
+
+auto scaled(CRhinoGumballFrame& frame, const ON_Plane& plane, const Objects& objects, double tolerance) -> bool {
+    if (objects.size() == 1) {
+        for (const Scale scale : scales) {
+            if (const std::optional<bool> set = scale(frame, plane, objects.front(), tolerance)) {
+                return *set;
+            }
+        }
+    }
+    return frame.SetScaleFromBoundingBox(plane, box_in(plane, objects));
+}
+
+auto plane_for(const Objects& objects, std::optional<ON_Plane> stated) -> std::expected<ON_Plane, Refusal> {
+    if (stated) {
+        return *stated;
+    }
+    if (objects.empty()) {
+        return std::unexpected{Refusal::Invalid};
+    }
+    return check(objects.size() == 1 ? objects.front().get().ObjectFrame(ON_COMPONENT_INDEX::WholeObject, CRhinoObject::objectframe_standard)
+                                     : ON_Plane{box_in(ON_Plane::World_xy, objects).Center(), ON_3dVector::XAxis, ON_3dVector::YAxis});
+}
+
+auto framed(const CRhinoDoc& document, const Objects& objects, std::optional<ON_Plane> stated) -> std::expected<CRhinoGumballFrame, Refusal> {
+    return plane_for(objects, stated).and_then([&document, &objects](const ON_Plane& plane) -> std::expected<CRhinoGumballFrame, Refusal> {
+        CRhinoGumballFrame frame;
+        return frame.SetFromPlane(plane) && (objects.empty() || scaled(frame, plane, objects, document.AbsoluteTolerance())) ? std::expected<CRhinoGumballFrame, Refusal>{std::move(frame)}
+                                                                                                                             : std::unexpected{Refusal::Invalid};
+    });
+}
+
+// --- [OBJECTS]
+
+auto objects_of(const CRhinoDoc& document, std::span<const RasmRhinoUuid> ids) -> std::expected<Objects, Refusal> {
+    return decode_each(ids, [serial = document.RuntimeSerialNumber()](const RasmRhinoUuid& id) { return object_of(RasmRhinoObject{.document = serial, .id = id}); });
+}
+
+auto space_of(const CRhinoDoc& document, const Objects& objects) -> std::expected<ON::active_space, Refusal> {
+    const CRhinoView* const view = document.ActiveView();
+    const ON::active_space space = objects.empty() ? (view == nullptr ? ON::model_space : view->ActiveSpace()) : objects.front().get().Attributes().m_space;
+    return require(std::ranges::all_of(objects, [space](const CRhinoObject& object) { return object.Attributes().m_space == space; }), Refusal::Mismatched).transform([space] { return space; });
+}
+
+// --- [DRAGS]
+
+auto drag_gumball(CRhinoDoc& document, const CRhinoGumballAppearance& appearance, CRhinoGumballFrame frame, const Objects& objects) -> std::expected<Dragged, Refusal> {
+    return require(!document.IsHeadless(), Refusal::Unsupported).and_then([&] { return space_of(document, objects); }).and_then([&](ON::active_space space) -> std::expected<Dragged, Refusal> {
+        if (const ON_Plane plane = frame.m_plane; !objects.empty() && frame.m_scale_grip_distance.IsZero() && !scaled(frame, plane, objects, document.AbsoluteTolerance())) {
+            return std::unexpected{Refusal::Invalid};
+        }
+        CRhinoGumball base{space};
+        base.m_frame = std::move(frame);
+        base.m_appearance = appearance;
+        Dragger dragger{base, objects | std::views::transform([](const CRhinoObject& object) { return CRhinoObjRef{&object}; }) | std::ranges::to<std::vector>()};
+        dragger.Enable(document.RuntimeSerialNumber());
+        const CRhinoGet::result result = [&dragger] {
+            input::DefinedDrag getter{dragger, input::Settings{}};
+            getter.AcceptNothing(true);
+            return getter.GetPoint(nullptr, true);
+        }();
+        const std::optional<Dragged> dragged = result == CRhinoGet::point ? dragger.dragged() : std::nullopt;
+        dragger.Disable();
+        document.Redraw();
+        return dragged ? std::expected<Dragged, Refusal>{*dragged} : std::unexpected{Refusal::Declined};
+    });
+}
+
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+extern "C" RasmRhinoStatus
+rasm_rhino_gumball_frame_of(uint32_t document, const RasmRhinoUuid* _Nullable objects, size_t object_count, const RasmRhinoPlane* _Nullable plane, RasmRhinoGumballFrame* _Nonnull frame) noexcept {
+    return status_of(document_of(document).and_then([objects, object_count, plane](CRhinoDoc& held) {
+        return build_from([](std::span<const RasmRhinoUuid> ids, std::optional<ON_Plane> stated) { return std::pair{ids, stated}; },
+                          elements_of(objects, object_count),
+                          plane == nullptr ? std::expected<std::optional<ON_Plane>, Refusal>{std::nullopt} : plane_of(*plane).transform([](const ON_Plane& decoded) { return std::optional{decoded}; }))
+            .and_then([&held](const std::pair<std::span<const RasmRhinoUuid>, std::optional<ON_Plane>>& decoded) {
+                return objects_of(held, decoded.first).and_then([&held, stated = decoded.second](const Objects& found) { return framed(held, found, stated); });
+            })
+            .transform([](const CRhinoGumballFrame& computed) { return face_of(computed, RasmRhinoGumballFrame{}); });
+    }),
+                     *frame);
+}
+
+extern "C" RasmRhinoStatus rasm_rhino_gumball_drag(
+    uint32_t document, const RasmRhinoGumballAppearance* _Nonnull appearance, const RasmRhinoUuid* _Nullable objects, size_t object_count, RasmRhinoGumballDrag* _Nonnull drag) noexcept {
+    return status_of(document_of(document).and_then([appearance, objects, object_count, drag](CRhinoDoc& held) {
+        return build_from([](CRhinoGumballAppearance stated, CRhinoGumballFrame start, std::span<const RasmRhinoUuid> ids) { return std::tuple{std::move(stated), std::move(start), ids}; },
+                          appearance_of(*appearance),
+                          frame_of(drag->frame),
+                          elements_of(objects, object_count))
+            .and_then([&held](std::tuple<CRhinoGumballAppearance, CRhinoGumballFrame, std::span<const RasmRhinoUuid>> decoded) {
+                auto& [stated, start, ids] = decoded;
+                return objects_of(held, ids).and_then([&](const Objects& found) { return drag_gumball(held, stated, std::move(start), found); });
+            })
+            .transform([lent = drag->frame](const Dragged& dragged) {
+                return RasmRhinoGumballDrag{.frame = face_of(dragged.frame, lent), .xform = std::bit_cast<RasmRhinoXform>(dragged.xform), .mode = dragged.mode};
+            });
+    }),
+                     *drag);
+}
+
+}
