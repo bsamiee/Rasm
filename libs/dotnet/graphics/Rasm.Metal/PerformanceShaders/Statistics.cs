@@ -100,7 +100,7 @@ internal static class Statistics {
 
     private static MTLRegion Clipped(Rectangle region) => MTLRegion.Create2D(region.X, region.Y, region.Width, region.Height);
 
-    private static int Clusters(int size) => int.Clamp(size, 1, CoreImage.Filters.MaximumClusters);
+    private static int Clusters(int size) => int.Max(size, 1);
 
     // --- [ENCODING]
 

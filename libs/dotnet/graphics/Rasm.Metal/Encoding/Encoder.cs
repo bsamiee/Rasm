@@ -405,7 +405,7 @@ internal sealed class CommandScope {
 
     private IO<PixelFrame> Decoded(ImageSource.File file) =>
         ImageFile.Read(file.Path, file.Layer)
-        | @catch(static error => error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> fault && fault.Reason == ImagingReason.UnknownFormat, _ => ImageIO.Decoding.Decoded(this, file));
+        | @catch(static error => error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> fault && fault.Reason == ImagingReason.UnknownFormat, _ => ImageIO.Decoding.Decoded(file));
 
     private IO<Seq<(int Offset, MPSImage Image)>> Handles(Seq<Binding> bindings) => bindings.TraverseM(binding => Handle(binding.Source).Map(image => (binding.Offset, image))).As();
 
