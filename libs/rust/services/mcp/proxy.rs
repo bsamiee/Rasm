@@ -359,11 +359,12 @@ impl Proxy {
         let Some(Liveness { quiet, grace }) = forward.policy.liveness else { return future::pending().await };
         let mut state = forward.state.subscribe();
         loop {
-            let heard = match state.wait_for(|held| !held.calls.is_empty()).await {
-                Ok(held) => held.heard,
-                Err(watch::error::RecvError { .. }) => return future::pending().await,
+            let waited = state.wait_for(|held| !held.calls.is_empty()).await.map(|held| held.heard);
+            let due = match waited {
+                Ok(heard) => heard.checked_add(quiet).map(|silent| (heard, silent)),
+                Err(watch::error::RecvError { .. }) => None,
             };
-            let Some(silent) = heard.checked_add(quiet) else { return future::pending().await };
+            let Some((heard, silent)) = due else { return future::pending().await };
             let changed = tokio::select! {
                 () = time::sleep_until(silent) => false,
                 changed = state.changed() => match changed {
