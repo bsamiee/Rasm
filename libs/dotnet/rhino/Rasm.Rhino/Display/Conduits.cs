@@ -73,7 +73,7 @@ public sealed record ConduitChannel {
     // --- [LISTS]
 
     [SupportedOSPlatform("macos27.0")]
-    public static ConduitChannel List(ShownWidget shown, bool extents = false, Option<(Seq<Light> Lights, DisplayPipelineAttributes.LightingSchema Scheme)> lighting = default) =>
+    public static ConduitChannel List(ShownWidget shown) =>
         new() {
             Bind = (definition, viewports) =>
                 viewports
@@ -82,18 +82,19 @@ public sealed record ConduitChannel {
                         document = bound.Document.RuntimeSerialNumber,
                         exclusive = Convert.ToByte(bound.Exclusive),
                     }))
-                    .Map(row => row with { space = definition.Space, extents = Convert.ToByte(extents) })
-                    .Map(row => lighting.Map(held => row with { lighting = held.Scheme }).IfNone(row))
-                    .TraverseM(row => Hosted(shown, row, lighting.Map(static held => held.Lights)))
+                    .Map(row => row with { space = definition.Space, extents = Convert.ToByte(definition.Extents) })
+                    .TraverseM(row => definition.Lighting.Match(
+                        Some: held => Hosted(shown, row with { lighting = held.Scheme }, held.Lights),
+                        None: () => Hosted(shown, row, [])))
                     .As()
                     .Map(unit),
         };
 
     [SupportedOSPlatform("macos27.0")]
-    private static unsafe IO<RasmRhinoHandle> Hosted(ShownWidget shown, RasmRhinoConduit row, Option<Seq<Light>> lights) =>
+    private static unsafe IO<RasmRhinoHandle> Hosted(ShownWidget shown, RasmRhinoConduit row, Seq<Light> lights) =>
         Native.Acquire(shown, (session, handle) => {
-            using SimpleArrayGeometryPointer? listed = lights.Map(static held => new SimpleArrayGeometryPointer(held)).ValueUnsafe();
-            RasmRhinoConduit conduit = row with { lights = (void*)(listed?.ConstPointer() ?? nint.Zero) };
+            using SimpleArrayGeometryPointer listed = new(lights);
+            RasmRhinoConduit conduit = row with { lights = lights.IsEmpty ? null : (void*)listed.ConstPointer() };
             return NativeMethods.rasm_rhino_display_conduit_add(session, shown.Handle, &conduit, handle);
         });
 }
@@ -114,6 +115,8 @@ public sealed record ConduitDefinition(Seq<ConduitChannel> Channels) {
     public ActiveSpace Space { get; init; } = ActiveSpace.None;
     public Option<bool> Selected { get; init; }
     public Seq<Guid> Objects { get; init; }
+    public bool Extents { get; init; }
+    public Option<(Seq<Light> Lights, DisplayPipelineAttributes.LightingSchema Scheme)> Lighting { get; init; }
 
     internal bool Holds(RhinoViewport viewport) =>
         Space is ActiveSpace.None || Space == (viewport.ViewportType is ViewportType.PageViewMainViewport ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace);
