@@ -1,4 +1,3 @@
-#include <rasm/rhino/cages.h>
 #include <stdckdint.h>
 
 #include <array>
@@ -11,7 +10,8 @@
 #include <type_traits>
 #include <vector>
 
-#include "../scripting/documents.hpp"
+#include "document/document.h"
+#include "scripting/documents.hpp"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -166,40 +166,42 @@ auto read_captives(const CRhinoMorphControl& control, ON_SimpleArray<ON_UUID>& c
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-RasmRhinoStatus rasm_rhino_cage_add(uint32_t document, RasmRhinoCage cage, RasmRhinoUuid* _Nonnull id) noexcept {
+RasmRhinoStatus rasm_rhino_document_cage_add(uint32_t document, RasmRhinoCage cage, RasmRhinoUuid* _Nonnull id) noexcept {
     const auto added = rasm::rhino::cage_of(cage).and_then(
         [document](const ON_NurbsCage& built) { return rasm::rhino::document_of(document).and_then([&built](CRhinoDoc& found) { return rasm::rhino::add_cage(found, built); }); });
     return rasm::rhino::status_of(added, *id);
 }
 
-RasmRhinoStatus rasm_rhino_cage_replace(RasmRhinoObject object, RasmRhinoCage cage) noexcept {
+RasmRhinoStatus rasm_rhino_document_cage_replace(RasmRhinoObject object, RasmRhinoCage cage) noexcept {
     return rasm::rhino::status_of(rasm::rhino::cage_of(cage).and_then([&object](const ON_NurbsCage& built) {
         return rasm::rhino::document_of(object.document).and_then([&object, &built](CRhinoDoc& found) { return rasm::rhino::replace_cage(found, object, built); });
     }));
 }
 
-RasmRhinoStatus rasm_rhino_cage_read(RasmRhinoObject object, RasmRhinoCageStructure* _Nonnull structure, void* _Nonnull points, void* _Nonnull weights, void* _Nonnull knots) noexcept {
+RasmRhinoStatus rasm_rhino_document_cage_read(RasmRhinoObject object, RasmRhinoCageStructure* _Nonnull structure, void* _Nonnull points, void* _Nonnull weights, void* _Nonnull knots) noexcept {
     const auto copied = rasm::rhino::cage_object_of(object).and_then([points, weights, knots](const CRhinoCageObject& found) {
         return rasm::rhino::read_cage(found, *static_cast<ON_3dPointArray*>(points), *static_cast<ON_SimpleArray<double>*>(weights), *static_cast<ON_SimpleArray<double>*>(knots));
     });
     return rasm::rhino::status_of(copied, *structure);
 }
 
-RasmRhinoStatus rasm_rhino_cage_create_control(RasmRhinoCage cage, void* _Nullable* _Nonnull control) noexcept {
+RasmRhinoStatus rasm_rhino_document_cage_create_control(RasmRhinoCage cage, void* _Nullable* _Nonnull control) noexcept {
     return rasm::rhino::status_of(rasm::rhino::cage_of(cage).and_then(rasm::rhino::create_control), *control);
 }
 
-RasmRhinoStatus rasm_rhino_cage_capture(RasmRhinoObject control, RasmRhinoUuid captive) noexcept { return rasm::rhino::status_of(rasm::rhino::on_captive(control, captive, rasm::rhino::capture)); }
+RasmRhinoStatus rasm_rhino_document_cage_capture(RasmRhinoObject control, RasmRhinoUuid captive) noexcept {
+    return rasm::rhino::status_of(rasm::rhino::on_captive(control, captive, rasm::rhino::capture));
+}
 
-RasmRhinoStatus rasm_rhino_cage_turn_on_captive_grips(RasmRhinoObject control, RasmRhinoUuid captive) noexcept {
+RasmRhinoStatus rasm_rhino_document_cage_turn_on_captive_grips(RasmRhinoObject control, RasmRhinoUuid captive) noexcept {
     return rasm::rhino::status_of(rasm::rhino::on_captive(control, captive, rasm::rhino::turn_on_captive_grips));
 }
 
-RasmRhinoStatus rasm_rhino_cage_read_control(RasmRhinoObject captive, RasmRhinoUuid* _Nonnull control) noexcept {
+RasmRhinoStatus rasm_rhino_document_cage_read_control(RasmRhinoObject captive, RasmRhinoUuid* _Nonnull control) noexcept {
     return rasm::rhino::status_of(rasm::rhino::object_of(captive).and_then(rasm::rhino::control_of), *control);
 }
 
-RasmRhinoStatus rasm_rhino_cage_read_captives(RasmRhinoObject control, void* _Nonnull captives) noexcept {
+RasmRhinoStatus rasm_rhino_document_cage_read_captives(RasmRhinoObject control, void* _Nonnull captives) noexcept {
     return rasm::rhino::status_of(
         rasm::rhino::morph_control_of(control).transform([captives](const CRhinoMorphControl& found) { rasm::rhino::read_captives(found, *static_cast<ON_SimpleArray<ON_UUID>*>(captives)); }));
 }

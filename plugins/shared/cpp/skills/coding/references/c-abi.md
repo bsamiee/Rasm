@@ -135,7 +135,7 @@ RasmRhinoStatus rasm_rhino_open(uint32_t abi, RasmRhinoUuid product, RasmRhinoSe
 void rasm_rhino_close(RasmRhinoSession* _Nonnull session) noexcept { std::default_delete<RasmRhinoSession>{}(session); }
 ```
 
-C++ blocks restate inside `extern "C"` the face declarations their unit includes from `<rasm/rhino/scripting.h>`, and what they read from the package's internal headers, which a block defining a face entry defines in an anonymous namespace, so each block compiles alone. `Refusal` and `status_of` lower outcomes onto the status as `results.md` describes, and the `status_of` overload taking a `std::unique_ptr` releases its object into the out parameter on `Done` alone. Rhino loads a `.rhp` built against its exact SDK version and a service release at most its own, reading both from the exports `RHINO_PLUG_IN_DECLARE` writes, and a dylib C# loads skips that check, so `open_session` repeats it:
+C++ blocks restate inside `extern "C"` the face declarations their unit includes from `"scripting/scripting.h"`, and what they read from the package's internal headers, which a block defining a face entry defines in an anonymous namespace, so each block compiles alone. `Refusal` and `status_of` lower outcomes onto the status as `results.md` describes, and the `status_of` overload taking a `std::unique_ptr` releases its object into the out parameter on `Done` alone. Rhino loads a `.rhp` built against its exact SDK version and a service release at most its own, reading both from the exports `RHINO_PLUG_IN_DECLARE` writes, and a dylib C# loads skips that check, so `open_session` repeats it:
 - `rhinoSdkVersion.h` stops any unit including it without `RHINO__SDK__VERSION__DEFINITION__`, and `rhinoSdkPlugInDeclare.h` defines that macro around its include, so the one unit holding the check includes `rhinoSdkPlugInDeclare.h` for `RHINO_SDK_VERSION` and `RHINO_SDK_SERVICE_RELEASE`
 - `RhinoSdkVersion()` and `RhinoSdkServiceRelease()` of `rhinoSdkUtilities.h` answer for the running Rhino, and `RhCore.tbd` exports both
 
@@ -297,7 +297,9 @@ Values cross by the identity their owner gives them:
 - `rhinoSdkDoc.h` has code keep a document's runtime serial in place of a `CRhinoDoc*`, as documents are deleted unexpectedly
 - One struct per kind keeps C# from passing a widget's handle for a user interface object, as ClangSharp writes a C# struct per C struct
 - Pools start each slot's generation at 1, so a zeroed handle (`default` in C#) answers `Missing`, as does a handle whose slot a later engine took
-- Removal destroys the engine, and an engine Rhino destroys frees its own slot through its pool's address
+- Concepts holding engines declare their state type in their own folder (`workspace/state.hpp`), and the session holds each in a `std::shared_ptr`
+- Removal destroys the engine, and an engine Rhino destroys frees its own slot through a `std::weak_ptr` into its concept's state
+- `rasm_rhino_close` destroys each state, whose registrations call `released` for every live context, so an engine Rhino destroys later calls nothing
 - C# takes SDK pointers from `Interop.NativeGeometryConstPointer`, `Interop.RhinoObjectConstPointer`, and `Interop.NativeNonConstPointer`, and keeps their RhinoCommon owner alive through `GC.KeepAlive` after the call
 
 ## [06]-[CALLBACKS]

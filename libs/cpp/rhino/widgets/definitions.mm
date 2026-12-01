@@ -1,5 +1,3 @@
-#include <rasm/rhino/widgets.h>
-
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -15,9 +13,10 @@
 #include <utility>
 #include <vector>
 
-#include "../scripting/handles.hpp"
-#include "../scripting/interop.hpp"
-#include "engines.hpp"
+#include "scripting/handles.hpp"
+#include "scripting/interop.hpp"
+#include "widgets/engines.hpp"
+#include "widgets/widgets.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

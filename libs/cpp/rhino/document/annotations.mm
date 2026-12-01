@@ -1,10 +1,9 @@
-#include <rasm/rhino/document.h>
-
 #include <bit>
 #include <expected>
 #include <optional>
 
-#include "../scripting/documents.hpp"
+#include "document/document.h"
+#include "scripting/documents.hpp"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,13 +1,12 @@
-#include <rasm/rhino/workspace.h>
-
 #include <bit>
 #include <memory>
 #include <optional>
 #include <utility>
 
-#include "../scripting/handles.hpp"
-#include "../scripting/session.hpp"
-#include "state.hpp"
+#include "scripting/handles.hpp"
+#include "scripting/session.hpp"
+#include "workspace/state.hpp"
+#include "workspace/workspace.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

@@ -1,4 +1,3 @@
-#include <rasm/rhino/scripting.h>
 #include <rhinoSdkPlugInDeclare.h>
 
 #include <bit>
@@ -6,9 +5,10 @@
 #include <expected>
 #include <memory>
 
-#include "handles.hpp"
-#include "interop.hpp"
-#include "session.hpp"
+#include "scripting/handles.hpp"
+#include "scripting/interop.hpp"
+#include "scripting/scripting.h"
+#include "scripting/session.hpp"
 
 namespace rasm::rhino {
 

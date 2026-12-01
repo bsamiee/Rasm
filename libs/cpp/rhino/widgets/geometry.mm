@@ -1,5 +1,3 @@
-#include <rasm/rhino/widgets.h>
-
 #include <concepts>
 #include <functional>
 #include <memory>
@@ -7,8 +5,9 @@
 #include <utility>
 #include <vector>
 
-#include "../scripting/handles.hpp"
-#include "engines.hpp"
+#include "scripting/handles.hpp"
+#include "widgets/engines.hpp"
+#include "widgets/widgets.h"
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

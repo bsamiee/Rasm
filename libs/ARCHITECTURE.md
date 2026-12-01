@@ -1,6 +1,6 @@
 # [ARCHITECTURE]
 
-Library tiers, names, and folders under `libs/`, every language alike.
+Library tiers, names, and folders under `libs/`.
 
 ## [01]-[LIBRARIES]
 
@@ -34,6 +34,7 @@ Categories name a field outliving their members, and packages hold one concept o
 - Packages holding more than one concept keep code in concept folders under a root `PLACEMENT.txt`
 - `placeholder/` folders mark where siblings join a category, holding `PLACEMENT.txt` alone
 - Empty template folders keep `.gitkeep`
+- C++ packages hold one folder per concept their SDK names, with its C face and units, and no template folder, `PLACEMENT.txt`, or `.gitkeep`
 
 ## [05]-[HOST_LIBRARIES]
 

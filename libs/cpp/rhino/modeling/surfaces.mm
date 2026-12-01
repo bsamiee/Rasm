@@ -1,5 +1,3 @@
-#include <rasm/rhino/modeling.h>
-
 #include <cmath>
 #include <cstdint>
 #include <expected>
@@ -8,8 +6,9 @@
 #include <span>
 #include <utility>
 
-#include "../scripting/handles.hpp"
-#include "../scripting/interop.hpp"
+#include "modeling/modeling.h"
+#include "scripting/handles.hpp"
+#include "scripting/interop.hpp"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

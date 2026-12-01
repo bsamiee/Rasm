@@ -492,8 +492,10 @@ Unreal code follows its engine:
 
 ## [14]-[C_ABI]
 
-C faces are plain C headers, one per concept (`include/rasm/<package>/<concept>.h`), as ClangSharp generates C# from them as freestanding C17:
-- Headers include `<stdint.h>`, `<stddef.h>`, or their package's `scripting.h` alone and wrap declarations in `extern "C"` under `__cplusplus`
+C faces are plain C headers, one per concept beside its units (`<concept>/<concept>.h`), as ClangSharp generates C# from them as freestanding C17:
+- Headers include `<stdint.h>`, `<stddef.h>`, or their package's `"scripting/scripting.h"` alone and wrap declarations in `extern "C"` under `__cplusplus`
+- Package includes name their path from the package folder (`"scripting/handles.hpp"`), the base directory of its header file sets
+- `install(TARGETS)` puts the face file set under `${CMAKE_INSTALL_INCLUDEDIR}/<package>`, which exported targets and `.cps` files name as their include directory
 - `scripting.h` holds the status, session, and aggregates every concept reads
 - Headers enter `.mm` units and the generator alone, as a nullability qualifier is a `-Wnullability-extension` finding in a plain C or C++ unit
 - Parameters are fixed-width integers, `double`, enumerations, nullability-qualified pointers, and plain aggregates of them

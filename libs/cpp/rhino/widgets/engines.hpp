@@ -1,7 +1,5 @@
 #pragma once
 
-#include <rasm/rhino/widgets.h>
-
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
@@ -15,8 +13,9 @@
 #include <variant>
 #include <vector>
 
-#include "../scripting/handles.hpp"
-#include "../scripting/interop.hpp"
+#include "scripting/handles.hpp"
+#include "scripting/interop.hpp"
+#include "widgets/widgets.h"
 
 namespace rasm::rhino::widgets {
 

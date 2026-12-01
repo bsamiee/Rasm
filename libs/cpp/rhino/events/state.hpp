@@ -1,7 +1,5 @@
 #pragma once
 
-#include <rasm/rhino/events.h>
-
 #include <compare>
 #include <cstdint>
 #include <expected>
@@ -11,7 +9,8 @@
 #include <variant>
 #include <vector>
 
-#include "../scripting/handles.hpp"
+#include "events/events.h"
+#include "scripting/handles.hpp"
 
 namespace rasm::rhino::events {
 

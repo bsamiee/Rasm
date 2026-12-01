@@ -104,7 +104,7 @@
 
     <ItemGroup Label="Native Library">
         <NativeAsset Include="$(_NativeBuild)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativeLibrary)" />
-        <_FaceHeader Include="$(_NativeRoot)include/rasm/rhino/*.h" />
+        <_FaceHeader Include="$(_NativeRoot)*/*.h" />
         <_FaceRemap Include="RasmRhinoUuid" Type="Guid" />
         <_FaceRemap Include="RasmRhinoPoint" Type="Point3d" />
         <_FaceRemap Include="RasmRhinoVector" Type="Vector3d" />
@@ -134,7 +134,7 @@
     </Target>
 
     <Target Name="GenerateNativeMethods" BeforeTargets="CoreCompile" DependsOnTargets="ListFaceHeaders" Inputs="@(_FaceHeader);$(IntermediateOutputPath)NativeMethods.inputs;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)NativeMethods.g.cs">
-        <Exec Command="ClangSharpPInvokeGenerator --language c --std c17 --additional -ffreestanding --additional --target=arm64-apple-macos --config codegen=latest --config types=unix --generate helper-types --generate generated-code=type --generate disable-runtime-marshalling --generate macro-bindings --generate enum-member-type-name=false --include-directory &quot;$(_NativeRoot)include&quot; @(_FaceHeader->'--file &quot;%(FullPath)&quot;', ' ') @(_FaceRemap->'--exclude %(Identity) --remap %(Identity)=%(Type)', ' ') --namespace $(RootNamespace) --method-class-name NativeMethods --library-path $(_NativeLibrary) --with-access-specifier &quot;*=Internal&quot; --with-packing &quot;RasmRhino*=0&quot; --output &quot;$(IntermediateOutputPath)NativeMethods.g.cs&quot;" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*Error\b|: (fatal )?error: " CustomWarningRegularExpression="^\s*Warning\b|: warning: " />
+        <Exec Command="ClangSharpPInvokeGenerator --language c --std c17 --additional -ffreestanding --additional --target=arm64-apple-macos --config codegen=latest --config types=unix --generate helper-types --generate generated-code=type --generate disable-runtime-marshalling --generate macro-bindings --generate enum-member-type-name=false --include-directory &quot;$([System.IO.Path]::TrimEndingDirectorySeparator('$(_NativeRoot)'))&quot; @(_FaceHeader->'--file &quot;%(FullPath)&quot;', ' ') @(_FaceRemap->'--exclude %(Identity) --remap %(Identity)=%(Type)', ' ') --namespace $(RootNamespace) --method-class-name NativeMethods --library-path $(_NativeLibrary) --with-access-specifier &quot;*=Internal&quot; --with-packing &quot;RasmRhino*=0&quot; --output &quot;$(IntermediateOutputPath)NativeMethods.g.cs&quot;" StandardOutputImportance="low" CustomErrorRegularExpression="^\s*Error\b|: (fatal )?error: " CustomWarningRegularExpression="^\s*Warning\b|: warning: " />
         <ItemGroup>
             <Compile Include="$(IntermediateOutputPath)NativeMethods.g.cs" />
             <FileWrites Include="$(IntermediateOutputPath)NativeMethods.g.cs" />

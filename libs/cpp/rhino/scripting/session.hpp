@@ -1,13 +1,12 @@
 #pragma once
 
-#include <rasm/rhino/scripting.h>
-
 #include <memory>
 
-#include "../display/state.hpp"
-#include "../events/state.hpp"
-#include "../widgets/engines.hpp"
-#include "../workspace/state.hpp"
+#include "display/state.hpp"
+#include "events/state.hpp"
+#include "scripting/scripting.h"
+#include "widgets/engines.hpp"
+#include "workspace/state.hpp"
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

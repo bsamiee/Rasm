@@ -1,7 +1,5 @@
 #pragma once
 
-#include <rasm/rhino/scripting.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -18,7 +16,8 @@
 #include <type_traits>
 #include <variant>
 
-#include "handles.hpp"
+#include "scripting/handles.hpp"
+#include "scripting/scripting.h"
 
 namespace rasm::rhino {
 

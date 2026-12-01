@@ -1,5 +1,3 @@
-#include <rasm/rhino/workspace.h>
-
 #include <algorithm>
 #include <bit>
 #include <concepts>
@@ -15,11 +13,12 @@
 #include <variant>
 #include <vector>
 
-#include "../scripting/documents.hpp"
-#include "../scripting/handles.hpp"
-#include "../scripting/interop.hpp"
-#include "../scripting/session.hpp"
-#include "state.hpp"
+#include "scripting/documents.hpp"
+#include "scripting/handles.hpp"
+#include "scripting/interop.hpp"
+#include "scripting/session.hpp"
+#include "workspace/state.hpp"
+#include "workspace/workspace.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

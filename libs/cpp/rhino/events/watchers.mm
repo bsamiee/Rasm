@@ -1,5 +1,3 @@
-#include <rasm/rhino/events.h>
-
 #include <algorithm>
 #include <bit>
 #include <concepts>
@@ -14,9 +12,10 @@
 #include <variant>
 #include <vector>
 
-#include "../scripting/interop.hpp"
-#include "../scripting/session.hpp"
-#include "state.hpp"
+#include "events/events.h"
+#include "events/state.hpp"
+#include "scripting/interop.hpp"
+#include "scripting/session.hpp"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

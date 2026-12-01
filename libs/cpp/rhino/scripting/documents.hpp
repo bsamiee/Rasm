@@ -1,14 +1,13 @@
 #pragma once
 
-#include <rasm/rhino/scripting.h>
-
 #include <bit>
 #include <cstdint>
 #include <expected>
 #include <functional>
 
-#include "handles.hpp"
-#include "interop.hpp"
+#include "scripting/handles.hpp"
+#include "scripting/interop.hpp"
+#include "scripting/scripting.h"
 
 namespace rasm::rhino {
 

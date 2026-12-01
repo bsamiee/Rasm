@@ -1,5 +1,3 @@
-#include <rasm/rhino/modeling.h>
-
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -12,8 +10,9 @@
 #include <utility>
 #include <vector>
 
-#include "../scripting/handles.hpp"
-#include "../scripting/interop.hpp"
+#include "modeling/modeling.h"
+#include "scripting/handles.hpp"
+#include "scripting/interop.hpp"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

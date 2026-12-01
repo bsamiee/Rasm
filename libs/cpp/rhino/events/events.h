@@ -1,6 +1,6 @@
 #pragma once
 
-#include <rasm/rhino/scripting.h>
+#include "scripting/scripting.h"
 
 #ifdef __cplusplus
 extern "C" {

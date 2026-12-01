@@ -1,8 +1,7 @@
-#include <rasm/rhino/display.h>
-
 #include <expected>
 
-#include "../scripting/handles.hpp"
+#include "display/display.h"
+#include "scripting/handles.hpp"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

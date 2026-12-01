@@ -1,5 +1,3 @@
-#include <rasm/rhino/display.h>
-
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -11,8 +9,9 @@
 #include <utility>
 #include <vector>
 
-#include "../scripting/handles.hpp"
-#include "../scripting/interop.hpp"
+#include "display/display.h"
+#include "scripting/handles.hpp"
+#include "scripting/interop.hpp"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

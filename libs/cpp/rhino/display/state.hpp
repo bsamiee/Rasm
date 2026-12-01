@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../scripting/handles.hpp"
+#include "scripting/handles.hpp"
 
 namespace rasm::rhino::display {
 

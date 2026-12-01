@@ -1,7 +1,5 @@
 #pragma once
 
-#include <rasm/rhino/workspace.h>
-
 #include <expected>
 #include <functional>
 #include <memory>
@@ -9,7 +7,8 @@
 #include <utility>
 #include <variant>
 
-#include "../scripting/handles.hpp"
+#include "scripting/handles.hpp"
+#include "workspace/workspace.h"
 
 namespace rasm::rhino::workspace {
 

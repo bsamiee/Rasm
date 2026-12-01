@@ -1,11 +1,10 @@
-#include <rasm/rhino/display.h>
-
 #include <expected>
 #include <functional>
 
-#include "../scripting/handles.hpp"
-#include "../scripting/session.hpp"
-#include "state.hpp"
+#include "display/display.h"
+#include "display/state.hpp"
+#include "scripting/handles.hpp"
+#include "scripting/session.hpp"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

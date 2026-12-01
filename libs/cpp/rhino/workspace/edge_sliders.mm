@@ -1,5 +1,3 @@
-#include <rasm/rhino/workspace.h>
-
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -9,10 +7,11 @@
 #include <utility>
 #include <variant>
 
-#include "../scripting/handles.hpp"
-#include "../scripting/interop.hpp"
-#include "../scripting/session.hpp"
-#include "state.hpp"
+#include "scripting/handles.hpp"
+#include "scripting/interop.hpp"
+#include "scripting/session.hpp"
+#include "workspace/state.hpp"
+#include "workspace/workspace.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 

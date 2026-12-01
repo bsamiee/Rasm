@@ -1,7 +1,5 @@
 #pragma once
 
-#include <rasm/rhino/scripting.h>
-
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +12,8 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include "scripting/scripting.h"
 
 namespace rasm::rhino {
 
