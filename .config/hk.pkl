@@ -78,41 +78,16 @@ steps {
     }
     diagnostic_format = "gcc"
   }
-  local gersemi =
-    List(
-      "gersemi",
-      "--config",
-      ".config/gersemi.yaml",
-      "--warnings-as-errors",
-      "--cache-dir",
-      ".cache/gersemi",
-    )
-  local portfiles = "**/portfile.cmake"
   ["gersemi"] {
     glob = List("**/CMakeLists.txt", "**/*.cmake")
-    exclude = portfiles
+    local gersemi =
+      List("gersemi", "--config", ".config/gersemi.yaml", "--warnings-as-errors", "--no-cache")
     check_diff = new CommandSpec {
       command = new Command { argv = gersemi + List("--check", "--diff", "{{files}}") }
       effect = "read"
     }
     fix = new CommandSpec {
       command = new Command { argv = gersemi + List("--in-place", "{{files}}") }
-      effect = "write"
-    }
-  }
-  ["gersemi-vcpkg"] {
-    glob = portfiles
-    workspace_indicator = "vcpkg.json"
-    local resolved =
-      #"registry="${X_VCPKG_REGISTRIES_CACHE:?}" && vcpkg depend-info --x-install-root="${CACHE_DIR:?}/vcpkg/installed" $(jq -r '.features // {} | keys[] | "--x-feature=\(.)"' vcpkg.json) --format=json > /dev/null && trees="$(jq -r --slurpfile manifest vcpkg.json '[.dependencies[]?, .features[]?.dependencies[]?] | map("\($manifest[0]["builtin-baseline"]):ports/\(.name? // .)") | unique[]' {{workspace_indicator}} | xargs git -C "$registry/git" rev-parse | sed "s|^|$registry/git-trees/|")""#
-    local definitions =
-      #"--definitions "${VCPKG_ROOT:?vcpkg missing, run mise install}/scripts/cmake" $trees -- {{files}}"#
-    check_diff = new CommandSpec {
-      command = "\(resolved) && \(gersemi.join(" ")) --check --diff \(definitions)"
-      effect = "read"
-    }
-    fix = new CommandSpec {
-      command = "\(resolved) && \(gersemi.join(" ")) --in-place \(definitions)"
       effect = "write"
     }
   }

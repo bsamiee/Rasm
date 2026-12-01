@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/BlankSpruce/gersemi/0.29.2/gersemi/configuration.schema.json
 # --- [GERSEMI] --------------------------------------------------------------------------
 
-definitions: [cmake, ../tests/support/cpp]
+definitions: [cmake, ../tests/support/cpp, ../.cache/vcpkg/functions/installed, ../.cache/vcpkg/functions/scripts]
 line_length: 200
