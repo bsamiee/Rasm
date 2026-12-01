@@ -117,7 +117,6 @@ Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, an
 - `rasm-rhino.cps` requires `rhino_sdk_cpp`, so the install puts its config package under `${CMAKE_INSTALL_LIBDIR}/cmake/rhino_sdk_cpp`, read from a consumer's `RHINO_SDK_CPP_ROOT`
 - Project `rasm-rhino` states no `COMPAT_VERSION`, so its `.cps` file provides its own version alone
 - Package preset `xcode` packs the install tree as a `TXZ`, and release version actions move `project(VERSION)` by the package's own commits
-- Release version actions move `COMPAT_VERSION` too, once the new version leaves the caret range of the stated one
 
 Faces of the package take one form per decision:
 

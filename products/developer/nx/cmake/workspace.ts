@@ -3,7 +3,7 @@ import { basename, delimiter, isAbsolute, join, posix, win32 } from 'node:path';
 import process from 'node:process';
 import { normalizePath } from '@nx/devkit';
 import { above, below, inside } from '@rasm/nx/inference';
-import { Array, Boolean, Cause, Combiner, Effect, Equal, FileSystem, Function, Graph, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, SemVer, SemVerRange, Struct } from 'effect';
+import { Array, Boolean, Cause, Combiner, Effect, Equal, FileSystem, Function, Graph, Match, Option, Predicate, Record, Result, Schema, SchemaTransformation, SemVer, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -97,27 +97,20 @@ const parse = (text: string) => {
     return tokens.flatMap(({ call, name }) => Option.toArray(name).map((named) => ({ name: named, args: argued.get(call) ?? [] })));
 };
 
-const findArgument = (text: string, keyword: string) => Array.findFirst(parse(text), ({ name }) => name === 'project').pipe(Option.flatMap(({ args }) => Array.findFirst(args, ({ value }, index) => (value === keyword ? Array.get(args, index + 1) : Option.none()))));
-
 const findVersion = (text: string, at: string) =>
-    findArgument(text, 'VERSION').pipe(
+    Array.findFirst(parse(text), ({ name }) => name === 'project').pipe(
+        Option.flatMap(({ args }) => Array.findFirst(args, ({ value }, index) => (value === 'VERSION' ? Array.get(args, index + 1) : Option.none()))),
         Effect.fromOption,
         Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} states no VERSION in a project() call, which nx release reads and writes`)),
     );
 
 const writeVersion = Effect.fnUntraced(function* (text: string, version: string, at: string) {
-    const parsed = yield* Effect.fromResult(SemVer.parse(version)).pipe(
-        Effect.filterOrFail((held) => !(SemVer.isPrerelease(held) || SemVer.hasBuild(held))),
+    yield* Effect.fromResult(SemVer.parse(version)).pipe(
+        Effect.filterOrFail((parsed) => !(SemVer.isPrerelease(parsed) || SemVer.hasBuild(parsed))),
         Effect.mapError((cause) => new Cause.UnknownError(cause, `${at} takes a major.minor.patch version alone in project(VERSION), which ${version} is not`)),
     );
-    const stated = yield* findVersion(text, at);
-    const outgrown = yield* Effect.filterMapEffect(Option.toArray(findArgument(text, 'COMPAT_VERSION')), (compatible) =>
-        Effect.mapBoth(Effect.fromResult(SemVerRange.fromInput(`^${compatible.value}`)), {
-            onFailure: (cause) => new Cause.UnknownError(cause, `${at} takes a version semver reads in project(COMPAT_VERSION), which ${compatible.value} is not`),
-            onSuccess: (range) => (SemVerRange.matches(range, parsed) ? Result.failVoid : Result.succeed(compatible)),
-        }),
-    );
-    return [stated, ...outgrown].toSorted((left, right) => right.start - left.start).reduce((written, { start, end }) => `${written.slice(0, start)}${version}${written.slice(end)}`, text);
+    const { start, end } = yield* findVersion(text, at);
+    return `${text.slice(0, start)}${version}${text.slice(end)}`;
 });
 
 const expand = (named: Readonly<Record<string, string>>, environment: Readonly<Record<string, string>>) => (text: string) =>
