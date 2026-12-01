@@ -16,6 +16,7 @@ Root `CMakeLists.txt` adds every package and suite to one tree:
 - Root reads each `find_package` call under `libs/cpp` and `tests/libs/cpp` before `project()` and selects the `vcpkg.json` feature of its package
 - List files naming a disabled package in a `REQUIRED` call select no feature, as their member returns before `project()`
 - Root configure depends on `.config/cmake/triplets/llvm.cmake`, which the `xcode` and `unreal` triplets include
+- Root configure depends on each file under `.config/cmake/ports`, which vcpkg reads outside CMake, so a port edit reaches each tree's Nx inputs
 - Triplet `xcode` holds a block per port that departs from it: `oidn` builds dynamic, with its CPU device off, its Metal device on, and library name `rasm-oidn` unversioned, so `librasm-oidn.dylib`, `librasm-oidn_core.dylib`, and `librasm-oidn_device_metal.dylib` take install names no Rhino image holds
 - `OIDN_API_NAMESPACE` stays unset, as ClangSharp writes a namespaced function's Mach-O symbol (`__ZN...`) as its entry point and .NET resolves it through `dlsym`, which takes the name without that leading underscore, and Rhino's own OIDN images define no weak symbol, so each image binds its `oidn` symbols by install name
 - Rules reach C++ through compiler warnings and clang-tidy alone, as ast-grep fails on C++26 forms and on Objective-C++

@@ -54,6 +54,11 @@ set_property(
     PROPERTY CMAKE_CONFIGURE_DEPENDS ".config/cmake/triplets/llvm.cmake" ".config/cmake/triplets/${VCPKG_TARGET_TRIPLET}.cmake" ".config/cmake/triplets/${VCPKG_HOST_TRIPLET}.cmake"
 )
 
+# --- [PORTS] ----------------------------------------------------------------------------
+
+file(GLOB_RECURSE ports CONFIGURE_DEPENDS ".config/cmake/ports/*")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ports})
+
 # --- [TESTING] --------------------------------------------------------------------------
 
 enable_testing()
