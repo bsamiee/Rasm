@@ -1,3 +1,4 @@
+using Rasm.Rhino.Display;
 using Rasm.Rhino.UI.Numeric;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -120,6 +121,11 @@ public static class Fields {
 
     public static PanelField Action(Reading caption, PartInput input) =>
         new PanelField.Drawn(cell => new Part(cell.Outline(0d, cell.Width), new Primitive.Label(caption, Middle(cell, 0d, cell.Width))) { Role = WidgetRole.Button, Input = input });
+
+    public static PanelField Icon(DisplayImage image, PartInput input) =>
+        new PanelField.Drawn(cell => (cell.Height * 0.7d) switch {
+            var side => new Part(cell.Outline(0d, cell.Width), new Primitive.Image(image, Middle(cell, 0d, cell.Width), side, side)) { Role = WidgetRole.Button, Input = input },
+        });
 
     // --- [COLORS]
 
