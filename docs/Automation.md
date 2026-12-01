@@ -101,10 +101,10 @@ Key files in `libs/typescript/ai/protocol/mcp`:
 
 Key files in `libs/typescript/ai/tools/applications`:
 - `applications.ts`, `view.ts`, `inspect.ts`, `act.ts`, `execute-script.ts`, `diagnostics.ts` hold one tool each
-- `target.ts` holds the target, the attached applications, and the watch of each running instance
+- `target.ts` holds each handle's target and attached applications, and one watch per attached running instance
 - `notices.ts` turns application events into notices for each handle
 - `address.ts` and `outline.ts` name controls (`@a12`) and print interfaces as text
-- `toolkit.ts` bundles the six tools and the hooks a product fills (`script`, `render`, `logs`, `source`, `toolbar`)
+- `toolkit.ts` bundles the six tools and the hooks a product fills (`script`, `render`, `logs`, `source`), and `view` offers an object only with `render`
 
 ## [05]-[PRODUCTS]
 
@@ -134,7 +134,8 @@ Handles keep each agent's state apart:
 - First call without a `handle` gets a new one, and later calls pass it back
 - Handles hold the target, the attached applications, interface reads, waiting notices, and band rows
 - Server restarts keep the target, the attached applications, waiting notices, and band rows, and drop interface reads
-- Idle handles expire after one hour (`retention` setting)
+- Attached instances that exit while the server restarts report their exit once it is back
+- Handles risman binds hold a lease until risman releases them, and other handles expire after one idle hour (`retention` setting)
 - Calls answer early with `early: call <n> <tool> keeps running` past the `answer-within` setting, or once the application asks, hangs, or exits, and their result arrives later as a notice
 - Results lead with the notices that arrived since the last call
 
@@ -149,7 +150,8 @@ Target and attachment decide what an agent hears:
 - `act` and `model` drive any instance they reach
 - Other attached instances are attended: their observer registers only window, sheet, and drawer creation, so it stays cheap while idle
 - Attended observers read a window when the window server reports it, which is how they see a new dialog
-- `Watches` in `target.ts` keeps every running instance of an attached application watched at its depth, and stops watching the rest
+- `Watches` in `target.ts` runs one watch per attached running instance, moves it between depths as handles change, and releases it once no handle attaches the instance
+- Failed watches reach every handle attaching the instance as a notice
 
 What each kind of application reports:
 
@@ -178,7 +180,7 @@ risman is one hooks module, `plugins/claude/risman/hooks/register.ts`, running i
 - Waits on `GET /handles/<handle>/notices` and hands each notice to its agent between tool calls
 - Shows rows the person acts on (a password prompt, a consent wait) in a band, and pressing a row brings that application forward
 - Approves calls to every loopback HTTP MCP server, while a deny rule of the session still wins
-- Releases an agent's handles when the agent ends
+- Keeps each handle until its agent ends, then releases it
 
 risman adds delivery and nothing else:
 - Without risman, notices still lead the next result of the same handle
