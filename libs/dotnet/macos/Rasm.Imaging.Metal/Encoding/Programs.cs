@@ -448,8 +448,7 @@ public static class Calls {
 
         private Terms Shaped(ToneCurveShape shape, PixelPass input) =>
             shape.Switch((Terms: terms, Input: input),
-                sigmoid: static (state, sigmoid) => state.Terms.Scalar(sigmoid.White).Scalar(sigmoid.WhiteGrayRelation).Scalar(sigmoid.Offset).Scalar(sigmoid.Exponent).Scalar(sigmoid.Skew)
-                    .Scalar(Metering.MiddleGray),
+                sigmoid: static (state, sigmoid) => state.Terms.Scalar(sigmoid.White).Scalar(sigmoid.Offset).Scalar(sigmoid.Exponent).Scalar(sigmoid.Skew).Scalar(Metering.MiddleGray),
                 segmented: static (state, segmented) => state.Terms.Pair(segmented.Toe).Scalar(segmented.Shoulder).Scalar(segmented.End).Scalar(segmented.Top).Scalar(segmented.Gamma)
                     .Scalar(segmented.White),
                 drago: static (state, drago) => state.Terms.Scalar(drago.Bias).Level(drago.White, state.Input).Scalar(drago.Scale),

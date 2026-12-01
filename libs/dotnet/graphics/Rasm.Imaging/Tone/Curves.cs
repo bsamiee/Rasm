@@ -16,7 +16,7 @@ public abstract partial record ToneCurveShape {
         reinhardExtended: static extended => extended.White.Statistics,
         hable: static hable => hable.White.Statistics);
 
-    public sealed record Sigmoid(float White, float WhiteGrayRelation, float Offset, float Exponent, float Skew) : ToneCurveShape;
+    public sealed record Sigmoid(float White, float Offset, float Exponent, float Skew) : ToneCurveShape;
 
     public sealed record Segmented(Vector2 Toe, float Shoulder, float End, float Top, float Gamma, float White) : ToneCurveShape;
 
@@ -36,12 +36,13 @@ public static class ToneCurve {
         const double gray = Metering.MiddleGray;
         double white = WhiteTarget(peak);
         double paperPower = double.Pow(5d, -skew);
-        double whiteGray = double.Pow(white / gray, 1d / paperPower) - 1d;
-        double whiteBlack = double.Pow(white / black, 1d / paperPower) - 1d;
-        double filmPower = contrast * (1d - gray) * (1d + whiteGray) / (paperPower * whiteGray);
-        double filmFog = gray / (double.Pow(whiteBlack / whiteGray, 1d / filmPower) - 1d);
-        ToneCurveShape.Sigmoid curve = new((float)white, (float)whiteGray, (float)filmFog, (float)filmPower, (float)paperPower);
-        ReadOnlySpan<float> constants = [curve.White, curve.WhiteGrayRelation, curve.Offset, curve.Exponent, curve.Skew];
+        double grayResponse = double.Pow(gray / white, 1d / paperPower);
+        double blackResponse = double.Pow(black / white, 1d / paperPower);
+        double slope = contrast * (1d - gray) / (1d - grayResponse);
+        double filmPower = slope / paperPower;
+        double filmFog = gray / ((double.Pow(gray / black, 1d / slope) * double.Pow((1d - blackResponse) / (1d - grayResponse), 1d / filmPower)) - 1d);
+        ToneCurveShape.Sigmoid curve = new((float)white, (float)filmFog, (float)filmPower, (float)paperPower);
+        ReadOnlySpan<float> constants = [curve.White, curve.Offset, curve.Exponent, curve.Skew];
         return Fault.Unless(!constants.ContainsAnyExceptInRange(0f, float.MaxValue), ImagingReason.Range, (contrast, skew, black, peak)).Map(ToneCurveShape (_) => curve);
     }
 
