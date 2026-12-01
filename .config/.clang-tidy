@@ -203,15 +203,16 @@ CustomChecks:
       Diagnostic:
           - BindName: function
             Message: 'Leading return type on a C++ function, declare `auto <name>(<parameters>) -> <type>`'
-    # A two-parameter function turning a pointer and its std::size_t count into a span reads a C span, a function lifting its first pointer into an optional or expected decodes a host's nullable result, and a caller of a lambda states its parameters
+    # A two-parameter function turning a pointer and its std::size_t count into a span reads a C span, a function lifting its first pointer into an optional or expected borrow (a reference, `reference_wrapper`, or span) decodes a host's nullable result, a `noexcept` unary void call operator is a deleter taking the pointer it frees, and a caller of a lambda states its parameters
     - Name: nullable-pointer
       Query: |-
           let pointer qualType(hasCanonicalType(pointerType()), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
-          let signature functionDecl(unless(isExternC()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), returns(voidType()))))
+          let signature functionDecl(unless(isExternC()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), returns(voidType()), isNoThrow())))
           let view anyOf(returns(hasDeclaration(namedDecl(hasName("::std::span")))), returns(templateSpecializationType(hasTemplateArgument(0, refersToType(hasDeclaration(namedDecl(hasName("::std::span"))))))))
           let counted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(parameterCountIs(2), hasParameter(1, hasType(asString("std::size_t"))), view)))
           let borrow namedDecl(hasAnyName("::std::optional", "::std::expected"))
-          let lifted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(anyOf(returns(hasDeclaration(borrow)), returns(templateSpecializationType(hasDeclaration(borrow)))))))
+          let lent anyOf(refersToType(referenceType()), refersToType(hasDeclaration(namedDecl(hasAnyName("::std::reference_wrapper", "::std::span")))))
+          let lifted parmVarDecl(isAtPosition(0), hasDeclContext(functionDecl(anyOf(returns(hasCanonicalType(hasDeclaration(classTemplateSpecializationDecl(borrow, hasTemplateArgument(0, lent))))), returns(templateSpecializationType(hasDeclaration(borrow), hasTemplateArgument(0, lent)))))))
           match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda()))))), unless(counted), unless(lifted)).bind("parameter")
           match functionDecl(signature, returns(pointer)).bind("return")
       Diagnostic:
@@ -269,10 +270,10 @@ CustomChecks:
       Diagnostic:
           - BindName: call
             Message: '`mutable` lambda keeping state between calls, pass the state in and return its successor, or consume captures through `this auto&& self`'
-    # A variable the loop condition reads controls the loop, and one read outside the fold performs an effect per element
+    # A variable the loop condition reads controls the loop, one read outside the fold performs an effect per element, a reference parameter is storage its caller owns, and a class outside std has no `std::ranges::to` form
     - Name: loop-accumulator
       Query: |-
-          let accumulator declRefExpr(to(varDecl(hasLocalStorage(), unless(parmVarDecl()), unless(hasType(hasCanonicalType(hasDeclaration(cxxRecordDecl(unless(isInStdNamespace())))))), unless(hasAncestor(stmt(equalsBoundNode("loop"))))).bind("accumulator")))
+          let accumulator declRefExpr(to(varDecl(hasLocalStorage(), unless(parmVarDecl(hasType(referenceType()))), unless(hasType(hasCanonicalType(hasDeclaration(cxxRecordDecl(unless(isInStdNamespace())))))), unless(hasAncestor(stmt(equalsBoundNode("loop"))))).bind("accumulator")))
           let accumulated declRefExpr(to(varDecl(equalsBoundNode("accumulator"))))
           let reread hasDescendant(accumulated)
           let control anyOf(forStmt(equalsBoundNode("loop"), hasCondition(reread)), whileStmt(equalsBoundNode("loop"), hasCondition(reread)), doStmt(equalsBoundNode("loop"), hasCondition(reread)))
