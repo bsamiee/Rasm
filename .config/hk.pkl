@@ -235,6 +235,13 @@ steps {
     }
     ["swiftlint"] = (Builtins.swiftlint) {
       local swiftlint = List("swiftlint", "lint", "--quiet", "--config", ".config/swiftlint.yml")
+      env {
+        ["MACOSX_DEPLOYMENT_TARGET"] =
+          Regex(#"(?m)^MACOSX_DEPLOYMENT_TARGET *= *(\S+)"#)
+            .findMatchesIn(read("xcode.xcconfig").text)
+            .first
+            .groups[1]!!.value
+      }
       check { command { argv = swiftlint + List("{{files}}") } }
       fix { command { argv = swiftlint + List("--fix", "{{files}}") } }
       diagnostic_format = "gcc-paren"
