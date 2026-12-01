@@ -9,7 +9,7 @@ use rasm_testing::{Failure, Folder};
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 async fn scoped(test: impl AsyncFnOnce(&Scene) -> Result<(), HarnessError>) -> Result<(), Failure> {
-    const BUILT: Built = Built { muxer: env!("CARGO_BIN_FILE_MCP_MUXER"), derang: env!("CARGO_BIN_FILE_DERANG"), rust: env!("CARGO_BIN_EXE_derang-fixture") };
+    const BUILT: Built = Built { derang: env!("CARGO_BIN_FILE_DERANG"), rust: env!("CARGO_BIN_EXE_derang-fixture") };
     let ended = async |folder: &Folder| {
         let scene = Scene::new(folder.path(), BUILT)?;
         let outcome = AssertUnwindSafe(test(&scene)).catch_unwind().await;

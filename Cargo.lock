@@ -2747,7 +2747,6 @@ dependencies = [
  "fs-err",
  "futures",
  "insta",
- "mcp-muxer",
  "rasm-testing",
  "regex",
  "rmcp",

@@ -3,10 +3,10 @@
 [package]
 name              = "derang-tests"
 edition.workspace = true
-description       = "Debugger suite: the debugger row of the tool plugin started through built mcp-muxer and derang binaries, driving one fixture program per language"
+description       = "Debugger suite: the debugger row of the tool plugin started as its built derang binary, driving one fixture program per language"
 
 [package.metadata.cargo-shear]
-ignored = ["derang", "mcp-muxer"] # Artifact dependencies the suite reads through `CARGO_BIN_FILE_DERANG` and `CARGO_BIN_FILE_MCP_MUXER`, no source names them
+ignored = ["derang"] # Artifact dependency the suite reads through `CARGO_BIN_FILE_DERANG`, no source names it
 
 [package.metadata.nx]
 implicitDependencies = ["Derang.Fixture"] # The .NET fixture the suite builds at test time, whose sources hash into its tasks
@@ -66,7 +66,6 @@ uuid         = { workspace = true }
 rstest       = { workspace = true }
 rasm-testing = { workspace = true }
 derang       = { workspace = true }
-mcp-muxer    = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

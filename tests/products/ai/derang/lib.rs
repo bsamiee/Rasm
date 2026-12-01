@@ -68,7 +68,6 @@ const STOPPED: u64 = 60;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Built {
-    pub muxer: &'static str,
     pub derang: &'static str,
     pub rust: &'static str,
 }
@@ -83,6 +82,7 @@ struct Plugin {
 #[serde(tag = "type", rename_all = "lowercase")]
 enum Row {
     Stdio {
+        command: String,
         #[serde(default)]
         args: Vec<String>,
     },
@@ -318,18 +318,12 @@ impl Scene {
     pub async fn connect(&self, connection: &'static str) -> Result<Conversation, HarnessError> {
         const PLUGIN: &str = include_str!("../../../../plugins/shared/tool/.mcp.json");
         let Plugin { mut servers } = decoded(PLUGIN).map_err(|source| HarnessError::Plugin { source })?;
-        let Some(Row::Stdio { args }) = servers.remove(ROW) else { return Err(HarnessError::Absent) };
-        let resolved = |word: &String| Path::new(self.built.derang).file_name().filter(|name| *name == word.as_str()).map_or_else(|| PathBuf::from(word), |_| PathBuf::from(self.built.derang));
-        let mut relay = Command::new(self.built.muxer);
-        relay
-            .args(args.iter().map(resolved))
-            .env("MCP_MUXER_RUNTIME_DIR", "r")
-            .env("MCP_MUXER_CACHE_DIR", self.root.join("cache"))
-            .env("MCP_MUXER_OUTPUT_DIR", self.root.join("logs"))
-            .env("MCP_MUXER_LOG_LEVEL", "debug")
-            .current_dir(&self.root);
+        let Some(Row::Stdio { command, args }) = servers.remove(ROW) else { return Err(HarnessError::Absent) };
+        let resolved = Path::new(self.built.derang).file_name().filter(|name| *name == command.as_str()).map_or_else(|| PathBuf::from(&command), |_| PathBuf::from(self.built.derang));
+        let mut server = Command::new(resolved);
+        server.args(args).current_dir(&self.root);
         let stderr = fs_err::tokio::File::create(self.root.join(format!("{connection}.stderr"))).await?.into_std().await.into_file();
-        let (transport, _) = TokioChildProcess::builder(relay).stderr(Stdio::from(stderr)).spawn()?;
+        let (transport, _) = TokioChildProcess::builder(server).stderr(Stdio::from(stderr)).spawn()?;
         let running = ().serve(transport).await.map_err(|source| HarnessError::Connected { connection, source: Box::new(source) })?;
         Ok(Conversation { connection, running, handle: None })
     }
