@@ -8,7 +8,7 @@ import type { Worker } from 'node:worker_threads';
 import { layer, type NodeServices } from '@effect/platform-node/NodeServices';
 import { AggregateCreateNodesError, type ExecutorContext, type TaskGraph } from '@nx/devkit';
 import { killChildOnHostExit } from '@nx/devkit/internal';
-import { Array, Cause, Config, ConfigProvider, Duration, Effect, Formatter, Layer, Logger, ManagedRuntime, Match, Option, PlatformError, Predicate, References, Schema, Scope, Sink, Stream, String, Struct, Tuple } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Duration, Effect, Formatter, Layer, Logger, ManagedRuntime, Match, Option, type PlatformError, Predicate, References, Schema, Scope, type Sink, Stream, String, Struct, Tuple } from 'effect';
 import { Toml } from 'effect/encoding';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
