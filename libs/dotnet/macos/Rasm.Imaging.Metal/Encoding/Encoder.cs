@@ -15,7 +15,7 @@ namespace Rasm.Imaging.Metal.Encoding;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record FrameTextures(IMTLTexture Read, IMTLTexture Write, HashMap<GuideRole, IMTLTexture> Guides);
+public sealed record FrameTextures(IMTLTexture Read, IMTLTexture Write, FrozenDictionary<GuideRole, IMTLTexture> Guides);
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 internal abstract partial record Output {
@@ -228,7 +228,7 @@ public sealed class CommandScope {
     private IO<MPSImage> Encoded(Node node, int stage, Option<Output> output) =>
         node.Work.Switch<IO<MPSImage>>(
             frame: _ => Bound(frame.Map(static bound => new MPSImage(bound.Read, 4)), nameof(Work.Frame), output),
-            guide: guide => Bound(frame.Bind(bound => bound.Guides.Find(guide.Role)).Map(static texture => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float ? 1u : 4u)), guide.Role, output),
+            guide: guide => Bound(frame.Bind(bound => bound.Guides.TryGetValue(guide.Role, out IMTLTexture? texture) ? Some(texture) : None).Map(static texture => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float ? 1u : 4u)), guide.Role, output),
             data: data => Uploaded(data.Source).Bind(texture => Placed(new MPSImage(texture, 4), output)),
             cached: cached => Placed(new MPSImage(cached.Texture, 4), output),
             program: program =>
