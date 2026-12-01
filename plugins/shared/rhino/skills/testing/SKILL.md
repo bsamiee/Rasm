@@ -119,13 +119,9 @@ With `--hangdump` or `--crashdump` on, Microsoft.Testing.Platform runs tests in 
 
 ```bash
 tail -n +2 ~/Library/Logs/DiagnosticReports/dotnet-<time>.ips | jq -r '.exception.type, .exception.signal, (.faultingThread as $t | .threads[$t].frames[:12][] | .symbol // "?")'
-pgrep -fl 'Tests.dll'
-dotnet-stack report -p <pid>
-lldb -p <pid> --batch -o 'thread backtrace all' -o detach
 ```
 
-- `dotnet-stack report` prints managed stacks of a live test host through the diagnostics socket, the fastest read of a hang
-- `lldb` attaches to Rhino's bundled .NET host, which carries `get-task-allow`, and `dotnet-sos install` adds `clrstack` and `clrthreads` to it
+- Rhino's bundled .NET host carries `get-task-allow`, so a debugger attaches to it
 - Crash and hang dumps of Rhino reach gigabytes at type `Full`, type `Mini` keeps them near 200 MB
 - `DOTNET_DbgEnableMiniDump=1`, `DOTNET_DbgMiniDumpName`, and `DOTNET_EnableCrashReport=1` in one `Exec` task's `EnvironmentVariables` dump its process alone outside Microsoft.Testing.Platform
 - Global dump variables make self-contained .NET tools print createdump warnings

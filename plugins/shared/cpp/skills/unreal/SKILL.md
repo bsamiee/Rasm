@@ -1,6 +1,6 @@
 ---
 name: unreal
-description: "Use when writing code an Unreal Engine module or the packages it links compiles, or debugging, rebuilding, or reloading code running inside Unreal Engine on macOS, or reading its logs and crash reports, covering module build rules, mcp-debugger attaches, Hot Reload, Python remote execution, and Blueprint and Verse limits"
+description: "Use when writing code an Unreal Engine module or the packages it links compiles, or rebuilding or reloading code running inside Unreal Engine on macOS, or reading its logs and crash reports, covering module build rules, Hot Reload, Python remote execution, and Blueprint and Verse limits"
 ---
 
 # [CPP_UNREAL]
@@ -23,34 +23,7 @@ Engine facts every route reads:
 - Editors start that server under `bAutoStartServer`, `-ModelContextProtocolStartServer`, or console `ModelContextProtocol.StartServer [<port>]`
 - `UModelContextProtocolSettings` in `EditorPerProjectUserSettings` default to port 8000, path `/mcp`, no auto start, and `bEnableToolSearch`, which lists `list_toolsets`, `describe_toolset`, and `call_tool` alone
 
-## [02]-[DEBUGGING]
-
-Routes by code kind:
-
-| [INDEX] | [CODE]                | [ROUTE]                                                                      |
-| :-----: | :-------------------- | :--------------------------------------------------------------------------- |
-|  [01]   | C++ modules, plug-ins | `debugger` server, `language` `cpp`                                          |
-|  [02]   | Embedded Python       | `remote_execution.py` for runs, `debugger` server `python` for stops         |
-|  [03]   | Blueprint             | `debugger` stop in `FFrame::KismetExecutionMessage`, no Blueprint breakpoint |
-|  [04]   | Verse                 | None, the engine holds no Verse debugger client                              |
-
-`debugger` tools load through ToolSearch as `mcp__plugin_tool_debugger__<tool>`, and a C++ session runs in order:
-1. `create_debug_session` takes `language` `cpp`, and `CODELLDB_PATH` names the CodeLLDB adapter it runs
-2. `attach_to_process` takes `processId` `<pid>` and pauses the engine, and `list_threads` names `GameThread`
-3. `continue_execution`, then `wait_for_stop`, returns the `EXC_BREAKPOINT` stop in `GuardedMain` with its frames
-4. `get_stack_trace`, `get_local_variables`, and `evaluate_expression` read a stop, native C++ taking a `/nat ` prefix
-5. `detach_from_process` leaves the engine running, and `terminateProcess` true ends it
-
-`debugger` rules:
-- `CODELLDB_PATH` replaces the CodeLLDB `mcp-debugger` bundles (1.12.3 in 0.27.0), as the bundled 1.11.8 of 0.26 crashed in `ParseTrieEntries` reading engine symbols
-- `mcp-debugger doctor cpp` names the `env:CODELLDB_PATH` adapter and prints version 1.12.3 (its `DEFAULT_CODELLDB_VERSION`) for any adapter lacking `version.json`
-- Expressions without `/nat ` take CodeLLDB's simple syntax and refuse a cast
-
-Blueprint debugging reads the script stack from native stops:
-- `FKismetDebugUtilities` breakpoints have no Python, console, or MCP binding, and an editor C++ module exposing them is the route
-- `-FATALSCRIPTWARNINGS` turns script warnings fatal, and `FFrame::GetScriptCallstack` prints the script stack where debug info exists
-
-## [03]-[RELOAD]
+## [02]-[RELOAD]
 
 C++ rebuilds reach a running editor through Hot Reload, as Live Coding sits under `Source/Developer/Windows` with no Mac module:
 - `RunUBT.sh -TargetType=Editor Mac Development -Project=<uproject> -Module=<module>` builds while an editor runs
@@ -59,16 +32,15 @@ C++ rebuilds reach a running editor through Hot Reload, as Live Coding sits unde
 - Hot Reload stays off under `-unattended` and in commandlets, and a changed reflected header takes an editor restart
 - Hot Reload on a Mac is read from source, unverified against a running editor
 
-## [04]-[PYTHON]
+## [03]-[PYTHON]
 
 `<engine>/Plugins/Experimental/PythonScriptPlugin/Content/Python` holds the shell routes into an editor's Python, read from source and unverified:
 - `remote_execution.py` runs `ExecuteFile`, `ExecuteStatement`, and `EvaluateStatement` in each editor it finds
 - Editors answer multicast `239.0.0.1:6766` and take commands over TCP `127.0.0.1:6776` while `bRemoteExecution` holds `True`
 - `unreal.SystemLibrary.execute_console_command(None, "<command>")` sent through `remote_execution.py` runs console commands
-- `debugpy_unreal.start(<port>)` blocks the editor until a client attaches, and `debugger` attaches with `language` `python` and `port`
 - `UnrealEditor-Cmd <project> -run=pythonscript -script=<py>` runs Python with no editor window
 
-## [05]-[SYMBOLS]
+## [04]-[SYMBOLS]
 
 Editor symbols give engine frames locals, and install once per engine:
 1. `jq .InstallTags` of the `.item` with `AppName` `UE_<version>` under `~/Library/Application Support/Epic/EpicGamesLauncher/Data/Manifests` lacks `editor_symbols`
@@ -82,7 +54,7 @@ Symbol installs follow launcher rules:
 - `legendary` adds tags through `--install-tag` and needs its own Epic sign-in
 - Engine manifest `<engine>/../.egstore/<id>.manifest` lists each tag's files, and legendary's manifest reader sizes them offline
 
-## [06]-[MODULES]
+## [05]-[MODULES]
 
 UnrealBuildTool compiles a plug-in's modules, and packages a plug-in links compile to match, each fact read from an installed engine's `UnrealBuildTool` source:
 - Plug-in code takes engine containers, `F`, `U`, `A`, `T`, `E`, and `I` prefixes, and reflection macros

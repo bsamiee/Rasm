@@ -272,8 +272,7 @@ Work both configurations leave to another tool:
 
 ## [10]-[DEBUGGING]
 
-Native stops run through the `debugger` MCP server (`mcp-debugger`, language `cpp`):
-- `CODELLDB_PATH` of mise `[env]` names the adapter of row `github:vadimcn/codelldb`, which `mcp-debugger` runs in place of the CodeLLDB it bundles
+Native code a product loads into Rhino:
 - `nx install <product> -c debug` compiles C# unoptimized and copies the `xcode` dylib, which stays `RelWithDebInfo`, so native frames are optimized
 - Breakpoints take a unit's checkout path (`libs/cpp/rhino/runtime/library.mm`) or an exported `rasm_rhino_*` entry, in a session skill `rhino:host` describes
 - `rasm_rhino_open` runs once per product, as `Session.Bind` runs in its plug-in's load, and `rasm_rhino_close` as Rhino quits

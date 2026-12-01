@@ -186,4 +186,3 @@ Manifest host data decides when Photoshop loads a plugin and which calls need a 
 - `.psjs` scripts run once users confirm a JavaScript load warning, write absolute `fs` paths, and throw `EvalError` for `eval` and `new Function`
 - `require('uxp').script.executionContext` of a `.psjs` script holds `hostControl`, `reportProgress`, and `onCancel`
 - `Object.keys(require('uxp').script)` reads empty
-- `~/Library/Logs/Adobe/<app name>/UXPLogs_*.log` records each plugin load and each rejection no `unhandledRejection` flag delivers
