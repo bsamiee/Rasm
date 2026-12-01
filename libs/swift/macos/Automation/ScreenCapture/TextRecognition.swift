@@ -50,12 +50,14 @@ extension Screenshot {
             return (ordered[title], labelled[title], ordered[(title + 1)...].map(\.transcript))
         }
         let tone = CIFilter.colorControls()
-        (tone.inputImage, tone.saturation) = (CIImage(cgImage: image), 0)
+        tone.inputImage = CIImage(cgImage: image)
+        tone.saturation = 0
         let gray: CIImage? = tone.outputImage
         let pixels = CGSize(width: image.width, height: image.height)
         let reductions: CIImage = rows.enumerated().reduce(CIImage.empty()) { joined, row in
             let range = CIFilter.areaMinMaxRed()
-            (range.inputImage, range.extent) = (gray, row.element.title.boundingBox.toImageCoordinates(pixels))
+            range.inputImage = gray
+            range.extent = row.element.title.boundingBox.toImageCoordinates(pixels)
             let reduced: CIImage = range.outputImage ?? CIImage.empty()
             return reduced.transformed(by: CGAffineTransform(translationX: CGFloat(row.offset) - reduced.extent.minX, y: -reduced.extent.minY)).composited(over: joined)
         }

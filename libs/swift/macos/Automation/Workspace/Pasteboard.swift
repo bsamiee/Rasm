@@ -3,6 +3,7 @@ package import AppKit
 import CasePathsCore
 import Encoding
 import Processes
+import SPI
 import Synchronization
 import System
 import UniformTypeIdentifiers
@@ -63,7 +64,7 @@ extension Pasteboard {
     static func locator(of name: NSPasteboard.Name) -> Locator { Locator(steps: [Locator.Step(role: String(describing: NSPasteboard.self), key: .identifier(value: name.rawValue))]) }
 
     private static func server(of name: NSPasteboard.Name) throws(ApplicationFailure) -> ProcessInstance? {
-        do throws(Errno) { return try ProcessInstance.all { executable in executable == "/usr/libexec/pboard" }.first } catch {
+        do throws(Errno) { return try ProcessInstance.all { executable in executable == FilePath(kPasteboardServerPath) }.first } catch {
             throw ApplicationFailure(subject: "pasteboard server of \(name.rawValue)", reason: .system(error))
         }
     }
@@ -101,7 +102,8 @@ extension Pasteboard {
 
     package init(_ name: NSPasteboard.Name, reading: Bool) async throws(ApplicationFailure) {
         let board = NSPasteboard(name: name)
-        let (changeCount, accessBehavior): (Int, NSPasteboard.AccessBehavior) = (board.changeCount, board.accessBehavior)
+        let changeCount: Int = board.changeCount
+        let accessBehavior: NSPasteboard.AccessBehavior = board.accessBehavior
         if let last = Self.reads.withLock({ reads in reads[name] }), !last.server.hasExited, last.reading == reading, last.read.changeCount == changeCount, last.read.accessBehavior == accessBehavior {
             self = last.read
             return

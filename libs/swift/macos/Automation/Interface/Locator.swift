@@ -57,15 +57,16 @@ package struct Locator: Codable, Hashable, Sendable {
                 let counts: [Self: Int] = Dictionary(open.map { entry in (entry.step, 1) }, uniquingKeysWith: +)
                 for entry in open where counts[entry.step] == 1 { keyed[entry.index] = entry.step }
             }
-            return siblings.indices.reduce(into: (steps: [Self](), anchor: Self?.none, offsets: [String: Int]())) { walk, index in
+            return siblings.indices.reduce(into: (steps: [Self](), reference: Self?.none, offsets: [String: Int]())) { walk, index in
                 let role: String = siblings[index].role
                 switch keyed[index] {
                     case .some(let step):
                         walk.steps.append(step)
-                        (walk.anchor, walk.offsets) = (step, [:])
+                        walk.reference = step
+                        walk.offsets = [:]
                     case .none:
                         walk.offsets[role, default: 0] += 1
-                        walk.steps.append(Self(role: role, key: .offset(from: walk.anchor, by: walk.offsets[role, default: 0])))
+                        walk.steps.append(Self(role: role, key: .offset(from: walk.reference, by: walk.offsets[role, default: 0])))
                 }
             }.steps
         }

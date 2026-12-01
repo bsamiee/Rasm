@@ -1,14 +1,14 @@
 package import CasePaths
 package import Encoding
-import Foundation
+package import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
 package struct PrivacyFailure: ModuleError, Equatable {
     @CasePathable
     package enum Reason: Equatable, Sendable {
-        case noGrant(pane: String, settings: String)
-        case parentLacksGrant(pane: String, parent: String?, settings: String)
+        case noGrant(settings: URL?)
+        case parentLacksGrant(parent: String?, settings: URL?)
     }
 
     package let subject: String

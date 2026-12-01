@@ -132,7 +132,8 @@ extension Input {
                     return [(press.start, press.edges.contains(.down) ? types.down : types.drag, 0, index)] + moved + lifted
                 }
                 course = try moments.map { offset, type, point, press throws(ApplicationFailure) -> (offset: Duration, event: CGEvent) in
-                    let (sample, up): (Sample, Bool) = (points[point], type == types.up)
+                    let sample: Sample = points[point]
+                    let up: Bool = type == types.up
                     let delta: SIMD2<Double> = up || point == 0 ? .zero : sample.at.rounded(.toNearestOrAwayFromZero) - points[point - 1].at.rounded(.toNearestOrAwayFromZero)
                     let pressure: Double = up ? 0 : sample.pressure ?? 1
                     let made = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: sample.at.x, y: sample.at.y), mouseButton: button ?? .left)
@@ -171,7 +172,9 @@ extension Input {
                     strokes.indices.map { (order: Int) -> (press: Int, order: Int) in (press, order) }
                 }
                 course = try typings.map { press, order throws(ApplicationFailure) -> [(offset: Duration, event: CGEvent)] in
-                    let (stroke, start, last): (Stroke, Duration, Bool) = (strokes[order], presses[press].start, order == strokes.count - 1)
+                    let stroke: Stroke = strokes[order]
+                    let start: Duration = presses[press].start
+                    let last: Bool = order == strokes.count - 1
                     let posted: Set<Edge> =
                         switch (last, presses[press].edges.contains(.down)) {
                             case (true, _): presses[press].edges

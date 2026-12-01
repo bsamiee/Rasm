@@ -85,7 +85,8 @@ extension LaunchAgent {
                 throw LaunchdFailure(subject: subject, reason: .system(error))
             }
             guard let executable else { return nil }
-            var (code, information): (SecStaticCode?, CFDictionary?) = (nil, nil)
+            var code: SecStaticCode?
+            var information: CFDictionary?
             let created: OSStatus = unsafe SecStaticCodeCreateWithPath(URL(filePath: executable.string) as CFURL, [], &code)
             let read: OSStatus = code.map { (code: SecStaticCode) -> OSStatus in unsafe SecCodeCopySigningInformation(code, [], &information) } ?? created
             guard read == errSecSuccess else { throw LaunchdFailure(subject: subject, reason: .foundation(NSError(domain: NSOSStatusErrorDomain, code: Int(read)))) }

@@ -5,6 +5,7 @@ package import CoreServices
 package import Encoding
 package import Foundation
 import OrderedCollections
+import SPI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -264,7 +265,8 @@ package final class ScriptingDictionary: Encodable, Sendable {
             }
         )
         let declaredTypes = [Kind.class, .recordType, .valueType].flatMap { kind in declared[kind, default: []] }
-        let (coded, types) = (Dictionary(grouping: declaredTypes, by: \.code), Scope(declaredTypes))
+        let coded: [FourCharCode: [Term]] = Dictionary(grouping: declaredTypes, by: \.code)
+        let types = Scope(declaredTypes)
         self.commands = commands
         declarations = declared
         self.types = types
@@ -357,7 +359,7 @@ extension ScriptingDictionary {
     package static func definition(of target: sending NSAppleEventDescriptor) async throws(AppleEventFailure) -> Data {
         let request = NSAppleEventDescriptor(
             eventClass: AEEventClass(kASAppleScriptSuite),
-            eventID: "gsdf".utf8.reduce(0) { code, byte in code << 8 | AEEventID(byte) },
+            eventID: getScriptingDefinitionEvent,
             targetDescriptor: target,
             returnID: AEReturnID(kAutoGenerateReturnID),
             transactionID: AETransactionID(kAnyTransactionID),

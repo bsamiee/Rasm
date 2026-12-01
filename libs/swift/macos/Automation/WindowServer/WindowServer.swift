@@ -86,7 +86,7 @@ package final class PermittedFrontList: Sendable {
     private struct Held {
         let journal: FileHandle
         let launches: any NSObjectProtocol
-        var holds: [UUID: (excludes: @Sendable (NSRunningApplication) -> Bool, admitted: Set<pid_t>)] = [:]
+        var holds: [UUID: (excludes: @Sendable (NSRunningApplication) -> Bool, permitted: Set<pid_t>)] = [:]
         var listed: OrderedDictionary<UInt64, ProcessSerialNumber> = [:]
         var joined: Result<Void, ApplicationFailure> = .success(())
 
@@ -107,7 +107,7 @@ package final class PermittedFrontList: Sendable {
         }
 
         func permits(_ application: NSRunningApplication) -> Bool {
-            !holds.values.contains { hold in hold.excludes(application) && !hold.admitted.contains(application.processIdentifier) }
+            !holds.values.contains { hold in hold.excludes(application) && !hold.permitted.contains(application.processIdentifier) }
         }
 
         mutating func reconcile() throws(ApplicationFailure) {
@@ -144,12 +144,14 @@ package final class PermittedFrontList: Sendable {
     package func holding<Value, Failure: Error>(
         excluding target: @escaping @Sendable (NSRunningApplication) -> Bool,
         _ body: () async throws(Failure) -> Value,
-    ) async throws(ApplicationFailure) -> (value: Result<Value, Failure>, released: Result<Void, ApplicationFailure>) {
+    ) async throws(ApplicationFailure) -> (value: Result<Value, Failure>, released: ApplicationFailure?) {
         let focused = WindowServerConnection.focusedProcesses()
-        let (front, keyFocus): (pid_t?, pid_t?) = (try focused.front.get(), try focused.keyFocus.get())
+        let front: pid_t? = try focused.front.get()
+        let keyFocus: pid_t? = try focused.keyFocus.get()
         let holders: [NSRunningApplication] = [front, keyFocus].compactMap { (process: pid_t?) -> NSRunningApplication? in process.flatMap(NSRunningApplication.init(processIdentifier:)) }
-        guard !holders.contains(where: target) else { return (await Result { () async throws(Failure) -> Value in try await body() }, .success(())) }
-        let (id, watched): (UUID, FileHandle) = try (UUID(), Self.open([.eventOnly]))
+        guard !holders.contains(where: target) else { return (await Result { () async throws(Failure) -> Value in try await body() }, nil) }
+        let id = UUID()
+        let watched: FileHandle = try Self.open([.eventOnly])
         var registered = false
         for await _ in FileEvent.events(of: watched, eventMask: .funlock) {
             registered = try held.withLock { (held: inout Held?) throws(ApplicationFailure) -> Bool in
@@ -168,15 +170,20 @@ package final class PermittedFrontList: Sendable {
         }
         guard registered else { throw ApplicationFailure(subject: "holding the permitted front list", reason: .cancelled) }
         let value: Result<Value, Failure> = await Result { () async throws(Failure) -> Value in try await body() }
-        return (value, held.withLock { (held: inout Held?) -> Result<Void, ApplicationFailure> in release(id, from: &held) })
+        let released: ApplicationFailure? =
+            switch held.withLock({ (held: inout Held?) -> Result<Void, ApplicationFailure> in release(id, from: &held) }) {
+                case .success: nil
+                case .failure(let failure): failure
+            }
+        return (value, released)
     }
 
-    func admit(_ process: pid_t) -> Result<Void, ApplicationFailure> {
+    func permit(_ process: pid_t) -> Result<Void, ApplicationFailure> {
         held.withLock { (held: inout Held?) -> Result<Void, ApplicationFailure> in
-            guard var admitting = held else { return .success(()) }
-            admitting.holds = admitting.holds.mapValues { hold in (hold.excludes, hold.admitted.union([process])) }
-            let reconciled: Result<Void, ApplicationFailure> = Result { () throws(ApplicationFailure) in try admitting.reconcile() }
-            held = admitting
+            guard var permitting = held else { return .success(()) }
+            permitting.holds = permitting.holds.mapValues { hold in (hold.excludes, hold.permitted.union([process])) }
+            let reconciled: Result<Void, ApplicationFailure> = Result { () throws(ApplicationFailure) in try permitting.reconcile() }
+            held = permitting
             return reconciled
         }
     }
@@ -235,7 +242,8 @@ package final class PermittedFrontList: Sendable {
     }
 
     private static func append(_ serials: [ProcessSerialNumber], to journal: FileHandle) throws(ApplicationFailure) {
-        let (stride, word): (Int, Int) = (MemoryLayout<ProcessSerialNumber>.stride, MemoryLayout<UInt32>.size)
+        let stride: Int = MemoryLayout<ProcessSerialNumber>.stride
+        let word: Int = MemoryLayout<UInt32>.size
         var journaled = Data(count: serials.count * stride)
         var bytes = journaled.mutableBytes
         for (index, serial) in serials.enumerated() {
@@ -255,7 +263,8 @@ package final class PermittedFrontList: Sendable {
         }
         var front = ProcessSerialNumber()
         let fronted: Bool = unsafe frontSerial(&front) == .success
-        let (stride, word): (Int, Int) = (MemoryLayout<ProcessSerialNumber>.stride, MemoryLayout<UInt32>.size)
+        let stride: Int = MemoryLayout<ProcessSerialNumber>.stride
+        let word: Int = MemoryLayout<UInt32>.size
         let recorded: [ProcessSerialNumber] = (0..<journaled.count / stride).map { index in
             ProcessSerialNumber(
                 highLongOfPSN: journaled.bytes.load(fromByteOffset: index * stride, as: UInt32.self),
@@ -331,7 +340,8 @@ final class WindowServerConnection: Sendable {
     private let source: Mutex<RunLoopSource?> = Mutex(nil)
 
     init() throws(ApplicationFailure) {
-        var (connection, events): (Int32, mach_port_t) = (0, 0)
+        var connection: Int32 = 0
+        var events: mach_port_t = 0
         let opened: CGError = unsafe newConnection(0, &connection)
         guard opened == .success else { throw ApplicationFailure(subject: "Opening a window server connection", reason: .windowServer(opened)) }
         subscriptions = Subscriptions(connection: connection)
@@ -390,7 +400,9 @@ final class WindowServerConnection: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 func pendingEventAge(of serial: ProcessSerialNumber) throws(ApplicationFailure) -> Duration? {
-    var (serial, seconds, flags): (ProcessSerialNumber, Double, UInt32) = (serial, 0, 0)
+    var serial: ProcessSerialNumber = serial
+    var seconds: Double = 0
+    var flags: UInt32 = 0
     let answer: CGError = unsafe unresponsiveStatus(mainConnection(), &serial, &seconds, &flags)
     guard answer == .success else { throw ApplicationFailure(subject: "Unresponsive status of \(serial.applicationName)", reason: .windowServer(answer)) }
     return flags == 0 ? nil : .seconds(seconds)
@@ -404,7 +416,9 @@ func windowDescription(of number: CGWindowID) -> (bounds: CGRect, owner: pid_t)?
 }
 
 private func focusedSerials() -> (front: Result<ProcessSerialNumber?, ApplicationFailure>, keyFocus: Result<ProcessSerialNumber?, ApplicationFailure>) {
-    var (front, key, flag): (ProcessSerialNumber, ProcessSerialNumber, UInt8) = (ProcessSerialNumber(), ProcessSerialNumber(), 0)
+    var front = ProcessSerialNumber()
+    var key = ProcessSerialNumber()
+    var flag: UInt8 = 0
     let read: (front: CGError, key: CGError) = unsafe (frontSerial(&front), keyFocusSerial(&key, &flag))
     let focus = { (answer: CGError, serial: ProcessSerialNumber, subject: String) -> Result<ProcessSerialNumber?, ApplicationFailure> in
         switch (answer, answer.rawValue) {
@@ -417,7 +431,9 @@ private func focusedSerials() -> (front: Result<ProcessSerialNumber?, Applicatio
 }
 
 private func processOfSerial(_ serial: ProcessSerialNumber) -> pid_t? {
-    var (serial, connection, process): (ProcessSerialNumber, Int32, pid_t) = (serial, 0, 0)
+    var serial: ProcessSerialNumber = serial
+    var connection: Int32 = 0
+    var process: pid_t = 0
     guard unsafe connectionOfSerial(mainConnection(), &serial, &connection) == .success, unsafe processOfConnection(connection, &process) == .success else { return nil }
     return process
 }

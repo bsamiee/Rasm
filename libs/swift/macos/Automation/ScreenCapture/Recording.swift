@@ -83,14 +83,14 @@ package struct KeyFrame: Encodable, Sendable {
             }
             let changed: CGRect = frame.dirty.reduce(pending?.changed ?? CGRect.null) { (joint: CGRect, region: CGRect) -> CGRect in joint.union(region) }
             if frame.status == .complete, let image = frame.image { pending = (image, frame.at, changed) }
-            guard frame.status == .idle, let settled = exchange(&pending, with: nil), !settled.changed.isNull else { continue }
+            guard frame.status == .idle, let completed = exchange(&pending, with: nil), !completed.changed.isNull else { continue }
             let last: Int = kept.count - 1
-            let split: Int = kept[last].markers.firstIndex { (marker: Marker) -> Bool in marker.at >= settled.at } ?? kept[last].markers.endIndex
+            let split: Int = kept[last].markers.firstIndex { (marker: Marker) -> Bool in marker.at >= completed.at } ?? kept[last].markers.endIndex
             let following: [Marker] = Array(kept[last].markers[split...])
             kept[last].markers.removeSubrange(split...)
             let shot: Screenshot = start.screenshot
-            let screenshot = Screenshot(image: settled.image, frame: shot.frame, windows: shot.windows, backingStore: false, document: shot.document, presentation: nil)
-            kept.append(Self(at: settled.at, changed: settled.changed, screenshot: screenshot, markers: following))
+            let screenshot = Screenshot(image: completed.image, frame: shot.frame, windows: shot.windows, backingStore: false, document: shot.document, presentation: nil)
+            kept.append(Self(at: completed.at, changed: completed.changed, screenshot: screenshot, markers: following))
             guard kept.count > limit.rawValue else { continue }
             let areas: [CGFloat] = kept.map { (frame: Self) -> CGFloat in frame.changed.map { rect in rect.width * rect.height } ?? 0 }
             guard let dropped = kept.indices.dropFirst().dropLast().min(by: { first, second in areas[first] < areas[second] }) else { continue }
@@ -161,7 +161,8 @@ final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCRecordin
         let info: [SCStreamFrameInfo: Any]? = (CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
         guard let status = (info?[.status] as? Int).flatMap(SCFrameStatus.init(rawValue:)) else { return }
         let content: CGRect? = (info?[.contentRect] as? [String: Any]).flatMap { (fields: [String: Any]) -> CGRect? in CGRect(dictionaryRepresentation: fields as CFDictionary) }
-        let (scale, shrink): (CGFloat?, CGFloat?) = (info?[.scaleFactor] as? CGFloat, info?[.contentScale] as? CGFloat)
+        let scale: CGFloat? = info?[.scaleFactor] as? CGFloat
+        let shrink: CGFloat? = info?[.contentScale] as? CGFloat
         let placing: CGAffineTransform? =
             if let content, let scale, let shrink {
                 CGAffineTransform(translationX: area.minX - content.minX / shrink, y: area.minY - content.minY / shrink).scaledBy(x: 1 / (scale * shrink), y: 1 / (scale * shrink))
@@ -240,8 +241,13 @@ extension InstanceObserver {
             let shown: CGRect = joint.frame.intersection(display.frame)
             let size: (width: Int, height: Int) = Framing(content: joint.content, frame: shown, subject: joint.subject).fit(at: CGFloat(filter.pointPixelScale), longestSide: longestSide)
             let configuration = SCStreamConfiguration()
-            (configuration.showsCursor, configuration.showMouseClicks, configuration.pixelFormat) = (false, movie != nil, kCVPixelFormatType_32BGRA)
-            (configuration.shouldBeOpaque, configuration.ignoreShadowsDisplay, configuration.width, configuration.height) = (true, true, size.width, size.height)
+            configuration.showsCursor = false
+            configuration.showMouseClicks = movie != nil
+            configuration.pixelFormat = kCVPixelFormatType_32BGRA
+            configuration.shouldBeOpaque = true
+            configuration.ignoreShadowsDisplay = true
+            configuration.width = size.width
+            configuration.height = size.height
             configuration.sourceRect = shown.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
             let output = StreamOutput(showing: shown, subject: subject)
             let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
@@ -298,7 +304,8 @@ extension InstanceObserver {
         movie: URL? = nil,
         while body: (_ began: @escaping @Sendable (Int) -> Void) async throws(ApplicationFailure) -> Value,
     ) async -> (value: Result<Value, ApplicationFailure>, frames: Result<[KeyFrame], ApplicationFailure>, restored: ApplicationFailure?) {
-        var (ran, unrestored): (Result<Value, ApplicationFailure>?, ApplicationFailure?) = (nil, nil)
+        var ran: Result<Value, ApplicationFailure>?
+        var unrestored: ApplicationFailure?
         let frames: Result<[KeyFrame], ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> [KeyFrame] in
             let documents: [CGWindowID: URL] = await self.documents()
             let (keyFrames, presentation, restored) = try await stream(source, longestSide: longestSide, movie: movie) {

@@ -26,25 +26,31 @@ extension LoginSession {
     }
 
     package static func changes(from watches: InstanceObservers) -> some AsyncSequence<Result<Self, ApplicationFailure>, Never> & Sendable {
-        let (noticed, notice) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let (workspace, distributed): (NotificationCenter, NotificationCenter) = (NSWorkspace.shared.notificationCenter, DistributedNotificationCenter.default())
-        let names: [(center: NotificationCenter, name: Notification.Name)] = [
-            (workspace, NSWorkspace.screensDidSleepNotification), (workspace, NSWorkspace.screensDidWakeNotification), (workspace, NSWorkspace.sessionDidBecomeActiveNotification),
-            (workspace, NSWorkspace.sessionDidResignActiveNotification), (distributed, Notification.Name(kScreenIsLockedNotification)),
-            (distributed, Notification.Name(kScreenIsUnlockedNotification)),
+        let (activations, activation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let workspace: NotificationCenter = NSWorkspace.shared.notificationCenter
+        let distributed: DistributedNotificationCenter = .default()
+        let tokens: [NotificationCenter.ObservationToken] = [
+            workspace.addObserver(for: NSWorkspace.SessionDidBecomeActiveMessage.self) { _ in activation.yield() },
+            workspace.addObserver(for: NSWorkspace.SessionDidResignActiveMessage.self) { _ in activation.yield() },
         ]
-        nonisolated(unsafe) let observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = names.map { center, name in
-            (center, center.addObserver(forName: name, object: nil, queue: nil) { _ in notice.yield() })
+        activation.onTermination = { _ in
+            for token in tokens { workspace.removeObserver(token) }
         }
-        notice.onTermination = { _ in
-            for observer in unsafe observers { observer.center.removeObserver(observer.token) }
-        }
+        let screens = merge(
+            workspace.messages(for: NSWorkspace.ScreensDidSleepMessage.self).map { (_: NSWorkspace.ScreensDidSleepMessage) -> Void in () },
+            workspace.messages(for: NSWorkspace.ScreensDidWakeMessage.self).map { (_: NSWorkspace.ScreensDidWakeMessage) -> Void in () },
+            activations,
+        )
+        let locks = merge(
+            distributed.notifications(named: Notification.Name(kScreenIsLockedNotification)).map { (_: Notification) -> Void in () },
+            distributed.notifications(named: Notification.Name(kScreenIsUnlockedNotification)).map { (_: Notification) -> Void in () },
+        )
         let secureNotices: Set<WindowNotification> = [WindowNotification.secureInputEnabled, WindowNotification.secureInputDisabled]
         let secureInput: AsyncStream<Result<WindowServerConnection.Notice, ApplicationFailure>> = watches.notices(of: secureNotices)
         let secureChanges = secureInput.map { (delivered: Result<WindowServerConnection.Notice, ApplicationFailure>) -> Result<Void, ApplicationFailure> in
             delivered.map { (_: WindowServerConnection.Notice) -> Void in () }
         }
-        let sessionChanges = noticed.map { (_: Void) -> Result<Void, ApplicationFailure> in .success(()) }
+        let sessionChanges = merge(screens, locks).map { (_: Void) -> Result<Void, ApplicationFailure> in .success(()) }
         let changed = chain([Result<Void, ApplicationFailure>.success(())].async, merge(sessionChanges, secureChanges))
         let readings = changed.map { (change: Result<Void, ApplicationFailure>) -> Result<Self, ApplicationFailure> in change.map { (_: Void) -> Self in current() } }
         return readings.removeDuplicates()

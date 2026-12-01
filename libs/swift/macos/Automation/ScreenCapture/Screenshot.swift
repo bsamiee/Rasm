@@ -143,7 +143,8 @@ struct Framing {
                 let stored: CGImage? = (captureWindowList(mainConnection(), [row.number].span, [.ignoreGlobalClipShape, .bestResolution]) as? [CGImage])?.first
                 let source: CIImage = stored.map(CIImage.init(cgImage:)) ?? CIImage.empty()
                 let peak = CIFilter.areaMaximumAlpha()
-                (peak.inputImage, peak.extent) = (source, source.extent)
+                peak.inputImage = source
+                peak.extent = source.extent
                 var pixel: [UInt8] = [0, 0, 0, 0]
                 if let output = peak.outputImage {
                     unsafe rendering.render(output, toBitmap: &pixel, rowBytes: pixel.count, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
@@ -163,11 +164,14 @@ struct Framing {
         }
         let density: Float = parts.map(\.filter.pointPixelScale).max() ?? 1
         let size: (width: Int, height: Int) = fit(at: CGFloat(density), longestSide: longestSide)
-        let (across, down): (CGFloat, CGFloat) = (CGFloat(size.width) / frame.width, CGFloat(size.height) / frame.height)
+        let across: CGFloat = CGFloat(size.width) / frame.width
+        let down: CGFloat = CGFloat(size.height) / frame.height
         var shots: [(image: CGImage, frame: CGRect)] = []
         for (filter, part) in parts {
             let configuration = SCScreenshotConfiguration()
-            (configuration.showsCursor, configuration.width, configuration.height) = (false, Int((part.width * across).rounded()), Int((part.height * down).rounded()))
+            configuration.showsCursor = false
+            configuration.width = Int((part.width * across).rounded())
+            configuration.height = Int((part.height * down).rounded())
             configuration.sourceRect = part.offsetBy(dx: -filter.contentRect.minX, dy: -filter.contentRect.minY)
             let image: CGImage = try await Task.withTimeout(
                 messagingTimeout * 2,
@@ -245,7 +249,8 @@ extension CGImage {
             let line = CTLineCreateWithAttributedString(
                 NSAttributedString(string: mark.label, attributes: [.font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true])
             )
-            var (ascent, descent): (CGFloat, CGFloat) = (0, 0)
+            var ascent: CGFloat = 0
+            var descent: CGFloat = 0
             let advance = CGFloat(unsafe CTLineGetTypographicBounds(line, &ascent, &descent, nil))
             let size = CGSize(width: advance + ascent / 2, height: ascent + descent)
             let beside: [CGRect] = [
@@ -284,7 +289,9 @@ extension CGImage {
             )
             return bytes
         }
-        let (earlier, later, after): ([UInt8], [UInt8], [UInt8]) = (bitmaps[0], bitmaps[1], bitmaps[2])
+        let earlier: [UInt8] = bitmaps[0]
+        let later: [UInt8] = bitmaps[1]
+        let after: [UInt8] = bitmaps[2]
         guard earlier.count == after.count, later.count == after.count else { return true }
         return after.indices.contains { (index: Int) -> Bool in earlier[index] == later[index] && later[index] != after[index] }
     }

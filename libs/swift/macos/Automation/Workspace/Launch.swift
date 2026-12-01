@@ -6,45 +6,10 @@ import Concurrency
 package import Encoding
 import Files
 package import Processes
-package import System
+import SPI
+import System
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-package struct InstanceSnapshot: Encodable, Sendable {
-    private enum CodingKeys: CodingKey {
-        case instance, identifier, name, url, language, launchDate, usage, state, listeningPorts
-    }
-
-    let instance: Instance
-    let identifier: String
-    let url: URL
-    let language: Locale.Language?
-    let usage: Result<ResourceUsage, Errno>?
-    let state: InstanceState
-    let listeningPorts: Result<[in_port_t], Errno>
-
-    package init?(_ instance: Instance, state: InstanceState, language: Locale.Language? = nil, usage: Result<ResourceUsage, Errno>? = nil) {
-        guard let bundle = instance.application.bundleURL, bundle != instance.application.executableURL, let identifier = instance.application.bundleIdentifier else { return nil }
-        let url: URL = bundle.resolvedDirectory
-        (self.instance, self.identifier, self.url, self.language, self.usage, self.state) = (instance, identifier, url, language, usage, state)
-        listeningPorts = state.is(\.running) ? Result { () throws(Errno) -> [in_port_t] in try instance.process.listeningPorts() } : .success([])
-    }
-
-    package func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(instance.process, forKey: .instance)
-        try fields.encode(identifier, forKey: .identifier)
-        try fields.encodeIfPresent(instance.application.localizedName, forKey: .name)
-        try fields.encode(url, forKey: .url)
-        let minimal: String? = language?.minimalIdentifier
-        try fields.encodeIfPresent(minimal, forKey: .language)
-        try fields.encodeIfPresent(instance.application.launchDate, forKey: .launchDate)
-        let used: EncodedResult<ResourceUsage>? = usage.map { read in EncodedResult(read) }
-        try fields.encodeIfPresent(used, forKey: .usage)
-        try fields.encode(state, forKey: .state)
-        try fields.encode(EncodedResult(listeningPorts), forKey: .listeningPorts)
-    }
-}
 
 package enum LaunchEvent: CaseTagged, Sendable {
     case launched(instance: ProcessInstance, identifier: String, created: Bool, replacedOnDisk: Bool)
@@ -83,7 +48,7 @@ extension NSWorkspace {
         configuration.createsNewApplicationInstance = newInstance
         let trailingFlags: Int = arguments.lastIndex { argument in !argument.hasPrefix("-") }.map { index in index + 1 } ?? arguments.startIndex
         configuration.arguments = arguments
-        configuration.arguments.insert(contentsOf: ["-ApplePersistenceIgnoreState", "YES"], at: trailingFlags)
+        configuration.arguments.insert(contentsOf: [kApplePersistenceIgnoreStateArgument as String, "YES"], at: trailingFlags)
         configuration.environment = environment
         let ends = clock.now.advanced(by: deadline)
         let hold = try await PermittedFrontList.shared.holding(
@@ -126,7 +91,7 @@ extension NSWorkspace {
                 let (launches, launched) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
                 let finishing = instance.application.observe(\.isFinishedLaunching, options: [.initial, .new]) { _, change in if change.newValue == true { launched.yield() } }
                 let states = await watch.states().removeDuplicates().map { (state: InstanceState) -> (state: InstanceState, ready: Bool)? in (state, false) }
-                let ready = launches.map { () async -> (state: InstanceState, ready: Bool)? in (await watch.beat(), true) }
+                let ready = launches.map { () async -> (state: InstanceState, ready: Bool)? in (await watch.update(), true) }
                 let expiry = AsyncTimerSequence(interval: clock.now.duration(to: ends), clock: clock).prefix(1).map { _ in (state: InstanceState, ready: Bool)?.none }
                 var settled: InstanceState?
                 for await element in merge(states, ready, expiry) {
@@ -140,15 +105,18 @@ extension NSWorkspace {
                 if creates {
                     let (shown, showing) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
                     let observation = instance.application.observe(\.isHidden, options: [.initial, .new]) { _, change in showing.yield(change.newValue == false) }
-                    _ = instance.application.unhide()
                     let held = AsyncTimerSequence(interval: clock.now.duration(to: ends), clock: clock).map { _ in true }
-                    _ = await merge(shown, held).first(where: \.self)
+                    if instance.application.unhide() {
+                        _ = await merge(shown, held).first(where: \.self)
+                    } else {
+                        output.yield(.failed(failure: ApplicationFailure(subject: "Unhiding \(installation.name)", reason: .refused)))
+                    }
                     observation.invalidate()
                 }
                 return (watch, settled)
             },
         )
-        if case .failure(let failure) = hold.released { output.yield(.failed(failure: failure)) }
+        if let released = hold.released { output.yield(.failed(failure: released)) }
         return try hold.value.get()
     }
 

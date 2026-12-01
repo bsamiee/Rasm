@@ -41,6 +41,8 @@ typedef struct SLSEventRecord SLSEventRecord;
 #define kAXManualAccessibilityAttribute CFSTR("AXManualAccessibility")
 #define kNSApplicationProcessSerialNumberHighKey CFSTR("NSApplicationProcessSerialNumberHigh")
 #define kNSApplicationProcessSerialNumberLowKey CFSTR("NSApplicationProcessSerialNumberLow")
+#define kApplePersistenceIgnoreStateArgument CFSTR("-ApplePersistenceIgnoreState")
+#define kPasteboardServerPath "/usr/libexec/pboard"
 
 extern const CFStringRef _kLSPermittedFrontASNsArrayKey CF_SWIFT_NAME(permittedFrontKey);
 APPKIT_EXTERN const NSAccessibilityAttributeName NSAccessibilityContentSizeAttribute NS_SWIFT_NAME(contentSize);
@@ -59,6 +61,7 @@ static const CGEventField kCGSEventWindowNumber CF_SWIFT_NAME(windowNumberField)
 static const CGEventField kCGSEventCompoundSubtype CF_SWIFT_NAME(compoundSubtypeField) = (CGEventField)83;
 static const AXMenuItemModifiers kAXMenuItemModifierFunction CF_SWIFT_NAME(functionModifier) = (AXMenuItemModifiers)(1U << 4);
 static const int kLSDefaultSessionID CF_SWIFT_NAME(defaultSession) = -2;
+static const AEEventID kASGetScriptingDefinitionEvent CF_SWIFT_NAME(getScriptingDefinitionEvent) = 'gsdf';
 static const uint32_t kSLSWindowCreatedNotification CF_SWIFT_NAME(windowCreatedNotification) = 811;
 static const uint32_t kSLSWindowDestroyedNotification CF_SWIFT_NAME(windowDestroyedNotification) = 804;
 static const uint32_t kSLSWindowMovedNotification CF_SWIFT_NAME(windowMovedNotification) = 806;

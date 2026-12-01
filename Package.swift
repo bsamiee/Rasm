@@ -102,7 +102,7 @@ let modules: [Target] = [
     .target(
         name: "AppleEvents",
         dependencies: [
-            "Encoding", "Privacy", .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
+            "Encoding", "Privacy", "SPI", .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
             .product(name: "OrderedCollections", package: "swift-collections"),
         ],
         path: "libs/swift/macos/AppleEvents",
@@ -110,10 +110,10 @@ let modules: [Target] = [
     .target(
         name: "Automation",
         dependencies: [
-            "AppleEvents", "Concurrency", "Diagnostics", "Encoding", "Files", "Host", "Privacy", "Processes", "SPI",
+            "AppleEvents", "Concurrency", "Diagnostics", "Encoding", "Files", "Host", "Privacy", "Processes", "SPI", "Telemetry",
             .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
-            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "OrderedCollections", package: "swift-collections"),
-            .product(name: "Subprocess", package: "swift-subprocess"),
+            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Logging", package: "swift-log"),
+            .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "Subprocess", package: "swift-subprocess"),
         ],
         path: "libs/swift/macos/Automation",
         linkerSettings: [.unsafeFlags(["-Xlinker", "-F/System/Library/PrivateFrameworks"])],

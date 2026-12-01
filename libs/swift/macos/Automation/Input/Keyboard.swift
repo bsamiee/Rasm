@@ -174,14 +174,16 @@ struct KeyboardLayout: Sendable {
         typealias Row = (held: Set<Modifier>, character: Character, strokes: [Stroke])
         var characters = [UniChar](repeating: 0, count: Int(UInt8.max))
         let translate = { (code: CGKeyCode, state: UInt32, dead: UInt32) -> Output? in
-            var (next, length): (UInt32, Int) = (dead, 0)
+            var next: UInt32 = dead
+            var length: Int = 0
             let status: OSStatus = unsafe UCKeyTranslate(uchr, code, UInt16(kUCKeyActionDown), state, keyboardType, 0, &next, characters.count, &length, &characters)
             return status == noErr ? (String(decoding: characters.prefix(length), as: UTF16.self), next) : nil
         }
         let typing: [Set<Modifier>] = [[], [.shift], [.option], [.shift, .option]]
         let presses: [Press] = [[], [.command]].flatMap { (held: Set<Modifier>) -> [Press] in
             typing.flatMap { (set: Set<Modifier>) -> [Press] in
-                let (flags, state): (CGEventFlags, UInt32) = (CGEventFlags(set.map(\.key.flag)), held.union(set).reduce(UInt32.zero) { state, modifier in state | modifier.key.state })
+                let flags = CGEventFlags(set.map(\.key.flag))
+                let state: UInt32 = held.union(set).reduce(UInt32.zero) { state, modifier in state | modifier.key.state }
                 return (0..<size).map { (code: CGKeyCode) -> Press in (held, code, flags, state) }
             }
         }

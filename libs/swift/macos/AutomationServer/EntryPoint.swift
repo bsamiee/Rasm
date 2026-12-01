@@ -89,9 +89,12 @@ package enum AutomationServer {
                 let claim = try installation.get().claim
                 do { try Program.current.require() } catch { logger.notice("Started without every privacy grant", error: error) }
                 do { try PermittedFrontList.recover() } catch { logger.error("Permitted front list recovery failed", error: error) }
-                let (updater, dictionaries, watches) = (Updater(), ScriptingDictionaries(cachedDefinition: cachedDefinition), InstanceObservers())
+                let updater = Updater()
+                let dictionaries = ScriptingDictionaries(cachedDefinition: cachedDefinition)
+                let watches = InstanceObservers()
                 defer { extendLifetime(updater) }
-                let (calls, output) = (DispatchQueue(label: "\(AutomationRequest.self).calls", attributes: .concurrent), DispatchSerialQueue(label: "\(AutomationRequest.self).output"))
+                let calls = DispatchQueue(label: "\(AutomationRequest.self).calls", attributes: .concurrent)
+                let output = DispatchSerialQueue(label: "\(AutomationRequest.self).output")
                 let matching: @Sendable () -> NSPredicate = { claim?.predicate ?? NSPredicate(value: true) }
                 let served = await Result {
                     try await RPCServer.serve(

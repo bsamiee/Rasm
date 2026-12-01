@@ -32,15 +32,17 @@ extension Task where Success == Never, Failure == Never {
         }
     }
 
-    private static func race<Value: Sendable, E: Error>(
+    package static func race<Value: Sendable, E: Error>(
         _ work: @escaping @Sendable () async throws(E) -> Value,
         against rival: @escaping @Sendable () async -> Result<Value, E>?,
     ) async throws(E) -> Value {
         try await withTaskGroup(of: Result<Value, E>?.self) { group in
             group.addTask(name: "work") { await Result(catching: work) }
             group.addTask(name: "rival") { await rival() }
-            defer { group.cancelAll() }
-            for await case let outcome? in group { return outcome }
+            for await finished in group {
+                group.cancelAll()
+                if let finished { return finished }
+            }
             preconditionFailure("Task group ended without a work outcome")
         }
         .get()

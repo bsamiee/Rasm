@@ -80,12 +80,12 @@ extension InstanceEvent.Change {
     init(asking container: Container, secure: InstanceEvent.Answer?, presentation: InstanceObserver.Presentation?) {
         let labels: [Int: String] = Dictionary(container.controls.compactMap { control in control.label.map { label in (control.ref, label.text) } }) { first, _ in first }
         let marked: OrderedSet<Int> = OrderedSet([container.default, container.cancel].compactMap(\.self))
-        let said: [String] = container.controls.filter { control in control.kind == .label }.compactMap { control in control.label?.text ?? control.value?.text }
+        let staticText: [String] = container.controls.filter { control in control.kind == .label }.compactMap { control in control.label?.text ?? control.value?.text }
         self = .asking(
             container: container.ref,
             kind: container.kind,
             title: container.title,
-            text: container.text + said,
+            text: container.text + staticText,
             answers: marked.map { answer in InstanceEvent.Answer(ref: answer, label: labels[answer]) },
             default: container.default,
             cancel: container.cancel,

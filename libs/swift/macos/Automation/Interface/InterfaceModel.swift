@@ -601,7 +601,9 @@ extension InterfaceModel {
         let drawnRoots: [Int] = regions.compactMap { (region: (head: Element, members: [Element], hosted: Bool)) -> Int? in region.hosted ? nil : region.head.id }
         let readRoots: [Int] = hierarchy.roots.filter { (root: Int) -> Bool in held[root] != nil }
         let roots: OrderedSet<Int> = OrderedSet(readRoots + drawnRoots)
-        var (order, walked, pending): (OrderedSet<Int>, [Int: Int], [Int]) = ([], [:], Array(roots.reversed()))
+        var order: OrderedSet<Int> = []
+        var walked: [Int: Int] = [:]
+        var pending: [Int] = Array(roots.reversed())
         while let id = pending.popLast() {
             guard let element = held[id], order.append(id).inserted else { continue }
             let children: [Int] = element.children(paging: hierarchy.page).filter { child in held[child] != nil && walked[child] == nil && !roots.contains(child) }

@@ -3,12 +3,12 @@ package import AppleEvents
 import CasePathsCore
 import Files
 package import Foundation
+import Logging
 import Processes
-import os
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let caching = Logger(subsystem: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName, category: String(describing: ScriptingDictionaries.self))
+private let caching = Logger(label: String(reflecting: ScriptingDictionaries.self))
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -84,7 +84,7 @@ extension Installation {
                         try definition.write(to: cache, options: .atomic)
                     } catch {
                         let unwritten = AppleEventFailure(subject: cache.path(percentEncoded: false), reason: .foundation(error as NSError))
-                        caching.error("\(unwritten.localizedDescription, privacy: .public)")
+                        caching.error("Scripting definition cache unwritten", error: unwritten)
                     }
                     return definition
                 case (.success(let definition?), _, _): return definition

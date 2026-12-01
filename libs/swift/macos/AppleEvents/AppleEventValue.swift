@@ -17,6 +17,13 @@ package enum KeyForm: String, CaseIterable, Codable, Sendable {
     case test
     case whose
 
+    private static let forms: [DescType: Self] = Dictionary(uniqueKeysWithValues: allCases.map { form in (form.code, form) })
+
+    init?(code: DescType) {
+        guard let form = Self.forms[code] else { return nil }
+        self = form
+    }
+
     var code: DescType {
         switch self {
             case .property: DescType(formPropertyID)
@@ -40,8 +47,10 @@ package enum Ordinal: String, CaseIterable, Sendable {
     case next
     case previous
 
+    private static let ordinals: [FourCharCode: Self] = Dictionary(uniqueKeysWithValues: allCases.map { ordinal in (ordinal.code, ordinal) })
+
     init?(_ descriptor: NSAppleEventDescriptor) {
-        guard let ordinal = Self.allCases.first(where: { ordinal in ordinal.type == descriptor.descriptorType && ordinal.code == descriptor.enumCodeValue }) else { return nil }
+        guard let ordinal = Self.ordinals[descriptor.enumCodeValue], ordinal.type == descriptor.descriptorType else { return nil }
         self = ordinal
     }
 
@@ -218,7 +227,7 @@ extension AppleEventValue {
                 case DescType(typeObjectSpecifier):
                     switch (
                         descriptor.forKeyword(AEKeyword(keyAEDesiredClass)),
-                        descriptor.forKeyword(AEKeyword(keyAEKeyForm)).flatMap { code in KeyForm.allCases.first { form in form.code == code.enumCodeValue } },
+                        descriptor.forKeyword(AEKeyword(keyAEKeyForm)).flatMap { code in KeyForm(code: code.enumCodeValue) },
                         descriptor.forKeyword(AEKeyword(keyAEKeyData)),
                         descriptor.forKeyword(AEKeyword(keyAEContainer)).map { from in (from, from.forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue ?? FourCharCode(cApplication)) },
                     ) {

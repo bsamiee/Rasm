@@ -1,6 +1,7 @@
 package import AppKit
-import AppleEvents
+package import AppleEvents
 @unsafe @preconcurrency import ApplicationServices
+import AsyncAlgorithms
 import CasePaths
 import CasePathsCore
 import Concurrency
@@ -79,19 +80,18 @@ package actor InstanceObserver {
 
     package nonisolated let instance: Instance
     package private(set) var language: Locale.Language
-    private nonisolated let applicationName: String
     private let queue: DispatchSerialQueue
     private let serial: ProcessSerialNumber?
     private let build: String?
     private let applicationElement: AXUIElement
     private let observer: Result<AXObserver, ApplicationFailure>
-    private let ticks: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
-    private let marked: Mutex<[AXUIElement: Set<String>]> = Mutex([:])
+    private let updates: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    private let pendingNotifications: Mutex<[AXUIElement: Set<String>]> = Mutex([:])
     private let noticed: Mutex<(announced: [(text: String, priority: InstanceEvent.Change.Priority?)], waiting: [String: [UUID: AsyncStream<Void>.Continuation]])> = Mutex(([], [:]))
     private let subscribers: Mutex<[UUID: AsyncStream<Message>.Continuation]?> = Mutex([:])
-    private let windowTicks: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    private let windowUpdates: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     private var observing: RunLoopSource?
-    private var postponed: [AXUIElement: Set<String>] = [:]
+    private var deferredNotifications: [AXUIElement: Set<String>] = [:]
     private var reordered: Bool = false
     private var lowered: Set<CGWindowID> = []
     private var stepWindows: Set<CGWindowID> = []
@@ -103,8 +103,7 @@ package actor InstanceObserver {
     private var answered: Set<String> = []
     private var table: [AXUIElement: Int] = [:]
     private var handles: [AXUIElement?] = []
-    private var locators: [Locator]
-    private var numbers: [Locator: Int]
+    private var locators: OrderedSet<Locator>
     private let tableFile: (url: URL, handle: Result<FileHandle, ApplicationFailure>)
     private var located: [Int: Int] = [:]
     private var scrolled: Set<Int> = []
@@ -144,23 +143,21 @@ package actor InstanceObserver {
             let named: [AXUIElement] = [kAXUIElementsKey, remoteApplicationElementsKey].flatMap { (key: String) -> [AXUIElement] in fields[key] as? [AXUIElement] ?? [] }
             let announcement: String? = name == kAXAnnouncementRequestedNotification ? (fields[kAXAnnouncementKey] as? NSAttributedString)?.string ?? (fields[kAXAnnouncementKey] as? String) : nil
             let priority: InstanceEvent.Change.Priority? = (fields[kAXPriorityKey] as? Int).flatMap(AXPriority.init(rawValue:)).flatMap(InstanceEvent.Change.Priority.init)
-            watch.marked.withLock { marked in
+            watch.pendingNotifications.withLock { pending in
                 for changed in named.isEmpty ? [element] : named {
-                    if menuVisibility.contains(name) { marked[changed, default: []].subtract(menuVisibility) }
-                    marked[changed, default: []].insert(name)
+                    if menuVisibility.contains(name) { pending[changed, default: []].subtract(menuVisibility) }
+                    pending[changed, default: []].insert(name)
                 }
             }
             watch.noticed.withLock { noticed in
                 noticed.announced += announcement.map { text in [(text, priority)] } ?? []
                 for waiter in noticed.waiting[name, default: [:]].values { waiter.yield() }
             }
-            watch.ticks.continuation.yield()
+            watch.updates.continuation.yield()
         }
         var created: AXObserver?
         let answer: AXError = unsafe AXObserverCreateWithInfoCallback(instance.process.pid, callback, &created)
-        let name: String = instance.application.localizedName ?? instance.application.bundleIdentifier ?? "the application"
         self.instance = instance
-        applicationName = name
         let localization: String? = bundle.flatMap { (bundle: Bundle) -> String? in
             Bundle.preferredLocalizations(from: bundle.localizations, forPreferences: preferred).first ?? bundle.developmentLocalization
         }
@@ -169,7 +166,7 @@ package actor InstanceObserver {
         applicationElement = AXUIElementCreateApplication(instance.process.pid)
         observer =
             if let created { .success(created) } else {
-                .failure(ApplicationFailure(answer, subject: "Accessibility notifications of \(name)", process: instance.process.pid))
+                .failure(ApplicationFailure(answer, subject: "Accessibility notifications of \(instance.application.name)", process: instance.process.pid))
             }
         activation = (instance.application.isActive, instance.application.isHidden)
         state = .running(
@@ -179,19 +176,20 @@ package actor InstanceObserver {
         self.serial = unsafe findProcess(instance.process.pid, &serial) ? serial : nil
         queue = DispatchSerialQueue(label: "\(String(reflecting: InstanceObserver.self)) \(instance.process)")
         let file: URL = InstanceObserver.tables.appending(component: instance.process.rawValue)
-        var seed: [Locator] = []
+        var seed: OrderedSet<Locator> = []
         let handle: Result<FileHandle, ApplicationFailure>
         do {
             let decoder = JSONDecoder()
             let lines: [Data] = try file.ifPresent { () throws -> Data in try Data(contentsOf: file) }?.split(separator: UInt8(ascii: "\n")) ?? []
-            seed = try lines.map { (line: Data) throws -> Locator in Locator(steps: try decoder.decode([Locator.Step].self, from: line)) }
+            seed = OrderedSet(try lines.map { (line: Data) throws -> Locator in Locator(steps: try decoder.decode([Locator.Step].self, from: line)) })
             try FileManager.default.createDirectory(at: InstanceObserver.tables, withIntermediateDirectories: true)
             let descriptor = try FileDescriptor.open(FilePath(file.path(percentEncoded: false)), .writeOnly, options: [.append, .create, .closeOnExec], permissions: .ownerReadWrite)
             handle = .success(FileHandle(fileDescriptor: descriptor.rawValue, closeOnDealloc: true))
         } catch {
             handle = .failure(ApplicationFailure(subject: file.path(percentEncoded: false), cause: error))
         }
-        (locators, numbers, tableFile) = (seed, Dictionary(zip(seed, 1...)) { first, _ in first }, (file, handle))
+        locators = seed
+        tableFile = (file, handle)
     }
 
     package nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
@@ -202,24 +200,24 @@ package actor InstanceObserver {
         let spoken: String? = unsafe AXUIElementCopyAttributeValue(applicationElement, NSAccessibility.Attribute.preferredLanguage.rawValue as CFString, &stated) == .success ? stated as? String : nil
         language = spoken.map { (spoken: String) -> Locale.Language in Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: spoken)) } ?? language
         observing = observer[case: \.success].map { observer in RunLoopSource(AXObserverGetRunLoopSource(observer)) }
-        observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { [ticks] property in
-            instance.application.observe(property) { _, _ in ticks.continuation.yield() }
+        observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { [updates] property in
+            instance.application.observe(property) { _, _ in updates.continuation.yield() }
         }
         rows = InstanceState.Window.all(.optionAll, of: process)[process, default: []]
         register()
         switch observer {
-            case .success: beat()
+            case .success: update()
             case .failure(let failure): publish(.failed(failure: failure))
         }
         tasks = [
-            Task { [ticks] in
-                for await _ in ticks.stream { self.beat() }
+            Task { [updates] in
+                for await _ in updates.stream { self.update() }
             },
             Task {
                 for await notice in notices { self.note(notice) }
             },
-            Task { [windowTicks] in
-                for await _ in windowTicks.stream { self.refresh() }
+            Task { [windowUpdates] in
+                for await _ in windowUpdates.stream { self.refresh() }
             },
         ]
         living = Task { [instance] in
@@ -249,16 +247,18 @@ package actor InstanceObserver {
         answered.subtract(unregistered)
         let answers: [(notification: String, answer: AXError)] = added + removed
         for (notification, answer) in answers where ![AXError.success, .cannotComplete, .notificationUnsupported, .notificationAlreadyRegistered, .notificationNotRegistered].contains(answer) {
-            send(.failure(ApplicationFailure(answer, subject: "\(notification) notifications of \(applicationName)", process: instance.process.pid)))
+            send(.failure(ApplicationFailure(answer, subject: "\(notification) notifications of \(instance.application.name)", process: instance.process.pid)))
         }
     }
 
     package func drive() {
         guard depth == .attended else { return }
-        (depth, manual, reordered) = (.driven, nil, true)
+        depth = .driven
+        manual = nil
+        reordered = true
         register()
-        windowTicks.continuation.yield()
-        ticks.continuation.yield()
+        windowUpdates.continuation.yield()
+        updates.continuation.yield()
     }
 
     package func attend() {
@@ -271,21 +271,22 @@ package actor InstanceObserver {
         register()
         let restored: AXError? = manual == true ? AXUIElementSetAttributeValue(applicationElement, kAXManualAccessibilityAttribute as CFString, kCFBooleanFalse) : nil
         if let restored, restored != .success { send(.failure(applicationElement.failure(restored, reading: kAXManualAccessibilityAttribute))) }
-        (manual, lowered) = (nil, [])
+        manual = nil
+        lowered = []
     }
 
     func report(_ found: Result<DiagnosticReport, ProcessFailure>) { emit(found.map(InstanceEvent.Change.reported(report:))) }
 
     private func note(_ notice: Result<WindowServerConnection.Notice, ApplicationFailure>) {
         switch notice[case: \.success]?.notification {
-            case .appUnresponsive, .appResponsive: beat()
+            case .appUnresponsive, .appResponsive: update()
             case .created, .destroyed, .shown, .hidden:
                 windowsChanged = true
-                windowTicks.continuation.yield()
-                ticks.continuation.yield()
+                windowUpdates.continuation.yield()
+                updates.continuation.yield()
             case let notification:
                 reordered = reordered || notification == .reordered
-                windowTicks.continuation.yield()
+                windowUpdates.continuation.yield()
         }
     }
 
@@ -331,27 +332,17 @@ package actor InstanceObserver {
                 case (false?, _), (nil, _): continue
             }
         }
-        if case .running(let activity) = state {
-            publish(
-                .running(
-                    InstanceState.Activity(
-                        status: activity.status,
-                        pendingEventAge: activity.pendingEventAge,
-                        active: activity.active,
-                        windows: windows(blocking: blocking),
-                        usage: activity.usage,
-                        statusItems: activity.statusItems,
-                    )
-                )
-            )
+        if case .running(var activity) = state {
+            activity.windows = windows(blocking: blocking)
+            publish(.running(activity))
         }
         let appeared: [CGWindowID] = events.filter { (event: (change: WindowNotification, window: InstanceState.Window)) -> Bool in [WindowNotification.shown, .created].contains(event.change) }
             .map(\.window.number)
         if steps.running > 0 { stepWindows.formUnion(appeared) }
-        if depth == .driven, ordered || !appeared.isEmpty { repair() }
+        if depth == .driven, ordered || !appeared.isEmpty { reorder() }
     }
 
-    private func repair() {
+    private func reorder() {
         let process: pid_t = instance.process.pid
         let front: pid_t?
         switch WindowServerConnection.focusedProcesses().front {
@@ -371,7 +362,7 @@ package actor InstanceObserver {
         let covering: Set<CGWindowID> = Set(normal[..<fronted].compactMap { (row: (owner: pid_t, window: CGWindowID)) -> CGWindowID? in row.owner == process ? row.window : nil })
         let raised: Bool = !covering.isSubset(of: lowered) && covering.isDisjoint(with: stepWindows)
         lowered = raised ? covering : lowered.intersection(covering)
-        if raised { _ = instance.application.unhide() }
+        if raised, !instance.application.unhide() { send(.failure(ApplicationFailure(subject: "Unhiding \(instance.application.name)", reason: .refused))) }
     }
 
     func finish() async {
@@ -385,8 +376,8 @@ package actor InstanceObserver {
         CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { @Sendable [self] in withExtendedLifetime(self) {} }
         CFRunLoopWakeUp(CFRunLoopGetMain())
         observations = []
-        ticks.continuation.finish()
-        windowTicks.continuation.finish()
+        updates.continuation.finish()
+        windowUpdates.continuation.finish()
         do {
             if instance.process.hasExited { _ = try tableFile.url.ifPresent { () throws in try FileManager.default.removeItem(at: tableFile.url) } }
         } catch {
@@ -474,13 +465,14 @@ package actor InstanceObserver {
     private func emit(_ read: Result<InstanceEvent.Change, ProcessFailure>) {
         switch read {
             case .success(let change): emit(change)
-            case .failure(let failure): send(.failure(ApplicationFailure(subject: "Diagnostics of \(applicationName)", reason: .process(failure))))
+            case .failure(let failure): send(.failure(ApplicationFailure(subject: "Diagnostics of \(instance.application.name)", reason: .process(failure))))
         }
     }
 
     private func publish(_ next: InstanceState) {
         guard !state.is(\.exited) || next.is(\.exited), next[case: \.failed]?.reason != .system(.noSuchProcess) else { return }
-        let (before, after) = (state[case: \.running], next[case: \.running])
+        let before: InstanceState.Activity? = state[case: \.running]
+        let after: InstanceState.Activity? = next[case: \.running]
         if let after, after.status != before?.status { emit(.status(status: after.status)) }
         if depth == .driven, sampling == nil, after?.status.is(\.unresponsive) == true, before?.status.is(\.unresponsive) != true {
             let process: ProcessInstance = instance.process
@@ -490,7 +482,7 @@ package actor InstanceObserver {
                     let sampled: Result<URL, ProcessFailure> = await Result { () async throws(ProcessFailure) -> URL in try await process.sample(for: messagingTimeout) }
                     if self.state[case: \.running]?.status.is(\.unresponsive) == true { self.emit(sampled.map(InstanceEvent.Change.sampled(report:))) }
                     self.sampling = nil
-                    self.beat()
+                    self.update()
                 },
             )
         }
@@ -511,15 +503,14 @@ package actor InstanceObserver {
     func reference(of element: AXUIElement) -> Int? { table[element].flatMap { (id: Int) -> Int? in owners[id] } }
 
     private func intern(_ locator: Locator) -> Int {
-        if let number = numbers[locator] { return number }
-        locators.append(locator)
-        numbers[locator] = locators.count
+        let (inserted, ref) = locators.append(locator)
+        guard inserted else { return ref }
         do {
             try tableFile.handle.get().write(contentsOf: JSONEncoder.jsonLines.encodeLine(locator.steps))
         } catch {
             send(.failure(error as? ApplicationFailure ?? ApplicationFailure(subject: tableFile.url.path(percentEncoded: false), cause: error)))
         }
-        return locators.count
+        return ref
     }
 
     package func intern(_ locators: [Locator]) -> [Int] {
@@ -534,7 +525,7 @@ package actor InstanceObserver {
         }
     }
 
-    private func root(of locator: Locator) -> Int? { numbers[Locator(steps: Array(locator.steps.prefix(1)))].flatMap { ref in located[ref] } }
+    private func root(of locator: Locator) -> Int? { locators.firstIndex(of: Locator(steps: Array(locator.steps.prefix(1)))).flatMap { ref in located[ref] } }
 
     private func locate(_ model: InterfaceModel) {
         located.merge(model.located) { _, read in read }
@@ -587,7 +578,8 @@ package actor InstanceObserver {
     }
 
     private func walk(_ starts: [(id: Int, reach: Reach, depth: Int)], page: Hierarchy.Page?) throws(ApplicationFailure) -> (elements: [Int: Element], truncated: [Int]) {
-        let (deadline, top) = (SuspendingClock.now + budget.time, intern(applicationElement))
+        let deadline: SuspendingClock.Instant = SuspendingClock.now + budget.time
+        let top: Int = intern(applicationElement)
         var elements: [Int: Element] = [:]
         var pending: [(id: Int, parent: Int?, reach: Reach, depth: Int)] = starts.reversed().map { start in (start.id, nil, start.reach, start.depth) }
         while let next = pending.popLast() {
@@ -658,7 +650,9 @@ package actor InstanceObserver {
             } ?? element
         }
         let unhosted: [Int] = served.filter { entry in entry.host == nil }.map(\.id)
-        (read.roots, read.truncated, read.full) = (windows + unhosted + bars, read.truncated + cut, full.union(unhosted))
+        read.roots = windows + unhosted + bars
+        read.truncated += cut
+        read.full = full.union(unhosted)
         return read
     }
 
@@ -718,7 +712,7 @@ package actor InstanceObserver {
     }
 
     private func observe(_ container: Container, opener: (control: Control, container: Int)?) throws(ApplicationFailure) {
-        guard let observation = try Observation(container, in: open, build: build, opener: opener, after: sent[container.ref], at: .now, locator: { ref in locators[ref - 1] }) else { return }
+        guard let observation = try Observation(container, in: open, build: build, opener: opener, after: sent[container.ref], at: .now, locator: { ref in locators[ref] }) else { return }
         sent[container.ref] = observation
         send(.observation(Report(instance: instance.process, identifier: instance.application.bundleIdentifier, language: language.minimalIdentifier, observation: observation)))
     }
@@ -727,7 +721,10 @@ package actor InstanceObserver {
         let ref = container.ref
         let front: String? = instance.application.isActive ? nil : NSWorkspace.shared.frontmostApplication?.localizedName
         emit(.closed(container: ref, kind: container.kind, title: container.title, front: front))
-        (sent[ref], open[ref], secured[ref], openedBy[ref]) = (nil, nil, nil, nil)
+        sent[ref] = nil
+        open[ref] = nil
+        secured[ref] = nil
+        openedBy[ref] = nil
     }
 
     private func reconcile(_ marked: [AXUIElement: Set<String>]) throws(ApplicationFailure) {
@@ -770,7 +767,7 @@ package actor InstanceObserver {
         }
         let touched: Set<Int> = Set(
             rewalked.keys.compactMap { (element: AXUIElement) -> Int? in
-                table[element].flatMap { id in owners[id] }.flatMap { ref in root(of: locators[ref - 1]) }
+                table[element].flatMap { id in owners[id] }.flatMap { ref in root(of: locators[ref]) }
                     ?? read(element, [kAXTopLevelUIElementAttribute]).element.facts[kAXTopLevelUIElementAttribute]?.element
             }
         )
@@ -797,10 +794,10 @@ package actor InstanceObserver {
     }
 
     @discardableResult
-    func beat() -> InstanceState {
-        let subject: String = applicationName
-        let noticedNow: [AXUIElement: Set<String>] = self.marked.withLock { held in exchange(&held, with: [:]) }
-        let marked: [AXUIElement: Set<String>] = exchange(&postponed, with: [:]).merging(noticedNow) { kept, read in
+    func update() -> InstanceState {
+        let subject: String = instance.application.name
+        let noticedNow: [AXUIElement: Set<String>] = pendingNotifications.withLock { held in exchange(&held, with: [:]) }
+        let marked: [AXUIElement: Set<String>] = exchange(&deferredNotifications, with: [:]).merging(noticedNow) { kept, read in
             (read.isDisjoint(with: menuVisibility) ? kept : kept.subtracting(menuVisibility)).union(read)
         }
         let announced: [(text: String, priority: InstanceEvent.Change.Priority?)] = noticed.withLock { noticed in exchange(&noticed.announced, with: []) }
@@ -809,7 +806,7 @@ package actor InstanceObserver {
         if now.active != activation.active { emit(.frontmost(active: now.active)) }
         if now.hidden != activation.hidden { emit(.hidden(hidden: now.hidden)) }
         activation = now
-        if marked.values.contains(where: { names in names.contains(kAXTitleChangedNotification) }) { windowTicks.continuation.yield() }
+        if marked.values.contains(where: { names in names.contains(kAXTitleChangedNotification) }) { windowUpdates.continuation.yield() }
         let read = Result { () throws(ApplicationFailure) -> InstanceState.Activity in
             let thread: MainThread
             do throws(Errno) { thread = try MainThread(of: instance.process) } catch { throw ApplicationFailure(subject: subject, reason: .system(error)) }
@@ -823,7 +820,7 @@ package actor InstanceObserver {
                     case (.some, .none): true
                     case (.some(let age), .some(let asked)): standing || asked < age
                 }
-            if held { postponed = marked }
+            if held { deferredNotifications = marked }
             do throws(ApplicationFailure) {
                 if !held, instance.application.activationPolicy != .prohibited || !marked.isEmpty { try reconcile(marked) }
                 let settable: Bool? =
@@ -839,7 +836,7 @@ package actor InstanceObserver {
                 if let settable { manual = settable && written == .success }
                 if let refused { send(.failure(refused)) }
             } catch  where error.reason.is(\.unanswered) || error.reason.is(\.unansweredMayHaveRun) {
-                postponed = marked
+                deferredNotifications = marked
             }
             let ready: Bool = instance.application.isFinishedLaunching || open.values.contains(where: \.asking)
             let status: InstanceState.Activity.Status =
@@ -886,7 +883,7 @@ package actor InstanceObserver {
     package func model(_ scope: InterfaceModel.Scope, known: InterfaceModel.Known? = nil) async throws(ApplicationFailure) -> InterfaceModel {
         while !InstanceObserver.stepping, steps.running > 0 { await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in steps.waiting.append(waiter) } }
         drive()
-        beat()
+        update()
         switch scope {
             case .application:
                 let verified: Set<String> = known?.build == build ? known?.containers ?? [] : []
@@ -979,7 +976,7 @@ package actor InstanceObserver {
                 truncated: truncated,
                 extras: nil,
             )
-            level = InterfaceModel(hierarchy, sequence: sequence, under: Dictionary(uniqueKeysWithValues: menus.map { menu in (menu, locators[opens - 1]) }), ref: intern)
+            level = InterfaceModel(hierarchy, sequence: sequence, under: Dictionary(uniqueKeysWithValues: menus.map { menu in (menu, locators[opens]) }), ref: intern)
         }
         if let held = level.containers.first, !held.controls.isEmpty {
             levels[ref] = held
@@ -998,9 +995,10 @@ package actor InstanceObserver {
     }
 
     package func forward(clock: some Clock<Duration> = SuspendingClock()) async throws(ApplicationFailure) -> Presentation {
-        let subject = "Bringing \(applicationName) forward"
-        let (ahead, activations): (Bool, AsyncStream<Message>) = (instance.application.isActive, messages())
-        try PermittedFrontList.shared.admit(instance.process.pid).get()
+        let subject = "Bringing \(instance.application.name) forward"
+        let ahead: Bool = instance.application.isActive
+        let activations: AsyncStream<Message> = messages()
+        try PermittedFrontList.shared.permit(instance.process.pid).get()
         let front: NSRunningApplication = try WindowServerConnection.focusedProcesses().front.get().flatMap(NSRunningApplication.init(processIdentifier:)) ?? .current
         guard ahead || instance.application.activate(from: front, options: []) else { throw ApplicationFailure(subject: subject, reason: .refused) }
         let seen: Void? = if ahead { () } else { try await next({ (change: InstanceEvent.Change) -> Void? in change[case: \.frontmost] == true ? () : nil }, in: activations, clock: clock) }
@@ -1024,7 +1022,7 @@ package actor InstanceObserver {
         guard head.role == kAXMenuRole, let frame = head.frame, !frame.isEmpty else { return }
         let row: InstanceState.Window? = rows.filter { row in row.onScreen && row.band == .popUpMenu && row.frame.contains(frame) }
             .min { first, second in first.frame.width * first.frame.height < second.frame.width * second.frame.height }
-        let listing: Int? = owners[head.id].flatMap { (ref: Int) -> Int? in numbers[Locator(steps: Array(locators[ref - 1].steps.dropLast()))] }
+        let listing: Int? = owners[head.id].flatMap { (ref: Int) -> Int? in locators.firstIndex(of: Locator(steps: Array(locators[ref].steps.dropLast()))) }
         let parent: Int? = head.facts[kAXParentAttribute]?.element.flatMap { (id: Int) -> Int? in owners[id] }
         let opener: (control: Control, container: Int)? = [control?.ref, listing, parent].compactMap { (ref: Int?) -> (control: Control, container: Int)? in
             ref.flatMap { (ref: Int) -> (control: Control, container: Int)? in controls[ref] }
@@ -1047,7 +1045,7 @@ package actor InstanceObserver {
             extras: nil,
         )
         let address: Locator? = opener.map { entry in
-            entry.control.opens.map { ref in locators[ref - 1] } ?? entry.control.locator.appending(Locator.Step(role: kAXMenuRole, key: .sole))
+            entry.control.opens.map { ref in locators[ref] } ?? entry.control.locator.appending(Locator.Step(role: kAXMenuRole, key: .sole))
         }
         let model = InterfaceModel(hierarchy, sequence: sequence, under: address.map { locator in [head.id: locator] } ?? [:], ref: intern)
         guard let container = model.containers.first(where: { container in container.kind == .menu && !container.controls.isEmpty }) else { return }
@@ -1069,16 +1067,16 @@ package actor InstanceObserver {
         guard let ref else { return (try await body([]), nil, nil) }
         let process: pid_t = instance.process.pid
         let front: NSRunningApplication? = try WindowServerConnection.focusedProcesses().front.get().flatMap(NSRunningApplication.init(processIdentifier:))
-        var levels: [(surface: Container?, presentation: Presentation?, keeping: Bool)] = []
+        var levels: [(container: Container?, presentation: Presentation?, keeping: Bool)] = []
         let value: Result<Value, ApplicationFailure> = await Result { () async throws(ApplicationFailure) -> Value in
             while let level = try await self.popUp(toward: ref, by: opening, keeping: keeping, past: levels.count, clock: clock) { levels.append(level) }
-            return try await body(levels.compactMap(\.surface))
+            return try await body(levels.compactMap(\.container))
         }
         let kept: Bool = value.is(\.success) && levels.contains(where: \.keeping)
-        let keptMenu: Bool = kept && levels.last?.surface?.kind == .menu
-        let opened: Int? = keptMenu ? nil : levels.first { level in level.surface?.kind == .menu && level.presentation != nil }?.surface?.ref
+        let keptMenu: Bool = kept && levels.last?.container?.kind == .menu
+        let opened: Int? = keptMenu ? nil : levels.first { level in level.container?.kind == .menu && level.presentation != nil }?.container?.ref
         let closed: Result<Void, ApplicationFailure> = await withTaskCancellationShield { await Result { () async throws(ApplicationFailure) in try await self.cancel(opened, clock: clock) } }
-        let standing: Bool = kept || levels.contains { level in level.surface.map { surface in surface.kind != .menu } == true }
+        let standing: Bool = kept || levels.contains { level in level.container.map { container in container.kind != .menu } == true }
         let restoring: Result<Bool?, ApplicationFailure> = await withTaskCancellationShield {
             await Result { () async throws(ApplicationFailure) -> Bool? in
                 let fronted: pid_t? = try WindowServerConnection.focusedProcesses().front.get()
@@ -1128,10 +1126,10 @@ package actor InstanceObserver {
         past count: Int,
         clock: some Clock<Duration>,
     ) async throws(ApplicationFailure) -> (
-        surface: Container?, presentation: Presentation?, keeping: Bool
+        container: Container?, presentation: Presentation?, keeping: Bool
     )? {
-        guard locators.indices.contains(ref - 1) else { throw stale(ref) }
-        let openers: [(control: Control, action: String)] = Array(openers(along: locators[ref - 1].steps, by: opening))
+        guard locators.indices.contains(ref) else { throw stale(ref) }
+        let openers: [(control: Control, action: String)] = Array(openers(along: locators[ref].steps, by: opening))
         guard openers.indices.contains(count) else { return nil }
         let (opener, requested): (Control, String) = openers[count]
         let terminal: Bool = opener.ref == ref && opening != nil
@@ -1181,7 +1179,7 @@ package actor InstanceObserver {
             },
         )
         let answer = await hold.value.get().value
-        try hold.released.get()
+        if let released = hold.released { send(.failure(released)) }
         let replied: AXError = try answer.get()
         let readback: Opening? = try await Task.race(
             { () async throws(ApplicationFailure) -> Opening? in
@@ -1198,7 +1196,7 @@ package actor InstanceObserver {
         )
         let presentation: Presentation = instance.application.isActive ? .forward : .behind
         switch readback {
-            case .surface(let surface): return (surface, presentation, kept)
+            case .container(let container): return (container, presentation, kept)
             case .expanded: return (nil, presentation, kept)
             case .none where replied == .cannotComplete:
                 throw ApplicationFailure(replied, subject: subject, process: process, call: .action)
@@ -1207,7 +1205,7 @@ package actor InstanceObserver {
     }
 
     private enum Opening: Sendable {
-        case surface(Container)
+        case container(Container)
         case expanded
     }
 
@@ -1229,22 +1227,22 @@ package actor InstanceObserver {
             let addressed: Bool = held.kind == .menu && held.locator.steps.dropLast().elementsEqual(opener.locator.steps)
             return (addressed || children.contains(id) || linked.contains(id)) && usable(held)
         }
-        if let scope { return .surface(scope) }
+        if let scope { return .container(scope) }
         let appeared: [Container] = fresh.filter { (held: Container) -> Bool in
             held.parent == nil && openedBy[held.ref]?.control.ref == opener.ref && held.window.map { number in !windows.contains(number) } == true && usable(held)
         }
-        if appeared.count == 1 { return appeared.first.map(Opening.surface) }
+        if appeared.count == 1 { return appeared.first.map(Opening.container) }
         let expanded: Bool? = shown.flag(kAXExpandedAttribute)
         guard collapsed, expanded == true else { return nil }
         if let root = root(of: opener.locator) { scrolled.insert(root) }
         return .expanded
     }
 
-    private func usable(_ surface: Container) -> Bool {
-        guard !surface.unreadable, !surface.closed, !surface.controls.isEmpty || !surface.text.isEmpty,
-            let element = located[surface.ref].flatMap({ id in handles[id] })
+    private func usable(_ container: Container) -> Bool {
+        guard !container.unreadable, !container.closed, !container.controls.isEmpty || !container.text.isEmpty,
+            let element = located[container.ref].flatMap({ id in handles[id] })
         else { return false }
-        if let number = surface.window {
+        if let number = container.window {
             let row: InstanceState.Window? = InstanceState.Window.all(.optionIncludingWindow, relativeTo: number).values.joined().first { (row: InstanceState.Window) -> Bool in row.number == number }
             guard row?.onScreen == true else { return false }
         }
@@ -1254,7 +1252,7 @@ package actor InstanceObserver {
 
     private func openers(along steps: [Locator.Step], by opening: String?) -> some Sequence<(control: Control, action: String)> {
         steps.indices.lazy.compactMap { (index: Int) -> (control: Control, action: String)? in
-            let control: Control? = self.numbers[Locator(steps: Array(steps[...index]))].flatMap { ref in self.controls[ref]?.control }
+            let control: Control? = self.locators.firstIndex(of: Locator(steps: Array(steps[...index]))).flatMap { ref in self.controls[ref]?.control }
             return switch (control, index < steps.count - 1, opening) {
                 case (.some(let control), false, .some(let action)): (control, action)
                 case (.some(let control), _, _) where control.opens != nil || pressOpened.contains(control.role): (control, kAXPressAction)
@@ -1282,7 +1280,7 @@ package actor InstanceObserver {
         clock: some Clock<Duration>,
         within limit: Duration = messagingTimeout,
     ) async throws(ApplicationFailure) -> Matched? {
-        let subject = "waiting on \(applicationName)"
+        let subject = "waiting on \(instance.application.name)"
         return try await Task.race(
             { () async throws(ApplicationFailure) -> Matched? in
                 var replayed: Int = .min
@@ -1322,7 +1320,7 @@ package actor InstanceObserver {
         }
         let inside = { (container: Int) -> Bool in windowed(self.open[container]?.window ?? aim.placed[container]) }
         let owned = { (control: Int) -> Bool in self.controls[control].map { (held: (control: Control, container: Int)) -> Bool in inside(held.container) } == true }
-        let surfaced = { (container: Int, kind: Container.Kind) -> Bool in
+        let shown = { (container: Int, kind: Container.Kind) -> Bool in
             switch kind {
                 case .menu, .dialog, .prompt, .window: self.open[container]?.unreadable == false
                 case .popover, .sheet, .drawer: inside(container) || self.openedBy[container]?.control.ref == aim.control
@@ -1336,7 +1334,7 @@ package actor InstanceObserver {
             case .expanded(let control): owned(control) ? ActStep.Delivery.Evidence(ref: control, change: .expanded) : nil
             case .focused(let control, _): control == aim.control ? ActStep.Delivery.Evidence(ref: control, change: .focused) : nil
             case .opened(let container, let kind, _), .asking(let container, let kind, _, _, _, _, _, _, _, _):
-                surfaced(container, kind) ? ActStep.Delivery.Evidence(ref: container, change: .opened) : nil
+                shown(container, kind) ? ActStep.Delivery.Evidence(ref: container, change: .opened) : nil
             case .closed(let container, let kind, _, _): kind == .menu || windowed(aim.placed[container]) ? ActStep.Delivery.Evidence(ref: container, change: .closed) : nil
             case .window(let notice, let window): window.number == aim.window && [.destroyed, .hidden].contains(notice) ? ActStep.Delivery.Evidence(ref: nil, change: .window) : nil
             case .started, .consenting, .moved, .frontmost, .hidden, .status, .announced, .reported, .sampled, .exited: nil
@@ -1345,9 +1343,9 @@ package actor InstanceObserver {
 
     func pictured(_ control: Int?, in window: CGWindowID?) -> Int? {
         let held: (control: Control, container: Int)? = control.flatMap { (ref: Int) -> (control: Control, container: Int)? in controls[ref] }
-        let surface: Container? = held.flatMap { (held: (control: Control, container: Int)) -> Container? in open[held.container] } ?? control.flatMap { (ref: Int) -> Container? in open[ref] }
+        let reached: Container? = held.flatMap { (held: (control: Control, container: Int)) -> Container? in open[held.container] } ?? control.flatMap { (ref: Int) -> Container? in open[ref] }
         let hollow: Container? = open.values.first { (container: Container) -> Bool in container.unreadable && container.window != nil && container.window == window }
-        return switch (held?.control.kind, surface?.kind, surface?.unreadable) {
+        return switch (held?.control.kind, reached?.kind, reached?.unreadable) {
             case (.region, _, _), (_, .web, _), (_, _, true?): control
             case (_, _, false?): nil
             case (_, _, nil): hollow?.ref
@@ -1370,17 +1368,12 @@ package actor InstanceObserver {
     nonisolated func step<Value: Sendable, Failure: Error>(_ body: @escaping @Sendable () async throws(Failure) -> Value) async throws(Failure) -> Value {
         await hold(1)
         let session: AsyncStream<Message> = await messages()
-        let outcome: Result<Value, Failure> = await withTaskGroup(of: Result<Value, Failure>?.self) { (group: inout TaskGroup<Result<Value, Failure>?>) -> Result<Value, Failure> in
-            group.addTask { await InstanceObserver.$stepping.withValue(true) { await Result(catching: body) } }
-            group.addTask {
+        let outcome: Result<Value, Failure> = await Result { () async throws(Failure) -> Value in
+            try await Task.race({ () async throws(Failure) -> Value in try await InstanceObserver.$stepping.withValue(true) { await Result(catching: body) }.get() }) {
+                () async -> Result<Value, Failure>? in
                 _ = await session.first { (message: Message) -> Bool in message[case: \.event]?.change.is(\.exited) == true }
                 return nil
             }
-            for await finished in group {
-                group.cancelAll()
-                if let finished { return finished }
-            }
-            preconditionFailure("Step group ended without the step's outcome")
         }
         await hold(-1)
         return try outcome.get()
@@ -1393,7 +1386,7 @@ package actor InstanceObserver {
         if depth == .attended { release() }
         guard !exchange(&stepWindows, with: []).isEmpty else { return }
         reordered = true
-        windowTicks.continuation.yield()
+        windowUpdates.continuation.yield()
     }
 
     func invalidate(window number: CGWindowID) {
@@ -1406,15 +1399,14 @@ package actor InstanceObserver {
     }
 
     private func resolve(_ ref: Int) async throws(ApplicationFailure) -> AXUIElement {
-        guard locators.indices.contains(ref - 1) else { throw stale(ref) }
+        guard locators.indices.contains(ref) else { throw stale(ref) }
         let live = { () -> AXUIElement? in self.located[ref].flatMap { id in self.handles[id] } }
-        let steps: [Locator.Step] = locators[ref - 1].steps
+        let steps: [Locator.Step] = locators[ref].steps
         let within: InterfaceModel.Scope? = open.values.last { (container: Container) -> Bool in steps.starts(with: container.locator.steps) }
             .map { (container: Container) -> InterfaceModel.Scope in .container(ref: container.ref) }
         let scope: InterfaceModel.Scope? = within ?? (open.isEmpty && bars.isEmpty ? .application : nil)
         if live() == nil, let scope { _ = try await model(scope) }
-        for (opener, _) in openers(along: locators[ref - 1].steps, by: nil) where live() == nil && opener.ref != ref && opener.opens != nil && located[opener.ref].flatMap({ id in handles[id] }) != nil
-        {
+        for (opener, _) in openers(along: locators[ref].steps, by: nil) where live() == nil && opener.ref != ref && opener.opens != nil && located[opener.ref].flatMap({ id in handles[id] }) != nil {
             _ = try level(of: opener.ref)
         }
         let row: (control: Control, container: Int)? = controls[ref].flatMap { (held: (control: Control, container: Int)) -> (control: Control, container: Int)? in
@@ -1465,12 +1457,126 @@ package actor InstanceObserver {
     package var documentFiles: [URL] { openCommandDocuments.union(open.values.compactMap(\.document)).elements.filter(\.isFileURL) }
 
     private func stale(_ ref: Int) -> ApplicationFailure {
-        let steps: [Locator.Step] = locators.indices.contains(ref - 1) ? locators[ref - 1].steps : []
+        let steps: [Locator.Step] = locators.indices.contains(ref) ? locators[ref].steps : []
         let reached: Container? = open.values.lazy.filter { container in steps.starts(with: container.locator.steps) }.max { first, second in first.locator.steps.count < second.locator.steps.count }
         let control: Control? = controls[ref]?.control
         let role: String =
             control.flatMap { control in NSAccessibility.Role(rawValue: control.role).description(with: control.subrole.map(NSAccessibility.Subrole.init(rawValue:))) } ?? "reference"
         let subject: String = (control?.label?.text ?? open[ref]?.title).map { label in "\(role) \(String(reflecting: label))" } ?? role
         return ApplicationFailure(subject: subject, reason: .notOpen(nearest: reached?.controls.compactMap(\.label?.text) ?? []))
+    }
+}
+
+extension InstanceObserver {
+    package enum QuitMode: String, Decodable, Sendable {
+        case asking
+        case saving
+        case discarding
+        case forcing
+
+        var saveOptions: OSType? {
+            switch self {
+                case .asking: kAEAsk
+                case .saving: kAEYes
+                case .discarding: kAENo
+                case .forcing: nil
+            }
+        }
+    }
+
+    package nonisolated func quit(
+        _ mode: QuitMode,
+        within deadline: Duration = NSAppleEventDescriptor.replyDeadline,
+        in dictionary: ScriptingDictionary? = nil,
+        clock: some Clock<Duration> & Sendable = ContinuousClock(),
+    ) async throws(ApplicationFailure) -> InstanceState {
+        let subject = "Quit of \(instance.application.name)"
+        let saves = { (eventClass: AEEventClass, eventID: AEEventID) -> Bool in
+            dictionary?.commands.contains { (command: ScriptingDictionary.Command) -> Bool in
+                command.eventClass == eventClass && command.eventID == eventID && command.parameters.contains { parameter in parameter.code == AEKeyword(keyAESaveOptions) }
+            } == true
+        }
+        let (quitting, closing): (OSType?, OSType?) =
+            switch (mode, saves(AEEventClass(kCoreEventClass), AEEventID(kAEQuitApplication)), saves(AEEventClass(kAECoreSuite), AEEventID(kAEClose))) {
+                case (.forcing, _, _), (.asking, false, _), (_, false, false): (nil, nil)
+                case (_, true, _): (mode.saveOptions, nil)
+                case (.saving, false, true), (.discarding, false, true): (nil, mode.saveOptions)
+            }
+        let (readiness, ready) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let refusals = readiness.prefix(1).compactMap { [instance] () async -> ApplicationFailure? in
+            let event = { (eventClass: AEEventClass, eventID: AEEventID, parameters: [AEKeyword: NSAppleEventDescriptor]) -> NSAppleEventDescriptor in
+                let target = NSAppleEventDescriptor(processIdentifier: instance.process.pid)
+                let built = NSAppleEventDescriptor(
+                    eventClass: eventClass,
+                    eventID: eventID,
+                    targetDescriptor: target,
+                    returnID: AEReturnID(kAutoGenerateReturnID),
+                    transactionID: AETransactionID(kAnyTransactionID),
+                )
+                for (keyword, value) in parameters { built.setParam(value, forKeyword: keyword) }
+                return built
+            }
+            let signal: Int32
+            if mode == .forcing {
+                signal = SIGKILL
+            } else {
+                do throws(AppleEventFailure) {
+                    if let closing, let every = Ordinal.every.specifier(DescType(cDocument)) {
+                        let closed = event(
+                            AEEventClass(kAECoreSuite),
+                            AEEventID(kAEClose),
+                            [AEKeyword(keyDirectObject): every, AEKeyword(keyAESaveOptions): NSAppleEventDescriptor(enumCode: closing)],
+                        )
+                        do throws(AppleEventFailure) {
+                            try await NSAppleEventDescriptor.send(closed, within: deadline) { _ in }
+                        } catch {
+                            guard case .replied(let status, _, _) = error.reason, status.code == OSStatus(errAENoSuchObject) else { throw error }
+                        }
+                    }
+                    let quit = event(
+                        AEEventClass(kCoreEventClass),
+                        AEEventID(kAEQuitApplication),
+                        quitting.map { saving in [AEKeyword(keyAESaveOptions): NSAppleEventDescriptor(enumCode: saving)] } ?? [:],
+                    )
+                    try await NSAppleEventDescriptor.send(quit, within: deadline) { _ in }
+                    return nil
+                } catch  where instance.process.hasExited {
+                    return nil
+                } catch  where error.reason == .undelivered(AppleEventFailure.Status(OSStatus(procNotFound))) {
+                    signal = SIGTERM
+                } catch {
+                    return ApplicationFailure(subject: subject, reason: .event(error))
+                }
+            }
+            do throws(Errno) {
+                try instance.process.signal(signal)
+                return nil
+            } catch Errno.noSuchProcess {
+                return nil
+            } catch {
+                return ApplicationFailure(subject: subject, reason: .system(error))
+            }
+        }
+        var sent: Bool = false
+        var asked: Bool = false
+        for await element in merge(
+            await messages().map { message -> Result<Message, ApplicationFailure>? in .success(message) },
+            refusals.map { refusal -> Result<Message, ApplicationFailure>? in .failure(refusal) },
+            AsyncTimerSequence(interval: deadline, clock: clock).prefix(1).map { _ in Result<Message, ApplicationFailure>?.none },
+        ) {
+            guard let message = try element?.get() else { break }
+            asked = asked || message[case: \.event]?.change.is(\.asking) == true
+            guard let state = message[case: \.state] else { continue }
+            switch (state, mode == .forcing, sent) {
+                case (.exited, _, _): return await states().reduce(state) { _, next in next }
+                case (.running(let running), false, _) where asked || !running.asking.isEmpty || running.status.is(\.unresponsive) && running.status.isIdle: return state
+                case (.running(let running), false, false) where running.status.is(\.unresponsive) && !running.status.isIdle && running.status != .unresponsive(thread: .runnable): continue
+                case (_, _, false):
+                    sent = true
+                    ready.yield()
+                case (_, _, true): continue
+            }
+        }
+        return await current
     }
 }

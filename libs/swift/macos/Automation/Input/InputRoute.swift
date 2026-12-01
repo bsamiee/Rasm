@@ -3,10 +3,11 @@ import AsyncAlgorithms
 import Carbon.HIToolbox
 package import CoreGraphics
 package import Encoding
+import Logging
 import Privacy
 import SPI
 import System
-import os
+import Telemetry
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -56,7 +57,7 @@ package enum InputRoute: CaseTagged, Hashable, Sendable {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let postings = Logger(subsystem: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName, category: String(describing: InputRoute.self))
+private let postings = Logger(label: String(reflecting: InputRoute.self))
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -83,7 +84,8 @@ extension InputRoute {
         let releases: Set<CGEventType> = [.leftMouseUp, .rightMouseUp, .otherMouseUp]
         let presses: Set<CGEventType> = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
         let types: Set<CGEventType> = Set(timeline.map { (_: Duration, event: CGEvent) -> CGEventType in event.type })
-        let (pointing, keyed): (Bool, Bool) = (!types.isSubset(of: keys), !types.isDisjoint(with: keys))
+        let pointing: Bool = !types.isSubset(of: keys)
+        let keyed: Bool = !types.isDisjoint(with: keys)
         let authenticated: Bool = keyed && !tapped
         let hotKeys: Result<Set<SIMD2<Int>>, ApplicationFailure> =
             if tapped, types.contains(.keyDown) {
@@ -113,7 +115,11 @@ extension InputRoute {
         }
         for (_, event) in timeline where tapped && presses.contains(event.type) {
             let at = "the \(subject) at \(Int(event.location.x)),\(Int(event.location.y))"
-            var (screen, local, window, connection, owner): (CGPoint, CGPoint, CGWindowID, Int32, pid_t) = (event.location, .zero, kCGNullWindowID, 0, 0)
+            var screen: CGPoint = event.location
+            var local: CGPoint = .zero
+            var window: CGWindowID = kCGNullWindowID
+            var connection: Int32 = 0
+            var owner: pid_t = 0
             let found: CGError = unsafe findWindowAndOwner(mainConnection(), 0, 1, 0, &screen, &local, &window, &connection)
             let owned: CGError = found == .success ? unsafe processOfConnection(connection, &owner) : found
             guard owned == .success else { throw ApplicationFailure(subject: "hit test of \(at)", reason: .windowServer(owned)) }
@@ -123,7 +129,8 @@ extension InputRoute {
             guard let described = windowDescription(of: number), !described.bounds.isEmpty else { throw ApplicationFailure(subject: "target window of the \(subject)", reason: .absent) }
             return (described.bounds.origin, described.owner)
         }
-        let (origin, receiver): (CGPoint?, pid_t) = (target?.origin, target?.owner ?? serving ?? process)
+        let origin: CGPoint? = target?.origin
+        let receiver: pid_t = target?.owner ?? serving ?? process
         let stamps: [(field: CGEventField, value: Int64)] =
             number.map { (number: CGWindowID) -> [(field: CGEventField, value: Int64)] in
                 [
@@ -141,7 +148,9 @@ extension InputRoute {
         guard unsafe (focused == nil && !authenticated) || findProcess(receiver, &serial) else {
             throw ApplicationFailure(subject: "application receiving the \(subject)", reason: .system(.noSuchProcess))
         }
-        var (receiving, reported, version): (Int32, pid_t, UInt32) = (0, 0, 0)
+        var receiving: Int32 = 0
+        var reported: pid_t = 0
+        var version: UInt32 = 0
         let joined: CGError = authenticated ? unsafe connectionOfSerial(mainConnection(), &serial, &receiving) : .success
         let versioned: CGError = authenticated && joined == .success ? unsafe processAndVersionOfConnection(receiving, &reported, &version) : joined
         guard versioned == .success else { throw ApplicationFailure(subject: "window-server version of the application receiving the \(subject)", reason: .windowServer(versioned)) }
@@ -151,7 +160,8 @@ extension InputRoute {
         let flags: [(CGKeyCode, CGEventFlags)] = Modifier.allCases.map { (modifier: Modifier) -> (CGKeyCode, CGEventFlags) in (modifier.key.code, modifier.key.flag) }
         let modifiers: [CGKeyCode: CGEventFlags] = Dictionary(uniqueKeysWithValues: flags)
         let edges: [(contact: SIMD2<Int64>, down: Bool)?] = timeline.map { (_: Duration, event: CGEvent) -> (contact: SIMD2<Int64>, down: Bool)? in
-            let (code, button): (Int64, Int64) = (event.getIntegerValueField(.keyboardEventKeycode), event.getIntegerValueField(.mouseEventButtonNumber))
+            let code: Int64 = event.getIntegerValueField(.keyboardEventKeycode)
+            let button: Int64 = event.getIntegerValueField(.mouseEventButtonNumber)
             return switch event.type {
                 case .keyDown, .keyUp: (SIMD2(0, code), event.type == .keyDown)
                 case .flagsChanged: modifiers[CGKeyCode(truncatingIfNeeded: code)].map { (flag: CGEventFlags) -> (contact: SIMD2<Int64>, down: Bool) in (SIMD2(0, code), event.flags.contains(flag)) }
@@ -174,7 +184,9 @@ extension InputRoute {
         let opened: CGError = activation.map { (record: CGEvent) -> CGError in unsafe postEventRecord(&serial, recordPointer(record)) } ?? .success
         guard opened == .success else { throw ApplicationFailure(subject: "focus record of the \(subject)", reason: .windowServer(opened)) }
         let start = clock.now
-        var (walked, resting, held): (ApplicationFailure?, CGPoint?, Set<SIMD2<Int64>>) = (nil, nil, [])
+        var walked: ApplicationFailure?
+        var resting: CGPoint?
+        var held: Set<SIMD2<Int64>> = []
         for ((offset, event), edge) in zip(timeline, edges) {
             if walked == nil {
                 do { try await clock.sleep(until: start.advanced(by: offset), tolerance: nil) } catch { walked = cancelled }
@@ -193,7 +205,12 @@ extension InputRoute {
             if !keys.contains(event.type) {
                 let local: CGPoint = origin.map { (origin: CGPoint) -> CGPoint in CGPoint(x: event.location.x - origin.x, y: event.location.y - origin.y) } ?? event.location
                 postings.debug(
-                    "\(event.type.rawValue, privacy: .public) on \(String(describing: self), privacy: .public) to process \(receiver, privacy: .public) window \(number ?? kCGNullWindowID, privacy: .public) at \(Double(event.location.x), privacy: .private),\(Double(event.location.y), privacy: .private) local \(Double(local.x), privacy: .private),\(Double(local.y), privacy: .private)"
+                    "Event posted",
+                    metadata: [
+                        "type": "\(event.type.rawValue, privacy: .public)", "route": "\(String(describing: self), privacy: .public)", "process": "\(receiver, privacy: .public)",
+                        "window": "\(number ?? kCGNullWindowID, privacy: .public)", "location": "\(Double(event.location.x), privacy: .private),\(Double(event.location.y), privacy: .private)",
+                        "local": "\(Double(local.x), privacy: .private),\(Double(local.y), privacy: .private)",
+                    ],
                 )
             }
             if tapped, releases.contains(event.type) { resting = event.location }

@@ -39,7 +39,10 @@ extension Pointer {
         let owned: Bool =
             application.isActive
             && CGEvent(source: nil).map { (event: CGEvent) -> Bool in
-                var (point, local, window, owner): (CGPoint, CGPoint, CGWindowID, Int32) = (event.location, .zero, kCGNullWindowID, 0)
+                var point: CGPoint = event.location
+                var local: CGPoint = .zero
+                var window: CGWindowID = kCGNullWindowID
+                var owner: Int32 = 0
                 let found: Bool = unsafe findWindowAndOwner(mainConnection(), 0, 1, 0, &point, &local, &window, &owner) == .success
                 return found && windows.contains { (row: InstanceState.Window) -> Bool in row.number == window }
             } ?? false
@@ -162,7 +165,14 @@ extension Pointer.Cursor.Image {
                 case .core(let type): unsafe coreCursorDataSize(connection, type, &length)
             }
         guard sized == .success, length > 0 else { return nil }
-        var (rowBytes, bounds, hotSpot, depth, components, bits, frames, duration): (Int, CGRect, CGPoint, Int, Int, Int, Int, Int) = (0, .zero, .zero, 0, 0, 0, 0, 0)
+        var rowBytes: Int = 0
+        var bounds: CGRect = .zero
+        var hotSpot: CGPoint = .zero
+        var depth: Int = 0
+        var components: Int = 0
+        var bits: Int = 0
+        var frames: Int = 0
+        var duration: Int = 0
         var data = Data(count: length)
         let read: CGError = unsafe data.withUnsafeMutableBytes { buffer in
             switch source {

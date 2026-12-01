@@ -24,7 +24,7 @@ package actor InstanceObservers {
     private var reporting: Task<Void, Never>?
     private let followers: Mutex<[UUID: AsyncStream<InstanceObserver>.Continuation]> = Mutex([:])
     private let windowServer: Result<WindowServerConnection, ApplicationFailure>
-    private let swept: ApplicationFailure?
+    private let staleTableRemoval: ApplicationFailure?
 
     package init() {
         let timed: AXError = AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Float(messagingTimeout / .seconds(1)))
@@ -36,9 +36,9 @@ package actor InstanceObservers {
             let tables: [URL] =
                 try InstanceObserver.tables.ifPresent { () throws -> [URL] in try FileManager.default.contentsOfDirectory(at: InstanceObserver.tables, includingPropertiesForKeys: nil) } ?? []
             for table in tables where ProcessInstance(rawValue: table.lastPathComponent)?.hasExited != false { try FileManager.default.removeItem(at: table) }
-            swept = nil
+            staleTableRemoval = nil
         } catch {
-            swept = ApplicationFailure(subject: InstanceObserver.tables.path(percentEncoded: false), cause: error)
+            staleTableRemoval = ApplicationFailure(subject: InstanceObserver.tables.path(percentEncoded: false), cause: error)
         }
     }
 
@@ -201,7 +201,7 @@ package actor InstanceObservers {
             }
             CFRunLoopWakeUp(CFRunLoopGetMain())
         }
-        let refused: [ApplicationFailure] = hosts.compactMap { (host: Result<AXObserver, ApplicationFailure>) -> ApplicationFailure? in host[case: \.failure] } + [swept].compactMap(\.self)
+        let refused: [ApplicationFailure] = hosts.compactMap { (host: Result<AXObserver, ApplicationFailure>) -> ApplicationFailure? in host[case: \.failure] } + [staleTableRemoval].compactMap(\.self)
         let refusals = refused.map(Result<Bool, ApplicationFailure>.failure).async
         let recounted = chain(refusals, recounts.map { () -> Result<Bool, ApplicationFailure> in .success(true) })
         let triggers = merge(recounted, relists.map { () -> Result<Bool, ApplicationFailure> in .success(false) })
@@ -253,16 +253,9 @@ package actor InstanceObservers {
         return held.map { held in
             held.listed.map { listing in
                 listing.merging(held.watched) { listed, watched in
-                    guard let activity = watched[case: \.running] else { return watched }
-                    let counted = InstanceState.Activity(
-                        status: activity.status,
-                        pendingEventAge: activity.pendingEventAge,
-                        active: activity.active,
-                        windows: activity.windows,
-                        usage: activity.usage,
-                        statusItems: listed[case: \.running]?.statusItems,
-                    )
-                    return .running(counted)
+                    guard var activity = watched[case: \.running] else { return watched }
+                    activity.statusItems = listed[case: \.running]?.statusItems
+                    return .running(activity)
                 }
             }
         }

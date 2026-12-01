@@ -366,7 +366,7 @@ extension AXUIElement {
     }
 
     func failure(_ error: AXError, reading attribute: String) -> ApplicationFailure {
-        let application: String = process.flatMap(NSRunningApplication.init(processIdentifier:))?.localizedName ?? "the application"
+        let application: String = process.flatMap(NSRunningApplication.init(processIdentifier:))?.name ?? "the application"
         return ApplicationFailure(error, subject: "\(attribute) of \(application)", process: process) {
             ApplicationFailure(subject: "\(attribute) of \(self.name)", reason: .accessibility(error))
         }

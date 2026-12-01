@@ -1,14 +1,20 @@
 import AppKit
 @unsafe @preconcurrency import ApplicationServices
 import Darwin
-import Foundation
+package import Foundation
 import SPI
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-package let privacySettings: String = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
-
 // --- [MODELS] --------------------------------------------------------------------------
+
+package enum PrivacyPane: String, Sendable {
+    case accessibility = "Privacy_Accessibility"
+    case screenCapture = "Privacy_ScreenCapture"
+    case automation = "Privacy_Automation"
+
+    private static let privacySecurity: URL? = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")
+
+    package var settings: URL? { Self.privacySecurity?.appending(queryItems: [URLQueryItem(name: rawValue, value: nil)]) }
+}
 
 package enum Grant: String, CaseIterable, Encodable, Sendable {
     case accessibility
@@ -27,16 +33,15 @@ package enum Grant: String, CaseIterable, Encodable, Sendable {
 
     package var missing: PrivacyFailure? {
         guard !isHeld(asking: false) else { return nil }
-        let (process, responsible) = (getpid(), responsiblePID(getpid()))
+        let process: pid_t = getpid()
+        let responsible: pid_t = responsiblePID(process)
         let parent: String? = NSRunningApplication(processIdentifier: responsible)?.localizedName
-        let pane: String =
+        let pane: PrivacyPane =
             switch self {
-                case .accessibility, .postEvent: "Accessibility"
-                case .screenCapture: "ScreenCapture"
+                case .accessibility, .postEvent: .accessibility
+                case .screenCapture: .screenCapture
             }
-        let settings: String = "\(privacySettings)?Privacy_\(pane)"
-        let reason: PrivacyFailure.Reason =
-            responsible == process ? .noGrant(pane: pane, settings: settings) : .parentLacksGrant(pane: pane, parent: parent, settings: settings)
+        let reason: PrivacyFailure.Reason = responsible == process ? .noGrant(settings: pane.settings) : .parentLacksGrant(parent: parent, settings: pane.settings)
         return PrivacyFailure(subject: ProcessInfo.processInfo.processName, reason: reason)
     }
 

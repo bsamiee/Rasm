@@ -44,7 +44,11 @@ package struct Program: Sendable {
 
     var signature: (requirement: Data, unique: Data) {
         get throws(LaunchdFailure) {
-            var (running, code, designated, requirement, information): (SecCode?, SecStaticCode?, SecRequirement?, CFData?, CFDictionary?) = (nil, nil, nil, nil, nil)
+            var running: SecCode?
+            var code: SecStaticCode?
+            var designated: SecRequirement?
+            var requirement: CFData?
+            var information: CFDictionary?
             let copied: OSStatus = unsafe SecCodeCopySelf([], &running)
             let located: OSStatus = running.map { (running: SecCode) -> OSStatus in unsafe SecCodeCopyStaticCode(running, [], &code) } ?? errSecSuccess
             let designatedRead: OSStatus = code.map { (code: SecStaticCode) -> OSStatus in unsafe SecCodeCopyDesignatedRequirement(code, [], &designated) } ?? errSecSuccess

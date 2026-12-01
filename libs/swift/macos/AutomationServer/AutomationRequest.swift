@@ -150,7 +150,7 @@ extension AutomationRequest {
                 }
                 let listings = await Installation.search(predicate, in: FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask)).map(Pushed.installations)
                 let instances = watches.states(of: claimed).map { states in
-                    Pushed.instances(read: EncodedResult(states.map { states in states.compactMap { instance, state in InstanceSnapshot(instance, state: state) } }))
+                    Pushed.instances(read: EncodedResult(states.map { states in states.compactMap { instance, state in try? InstanceSnapshot(instance, state: state) } }))
                 }
                 let changes = watches.events(of: claimed).compactMap { (event: Result<InstanceEvent, ApplicationFailure>) -> Pushed? in
                     switch event.map(\.isPushed) {
@@ -178,10 +178,7 @@ extension AutomationRequest {
                     case .driven: await watch.drive()
                 }
                 let usage = Result { () throws(Errno) in try ResourceUsage(of: process) }
-                guard let snapshot = InstanceSnapshot(instance, state: await watch.current, language: await watch.language, usage: usage) else {
-                    throw ApplicationFailure(subject: "process \(process.pid)", reason: instance.application.bundleURL == nil ? .noPath : .noIdentifier)
-                }
-                return .value(snapshot)
+                return try await .value(InstanceSnapshot(instance, state: watch.current, language: watch.language, usage: usage))
             case .release(let process):
                 await watches.release(process)
                 return .value(nil)
@@ -225,11 +222,6 @@ extension AutomationRequest {
                 }
                 let (outcome, frames, unrestored) = hold.value.get()
                 let acted = try outcome.get()
-                let unreleased: [ApplicationFailure] =
-                    switch hold.released {
-                        case .success: []
-                        case .failure(let failure): [failure]
-                    }
                 let copied: Result<Automation.Pasteboard, ApplicationFailure>?
                 do throws(ApplicationFailure) {
                     let read: Automation.Pasteboard? = try await Automation.Pasteboard(.general, since: changeCount, writer: process.pid)
@@ -247,7 +239,7 @@ extension AutomationRequest {
                         written: EncodedResult(written),
                         pasteboard: copied.map(EncodedResult.init),
                         frames: frames.map(EncodedResult.init),
-                        released: acted.released + [unrestored].compactMap(\.self) + unreleased,
+                        released: acted.released + [unrestored, hold.released].compactMap(\.self),
                     )
                 )
             case .activate(let process):
@@ -261,13 +253,7 @@ extension AutomationRequest {
                     excluding: { application in application.processIdentifier == process.pid },
                     { () async throws(ApplicationFailure) in try await watch.quit(mode, in: dictionary) },
                 )
-                let state: InstanceState = try hold.value.get()
-                let unreleased: ApplicationFailure? =
-                    switch hold.released {
-                        case .success: nil
-                        case .failure(let failure): failure
-                    }
-                return .value(QuitResult(state: state, released: unreleased))
+                return try .value(QuitResult(state: hold.value.get(), released: hold.released))
             case .dictionary(let url):
                 return try await .value(dictionaries.dictionary(of: Installation(at: url, matching: predicate)))
             case .execute(let process, let arguments):
@@ -282,13 +268,7 @@ extension AutomationRequest {
                         { () async throws(AggregateError<AppleEventFailure>) in try await dictionary.send(nil, arguments: arguments, target: NSAppleEventDescriptor(processIdentifier: process.pid)) },
                     )
                 }
-                let reply: AppleEventValue = try hold.value.get()
-                let unreleased: ApplicationFailure? =
-                    switch hold.released {
-                        case .success: nil
-                        case .failure(let failure): failure
-                    }
-                return .value(ExecuteResult(reply: reply, written: EncodedResult(written), released: unreleased))
+                return try .value(ExecuteResult(reply: hold.value.get(), written: EncodedResult(written), released: hold.released))
             case .capture(let process, let source, let longestSide, .still(let marks)):
                 let instance = try await watches.instance(process, matching: matching)
                 try LoginSession.require("Capture")

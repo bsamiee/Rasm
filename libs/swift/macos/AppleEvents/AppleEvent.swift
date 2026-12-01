@@ -31,9 +31,14 @@ extension NSAppleEventDescriptor {
         let (replies, answer) = AsyncStream<Result<Value, AppleEventFailure>>.makeStream()
         Task(executorPreference: appleEventQueue) { [event] in
             let options: SendOptions = [.waitForReply, .neverInteract, SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))]
-            let (reply, thrown): (NSAppleEventDescriptor?, OSStatus?)
-            do { (reply, thrown) = (try event.sendEvent(options: options, timeout: deadline.map { deadline in (deadline / .seconds(1)).magnitude } ?? NSAppleEventTimeOutDefault), nil) } catch {
-                (reply, thrown) = (nil, OSStatus(truncatingIfNeeded: (error as NSError).code))
+            let reply: NSAppleEventDescriptor?
+            let thrown: OSStatus?
+            do {
+                reply = try event.sendEvent(options: options, timeout: deadline.map { deadline in (deadline / .seconds(1)).magnitude } ?? NSAppleEventTimeOutDefault)
+                thrown = nil
+            } catch {
+                reply = nil
+                thrown = OSStatus(truncatingIfNeeded: (error as NSError).code)
             }
             let status = thrown ?? reply?.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? noErr
             let decided: OSStatus =
@@ -54,7 +59,7 @@ extension NSAppleEventDescriptor {
                     switch (thrown, status) {
                         case (_, let code) where unconsented.contains(code):
                             let consent = AppleEventFailure.Status(decided == OSStatus(errAEEventWouldRequireUserConsent) ? decided : code)
-                            throw AppleEventFailure(subject: subject, reason: .unconsented(consent, settings: "\(privacySettings)?Privacy_Automation"))
+                            throw AppleEventFailure(subject: subject, reason: .unconsented(consent, settings: PrivacyPane.automation.settings))
                         case (_, let code) where undelivered.contains(code): throw AppleEventFailure(subject: subject, reason: .undelivered(AppleEventFailure.Status(code)))
                         case (.some, let code) where unanswered.contains(code): throw AppleEventFailure(subject: subject, reason: .unanswered(AppleEventFailure.Status(code)))
                         case (_, let code) where code != noErr: throw AppleEventFailure(subject: subject, reason: .replied(AppleEventFailure.Status(code), message: message, offending: offending))

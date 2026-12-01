@@ -32,9 +32,9 @@ package enum InstanceState: CaseTagged, Equatable, Sendable {
         let status: Status
         let pendingEventAge: Duration?
         let active: Bool
-        let windows: [Window]
+        var windows: [Window]
         let usage: Result<ResourceUsage.Interval, Errno>?
-        let statusItems: Result<Int, ApplicationFailure>?
+        var statusItems: Result<Int, ApplicationFailure>?
 
         var asking: [Window] { windows.filter(\.asking) }
     }
@@ -186,8 +186,11 @@ extension InstanceState.Window {
 
     func described(by container: Container?, blocking: Bool) -> Self {
         var described = self
-        (described.container, described.kind, described.document) = (container?.ref, container?.kind, container?.document)
-        (described.asking, described.presented) = (container?.asking ?? blocking, container != nil || onScreen)
+        described.container = container?.ref
+        described.kind = container?.kind
+        described.document = container?.document
+        described.asking = container?.asking ?? blocking
+        described.presented = container != nil || onScreen
         return described
     }
 }
@@ -264,7 +267,7 @@ extension Instance {
     func lifetime(clock: some Clock<Duration> & Sendable) -> some AsyncSequence<InstanceState, Never> & Sendable {
         let (ended, ending) = AsyncStream<ProcessExit?>.makeStream()
         let (terminated, terminating) = AsyncStream<InstanceState?>.makeStream()
-        let subject: String = "Exit events of \(application.localizedName ?? application.bundleIdentifier ?? "the application")"
+        let subject: String = "Exit events of \(application.name)"
         let cut = process.exits().map { (exit: Result<ProcessExit, Errno>) -> InstanceState? in
             guard case .failure(let error) = exit else {
                 ending.yield(exit[case: \.success])
