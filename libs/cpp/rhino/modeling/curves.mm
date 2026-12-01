@@ -40,10 +40,10 @@ auto offset_normal(const ON_Surface& surface, const ON_NurbsCurve& curve, const 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 extern "C" RasmRhinoStatus
-rasm_rhino_modeling_radius_spline_make(RasmRhinoInterval domain, const RasmRhinoRadiusSplineData* _Nullable data, size_t count, RasmRhinoCurveForm form, void* _Nullable* _Nonnull spline) noexcept {
-    return status_of(build_from(std::bind_front(make_radius_spline, std::bit_cast<ON_Interval>(domain)), elements_of(data, count), boolean_of<RasmRhinoCurveFormOpen, RasmRhinoCurveFormClosed>(form))
-                         .and_then(std::identity{}),
-                     *spline);
+rasm_rhino_modeling_radius_spline_make(RasmRhinoInterval domain, const RasmRhinoRadiusSplineData* _Nullable data, size_t count, uint8_t closed, void* _Nullable* _Nonnull spline) noexcept {
+    return status_of(
+        elements_of(data, count).and_then([&domain, closed](std::span<const RasmRhinoRadiusSplineData> rows) { return make_radius_spline(std::bit_cast<ON_Interval>(domain), rows, closed != 0U); }),
+        *spline);
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_modeling_curve_offset_normal(const void* _Nonnull surface, const void* _Nonnull curve, const void* _Nonnull heights, void* _Nullable* _Nonnull offset) noexcept {
