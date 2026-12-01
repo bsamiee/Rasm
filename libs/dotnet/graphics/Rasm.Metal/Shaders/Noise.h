@@ -1,7 +1,7 @@
 #pragma once
 
+#include <GradientNoise.h>
 #include <Hash.h>
-#include <Lattice.h>
 #include <ShaderTypes.h>
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -145,7 +145,7 @@ inline auto gradient_slope(const int rank, const uint word, const float4 offset)
                        : bit_flipped(h, 1u, h < 24u ? offset.x : offset.y) + bit_flipped(h, 2u, h < 16u ? offset.y : offset.z) + bit_flipped(h, 4u, h < 8u ? offset.z : offset.w);
 }
 
-inline auto lattice_scale(const int rank) -> float { return rank == 1 ? LatticeScaleOne : rank == 2 ? LatticeScaleTwo : rank == 3 ? LatticeScaleThree : LatticeScaleFour; }
+inline auto gradient_scale(const int rank) -> float { return rank == 1 ? GradientScaleOne : rank == 2 ? GradientScaleTwo : rank == 3 ? GradientScaleThree : GradientScaleFour; }
 
 inline constexpr auto gradient_repeat() -> float { return 100000.0f; }
 
@@ -161,7 +161,7 @@ inline auto gradient_noise(const int rank, const float4 point, const uint field)
         const float4 weights = metal::select(1.0f - fade, fade, corner > 0.0f);
         level += weights.x * weights.y * weights.z * weights.w * gradient_slope(rank, hashed(lattice.Cell + int4(corner), field).x, lattice.Local - corner);
     }
-    return lattice_scale(rank) * level;
+    return gradient_scale(rank) * level;
 }
 
 inline auto noise_distorted(const int rank, const float4 point, const float distortion, const uint field) -> float4 {
