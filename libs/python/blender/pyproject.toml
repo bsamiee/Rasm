@@ -42,6 +42,10 @@ dev     = [
     "ty",                        # Type checker of every member
     "vulture",                   # Private functions, classes, methods, and attributes nothing reads
 
+    # --- [DEBUGGING]
+
+    "debugpy",                   # Debug adapter derang runs under the program's own 3.13 interpreter, so its compiled tracer matches Blender's Python
+
     # --- [STUBS]
 
     "fake-bpy-module-latest",    # Stubs for bpy, bmesh, mathutils, and gpu

@@ -23,7 +23,7 @@ dev  = [
 
     # --- [DEBUGGING]
 
-    "debugpy",               # Debug server a workspace program starts through `debugpy.listen`, the address a debugger attaches to
+    "debugpy",               # Debug adapter derang runs under the program's own interpreter, so its compiled tracer matches that Python, and the server `debugpy.listen` starts
 
     # --- [STUBS]
 
