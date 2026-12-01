@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <memory>
 #include <variant>
@@ -23,14 +22,9 @@ struct Bitmap {
     CRhinoCacheHandle cache;
 };
 
-struct Raster {
-    std::uint32_t dpi;
-    std::unique_ptr<CRhinoDib> dib;
-};
-
 struct Svg {
     ON_wString text;
-    std::vector<Raster> rasters;
+    std::vector<std::unique_ptr<CRhinoDib>> rasters;
 };
 
 using Image = std::variant<Bitmap, Svg>;
