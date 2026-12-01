@@ -76,14 +76,12 @@ public sealed record CageDefinition(Seq<Point3d> Corners, CageDirection R, CageD
     [SupportedOSPlatform("macos27.0")]
     public unsafe IO<MorphControl> ToMorphControl(Seq<CageLocalizer> localizers) =>
         from face in IO.lift(Lower)
-        from address in Native.Call<nint>(this, (_, made) => {
+        from control in Native.Made<MorphControl>(this, (_, made) => {
             RasmRhinoLocalizer[] rows = [.. localizers.Map(static localizer => localizer.Face)];
             fixed (RasmRhinoLocalizer* first = rows) {
                 return NativeMethods.rasm_rhino_document_cage_control_create(face, first, (nuint)rows.Length, (void**)made);
             }
         })
-        from made in Products.Of(() => Interop.CreateFromNativePointer(address))
-        from control in IO.lift(Conversions.Cast<MorphControl>(made))
         select control;
 
     // --- [FACE]

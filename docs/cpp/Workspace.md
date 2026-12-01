@@ -187,7 +187,8 @@ Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.cspro
 - `NativeSession` is the `SafeHandle` that `Session` disposes on Rhino's UI thread
 - `NativeSession.Call` holds its session through `DangerousAddRef`, which alone tells a closed session, and answers `Missing` for one
 - `ToFin` maps each status onto the `RhinoReason` of the same name, beside the subject its caller passes
-- `Native.Call`, `Native.Find`, and `Native.Acquire` run each native call on Rhino's UI thread through `.OnUiThread()`
+- `Native.Call`, `Native.Find`, `Native.Made`, and `Native.Acquire` run each native call on Rhino's UI thread through `.OnUiThread()`
+- `Native.Made` adopts the geometry an entry writes inside its call's answer, so no pointer leaves that call unowned
 - `Native.Acquire` holds each engine as a scoped resource whose release calls `rasm_rhino_release` on its issuing session, taking `Missing` as an engine Rhino destroyed
 - `Native.Register` passes its context to a registering entry and holds the engine through `Native.Acquire`
 - `Native.Dispatch` and `Native.Released` each run in one `Session.Run`, and `Dispatch` answers `Declined` where its handler fails

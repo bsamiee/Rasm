@@ -89,6 +89,13 @@ internal static unsafe class Native {
         }));
 
     [SupportedOSPlatform("macos27.0")]
+    public static IO<T> Made<T>(object subject, Entry<nint> entry, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : GeometryBase =>
+        IO.lift(static () => Session.Native)
+            .Bind(session => session.Call(entry, (status, address) => status.ToFin(subject, address).Map(Interop.CreateFromNativePointer)))
+            .Bind(made => Products.Of(() => made, member, line))
+            .Bind(held => IO.lift(Conversions.Cast<T>(held, subject)));
+
+    [SupportedOSPlatform("macos27.0")]
     public static IO<RasmRhinoHandle> Acquire(object subject, Entry<RasmRhinoHandle> add) =>
         IO.lift(static () => Session.Native).Bind(session => Products.Acquired(
             session.Call(add, (status, handle) => status.ToFin(subject, handle)),
