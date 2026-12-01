@@ -3,12 +3,12 @@ amends "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.
 import "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Builtins.pkl"
 import "pkl:platform"
 
-// --- [SETTINGS] -------------------------------------------------------------------------
+// --- [SETTINGS] ------------------------------------------------------------------------
 
 fail_fast = false
 recheck_after_fix = true
 
-// --- [STEPS] ----------------------------------------------------------------------------
+// --- [STEPS] ---------------------------------------------------------------------------
 
 steps {
   // --- [CROSS_PLATFORM]
@@ -57,7 +57,8 @@ steps {
     }
   }
   ["editorconfig-checker"] = (Builtins.editorconfig_checker) {
-    glob = "**/*.{csproj,fsproj,vbproj,props,targets,slnx,pkl,plist,entitlements}"
+    glob =
+      "**/*.{csproj,fsproj,vbproj,props,targets,slnx,pkl,plist,entitlements,globalconfig,xcconfig}"
     local checker = List("editorconfig-checker", "-format", "gcc", "-no-color")
     check { command { argv = checker + List("{{files}}") } }
     fix { command { argv = checker + List("-fix", "{{files}}") } }
@@ -242,7 +243,7 @@ steps {
   }
 }
 
-// --- [HOOKS] ----------------------------------------------------------------------------
+// --- [HOOKS] ---------------------------------------------------------------------------
 
 hooks {
   ["commit-msg"] {
