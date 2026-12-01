@@ -35,7 +35,22 @@ public sealed partial class Pose {
         Fault.Unless(Vector2.AllWhereAllBitsSet(Vector2.GreaterThan(scale, Vector2.Zero) & Vector2.LessThan(Vector2.Abs(skew), new Vector2(float.Pi / 2f))), ImagingReason.Range, (scale, skew)).Map(_ => new Pose(offset, rotation, scale, skew, pivot));
 }
 
-public sealed record PoseShake(float Time, float Shutter, float Rate, Vector2 Amplitude, float Rotation, float Zoom, Octaves Octaves, HashSeed Seed);
+[ComplexValueObject(SkipFactoryMethods = true)]
+public sealed partial class PoseShake {
+    public float Rate { get; }
+    public Vector2 Amplitude { get; }
+    public float Rotation { get; }
+    public float Zoom { get; }
+    public Octaves Octaves { get; }
+    public HashSeed Seed { get; }
+
+    public static Fin<PoseShake> Validated(float rate, Vector2 amplitude, float rotation, float zoom, Octaves octaves, HashSeed seed) =>
+        Fault.Unless(
+                Seq(rate, rotation, octaves.Detail, octaves.Roughness, octaves.Lacunarity).ForAll(float.IsFinite) && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(amplitude))
+                && zoom > 0f && float.IsNormal(zoom),
+                ImagingReason.Range, (rate, amplitude, rotation, zoom, octaves))
+            .Map(_ => new PoseShake(rate, amplitude, rotation, zoom, octaves, seed));
+}
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Displacement {
@@ -66,7 +81,7 @@ public abstract partial record Displacement {
             Fault.Unless(count >= 1, ImagingReason.Range, count).Map(_ => new Wave(profile, count, wavelength, amplitude, amount, direction, spread, shift, rings, seed));
     }
 
-    public sealed record Turbulence(NoiseSource Source, Vector2 Amount, float Depth, HashSeed Seed) : Displacement;
+    public sealed record Turbulence(NoiseSource Source, Vector2 Amount, float Time, HashSeed Seed) : Displacement;
 
     public sealed record Kaleidoscope : Displacement {
         private Kaleidoscope(int count, float rotation, float zoom) => (Count, Rotation, Zoom) = (count, rotation, zoom);
@@ -92,18 +107,15 @@ public abstract partial record CoordinateMap {
 
     // --- [INTEGRATION]
 
-    public static Seq<WarpSample> Integrated(GaussLegendreRule rule, params ReadOnlySpan<Func<double, WarpSample>> paths) =>
-        toSeq(
-            from path in paths.ToArray()
-            from step in Enumerable.Range(0, rule.Order)
-            let sample = path(rule.GetAbscissa(step))
-            select new WarpSample(sample.Map, sample.Gains * (float)rule.GetWeight(step)));
+    public static Seq<WarpSample> Integrated(GaussLegendreRule rule, Func<double, WarpSample> path) =>
+        toSeq(Range(0, rule.Order)).Map(step => path(rule.GetAbscissa(step)) switch { var sample => sample with { Gains = sample.Gains * (float)rule.GetWeight(step) } });
 
-    public static Seq<WarpSample> Dispersed(GaussLegendreRule rule, LensDistortion lens, double dispersion, Func<LensDistortion, CoordinateMap> map) =>
-        Integrated(
-            rule,
-            t => new WarpSample(map(new LensDistortion(lens.K1 + double.Lerp(-dispersion / 4d, 0d, t), lens.K2, lens.P1, lens.P2, lens.K3)), new Vector4((float)(1d - t), (float)t, 0f, 1f)),
-            t => new WarpSample(map(new LensDistortion(lens.K1 + double.Lerp(0d, dispersion / 4d, t), lens.K2, lens.P1, lens.P2, lens.K3)), new Vector4(0f, (float)(1d - t), (float)t, 1f)));
+    public static Fin<Seq<WarpSample>> Dispersed(GaussLegendreRule rule, LensDistortion lens, double dispersion, Func<LensDistortion, CoordinateMap> map) =>
+        Seq(new GaussLegendreRule(-1d, 0d, rule.Order), new GaussLegendreRule(0d, 1d, rule.Order))
+            .Bind(static panel => toSeq(Range(0, panel.Order)).Map(step => (Shift: panel.GetAbscissa(step), Weight: panel.GetWeight(step))))
+            .Traverse(node => LensDistortion.Validated(lens.K1 + (node.Shift * dispersion / 4d), lens.K2, lens.P1, lens.P2, lens.K3).Map(shifted => new WarpSample(
+                map(shifted), Vector4.Max(Vector4.Zero, new Vector4((float)-node.Shift, (float)(1d - double.Abs(node.Shift)), (float)node.Shift, 1f)) * (float)node.Weight)))
+            .As();
 
     // --- [CASES]
 
@@ -123,17 +135,18 @@ public abstract partial record CoordinateMap {
     }
 
     public sealed record Reprojection(Projection Output, Projection Input, Quaternion Turn, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap) : CoordinateMap(Sampling, Wrap) {
-        public static Option<Reprojection> Panorama(Camera camera, Func<Projection.Rectilinear, Projection> output, PanoramaView view, Sampling sampling, (WrapMode Across, WrapMode Down) wrap) =>
-            from rendering in camera.Lens is Projection.Rectilinear rectilinear ? Some(rectilinear) : None
-            let projection = output(rendering)
-            let up = Vector3.Transform(Vector3.UnitZ, Quaternion.Conjugate(camera.Orientation))
-            let level = Quaternion.CreateFromYawPitchRoll(0f, float.Atan2(-up.Z, float.Hypot(up.X, up.Y)), float.Atan2(up.X, up.Y))
-            select new Reprojection(projection, rendering, Quaternion.Conjugate(projection.Upright ? view.Rotation * level : view.Rotation), sampling, wrap);
+        public static Reprojection Panorama(Camera camera, Projection output, PanoramaView view, Sampling sampling, (WrapMode Across, WrapMode Down) wrap) =>
+            Vector3.Transform(Vector3.UnitZ, Quaternion.Conjugate(camera.Orientation)) switch {
+                var up => new Reprojection(
+                    output, camera.Lens,
+                    Quaternion.Conjugate(output.Upright ? view.Rotation * Quaternion.CreateFromYawPitchRoll(0f, float.Atan2(-up.Z, float.Hypot(up.X, up.Y)), float.Atan2(up.X, up.Y)) : view.Rotation),
+                    sampling, wrap),
+            };
     }
 
     public sealed record Displacement(Warping.Displacement Field, Vector2 Center, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap) : CoordinateMap(Sampling, Wrap);
 
     public sealed record Polar(bool Inverse, Vector2 Center, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap) : CoordinateMap(Sampling, Wrap);
 
-    public sealed record Shaken(Pose Motion, Matrix3x2 Placed, PoseShake Shake, float Share, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap) : CoordinateMap(Sampling, Wrap);
+    public sealed record Shaken(PoseShake Shake, float Time, Matrix3x2 Motion, Matrix3x2 Placed, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap) : CoordinateMap(Sampling, Wrap);
 }

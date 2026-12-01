@@ -77,16 +77,18 @@ public sealed partial class VoronoiNoise {
     public float Randomness { get; }
     public float Smoothness { get; }
 
-    public static Fin<VoronoiNoise> Validated(NoiseDimensions dimensions, Octaves octaves, VoronoiFeature feature, float exponent, float randomness, float smoothness) =>
-        TryCreate(dimensions, octaves, feature, exponent, randomness, smoothness, out VoronoiNoise? noise, out Fault<ImagingReason>? fault) ? noise : fault;
-
     static partial void ValidateFactoryArguments(
-        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness) =>
-        validationError = feature != VoronoiFeature.NSphereRadius && octaves is { Lacunarity: 0f, Detail: > 0f, Roughness: > 0f } ? Fault.Of(ImagingReason.Degenerate, octaves) : null;
+        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness) {
+        bool spaced = randomness is not -1f && octaves is not { Lacunarity: 0f, Detail: > 0f, Roughness: > 0f };
+        bool averaged = spaced && octaves.Detail > -1f && exponent > 0f;
+        validationError = float.IsFinite(octaves.Detail) && float.IsFinite(octaves.Roughness) && float.IsFinite(octaves.Lacunarity) && float.IsFinite(randomness) && float.IsFinite(smoothness)
+            && !float.IsNaN(exponent) && feature.Map(f1: averaged, f2: averaged, distanceToEdge: spaced, nSphereRadius: true)
+                ? null
+                : Fault.Of(ImagingReason.Degenerate, (feature, octaves, exponent, randomness, smoothness));
+    }
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-[JsonPolymorphic]
 [JsonDerivedType(typeof(Perlin), nameof(Perlin))]
 [JsonDerivedType(typeof(Voronoi), nameof(Voronoi))]
 [JsonDerivedType(typeof(Gabor), nameof(Gabor))]
@@ -103,13 +105,9 @@ public abstract partial record NoiseBasis {
         public static Voronoi Default { get; } = new(VoronoiNoise.Create(NoiseDimensions.Three, Perlin.Default.Octaves, VoronoiFeature.F1, 2f, 1f, 0f));
     }
 
-    public sealed record Gabor(NoiseDimensions Dimensions, float Frequency, float Anisotropy, Angle Orientation) : NoiseBasis {
-        public static Gabor Default { get; } = new(NoiseDimensions.Three, 2f, 1f, Angle.FromDegrees(45d));
-    }
+    public sealed record Gabor(NoiseDimensions Dimensions, float Frequency, float Anisotropy, Angle Orientation) : NoiseBasis;
 
-    public sealed record Magic(MagicNoise Noise) : NoiseBasis {
-        public static Magic Default { get; } = new(MagicNoise.Create(2, 0f));
-    }
+    public sealed record Magic(MagicNoise Noise) : NoiseBasis;
 
     public sealed record Wave(NoiseDimensions Dimensions, Octaves Octaves, float Distortion, WaveForm Form, WaveProfile Profile, Angle Phase, float DetailScale) : NoiseBasis {
         public static Wave Default { get; } = new(NoiseDimensions.Three, Perlin.Default.Octaves, 0f, WaveForm.Bands, WaveProfile.Sine, Angle.Zero, 1f);
@@ -128,13 +126,11 @@ public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, Short
 public abstract partial record ProceduralField {
     public sealed record Normals(HashSeed Seed, Option<int> Lines) : ProceduralField;
 
-    public sealed record Tiled(PixelPass Tile, Option<HashSeed> Seed) : ProceduralField;
+    public sealed record Tiled(PixelPass Tile, Matrix3x2 Frame, Option<HashSeed> Seed) : ProceduralField;
 
     public sealed record Spectral(double Exponent, double Scale, double Density, HashSeed Seed) : ProceduralField;
 
     public sealed record Distance(DistanceField Field, Matrix3x2 Frame) : ProceduralField;
-
-    public sealed record Coverage(DistanceField Field, Matrix3x2 Frame, float Growth, float Band) : ProceduralField;
 
     public sealed record Focus(DistanceField Region, Matrix3x2 Frame, float Feather, int Power, float Cap) : ProceduralField;
 
@@ -152,7 +148,11 @@ public abstract partial record ProceduralField {
         public static Fin<Glyphs> Validated(string characters, GlyphFont font, double cell) {
             StringInfo text = new(characters);
             Seq<string> glyphs = toSeq(Enumerable.Range(0, text.LengthInTextElements).Select(element => text.SubstringByTextElements(element, 1)));
-            return Fault.Unless(!glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count, ImagingReason.Range, characters).Map(_ => new Glyphs(characters, font, cell));
+            return Fault.Unless(
+                    !glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count
+                    && glyphs.ForAll(static glyph => char.GetUnicodeCategory(glyph, 0) is not (UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)),
+                    ImagingReason.Range, characters)
+                .Map(_ => new Glyphs(characters, font, cell));
         }
     }
 
