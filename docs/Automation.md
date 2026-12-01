@@ -135,7 +135,7 @@ Handles keep each agent's state apart:
 - Handles hold the target, the attached applications, interface reads, waiting notices, and band rows
 - Server restarts keep the target, the attached applications, waiting notices, and band rows, and drop interface reads
 - Attached instances that exit while the server restarts report their exit once it is back
-- Handles risman binds hold a lease until risman releases them, and other handles expire after one idle hour (`retention` setting)
+- Handles live while a poll or tool call holds them and expire one idle hour after the last (`retention` setting), so a crashed session's handle goes
 - Calls answer early with `early: call <n> <tool> keeps running` past the `answer-within` setting, or once the application asks, hangs, or exits, and their result arrives later as a notice
 - Results lead with the notices that arrived since the last call
 
