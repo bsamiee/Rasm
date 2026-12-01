@@ -14,7 +14,6 @@
 #include <ranges>
 #include <span>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "rhino/display/drawing.h"
@@ -25,10 +24,6 @@
 namespace rasm::rhino::display {
 
 namespace {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-using RailCurve = std::variant<std::unique_ptr<ON_Curve>, std::reference_wrapper<const ON_Curve>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -50,7 +45,8 @@ struct View {
 };
 
 struct Track {
-    RailCurve curve;
+    std::unique_ptr<ON_Curve> built;
+    std::reference_wrapper<const ON_Curve> curve;
     ON_Interval scale;
     double start;
     bool by_length;
@@ -169,56 +165,46 @@ auto digest_of(const ON_SHA1& sha1) -> std::uint64_t {
 
 // --- [TRACKS]
 
-auto curve_in(const RailCurve& curve [[clang::lifetimebound]]) -> const ON_Curve& {
-    return curve.visit(Overloaded{
-        [](const std::unique_ptr<ON_Curve>& owned) -> const ON_Curve& { return *owned; },
-        [](std::reference_wrapper<const ON_Curve> held) -> const ON_Curve& { return held.get(); },
-    });
-}
-
-auto rail_curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRail& rail) -> std::optional<RailCurve> {
-    if (rail.places.count >= 6U) {
-        std::unique_ptr<ON_Curve> owned = curve_of(list, evaluation, part, rail.places, rail.degree, 0U);
-        return owned == nullptr ? std::nullopt : std::optional<RailCurve>{std::move(owned)};
+auto track_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRail& rail) -> std::optional<Track> {
+    std::unique_ptr<ON_Curve> built = rail.places.count != 0U ? curve_of(list, evaluation, part, rail.places, rail.degree, 0U) : nullptr;
+    const ON_Curve* const curve = rail.places.count != 0U ? built.get() : ON_Curve::Cast(list.rows.geometries[rail.geometry].get());
+    if (curve == nullptr) {
+        return std::nullopt;
     }
-    const ON_Curve* const held = ON_Curve::Cast(list.rows.geometries[rail.geometry].get());
-    return held == nullptr ? std::nullopt : std::optional<RailCurve>{std::cref(*held)};
-}
-
-auto track_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRail& rail, double from, double to) -> std::optional<Track> {
+    const double from = evaluate(list, evaluation, part, rail.from);
+    const double to = evaluate(list, evaluation, part, rail.to);
     const bool logarithmic = has_flag(rail.flags, RasmRhinoRailFlagBitsLogarithmic);
-    return rail_curve_of(list, evaluation, part, rail).transform([&](RailCurve curve) {
-        const bool closed = curve_in(curve).IsClosed();
-        return Track{
-            .curve = std::move(curve),
-            .scale = logarithmic ? ON_Interval{std::log(from), std::log(to)} : ON_Interval{from, to},
-            .start = from,
-            .by_length = has_flag(rail.flags, RasmRhinoRailFlagBitsByLength),
-            .logarithmic = logarithmic,
-            .closed = closed,
-        };
-    });
+    return Track{
+        .built = std::move(built),
+        .curve = *curve,
+        .scale = logarithmic ? ON_Interval{std::log(from), std::log(to)} : ON_Interval{from, to},
+        .start = from,
+        .by_length = has_flag(rail.flags, RasmRhinoRailFlagBitsByLength),
+        .logarithmic = logarithmic,
+        .closed = curve->IsClosed(),
+    };
 }
 
 auto raw_of(const Track& track, double value) -> double { return track.scale.NormalizedParameterAt(track.logarithmic ? std::log(value) : value); }
 
 auto normalized_of(const Track& track, double value) -> double {
     const double raw = raw_of(track, value);
-    return !ON_IsValid(raw) || !std::isfinite(raw) ? ON_DBL_QNAN : track.closed ? raw - std::floor(raw) : std::clamp(raw, 0.0, 1.0);
+    return !ON_IsValid(raw) ? ON_DBL_QNAN : track.closed ? raw - std::floor(raw) : std::clamp(raw, 0.0, 1.0);
 }
 
 auto within_turn(const Track& track, double first, double value) -> bool { return !track.closed || std::fabs(raw_of(track, value) - raw_of(track, first)) < 1.0 - ON_SQRT_EPSILON; }
 
-auto parameters_at(const Track& track, std::span<const double> normalized) -> std::vector<double> {
-    const ON_Curve& curve = curve_in(track.curve);
+auto parameters_of(const Track& track, std::span<const double> values) -> std::vector<double> {
+    const ON_Curve& curve = track.curve.get();
     const ON_Interval domain = curve.Domain();
+    const std::vector<double> normalized = values | std::views::transform([&track](double value) { return normalized_of(track, value); }) | std::ranges::to<std::vector>();
     if (!track.by_length) {
         return normalized | std::views::transform([&domain](double fraction) { return std::isfinite(fraction) ? domain.ParameterAt(fraction) : ON_DBL_QNAN; }) | std::ranges::to<std::vector>();
     }
     std::vector<std::size_t> order =
-        std::views::indices(normalized.size()) | std::views::filter([normalized](std::size_t index) { return std::isfinite(normalized[index]); }) | std::ranges::to<std::vector>();
-    std::ranges::sort(order, {}, [normalized](std::size_t index) { return normalized[index]; });
-    const std::vector<double> lengths = order | std::views::transform([normalized](std::size_t index) { return normalized[index]; }) | std::ranges::to<std::vector>();
+        std::views::indices(normalized.size()) | std::views::filter([&normalized](std::size_t index) { return std::isfinite(normalized[index]); }) | std::ranges::to<std::vector>();
+    std::ranges::sort(order, {}, [&normalized](std::size_t index) { return normalized[index]; });
+    const std::vector<double> lengths = order | std::views::transform([&normalized](std::size_t index) { return normalized[index]; }) | std::ranges::to<std::vector>();
     std::vector<double> found(order.size(), ON_DBL_QNAN);
     std::vector<double> parameters(normalized.size(), ON_DBL_QNAN);
     if (!order.empty() && curve.GetNormalizedArcLengthPoints(static_cast<int>(order.size()), lengths.data(), found.data())) {
@@ -229,13 +215,8 @@ auto parameters_at(const Track& track, std::span<const double> normalized) -> st
     return parameters;
 }
 
-auto parameters_of(const Track& track, std::span<const double> values) -> std::vector<double> {
-    const std::vector<double> normalized = values | std::views::transform([&track](double value) { return normalized_of(track, value); }) | std::ranges::to<std::vector>();
-    return parameters_at(track, normalized);
-}
-
 auto points_at(const Track& track, std::span<const double> parameters) -> std::vector<ON_3dPoint> {
-    const ON_Curve& curve = curve_in(track.curve);
+    const ON_Curve& curve = track.curve.get();
     return parameters | std::views::transform([&curve](double parameter) { return std::isfinite(parameter) ? curve.PointAt(parameter) : ON_3dPoint::UnsetPoint; }) | std::ranges::to<std::vector>();
 }
 
@@ -464,7 +445,7 @@ auto facing_of(const Ruling& ruling, double parameter, const ON_3dVector& tangen
     return ruling.plane                                                      ? direction_of(ON_CrossProduct(ruling.plane->zaxis, tangent))
            : has_flag(ruling.ruler.flags, RasmRhinoRulerFlagBitsFacesNormal) ? [&] {
                  ON_Plane frame;
-                 return curve_in(ruling.track.curve).FrameAt(parameter, frame) ? direction_of(frame.yaxis) : ON_3dVector::ZeroVector;
+                 return ruling.track.curve.get().FrameAt(parameter, frame) ? direction_of(frame.yaxis) : ON_3dVector::ZeroVector;
              }()
                                                                              : ON_3dVector::ZeroVector;
 }
@@ -472,7 +453,7 @@ auto facing_of(const Ruling& ruling, double parameter, const ON_3dVector& tangen
 auto across_of(const Ruling& ruling, double parameter) -> std::optional<Across> {
     ON_3dPoint point;
     ON_3dVector tangent;
-    if (!std::isfinite(parameter) || !curve_in(ruling.track.curve).EvTangent(parameter, point, tangent)) {
+    if (!std::isfinite(parameter) || !ruling.track.curve.get().EvTangent(parameter, point, tangent)) {
         return std::nullopt;
     }
     return screen_of(ruling.view, point).and_then([&](const ON_3dPoint& screen) {
@@ -616,11 +597,10 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     const std::span<const RasmRhinoGraduation> graduations = std::span{list.rows.graduations}.subspan(ruler.graduations.first, ruler.graduations.count);
     const auto marks_in = [&scalars](const RasmRhinoGraduation& graduation) { return scalars(graduation.marks); };
     const RasmRhinoStyle& lettering = style_of(list, evaluation, ruler.label_style);
-    const double from = value(rail.from);
-    const double to = value(rail.to);
     const double drawn_from = value(ruler.drawn_from);
     const double drawn_to = value(ruler.drawn_to);
-    const std::array<double, 5> read{from, to, drawn_from, drawn_to, value(std::span{lettering.states}[static_cast<std::size_t>(evaluation.placements[part].state)].font_size) * view.dpi};
+    const std::array<double, 5> read{
+        value(rail.from), value(rail.to), drawn_from, drawn_to, value(std::span{lettering.states}[static_cast<std::size_t>(evaluation.placements[part].state)].font_size) * view.dpi};
     const CRhinoDoc* const source = pipeline.GeometrySource();
     ON_SHA1 sha1;
     sha1.AccumulateUnsigned64(list.revision);
@@ -642,7 +622,7 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     marks.labels.clear();
     marks.values.clear();
     marks.digest = digest;
-    const std::optional<Track> track = track_of(list, evaluation, part, rail, from, to);
+    const std::optional<Track> track = track_of(list, evaluation, part, rail);
     const ON_Interval drawn{std::min(drawn_from, drawn_to), std::max(drawn_from, drawn_to)};
     const std::vector<double> chord_values = std::views::indices(cull_chords + 1U)
                                              | std::views::transform([&drawn](std::size_t chord) { return drawn.ParameterAt(static_cast<double>(chord) / static_cast<double>(cull_chords)); })
@@ -838,10 +818,10 @@ auto glyphs_of(const ON_wString& text, const ON_Font& font, double scale, double
 
 auto sample(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRail& rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents)
     -> void {
-    const std::optional<Track> track = track_of(list, evaluation, part, rail, evaluate(list, evaluation, part, rail.from), evaluate(list, evaluation, part, rail.to));
+    const std::optional<Track> track = track_of(list, evaluation, part, rail);
     const std::vector<double> parameters = track ? parameters_of(*track, values) : std::vector<double>(values.size(), ON_DBL_QNAN);
     for (auto&& [parameter, point, tangent] : std::views::zip(parameters, points, tangents)) {
-        const bool evaluated = track && std::isfinite(parameter) && curve_in(track->curve).EvTangent(parameter, point, tangent);
+        const bool evaluated = track && std::isfinite(parameter) && track->curve.get().EvTangent(parameter, point, tangent);
         point = evaluated ? point : ON_3dPoint::UnsetPoint;
         tangent = evaluated ? tangent : ON_3dVector::ZeroVector;
     }
