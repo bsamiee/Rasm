@@ -126,14 +126,14 @@ constexpr auto boolean_of(decltype(False) value) noexcept -> std::expected<bool,
 
 template <auto... Flags>
     requires(sizeof...(Flags) != 0 && std::is_enum_v<decltype(Flags...[0])> && (std::same_as<decltype(Flags), decltype(Flags...[0])> && ...))
-constexpr auto flag_set_of(decltype(Flags...[0]) value) noexcept -> std::expected<decltype(Flags...[0]), Refusal> {
-    return (std::to_underlying(value) & ~(std::to_underlying(Flags) | ...)) == 0U ? std::expected<decltype(Flags...[0]), Refusal>{value} : std::unexpected{Refusal::Invalid};
+constexpr auto flag_set_of(std::underlying_type_t<decltype(Flags...[0])> mask) noexcept -> std::expected<std::underlying_type_t<decltype(Flags...[0])>, Refusal> {
+    return (mask & ~(std::to_underlying(Flags) | ...)) == 0U ? std::expected<std::underlying_type_t<decltype(Flags...[0])>, Refusal>{mask} : std::unexpected{Refusal::Invalid};
 }
 
 template <typename Flags>
     requires std::is_enum_v<Flags>
-constexpr auto has_flag(Flags flags, Flags flag) noexcept -> bool {
-    return (std::to_underlying(flags) & std::to_underlying(flag)) != std::underlying_type_t<Flags>{};
+constexpr auto has_flag(std::type_identity_t<std::underlying_type_t<Flags>> mask, Flags flag) noexcept -> bool {
+    return (mask & std::to_underlying(flag)) != std::underlying_type_t<Flags>{};
 }
 
 template <typename Flags>
@@ -240,6 +240,10 @@ inline auto constraint_of(const RasmRhinoConstraint& face) -> std::expected<Cons
         });
     }
     return std::unexpected{Refusal::Invalid};
+}
+
+inline auto points_of(std::span<const RasmRhinoPoint> points) -> std::expected<std::vector<ON_3dPoint>, Refusal> {
+    return decode_each(points, [](const RasmRhinoPoint& point) { return check(std::bit_cast<ON_3dPoint>(point)); });
 }
 
 // --- [IDENTITY]
