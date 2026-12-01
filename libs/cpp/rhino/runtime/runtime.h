@@ -46,6 +46,11 @@ typedef struct RasmRhinoInterval {
     double t1;
 } RasmRhinoInterval;
 
+typedef struct RasmRhinoBoundingBox {
+    RasmRhinoPoint min;
+    RasmRhinoPoint max;
+} RasmRhinoBoundingBox;
+
 typedef struct RasmRhinoLine {
     RasmRhinoPoint from;
     RasmRhinoPoint to;
@@ -114,6 +119,11 @@ typedef struct RasmRhinoObject {
     uint32_t document;
     RasmRhinoUuid id;
 } RasmRhinoObject;
+
+typedef struct RasmRhinoRange {
+    uint32_t first;
+    uint32_t count;
+} RasmRhinoRange;
 
 typedef struct RasmRhinoHandle {
     uint32_t index;

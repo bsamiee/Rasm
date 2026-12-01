@@ -21,11 +21,6 @@ typedef enum RasmRhinoLocalizerKind {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct RasmRhinoBoundingBox {
-    RasmRhinoPoint min;
-    RasmRhinoPoint max;
-} RasmRhinoBoundingBox;
-
 typedef struct RasmRhinoCage {
     RasmRhinoPoint box_corners[8];
     int32_t order[3];
