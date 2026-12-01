@@ -15,6 +15,12 @@ endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/hardening.cmake")
 
+# --- [SOURCE_PATHS]
+
+foreach(language IN ITEMS C CXX)
+    string(APPEND CMAKE_${language}_FLAGS_INIT " -ffile-prefix-map=${CMAKE_SOURCE_DIR}=. -ffile-compilation-dir=.")
+endforeach()
+
 # --- [OBJECTIVE_CXX]
 
 set(CMAKE_OBJCXX_COMPILER "${CMAKE_CXX_COMPILER}")
