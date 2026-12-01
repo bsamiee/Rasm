@@ -367,7 +367,7 @@ const handlers: Record.ReadonlyRecord<string, (args: unknown) => Effect.Effect<u
     scopes: Effect.fn('scopes')(function* (args: unknown) {
         const [{ variables }, { frameId }] = yield* Effect.all([Engine, Schema.decodeUnknownEffect(Arguments.scopes)(args)]);
         const called = (yield* select(frameId))['@name'] !== undefined;
-        return { scopes: Record.collect(called ? SCOPES : Struct.omit(SCOPES, ['Local']), (name, object) => new DebugScope(name, variables.create(object), object !== SCOPES.Local)) };
+        return { scopes: Record.collect(Record.filter(SCOPES, (object) => called || object !== SCOPES.Local), (name, object) => new DebugScope(name, variables.create(object), object !== SCOPES.Local)) };
     }),
     variables: Effect.fn('variables')(function* (args: unknown) {
         const [{ protocol, variables }, { variablesReference }, { specifier, engine }] = yield* Effect.all([Engine, Schema.decodeUnknownEffect(Arguments.variables)(args), attached]);
