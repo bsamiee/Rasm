@@ -20,40 +20,40 @@ typedef enum ChannelSourceCode {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct PullTerms {
+typedef struct PullParameters {
     TableTexture Color;
     float Alpha;
-} PullTerms;
+} PullParameters;
 
-typedef struct PullIlluminationTerms {
-    PullTerms Pull;
-    ProjectionTerms Lens;
-} PullIlluminationTerms;
+typedef struct PullIlluminationParameters {
+    PullParameters Pull;
+    ProjectionParameters Lens;
+} PullIlluminationParameters;
 
-typedef struct PullCoverageTerms {
-    PullTerms Pull;
-    FieldProgramTerms Program;
+typedef struct PullCoverageParameters {
+    PullParameters Pull;
+    FieldProgramParameters Program;
     float Band;
-} PullCoverageTerms;
+} PullCoverageParameters;
 
-typedef struct MatteTerms {
+typedef struct MatteParameters {
     TableTexture Table;
-} MatteTerms;
+} MatteParameters;
 
-typedef struct WorldPositionTerms {
-    CameraTerms Camera;
+typedef struct WorldPositionParameters {
+    CameraParameters Camera;
     packed_float4x4 Axes;
-} WorldPositionTerms;
+} WorldPositionParameters;
 
-typedef struct PhotonNoiseTerms {
+typedef struct PhotonNoiseParameters {
     float Shot;
     float Read;
     packed_float4 Mix;
     packed_float3 Luminance;
-    SeedTerms Seed;
-} PhotonNoiseTerms;
+    SeedParameters Seed;
+} PhotonNoiseParameters;
 
-typedef struct GrainTerms {
+typedef struct GrainParameters {
     TableTexture Draws;
     packed_float4 Mix;
     float Bias;
@@ -65,106 +65,106 @@ typedef struct GrainTerms {
     float Span;
     float Width;
     float Exposure;
-} GrainTerms;
+} GrainParameters;
 
-typedef struct SharpenTerms {
+typedef struct SharpenParameters {
     TableTexture Laplacian;
     TableTexture Rise;
     float Amount;
     float Scale;
-} SharpenTerms;
+} SharpenParameters;
 
-typedef struct BrightPassTerms {
+typedef struct BrightPassParameters {
     float Threshold;
     float Knee;
-} BrightPassTerms;
+} BrightPassParameters;
 
-typedef struct ChannelsTerms {
+typedef struct ChannelsParameters {
     TableTexture Source;
     ChannelSourceCode Red;
     ChannelSourceCode Green;
     ChannelSourceCode Blue;
     ChannelSourceCode Alpha;
-} ChannelsTerms;
+} ChannelsParameters;
 
-typedef struct EdgeSourceLumaTerms {
+typedef struct EdgeSourceLumaParameters {
     packed_float3 Luminance;
-} EdgeSourceLumaTerms;
+} EdgeSourceLumaParameters;
 
-typedef struct BokehDepthTerms {
-    ProjectionTerms Lens;
+typedef struct BokehDepthParameters {
+    ProjectionParameters Lens;
     float FocalLength;
     float FocusDistance;
     float FNumber;
     float Cap;
-} BokehDepthTerms;
+} BokehDepthParameters;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
 // --- [PULL]
 
-inline auto pull_applied(const float4 color, const device PullTerms& pull, const float weight) -> float4 {
+inline auto pull_applied(const float4 color, const device PullParameters& pull, const float weight) -> float4 {
     return float4(metal::mix(color.rgb, pull.Color.read(uint2(0)).rgb * color.a, float3(pull.Alpha * (1.0f - weight))), color.a);
 }
 
-inline auto pull_illumination_applied(const float4 color, const uint2 position, const device PullIlluminationTerms& terms) -> float4 {
-    const Optional<float> lit = illumination(terms.Lens, float2(position) + 0.5f);
-    return pull_applied(color, terms.Pull, lit.HasValue ? lit.Value : 1.0f);
+inline auto pull_illumination_applied(const float4 color, const uint2 position, const device PullIlluminationParameters& parameters) -> float4 {
+    const Optional<float> lit = illumination(parameters.Lens, float2(position) + 0.5f);
+    return pull_applied(color, parameters.Pull, lit.HasValue ? lit.Value : 1.0f);
 }
 
-inline auto pull_coverage_applied(const float4 color, const uint2 position, const device PullCoverageTerms& terms) -> float4 {
-    return pull_applied(color, terms.Pull, field_coverage(field_sample(records_after(terms), terms.Program, float2(position) + 0.5f).Distance, terms.Band));
+inline auto pull_coverage_applied(const float4 color, const uint2 position, const device PullCoverageParameters& parameters) -> float4 {
+    return pull_applied(color, parameters.Pull, field_coverage(field_sample(records_after(parameters), parameters.Program, float2(position) + 0.5f).Distance, parameters.Band));
 }
 
 // --- [SAVES]
 
-inline auto matte_applied(const float id, const device MatteTerms& terms) -> float4 {
-    const uint width = terms.Table.get_width();
-    const bool listed = id >= 0.0f && id < float(width * terms.Table.get_height()) && id == metal::floor(id);
+inline auto matte_applied(const float id, const device MatteParameters& parameters) -> float4 {
+    const uint width = parameters.Table.get_width();
+    const bool listed = id >= 0.0f && id < float(width * parameters.Table.get_height()) && id == metal::floor(id);
     const uint index = listed ? uint(id) : 0u;
-    return listed ? terms.Table.read(uint2(index % width, index / width)) : float4(0.0f);
+    return listed ? parameters.Table.read(uint2(index % width, index / width)) : float4(0.0f);
 }
 
-inline auto world_position_applied(const float depth, const uint2 position, const device WorldPositionTerms& terms) -> float4 {
-    return float4((transform(terms.Axes) * float4(world_point(terms.Camera, float2(position) + 0.5f, depth), 1.0f)).xyz, 1.0f);
+inline auto world_position_applied(const float depth, const uint2 position, const device WorldPositionParameters& parameters) -> float4 {
+    return float4((transform(parameters.Axes) * float4(world_point(parameters.Camera, float2(position) + 0.5f, depth), 1.0f)).xyz, 1.0f);
 }
 
 // --- [NOISE]
 
-inline auto photon_noise_applied(const float3 color, const uint2 position, const device PhotonNoiseTerms& terms) -> float3 {
-    const float4 draws = float4(terms.Mix) * normal_draws(int4(int2(position), 0, 0), seeded(terms.Seed));
-    const float shared = draws.w * metal::sqrt(terms.Shot * metal::max(metal::dot(float3(terms.Luminance), color), 0.0f) + terms.Read);
-    return color + draws.xyz * metal::sqrt(terms.Shot * metal::max(color, float3(0.0f)) + terms.Read) + shared;
+inline auto photon_noise_applied(const float3 color, const uint2 position, const device PhotonNoiseParameters& parameters) -> float3 {
+    const float4 draws = float4(parameters.Mix) * normal_draws(int4(int2(position), 0, 0), seeded(parameters.Seed));
+    const float shared = draws.w * metal::sqrt(parameters.Shot * metal::max(metal::dot(float3(parameters.Luminance), color), 0.0f) + parameters.Read);
+    return color + draws.xyz * metal::sqrt(parameters.Shot * metal::max(color, float3(0.0f)) + parameters.Read) + shared;
 }
 
-inline auto grain_weight(const device GrainTerms& terms, const float luma) -> float {
-    const float scale = terms.Width > 0.0f ? terms.Width : metal::max(terms.Edge, terms.Span);
-    const float stops = metal::log2(metal::max(luma, 0.0f)) + terms.Exposure;
-    const float dark = terms.Edge == 0.0f ? (luma > 0.0f ? 0.0f : 1.0f) : 1.0f - metal::smoothstep(0.0f, 1.0f, metal::exp2(stops - metal::log2(terms.Edge)));
-    const float distance = scale == 0.0f ? luma : metal::exp2(stops - metal::log2(scale)) - terms.Edge / scale - terms.Span / scale;
-    const float bright = terms.Width == 0.0f ? (distance > 0.0f ? 1.0f : 0.0f) : metal::smoothstep(0.0f, 1.0f, distance);
-    return terms.Shadows * dark + terms.Midtones * (1.0f - dark - bright) + terms.Highlights * bright;
+inline auto grain_weight(const device GrainParameters& parameters, const float luma) -> float {
+    const float scale = parameters.Width > 0.0f ? parameters.Width : metal::max(parameters.Edge, parameters.Span);
+    const float stops = metal::log2(metal::max(luma, 0.0f)) + parameters.Exposure;
+    const float dark = parameters.Edge == 0.0f ? (luma > 0.0f ? 0.0f : 1.0f) : 1.0f - metal::smoothstep(0.0f, 1.0f, metal::exp2(stops - metal::log2(parameters.Edge)));
+    const float distance = scale == 0.0f ? luma : metal::exp2(stops - metal::log2(scale)) - parameters.Edge / scale - parameters.Span / scale;
+    const float bright = parameters.Width == 0.0f ? (distance > 0.0f ? 1.0f : 0.0f) : metal::smoothstep(0.0f, 1.0f, distance);
+    return parameters.Shadows * dark + parameters.Midtones * (1.0f - dark - bright) + parameters.Highlights * bright;
 }
 
-inline auto grain_gain(const float3 color, const uint2 position, const device GrainTerms& terms) -> float3 {
-    const float4 exponents = float4(terms.Mix) * terms.Draws.read(position);
-    return metal::mix(float3(1.0f), metal::exp(exponents.xyz + (exponents.w - terms.Bias)), float3(grain_weight(terms, metal::dot(float3(terms.Luminance), color))));
+inline auto grain_gain(const float3 color, const uint2 position, const device GrainParameters& parameters) -> float3 {
+    const float4 exponents = float4(parameters.Mix) * parameters.Draws.read(position);
+    return metal::mix(float3(1.0f), metal::exp(exponents.xyz + (exponents.w - parameters.Bias)), float3(grain_weight(parameters, metal::dot(float3(parameters.Luminance), color))));
 }
 
 // --- [DETAIL]
 
-inline auto sharpen_applied(const float4 color, const uint2 position, const device SharpenTerms& terms) -> float4 {
-    const float2 rise = terms.Rise.read(position).xy;
-    const float3 delta = terms.Laplacian.read(position).rgb;
-    return color.a > 0.0f ? float4(color.rgb - delta * metal::max(1.0f - terms.Scale * metal::max(rise.x, rise.y), 0.0f) * terms.Amount / 6.0f, color.a) : color;
+inline auto sharpen_applied(const float4 color, const uint2 position, const device SharpenParameters& parameters) -> float4 {
+    const float2 rise = parameters.Rise.read(position).xy;
+    const float3 delta = parameters.Laplacian.read(position).rgb;
+    return color.a > 0.0f ? float4(color.rgb - delta * metal::max(1.0f - parameters.Scale * metal::max(rise.x, rise.y), 0.0f) * parameters.Amount / 6.0f, color.a) : color;
 }
 
-inline auto bright_pass_applied(const float3 light, const device BrightPassTerms& terms) -> float4 {
-    const float soft = metal::min(terms.Knee, terms.Threshold);
+inline auto bright_pass_applied(const float3 light, const device BrightPassParameters& parameters) -> float4 {
+    const float soft = metal::min(parameters.Knee, parameters.Threshold);
     const float peak = metal::max3(light.r, light.g, light.b);
-    const float rise = metal::max(soft - metal::abs(peak - terms.Threshold), 0.0f);
-    return peak > 0.0f ? float4(light * ((metal::max(peak, terms.Threshold) - terms.Threshold + (soft > 0.0f ? rise * rise / (4.0f * soft) : 0.0f)) / peak), 0.0f) : float4(0.0f);
+    const float rise = metal::max(soft - metal::abs(peak - parameters.Threshold), 0.0f);
+    return peak > 0.0f ? float4(light * ((metal::max(peak, parameters.Threshold) - parameters.Threshold + (soft > 0.0f ? rise * rise / (4.0f * soft) : 0.0f)) / peak), 0.0f) : float4(0.0f);
 }
 
 // --- [CHANNELS]
@@ -190,9 +190,9 @@ inline auto channel_of(const ChannelSourceCode code, const float4 input, const f
     }
 }
 
-inline auto channels_applied(const float4 color, const uint2 position, const device ChannelsTerms& terms) -> float4 {
-    const float4 source = terms.Source.read(position);
-    return float4(channel_of(terms.Red, color, source), channel_of(terms.Green, color, source), channel_of(terms.Blue, color, source), channel_of(terms.Alpha, color, source));
+inline auto channels_applied(const float4 color, const uint2 position, const device ChannelsParameters& parameters) -> float4 {
+    const float4 source = parameters.Source.read(position);
+    return float4(channel_of(parameters.Red, color, source), channel_of(parameters.Green, color, source), channel_of(parameters.Blue, color, source), channel_of(parameters.Alpha, color, source));
 }
 
 // --- [EDGE_SOURCES]
@@ -218,9 +218,9 @@ inline auto edge_source_hue_applied(const float4 color) -> float4 {
 
 // --- [BOKEH]
 
-inline auto bokeh_depth_applied(const float depth, const device BokehDepthTerms& terms) -> float4 {
-    const float scale = terms.FocalLength * float(metal::min(terms.Lens.Width, terms.Lens.Height))
-                        / (2.0f * terms.FNumber * (terms.FocusDistance - terms.FocalLength) * metal::min(terms.Lens.Size.x, terms.Lens.Size.y));
-    return float4(float3(metal::clamp(scale * (1.0f - terms.FocusDistance / depth), -terms.Cap, terms.Cap)), 1.0f);
+inline auto bokeh_depth_applied(const float depth, const device BokehDepthParameters& parameters) -> float4 {
+    const float scale = parameters.FocalLength * float(metal::min(parameters.Lens.Width, parameters.Lens.Height))
+                        / (2.0f * parameters.FNumber * (parameters.FocusDistance - parameters.FocalLength) * metal::min(parameters.Lens.Size.x, parameters.Lens.Size.y));
+    return float4(float3(metal::clamp(scale * (1.0f - parameters.FocusDistance / depth), -parameters.Cap, parameters.Cap)), 1.0f);
 }
 #endif

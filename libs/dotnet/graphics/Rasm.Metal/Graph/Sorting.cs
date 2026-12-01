@@ -152,8 +152,8 @@ internal static class Sorting {
             spans: static (state, spans) => (
                 from keys in state.Scope.Scratch(state.Extent)
                 from _ in state.Scope.Dispatch(
-                    Terms.Of(new SpansTerms {
-                        Axis = spans.Metric.Axis, Style = spans.Style.Terms, Luminance = spans.Working.Luminance, Low = spans.Low, High = spans.High, Descending = spans.Direction.Descending.Flag,
+                    Parameters.Of(new SpansParameters {
+                        Axis = spans.Metric.Axis, Style = spans.Style.Parameters, Luminance = spans.Working.Luminance, Low = spans.Low, High = spans.High, Descending = spans.Direction.Descending.Flag,
                     }).Called(Calls.Named(spans)),
                     keys, [state.Input])
                 from sorted in state.Scope.Execute(new SpanSort(state.Extent), [state.Input, keys], [state.Destination])
@@ -176,7 +176,7 @@ internal static class Sorting {
     internal static IO<Unit> Score(CommandScope scope, ImageFilter.NormalScores scores, PixelExtent extent, MPSImage source, MPSImage destination) =>
         (from ranks in scope.Scratch(extent)
          from ranked in scope.Execute(new AverageRanks(extent), [source], [ranks])
-         from mapped in scope.Dispatch(Terms.Empty.Called(Calls.Named(scores)), destination, [ranks])
+         from mapped in scope.Dispatch(Parameters.Empty.Called(Calls.Named(scores)), destination, [ranks])
          select mapped).Bracket();
 
     private static int Depth(PixelExtent extent, Seq<float> ranks) {

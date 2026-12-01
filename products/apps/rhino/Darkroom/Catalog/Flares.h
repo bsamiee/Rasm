@@ -8,19 +8,19 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct AnchorTerms {
-    CameraTerms Camera;
+typedef struct AnchorParameters {
+    CameraParameters Camera;
     packed_float4 Target;
     packed_float2 Position;
     uint32_t Projected;
-} AnchorTerms;
+} AnchorParameters;
 
-typedef struct FlareTerms {
-    AnchorTerms Anchor;
-    NoiseSourceTerms Streaks;
-    IrisTerms Iris;
-    SeedTerms Field;
-    SeedTerms Draws;
+typedef struct FlareLayer {
+    AnchorParameters Anchor;
+    NoiseSourceParameters Streaks;
+    IrisParameters Iris;
+    SeedParameters Field;
+    SeedParameters Draws;
     packed_float3x2 Frame;
     float HotspotGain;
     float HotspotSize;
@@ -47,20 +47,20 @@ typedef struct FlareTerms {
     float GhostSoftness;
     int32_t GhostCount;
     float Fringe;
-} FlareTerms;
+} FlareLayer;
 
 typedef struct FlareOcclusion {
-    AnchorTerms Anchor;
+    AnchorParameters Anchor;
     float Radius;
 } FlareOcclusion;
 
 typedef struct RayOcclusion {
-    AnchorTerms Anchor;
+    AnchorParameters Anchor;
 } RayOcclusion;
 
 typedef struct RayMarch {
-    AnchorTerms Anchor;
-    SeedTerms Seed;
+    AnchorParameters Anchor;
+    SeedParameters Seed;
     float Reach;
     float Jitter;
     float Gain;

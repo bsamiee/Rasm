@@ -69,7 +69,7 @@ struct Optional {
 };
 
 static_assert(sizeof(TableTexture) == sizeof(uint64_t), "TableTexture size differs from MTLResourceID");
-static_assert(sizeof(StepHeader) == 16, "StepHeader size differs from terms alignment");
+static_assert(sizeof(StepHeader) == 16, "StepHeader size differs from parameters alignment");
 #endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -81,15 +81,15 @@ inline auto transform(const packed_float3x2 matrix) -> metal::float3x2 { return 
 
 inline auto grid_position(const uint2 within, constant GridOrigin& origin) -> uint2 { return within + uint2(origin.X, origin.Y); }
 
-template <typename Terms>
-inline auto terms_of(const device uchar* const record) -> const device Terms& {
-    return *reinterpret_cast<const device Terms*>(record + sizeof(StepHeader));
+template <typename Parameters>
+inline auto parameters_of(const device uchar* const record) -> const device Parameters& {
+    return *reinterpret_cast<const device Parameters*>(record + sizeof(StepHeader));
 }
 
 inline auto next_record(const device uchar* const record) -> const device uchar* { return record + reinterpret_cast<const device StepHeader*>(record)->Stride; }
 
-template <typename Terms>
-inline auto records_after(const device Terms& terms) -> const device uchar* {
-    return reinterpret_cast<const device uchar*>(&terms) + (sizeof(Terms) + sizeof(StepHeader) - 1) / sizeof(StepHeader) * sizeof(StepHeader);
+template <typename Parameters>
+inline auto records_after(const device Parameters& parameters) -> const device uchar* {
+    return reinterpret_cast<const device uchar*>(&parameters) + (sizeof(Parameters) + sizeof(StepHeader) - 1) / sizeof(StepHeader) * sizeof(StepHeader);
 }
 #endif

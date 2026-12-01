@@ -38,7 +38,7 @@ internal sealed partial class MosaicCell {
             ? new NoiseBasis.Voronoi(noise)
             : Fin.Fail<NoiseBasis>(fault)).Map(PixelPass (sites) => new PixelPass.Kernel(
             new PixelKernel<MosaicSites>(new MosaicSites {
-                Pitch = (float)state.Size.Pixels(context.Extent), Cells = sites.Terms, Seed = new HashSeed(state.Seed, state.Hold.Period(state.Timing.At(context)), 4u).Terms,
+                Pitch = (float)state.Size.Pixels(context.Extent), Cells = sites.Parameters, Seed = new HashSeed(state.Seed, state.Hold.Period(state.Timing.At(context)), 4u).Parameters,
             }),
             [input], context.Extent)));
 
@@ -141,7 +141,7 @@ internal sealed record GlyphCells(
             new PixelPass.Kernel(
                 new PixelKernel<GlyphTiles>(new GlyphTiles {
                     Luminance = context.Working.Luminance, Coloring = state.Coloring.Code, Saturation = state.Saturation, Jitter = state.Jitter, Columns = (uint)glyphs.Columns,
-                    Seed = new HashSeed(state.Seed, state.Hold.Period(state.Timing.At(context)), 5u).Terms,
+                    Seed = new HashSeed(state.Seed, state.Hold.Period(state.Timing.At(context)), 5u).Parameters,
                 }),
                 [input, atlas, means, ranks, colors], context.Extent),
             1f, []);

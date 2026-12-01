@@ -8,10 +8,10 @@
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct FogLayer {
-    ProjectionTerms Lens;
-    NoiseSourceTerms Noise;
+    ProjectionParameters Lens;
+    NoiseSourceParameters Noise;
     packed_float3x2 Frame;
-    SeedTerms Seed;
+    SeedParameters Seed;
     float Start;
     float Attenuation;
     float Cutoff;
@@ -19,11 +19,11 @@ typedef struct FogLayer {
 } FogLayer;
 
 typedef struct StarfieldLayer {
-    NoiseSourceTerms Stars;
-    NoiseSourceTerms Glint;
-    NoiseSourceTerms Nebula;
+    NoiseSourceParameters Stars;
+    NoiseSourceParameters Glint;
+    NoiseSourceParameters Nebula;
     packed_float3x2 Frame;
-    SeedTerms Seed;
+    SeedParameters Seed;
     uint32_t StarColors;
     float StarScale;
     float StarRadius;

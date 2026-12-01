@@ -12,7 +12,7 @@ typedef struct GlitchOffsets {
     float Density;
     float Tear;
     float TearPeriod;
-    SeedTerms Seed;
+    SeedParameters Seed;
 } GlitchOffsets;
 
 typedef struct GlitchCorruption {
@@ -20,5 +20,5 @@ typedef struct GlitchCorruption {
     float Density;
     float Luma;
     float Chroma;
-    SeedTerms Seed;
+    SeedParameters Seed;
 } GlitchCorruption;

@@ -99,7 +99,7 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
             : None;
 
     private static Seq<PixelPass> Sources(Call call) =>
-        call.Terms.Bindings.Map(static binding => binding.Source.Switch<Option<PixelPass>>(
+        call.Parameters.Bindings.Map(static binding => binding.Source.Switch<Option<PixelPass>>(
             pass: static held => held.Source,
             texels: static _ => None,
             lattice: static _ => None,

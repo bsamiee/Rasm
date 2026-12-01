@@ -38,24 +38,24 @@ typedef enum SpotFunctionCode {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct FieldProgramTerms {
+typedef struct FieldProgramParameters {
     uint32_t Count;
     uint32_t Depth;
-} FieldProgramTerms;
+} FieldProgramParameters;
 
-typedef struct FieldInstructionTerms {
+typedef struct FieldInstructionParameters {
     DistanceFieldCode Code;
     packed_float3x2 Frame;
     packed_float4 First;
     packed_float4 Second;
-} FieldInstructionTerms;
+} FieldInstructionParameters;
 
-typedef struct FocusTerms {
-    FieldProgramTerms Program;
+typedef struct FocusParameters {
+    FieldProgramParameters Program;
     float Feather;
     int32_t Power;
     float Cap;
-} FocusTerms;
+} FocusParameters;
 
 #ifdef __METAL_VERSION__
 struct FieldSample {
@@ -259,12 +259,12 @@ inline auto field_step(thread FieldSample* const stack, const uint depth, const 
     }
 }
 
-inline auto field_sample(const device uchar* const instructions, const FieldProgramTerms program, const float2 pixel) -> FieldSample {
+inline auto field_sample(const device uchar* const instructions, const FieldProgramParameters program, const float2 pixel) -> FieldSample {
     FieldSample stack[FieldLimitStack];
     uint depth = 0u;
     const device uchar* record = instructions;
     for (uint step = 0u; step < program.Count; ++step, record = next_record(record)) {
-        const device FieldInstructionTerms& instruction = terms_of<FieldInstructionTerms>(record);
+        const device FieldInstructionParameters& instruction = parameters_of<FieldInstructionParameters>(record);
         depth = field_step(stack, depth, instruction.Code, transform(instruction.Frame) * float3(pixel, 1.0f), float4(instruction.First), float4(instruction.Second));
     }
     return stack[0];

@@ -22,7 +22,7 @@ typedef struct BoltPath {
     float Taper;
     float Clock;
     int32_t Depth;
-    SeedTerms Seed;
+    SeedParameters Seed;
 } BoltPath;
 
 typedef struct BoltField {
@@ -31,8 +31,8 @@ typedef struct BoltField {
 
 typedef struct ShapeLayer {
     packed_float3x2 Frame;
-    NoiseSourceTerms Gate;
-    SeedTerms Seed;
+    NoiseSourceParameters Gate;
+    SeedParameters Seed;
     float Band;
     float OutlineOffset;
     float OutlineWidth;

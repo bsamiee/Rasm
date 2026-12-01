@@ -54,8 +54,8 @@ internal sealed record ShapePrimitive(ShapeKind Kind, FieldPlacement Placement, 
 }
 
 internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
-    private static readonly NoiseSourceTerms Gate =
-        new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, Octaves.Create(15f, 0.9f, 2f), 1.9f, Fractal.RidgedMultifractal, 0f, 74.5f)).Terms;
+    private static readonly NoiseSourceParameters Gate =
+        new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, Octaves.Create(15f, 0.9f, 2f), 1.9f, Fractal.RidgedMultifractal, 0f, 74.5f)).Parameters;
 
     public Option<Unicolour> Fill { get; init; }
     public Option<ShortSideLength> OutlineWidth { get; init; }
@@ -73,7 +73,7 @@ internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
     public Fin<PixelPass> Layer(PixelPass distances, Matrix3x2 frame, PassContext context, HashSeed seed) =>
         RampLight.Table(RampLight.Lights(Outline.Cons(Fill.ToSeq()), context.Working), context).Map(PixelPass (colors) => new PixelPass.Kernel(
             new PixelKernel<ShapeLayer>(new ShapeLayer {
-                Frame = frame, Gate = Gate, Seed = seed.Terms, Band = Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide,
+                Frame = frame, Gate = Gate, Seed = seed.Parameters, Band = Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide,
                 OutlineOffset = OutlineOffset.Share, OutlineWidth = OutlineWidth.Share, Roughness = Roughness.Share, Inverted = Inverted.Flag,
             }),
             [distances, colors], context.Extent));
@@ -109,7 +109,7 @@ internal sealed record Lightning(
         let path = new PixelPass.Kernel(
             new PixelKernel<BoltPath>(new BoltPath {
                 Length = state.Length, Thickness = state.Thickness, Displacement = state.Displacement, Reach = state.Reach, Spread = (float)state.Spread.Radians, Taper = state.Taper,
-                Clock = 2f * state.Speed * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds, Depth = state.Depth, Seed = seed.Terms,
+                Clock = 2f * state.Speed * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds, Depth = state.Depth, Seed = seed.Parameters,
             }),
             [], vertices)
         from layer in state.Style.Layer(new PixelPass.Kernel(new PixelKernel<BoltField>(new BoltField { Frame = frame }), [path], context.Extent), frame, context, seed)

@@ -66,30 +66,30 @@ typedef struct LightingBand {
     uint32_t Lifted;
 } LightingBand;
 
-typedef struct HistogramTerms {
+typedef struct HistogramParameters {
     packed_float3 Luminance;
     int32_t BinsPerStop;
     int32_t TopStop;
-} HistogramTerms;
+} HistogramParameters;
 
-typedef struct WaveformTerms {
+typedef struct WaveformParameters {
     int32_t Width;
     int32_t Height;
     packed_float3 Luminance;
-} WaveformTerms;
+} WaveformParameters;
 
-typedef struct VectorscopeTerms {
+typedef struct VectorscopeParameters {
     int32_t Width;
     int32_t Height;
     packed_float4x4 ToYpbpr;
     float Reach;
-} VectorscopeTerms;
+} VectorscopeParameters;
 
-typedef struct ChromaticityTerms {
+typedef struct ChromaticityParameters {
     int32_t Width;
     int32_t Height;
     packed_float4x4 ToXyz;
-} ChromaticityTerms;
+} ChromaticityParameters;
 
 typedef struct ChartPatches {
     packed_float4x4 Homography;

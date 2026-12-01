@@ -30,98 +30,98 @@ typedef enum DisplacementCode {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct WarpedTerms {
+typedef struct WarpedParameters {
     uint32_t Samples;
-} WarpedTerms;
+} WarpedParameters;
 
-typedef struct WarpSampleTerms {
+typedef struct WarpSampleParameters {
     packed_float4 Gains;
-} WarpSampleTerms;
+} WarpSampleParameters;
 
-typedef struct MapTerms {
+typedef struct MapParameters {
     CoordinateMapCode Kind;
     SamplingCode Sampling;
     WrapModeCode Across;
     WrapModeCode Down;
     int32_t Reach;
-} MapTerms;
+} MapParameters;
 
-typedef struct STMapMapTerms {
-    MapTerms Map;
+typedef struct STMapMapParameters {
+    MapParameters Map;
     TableTexture Coordinates;
-} STMapMapTerms;
+} STMapMapParameters;
 
-typedef struct OffsetsMapTerms {
-    MapTerms Map;
+typedef struct OffsetsMapParameters {
+    MapParameters Map;
     TableTexture Plane;
     packed_float4x4 Gain;
-} OffsetsMapTerms;
+} OffsetsMapParameters;
 
-typedef struct GradientMapTerms {
-    MapTerms Map;
+typedef struct GradientMapParameters {
+    MapParameters Map;
     TableTexture Height;
     packed_float3x2 Gain;
     TableTexture Plane;
-} GradientMapTerms;
+} GradientMapParameters;
 
-typedef struct PlanarMapTerms {
-    MapTerms Map;
+typedef struct PlanarMapParameters {
+    MapParameters Map;
     packed_float4x4 Homography;
-} PlanarMapTerms;
+} PlanarMapParameters;
 
-typedef struct ReprojectionMapTerms {
-    MapTerms Map;
-    ProjectionTerms Output;
-    ProjectionTerms Input;
+typedef struct ReprojectionMapParameters {
+    MapParameters Map;
+    ProjectionParameters Output;
+    ProjectionParameters Input;
     packed_quaternion Turn;
     TableTexture OutputWindow;
     TableTexture InputWindow;
-} ReprojectionMapTerms;
+} ReprojectionMapParameters;
 
-typedef struct DisplacementMapTerms {
-    MapTerms Map;
+typedef struct DisplacementMapParameters {
+    MapParameters Map;
     packed_float2 Center;
     DisplacementCode Field;
-} DisplacementMapTerms;
+} DisplacementMapParameters;
 
-typedef struct PolarMapTerms {
-    MapTerms Map;
+typedef struct PolarMapParameters {
+    MapParameters Map;
     uint32_t Inverse;
     packed_float2 Center;
-} PolarMapTerms;
+} PolarMapParameters;
 
-typedef struct PoseShakeTerms {
+typedef struct PoseShakeParameters {
     float Rate;
     packed_float2 Amplitude;
     float Rotation;
     float Zoom;
-    OctavesTerms Octaves;
-    SeedTerms Seed;
-} PoseShakeTerms;
+    OctavesParameters Octaves;
+    SeedParameters Seed;
+} PoseShakeParameters;
 
-typedef struct ShakenMapTerms {
-    MapTerms Map;
-    PoseShakeTerms Shake;
+typedef struct ShakenMapParameters {
+    MapParameters Map;
+    PoseShakeParameters Shake;
     float Time;
     packed_float3x2 Motion;
     packed_float3x2 Placed;
-} ShakenMapTerms;
+} ShakenMapParameters;
 
-typedef struct TwirlTerms {
+typedef struct TwirlParameters {
     float Angle;
     float Radius;
     float Falloff;
     int32_t Arms;
     float ArmOffset;
-} TwirlTerms;
+} TwirlParameters;
 
-typedef struct BulgeTerms {
+typedef struct BulgeParameters {
     float Amount;
     packed_float2 Axes;
     float Radius;
-} BulgeTerms;
+} BulgeParameters;
 
-typedef struct WaveTerms {
+typedef struct WaveParameters {
     WaveProfileCode Profile;
     int32_t Count;
     packed_float2 Wavelength;
@@ -133,34 +133,34 @@ typedef struct WaveTerms {
     uint32_t HasRings;
     float Turn;
     float Radius;
-    SeedTerms Seed;
-} WaveTerms;
+    SeedParameters Seed;
+} WaveParameters;
 
-typedef struct TurbulenceTerms {
-    NoiseSourceTerms Source;
+typedef struct TurbulenceParameters {
+    NoiseSourceParameters Source;
     packed_float2 Amount;
-    SeedTerms Seed;
-} TurbulenceTerms;
+    SeedParameters Seed;
+} TurbulenceParameters;
 
-typedef struct KaleidoscopeTerms {
+typedef struct KaleidoscopeParameters {
     int32_t Count;
     float Rotation;
     float Zoom;
-} KaleidoscopeTerms;
+} KaleidoscopeParameters;
 
-typedef struct STMapTerms {
+typedef struct STMapParameters {
     uint32_t Width;
     uint32_t Height;
-} STMapTerms;
+} STMapParameters;
 
-typedef struct SurfaceTerms {
+typedef struct SurfaceParameters {
     float Scale;
     float Time;
-    SeedTerms Seed;
-} SurfaceTerms;
+    SeedParameters Seed;
+} SurfaceParameters;
 
-typedef struct SurfaceRaindropsTerms {
-    SurfaceTerms Surface;
+typedef struct SurfaceRaindropsParameters {
+    SurfaceParameters Surface;
     float Density;
     float Size;
     float Variation;
@@ -169,18 +169,18 @@ typedef struct SurfaceRaindropsTerms {
     float Trails;
     float Direction;
     float Fall;
-} SurfaceRaindropsTerms;
+} SurfaceRaindropsParameters;
 
-typedef struct SurfaceFrostedTerms {
-    SurfaceTerms Surface;
-    OctavesTerms Octaves;
-} SurfaceFrostedTerms;
+typedef struct SurfaceFrostedParameters {
+    SurfaceParameters Surface;
+    OctavesParameters Octaves;
+} SurfaceFrostedParameters;
 
 #ifdef __METAL_VERSION__
 struct Traced {
     float2 Point;
     float Coverage;
-    MapTerms Map;
+    MapParameters Map;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -189,19 +189,19 @@ inline auto turned(const float2 point, const float angle) -> float2 {
     return float2(point.x * metal::cos(angle) - point.y * metal::sin(angle), point.x * metal::sin(angle) + point.y * metal::cos(angle));
 }
 
-inline auto twirled(const TwirlTerms twirl, const float2 offset) -> float2 {
+inline auto twirled(const TwirlParameters twirl, const float2 offset) -> float2 {
     const float falloff = metal::smoothstep(0.0f, 1.0f, 1.0f - metal::powr(metal::length(offset) / twirl.Radius, 1.0f / twirl.Falloff));
     return turned(offset, twirl.Angle * falloff * (0.5f + 0.5f * metal::cos(float(twirl.Arms) * (metal::atan2(-offset.y, offset.x) - twirl.ArmOffset))));
 }
 
-inline auto bulged(const BulgeTerms bulge, const float2 offset) -> float2 {
+inline auto bulged(const BulgeParameters bulge, const float2 offset) -> float2 {
     const float2 scaled = offset * float2(bulge.Axes);
     const float reach = metal::length(scaled) / bulge.Radius;
     const float bent = bulge.Amount >= 0.0f ? metal::mix(reach, 2.0f / M_PI_F * metal::asin(reach), bulge.Amount) : metal::mix(reach, metal::sinpi(reach / 2.0f), -bulge.Amount);
     return reach > 0.0f && reach < 1.0f ? offset + scaled * (bent / reach - 1.0f) : offset;
 }
 
-inline auto waved(const WaveTerms wave, const float2 offset) -> float2 {
+inline auto waved(const WaveParameters wave, const float2 offset) -> float2 {
     const uint field = seeded(wave.Seed);
     const float turn = wave.HasRings != 0 ? -wave.Turn : -M_PI_F / 2.0f;
     const float reach = wave.HasRings != 0 ? wave.Radius : INFINITY;
@@ -218,7 +218,7 @@ inline auto waved(const WaveTerms wave, const float2 offset) -> float2 {
     return offset + float2(wave.Amount) * sum * metal::max(0.0f, 1.0f - metal::length(offset) / reach) / float(wave.Count);
 }
 
-inline auto turbulent(const TurbulenceTerms turbulence, const float2 offset) -> float2 {
+inline auto turbulent(const TurbulenceParameters turbulence, const float2 offset) -> float2 {
     const uint field = seeded(turbulence.Seed);
     const float4 point = float4(offset.x, -offset.y, 0.0f, 0.0f);
     return offset
@@ -227,7 +227,7 @@ inline auto turbulent(const TurbulenceTerms turbulence, const float2 offset) -> 
                           noise_sample(turbulence.Source, point, branch(field, 2u)).Value - noise_sample(turbulence.Source, point, branch(field, 3u)).Value);
 }
 
-inline auto mirrored(const KaleidoscopeTerms kaleidoscope, const float2 offset) -> float2 {
+inline auto mirrored(const KaleidoscopeParameters kaleidoscope, const float2 offset) -> float2 {
     const float axis = kaleidoscope.Rotation + M_PI_F / float(kaleidoscope.Count);
     const float period = 2.0f * M_PI_F / float(kaleidoscope.Count);
     const float angle = metal::atan2(-offset.y, offset.x) - axis;
@@ -238,47 +238,47 @@ inline auto mirrored(const KaleidoscopeTerms kaleidoscope, const float2 offset) 
 inline auto displaced(const device uchar* const field, const DisplacementCode code, const float2 offset) -> float2 {
     switch (code) {
     case DisplacementCodeTwirl:
-        return twirled(terms_of<TwirlTerms>(field), offset);
+        return twirled(parameters_of<TwirlParameters>(field), offset);
     case DisplacementCodeBulge:
-        return bulged(terms_of<BulgeTerms>(field), offset);
+        return bulged(parameters_of<BulgeParameters>(field), offset);
     case DisplacementCodeWave:
-        return waved(terms_of<WaveTerms>(field), offset);
+        return waved(parameters_of<WaveParameters>(field), offset);
     case DisplacementCodeTurbulence:
-        return turbulent(terms_of<TurbulenceTerms>(field), offset);
+        return turbulent(parameters_of<TurbulenceParameters>(field), offset);
     case DisplacementCodeKaleidoscope:
-        return mirrored(terms_of<KaleidoscopeTerms>(field), offset);
+        return mirrored(parameters_of<KaleidoscopeParameters>(field), offset);
     }
 }
 
-inline auto shaken(const ShakenMapTerms terms, const float2 point, const float2 size) -> float2 {
-    const uint field = seeded(terms.Shake.Seed);
-    const float4 time = float4(terms.Time * terms.Shake.Rate, 0.0f, 0.0f, 0.0f);
-    const float4 channels = float4(fbm(1, time, terms.Shake.Octaves, branch(field, 0u)),
-                                   fbm(1, time, terms.Shake.Octaves, branch(field, 1u)),
-                                   fbm(1, time, terms.Shake.Octaves, branch(field, 2u)),
-                                   fbm(1, time, terms.Shake.Octaves, branch(field, 3u)));
+inline auto shaken(const ShakenMapParameters parameters, const float2 point, const float2 size) -> float2 {
+    const uint field = seeded(parameters.Shake.Seed);
+    const float4 time = float4(parameters.Time * parameters.Shake.Rate, 0.0f, 0.0f, 0.0f);
+    const float4 channels = float4(fbm(1, time, parameters.Shake.Octaves, branch(field, 0u)),
+                                   fbm(1, time, parameters.Shake.Octaves, branch(field, 1u)),
+                                   fbm(1, time, parameters.Shake.Octaves, branch(field, 2u)),
+                                   fbm(1, time, parameters.Shake.Octaves, branch(field, 3u)));
     const float2 pivot = 0.5f * size;
-    const float2 moved = transform(terms.Motion) * float3(point, 1.0f);
+    const float2 moved = transform(parameters.Motion) * float3(point, 1.0f);
     const float2 steadied =
-        turned(moved - float2(terms.Shake.Amplitude) * metal::min(size.x, size.y) * channels.xy - pivot, terms.Shake.Rotation * channels.z) / metal::powr(terms.Shake.Zoom, channels.w);
-    return transform(terms.Placed) * float3(steadied + pivot, 1.0f);
+        turned(moved - float2(parameters.Shake.Amplitude) * metal::min(size.x, size.y) * channels.xy - pivot, parameters.Shake.Rotation * channels.z) / metal::powr(parameters.Shake.Zoom, channels.w);
+    return transform(parameters.Placed) * float3(steadied + pivot, 1.0f);
 }
 
 inline auto traced(const device uchar* const record, const Traced at, const float2 output, const float2 source) -> Traced {
-    const device MapTerms& map = terms_of<MapTerms>(record);
+    const device MapParameters& map = parameters_of<MapParameters>(record);
     switch (map.Kind) {
     case CoordinateMapCodeSTMap: {
-        const device STMapMapTerms& st = terms_of<STMapMapTerms>(record);
+        const device STMapMapParameters& st = parameters_of<STMapMapParameters>(record);
         const float4 read = bilinear(st.Coordinates, at.Point * float2(st.Coordinates.get_width(), st.Coordinates.get_height()) / output, WrapModeCodeClamp, WrapModeCodeClamp);
         return {float2(read.x, 1.0f - read.y) * source, at.Coverage * read.w, map};
     }
     case CoordinateMapCodeOffsets: {
-        const device OffsetsMapTerms& offsets = terms_of<OffsetsMapTerms>(record);
+        const device OffsetsMapParameters& offsets = parameters_of<OffsetsMapParameters>(record);
         const float4 shift = transform(offsets.Gain) * sampled(offsets.Plane, at.Point, map.Sampling, map.Reach, WrapModeCodeClamp, WrapModeCodeClamp);
         return {at.Point + shift.xy, at.Coverage * shift.w, map};
     }
     case CoordinateMapCodeGradient: {
-        const device GradientMapTerms& gradient = terms_of<GradientMapTerms>(record);
+        const device GradientMapParameters& gradient = parameters_of<GradientMapParameters>(record);
         float2 sobel = float2(0.0f);
         for (int tap = 0; tap < 9; ++tap) {
             const int2 step = int2(tap % 3 - 1, tap / 3 - 1);
@@ -291,11 +291,11 @@ inline auto traced(const device uchar* const record, const Traced at, const floa
     case CoordinateMapCodeComposed:
         return {at.Point, at.Coverage, map};
     case CoordinateMapCodePlanar: {
-        const float4 mapped = transform(terms_of<PlanarMapTerms>(record).Homography) * float4(at.Point, 0.0f, 1.0f);
+        const float4 mapped = transform(parameters_of<PlanarMapParameters>(record).Homography) * float4(at.Point, 0.0f, 1.0f);
         return {mapped.w > 0.0f ? mapped.xy / mapped.w : at.Point, mapped.w > 0.0f ? at.Coverage : 0.0f, map};
     }
     case CoordinateMapCodeReprojection: {
-        const device ReprojectionMapTerms& reprojection = terms_of<ReprojectionMapTerms>(record);
+        const device ReprojectionMapParameters& reprojection = parameters_of<ReprojectionMapParameters>(record);
         const Optional<Window> from =
             reprojection.Output.Kind == ProjectionCodeFitted ? fitted_window(reprojection.Output, reprojection.OutputWindow) : Optional<Window>{window_of(reprojection.Output), true};
         const Optional<Window> into =
@@ -305,13 +305,13 @@ inline auto traced(const device uchar* const record, const Traced at, const floa
         return {found ? moved.Value : at.Point, found ? at.Coverage : 0.0f, map};
     }
     case CoordinateMapCodeDisplacement: {
-        const device DisplacementMapTerms& displacement = terms_of<DisplacementMapTerms>(record);
+        const device DisplacementMapParameters& displacement = parameters_of<DisplacementMapParameters>(record);
         const float2 center = float2(displacement.Center) * source;
         const float side = metal::min(source.x, source.y);
         return {center + displaced(records_after(displacement), displacement.Field, (at.Point - center) / side) * side, at.Coverage, map};
     }
     case CoordinateMapCodePolar: {
-        const device PolarMapTerms& polar = terms_of<PolarMapTerms>(record);
+        const device PolarMapParameters& polar = parameters_of<PolarMapParameters>(record);
         const float2 center = float2(polar.Center) * source;
         const float side = metal::min(source.x, source.y);
         const float2 offset = (at.Point - center) / side;
@@ -322,12 +322,12 @@ inline auto traced(const device uchar* const record, const Traced at, const floa
                 map};
     }
     case CoordinateMapCodeShaken:
-        return {shaken(terms_of<ShakenMapTerms>(record), at.Point, source), at.Coverage, map};
+        return {shaken(parameters_of<ShakenMapParameters>(record), at.Point, source), at.Coverage, map};
     }
 }
 
 inline auto mapped(const device uchar* const first, const device uchar* const end, const float2 pixel, const float2 output, const float2 source) -> Traced {
-    Traced at = {pixel, 1.0f, terms_of<MapTerms>(first)};
+    Traced at = {pixel, 1.0f, parameters_of<MapParameters>(first)};
     for (const device uchar* record = first; record < end; record = next_record(record)) {
         const float2 size = next_record(record) < end ? output : source;
         const Traced moved = traced(record, at, output, size);

@@ -155,7 +155,7 @@ internal sealed record AnalogVideo(
                 Crest = (float)((1d - Fraction((double)WrinkleRate * Now(context))) * height),
                 Bounce = (float)Bounce.Pixels(context.Extent),
                 Lines = Lines,
-                Seed = new HashSeed(Seed, Shot(context), Stream: 2u).Terms,
+                Seed = new HashSeed(Seed, Shot(context), Stream: 2u).Parameters,
             }) { Taps = taps.Length },
             [table], context.Extent)
         select input.Through(new CoordinateMap.Composed(

@@ -44,19 +44,19 @@ typedef enum WaveProfileCode {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct OctavesTerms {
+typedef struct OctavesParameters {
     float Detail;
     float Roughness;
     float Lacunarity;
-} OctavesTerms;
+} OctavesParameters;
 
-typedef struct NoiseSourceTerms {
+typedef struct NoiseSourceParameters {
     float ScaleX;
     float ScaleY;
     float DriftX;
     float DriftY;
     float Evolution;
-    OctavesTerms Octaves;
+    OctavesParameters Octaves;
     float Distortion;
     float First;
     float Second;
@@ -65,26 +65,26 @@ typedef struct NoiseSourceTerms {
     int32_t Dimensions;
     uint32_t Variant;
     WaveProfileCode Profile;
-} NoiseSourceTerms;
+} NoiseSourceParameters;
 
-typedef struct NoiseTerms {
-    NoiseSourceTerms Source;
+typedef struct NoiseParameters {
+    NoiseSourceParameters Source;
     packed_float3x2 Frame;
-    SeedTerms Seed;
-} NoiseTerms;
+    SeedParameters Seed;
+} NoiseParameters;
 
-typedef struct NormalsTerms {
-    SeedTerms Seed;
+typedef struct NormalsParameters {
+    SeedParameters Seed;
     uint32_t HasLines;
     int32_t Lines;
-} NormalsTerms;
+} NormalsParameters;
 
-typedef struct TiledTerms {
+typedef struct TiledParameters {
     TableTexture Tile;
     packed_float3x2 Frame;
     uint32_t HasSeed;
-    SeedTerms Seed;
-} TiledTerms;
+    SeedParameters Seed;
+} TiledParameters;
 
 #ifdef __METAL_VERSION__
 struct NoiseSample {
@@ -318,9 +318,9 @@ inline auto magic_sample(const float3 point, const int depth, const float distor
 
 // --- [FRACTALS]
 
-inline auto octave_weight(const OctavesTerms octaves, const int octave) -> float { return metal::min(1.0f, octaves.Detail - float(octave - 1)); }
+inline auto octave_weight(const OctavesParameters octaves, const int octave) -> float { return metal::min(1.0f, octaves.Detail - float(octave - 1)); }
 
-inline auto fbm(const int dimensions, const float4 point, const OctavesTerms octaves, const uint field) -> float {
+inline auto fbm(const int dimensions, const float4 point, const OctavesParameters octaves, const uint field) -> float {
     float sum = 0.0f;
     float total = 0.0f;
     float level = 0.0f;
@@ -336,7 +336,7 @@ inline auto fbm(const int dimensions, const float4 point, const OctavesTerms oct
     return level;
 }
 
-inline auto product_folded(const int rank, const float4 point, const OctavesTerms octaves, const float offset, const float lead, const uint field) -> float {
+inline auto product_folded(const int rank, const float4 point, const OctavesParameters octaves, const float offset, const float lead, const uint field) -> float {
     float value = 1.0f;
     float amplitude = 1.0f;
     float4 scaled = point;
@@ -348,7 +348,7 @@ inline auto product_folded(const int rank, const float4 point, const OctavesTerm
     return value;
 }
 
-inline auto hybrid_folded(const int rank, const float4 point, const OctavesTerms octaves, const float offset, const float gain, const uint field) -> float {
+inline auto hybrid_folded(const int rank, const float4 point, const OctavesParameters octaves, const float offset, const float gain, const uint field) -> float {
     float value = 0.0f;
     float weight = 1.0f;
     float amplitude = 1.0f;
@@ -364,7 +364,7 @@ inline auto hybrid_folded(const int rank, const float4 point, const OctavesTerms
     return value;
 }
 
-inline auto ridged_folded(const int rank, const float4 point, const OctavesTerms octaves, const float offset, const float gain, const uint field) -> float {
+inline auto ridged_folded(const int rank, const float4 point, const OctavesParameters octaves, const float offset, const float gain, const uint field) -> float {
     float signal = 0.0f;
     float value = 0.0f;
     float amplitude = 1.0f;
@@ -379,7 +379,7 @@ inline auto ridged_folded(const int rank, const float4 point, const OctavesTerms
     return value;
 }
 
-inline auto fractal_folded(const FractalCode fractal, const int rank, const float4 point, const OctavesTerms octaves, const float offset, const float gain, const uint field) -> float {
+inline auto fractal_folded(const FractalCode fractal, const int rank, const float4 point, const OctavesParameters octaves, const float offset, const float gain, const uint field) -> float {
     switch (fractal) {
     case FractalCodeFbm:
         return fbm(rank, point, octaves, field);
@@ -396,7 +396,7 @@ inline auto fractal_folded(const FractalCode fractal, const int rank, const floa
 
 // --- [VORONOI]
 
-inline auto edge_folded(const int rank, const float4 point, const OctavesTerms octaves, const float randomness, const uint field) -> NoiseSample {
+inline auto edge_folded(const int rank, const float4 point, const OctavesParameters octaves, const float randomness, const uint field) -> NoiseSample {
     const float limit = 0.5f + 0.5f * randomness;
     float scale = 1.0f;
     float bound = limit;
@@ -415,7 +415,7 @@ inline auto edge_folded(const int rank, const float4 point, const OctavesTerms o
     return NoiseSample{distance / bound, site};
 }
 
-inline auto cell_averaged(const int rank, const float4 point, const OctavesTerms octaves, const float exponent, const float randomness, const float smoothness, const int span, const uint field)
+inline auto cell_averaged(const int rank, const float4 point, const OctavesParameters octaves, const float exponent, const float randomness, const float smoothness, const int span, const uint field)
     -> NoiseSample {
     const float limit = float(span) * cell_length((0.5f + 0.5f * randomness) * lattice_mask(rank), exponent);
     float total = 0.0f;
@@ -438,8 +438,8 @@ inline auto cell_averaged(const int rank, const float4 point, const OctavesTerms
     return NoiseSample{distance / (total * limit), site};
 }
 
-inline auto
-voronoi_sample(const VoronoiFeatureCode feature, const int rank, const float4 point, const OctavesTerms octaves, const float exponent, const float randomness, const float smoothness, const uint field)
+inline auto voronoi_sample(
+    const VoronoiFeatureCode feature, const int rank, const float4 point, const OctavesParameters octaves, const float exponent, const float randomness, const float smoothness, const uint field)
     -> NoiseSample {
     switch (feature) {
     case VoronoiFeatureCodeF1:
@@ -478,14 +478,14 @@ inline auto wave_periods(const WaveFormCode form, const float4 point) -> float {
 }
 
 inline auto wave_sample(
-    const WaveProfileCode profile, const int dimensions, const float periods, const float4 point, const float distortion, const OctavesTerms octaves, const float detail_scale, const uint field)
+    const WaveProfileCode profile, const int dimensions, const float periods, const float4 point, const float distortion, const OctavesParameters octaves, const float detail_scale, const uint field)
     -> float {
     return wave_level(profile, distortion == 0.0f ? periods : periods + distortion * fbm(dimensions, point * (2.0f * M_PI_F / 20.0f * detail_scale), octaves, branch(field, 0u)) / (2.0f * M_PI_F));
 }
 
 // --- [SOURCES]
 
-inline auto basis_sample(const NoiseSourceTerms source, const float4 point, const uint field) -> NoiseSample {
+inline auto basis_sample(const NoiseSourceParameters source, const float4 point, const uint field) -> NoiseSample {
     switch (source.Basis) {
     case NoiseBasisCodePerlin: {
         const FractalCode fractal = static_cast<FractalCode>(source.Variant);
@@ -516,7 +516,7 @@ inline auto basis_sample(const NoiseSourceTerms source, const float4 point, cons
     }
 }
 
-inline auto noise_sample(const NoiseSourceTerms source, const float4 point, const uint field) -> NoiseSample {
+inline auto noise_sample(const NoiseSourceParameters source, const float4 point, const uint field) -> NoiseSample {
     return basis_sample(
         source, (point - float4(source.DriftX, source.DriftY, 0.0f, 0.0f)) / float4(source.ScaleX, source.ScaleY, source.ScaleX, 1.0f) + float4(0.0f, 0.0f, source.Evolution, 0.0f), field);
 }

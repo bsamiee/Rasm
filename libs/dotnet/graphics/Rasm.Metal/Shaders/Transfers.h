@@ -11,7 +11,7 @@ typedef enum LowerSegmentCode {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct LogCurveTerms {
+typedef struct LogCurveParameters {
     float Base;
     packed_float3 LogSideSlope;
     packed_float3 LogSideOffset;
@@ -20,86 +20,88 @@ typedef struct LogCurveTerms {
     uint32_t HasCamera;
     packed_float3 LinSideBreak;
     packed_float3 LinearSlope;
-} LogCurveTerms;
+} LogCurveParameters;
 
-typedef struct DynamicRangeTerms {
+typedef struct DynamicRangeParameters {
     float White;
     float Peak;
-} DynamicRangeTerms;
+} DynamicRangeParameters;
 
-typedef struct LogTerms {
-    LogCurveTerms Curve;
+typedef struct LogParameters {
+    LogCurveParameters Curve;
     uint32_t Inverted;
-} LogTerms;
+} LogParameters;
 
-typedef struct ExponentTerms {
+typedef struct ExponentParameters {
     uint32_t MonCurve;
     uint32_t Mirror;
     uint32_t PassThru;
     uint32_t Forward;
     packed_float3 Power;
     packed_float3 Offset;
-} ExponentTerms;
+} ExponentParameters;
 
-typedef struct TransferTerms {
+typedef struct TransferParameters {
     uint32_t Inverted;
-} TransferTerms;
+} TransferParameters;
 
-typedef struct TransferGammaTerms {
-    TransferTerms Transfer;
+typedef struct TransferGammaParameters {
+    TransferParameters Transfer;
     float Exponent;
     float Offset;
-} TransferGammaTerms;
+} TransferGammaParameters;
 
-typedef struct TransferPqTerms {
-    TransferTerms Transfer;
-    DynamicRangeTerms Range;
-} TransferPqTerms;
+typedef struct TransferPqParameters {
+    TransferParameters Transfer;
+    DynamicRangeParameters Range;
+} TransferPqParameters;
 
-typedef struct TransferHlgTerms {
-    TransferTerms Transfer;
-    DynamicRangeTerms Range;
+typedef struct TransferHlgParameters {
+    TransferParameters Transfer;
+    DynamicRangeParameters Range;
     packed_float3 Luminance;
-} TransferHlgTerms;
+} TransferHlgParameters;
 
-typedef struct TransferLogTerms {
-    TransferTerms Transfer;
-    LogCurveTerms Curve;
+typedef struct TransferLogParameters {
+    TransferParameters Transfer;
+    LogCurveParameters Curve;
     uint32_t HasLower;
     LowerSegmentCode Lower;
     float Joint;
-    LogCurveTerms Below;
+    LogCurveParameters Below;
     float Scale;
     float Shift;
     float Exponent;
-} TransferLogTerms;
+} TransferLogParameters;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-inline auto log_curve_logarithmic(const device LogCurveTerms& curve, const float3 linear) -> float3 {
+inline auto log_curve_logarithmic(const device LogCurveParameters& curve, const float3 linear) -> float3 {
     return float3(curve.LogSideSlope) * (metal::log2(metal::max(float3(curve.LinSideSlope) * linear + float3(curve.LinSideOffset), metal::numeric_limits<float>::min())) / metal::log2(curve.Base))
            + float3(curve.LogSideOffset);
 }
 
-inline auto log_curve_exponential(const device LogCurveTerms& curve, const float3 encoded) -> float3 {
+inline auto log_curve_exponential(const device LogCurveParameters& curve, const float3 encoded) -> float3 {
     return (metal::exp2((encoded - float3(curve.LogSideOffset)) / float3(curve.LogSideSlope) * metal::log2(curve.Base)) - float3(curve.LinSideOffset)) / float3(curve.LinSideSlope);
 }
 
-inline auto log_curve_forward(const device LogCurveTerms& curve, const float3 linear) -> float3 {
+inline auto log_curve_forward(const device LogCurveParameters& curve, const float3 linear) -> float3 {
     return curve.HasCamera != 0u ? metal::select(log_curve_logarithmic(curve, linear),
                                                  float3(curve.LinearSlope) * (linear - float3(curve.LinSideBreak)) + log_curve_logarithmic(curve, float3(curve.LinSideBreak)),
                                                  linear <= float3(curve.LinSideBreak))
                                  : log_curve_logarithmic(curve, linear);
 }
 
-inline auto log_curve_inverse(const device LogCurveTerms& curve, const float3 encoded) -> float3 {
+inline auto log_curve_inverse(const device LogCurveParameters& curve, const float3 encoded) -> float3 {
     const float3 joint = log_curve_logarithmic(curve, float3(curve.LinSideBreak));
     return curve.HasCamera != 0u ? metal::select(log_curve_exponential(curve, encoded), (encoded - joint) / float3(curve.LinearSlope) + float3(curve.LinSideBreak), encoded <= joint)
                                  : log_curve_exponential(curve, encoded);
 }
 
-inline auto log_applied(const float3 color, const device LogTerms& terms) -> float3 { return terms.Inverted != 0u ? log_curve_inverse(terms.Curve, color) : log_curve_forward(terms.Curve, color); }
+inline auto log_applied(const float3 color, const device LogParameters& parameters) -> float3 {
+    return parameters.Inverted != 0u ? log_curve_inverse(parameters.Curve, color) : log_curve_forward(parameters.Curve, color);
+}
 
 inline auto exponent_curve(const float3 x, const float3 power, const float3 offset, const bool mon_curve, const bool mirror, const bool pass_thru, const bool forward) -> float3 {
     const float3 knee = offset / (power - 1.0f);
@@ -113,12 +115,12 @@ inline auto exponent_curve(const float3 x, const float3 power, const float3 offs
     return mirror ? metal::copysign(y, x) : pass_thru ? metal::select(y, x, x < 0.0f) : y;
 }
 
-inline auto exponent_applied(const float3 color, const device ExponentTerms& terms) -> float3 {
-    return exponent_curve(color, float3(terms.Power), float3(terms.Offset), terms.MonCurve != 0u, terms.Mirror != 0u, terms.PassThru != 0u, terms.Forward != 0u);
+inline auto exponent_applied(const float3 color, const device ExponentParameters& parameters) -> float3 {
+    return exponent_curve(color, float3(parameters.Power), float3(parameters.Offset), parameters.MonCurve != 0u, parameters.Mirror != 0u, parameters.PassThru != 0u, parameters.Forward != 0u);
 }
 
-inline auto transfer_gamma_applied(const float3 color, const device TransferGammaTerms& terms) -> float3 {
-    return exponent_curve(color, float3(terms.Exponent), float3(terms.Offset), terms.Offset > 0.0f, false, false, terms.Transfer.Inverted != 0u);
+inline auto transfer_gamma_applied(const float3 color, const device TransferGammaParameters& parameters) -> float3 {
+    return exponent_curve(color, float3(parameters.Exponent), float3(parameters.Offset), parameters.Offset > 0.0f, false, false, parameters.Transfer.Inverted != 0u);
 }
 
 inline auto st2084_encode(const float3 value) -> float3 {
@@ -141,18 +143,18 @@ inline auto st2084_decode(const float3 code) -> float3 {
     return metal::powr(metal::max(response - c1, 0.0f) / (c2 - c3 * response), 1.0f / m1);
 }
 
-inline auto pq_encoded(const float3 light, const device DynamicRangeTerms& range) -> float3 {
+inline auto pq_encoded(const float3 light, const device DynamicRangeParameters& range) -> float3 {
     constexpr float peak = 10000.0f;
     return st2084_encode(light * (range.White / peak));
 }
 
-inline auto pq_decoded(const float3 code, const device DynamicRangeTerms& range) -> float3 {
+inline auto pq_decoded(const float3 code, const device DynamicRangeParameters& range) -> float3 {
     constexpr float peak = 10000.0f;
     return st2084_decode(code) * (peak / range.White);
 }
 
-inline auto transfer_pq_applied(const float3 color, const device TransferPqTerms& terms) -> float3 {
-    return terms.Transfer.Inverted != 0u ? pq_decoded(color, terms.Range) : pq_encoded(color, terms.Range);
+inline auto transfer_pq_applied(const float3 color, const device TransferPqParameters& parameters) -> float3 {
+    return parameters.Transfer.Inverted != 0u ? pq_decoded(color, parameters.Range) : pq_encoded(color, parameters.Range);
 }
 
 inline auto hlg_oetf(const float3 light) -> float3 {
@@ -170,21 +172,21 @@ inline auto hlg_inverse_oetf(const float3 code) -> float3 {
     return metal::select((metal::exp((code - c) / a) + b) / 12.0f, code * code / 3.0f, code <= 0.5f);
 }
 
-inline auto transfer_hlg_applied(const float3 color, const device TransferHlgTerms& terms) -> float3 {
+inline auto transfer_hlg_applied(const float3 color, const device TransferHlgParameters& parameters) -> float3 {
     constexpr float black = 1e-4f;
-    const float gamma = 1.2f + 0.42f * metal::log10(terms.Range.Peak / 1000.0f);
-    const float scale = terms.Range.White / terms.Range.Peak;
-    const float3 weights = float3(terms.Luminance);
+    const float gamma = 1.2f + 0.42f * metal::log10(parameters.Range.Peak / 1000.0f);
+    const float scale = parameters.Range.White / parameters.Range.Peak;
+    const float3 weights = float3(parameters.Luminance);
     const float3 scene = hlg_inverse_oetf(color);
-    return terms.Transfer.Inverted != 0u ? scene * (metal::powr(metal::max(metal::dot(scene, weights), metal::powr(black, 1.0f / gamma) / 3.0f), gamma - 1.0f) / scale)
-                                         : hlg_oetf(color * scale * metal::powr(metal::max(metal::dot(color, weights) * scale, black / metal::powr(3.0f, gamma)), (1.0f - gamma) / gamma));
+    return parameters.Transfer.Inverted != 0u ? scene * (metal::powr(metal::max(metal::dot(scene, weights), metal::powr(black, 1.0f / gamma) / 3.0f), gamma - 1.0f) / scale)
+                                              : hlg_oetf(color * scale * metal::powr(metal::max(metal::dot(color, weights) * scale, black / metal::powr(3.0f, gamma)), (1.0f - gamma) / gamma));
 }
 
-inline auto transfer_aces_cc_applied(const float3 color, const device TransferTerms& terms) -> float3 {
+inline auto transfer_aces_cc_applied(const float3 color, const device TransferParameters& parameters) -> float3 {
     constexpr float lower = (9.72f - 15.0f) / 17.52f;
     const float upper = (metal::log2(float(metal::numeric_limits<half>::max())) + 9.72f) / 17.52f;
     const float3 raised = metal::exp2(color * 17.52f - 9.72f);
-    return terms.Inverted != 0u
+    return parameters.Inverted != 0u
                ? metal::select(metal::select(metal::select(float3(float(metal::numeric_limits<half>::max())), raised, color < upper), (raised - metal::exp2(-16.0f)) * 2.0f, color <= lower),
                                color,
                                metal::isnan(color))
@@ -193,28 +195,28 @@ inline auto transfer_aces_cc_applied(const float3 color, const device TransferTe
                                color <= 0.0f);
 }
 
-inline auto lower_segment_encode(const device TransferLogTerms& terms, const float3 linear) -> float3 {
-    switch (terms.Lower) {
+inline auto lower_segment_encode(const device TransferLogParameters& parameters, const float3 linear) -> float3 {
+    switch (parameters.Lower) {
     case LowerSegmentCodeLogarithmic:
-        return log_curve_forward(terms.Below, linear);
+        return log_curve_forward(parameters.Below, linear);
     case LowerSegmentCodePower:
-        return terms.Scale * metal::powr(metal::max(linear + terms.Shift, 0.0f), terms.Exponent);
+        return parameters.Scale * metal::powr(metal::max(linear + parameters.Shift, 0.0f), parameters.Exponent);
     }
 }
 
-inline auto lower_segment_decode(const device TransferLogTerms& terms, const float3 code) -> float3 {
-    switch (terms.Lower) {
+inline auto lower_segment_decode(const device TransferLogParameters& parameters, const float3 code) -> float3 {
+    switch (parameters.Lower) {
     case LowerSegmentCodeLogarithmic:
-        return log_curve_inverse(terms.Below, code);
+        return log_curve_inverse(parameters.Below, code);
     case LowerSegmentCodePower:
-        return metal::powr(metal::max(code / terms.Scale, 0.0f), 1.0f / terms.Exponent) - terms.Shift;
+        return metal::powr(metal::max(code / parameters.Scale, 0.0f), 1.0f / parameters.Exponent) - parameters.Shift;
     }
 }
 
-inline auto transfer_log_applied(const float3 color, const device TransferLogTerms& terms) -> float3 {
-    const float3 upper = terms.Transfer.Inverted != 0u ? log_curve_inverse(terms.Curve, color) : log_curve_forward(terms.Curve, color);
-    return terms.HasLower == 0u            ? upper
-           : terms.Transfer.Inverted != 0u ? metal::select(upper, lower_segment_decode(terms, color), color < log_curve_forward(terms.Curve, float3(terms.Joint)))
-                                           : metal::select(upper, lower_segment_encode(terms, color), color < terms.Joint);
+inline auto transfer_log_applied(const float3 color, const device TransferLogParameters& parameters) -> float3 {
+    const float3 upper = parameters.Transfer.Inverted != 0u ? log_curve_inverse(parameters.Curve, color) : log_curve_forward(parameters.Curve, color);
+    return parameters.HasLower == 0u            ? upper
+           : parameters.Transfer.Inverted != 0u ? metal::select(upper, lower_segment_decode(parameters, color), color < log_curve_forward(parameters.Curve, float3(parameters.Joint)))
+                                                : metal::select(upper, lower_segment_encode(parameters, color), color < parameters.Joint);
 }
 #endif

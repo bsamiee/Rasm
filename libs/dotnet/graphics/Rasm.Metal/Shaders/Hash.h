@@ -4,11 +4,11 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct SeedTerms {
+typedef struct SeedParameters {
     int32_t Seed;
     uint32_t Period;
     uint32_t Stream;
-} SeedTerms;
+} SeedParameters;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ inline auto pcg3d(const uint3 words) -> uint3 {
     return pcg_rounds(mixed ^ (mixed >> 16u));
 }
 
-inline auto seeded(const SeedTerms seed) -> uint { return pcg3d(uint3(as_type<uint>(seed.Seed), seed.Period, seed.Stream)).x; }
+inline auto seeded(const SeedParameters seed) -> uint { return pcg3d(uint3(as_type<uint>(seed.Seed), seed.Period, seed.Stream)).x; }
 
 inline auto branch(const uint field, const uint index) -> uint { return pcg3d(uint3(field, index, 0u)).x; }
 

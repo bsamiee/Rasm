@@ -293,14 +293,14 @@ public sealed partial class LutFormat {
                     ? Fin.Succ((Gamma: (double)gamma, White: white / 1023d, Black: black / 1023d, Highlight: (double)highlight, Shadow: (double)shadow))
                     : Fault.Of(ImagingReason.Range, LogParams, Line(node))))
             .As()
-        let terms = stated.Map(static held => (0.002d * 1023d / held.Gamma) switch {
+        let parameters = stated.Map(static held => (0.002d * 1023d / held.Gamma) switch {
             var factor => ((held.Highlight - held.Shadow) / (1d - double.Pow(10d, double.Min((held.Black - held.White) * factor, -0.0001d)))) switch {
                 var gain => (LogSlope: 1d / factor, LogOffset: held.White, LinSlope: 1d / gain, LinOffset: (gain - (held.Highlight - held.Shadow) - held.Shadow) / gain),
             },
         })
         select new LogCurve(
-            10f, Across(terms, static held => (float)held.LogSlope), Across(terms, static held => (float)held.LogOffset),
-            Across(terms, static held => (float)held.LinSlope), Across(terms, static held => (float)held.LinOffset));
+            10f, Across(parameters, static held => (float)held.LogSlope), Across(parameters, static held => (float)held.LogOffset),
+            Across(parameters, static held => (float)held.LinSlope), Across(parameters, static held => (float)held.LinOffset));
 
     private static Fin<LogCurve> Parametric(XElement node, Seq<HashMap<string, float>> channels, bool camera) =>
         from logBase in channels.Map(static held => held.Find(LogBase)).Somes().Distinct() switch {

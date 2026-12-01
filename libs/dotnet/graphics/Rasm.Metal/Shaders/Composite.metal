@@ -63,7 +63,7 @@ auto joined(const MaskOperationCode operation, const float mask, const float key
     }
 }
 
-auto keyed(const device MaskTerms& mask, const float4 stored) -> float {
+auto keyed(const device MaskParameters& mask, const float4 stored) -> float {
     const float4 straight = unassociated(stored);
     switch (mask.Key) {
     case MaskKeyCodeAlpha:
@@ -83,11 +83,11 @@ auto matte(const TableTexture texture, const float4 backdrop, const uint2 positi
     return metal::is_null_texture(texture) ? backdrop : position.x < texture.get_width() && position.y < texture.get_height() ? texture.read(position) : float4(0.0f);
 }
 
-auto weight(const device CompositedTerms& terms, const float4 backdrop, const uint2 position) -> float {
-    const device uchar* record = records_after(terms);
+auto weight(const device CompositedParameters& parameters, const float4 backdrop, const uint2 position) -> float {
+    const device uchar* record = records_after(parameters);
     float masked = 1.0f;
-    for (uint index = 0; index < terms.Masks; ++index) {
-        const device MaskTerms& mask = terms_of<MaskTerms>(record);
+    for (uint index = 0; index < parameters.Masks; ++index) {
+        const device MaskParameters& mask = parameters_of<MaskParameters>(record);
         const float key = keyed(mask, matte(mask.Matte, backdrop, position));
         masked = joined(mask.Operation, index == 0 ? started(mask.Operation) : masked, mask.Inverted != 0 ? 1.0f - key : key);
         record = next_record(record);
@@ -102,16 +102,16 @@ auto weight(const device CompositedTerms& terms, const float4 backdrop, const ui
 [[kernel]] void composited(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                            metal::texture2d<float, metal::access::read> backdrop [[texture(1)]],
                            metal::texture2d<float, metal::access::read> layer [[texture(2)]],
-                           const device CompositedTerms& terms [[buffer(0)]],
+                           const device CompositedParameters& parameters [[buffer(0)]],
                            constant GridOrigin& origin [[buffer(1)]],
                            const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const float4 under = backdrop.read(position);
     const bool covered = position.x < layer.get_width() && position.y < layer.get_height();
     const float4 over = covered ? layer.read(position) : float4(0.0f);
-    const float coverage = covered ? terms.Opacity * weight(terms, under, position) : 0.0f;
-    const float amount = terms.Mode != BlendingModeCodeDissolve ? coverage : uniforms(int4(int2(position), 0, 0), 0u).x < coverage * over.a ? 1.0f / over.a : 0.0f;
-    const float2 factors = shares(terms.Alpha, amount * over.a, under.a);
-    const float3 middle = terms.Mode == BlendingModeCodeNormal ? over.rgb : over.a * blend(terms.Mode, unassociated(under).rgb, unassociated(over).rgb);
+    const float coverage = covered ? parameters.Opacity * weight(parameters, under, position) : 0.0f;
+    const float amount = parameters.Mode != BlendingModeCodeDissolve ? coverage : uniforms(int4(int2(position), 0, 0), 0u).x < coverage * over.a ? 1.0f / over.a : 0.0f;
+    const float2 factors = shares(parameters.Alpha, amount * over.a, under.a);
+    const float3 middle = parameters.Mode == BlendingModeCodeNormal ? over.rgb : over.a * blend(parameters.Mode, unassociated(under).rgb, unassociated(over).rgb);
     output.write(float4(amount * factors.x * ((1.0f - under.a) * over.rgb + under.a * middle) + factors.y * under.rgb, metal::min(factors.x * amount * over.a + factors.y * under.a, 1.0f)), position);
 }

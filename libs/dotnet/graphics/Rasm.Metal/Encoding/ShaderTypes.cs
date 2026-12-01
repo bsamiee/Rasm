@@ -152,15 +152,15 @@ public static class ShaderTypes {
     // --- [RECORDS]
 
     extension(HashSeed seed) {
-        public SeedTerms Terms => new() { Seed = seed.Seed, Period = seed.Period, Stream = seed.Stream };
+        public SeedParameters Parameters => new() { Seed = seed.Seed, Period = seed.Period, Stream = seed.Stream };
     }
 
     extension(Octaves octaves) {
-        public OctavesTerms Terms => new() { Detail = octaves.Detail, Roughness = octaves.Roughness, Lacunarity = octaves.Lacunarity };
+        public OctavesParameters Parameters => new() { Detail = octaves.Detail, Roughness = octaves.Roughness, Lacunarity = octaves.Lacunarity };
     }
 
     extension(Iris iris) {
-        public IrisTerms Terms =>
+        public IrisParameters Parameters =>
             new() {
                 Blades = iris.Blades, Rotation = (float)double.Ieee754Remainder(iris.Rotation, double.Tau / iris.Blades), Roundness = (float)iris.Roundness, Obstruction = (float)iris.Obstruction,
                 Squeeze = (float)iris.Squeeze, Circumradius = (float)iris.Circumradius,
@@ -168,39 +168,39 @@ public static class ShaderTypes {
     }
 
     extension(NoiseSource source) {
-        public NoiseSourceTerms Terms(float time) =>
-            source.Basis.Terms with { ScaleX = source.ScaleX, ScaleY = source.ScaleY, DriftX = source.DriftX * time, DriftY = source.DriftY * time, Evolution = source.Evolution * time };
+        public NoiseSourceParameters Parameters(float time) =>
+            source.Basis.Parameters with { ScaleX = source.ScaleX, ScaleY = source.ScaleY, DriftX = source.DriftX * time, DriftY = source.DriftY * time, Evolution = source.Evolution * time };
     }
 
     extension(NoiseBasis basis) {
-        public NoiseSourceTerms Terms =>
+        public NoiseSourceParameters Parameters =>
             basis.Switch(
-                new NoiseSourceTerms { ScaleX = 1f, ScaleY = 1f, Basis = basis.Code },
-                perlin: static (terms, perlin) => terms with {
-                    Octaves = perlin.Noise.Octaves.Terms,
+                new NoiseSourceParameters { ScaleX = 1f, ScaleY = 1f, Basis = basis.Code },
+                perlin: static (parameters, perlin) => parameters with {
+                    Octaves = perlin.Noise.Octaves.Parameters,
                     Distortion = perlin.Noise.Distortion,
                     First = perlin.Noise.Offset,
                     Second = perlin.Noise.Gain,
                     Dimensions = perlin.Noise.Dimensions.Key,
                     Variant = (uint)perlin.Noise.Fractal.Code,
                 },
-                voronoi: static (terms, voronoi) => terms with {
-                    Octaves = voronoi.Noise.Octaves.Terms,
+                voronoi: static (parameters, voronoi) => parameters with {
+                    Octaves = voronoi.Noise.Octaves.Parameters,
                     First = voronoi.Noise.Exponent,
                     Second = voronoi.Noise.Randomness,
                     Third = voronoi.Noise.Smoothness,
                     Dimensions = voronoi.Noise.Dimensions.Key,
                     Variant = (uint)voronoi.Noise.Feature.Code,
                 },
-                gabor: static (terms, gabor) => terms with {
+                gabor: static (parameters, gabor) => parameters with {
                     First = gabor.Noise.Frequency,
                     Second = gabor.Noise.Anisotropy,
                     Third = (float)gabor.Noise.Orientation.Radians,
                     Dimensions = gabor.Noise.Dimensions.Key,
                 },
-                magic: static (terms, magic) => terms with { Distortion = magic.Noise.Distortion, Dimensions = NoiseDimensions.Three.Key, Variant = (uint)magic.Noise.Depth },
-                wave: static (terms, wave) => terms with {
-                    Octaves = wave.Noise.Octaves.Terms,
+                magic: static (parameters, magic) => parameters with { Distortion = magic.Noise.Distortion, Dimensions = NoiseDimensions.Three.Key, Variant = (uint)magic.Noise.Depth },
+                wave: static (parameters, wave) => parameters with {
+                    Octaves = wave.Noise.Octaves.Parameters,
                     Distortion = wave.Noise.Distortion,
                     First = (float)wave.Noise.Phase.Radians,
                     Second = wave.Noise.DetailScale,
@@ -208,11 +208,11 @@ public static class ShaderTypes {
                     Variant = (uint)wave.Noise.Form.Code,
                     Profile = wave.Noise.Profile.Code,
                 },
-                white: static (terms, white) => terms with { Dimensions = white.Dimensions.Key });
+                white: static (parameters, white) => parameters with { Dimensions = white.Dimensions.Key });
     }
 
     extension(LogCurve curve) {
-        internal LogCurveTerms Terms =>
+        internal LogCurveParameters Parameters =>
             new() {
                 Base = curve.Base, LogSideSlope = curve.LogSideSlope, LogSideOffset = curve.LogSideOffset, LinSideSlope = curve.LinSideSlope, LinSideOffset = curve.LinSideOffset,
                 HasCamera = curve.Camera.IsSome.Flag, LinSideBreak = curve.Camera.Map(static camera => camera.LinSideBreak).IfNone(Vector3.Zero),
@@ -221,46 +221,46 @@ public static class ShaderTypes {
     }
 
     extension(DynamicRange range) {
-        internal DynamicRangeTerms Terms => new() { White = (float)range.WhiteLuminance, Peak = (float)range.MaxLuminance };
+        internal DynamicRangeParameters Parameters => new() { White = (float)range.WhiteLuminance, Peak = (float)range.MaxLuminance };
     }
 
     extension(GradingStyle style) {
-        internal GradingStyleTerms Terms =>
+        internal GradingStyleParameters Parameters =>
             new() {
-                SaturationScale = style.SaturationScale, Style = style.Code, Encoding = style.Encoding.Map(static encoding => encoding.Terms).IfNone(new LogCurveTerms()),
+                SaturationScale = style.SaturationScale, Style = style.Code, Encoding = style.Encoding.Map(static encoding => encoding.Parameters).IfNone(new LogCurveParameters()),
             };
     }
 
     extension(Projection lens) {
-        public ProjectionTerms Terms =>
+        public ProjectionParameters Parameters =>
             lens.Switch(
-                new ProjectionTerms {
+                new ProjectionParameters {
                     Kind = lens.Code, Upright = lens.Upright.Flag, Width = (uint)lens.Extent.Width, Height = (uint)lens.Extent.Height, Across = lens.Wrap.Across.Code, Down = lens.Wrap.Down.Code,
                     Alpha = 1f,
                 },
-                rectilinear: static (terms, rectilinear) => Windowed(terms, rectilinear.Window, rectilinear.Distortion),
-                fitted: static (terms, fitted) => Windowed(terms, fitted.Distorted.Window, fitted.Distorted.Distortion) with { Alpha = fitted.Alpha },
-                orthographic: static (terms, orthographic) => Windowed(terms, orthographic.Window, None),
-                equirectangular: static (terms, _) => terms,
-                cylindrical: static (terms, cylindrical) => Windowed(terms, cylindrical.Window, None),
-                equidistant: static (terms, equidistant) => terms with { Sweep = (float)equidistant.Sweep.Radians },
-                equisolid: static (terms, equisolid) => terms with { Sweep = (float)equisolid.Sweep.Radians, FocalRatio = (float)equisolid.FocalRatio },
-                stereographic: static (terms, stereographic) => terms with { Sweep = (float)stereographic.Sweep.Radians },
-                panini: static (terms, panini) => terms with { Sweep = (float)panini.Field.Radians, Panini = new Vector2(panini.Distance, panini.Compression) });
+                rectilinear: static (parameters, rectilinear) => Windowed(parameters, rectilinear.Window, rectilinear.Distortion),
+                fitted: static (parameters, fitted) => Windowed(parameters, fitted.Distorted.Window, fitted.Distorted.Distortion) with { Alpha = fitted.Alpha },
+                orthographic: static (parameters, orthographic) => Windowed(parameters, orthographic.Window, None),
+                equirectangular: static (parameters, _) => parameters,
+                cylindrical: static (parameters, cylindrical) => Windowed(parameters, cylindrical.Window, None),
+                equidistant: static (parameters, equidistant) => parameters with { Sweep = (float)equidistant.Sweep.Radians },
+                equisolid: static (parameters, equisolid) => parameters with { Sweep = (float)equisolid.Sweep.Radians, FocalRatio = (float)equisolid.FocalRatio },
+                stereographic: static (parameters, stereographic) => parameters with { Sweep = (float)stereographic.Sweep.Radians },
+                panini: static (parameters, panini) => parameters with { Sweep = (float)panini.Field.Radians, Panini = new Vector2(panini.Distance, panini.Compression) });
     }
 
     extension(Camera camera) {
-        public CameraTerms Terms => new() { ViewToWorld = camera.ViewToWorld, Lens = camera.Lens.Terms };
+        public CameraParameters Parameters => new() { ViewToWorld = camera.ViewToWorld, Lens = camera.Lens.Parameters };
     }
 
-    private static ProjectionTerms Windowed(ProjectionTerms terms, ViewWindow window, Option<LensDistortion> distortion) =>
-        terms with {
+    private static ProjectionParameters Windowed(ProjectionParameters parameters, ViewWindow window, Option<LensDistortion> distortion) =>
+        parameters with {
             Center = window.Center,
             Size = window.Size,
             HasDistortion = distortion.IsSome.Flag,
             Distortion = distortion
-                .Map(static lens => new LensDistortionTerms { K1 = (float)lens.K1, K2 = (float)lens.K2, P1 = (float)lens.P1, P2 = (float)lens.P2, K3 = (float)lens.K3, Fold = (float)lens.Fold })
-                .IfNone(new LensDistortionTerms()),
+                .Map(static lens => new LensDistortionParameters { K1 = (float)lens.K1, K2 = (float)lens.K2, P1 = (float)lens.P1, P2 = (float)lens.P2, K3 = (float)lens.K3, Fold = (float)lens.Fold })
+                .IfNone(new LensDistortionParameters()),
         };
 }
 

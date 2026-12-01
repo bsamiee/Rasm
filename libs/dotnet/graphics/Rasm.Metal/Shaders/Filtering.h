@@ -47,35 +47,35 @@ typedef struct JumpFlood {
     int32_t Step;
 } JumpFlood;
 
-typedef struct LocalToneTerms {
+typedef struct LocalToneParameters {
     float Highlights;
     float Shadows;
     float Detail;
     int32_t Pitch;
     float MiddleGray;
-} LocalToneTerms;
+} LocalToneParameters;
 
-typedef struct KuwaharaQuadrantsTerms {
+typedef struct KuwaharaQuadrantsParameters {
     int32_t Reach;
-} KuwaharaQuadrantsTerms;
+} KuwaharaQuadrantsParameters;
 
-typedef struct KuwaharaSectorsTerms {
+typedef struct KuwaharaSectorsParameters {
     float Radius;
     float Sharpness;
     float Eccentricity;
-} KuwaharaSectorsTerms;
+} KuwaharaSectorsParameters;
 
-typedef struct EdgeResponseTerms {
+typedef struct EdgeResponseParameters {
     uint32_t Strongest;
     float Gain;
-} EdgeResponseTerms;
+} EdgeResponseParameters;
 
-typedef struct LinesTerms {
+typedef struct LinesParameters {
     float Width;
     float Floor;
-} LinesTerms;
+} LinesParameters;
 
-typedef struct OutlinesTerms {
+typedef struct OutlinesParameters {
     float Alignment;
     uint32_t First;
     float Pixels;
@@ -83,22 +83,22 @@ typedef struct OutlinesTerms {
     float Near;
     uint32_t HasWorld;
     float Meters;
-    CameraTerms Camera;
-} OutlinesTerms;
+    CameraParameters Camera;
+} OutlinesParameters;
 
-typedef struct OutlinesIdentityTerms {
+typedef struct OutlinesIdentityParameters {
     uint32_t First;
-} OutlinesIdentityTerms;
+} OutlinesIdentityParameters;
 
-typedef struct OutlinesCreaseTerms {
+typedef struct OutlinesCreaseParameters {
     uint32_t First;
     float Cosine;
-} OutlinesCreaseTerms;
+} OutlinesCreaseParameters;
 
-typedef struct OutlinesSilhouetteTerms {
+typedef struct OutlinesSilhouetteParameters {
     uint32_t First;
     float StepSquared;
-} OutlinesSilhouetteTerms;
+} OutlinesSilhouetteParameters;
 
 typedef struct SpreadBlock {
     int32_t Width;
@@ -107,16 +107,16 @@ typedef struct SpreadBlock {
     int32_t Top;
 } SpreadBlock;
 
-typedef struct SpreadVeilingTerms {
+typedef struct SpreadVeilingParameters {
     float DegreesPerPixel;
     SpreadBlock Block;
-} SpreadVeilingTerms;
+} SpreadVeilingParameters;
 
-typedef struct DiffractionIrisTerms {
-    IrisTerms Iris;
+typedef struct DiffractionIrisParameters {
+    IrisParameters Iris;
     int32_t Side;
     TableTexture Rule;
-} DiffractionIrisTerms;
+} DiffractionIrisParameters;
 
 typedef struct DiffractionLines {
     float Airy;

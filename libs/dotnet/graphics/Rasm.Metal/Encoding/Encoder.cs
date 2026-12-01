@@ -337,7 +337,7 @@ internal sealed class CommandScope {
                 from destination in state.Scope.Destination(state.Node, state.Output, extent)
                 from pipeline in state.Scope.Encoder.Programs.Run(program.Steps.Map(static step => step.Function))
                 from _ in state.Scope.Dispatched(
-                    Some(state.Node.Digest), pipeline, program.Steps.Fold(Terms.Empty, static (terms, step) => terms.Record(step.Terms)).Called(string.Join(' ', program.Steps.Map(static step => step.Function))),
+                    Some(state.Node.Digest), pipeline, program.Steps.Fold(Parameters.Empty, static (parameters, step) => parameters.Record(step.Parameters)).Called(string.Join(' ', program.Steps.Map(static step => step.Function))),
                     destination, [source])
                 select destination,
             kernel: static (state, kernel) =>
@@ -480,8 +480,8 @@ internal sealed class CommandScope {
 
     private IO<Unit> Dispatched(Option<UInt128> node, IMTLComputePipelineState pipeline, Call call, MPSImage destination, Seq<MPSImage> textures) =>
         (from pieces in IO.lift(Pieces(pipeline, call, destination))
-         from handles in Handles(call.Terms.Bindings)
-         from arguments in use(IO.lift(() => Arguments(call.Terms.Bytes, handles)))
+         from handles in Handles(call.Parameters.Bindings)
+         from arguments in use(IO.lift(() => Arguments(call.Parameters.Bytes, handles)))
          from _ in IO.lift(() => Issued(call.Function, node, pipeline, pieces, destination, textures, arguments, handles))
          select unit).Bracket();
 
@@ -489,16 +489,16 @@ internal sealed class CommandScope {
         new MTLSize((nint)pipeline.ThreadExecutionWidth, (nint)(pipeline.MaxTotalThreadsPerThreadgroup / pipeline.ThreadExecutionWidth), 1) switch {
             var group => call.Wavefront.Match(
                 Some: lag => CommandSegments.Windows(destination.Width, destination.Height, lag, call.Taps).Map(windows => windows.Map(window => (
-                    Bound: Terms.Of(window.Steps).Bytes, Grid: new MTLSize(nint.Min(group.Width, (nint)destination.Width), nint.Min(group.Height, (nint)destination.Height), 1), Group: group,
+                    Bound: Parameters.Of(window.Steps).Bytes, Grid: new MTLSize(nint.Min(group.Width, (nint)destination.Width), nint.Min(group.Height, (nint)destination.Height), 1), Group: group,
                     window.Taps))),
                 None: () => CommandSegments.Regions(destination.Width, destination.Height, call.Taps, group).Map(regions => regions.Map(region => (
-                    Bound: Terms.Of(new GridOrigin { X = (uint)region.Origin.X, Y = (uint)region.Origin.Y }).Bytes, Grid: region.Size, Group: group,
+                    Bound: Parameters.Of(new GridOrigin { X = (uint)region.Origin.X, Y = (uint)region.Origin.Y }).Bytes, Grid: region.Size, Group: group,
                     Taps: region.Size.Width * region.Size.Height * call.Taps)))),
         };
 
-    private unsafe Fin<IMTLBuffer> Arguments(ImmutableArray<byte> terms, Seq<(int Offset, MPSImage Image)> handles) {
-        byte[] bytes = new byte[(int.Max(terms.Length, Terms.Span) + Terms.Span - 1) / Terms.Span * Terms.Span];
-        terms.CopyTo(bytes, 0);
+    private unsafe Fin<IMTLBuffer> Arguments(ImmutableArray<byte> parameters, Seq<(int Offset, MPSImage Image)> handles) {
+        byte[] bytes = new byte[(int.Max(parameters.Length, Parameters.Span) + Parameters.Span - 1) / Parameters.Span * Parameters.Span];
+        parameters.CopyTo(bytes, 0);
         foreach ((int offset, MPSImage image) in handles)
             BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(offset), image.Texture.GpuResourceId.Impl);
         fixed (byte* start = bytes)

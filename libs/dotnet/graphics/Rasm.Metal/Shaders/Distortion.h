@@ -4,34 +4,34 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct LensDistortionTerms {
+typedef struct LensDistortionParameters {
     float K1;
     float K2;
     float P1;
     float P2;
     float K3;
     float Fold;
-} LensDistortionTerms;
+} LensDistortionParameters;
 
 #ifdef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto radial(const LensDistortionTerms lens, const float squared) -> float { return 1.0f + squared * (lens.K1 + squared * (lens.K2 + squared * lens.K3)); }
+inline auto radial(const LensDistortionParameters lens, const float squared) -> float { return 1.0f + squared * (lens.K1 + squared * (lens.K2 + squared * lens.K3)); }
 
-inline auto radial_slope(const LensDistortionTerms lens, const float squared) -> float { return lens.K1 + squared * (2.0f * lens.K2 + squared * 3.0f * lens.K3); }
+inline auto radial_slope(const LensDistortionParameters lens, const float squared) -> float { return lens.K1 + squared * (2.0f * lens.K2 + squared * 3.0f * lens.K3); }
 
-inline auto applied(const LensDistortionTerms lens, const float2 point) -> float2 {
+inline auto applied(const LensDistortionParameters lens, const float2 point) -> float2 {
     const float squared = metal::length_squared(point);
     const float scale = radial(lens, squared);
     return float2(point.x * scale + 2.0f * lens.P1 * point.x * point.y + lens.P2 * (squared + 2.0f * point.x * point.x),
                   point.y * scale + lens.P1 * (squared + 2.0f * point.y * point.y) + 2.0f * lens.P2 * point.x * point.y);
 }
 
-inline auto distorted(const LensDistortionTerms lens, const float2 ideal) -> Optional<float2> { return {applied(lens, ideal), metal::length_squared(ideal) <= lens.Fold}; }
+inline auto distorted(const LensDistortionParameters lens, const float2 ideal) -> Optional<float2> { return {applied(lens, ideal), metal::length_squared(ideal) <= lens.Fold}; }
 
-inline auto excess(const LensDistortionTerms lens, const float radius, const float reach) -> float { return radius * radial(lens, radius * radius) - reach; }
+inline auto excess(const LensDistortionParameters lens, const float radius, const float reach) -> float { return radius * radial(lens, radius * radius) - reach; }
 
-inline auto unbent(const LensDistortionTerms lens, const float reach) -> Optional<float> {
+inline auto unbent(const LensDistortionParameters lens, const float reach) -> Optional<float> {
     const bool folded = metal::isfinite(lens.Fold);
     float high = folded ? metal::sqrt(lens.Fold) : metal::max(2.0f * reach, FLT_MIN);
     for (int expansion = 0; !folded && expansion < 50 && excess(lens, high, reach) < 0.0f; ++expansion) {
@@ -58,7 +58,7 @@ inline auto unbent(const LensDistortionTerms lens, const float reach) -> Optiona
     return {radius, true};
 }
 
-inline auto ideal(const LensDistortionTerms lens, const float2 distorted) -> Optional<float2> {
+inline auto ideal(const LensDistortionParameters lens, const float2 distorted) -> Optional<float2> {
     const float reach = metal::length(distorted);
     const Optional<float> radius = unbent(lens, reach);
     const float2 seed = reach > 0.0f ? distorted * (radius.Value / reach) : distorted;

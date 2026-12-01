@@ -7,10 +7,10 @@
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct NoiseLayer {
-    NoiseSourceTerms Noise;
-    NoiseSourceTerms WarpBasis;
+    NoiseSourceParameters Noise;
+    NoiseSourceParameters WarpBasis;
     packed_float3x2 Frame;
-    SeedTerms Seed;
+    SeedParameters Seed;
     uint32_t Colors;
     float Warp;
     uint32_t HasVortexShape;

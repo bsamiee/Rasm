@@ -32,14 +32,14 @@ inline auto halftone_levels(const SeparationCode separation, const float3 color,
 
 inline auto halftone_crossed(const packed_float3x2 screen) -> packed_float3x2 { return packed_float3x2{{screen.Rows[1], packed_float2(-float2(screen.Rows[0])), screen.Rows[2]}}; }
 
-inline auto halftone_clear(const HalftonePlates terms, const float2 point, const float level, const packed_float3x2 screen) -> float {
+inline auto halftone_clear(const HalftonePlates parameters, const float2 point, const float level, const packed_float3x2 screen) -> float {
     return level <= 0.0f ? 1.0f
-                         : (1.0f - spot_coverage(terms.Spot, point, level, screen, 0.0f))
-                               * (terms.CrossOnset < 1.0f ? 1.0f - spot_coverage(terms.Spot, point, level, halftone_crossed(screen), terms.CrossOnset) : 1.0f);
+                         : (1.0f - spot_coverage(parameters.Spot, point, level, screen, 0.0f))
+                               * (parameters.CrossOnset < 1.0f ? 1.0f - spot_coverage(parameters.Spot, point, level, halftone_crossed(screen), parameters.CrossOnset) : 1.0f);
 }
 
-inline auto halftone_plate(const HalftonePlates terms, const float2 point, const float level, const packed_float3x2 screen, const float3 absorbance) -> float3 {
-    return 1.0f - (1.0f - halftone_clear(terms, point, level, screen)) * absorbance;
+inline auto halftone_plate(const HalftonePlates parameters, const float2 point, const float level, const packed_float3x2 screen, const float3 absorbance) -> float3 {
+    return 1.0f - (1.0f - halftone_clear(parameters, point, level, screen)) * absorbance;
 }
 
 // --- [GLYPHS]
@@ -84,25 +84,25 @@ cell_means(metal::texture2d<float, metal::access::write> output [[texture(0)]], 
 
 [[kernel]] void mosaic_sites(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                              metal::texture2d<float, metal::access::read> input [[texture(1)]],
-                             constant MosaicSites& terms [[buffer(0)]],
+                             constant MosaicSites& parameters [[buffer(0)]],
                              const uint2 position [[thread_position_in_grid]]) {
     const float2 pixels = float2(output.get_width(), output.get_height());
-    const float4 site = basis_sample(terms.Cells, float4((float2(position) + 0.5f - pixels / 2.0f) / terms.Pitch, 0.0f, 0.0f), seeded(terms.Seed)).Site;
-    const int2 source = metal::clamp(int2(metal::floor(site.xy * terms.Pitch + pixels / 2.0f)), int2(0), int2(pixels) - 1);
+    const float4 site = basis_sample(parameters.Cells, float4((float2(position) + 0.5f - pixels / 2.0f) / parameters.Pitch, 0.0f, 0.0f), seeded(parameters.Seed)).Site;
+    const int2 source = metal::clamp(int2(metal::floor(site.xy * parameters.Pitch + pixels / 2.0f)), int2(0), int2(pixels) - 1);
     output.write(associated(float4(unassociated(input.read(uint2(source))).rgb, input.read(position).a)), position);
 }
 
 [[kernel]] void halftone_plates(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                                 metal::texture2d<float, metal::access::read> input [[texture(1)]],
                                 metal::texture2d<float, metal::access::read> inks [[texture(2)]],
-                                constant HalftonePlates& terms [[buffer(0)]],
+                                constant HalftonePlates& parameters [[buffer(0)]],
                                 const uint2 position [[thread_position_in_grid]]) {
     const float4 color = unassociated(input.read(position));
     const float2 point = float2(position) + 0.5f - float2(output.get_width(), output.get_height()) / 2.0f;
-    const float4 levels = halftone_levels(terms.Separation, color.rgb, float3(terms.Luminance));
-    const float3 transmitted = halftone_plate(terms, point, levels.x, terms.Cyan, float3(1.0f, 0.0f, 0.0f)) * halftone_plate(terms, point, levels.y, terms.Magenta, float3(0.0f, 1.0f, 0.0f))
-                               * halftone_plate(terms, point, levels.z, terms.Yellow, float3(0.0f, 0.0f, 1.0f))
-                               * halftone_plate(terms, point, levels.w, terms.Key, 1.0f - inks.read(uint2(0u, 0u)).rgb);
+    const float4 levels = halftone_levels(parameters.Separation, color.rgb, float3(parameters.Luminance));
+    const float3 transmitted =
+        halftone_plate(parameters, point, levels.x, parameters.Cyan, float3(1.0f, 0.0f, 0.0f)) * halftone_plate(parameters, point, levels.y, parameters.Magenta, float3(0.0f, 1.0f, 0.0f))
+        * halftone_plate(parameters, point, levels.z, parameters.Yellow, float3(0.0f, 0.0f, 1.0f)) * halftone_plate(parameters, point, levels.w, parameters.Key, 1.0f - inks.read(uint2(0u, 0u)).rgb);
     output.write(associated(float4((inks.get_width() > 1u ? inks.read(uint2(1u, 0u)).rgb : color.rgb) * transmitted, color.a)), position);
 }
 
@@ -124,19 +124,20 @@ glyph_ranks(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                             metal::texture2d<float, metal::access::read> means [[texture(3)]],
                             metal::texture2d<float, metal::access::read> ranks [[texture(4)]],
                             metal::texture2d<float, metal::access::read> colors [[texture(5)]],
-                            constant GlyphTiles& terms [[buffer(0)]],
+                            constant GlyphTiles& parameters [[buffer(0)]],
                             const uint2 position [[thread_position_in_grid]]) {
     const uint2 pixels = uint2(output.get_width(), output.get_height());
     const uint2 scaled = position * uint2(means.get_width(), means.get_height());
     const uint2 cell = scaled / pixels;
-    const uint field = seeded(terms.Seed);
+    const uint field = seeded(parameters.Seed);
     const float4 gray = uniforms(int4(int2(cell), 0, 0), branch(field, 0u));
     const float3 mean = cell_color(means.read(cell));
-    const float level = metal::saturate(metal::saturate(metal::dot(float3(terms.Luminance), mean)) + terms.Jitter * (gray.x - 0.5f));
+    const float level = metal::saturate(metal::saturate(metal::dot(float3(parameters.Luminance), mean)) + parameters.Jitter * (gray.x - 0.5f));
     const uint glyph = uint(ranks.read(uint2(metal::min(uint(level * float(ranks.get_width())), ranks.get_width() - 1u), 0u)).x);
-    const uint side = atlas.get_width() / terms.Columns;
+    const uint side = atlas.get_width() / parameters.Columns;
     const uint2 within = scaled % pixels * side / pixels;
-    const float3 text = glyph_tint(terms.Coloring, colors.read(uint2(0u, 0u)).rgb, mean, gray.y, uniforms(int4(int2(cell), 0, 0), branch(field, 1u)).xyz, terms.Saturation);
-    output.write(associated(float4(metal::mix(colors.read(uint2(1u, 0u)).rgb, text, atlas.read(uint2(glyph % terms.Columns, glyph / terms.Columns) * side + within).a), input.read(position).a)),
-                 position);
+    const float3 text = glyph_tint(parameters.Coloring, colors.read(uint2(0u, 0u)).rgb, mean, gray.y, uniforms(int4(int2(cell), 0, 0), branch(field, 1u)).xyz, parameters.Saturation);
+    output.write(
+        associated(float4(metal::mix(colors.read(uint2(1u, 0u)).rgb, text, atlas.read(uint2(glyph % parameters.Columns, glyph / parameters.Columns) * side + within).a), input.read(position).a)),
+        position);
 }

@@ -15,5 +15,5 @@ typedef struct VideoSync {
     float Crest;
     float Bounce;
     int32_t Lines;
-    SeedTerms Seed;
+    SeedParameters Seed;
 } VideoSync;

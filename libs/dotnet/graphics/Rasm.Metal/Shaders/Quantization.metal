@@ -29,7 +29,7 @@ struct JpegLayout {
 template <typename Quantize>
 inline void diffused(metal::texture2d<float, metal::access::read_write> output,
                      const metal::texture2d<float, metal::access::read> input,
-                     const device DitherTerms& dither,
+                     const device DitherParameters& dither,
                      const float strength,
                      const Quantize quantize,
                      constant StepWindow& window,
@@ -299,29 +299,29 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
 // --- [THRESHOLDS]
 
 [[stitchable]] auto uniform_rounding(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return uniform_coded(color, terms_of<UniformTerms>(step).MaxCode, float3(0.0f));
+    return uniform_coded(color, parameters_of<UniformParameters>(step).MaxCode, float3(0.0f));
 }
 
 [[stitchable]] auto uniform_ordered(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const device UniformTerms& terms = terms_of<UniformTerms>(step);
-    return uniform_coded(color, terms.MaxCode, float3(terms.Amount * ordered_threshold(terms.Dither.Thresholds, position)));
+    const device UniformParameters& parameters = parameters_of<UniformParameters>(step);
+    return uniform_coded(color, parameters.MaxCode, float3(parameters.Amount * ordered_threshold(parameters.Dither.Thresholds, position)));
 }
 
 [[stitchable]] auto uniform_white_noise(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const device UniformTerms& terms = terms_of<UniformTerms>(step);
-    return uniform_coded(color, terms.MaxCode, terms.Amount * triangular(white_draws(position).rgb, terms.MaxCode * color.rgb, terms.MaxCode));
+    const device UniformParameters& parameters = parameters_of<UniformParameters>(step);
+    return uniform_coded(color, parameters.MaxCode, parameters.Amount * triangular(white_draws(position).rgb, parameters.MaxCode * color.rgb, parameters.MaxCode));
 }
 
 [[stitchable]] auto uniform_blue_noise(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const device UniformTerms& terms = terms_of<UniformTerms>(step);
-    return uniform_coded(color, terms.MaxCode, terms.Amount * triangular(blue_draws(terms.Dither.Thresholds, position).rgb, terms.MaxCode * color.rgb, terms.MaxCode));
+    const device UniformParameters& parameters = parameters_of<UniformParameters>(step);
+    return uniform_coded(color, parameters.MaxCode, parameters.Amount * triangular(blue_draws(parameters.Dither.Thresholds, position).rgb, parameters.MaxCode * color.rgb, parameters.MaxCode));
 }
 
 [[stitchable]] auto posterized(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const device PosterizedTerms& terms = terms_of<PosterizedTerms>(step);
-    const uint2 cell = uint2(metal::floor((float2(position) + 0.5f) * (1.0f / terms.Cell)));
-    const float4 coded = uniform_coded(color, terms.MaxCode, float3(terms.Amount * ordered_threshold(terms.Thresholds, cell)));
-    return terms.PreserveHue > 0.0f ? float4(preserve_hue(color.rgb, coded.rgb, terms.PreserveHue), color.a) : coded;
+    const device PosterizedParameters& parameters = parameters_of<PosterizedParameters>(step);
+    const uint2 cell = uint2(metal::floor((float2(position) + 0.5f) * (1.0f / parameters.Cell)));
+    const float4 coded = uniform_coded(color, parameters.MaxCode, float3(parameters.Amount * ordered_threshold(parameters.Thresholds, cell)));
+    return parameters.PreserveHue > 0.0f ? float4(preserve_hue(color.rgb, coded.rgb, parameters.PreserveHue), color.a) : coded;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -330,12 +330,12 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
 
 [[kernel]] void uniform_diffusion_kernel(metal::texture2d<float, metal::access::read_write> output [[texture(0)]],
                                          metal::texture2d<float, metal::access::read> input [[texture(1)]],
-                                         const device UniformTerms& terms [[buffer(0)]],
+                                         const device UniformParameters& parameters [[buffer(0)]],
                                          constant StepWindow& window [[buffer(1)]],
                                          const uint2 local [[thread_position_in_threadgroup]],
                                          const uint2 size [[threads_per_threadgroup]]) {
-    const float max_code = terms.MaxCode;
-    diffused(output, input, terms.Dither, terms.Amount, [=](const float3 value) { return dither_round(max_code * value, max_code) / max_code; }, window, local, size);
+    const float max_code = parameters.MaxCode;
+    diffused(output, input, parameters.Dither, parameters.Amount, [=](const float3 value) { return dither_round(max_code * value, max_code) / max_code; }, window, local, size);
 }
 
 // --- [PALETTES]
@@ -343,54 +343,54 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
 [[kernel]] void palette_ordered(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                                 metal::texture2d<float, metal::access::read> input [[texture(1)]],
                                 metal::texture2d<float, metal::access::read> entries [[texture(2)]],
-                                const device PaletteTerms& terms [[buffer(0)]],
+                                const device PaletteParameters& parameters [[buffer(0)]],
                                 constant GridOrigin& origin [[buffer(1)]],
                                 const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const float4 color = unassociated(input.read(position));
-    const float lift = color.a > 0.0f ? palette_spread(entries) * terms.Strength * ordered_threshold(terms.Dither.Thresholds, position) : 0.0f;
+    const float lift = color.a > 0.0f ? palette_spread(entries) * parameters.Strength * ordered_threshold(parameters.Dither.Thresholds, position) : 0.0f;
     output.write(associated(float4(nearest_entry(entries, color.rgb + lift), color.a)), position);
 }
 
 [[kernel]] void palette_white_noise(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                                     metal::texture2d<float, metal::access::read> input [[texture(1)]],
                                     metal::texture2d<float, metal::access::read> entries [[texture(2)]],
-                                    const device PaletteTerms& terms [[buffer(0)]],
+                                    const device PaletteParameters& parameters [[buffer(0)]],
                                     constant GridOrigin& origin [[buffer(1)]],
                                     const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const float4 color = unassociated(input.read(position));
-    const float3 lift = color.a > 0.0f ? palette_spread(entries) * terms.Strength * (white_draws(position).rgb - 0.5f) : float3(0.0f);
+    const float3 lift = color.a > 0.0f ? palette_spread(entries) * parameters.Strength * (white_draws(position).rgb - 0.5f) : float3(0.0f);
     output.write(associated(float4(nearest_entry(entries, color.rgb + lift), color.a)), position);
 }
 
 [[kernel]] void palette_blue_noise(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                                    metal::texture2d<float, metal::access::read> input [[texture(1)]],
                                    metal::texture2d<float, metal::access::read> entries [[texture(2)]],
-                                   const device PaletteTerms& terms [[buffer(0)]],
+                                   const device PaletteParameters& parameters [[buffer(0)]],
                                    constant GridOrigin& origin [[buffer(1)]],
                                    const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const float4 color = unassociated(input.read(position));
-    const float3 lift = color.a > 0.0f ? palette_spread(entries) * terms.Strength * (blue_draws(terms.Dither.Thresholds, position).rgb - 0.5f) : float3(0.0f);
+    const float3 lift = color.a > 0.0f ? palette_spread(entries) * parameters.Strength * (blue_draws(parameters.Dither.Thresholds, position).rgb - 0.5f) : float3(0.0f);
     output.write(associated(float4(nearest_entry(entries, color.rgb + lift), color.a)), position);
 }
 
 [[kernel]] void palette_diffusion_kernel(metal::texture2d<float, metal::access::read_write> output [[texture(0)]],
                                          metal::texture2d<float, metal::access::read> input [[texture(1)]],
                                          metal::texture2d<float, metal::access::read> entries [[texture(2)]],
-                                         const device PaletteTerms& terms [[buffer(0)]],
+                                         const device PaletteParameters& parameters [[buffer(0)]],
                                          constant StepWindow& window [[buffer(1)]],
                                          const uint2 local [[thread_position_in_threadgroup]],
                                          const uint2 size [[threads_per_threadgroup]]) {
-    diffused(output, input, terms.Dither, terms.Strength, [=](const float3 value) { return nearest_entry(entries, value); }, window, local, size);
+    diffused(output, input, parameters.Dither, parameters.Strength, [=](const float3 value) { return nearest_entry(entries, value); }, window, local, size);
 }
 
 // --- [CODECS]
 
 [[kernel]] void jpeg(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                      metal::texture2d<float, metal::access::read> input [[texture(1)]],
-                     const device JpegTerms& terms [[buffer(0)]],
+                     const device JpegParameters& parameters [[buffer(0)]],
                      constant GridOrigin& origin [[buffer(1)]],
                      const uint2 within [[thread_position_in_grid]],
                      const uint2 local [[thread_position_in_threadgroup]],
@@ -401,13 +401,13 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
     threadgroup float spectra[4][jpeg_samples];
     const uint2 position = grid_position(within, origin);
     const uint2 frame = uint2(output.get_width(), output.get_height());
-    const uint2 coded = terms.HasCoded != 0u ? uint2(terms.Width, terms.Height) : frame;
+    const uint2 coded = parameters.HasCoded != 0u ? uint2(parameters.Width, parameters.Height) : frame;
     const uint2 group = position - local;
     const uint2 lanes = metal::min(size, frame - group);
     const uint threads = lanes.x * lanes.y;
     const uint lane = local.y * lanes.x + local.x;
-    const JpegLayout layout = jpeg_layout(terms.Color);
-    const int scale = terms.Quality < 50 ? 5000 / terms.Quality : 200 - 2 * terms.Quality;
+    const JpegLayout layout = jpeg_layout(parameters.Color);
+    const int scale = parameters.Quality < 50 ? 5000 / parameters.Quality : 200 - 2 * parameters.Quality;
     const float2 reach = float2(resize_scale(coded.x, frame.x), resize_scale(coded.y, frame.y));
     const auto center = [&](const uint2 at) { return float2(resize_center(at.x, coded.x, frame.x), resize_center(at.y, coded.y, frame.y)); };
     const int4 taps = resize_taps(center(position), reach);
@@ -430,8 +430,8 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
                 pixels[3][at] = texel.a;
             }
             metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-            for (int generation = 0; generation < terms.Generations; ++generation) {
-                jpeg_generation(pixels, planes, spectra, basis, terms.Color, layout, metal::min(layout.Mcu, coded - corner), scale, lane, threads);
+            for (int generation = 0; generation < parameters.Generations; ++generation) {
+                jpeg_generation(pixels, planes, spectra, basis, parameters.Color, layout, metal::min(layout.Mcu, coded - corner), scale, lane, threads);
             }
             for (int y = taps.y; y <= taps.w; ++y) {
                 for (int x = taps.x; x <= taps.z; ++x) {

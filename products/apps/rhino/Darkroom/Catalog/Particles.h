@@ -7,7 +7,7 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct CellTerms {
+typedef struct CellParameters {
     float Spacing;
     float Density;
     float Size;
@@ -16,15 +16,15 @@ typedef struct CellTerms {
     float Softness;
     float Randomness;
     float Largest;
-    IrisTerms Disc;
-} CellTerms;
+    IrisParameters Disc;
+} CellParameters;
 
-typedef struct ParticleTerms {
-    NoiseSourceTerms Wind;
-    NoiseSourceTerms Glint;
-    CellTerms Cells;
-    IrisTerms Iris;
-    SeedTerms Seed;
+typedef struct ParticleParameters {
+    NoiseSourceParameters Wind;
+    NoiseSourceParameters Glint;
+    CellParameters Cells;
+    IrisParameters Iris;
+    SeedParameters Seed;
     packed_float2 Velocity;
     float Time;
     float Shutter;
@@ -42,24 +42,24 @@ typedef struct ParticleTerms {
     float TwinkleRate;
     uint32_t Band;
     uint32_t Covering;
-} ParticleTerms;
+} ParticleParameters;
 
 typedef struct MoteField {
-    ParticleTerms Particles;
+    ParticleParameters Particles;
     uint32_t Width;
     uint32_t Height;
 } MoteField;
 
 typedef struct ParticleLayer {
-    ParticleTerms Particles;
+    ParticleParameters Particles;
 } ParticleLayer;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-inline auto cell_draw(const CellTerms cells, const float4 draw) -> float2 { return float2(cells.Size * (1.0f - cells.Variation * draw.y) * cells.Largest, metal::exp2(-cells.Spread * draw.z)); }
+inline auto cell_draw(const CellParameters cells, const float4 draw) -> float2 { return float2(cells.Size * (1.0f - cells.Variation * draw.y) * cells.Largest, metal::exp2(-cells.Spread * draw.z)); }
 
-inline auto point_disc(const CellTerms cells, const float2 point, const float side, const uint field, const float white, const TableTexture rule) -> float2 {
+inline auto point_disc(const CellParameters cells, const float2 point, const float side, const uint field, const float white, const TableTexture rule) -> float2 {
     const uint sites = branch(field, 0u);
     const uint colors = branch(field, 1u);
     const float width = 1.0f / (cells.Spacing * side);

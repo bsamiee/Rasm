@@ -117,7 +117,7 @@ internal static class Fourier {
             spread: static (state, spread) => spread.Function.Switch((state.Scope, state.Extent, state.Destination, Spread: spread),
                 veiling: static (held, veiling) => Blocked(
                     held.Scope, held.Extent, held.Destination,
-                    block => Terms.Of(new SpreadVeilingTerms { DegreesPerPixel = (float)veiling.DegreesPerPixel, Block = block }).Called(Calls.Named(held.Spread, veiling)), []),
+                    block => Parameters.Of(new SpreadVeilingParameters { DegreesPerPixel = (float)veiling.DegreesPerPixel, Block = block }).Called(Calls.Named(held.Spread, veiling)), []),
                 diffraction: static (held, diffraction) => Diffracted(held.Scope, diffraction, held.Extent, held.Destination),
                 bokeh: static (held, _) => Unsupported(held.Spread)),
             surface: static (_, surface) => Unsupported(surface),
@@ -148,8 +148,8 @@ internal static class Fourier {
             var framed when framed <= Textures.MaximumExtent => framed,
             _ => 2 * Length((int)double.Min(double.Ceiling(reach) + 2d, int.MaxValue / 4)),
         };
-        Terms Lines(SpreadBlock block) =>
-            Terms.Of(bind => new DiffractionLines {
+        Parameters Lines(SpreadBlock block) =>
+            Parameters.Of(bind => new DiffractionLines {
                 Airy = (float)diffraction.Airy, Circumradius = (float)diffraction.Pupil.Circumradius, Grid = side, Block = block,
                 Matching = bind(new Table.Texels([.. rows.Map(row => new Vector4(row.Matching / total, row.Wavelength))], rows.Count)),
             });
@@ -163,8 +163,8 @@ internal static class Fourier {
             from swept in scope.Scratch(strip, 1)
             from sums in scope.Scratch(row, 1)
             from opened in scope.Dispatch(
-                Terms.Of(bind => new DiffractionIrisTerms {
-                    Iris = diffraction.Pupil.Terms, Side = side, Rule = bind(new Table.Texels([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))], Iris.Quadrature.Length)),
+                Parameters.Of(bind => new DiffractionIrisParameters {
+                    Iris = diffraction.Pupil.Parameters, Side = side, Rule = bind(new Table.Texels([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))], Iris.Quadrature.Length)),
                 }).Called(Calls.Named(diffraction, diffraction.Pupil)),
                 pupil, [])
             from transformed in scope.Execute(new PupilEnergy(side), [pupil], [energy])

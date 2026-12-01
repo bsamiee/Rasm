@@ -18,39 +18,39 @@ typedef enum JpegColorCode {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct DitherTerms {
+typedef struct DitherParameters {
     TableTexture Thresholds;
     TableTexture Weights;
     int32_t Offset;
-} DitherTerms;
+} DitherParameters;
 
-typedef struct UniformTerms {
+typedef struct UniformParameters {
     float MaxCode;
     float Amount;
-    DitherTerms Dither;
-} UniformTerms;
+    DitherParameters Dither;
+} UniformParameters;
 
-typedef struct PosterizedTerms {
+typedef struct PosterizedParameters {
     float MaxCode;
     float Amount;
     float PreserveHue;
     float Cell;
     TableTexture Thresholds;
-} PosterizedTerms;
+} PosterizedParameters;
 
-typedef struct PaletteTerms {
+typedef struct PaletteParameters {
     float Strength;
-    DitherTerms Dither;
-} PaletteTerms;
+    DitherParameters Dither;
+} PaletteParameters;
 
-typedef struct JpegTerms {
+typedef struct JpegParameters {
     int32_t Quality;
     JpegColorCode Color;
     int32_t Generations;
     uint32_t HasCoded;
     uint32_t Width;
     uint32_t Height;
-} JpegTerms;
+} JpegParameters;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

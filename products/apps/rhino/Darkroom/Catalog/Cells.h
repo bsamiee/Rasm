@@ -22,8 +22,8 @@ typedef enum GlyphColoringCode {
 
 typedef struct MosaicSites {
     float Pitch;
-    NoiseSourceTerms Cells;
-    SeedTerms Seed;
+    NoiseSourceParameters Cells;
+    SeedParameters Seed;
 } MosaicSites;
 
 typedef struct HalftonePlates {
@@ -43,5 +43,5 @@ typedef struct GlyphTiles {
     float Saturation;
     float Jitter;
     uint32_t Columns;
-    SeedTerms Seed;
+    SeedParameters Seed;
 } GlyphTiles;

@@ -140,14 +140,14 @@ inline auto gradient_parameter(const GradientKindCode kind, const float2 point, 
 }
 
 template <typename Texture>
-inline auto grid_shade(constant GridLayer& terms, const Texture colors, const float2 point) -> float4 {
-    const BrickCell brick = brick_cell(point, terms.RowHeight, terms.BrickWidth, terms.Offset, terms.OffsetFrequency, terms.Squash, terms.SquashFrequency);
+inline auto grid_shade(constant GridLayer& parameters, const Texture colors, const float2 point) -> float4 {
+    const BrickCell brick = brick_cell(point, parameters.RowHeight, parameters.BrickWidth, parameters.Offset, parameters.OffsetFrequency, parameters.Squash, parameters.SquashFrequency);
     const float3 line = colors.read(uint2(0u, 0u)).rgb;
     const float3 cell = colors.read(uint2(1u, 0u)).rgb;
     const float3 alternate = colors.read(uint2(2u, 0u)).rgb;
-    const float mortar = field_stroke(brick.Side, terms.MortarSize, terms.Band);
-    const float joined = field_coverage(brick.Side, terms.Band);
-    switch (terms.Pattern) {
+    const float mortar = field_stroke(brick.Side, parameters.MortarSize, parameters.Band);
+    const float joined = field_coverage(brick.Side, parameters.Band);
+    switch (parameters.Pattern) {
     case GridPatternCodeLines:
         return float4(line * mortar, mortar);
     case GridPatternCodeChecker: {
@@ -156,7 +156,7 @@ inline auto grid_shade(constant GridLayer& terms, const Texture colors, const fl
         return float4(metal::mix(metal::mix(own, across, joined), line, mortar), 1.0f);
     }
     case GridPatternCodeBrick: {
-        const uint field = seeded(terms.Seed);
+        const uint field = seeded(parameters.Seed);
         const float3 own = metal::mix(cell, alternate, uniforms(int4(brick.Cell, 0, 0), field).x);
         const float3 across = metal::mix(cell, alternate, uniforms(int4(brick.Across, 0, 0), field).x);
         return float4(metal::mix(metal::mix(own, across, joined), line, mortar), 1.0f);
@@ -168,10 +168,10 @@ inline auto grid_shade(constant GridLayer& terms, const Texture colors, const fl
 
 [[kernel]] void ramp_bins(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                           metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-                          constant RampBins& terms [[buffer(0)]],
+                          constant RampBins& parameters [[buffer(0)]],
                           const uint2 position [[thread_position_in_grid]]) {
     const float at = (float(position.y * output.get_width() + position.x) + 0.5f) / float(output.get_width() * output.get_height());
-    const float4 color = ramp_sample(colors, 0u, colors.get_width(), terms.Offset, terms.HasProfile != 0 ? wave_level(terms.Profile, at) : at);
+    const float4 color = ramp_sample(colors, 0u, colors.get_width(), parameters.Offset, parameters.HasProfile != 0 ? wave_level(parameters.Profile, at) : at);
     output.write(float4(color.rgb * color.a, color.a), position);
 }
 
@@ -188,9 +188,9 @@ inline auto grid_shade(constant GridLayer& terms, const Texture colors, const fl
                               metal::texture2d<float, metal::access::read> within [[texture(2)]],
                               metal::texture2d<float, metal::access::read> totals [[texture(3)]],
                               metal::texture2d<float, metal::access::read> groups [[texture(4)]],
-                              constant RampGradient& terms [[buffer(0)]],
+                              constant RampGradient& parameters [[buffer(0)]],
                               const uint2 position [[thread_position_in_grid]]) {
-    const GradientParameter parameter = gradient_parameter(terms.Kind, transform(terms.Frame) * float3(float2(position), 1.0f), float2(terms.Extent));
+    const GradientParameter parameter = gradient_parameter(parameters.Kind, transform(parameters.Frame) * float3(float2(position), 1.0f), float2(parameters.Extent));
     const float footprint = parameter.Slope / float(metal::min(output.get_width(), output.get_height()));
     output.write(parameter.Periodic ? ramp_periodic_mean(bins, within, totals, groups, parameter.Position, footprint) : ramp_mean(bins, within, totals, groups, parameter.Position, footprint),
                  position);
@@ -201,13 +201,13 @@ inline auto grid_shade(constant GridLayer& terms, const Texture colors, const fl
                              metal::texture2d<float, metal::access::read> within [[texture(2)]],
                              metal::texture2d<float, metal::access::read> totals [[texture(3)]],
                              metal::texture2d<float, metal::access::read> groups [[texture(4)]],
-                             constant StripeLayer& terms [[buffer(0)]],
+                             constant StripeLayer& parameters [[buffer(0)]],
                              const uint2 position [[thread_position_in_grid]]) {
-    const float2 point = transform(terms.Frame) * float3(float2(position), 1.0f);
+    const float2 point = transform(parameters.Frame) * float3(float2(position), 1.0f);
     float cosine = 0.0f;
-    const float sine = metal::sincos(terms.Bend, cosine);
-    const float at = (point.y * cosine + metal::abs(point.x) * sine) / terms.Wavelength + terms.Start;
-    output.write(ramp_periodic_mean(bins, within, totals, groups, at, 1.0f / (terms.Wavelength * float(metal::min(output.get_width(), output.get_height())))), position);
+    const float sine = metal::sincos(parameters.Bend, cosine);
+    const float at = (point.y * cosine + metal::abs(point.x) * sine) / parameters.Wavelength + parameters.Start;
+    output.write(ramp_periodic_mean(bins, within, totals, groups, at, 1.0f / (parameters.Wavelength * float(metal::min(output.get_width(), output.get_height())))), position);
 }
 
 [[kernel]] void corner_colors(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -222,7 +222,7 @@ inline auto grid_shade(constant GridLayer& terms, const Texture colors, const fl
 
 [[kernel]] void grid_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                            metal::texture2d<float, metal::access::read> colors [[texture(1)]],
-                           constant GridLayer& terms [[buffer(0)]],
+                           constant GridLayer& parameters [[buffer(0)]],
                            const uint2 position [[thread_position_in_grid]]) {
-    output.write(grid_shade(terms, colors, transform(terms.Frame) * float3(float2(position), 1.0f)), position);
+    output.write(grid_shade(parameters, colors, transform(parameters.Frame) * float3(float2(position), 1.0f)), position);
 }

@@ -14,10 +14,10 @@ constant float background = 1e10f;
 
 [[kernel]] void depth_meters(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                              metal::texture2d<float, metal::access::read> distances [[texture(1)]],
-                             constant DepthMeters& terms [[buffer(0)]],
+                             constant DepthMeters& parameters [[buffer(0)]],
                              const uint2 position [[thread_position_in_grid]]) {
     const float distance = distances.read(position).r;
-    output.write(float4(float3(distance < background ? distance * terms.Meters : INFINITY), 1.0f), position);
+    output.write(float4(float3(distance < background ? distance * parameters.Meters : INFINITY), 1.0f), position);
 }
 
 [[kernel]] void

@@ -9,11 +9,11 @@
 
 // --- [MARKS]
 
-inline auto mark_shot(const SeedTerms seed, const uint index) -> uint { return branch(seeded(seed), index); }
+inline auto mark_shot(const SeedParameters seed, const uint index) -> uint { return branch(seeded(seed), index); }
 
-inline auto mark_shown(const MarkTerms mark, const uint index) -> bool { return uniforms(int4(0), mark_shot(mark.Seed, index)).x < mark.Likelihood; }
+inline auto mark_shown(const MarkParameters mark, const uint index) -> bool { return uniforms(int4(0), mark_shot(mark.Seed, index)).x < mark.Likelihood; }
 
-inline auto mark_unheld(const MarkTerms mark, const uint index) -> uint { return mark_shot(SeedTerms{mark.Seed.Seed, 0u, mark.Seed.Stream}, index); }
+inline auto mark_unheld(const MarkParameters mark, const uint index) -> uint { return mark_shot(SeedParameters{mark.Seed.Seed, 0u, mark.Seed.Stream}, index); }
 
 inline auto marked(const float4 color, const float2 mark) -> float4 { return float4(color.rgb * (1.0f - mark.x) + color.a * mark.y, color.a); }
 
@@ -38,7 +38,7 @@ inline auto hairs(constant DamageMarks& marks, const uint field, const float2 pi
     return float2(coverage, draw.y < marks.Hairs.White ? coverage : 0.0f);
 }
 
-inline auto spots(const SpotTerms spot, const uint index, const float2 point, const float side, const TableTexture rule) -> float2 {
+inline auto spots(const SpotParameters spot, const uint index, const float2 point, const float side, const TableTexture rule) -> float2 {
     return mark_shown(spot.Mark, index) ? point_disc(spot.Cells, point, side, mark_shot(spot.Mark.Seed, index), spot.Mark.White, rule) : float2(0.0f);
 }
 
@@ -62,8 +62,8 @@ inline auto spots(const SpotTerms spot, const uint index, const float2 point, co
 
 [[kernel]] void flicker_gain(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                              metal::texture2d<float, metal::access::read> frame [[texture(1)]],
-                             constant FlickerGain& terms [[buffer(0)]],
+                             constant FlickerGain& parameters [[buffer(0)]],
                              const uint2 position [[thread_position_in_grid]]) {
     const float4 color = frame.read(position);
-    output.write(float4(color.rgb * metal::exp2(terms.Depth * fbm(1, float4(terms.Position, 0.0f, 0.0f, 0.0f), terms.Octaves, seeded(terms.Seed))), color.a), position);
+    output.write(float4(color.rgb * metal::exp2(parameters.Depth * fbm(1, float4(parameters.Position, 0.0f, 0.0f, 0.0f), parameters.Octaves, seeded(parameters.Seed))), color.a), position);
 }

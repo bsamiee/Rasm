@@ -79,7 +79,7 @@ internal sealed record Grid(
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
             new PixelKernel<GridLayer>(new GridLayer {
                 Frame = state.Placement.Frame(context.Extent),
-                Seed = new HashSeed(state.Seed, 0u, Stream: 18u).Terms,
+                Seed = new HashSeed(state.Seed, 0u, Stream: 18u).Parameters,
                 Pattern = state.Pattern.Code,
                 RowHeight = lattice.RowHeight,
                 BrickWidth = lattice.BrickWidth,

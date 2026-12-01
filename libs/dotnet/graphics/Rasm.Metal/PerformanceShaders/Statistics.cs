@@ -206,13 +206,13 @@ internal static class Statistics {
         kind.Switch(target,
             histogram: Binned,
             waveform: static (held, waveform) => Tallied(held, waveform,
-                plot => Terms.Of(new WaveformTerms { Width = plot.Width, Height = plot.Height, Luminance = waveform.Working.Luminance }).Called(Calls.Named(waveform))),
+                plot => Parameters.Of(new WaveformParameters { Width = plot.Width, Height = plot.Height, Luminance = waveform.Working.Luminance }).Called(Calls.Named(waveform))),
             vectorscope: static (held, vectorscope) => Tallied(held, vectorscope,
-                plot => Terms.Of(new VectorscopeTerms { Width = plot.Width, Height = plot.Height, ToYpbpr = vectorscope.ToYpbpr, Reach = vectorscope.Reach }).Called(Calls.Named(vectorscope))),
+                plot => Parameters.Of(new VectorscopeParameters { Width = plot.Width, Height = plot.Height, ToYpbpr = vectorscope.ToYpbpr, Reach = vectorscope.Reach }).Called(Calls.Named(vectorscope))),
             chromaticity: static (held, chromaticity) =>
                 from linear in IO.lift(Fault.Unless(chromaticity.Signal.Transfer is Transfer.Linear, ImagingReason.Unsupported, chromaticity.Signal))
                 from tallied in Tallied(held, chromaticity,
-                    plot => Terms.Of(new ChromaticityTerms { Width = plot.Width, Height = plot.Height, ToXyz = chromaticity.Signal.Gamut.ToXyz }).Called(Calls.Named(chromaticity)))
+                    plot => Parameters.Of(new ChromaticityParameters { Width = plot.Width, Height = plot.Height, ToXyz = chromaticity.Signal.Gamut.ToXyz }).Called(Calls.Named(chromaticity)))
                 select tallied);
 
     private static IO<Unit> Tallied(Target target, Scope kind, Func<PixelExtent, Call> placement) {
@@ -233,7 +233,7 @@ internal static class Statistics {
             from bounded in IO.lift(Fault.Unless(histogram.Bins <= ExactBins, MetalReason.Oversize, histogram.Bins))
             from bins in target.Scratch
             from placed in target.Scope.Dispatch(
-                Terms.Of(new HistogramTerms { Luminance = histogram.Working.Luminance, BinsPerStop = histogram.BinsPerStop, TopStop = histogram.TopStop }).Called(Calls.Named(histogram)),
+                Parameters.Of(new HistogramParameters { Luminance = histogram.Working.Luminance, BinsPerStop = histogram.BinsPerStop, TopStop = histogram.TopStop }).Called(Calls.Named(histogram)),
                 bins, [target.Source])
             from kernel in use(() => new MPSImageHistogram(device, ref info))
             let length = kernel.GetHistogramSize(bins.PixelFormat)

@@ -42,7 +42,7 @@ typedef struct StripeLayer {
 
 typedef struct GridLayer {
     packed_float3x2 Frame;
-    SeedTerms Seed;
+    SeedParameters Seed;
     GridPatternCode Pattern;
     float RowHeight;
     float BrickWidth;

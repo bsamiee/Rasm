@@ -47,10 +47,10 @@ internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, flo
     private static Fin<PixelPass> Scattered(Fog state, ColorRamp colors, Projection lens, PixelPass depth, Length attenuation, PassContext context) =>
         RampLight.Table(colors.Samples, context).Map(PixelPass (table) => new PixelPass.Kernel(
             new PixelKernel<FogLayer>(new FogLayer {
-                Lens = lens.Terms,
-                Noise = state.Noise.Terms((float)state.Timing.At(context).TotalSeconds),
+                Lens = lens.Parameters,
+                Noise = state.Noise.Parameters((float)state.Timing.At(context).TotalSeconds),
                 Frame = FieldPlacement.Default.Frame(context.Extent),
-                Seed = new HashSeed(state.Seed, 0u, Stream: 13u).Terms,
+                Seed = new HashSeed(state.Seed, 0u, Stream: 13u).Parameters,
                 Start = (float)state.Start.Meters,
                 Attenuation = (float)attenuation.Meters,
                 Cutoff = state.Cutoff.Map(static cutoff => (float)cutoff.Meters).IfNone(float.PositiveInfinity),
@@ -83,11 +83,11 @@ internal sealed record Starfield(
         let time = (float)state.Timing.At(context).TotalSeconds
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
             new PixelKernel<StarfieldLayer>(new StarfieldLayer {
-                Stars = state.Stars.Terms,
-                Glint = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Terms,
-                Nebula = state.Nebula.Terms(time),
+                Stars = state.Stars.Parameters,
+                Glint = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Parameters,
+                Nebula = state.Nebula.Parameters(time),
                 Frame = state.Placement.Frame(context.Extent),
-                Seed = new HashSeed(state.Seed, 0u, Stream: 14u).Terms,
+                Seed = new HashSeed(state.Seed, 0u, Stream: 14u).Parameters,
                 StarColors = (uint)stars.Samples.Length,
                 StarScale = state.StarScale,
                 StarRadius = state.StarRadius,

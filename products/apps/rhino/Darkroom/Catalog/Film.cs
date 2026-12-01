@@ -12,13 +12,13 @@ namespace Darkroom.Catalog;
 internal sealed record DamageMark(float Likelihood, Hold Hold, float White) {
     public static DamageMark Default { get; } = new(0f, Hold.Create(Duration.FromSeconds(6d / 24d)), 0f);
 
-    public MarkTerms Terms(Duration time, int seed) => new() { Likelihood = Likelihood, White = White, Seed = new HashSeed(seed, Hold.Period(time), 6u).Terms };
+    public MarkParameters Parameters(Duration time, int seed) => new() { Likelihood = Likelihood, White = White, Seed = new HashSeed(seed, Hold.Period(time), 6u).Parameters };
 }
 
 internal sealed record FilmSpots(DamageMark Mark, PointCells Cells) {
     public static FilmSpots Default { get; } = new(DamageMark.Default, new(ShortSideLength.Create(0.02f * ReferenceFrame.GreaterSide), 0.02f, 2f * 0.2f, 1f, 0f, 0.3f));
 
-    public SpotTerms Terms(Duration time, int seed) => new() { Mark = Mark.Terms(time, seed), Cells = Cells.Terms };
+    public SpotParameters Parameters(Duration time, int seed) => new() { Mark = Mark.Parameters(time, seed), Cells = Cells.Parameters };
 }
 
 internal sealed record FilmDamage(
@@ -45,21 +45,21 @@ internal sealed record FilmDamage(
         (float clock, float length, VoronoiNoise sites) = ((float)time.TotalSeconds, (float)HairLength.Pixels(extent), NoiseBasis.Voronoi.Default.Noise);
         return PointCells.Quadrature.Map(PixelPass (rule) => new PixelPass.Kernel(
             new PixelKernel<DamageMarks>(new DamageMarks {
-                Specks = Specks.Terms(time, Seed),
-                Dirt = Dirt.Terms(time, Seed),
-                Blotches = Blotches.Terms(time, Seed),
-                Scratches = Scratches.Terms(time, Seed),
+                Specks = Specks.Parameters(time, Seed),
+                Dirt = Dirt.Parameters(time, Seed),
+                Blotches = Blotches.Parameters(time, Seed),
+                Scratches = Scratches.Parameters(time, Seed),
                 ScratchCount = ScratchCount,
                 ScratchWidth = (float)ScratchWidth.Pixels(extent),
                 ScratchDrift = clock * ScratchRate,
-                Hairs = Hairs.Terms(time, Seed),
+                Hairs = Hairs.Parameters(time, Seed),
                 HairShare = HairCount * length * length / ((float)extent.Width * extent.Height),
                 HairWidth = (float)HairWidth.Pixels(extent),
                 HairLength = length,
                 HairCurl = HairCurl,
                 HairDrift = clock * HairRate,
-                StrandOctaves = NoiseBasis.Perlin.Default.Noise.Octaves.Terms,
-                SiteOctaves = NoiseBasis.Perlin.Plain.Noise.Octaves.Terms,
+                StrandOctaves = NoiseBasis.Perlin.Default.Noise.Octaves.Parameters,
+                SiteOctaves = NoiseBasis.Perlin.Plain.Noise.Octaves.Parameters,
                 SiteExponent = sites.Exponent,
                 SiteRandomness = sites.Randomness,
             }),
@@ -80,8 +80,8 @@ internal sealed record FilmFlicker(float Depth, float Rate, int Seed, Timing Tim
                 new PixelKernel<FlickerGain>(new FlickerGain {
                     Depth = state.Depth,
                     Position = (float)state.Timing.At(context).TotalSeconds * state.Rate,
-                    Octaves = NoiseBasis.Perlin.Default.Noise.Octaves.Terms,
-                    Seed = new HashSeed(state.Seed, 0u, 7u).Terms,
+                    Octaves = NoiseBasis.Perlin.Default.Noise.Octaves.Parameters,
+                    Seed = new HashSeed(state.Seed, 0u, 7u).Parameters,
                 }),
                 [input], context.Extent));
 }

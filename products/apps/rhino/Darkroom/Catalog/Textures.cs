@@ -144,10 +144,10 @@ internal sealed record NoiseTexture(
         let envelope = state.Envelope.IfNone(FieldEnvelope.Default)
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
             new PixelKernel<NoiseLayer>(new NoiseLayer {
-                Noise = state.Noise.Terms(time),
-                WarpBasis = (state.Noise with { Basis = state.WarpBasis }).Terms(time),
+                Noise = state.Noise.Parameters(time),
+                WarpBasis = (state.Noise with { Basis = state.WarpBasis }).Parameters(time),
                 Frame = state.Placement.Frame(context.Extent),
-                Seed = new HashSeed(state.Seed, 0u, Stream: 12u).Terms,
+                Seed = new HashSeed(state.Seed, 0u, Stream: 12u).Parameters,
                 Colors = (uint)colors.Samples.Length,
                 Warp = state.Warp,
                 HasVortexShape = state.VortexShape.IsSome.Flag,

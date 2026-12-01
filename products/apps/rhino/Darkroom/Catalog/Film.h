@@ -7,33 +7,33 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct MarkTerms {
+typedef struct MarkParameters {
     float Likelihood;
     float White;
-    SeedTerms Seed;
-} MarkTerms;
+    SeedParameters Seed;
+} MarkParameters;
 
-typedef struct SpotTerms {
-    MarkTerms Mark;
-    CellTerms Cells;
-} SpotTerms;
+typedef struct SpotParameters {
+    MarkParameters Mark;
+    CellParameters Cells;
+} SpotParameters;
 
 typedef struct DamageMarks {
-    SpotTerms Specks;
-    SpotTerms Dirt;
-    SpotTerms Blotches;
-    MarkTerms Scratches;
+    SpotParameters Specks;
+    SpotParameters Dirt;
+    SpotParameters Blotches;
+    MarkParameters Scratches;
     float ScratchCount;
     float ScratchWidth;
     float ScratchDrift;
-    MarkTerms Hairs;
+    MarkParameters Hairs;
     float HairShare;
     float HairWidth;
     float HairLength;
     float HairCurl;
     float HairDrift;
-    OctavesTerms StrandOctaves;
-    OctavesTerms SiteOctaves;
+    OctavesParameters StrandOctaves;
+    OctavesParameters SiteOctaves;
     float SiteExponent;
     float SiteRandomness;
 } DamageMarks;
@@ -41,6 +41,6 @@ typedef struct DamageMarks {
 typedef struct FlickerGain {
     float Depth;
     float Position;
-    OctavesTerms Octaves;
-    SeedTerms Seed;
+    OctavesParameters Octaves;
+    SeedParameters Seed;
 } FlickerGain;

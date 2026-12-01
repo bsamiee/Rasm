@@ -124,5 +124,5 @@ internal sealed record Glitch(
 
     private Vector2 Block(PixelExtent extent) => new((float)BlockWidth.Pixels(extent), (float)BlockHeight.Pixels(extent));
 
-    private SeedTerms Field(PassContext context) => new HashSeed(Seed, Hold.Period(Timing.At(context)), Stream: 3u).Terms;
+    private SeedParameters Field(PassContext context) => new HashSeed(Seed, Hold.Period(Timing.At(context)), Stream: 3u).Parameters;
 }

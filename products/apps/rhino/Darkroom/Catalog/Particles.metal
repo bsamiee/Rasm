@@ -47,7 +47,7 @@ inline auto mote_lattice(const metal::texture2d<float, metal::access::read> latt
     return MoteLattice{lattices.read(uint2(3u * index, 0u)), lattices.read(uint2(3u * index + 1u, 0u)), lattices.read(uint2(3u * index + 2u, 0u))};
 }
 
-inline auto mote_at(constant ParticleTerms& particles, const MoteLattice lattice, const float3 site, const float side, const uint field) -> Mote {
+inline auto mote_at(constant ParticleParameters& particles, const MoteLattice lattice, const float3 site, const float side, const uint field) -> Mote {
     const float4 point = float4(site.xy - lattice.Travel.xy, site.z, 0.0f);
     const float4 position = white(4, point, branch(field, 0u));
     const float4 draw = white(4, point, branch(field, 1u));
@@ -59,21 +59,21 @@ inline auto mote_at(constant ParticleTerms& particles, const MoteLattice lattice
         point, position.x, draw, (site.xy + position.yz) * lattice.Window.x + lattice.Travel.zw, depth, scale, core, core + side * particles.Defocus * metal::abs(scale - particles.Focal), drawn.y};
 }
 
-inline auto mote_reach(constant ParticleTerms& particles, const float optical) -> float2 {
+inline auto mote_reach(constant ParticleParameters& particles, const float optical) -> float2 {
     const float grown = optical * (particles.Iris.Circumradius + particles.Cells.Softness / 2.0f);
     return float2(grown / particles.Iris.Squeeze, grown);
 }
 
-inline auto mote_carried(constant ParticleTerms& particles, const Mote mote, const float delay) -> float2 { return mote.Rest + float2(particles.Velocity) * mote.Scale * delay; }
+inline auto mote_carried(constant ParticleParameters& particles, const Mote mote, const float delay) -> float2 { return mote.Rest + float2(particles.Velocity) * mote.Scale * delay; }
 
-inline auto mote_swept(constant ParticleTerms& particles, const Mote mote, const float2 middle, const float side) -> float4 {
+inline auto mote_swept(constant ParticleParameters& particles, const Mote mote, const float2 middle, const float side) -> float4 {
     const float2 early = middle + mote_carried(particles, mote, -particles.Shutter) * side;
     const float2 late = middle + mote_carried(particles, mote, 0.0f) * side;
     const float2 slack = mote_reach(particles, mote.Optical) + particles.Turbulence * mote.Scale * side;
     return float4(metal::min(early, late) - slack, metal::max(early, late) + slack);
 }
 
-inline auto mote_moved(constant ParticleTerms& particles, const Mote mote, const float delay, const float2 middle, const float side, const uint field) -> float2 {
+inline auto mote_moved(constant ParticleParameters& particles, const Mote mote, const float delay, const float2 middle, const float side, const uint field) -> float2 {
     const float2 at = mote_carried(particles, mote, delay);
     const float4 sample = float4(at / (mote.Scale * particles.Eddy), particles.Evolution * (particles.Time + delay), 0.0f);
     const float2 wind =
@@ -99,7 +99,7 @@ inline auto mote_placed(const metal::texture2d<float, metal::access::read> latti
 
 // --- [COVERAGE]
 
-inline auto mote_covered(constant ParticleTerms& particles, const float radius, const float4 box, const TableTexture quadrature) -> float3 {
+inline auto mote_covered(constant ParticleParameters& particles, const float radius, const float4 box, const TableTexture quadrature) -> float3 {
     const float3 radii = iris_radii(radius, particles.Fringe);
     const float ramp = particles.Cells.Softness * radius;
     const float red = iris_mass(particles.Iris, radii.x, ramp, box, quadrature);
@@ -108,7 +108,7 @@ inline auto mote_covered(constant ParticleTerms& particles, const float radius, 
     return float3(red, green, blue);
 }
 
-inline auto mote_plane(constant ParticleTerms& particles, const TableTexture quadrature) -> float3 {
+inline auto mote_plane(constant ParticleParameters& particles, const TableTexture quadrature) -> float3 {
     const float3 radii = iris_radii(1.0f, particles.Fringe);
     const float3 halves = radii * particles.Iris.Circumradius + particles.Cells.Softness;
     const float ramp = particles.Cells.Softness;
@@ -117,7 +117,7 @@ inline auto mote_plane(constant ParticleTerms& particles, const TableTexture qua
                   iris_mass(particles.Iris, radii.z, ramp, float4(-halves.z / particles.Iris.Squeeze, -halves.z, halves.z / particles.Iris.Squeeze, halves.z), quadrature));
 }
 
-inline auto mote_folded(constant ParticleTerms& particles,
+inline auto mote_folded(constant ParticleParameters& particles,
                         const float4 folded,
                         const float4 texel,
                         const metal::texture2d<float, metal::access::read> lattices,
@@ -149,9 +149,13 @@ inline auto mote_folded(constant ParticleTerms& particles,
     return (1.0f - opacity) * folded + opacity * float4(coat.rgb, 1.0f) + float4(covered * light * twinkle, 0.0f);
 }
 
-inline auto mote_near(
-    constant ParticleTerms& particles, const float4 texel, const metal::texture2d<float, metal::access::read> lattices, const float4 pixel, const float2 middle, const float side, const uint field)
-    -> bool {
+inline auto mote_near(constant ParticleParameters& particles,
+                      const float4 texel,
+                      const metal::texture2d<float, metal::access::read> lattices,
+                      const float4 pixel,
+                      const float2 middle,
+                      const float side,
+                      const uint field) -> bool {
     const float4 swept = mote_swept(particles, mote_at(particles, mote_lattice(lattices, uint(texel.w)), texel.yzw, side, field), middle, side);
     return swept.x < pixel.z && swept.z > pixel.x && swept.y < pixel.w && swept.w > pixel.y;
 }
@@ -160,22 +164,22 @@ inline auto mote_near(
 
 [[kernel]] void mote_field(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                            metal::texture2d<float, metal::access::read> lattices [[texture(1)]],
-                           constant MoteField& terms [[buffer(0)]],
+                           constant MoteField& parameters [[buffer(0)]],
                            constant GridOrigin& origin [[buffer(1)]],
                            const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
-    const float2 middle = float2(terms.Width, terms.Height) / 2.0f;
-    const float side = float(metal::min(terms.Width, terms.Height));
+    const float2 middle = float2(parameters.Width, parameters.Height) / 2.0f;
+    const float side = float(metal::min(parameters.Width, parameters.Height));
     const Placed placed = mote_placed(lattices, position.x);
     const uint index = metal::min(placed.Lattice, lattices.get_width() / 3u - 1u);
     const MoteLattice lattice = mote_lattice(lattices, index);
-    const float top = metal::floor(((float(position.y * terms.Particles.Band) - middle.y) / side - lattice.Slice.x) / lattice.Window.x) - 1.0f;
+    const float top = metal::floor(((float(position.y * parameters.Particles.Band) - middle.y) / side - lattice.Slice.x) / lattice.Window.x) - 1.0f;
     const uint local = position.x - placed.First;
     const float3 site = float3(lattice.Window.y + float(local % uint(lattice.Window.z)), top + float(local / uint(lattice.Window.z)), float(index));
-    const Mote mote = mote_at(terms.Particles, lattice, site, side, seeded(terms.Particles.Seed));
-    const float4 swept = mote_swept(terms.Particles, mote, middle, side);
-    const bool shown = placed.Lattice == index && mote.Presence < terms.Particles.Cells.Density && metal::ceil(swept.w) >= float(position.y * terms.Particles.Band)
-                       && metal::floor(swept.y) < float((position.y + 1u) * terms.Particles.Band);
+    const Mote mote = mote_at(parameters.Particles, lattice, site, side, seeded(parameters.Particles.Seed));
+    const float4 swept = mote_swept(parameters.Particles, mote, middle, side);
+    const bool shown = placed.Lattice == index && mote.Presence < parameters.Particles.Cells.Density && metal::ceil(swept.w) >= float(position.y * parameters.Particles.Band)
+                       && metal::floor(swept.y) < float((position.y + 1u) * parameters.Particles.Band);
     output.write(float4(shown ? mote.Depth - metal::ldexp(float(position.x), -23) : -INFINITY, site), position);
 }
 
@@ -185,11 +189,11 @@ inline auto mote_near(
                                metal::texture2d<float, metal::access::read> table [[texture(3)]],
                                metal::texture2d<float, metal::access::read> rule [[texture(4)]],
                                metal::texture2d<float, metal::access::read> quadrature [[texture(5)]],
-                               constant ParticleLayer& terms [[buffer(0)]],
+                               constant ParticleLayer& parameters [[buffer(0)]],
                                constant GridOrigin& origin [[buffer(1)]],
                                const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
-    constant ParticleTerms& particles = terms.Particles;
+    constant ParticleParameters& particles = parameters.Particles;
     const float2 middle = float2(output.get_width(), output.get_height()) / 2.0f;
     const float side = float(metal::min(output.get_width(), output.get_height()));
     const float4 pixel = float4(float2(position), float2(position) + 1.0f);

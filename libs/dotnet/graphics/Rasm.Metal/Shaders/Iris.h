@@ -4,31 +4,31 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct IrisTerms {
+typedef struct IrisParameters {
     int32_t Blades;
     float Rotation;
     float Roundness;
     float Obstruction;
     float Squeeze;
     float Circumradius;
-} IrisTerms;
+} IrisParameters;
 
-typedef struct BokehGatherTerms {
-    IrisTerms Iris;
+typedef struct BokehGatherParameters {
+    IrisParameters Iris;
     float Fringe;
     float Cap;
-} BokehGatherTerms;
+} BokehGatherParameters;
 
-typedef struct SpreadBokehTerms {
-    IrisTerms Iris;
+typedef struct SpreadBokehParameters {
+    IrisParameters Iris;
     float Fringe;
     packed_float4 Radii;
-} SpreadBokehTerms;
+} SpreadBokehParameters;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-inline auto iris_boundary(const IrisTerms iris, const float angle) -> float {
+inline auto iris_boundary(const IrisParameters iris, const float angle) -> float {
     const float blades = float(iris.Blades);
     const float sector = 2.0f * M_PI_F / blades;
     const float turned = angle - iris.Rotation - M_PI_F / blades;
@@ -41,7 +41,7 @@ inline auto iris_boundary(const IrisTerms iris, const float angle) -> float {
            / (delta * metal::cos(folded) + metal::sqrt(1.0f - delta * delta * across * across));
 }
 
-inline auto iris_outline(const IrisTerms iris, const float2 point) -> float2 {
+inline auto iris_outline(const IrisParameters iris, const float2 point) -> float2 {
     const float2 squeezed = float2(iris.Squeeze * point.x, point.y);
     const float edge = iris_boundary(iris, metal::atan2(-squeezed.y, squeezed.x));
     return float2(metal::length(squeezed) / edge, edge);
@@ -54,13 +54,13 @@ inline auto iris_profile(const float distance, const float3 edges, const float3 
                         : metal::clamp(metal::min(distance - inners + ramp, edges + ramp / 2.0f - distance) / ramp, 0.0f, 1.0f);
 }
 
-inline auto iris_weights(const IrisTerms iris, const float fringe, const float2 outline, const float radius, const float ramp) -> float4 {
+inline auto iris_weights(const IrisParameters iris, const float fringe, const float2 outline, const float radius, const float ramp) -> float4 {
     const float3 edges = iris_radii(radius, fringe) * outline.y;
     const float3 weights = metal::select(float3(0.0f), iris_profile(outline.x * outline.y, edges, iris.Obstruction * edges, ramp), edges > 0.0f && iris.Obstruction < 1.0f);
     return float4(weights, (weights.x + weights.y + weights.z) / 3.0f);
 }
 
-inline auto iris_tap(const IrisTerms iris, const float fringe, const float2 outline, const float radius) -> float4 {
+inline auto iris_tap(const IrisParameters iris, const float fringe, const float2 outline, const float radius) -> float4 {
     return outline.x == 0.0f ? float4(1.0f) : iris_weights(iris, fringe, outline, radius, 1.0f);
 }
 
@@ -85,7 +85,7 @@ inline auto iris_swept(const float distance, const float edge, const float inner
                         : (iris_rise(distance, low) - iris_rise(distance, metal::min(low + ramp, middle)) - iris_rise(distance, metal::max(high - ramp, middle)) + iris_rise(distance, high)) / ramp;
 }
 
-inline auto iris_section(const IrisTerms iris, const float radius, const float ramp, const float4 box, const float angle) -> float {
+inline auto iris_section(const IrisParameters iris, const float radius, const float ramp, const float4 box, const float angle) -> float {
     const float2 across = iris_crossing(box.x, box.z, metal::cos(angle));
     const float2 down = iris_crossing(box.y, box.w, metal::sin(angle));
     const float edge = radius * iris_boundary(iris, -angle);
@@ -95,7 +95,7 @@ inline auto iris_section(const IrisTerms iris, const float radius, const float r
     return far > near ? iris_swept(far, edge, inner, ramp) - iris_swept(near, edge, inner, ramp) : 0.0f;
 }
 
-inline auto iris_sections(const IrisTerms iris, const float radius, const float ramp, const float4 box, const float low, const float high, const TableTexture rule) -> float {
+inline auto iris_sections(const IrisParameters iris, const float radius, const float ramp, const float4 box, const float low, const float high, const TableTexture rule) -> float {
     const float middle = (low + high) / 2.0f;
     const float half_width = (high - low) / 2.0f;
     float sum = 0.0f;
@@ -108,7 +108,7 @@ inline auto iris_sections(const IrisTerms iris, const float radius, const float 
 
 inline auto iris_turn(const float angle) -> float { return angle - 2.0f * M_PI_F * metal::floor(angle / (2.0f * M_PI_F)); }
 
-inline auto iris_mass(const IrisTerms iris, const float radius, const float ramp, const float4 box, const TableTexture rule) -> float {
+inline auto iris_mass(const IrisParameters iris, const float radius, const float ramp, const float4 box, const TableTexture rule) -> float {
     const float4 squeezed = float4(iris.Squeeze * box.x, box.y, iris.Squeeze * box.z, box.w);
     const float reach = iris_outline(iris, (box.xy + box.zw) / 2.0f).x;
     const float slack = (metal::length(squeezed.zw - squeezed.xy) / 2.0f + ramp) / (iris.Circumradius * metal::cospi(1.0f / float(iris.Blades)));

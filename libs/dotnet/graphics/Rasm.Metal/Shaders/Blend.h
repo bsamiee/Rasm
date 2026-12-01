@@ -65,21 +65,21 @@ typedef enum MaskKeyCode {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct CompositedTerms {
+typedef struct CompositedParameters {
     BlendingModeCode Mode;
     float Opacity;
     PixelAlphaCompositionModeCode Alpha;
     uint32_t Masks;
-} CompositedTerms;
+} CompositedParameters;
 
-typedef struct MaskTerms {
+typedef struct MaskParameters {
     MaskOperationCode Operation;
     uint32_t Inverted;
     MaskKeyCode Key;
     TableTexture Matte;
     packed_float3 Luminance;
     packed_float2 Levels;
-} MaskTerms;
+} MaskParameters;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
