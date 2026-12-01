@@ -204,7 +204,7 @@ Each query check reads what its rule needs and skips what its rule permits:
 - `nullable-pointer` and `pair-signature` skip overrides, whose base states the signature, and read a template's pattern alone
 - `nullable-pointer` skips lambda parameters, which the lambda's caller states (a `dispatch_apply_f` context), and reads lambda returns
 - `nullable-pointer` reports a parameter referring to a pointer (`const T* const&`)
-- `nullable-pointer` passes a pointer an integer count directly follows, the C span form its function turns into one view, at parameter positions 0 to 15
+- `nullable-pointer` passes the pointer of a function taking it and its `std::size_t` count and returning a `std::span` or a template over it, the C span form
 - `nullable-pointer` passes Objective-C object pointers (`id<MTLDevice>`) and pointer typedefs Clang or a system header declares (`SEL`, `CFStringRef`)
 - `pair-signature` skips a pair or tuple depending on a template parameter, as a tuple over a pack holds unlike values with no field names
 - `pair-signature` skips lambdas, whose `std::pair` return orders a projection lexicographically
