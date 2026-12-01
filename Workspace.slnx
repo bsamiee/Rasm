@@ -47,6 +47,9 @@
     <Folder Name="/tests/" />
     <Folder Name="/tests/libs/" />
     <Folder Name="/tests/libs/dotnet/" />
+    <Folder Name="/tests/libs/dotnet/graphics/">
+        <Project Path="tests/libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.Tests.csproj" />
+    </Folder>
     <Folder Name="/tests/libs/dotnet/rhino/">
         <Project Path="tests/libs/dotnet/rhino/Rasm.Rhino.Tests.csproj">
             <BuildType Solution="*|*" Project="Interface" />
