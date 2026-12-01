@@ -108,14 +108,15 @@ const crateTargets = (workspace: Workspace, { crate, root, linted, strategies }:
             clippy: cargoTarget('clippy --fix', `Applies the clippy suggestions for ${crate.name} with cargo clippy --fix`, { ...selected, commands: [{ args: ['clippy', '--fix', '--allow-dirty', ...kinds, ...COMPILED] }] }, {}),
         },
         install: {
-            ...(crate.targets.some(Target.binary) && {
-                cargo: cargoTarget(
-                    'install',
-                    `Installs the binaries of ${crate.name} into Cargo's install root with cargo install --path, building in the workspace target folder, in release unless a configuration names a profile`,
-                    { cwd: workspace.root, unification: workspace.unification, commands: installed([]) },
-                    Array.match(workspace.profiles, { onEmpty: () => ({}), onNonEmpty: (named) => ({ configurations: Record.fromIterableWith(named, (profile) => [profile, { commands: installed(['--profile', profile]) }] as const) }) }),
-                ),
-            }),
+            ...(crate.targets.some(Target.binary) &&
+                !crate.targets.some(Target.suite) && {
+                    cargo: cargoTarget(
+                        'install',
+                        `Installs the binaries of ${crate.name} into Cargo's install root with cargo install --path, building in the workspace target folder, in release unless a configuration names a profile`,
+                        { cwd: workspace.root, unification: workspace.unification, commands: installed([]) },
+                        Array.match(workspace.profiles, { onEmpty: () => ({}), onNonEmpty: (named) => ({ configurations: Record.fromIterableWith(named, (profile) => [profile, { commands: installed(['--profile', profile]) }] as const) }) }),
+                    ),
+                }),
         },
     });
 };

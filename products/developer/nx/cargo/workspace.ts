@@ -38,6 +38,7 @@ class Target extends Schema.Opaque<Target>()(Schema.Struct({ kind: Schema.Array(
     static readonly own = ({ kind, crate_types }: Target) => Array.makeEquivalence(Equivalence.String)(kind, crate_types);
     static readonly binary = ({ kind }: Target) => kind.includes('bin');
     static readonly example = ({ kind }: Target) => kind.includes('example');
+    static readonly suite = ({ kind }: Target) => kind.includes('test');
     static readonly library = (candidate: Target) => Target.own(candidate) && !Target.binary(candidate);
 }
 const Package = Schema.Struct({
