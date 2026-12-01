@@ -31,11 +31,6 @@ use crate::error::internal;
 use crate::shared::resynced;
 use crate::{McpError, Subscribe, relayed};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SILENCE: Duration = Duration::from_secs(30);
-const PACING: ExponentialBuilder = ExponentialBuilder::new().with_min_delay(Duration::from_millis(50)).with_max_delay(Duration::from_millis(250)).without_max_times();
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
@@ -91,11 +86,15 @@ impl Forward {
 
     async fn refusal(&self, start: u32, sent: bool) -> McpError {
         let mut state = self.state.subscribe();
-        let left = state.wait_for(|held| !held.serves(start)).await;
-        match left.as_deref().map(|held| &held.server) {
-            Ok(Server::Down { cause } | Server::Idle { cause: Some(cause) }) => McpError::Down { cause: cause.clone(), sent },
-            Ok(Server::Stopped) | Err(watch::error::RecvError { .. }) => McpError::Stopping,
-            Ok(Server::Idle { cause: None } | Server::Starting | Server::Up { peer: _, replacing: _ }) => McpError::Lost,
+        let left = state.wait_for(|held| !held.serves(start)).await.map_err(|watch::error::RecvError { .. }| McpError::Stopping);
+        let held = match left {
+            Ok(held) => held,
+            Err(stopping) => return stopping,
+        };
+        match &held.server {
+            Server::Down { cause } | Server::Idle { cause: Some(cause) } => McpError::Down { cause: cause.clone(), sent },
+            Server::Stopped => McpError::Stopping,
+            Server::Idle { cause: None } | Server::Starting | Server::Up { peer: _, replacing: _ } => McpError::Lost,
         }
     }
 
@@ -109,16 +108,72 @@ impl Forward {
     // --- [FORWARDING]
 
     async fn forward(&self, mut request: ClientRequest, context: RequestContext<RoleServer>) -> Result<ServerResult, ErrorData> {
+        const PACING: ExponentialBuilder = ExponentialBuilder::new().with_min_delay(Duration::from_millis(50)).with_max_delay(Duration::from_millis(250)).without_max_times();
+        let asked = &context;
+        let answered = async |resent: &mut ClientRequest, required: InputRequiredResult, pacing: &mut ExponentialBackoff| -> Result<(), ErrorData> {
+            let InputRequiredResult { input_requests, request_state, .. } = required;
+            let inputs = input_requests.unwrap_or_default();
+            match (inputs.is_empty(), &request_state) {
+                (true, None) => return Err(fault(ServiceError::UnexpectedResponse)),
+                (true, Some(_)) => time::sleep(pacing.next().unwrap_or_default()).await,
+                (false, _) => *pacing = PACING.build(),
+            }
+            let answers = stream::iter(inputs).then(async |(key, input)| {
+                let server = match input {
+                    InputRequest::CreateMessage(message) => ServerRequest::CreateMessageRequest(message),
+                    InputRequest::Elicitation(elicitation) => ServerRequest::ElicitRequest(elicitation),
+                    InputRequest::ListRoots(roots) => ServerRequest::ListRootsRequest(roots),
+                    _ => return Err(fault(ServiceError::UnexpectedResponse)),
+                };
+                let answer = asked.peer.send_request(server).await.map_err(fault)?;
+                serde_json::to_value(answer).map(|answer| (key, answer)).map_err(internal)
+            });
+            let responses = answers.try_collect::<InputResponses>().await?;
+            let (input_responses, state) = match resent {
+                ClientRequest::CallToolRequest(call) => (&mut call.params.input_responses, &mut call.params.request_state),
+                ClientRequest::GetPromptRequest(get) => (&mut get.params.input_responses, &mut get.params.request_state),
+                ClientRequest::ReadResourceRequest(read) => (&mut read.params.input_responses, &mut read.params.request_state),
+                _ => return Err(fault(ServiceError::UnexpectedResponse)),
+            };
+            *input_responses = (!responses.is_empty()).then_some(responses);
+            *state = request_state;
+            Ok(())
+        };
         *request.get_meta_mut() = context.meta.clone();
         let initialized = context.protocol_version().is_none_or(|version| version.has_initialize());
-        let served = self.admit(Caller { peer: context.peer.clone(), initialized, key: keyed(&self.hasher, &request) }).await?;
+        let target = match &request {
+            ClientRequest::CallToolRequest(call) => Some(&*call.params.name),
+            ClientRequest::GetPromptRequest(prompt) => Some(prompt.params.name.as_str()),
+            ClientRequest::ReadResourceRequest(read) => Some(read.params.uri.as_str()),
+            ClientRequest::PingRequest(_)
+            | ClientRequest::InitializeRequest(_)
+            | ClientRequest::DiscoverRequest(_)
+            | ClientRequest::CompleteRequest(_)
+            | ClientRequest::SetLevelRequest(_)
+            | ClientRequest::ListPromptsRequest(_)
+            | ClientRequest::ListResourcesRequest(_)
+            | ClientRequest::ListResourceTemplatesRequest(_)
+            | ClientRequest::SubscriptionsListenRequest(_)
+            | ClientRequest::SubscribeRequest(_)
+            | ClientRequest::UnsubscribeRequest(_)
+            | ClientRequest::ListToolsRequest(_)
+            | ClientRequest::GetTaskRequest(_)
+            | ClientRequest::UpdateTaskRequest(_)
+            | ClientRequest::CancelTaskRequest(_)
+            | ClientRequest::ListSkillsRequest(_)
+            | ClientRequest::GetSkillRequest(_)
+            | ClientRequest::ReadResourceDirectoryRequest(_)
+            | ClientRequest::CustomRequest(_)
+            | _ => None,
+        };
+        let key = self.hasher.hash_one((request.method(), target));
+        let served = self.admit(Caller { peer: context.peer.clone(), initialized, key }).await?;
         let (reported, updates) = mpsc::channel(1);
-        let asked = &context;
         let rounds = async move {
             let mut pacing = PACING.build();
             for _round in 0..DEFAULT_MRTR_MAX_ROUNDS {
                 match self.sent(&served, request.clone(), asked, &reported).await? {
-                    ServerResult::InputRequiredResult(required) if initialized => answered(&mut request, required, asked, &mut pacing).await?,
+                    ServerResult::InputRequiredResult(required) if initialized => answered(&mut request, required, &mut pacing).await?,
                     answer => return Ok(answer),
                 }
             }
@@ -128,6 +183,7 @@ impl Forward {
     }
 
     async fn sent(&self, served: &Served, request: ClientRequest, context: &RequestContext<RoleServer>, reported: &mpsc::Sender<ProgressNotificationParam>) -> Result<ServerResult, ErrorData> {
+        const SILENCE: Duration = Duration::from_secs(30);
         let stated = context.client_info().zip(context.client_capabilities());
         let options = stated.map_or_else(PeerRequestOptions::no_options, |(client, capabilities)| {
             PeerRequestOptions::no_options().with_meta(RequestMetaObject::with_client_context(served.info.protocol_version.clone(), client, capabilities))
@@ -245,35 +301,6 @@ impl Subscribe for Forward {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn keyed(hasher: &RandomState, request: &ClientRequest) -> u64 {
-    let target = match request {
-        ClientRequest::CallToolRequest(call) => Some(&*call.params.name),
-        ClientRequest::GetPromptRequest(prompt) => Some(prompt.params.name.as_str()),
-        ClientRequest::ReadResourceRequest(read) => Some(read.params.uri.as_str()),
-        ClientRequest::PingRequest(_)
-        | ClientRequest::InitializeRequest(_)
-        | ClientRequest::DiscoverRequest(_)
-        | ClientRequest::CompleteRequest(_)
-        | ClientRequest::SetLevelRequest(_)
-        | ClientRequest::ListPromptsRequest(_)
-        | ClientRequest::ListResourcesRequest(_)
-        | ClientRequest::ListResourceTemplatesRequest(_)
-        | ClientRequest::SubscriptionsListenRequest(_)
-        | ClientRequest::SubscribeRequest(_)
-        | ClientRequest::UnsubscribeRequest(_)
-        | ClientRequest::ListToolsRequest(_)
-        | ClientRequest::GetTaskRequest(_)
-        | ClientRequest::UpdateTaskRequest(_)
-        | ClientRequest::CancelTaskRequest(_)
-        | ClientRequest::ListSkillsRequest(_)
-        | ClientRequest::GetSkillRequest(_)
-        | ClientRequest::ReadResourceDirectoryRequest(_)
-        | ClientRequest::CustomRequest(_)
-        | _ => None,
-    };
-    hasher.hash_one((request.method(), target))
-}
-
 fn fault(error: ServiceError) -> ErrorData {
     match error {
         ServiceError::McpError(data) => data,
@@ -288,45 +315,18 @@ fn acknowledged(result: &ServerResult) -> Result<(), ErrorData> {
     }
 }
 
-async fn answered(request: &mut ClientRequest, required: InputRequiredResult, context: &RequestContext<RoleServer>, pacing: &mut ExponentialBackoff) -> Result<(), ErrorData> {
-    let InputRequiredResult { input_requests, request_state, .. } = required;
-    let inputs = input_requests.unwrap_or_default();
-    match (inputs.is_empty(), &request_state) {
-        (true, None) => return Err(fault(ServiceError::UnexpectedResponse)),
-        (true, Some(_)) => time::sleep(pacing.next().unwrap_or_default()).await,
-        (false, _) => *pacing = PACING.build(),
-    }
-    let answers = stream::iter(inputs).then(async |(key, input)| {
-        let asked = match input {
-            InputRequest::CreateMessage(message) => ServerRequest::CreateMessageRequest(message),
-            InputRequest::Elicitation(elicitation) => ServerRequest::ElicitRequest(elicitation),
-            InputRequest::ListRoots(roots) => ServerRequest::ListRootsRequest(roots),
-            _ => return Err(fault(ServiceError::UnexpectedResponse)),
-        };
-        let answer = context.peer.send_request(asked).await.map_err(fault)?;
-        serde_json::to_value(answer).map(|answer| (key, answer)).map_err(internal)
-    });
-    let responses = answers.try_collect::<InputResponses>().await?;
-    let (input_responses, state) = match request {
-        ClientRequest::CallToolRequest(call) => (&mut call.params.input_responses, &mut call.params.request_state),
-        ClientRequest::GetPromptRequest(get) => (&mut get.params.input_responses, &mut get.params.request_state),
-        ClientRequest::ReadResourceRequest(read) => (&mut read.params.input_responses, &mut read.params.request_state),
-        _ => return Err(fault(ServiceError::UnexpectedResponse)),
-    };
-    *input_responses = (!responses.is_empty()).then_some(responses);
-    *state = request_state;
-    Ok(())
-}
-
-async fn linked(state: &mut watch::Receiver<State>) -> Option<Served> {
-    match state.wait_for(|held| matches!(held.server, Server::Up { peer: _, replacing: _ } | Server::Stopped)).await {
-        Ok(held) => held.served(),
-        Err(watch::error::RecvError { .. }) => None,
-    }
-}
-
 #[expect(deprecated, reason = "servers opened with initialize take resources/subscribe, which rmcp deprecates for subscriptions/listen")]
 async fn subscribed(mut state: watch::Receiver<State>, notifier: broadcast::Sender<ServerNotification>, uri: String) {
+    let linked = async |receiver: &mut watch::Receiver<State>| {
+        let reached = receiver.wait_for(|held| match held.server {
+            Server::Up { peer: _, replacing: _ } | Server::Stopped => true,
+            Server::Idle { cause: _ } | Server::Starting | Server::Down { cause: _ } => false,
+        });
+        match reached.await {
+            Ok(held) => held.served(),
+            Err(watch::error::RecvError { .. }) => None,
+        }
+    };
     while let Some(Served { peer, info: _, start }) = linked(&mut state).await {
         let filter = SubscriptionFilter::builder().resource_subscription(&uri).build();
         let kept = match followed(&peer, &notifier, filter).await {
@@ -336,7 +336,9 @@ async fn subscribed(mut state: watch::Receiver<State>, notifier: broadcast::Send
         if let Err(error) = kept {
             tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), uri, "server subscription failed");
         }
-        let (Ok(_) | Err(watch::error::RecvError { .. })) = state.wait_for(|held| !held.serves(start)).await;
+        if let Err(watch::error::RecvError { .. }) = state.wait_for(|held| !held.serves(start)).await {
+            break;
+        }
     }
 }
 

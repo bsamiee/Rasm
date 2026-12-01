@@ -21,7 +21,7 @@ pub(super) struct Upstream(pub(super) Arc<Shared<Forward>>);
 
 impl Upstream {
     async fn ask(&self, request: ServerRequest) -> Result<ClientResult, ErrorData> {
-        let routed = match self.0.service().state.borrow().calls.as_slice() {
+        let routed = match &self.0.service().state.borrow().calls {
             [caller] if caller.initialized => Ok(caller.peer.clone()),
             [_] => Err(Unrouted::InputRequired),
             [] => Err(Unrouted::Idle),

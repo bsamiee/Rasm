@@ -32,7 +32,7 @@ use crate::Handle;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[cfg(feature = "proxy")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, derive_more::Display)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, derive_more::Display, derive_more::Error)]
 #[display(rename_all = "kebab-case")]
 #[serde(rename_all = "kebab-case")]
 pub enum Unrouted {

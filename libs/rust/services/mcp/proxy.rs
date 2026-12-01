@@ -32,10 +32,6 @@ use self::upstream::Upstream;
 use crate::Connection;
 use crate::shared::{Shared, list_changes, resynced};
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const NOTICES: usize = 16;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
@@ -149,7 +145,7 @@ impl State {
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, thiserror::Error)]
-#[error("{status}{}", fmt::from_fn(|formatter| match stderr.as_slice() {
+#[error("{status}{}", fmt::from_fn(|formatter| match stderr {
     [] => Ok(()),
     [line] => write!(formatter, "\nstderr: {line}"),
     lines => {
@@ -182,6 +178,7 @@ impl Proxy {
     // --- [LIFECYCLE]
 
     pub async fn new(policy: Policy) -> Self {
+        const NOTICES: usize = 16;
         let now = Instant::now();
         let state = State { server: Server::Idle { cause: None }, info: None, cost: None, starts: 0, failures: 0, calls: Vec::new(), touched: now, heard: now };
         let built = async |notifier| {
@@ -221,10 +218,8 @@ impl Proxy {
     }
 
     pub async fn stop(&self) {
-        let forward = self.0.service();
-        forward.stopping.cancel();
+        self.0.service().stopping.cancel();
         self.0.drain().await;
-        let (Ok(_) | Err(watch::error::RecvError { .. })) = forward.state.subscribe().wait_for(|held| matches!(held.server, Server::Stopped)).await;
     }
 
     pub async fn run<F, A, R, W, C>(self, mut connect: F)
@@ -349,11 +344,11 @@ impl Proxy {
                 let held = state.borrow();
                 held.calls.is_empty().then_some(held.touched).and_then(|touched| touched.checked_add(period))
             };
-            let woke = match due {
-                Some(at) => time::timeout_at(at, state.changed()).await,
-                None => Ok(state.changed().await),
+            let changed = tokio::select! {
+                () = time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => Ok(()),
+                changed = state.changed() => changed,
             };
-            if let Ok(Err(watch::error::RecvError { .. })) = woke {
+            if let Err(watch::error::RecvError { .. }) = changed {
                 return future::pending().await;
             }
         }
@@ -364,9 +359,19 @@ impl Proxy {
         let Some(Liveness { quiet, grace }) = forward.policy.liveness else { return future::pending().await };
         let mut state = forward.state.subscribe();
         loop {
-            let Ok(heard) = state.wait_for(|held| !held.calls.is_empty()).await.map(|held| held.heard) else { return future::pending().await };
+            let heard = match state.wait_for(|held| !held.calls.is_empty()).await {
+                Ok(held) => held.heard,
+                Err(watch::error::RecvError { .. }) => return future::pending().await,
+            };
             let Some(silent) = heard.checked_add(quiet) else { return future::pending().await };
-            if matches!(time::timeout_at(silent, state.changed()).await, Ok(Ok(()))) {
+            let changed = tokio::select! {
+                () = time::sleep_until(silent) => false,
+                changed = state.changed() => match changed {
+                    Ok(()) => true,
+                    Err(watch::error::RecvError { .. }) => return future::pending().await,
+                },
+            };
+            if changed {
                 continue;
             }
             let (waiting, latest) = {
