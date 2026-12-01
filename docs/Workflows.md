@@ -44,10 +44,13 @@ Rows of workflow `CI`, job `unreal`, and the projects each runs:
 - Rows `Rust check` and `Rust test` run Linux projects tagged `technology:rust`, target `check` apart from `test,build`, as both builds share no compile unit
 - Row `Rust Windows check` runs `check--clippy` of Rust projects no other OS tag limits on a Windows runner, so every `cfg(windows)` branch compiles
 - Plugin `@rasm/nx-cargo` tags each crate `technology:rust` and root project `rasm` none, as crate names share no prefix
+- Plugin `@rasm/nx-cmake` tags each C++ project `technology:cmake`, and rows `C++ asan`, `C++ tsan`, and `C++ fuzz` run `test` of those on Linux in the workflow preset each is named for
+- Rows `C++ macOS` and `C++ Windows` run `check,test,build` of C++ projects no OS tag limits, and row `Linux` runs their default workflow
 - Row `Browser` runs `host:browser` projects over `check,test,build,pack`
 - Row `macOS` runs `os:darwin` projects on `xcode-27` under Xcode `latest-stable` over `check,test,build,pack--dotnet`, Rhino, Unreal, and Claude Code projects aside, so .NET packs place native assets as releases do
 - Row `Windows` runs `check,test -c headless` over `os:win32` projects, Rust crates and Claude Code projects aside
-- Linux rows delete the Android SDK, system .NET, GHC, and CodeQL in the background, as mise supplies .NET and a row's tools outgrow the free disk
+- Linux rows delete the Android SDK, system .NET, GHC, and CodeQL, as mise supplies .NET and a row's tools outgrow the free disk
+- Rows loading `ci-llvm` delete them in action `tools` before its installs, and other Linux rows in the background
 - Rows pull public test images with no Docker Hub sign-in, as Docker Hub applies no rate limit to GitHub-hosted runners
 - Jobs leave out `host:claude-code` projects, as no runner holds the engine declarations their programs list
 - Rows `Linux` and `macOS` run `nx sync:check` and `nx conformance:check`, as CI task runs skip sync, no Nx task runs conformance, and Apple projects enter the macOS graph alone
@@ -144,9 +147,11 @@ Workflow `Release` credentials and jobs:
 - Job `version` outputs the release commit and its projects only where `nx release` committed, as each versioned project writes its manifest
 - Job `version` assigns tagged `host:unreal` projects to job `unreal`, as their `attach` target packs inside their engine image on derby's runner
 - Job `version` assigns each other tagged project with an `attach` target by the tasks its `attach` reaches in the task graph
-- Tasks of a `host:browser` project send it to job `browser`, as its renders take the Linux runner image of CI row `Browser`, and the rest go to job `deliver`
+- Tasks of a `host:browser` project send it to job `browser`, as its renders take the Linux runner image of CI row `Browser`
+- Projects tagged `technology:cmake` go to job `cmake`, judged by their own tag alone, as the tasks an attach reaches tag a dependent project too, and the rest go to job `deliver`
+- Job `cmake` attaches each project on a runner per OS, an OS tag excluding it elsewhere, as CPack names an archive by system and processor
 - Jobs run only where job `version` lists a project for them or, for `deliver`, where the run publishes, and a preview or a release with no tag delivers nothing
-- Jobs `deliver`, `browser`, and `unreal` check out the release commit, and a failure after pushed tags re-runs that job alone
+- Jobs `deliver`, `browser`, `cmake`, and `unreal` check out the release commit, and a failure after pushed tags re-runs that job alone
 - `import-codesign-certs` imports one p12 per call, and the Developer ID import reuses the Apple Development import's keychain where both run
 - `pack` targets find each codesign identity by name in the user keychain list, which `import-codesign-certs` sets to its keychain first
 - Apple Development expires 2027-09-13 and Developer ID Application 2027-12-24, and a renewal replaces its p12 rows in Doppler and 1Password

@@ -62,6 +62,7 @@ Toolchain files set standard library, hardening, and sanitizer flags through `CM
 - Hardening defines a libc++ mode on every host and `_MSVC_STL_HARDENING` on Windows alone, where `llvm` compiles against the MSVC STL
 - `_FORTIFY_SOURCE=3` joins Linux builds outside `Debug` alone, and `-Wl,-dead_strip_dylibs` drops each Apple framework a binary binds no symbol of
 - Members name no `-stdlib`, `_LIBCPP_*`, or `-fsanitize` flag, as a flag one target adds misses `try_compile` and the ports it links
+- Nx hashes into a member the toolchain and triplets of its serving workflows, their includes, and files a triplet lists in `VCPKG_HASH_ADDITIONAL_FILES`
 
 ## [04]-[RHINO_SDK]
 
@@ -84,6 +85,8 @@ mise installs the newest `rhino_sdk_cpp` tag through row `http:rhino-sdk-cpp` at
 - `runtime/runtime.h` holds the status, session, handle, and aggregates every concept reads, and each other face header includes it alone
 - Package includes name their path from the package folder (`"runtime/handles.hpp"`), the base directory of its header file sets
 - `install(TARGETS)` puts the face file set under `${CMAKE_INSTALL_INCLUDEDIR}/rasm-rhino`, which exported targets and `.cps` files name as their include directory
+- Package preset `xcode` packs the install tree as a `TXZ`, and release version actions move `project(VERSION)` by the package's own commits
+- Release version actions move `COMPAT_VERSION` too, once the new version leaves the caret range of the stated one
 - Entries are `rasm_rhino_<concept>_<object>_<verb>`: queries end `_read`, objects precede verbs, and creators take the SDK's verb (`rasm_rhino_modeling_radius_spline_make`)
 - Types are `RasmRhino<Kind>` and macros `RASM_RHINO_<NAME>`, and `RASM_RHINO_ABI` (2) rises with each change to a face declaration's meaning or layout
 - Each unit opens one `rasm::rhino::<concept>` namespace and defines its entries `extern "C"` inside it
