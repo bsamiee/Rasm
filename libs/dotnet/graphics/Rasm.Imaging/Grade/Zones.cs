@@ -1,5 +1,6 @@
 using System.Numerics;
 using MathNet.Numerics.Interpolation;
+using MathNet.Numerics.RootFinding;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Tone;
 
@@ -8,10 +9,20 @@ namespace Rasm.Imaging.Grade;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum<string>]
-public abstract partial class GradingStyle {
-    public static readonly GradingStyle Log = new Encoded("log", 4f, new GradingTone(GradingRgbmsw.Neutral(0.4f, 0.4f), GradingRgbmsw.Neutral(0.5f, 0f), GradingRgbmsw.Neutral(0.4f, 0.6f), GradingRgbmsw.Neutral(0.3f, 1f), GradingRgbmsw.Neutral(0.4f, 0.5f)));
-    public static readonly GradingStyle Linear = new SceneLinear();
-    public static readonly GradingStyle Video = new Encoded("video", 1.25f, new GradingTone(GradingRgbmsw.Neutral(0.4f, 0.4f), GradingRgbmsw.Neutral(0.6f, 0f), GradingRgbmsw.Neutral(0.4f, 0.7f), GradingRgbmsw.Neutral(0.2f, 1f), GradingRgbmsw.Neutral(0.5f, 0.5f)));
+public sealed partial class GradingStyle {
+    private const float LinearShift = -0.000157849851665374f;
+    private const float LinearBreak = 0.0041318374739483946f;
+
+    public static readonly GradingStyle Log = new(
+        "log", top: 1f, contrastTop: 1f, bottom: 0f, pivot: 0.4f, low: 0f, high: 1f, saturationScale: 4f, encoding: None,
+        tone: new GradingTone(GradingRgbmsw.Neutral(0.4f, 0.4f), GradingRgbmsw.Neutral(0.5f, 0f), GradingRgbmsw.Neutral(0.4f, 0.6f), GradingRgbmsw.Neutral(0.3f, 1f), GradingRgbmsw.Neutral(0.4f, 0.5f)));
+    public static readonly GradingStyle Linear = new(
+        "linear", top: 7.5f, contrastTop: 6.5f, bottom: -5.5f, pivot: 0f, low: -7f, high: 7f, saturationScale: 1.4f,
+        encoding: Some(LogCurve.Of(2f, Vector3.One, new(-float.Log2(Metering.MiddleGray + LinearShift)), Vector3.One, new(LinearShift), new(LinearBreak))),
+        tone: new GradingTone(GradingRgbmsw.Neutral(0f, 4f), GradingRgbmsw.Neutral(2f, -7f), GradingRgbmsw.Neutral(0f, 8f), GradingRgbmsw.Neutral(-2f, 9f), GradingRgbmsw.Neutral(0f, 8f)));
+    public static readonly GradingStyle Video = new(
+        "video", top: 1f, contrastTop: 1f, bottom: 0f, pivot: 0.4f, low: 0f, high: 1f, saturationScale: 1.25f, encoding: None,
+        tone: new GradingTone(GradingRgbmsw.Neutral(0.4f, 0.4f), GradingRgbmsw.Neutral(0.6f, 0f), GradingRgbmsw.Neutral(0.4f, 0.7f), GradingRgbmsw.Neutral(0.2f, 1f), GradingRgbmsw.Neutral(0.5f, 0.5f)));
 
     internal float Top { get; }
     internal float ContrastTop { get; }
@@ -19,105 +30,73 @@ public abstract partial class GradingStyle {
     internal float Pivot { get; }
     internal float Low { get; }
     internal float High { get; }
+    public float SaturationScale { get; }
+    public Option<LogCurve> Encoding { get; }
     internal GradingTone Tone { get; }
-
-    internal virtual Vector3 Encode(Vector3 linear) => linear;
-
-    internal virtual Vector3 Decode(Vector3 encoded) => encoded;
-
-    public Vector3 ToHsy(Vector3 rgb, Vector3 weights) {
-        (float luma, float high, float low) = (Vector3.Dot(rgb, weights), float.Max(rgb.X, float.Max(rgb.Y, rgb.Z)), float.Min(rgb.X, float.Min(rgb.Y, rgb.Z)));
-        float hue = high == low ? 0f
-            : (rgb.X == high ? 1f + ((rgb.Y - rgb.Z) / (high - low)) : rgb.Y == high ? 3f + ((rgb.Z - rgb.X) / (high - low)) : 5f + ((rgb.X - rgb.Y) / (high - low))) / 6f;
-        return new(hue, Saturation(Vector3.Sum(rgb), luma, Vector3.Sum(Vector3.Abs(rgb - new Vector3(luma)))), luma);
-    }
-
-    public Vector3 FromHsy(Vector3 hsy, Vector3 weights) {
-        float turn = hsy.X - (1f / 6f) + (hsy.Z < 0f ? 0.5f : 0f);
-        float sextant = (turn - float.Floor(turn)) * 6f;
-        Vector3 hexcone = Vector3.Clamp(new(float.Abs(sextant - 3f) - 1f, 2f - float.Abs(sextant - 2f), 2f - float.Abs(sextant - 4f)), Vector3.Zero, Vector3.One);
-        Vector3 chroma = (hexcone * (hsy.Z / Vector3.Dot(hexcone, weights))) - new Vector3(hsy.Z);
-        return new Vector3(hsy.Z) + (Gain(hsy.Y, Vector3.Sum(chroma) + (3f * hsy.Z), hsy.Z, Vector3.Sum(Vector3.Abs(chroma))) * chroma);
-    }
-
-    private protected abstract float Saturation(float sum, float luma, float distance);
-
-    private protected abstract float Gain(float saturation, float sum, float luma, float distance);
-
-    private sealed class Encoded(string key, float scale, GradingTone tone) : GradingStyle(key, 1f, 1f, 0f, 0.4f, 0f, 1f, tone) {
-        private protected override float Saturation(float sum, float luma, float distance) => distance * scale;
-
-        private protected override float Gain(float saturation, float sum, float luma, float distance) => saturation / float.Max(distance * scale, 1e-10f);
-    }
-
-    private sealed class SceneLinear() : GradingStyle("linear", 7.5f, 6.5f, -5.5f, 0f, -7f, 7f, new GradingTone(GradingRgbmsw.Neutral(0f, 4f), GradingRgbmsw.Neutral(2f, -7f), GradingRgbmsw.Neutral(0f, 8f), GradingRgbmsw.Neutral(-2f, 9f), GradingRgbmsw.Neutral(0f, 8f))) {
-        private const float Shift = -0.000157849851665374f;
-        private const float Break = 0.0041318374739483946f;
-        private const float Knee = 0.15f;
-        private const float LowGain = 5f;
-        private const float Scale = 1.4f;
-        private const float MaxLuma = 0.01f;
-
-        private static readonly LogCurve LinLog = LogCurve.Of(2f, Vector3.One, new(-float.Log2(Metering.MiddleGray + Shift)), Vector3.One, new(Shift), new(Break));
-
-        internal override Vector3 Encode(Vector3 linear) => LinLog.Forward(linear);
-
-        internal override Vector3 Decode(Vector3 encoded) => LinLog.Inverse(encoded);
-
-        private protected override float Saturation(float sum, float luma, float distance) =>
-            Scale * float.Lerp(distance * LowGain, distance / float.Max((0.07f * distance) + 1e-6f, Knee + sum), Blend(luma));
-
-        private protected override float Gain(float saturation, float sum, float luma, float distance) =>
-            (saturation / Scale, Blend(luma), Knee + (3f * luma), sum - (3f * luma)) switch {
-                (var scaled, 1f, var knee, var excess) => float.Min(scaled * knee / float.Max(distance - (scaled * excess), 1e-6f), 50f),
-                (var scaled, 0f, _, _) => scaled / float.Max(distance * LowGain, 1e-10f),
-                var (scaled, alpha, knee, excess) => (distance * LowGain * (1f - alpha) * excess, (distance * LowGain * (1f - alpha) * knee) + (distance * alpha) - (scaled * excess), -scaled * knee) switch {
-                    var (a, b, c) => float.Sqrt((b * b) - (4f * a * c)) switch {
-                        var root => (2f * c / (-root - b)) switch { >= 0f and var gain => gain, _ => 2f * c / (root - b) },
-                    },
-                },
-            };
-
-        private static float Blend(float luma) => float.Clamp((luma - (0.1f * MaxLuma)) / (0.9f * MaxLuma), 0f, 1f);
-    }
 }
 
 public sealed record GradingRgbmsw(float Red, float Green, float Blue, float Master, float Start, float Width) {
     public static GradingRgbmsw Neutral(float start, float width) => new(1f, 1f, 1f, 1f, start, width);
 }
 
+[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+public abstract partial record ZoneCurve {
+    public sealed record Kept : ZoneCurve;
+
+    public sealed record Forward(CurveKnots Knots) : ZoneCurve;
+
+    public sealed record Inverse(CurveKnots Knots, float Anchor, float Gain) : ZoneCurve;
+
+    public sealed record Tailed(Inverse Below, float Start, float Quadratic, float Linear, float Constant) : ZoneCurve;
+}
+
+public sealed record ToneZone(ZoneCurve Red, ZoneCurve Green, ZoneCurve Blue, ZoneCurve Master);
+
 public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, GradingRgbmsw Midtones, GradingRgbmsw Highlights, GradingRgbmsw Whites, float SContrast = 1f) {
-    private static readonly Func<float, float> Kept = static t => t;
+    private const double Accuracy = 1e-7;
+    private const int Iterations = 100;
+
+    private static readonly ZoneCurve Kept = new ZoneCurve.Kept();
 
     public static GradingTone Neutral(GradingStyle style) => style.Tone;
 
-    public Option<Action<Span<Vector4>>> Graded(GradingStyle style) {
+    public Fin<Option<ColorTransform>> Graded(GradingStyle style) {
         (float highlightStart, float shadowStart) = (float.Min(Highlights.Start, Highlights.Width - 0.01f), float.Max(Shadows.Start, Shadows.Width + 0.01f));
-        Func<float, float> Highlight(float value) => Bent(2f - value, slope => Spline.Bend(highlightStart, Highlights.Width, 1f, slope));
-        Func<float, float> Shadow(float value) => Bent(value, slope => Spline.Bend(Shadows.Width, shadowStart, slope, 1f));
-        (Func<float, float> lift, Func<float, float> sink) = (Highlight(Highlights.Master), Shadow(Shadows.Master));
-        Seq<Func<Vector3, Vector3>> zones = toSeq([
-            Zone(Midtones, value => Middle(style, value, Midtones.Start, Midtones.Width)),
-            Zone(Highlights, Highlight),
-            Zone(Whites, value => White(lift(Whites.Start), lift(Whites.Start + Whites.Width), value)),
-            Zone(Shadows, Shadow),
-            Zone(Blacks, value => Black(sink(Blacks.Start - Blacks.Width), sink(Blacks.Start), value)),
-            SContrast is 1f ? None : Contrasted(style, SContrast) switch { var contrast => Some<Func<Vector3, Vector3>>(rgb => new(contrast(rgb.X), contrast(rgb.Y), contrast(rgb.Z))) }]).Somes();
-        return zones.Head.Map(head => zones.Tail.Fold(head, static (inner, outer) => rgb => outer(inner(rgb))))
-            .Map(graded => ToneCurve.Graded(color => Vector3.Min(style.Decode(graded(style.Encode(color))), new Vector3((float)Half.MaxValue))));
+        Func<float, CurveKnots> highlight = slope => Bend(highlightStart, Highlights.Width, 1f, slope);
+        Func<float, CurveKnots> shadow = slope => Bend(Shadows.Width, shadowStart, slope, 1f);
+        return
+            from whites in (Through(2f - Highlights.Master, highlight, Whites.Start), Through(2f - Highlights.Master, highlight, Whites.Start + Whites.Width))
+                .Apply(static (start, end) => (Start: start, End: end)).As()
+            from blacks in (Through(Shadows.Master, shadow, Blacks.Start - Blacks.Width), Through(Shadows.Master, shadow, Blacks.Start))
+                .Apply(static (start, end) => (Start: start, End: end)).As()
+            let zones = toSeq([
+                Zone(Midtones, value => Middle(style, value, Midtones.Start, Midtones.Width)),
+                Zone(Highlights, value => Bent(2f - value, highlight)),
+                Zone(Whites, value => White(whites.Start, whites.End, value)),
+                Zone(Shadows, value => Bent(value, shadow)),
+                Zone(Blacks, value => Black(blacks.Start, blacks.End, value)),
+                SContrast is 1f ? None : Contrasted(style, SContrast) switch { var contrast => Some(new ToneZone(contrast, contrast, contrast, Kept)) }]).Somes()
+            select zones.IsEmpty ? Option<ColorTransform>.None : Some<ColorTransform>(new ColorTransform.Tone(style, zones));
     }
 
-    private static Option<Func<Vector3, Vector3>> Zone(GradingRgbmsw zone, Func<float, Func<float, float>> curve) =>
-        zone is { Red: 1f, Green: 1f, Blue: 1f, Master: 1f }
-            ? None
-            : (curve(zone.Red), curve(zone.Green), curve(zone.Blue), curve(zone.Master)) switch {
-                var (red, green, blue, master) => Some<Func<Vector3, Vector3>>(rgb => new(master(red(rgb.X)), master(green(rgb.Y)), master(blue(rgb.Z)))),
-            };
+    private static Option<ToneZone> Zone(GradingRgbmsw zone, Func<float, ZoneCurve> curve) =>
+        zone is { Red: 1f, Green: 1f, Blue: 1f, Master: 1f } ? None : Some(new ToneZone(curve(zone.Red), curve(zone.Green), curve(zone.Blue), curve(zone.Master)));
 
-    private static Func<float, float> Bent(float value, Func<float, Spline> spline) =>
-        value switch { 1f => Kept, < 1f => spline(float.Max(value, 0.01f)).Forward, _ => spline(float.Max(2f - value, 0.01f)).Inverse };
+    private static ZoneCurve Bent(float value, Func<float, CurveKnots> knots) =>
+        value switch {
+            1f => Kept,
+            < 1f => new ZoneCurve.Forward(knots(float.Max(value, 0.01f))),
+            _ => new ZoneCurve.Inverse(knots(float.Max(2f - value, 0.01f)), 0f, 1f),
+        };
 
-    private static Func<float, float> Middle(GradingStyle style, float value, float start, float width) {
+    private static Fin<float> Through(float value, Func<float, CurveKnots> knots, float t) =>
+        value switch {
+            1f => t,
+            < 1f => (float)Interpolant(knots(float.Max(value, 0.01f))).Interpolate(t),
+            _ => Inverted(knots(float.Max(2f - value, 0.01f)), t),
+        };
+
+    private static ZoneCurve Middle(GradingStyle style, float value, float start, float width) {
         (float lean, float span) = ((float.Clamp(value, 0.01f, 1.99f) - 1f) * 0.9f, float.Clamp(width, 0.01f, (style.Top - style.Bottom) * 0.95f));
         float center = float.Clamp(start, style.Bottom + (span * 0.51f), style.Top - (span * 0.51f));
         (float x0, float x1, float x2, float x3, float x4, float x5) = (style.Bottom, center - (span * 0.5f), center - (span * 0.25f), center + (span * 0.25f), center + (span * 0.5f), style.Top);
@@ -127,38 +106,35 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
                 - (0.5f * (x5 - x4)) + ((x4 - x3) * ((0.5f * m3) - 1f)) + ((x3 - center) * (m3 - 1f) * 0.5f)) / (-0.5f * (x5 - x3)))
             : ((((x5 - x4) * (m4 - 1f) * 0.5f) + ((x4 - x3) * (m4 - 1f + ((m3 - m4) * 0.5f))) + ((x3 - center) * (m3 - 1f) * 0.5f)
                 - (0.5f * (x1 - x0)) + ((x2 - x1) * ((0.5f * m2) - 1f)) + ((center - x2) * (m2 - 1f) * 0.5f)) / (-0.5f * (x2 - x0)), m4);
-        return lean is 0f ? Kept : Spline.Of((x0, x0, 1f), [(x1, low), (x2, m2), (x3, m3), (x4, high), (x5, 1f)]).Forward;
+        return lean is 0f ? Kept : new ZoneCurve.Forward(Knots((x0, x0, 1f), [(x1, low), (x2, m2), (x3, m3), (x4, high), (x5, 1f)]));
     }
 
-    private static Func<float, float> White(float x0, float x1, float value) =>
+    private static ZoneCurve White(float x0, float x1, float value) =>
         value switch {
             1f => Kept,
-            < 1f => Spline.Of((x0, x0, 1f), [(x1, float.Max(value, 0.01f))]).Forward,
-            _ => float.Max(2f - value, 0.01f) switch { var slope => Tail(Spline.Of((x0, x0, 1f), [(x1, slope)]), x0, x1, slope) },
+            < 1f => new ZoneCurve.Forward(Knots((x0, x0, 1f), [(x1, float.Max(value, 0.01f))])),
+            _ => float.Max(2f - value, 0.01f) switch { var slope => Tail(Knots((x0, x0, 1f), [(x1, slope)]), x0, x1, slope) },
         };
 
-    private static Func<float, float> Tail(Spline spline, float x0, float x1, float slope) {
+    private static ZoneCurve Tail(CurveKnots knots, float x0, float x1, float slope) {
         (float xd, float gain) = (x0 + ((x1 - x0) * 0.99f), (1f + slope) * 0.5f);
         float a = 0.5f * ((1f / slope) - (1f / (1f + ((xd - x0) * (slope - 1f) / (x1 - x0))))) / (x1 - xd);
         float b = (1f / slope) - (2f * a * x1);
-        (Func<float, float> body, float c) = (Gained(spline, x0, gain), ((x1 - x0) / gain) + x0 - (b * x1) - (a * x1 * x1));
-        return t => t >= x1 ? (((a * t) + b) * t) + c : body(t);
+        return new ZoneCurve.Tailed(new ZoneCurve.Inverse(knots, x0, gain), x1, a, b, ((x1 - x0) / gain) + x0 - (b * x1) - (a * x1 * x1));
     }
 
-    private static Func<float, float> Black(float x0, float x1, float value) =>
+    private static ZoneCurve Black(float x0, float x1, float value) =>
         value switch {
             1f => Kept,
-            > 1f => float.Max(2f - value, 0.01f) switch { var slope => Spline.Of((x0, x1 - ((1f + slope) * 0.5f * (x1 - x0)), slope), [(x1, 1f)]).Forward },
-            _ => float.Max(value, 0.01f) switch { var slope => ((1f + slope) * 0.5f) switch { var gain => Gained(Spline.Of((x0, x1 - (gain * (x1 - x0)), slope), [(x1, 1f)]), x1, gain) } },
+            > 1f => float.Max(2f - value, 0.01f) switch { var slope => new ZoneCurve.Forward(Knots((x0, x1 - ((1f + slope) * 0.5f * (x1 - x0)), slope), [(x1, 1f)])) },
+            _ => float.Max(value, 0.01f) switch { var slope => ((1f + slope) * 0.5f) switch { var gain => new ZoneCurve.Inverse(Knots((x0, x1 - (gain * (x1 - x0)), slope), [(x1, 1f)]), x1, gain) } },
         };
 
-    private static Func<float, float> Gained(Spline spline, float anchor, float gain) => t => ((spline.Inverse(((t - anchor) * gain) + anchor) - anchor) / gain) + anchor;
-
-    private static Func<float, float> Contrasted(GradingStyle style, float contrast) {
+    private static ZoneCurve Contrasted(GradingStyle style, float contrast) {
         float slope = contrast > 1f ? 1f / (1.8125f - (0.8125f * float.Min(contrast, 1.99f))) : 0.28125f + (0.71875f * float.Max(contrast, 0.01f));
         ((float X1, float X2, float Slope) low, (float X1, float X2, float Slope) high) = (Upper(style.Pivot, (2f * style.Pivot) - style.Bottom, slope), Upper(style.Pivot, style.ContrastTop, slope));
         (float x1, float x2) = ((2f * style.Pivot) - low.X2, (2f * style.Pivot) - low.X1);
-        return Spline.Of((x1, style.Pivot - ((style.Pivot - style.Bottom) * 0.25f) - ((low.Slope + slope) * (x2 - x1) * 0.5f), low.Slope), [(x2, slope), (high.X1, slope), (high.X2, high.Slope)]).Forward;
+        return new ZoneCurve.Forward(Knots((x1, style.Pivot - ((style.Pivot - style.Bottom) * 0.25f) - ((low.Slope + slope) * (x2 - x1) * 0.5f), low.Slope), [(x2, slope), (high.X1, slope), (high.X2, high.Slope)]));
     }
 
     private static (float X1, float X2, float Slope) Upper(float pivot, float top, float slope) =>
@@ -170,30 +146,26 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
             },
         };
 
-    private sealed class Spline(float[] x, float[] y, float[] m) {
-        private readonly QuadraticSpline forward = new(
-            [x[0] - 1d, .. x.Select(static knot => (double)knot), x[^1] + 1d],
-            [y[0] - m[0], .. y.Select(static knot => (double)knot)],
-            [m[0], .. m.Select(static knot => (double)knot)],
-            [0d, .. Enumerable.Range(0, x.Length - 1).Select(at => 0.5d * (m[at + 1] - m[at]) / (x[at + 1] - x[at])), 0d]);
+    private static CurveKnots Knots((float X, float Y, float M) first, Seq<(float X, float M)> rest) =>
+        rest.Scan(first, static (knot, next) => (next.X, knot.Y + ((knot.M + next.M) * (next.X - knot.X) * 0.5f), next.M)) switch {
+            var knots => new([.. knots.Map(static knot => knot.X)], [.. knots.Map(static knot => knot.Y)], [.. knots.Map(static knot => knot.M)], None),
+        };
 
-        public static Spline Of((float X, float Y, float M) first, Seq<(float X, float M)> rest) =>
-            rest.Scan(first, static (knot, next) => (next.X, knot.Y + ((knot.M + next.M) * (next.X - knot.X) * 0.5f), next.M)) switch {
-                var knots => new([.. knots.Map(static knot => knot.X)], [.. knots.Map(static knot => knot.Y)], [.. knots.Map(static knot => knot.M)]),
-            };
+    private static CurveKnots Bend(float low, float high, float lowSlope, float highSlope) =>
+        Knots((low, low, lowSlope), [(low + ((high - low) * 0.5f), 2f - ((lowSlope + highSlope) * 0.5f)), (high, highSlope)]);
 
-        public static Spline Bend(float low, float high, float lowSlope, float highSlope) =>
-            Of((low, low, lowSlope), [(low + ((high - low) * 0.5f), 2f - ((lowSlope + highSlope) * 0.5f)), (high, highSlope)]);
+    private static CubicSpline Interpolant(CurveKnots knots) =>
+        CubicSpline.InterpolateHermiteSorted(
+            [knots.X[0] - 1d, .. knots.X.Select(static x => (double)x), knots.X[^1] + 1d],
+            [knots.Y[0] - knots.Slopes[0], .. knots.Y.Select(static y => (double)y), knots.Y[^1] + knots.Slopes[^1]],
+            [knots.Slopes[0], .. knots.Slopes.Select(static slope => (double)slope), knots.Slopes[^1]]);
 
-        public float Forward(float t) => (float)forward.Interpolate(t);
-
-        public float Inverse(float t) =>
-            y.AsSpan().BinarySearch(t) switch { >= 0 and var at => at, var after => ~after - 1 } switch {
-                -1 => x[0] + ((t - y[0]) / m[0]),
-                var at when at == y.Length - 1 => x[at] + ((t - y[at]) / m[at]),
-                var at => (x[at + 1] - x[at], m[at + 1] - m[at], y[at] - t) switch {
-                    var (h, rise, c) => x[at] + (-2f * c / (float.Sqrt((m[at] * h * m[at] * h) - (2f * rise * h * c)) + (m[at] * h)) * h),
-                },
-            };
+    private static Fin<float> Inverted(CurveKnots knots, float t) {
+        CubicSpline spline = Interpolant(knots);
+        double Margin(double x) => spline.Interpolate(x) - t;
+        (double lower, double upper) = (knots.X[0], knots.X[^1]);
+        return ZeroCrossingBracketing.Expand(Margin, ref lower, ref upper) && Brent.TryFindRoot(Margin, lower, upper, Accuracy, Iterations, out double root)
+            ? (float)root
+            : Fault.Of(ImagingReason.Range, (knots, t));
     }
 }

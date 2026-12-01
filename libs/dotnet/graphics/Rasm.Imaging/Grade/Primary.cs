@@ -29,6 +29,9 @@ public sealed record GradingRgbm(float Red, float Green, float Blue, float Maste
             .Fold((Low: new Vector3(float.MaxValue), High: new Vector3(float.MinValue)), static (bounds, tint) => (Vector3.Min(bounds.Low, tint), Vector3.Max(bounds.High, tint)));
 }
 
+public sealed record PrimaryCorrection(
+    Vector3 Offset, float Anchor, Vector3 Scale, float Black, float White, Vector3 Power, Vector3 Luma, float Saturation, float Vibrance, float ClampBlack, float ClampWhite);
+
 public sealed record GradingPrimary(
     GradingRgbm Brightness, GradingRgbm Contrast, GradingRgbm Gamma, GradingRgbm Offset, GradingRgbm Exposure, GradingRgbm Lift, GradingRgbm Gain,
     float Saturation, float Vibrance, float Pivot, float PivotBlack, float PivotWhite, float ClampBlack, float ClampWhite) {
@@ -37,7 +40,7 @@ public sealed record GradingPrimary(
             var (zero, one) => new(zero, one, one, zero, zero, zero, one, 1f, 0f, style.Map(log: -0.2f, linear: Metering.MiddleGray, video: Metering.MiddleGray), 0f, 1f, float.NegativeInfinity, float.PositiveInfinity),
         };
 
-    public Option<Action<Span<Vector4>>> Graded(GradingStyle style, Gamut working) {
+    public Option<ColorTransform> Graded(GradingStyle style, Gamut working) {
         GradingPrimary neutral = Neutral(style);
         if (this with { Pivot = neutral.Pivot, PivotBlack = 0f, PivotWhite = 1f } == neutral)
             return None;
@@ -48,16 +51,11 @@ public sealed record GradingPrimary(
             linear: (Offset.Sum, 0f, Vector3.Exp(Exposure.Sum * float.Log(2f)), 0f, Metering.MiddleGray * float.Exp2(Pivot), Vector3.Max(Contrast.Product, new(0.01f))),
             video: (Offset.Sum + Lift.Sum, PivotBlack, new Vector3(span) / Nonzero((new Vector3(PivotWhite) / Nonzero(Gain.Product)) + Lift.Sum - new Vector3(PivotBlack)),
                 PivotBlack, PivotBlack + span, Vector3.One / Vector3.Max(Gamma.Product, new(0.01f))));
-        (Vector3 luma, float range) = (working.Luminance, white - black);
-        return Some(ToneCurve.Graded(Corrected));
-
-        Vector3 Corrected(Vector3 color) {
-            Vector3 shifted = ((color + offset - new Vector3(anchor)) * scale) + new Vector3(anchor - black);
-            Vector3 rgb = power == Vector3.One ? shifted + new Vector3(black) : (Vector3.CopySign(Vector3.Exp(Vector3.Log(Vector3.Abs(shifted) / range) * power), shifted) * range) + new Vector3(black);
-            (float high, float low) = (float.Max(rgb.X, float.Max(rgb.Y, rgb.Z)), float.Max(float.Min(rgb.X, float.Min(rgb.Y, rgb.Z)), 0f));
-            float spread = high > 0f ? 1f - (low / high) : 1f;
-            float chroma = Saturation * (1f + (Vibrance * (Vibrance > 0f ? (1f - spread) * (1f - spread) : spread * spread * 0.5f)));
-            return Vector3.Clamp(Vector3.Lerp(new Vector3(Vector3.Dot(luma, rgb)), rgb, chroma), new Vector3(ClampBlack), new Vector3(ClampWhite));
-        }
+        return Some<ColorTransform>(new ColorTransform.Primary(new PrimaryCorrection(offset, anchor, scale, black, white, power, working.Luminance, Saturation, Vibrance, ClampBlack, ClampWhite)));
     }
+}
+
+public sealed record GradingWheels(GradingRgbm Global, GradingRgbm Shadows, GradingRgbm Midtones, GradingRgbm Highlights, float ShadowsEnd, float HighlightsStart, float HighlightsWidth) {
+    public Option<ColorTransform> Graded(Gamut working) =>
+        Seq(Global, Shadows, Midtones, Highlights).ForAll(static wheel => wheel.Product == Vector3.One) ? None : Some<ColorTransform>(new ColorTransform.Wheels(this, working.Luminance));
 }
