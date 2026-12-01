@@ -28,13 +28,13 @@ const inferred = Effect.fnUntraced(function* (context: CreateNodesContext, ancho
         const targets = Record.union(projectTargets(workspace, member, stated, anchor, Option.match(delivery, { onNone: () => ({}), onSome: Struct.get('targets') })), declared, (derived, own) => mergeTargetConfigurations(own, derived));
         const crate = Option.zipWith(member, delivery, (held, shipped) => {
             const { default: sources } = getNamedInputs(root, context);
-            const implicit = held.crate.metadata?.nx?.implicitDependencies;
+            const { implicitDependencies: implicit, tags = [] } = held.crate.metadata?.nx ?? {};
             return {
                 name: String.kebabToSnake(held.crate.name),
                 namedInputs: { default: crateInputs(workspace, held, sources) },
                 ...(implicit !== undefined && { implicitDependencies: [...implicit] }),
                 ...shipped,
-                tags: ['technology:rust', ...(shipped.tags ?? [])],
+                tags: ['technology:rust', ...(shipped.tags ?? []), ...tags],
                 targets,
             };
         });

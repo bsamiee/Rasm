@@ -55,6 +55,7 @@ const Package = Schema.Struct({
             nx: Schema.optionalKey(
                 Schema.Struct({
                     implicitDependencies: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+                    tags: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Project tags of [package.metadata.nx] joined to the inferred tags, as Nx joins the tags of a package.json nx field' }),
                     targets: Schema.optionalKey(Stated).annotate({
                         description: 'Target rows of [package.metadata.nx.targets], merged over the inferred targets as Nx merges the nx field of a package.json, a package.json or project.json beside the crate merging over them',
                     }),
