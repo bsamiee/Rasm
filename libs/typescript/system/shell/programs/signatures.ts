@@ -79,7 +79,7 @@ const signatures: readonly Row[] = [
             ['one', '-t', '--target-directory'],
         ],
         values: { '-t': target },
-        operands: [{ ...file, count: 'one' }, files, { ...target, count: 'optional', unless: ['-t'] }],
+        operands: [{ ...file, count: 'one' }, files, { ...target, count: 'one', unless: ['-t'] }],
         abbreviates: true,
     },
     { name: 'touch', values: { '-r': file }, operands: [{ ...target, count: 'rest' }], abbreviates: true },
