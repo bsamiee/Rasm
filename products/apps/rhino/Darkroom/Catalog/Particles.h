@@ -29,7 +29,6 @@ typedef struct ParticleTerms {
     float Time;
     float Shutter;
     float Depth;
-    float DepthVariation;
     float Focal;
     float Defocus;
     float Turbulence;

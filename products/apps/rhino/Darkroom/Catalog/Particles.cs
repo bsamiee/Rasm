@@ -35,6 +35,8 @@ internal sealed record ParticleField(
     float Twinkle, float TwinkleRate, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<ParticleField> {
     private const uint Stream = 15u;
     private const int Band = 16;
+    private const int Strata = 4;
+    private const double Period = 1 << 24;
 
     public Option<ShortSideLength> Turbulence { get; init; }
     public Option<ShortSideLength> Defocus { get; init; }
@@ -112,17 +114,17 @@ internal sealed record ParticleField(
                   new Vector4((float)context.Integration.GetAbscissa(node), (float)context.Integration.GetWeight(node), 0f, 0f)))
               from quadrature in PointCells.Quadrature
               let particles = state.Terms(context)
-              let lattices = toSeq(Enumerable.Range(0, state.Layers)).Map(layer => state.Lattice(layer, context)).Strict()
-              from layers in KernelTables.Data(lattices.Bind(static lattice => Seq(lattice.Cells, lattice.Rise)))
+              let lattices = toSeq(Enumerable.Range(0, state.Layers)).Bind(layer => state.Lattice(layer, context)).Strict()
+              from lattice in KernelTables.Data(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)))
               from extent in PixelExtent.Validated(
-                  int.CreateSaturating(lattices.Fold(0d, static (width, lattice) => width + ((double)lattice.Cells.Z * lattice.Cells.W))), ((context.Extent.Height - 1) / Band) + 1)
+                  int.CreateSaturating(lattices.Fold(0d, static (width, held) => width + ((double)held.Window.Z * held.Window.W))), ((context.Extent.Height - 1) / Band) + 1)
               from order in SortOrder.Keyed.Validated(0, descending: true)
               let motes = new PixelPass.Sorted(
                   new PixelPass.Kernel(
-                      new PixelKernel<MoteField>(new MoteField { Particles = particles, Width = (uint)context.Extent.Width, Height = (uint)context.Extent.Height }), [layers], extent),
+                      new PixelKernel<MoteField>(new MoteField { Particles = particles, Width = (uint)context.Extent.Width, Height = (uint)context.Extent.Height }), [lattice], extent),
                   order)
               select Some(state.Layer.Over(input,
-                  new PixelPass.Kernel(new PixelKernel<ParticleLayer>(new ParticleLayer { Particles = particles }), [motes, layers, table, rule, quadrature], context.Extent)));
+                  new PixelPass.Kernel(new PixelKernel<ParticleLayer>(new ParticleLayer { Particles = particles }), [motes, lattice, table, rule, quadrature], context.Extent)));
 
     private ParticleTerms Terms(PassContext context) =>
         new() {
@@ -135,7 +137,6 @@ internal sealed record ParticleField(
             Time = (float)Timing.At(context).TotalSeconds,
             Shutter = (float)Shutter.TotalSeconds,
             Depth = Depth,
-            DepthVariation = DepthVariation,
             Focal = (float)Focal,
             Defocus = Defocus.Share,
             Turbulence = Turbulence.Share,
@@ -151,24 +152,34 @@ internal sealed record ParticleField(
             Covering = Covering.Flag,
         };
 
-    private (Vector4 Cells, Vector4 Rise) Lattice(int layer, PassContext context) {
-        (double side, double time, double spread) = (context.Extent.ShortSide, (float)Timing.At(context).TotalSeconds, DepthVariation / 2d / Layers);
-        double middle = (layer + 0.5d) / Layers;
-        (double nearest, double farthest) = (double.Pow(Depth, -(middle - spread)), double.Pow(Depth, -(middle + spread)));
-        double cell = (float)Cells.Spacing * double.Pow(Depth, -middle);
+    private Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattice(int layer, PassContext context) {
+        (double middle, double spread) = ((layer + 0.5d) / Layers, DepthVariation / 2d / Layers);
+        int strata = Speed * (double.Pow(Depth, spread - middle) - double.Pow(Depth, -(middle + spread))) is 0d ? 1 : Strata;
+        double cell = (float)Cells.Spacing * double.Pow(Depth, -middle) * double.Sqrt(strata);
+        return toSeq(Enumerable.Range(0, strata)).Map(stratum => strata is 1
+            ? Stratum(cell, middle - spread, 2d * spread, context)
+            : Stratum(cell, middle - spread + ((stratum + 0.5d) * 2d * spread / strata), 0d, context));
+    }
+
+    private (Vector4 Window, Vector4 Travel, Vector4 Slice) Stratum(double cell, double low, double span, PassContext context) {
+        (double side, double time, double shutter) = (context.Extent.ShortSide, Timing.At(context).TotalSeconds, Shutter.TotalSeconds);
+        (double nearest, double farthest) = (double.Pow(Depth, -low), double.Pow(Depth, -(low + span)));
         double support = (Aperture.Reach * (1d + (Cells.Softness / (2d * Aperture.Circumradius))) * ((Cells.Reach * nearest) + (Defocus.Share * double.Max(double.Abs(nearest - Focal), double.Abs(farthest - Focal)))))
             + (Turbulence.Share * double.Max(nearest, farthest));
-        ((double Low, double High) across, (double Low, double High) down) = (Travel(Velocity.X), Travel(Velocity.Y));
-        double left = double.Floor((-context.Extent.Width / 2d / side - across.High - support) / cell) - 1d;
-        double right = double.Floor(((context.Extent.Width / 2d / side) - across.Low + support) / cell);
+        ((double Shift, double Rest, double Low, double High) across, (double Shift, double Rest, double Low, double High) down) = (Travel(Velocity.X), Travel(Velocity.Y));
+        double left = double.Floor(((-context.Extent.Width / 2d / side) - support - across.Rest - across.High) / cell) - 1d;
+        double right = double.Floor(((context.Extent.Width / 2d / side) + support - across.Rest - across.Low) / cell);
         double lines = double.Ceiling(((Band / side) + down.High - down.Low + (2d * support)) / cell) + 2d;
-        return (new Vector4((float)cell, (float)left, (float)(right - left + 1d), (float)lines), new Vector4((float)(down.High + support), 0f, 0f, 0f));
+        return (
+            new Vector4((float)cell, (float)left, (float)(right - left + 1d), (float)lines),
+            new Vector4((float)across.Shift, (float)down.Shift, (float)across.Rest, (float)down.Rest),
+            new Vector4((float)(support + down.Rest + down.High), (float)low, (float)span, 0f));
 
-        (double Low, double High) Travel(double rate) =>
-            (rate * time, rate * (time - Shutter.TotalSeconds)) switch {
-                var (late, early) => (
-                    double.Min(double.Min(late * nearest, late * farthest), double.Min(early * nearest, early * farthest)),
-                    double.Max(double.Max(late * nearest, late * farthest), double.Max(early * nearest, early * farthest))),
+        (double Shift, double Rest, double Low, double High) Travel(double rate) =>
+            (rate * nearest * time, rate * nearest * shutter) switch {
+                var (travel, swept) => double.Floor(travel / cell) switch {
+                    var shift => (double.Ieee754Remainder(shift, Period), travel - (shift * cell), double.Min(0d, -swept), double.Max(0d, -swept)),
+                },
             };
     }
 

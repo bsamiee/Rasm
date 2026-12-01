@@ -158,5 +158,5 @@ inline auto ray_marched(constant RayMarch& terms, const metal::texture2d<float, 
     const float2 point = float2(position) + 0.5f;
     const float offset = terms.Jitter == 0.0f ? 0.0f : uniforms(int4(int2(position), 0, 0), seeded(terms.Seed)).x;
     const float4 marched = !source.HasValue ? float4(0.0f) : terms.Reach == 0.0f ? ray_light(light, point) : ray_marched(terms, light, source.Value.Point, point, offset);
-    output.write(float4(terms.Gain * tint.read(uint2(0u, 0u)).rgb * marched.rgb, 0.0f), position);
+    output.write(float4(terms.Gain * tint.read(uint2(0u, 0u)).rgb * marched.rgb, source.HasValue ? 1.0f : 0.0f), position);
 }

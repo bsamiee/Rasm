@@ -155,8 +155,10 @@ internal sealed record LightRays(
     public static Fin<Option<PixelPass>> Pass(LightRays state, PixelPass input, PassContext context) =>
         state.Source.Located(context).Bind(located => located.Traverse(source =>
             from tint in RampLight.Table(RampLight.Lights([state.Tint], context.Working), context)
-            from rays in Glare.Spread(input, state.Threshold, state.Softness, light => state.Marched(light, tint, source.Anchor, source.Depth, context), state.Layer.Mode, 1f, [])
-            select rays).As()).Map(static staged => staged.Flatten());
+            let rays = state.Marched(new PixelPass.Positional(input, new PositionalOperation.BrightPass(state.Threshold, state.Softness)), tint, source.Anchor, source.Depth, context)
+            from spread in Glare.Spread(input, state.Threshold, state.Softness, _ => rays, state.Layer.Mode, 1f,
+                source.Anchor.Projected is 0u ? [] : [new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(rays), Inverted: false)])
+            select spread).As()).Map(static staged => staged.Flatten());
 
     private PixelPass Marched(PixelPass light, PixelPass tint, AnchorTerms anchor, Option<PixelPass> depth, PassContext context) =>
         new PixelPass.Kernel(
