@@ -149,10 +149,8 @@ internal sealed class PlugInBody {
         Session.Run(Products.Each(definition.Commands.Map((row, index) =>
             from command in IO.lift(row.Realized)
             from registered in IO.lift(Fault.Unless(register(command), RhinoReason.Declined, row.EnglishName, index))
-            from history in when(row.History.Exists(static history => history.ReplayOnAttributeChange), IO.lift(() => {
-                command.HistoryReplayOnObjectAttributeChange = true;
-            })).As()
-            select unit)));
+            from configured in IO.lift(() => row.Configure(command))
+            select configured)));
 
     private bool DisplayHelp() => Session.Run(definition.Help.Map(static topic => topic.Show.Map(value: true)).IfNone(IO.pure(value: false)), failed: false);
 }

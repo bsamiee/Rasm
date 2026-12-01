@@ -48,7 +48,7 @@ internal sealed class CommandBody<TInput>(CommandDefinition<TInput> definition) 
 public abstract class RunHost : Command {
     private readonly CommandBody<CommandInput.Run> body;
 
-    private protected RunHost(CommandDefinition<CommandInput.Run> definition) => body = new(definition);
+    protected RunHost(CommandDefinition<CommandInput.Run> definition) => body = new(definition);
 
     public sealed override Guid Id => body.Id;
 
@@ -84,13 +84,13 @@ public abstract class SelCommandHost<TInput> : SelCommand where TInput : Command
 }
 
 public abstract class SelectionHost : SelCommandHost<CommandInput.Selection> {
-    private protected SelectionHost(CommandDefinition<CommandInput.Selection> definition) : base(definition) { }
+    protected SelectionHost(CommandDefinition<CommandInput.Selection> definition) : base(definition) { }
 
     protected sealed override bool SelFilter(RhinoObject rhObj) => Body.Definition.Input.Filter(rhObj);
 }
 
 public abstract class SubobjectsHost : SelCommandHost<CommandInput.Subobjects> {
-    private protected SubobjectsHost(CommandDefinition<CommandInput.Subobjects> definition) : base(definition) { }
+    protected SubobjectsHost(CommandDefinition<CommandInput.Subobjects> definition) : base(definition) { }
 
     protected sealed override bool SelFilter(RhinoObject rhObj) => Body.Definition.Input.Filter(rhObj) is SelectionAnswer.Whole;
 
@@ -105,7 +105,7 @@ public abstract class SubobjectsHost : SelCommandHost<CommandInput.Subobjects> {
 public abstract class TransformationHost : TransformCommand {
     private readonly CommandBody<CommandInput.Transformation> body;
 
-    private protected TransformationHost(CommandDefinition<CommandInput.Transformation> definition) => body = new(definition);
+    protected TransformationHost(CommandDefinition<CommandInput.Transformation> definition) => body = new(definition);
 
     public sealed override Guid Id => body.Id;
 
@@ -127,14 +127,6 @@ public abstract class TransformationHost : TransformCommand {
              from applied in IO.lift(() => TransformObjects(list, moved.Xform, moved.Copy, autoHistory: true))
              select unit).Bracket());
 }
-
-public abstract class DefinedRunCommand<TSelf>() : RunHost(TSelf.Definition) where TSelf : DefinedRunCommand<TSelf>, IDefined<CommandDefinition<CommandInput.Run>>;
-
-public abstract class DefinedSelectionCommand<TSelf>() : SelectionHost(TSelf.Definition) where TSelf : DefinedSelectionCommand<TSelf>, IDefined<CommandDefinition<CommandInput.Selection>>;
-
-public abstract class DefinedSubobjectsCommand<TSelf>() : SubobjectsHost(TSelf.Definition) where TSelf : DefinedSubobjectsCommand<TSelf>, IDefined<CommandDefinition<CommandInput.Subobjects>>;
-
-public abstract class DefinedTransformationCommand<TSelf>() : TransformationHost(TSelf.Definition) where TSelf : DefinedTransformationCommand<TSelf>, IDefined<CommandDefinition<CommandInput.Transformation>>;
 
 internal sealed class PlainRunCommand(CommandDefinition<CommandInput.Run> definition) : RunHost(definition);
 

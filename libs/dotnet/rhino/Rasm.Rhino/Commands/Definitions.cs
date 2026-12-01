@@ -28,16 +28,26 @@ public abstract partial record SelectionAnswer {
 
 [Union]
 public abstract partial record CommandInput {
+    internal virtual Unit Configure(Command command) => unit;
+
     public sealed record Run(Func<RhinoDoc, RunMode, Command, IO<Unit>> Body) : CommandInput, ICommandInput<Run> {
         static Command ICommandInput<Run>.Plain(CommandDefinition<Run> definition) => new PlainRunCommand(definition);
     }
 
     public sealed record Selection(Func<RhinoObject, bool> Filter) : CommandInput, ICommandInput<Selection> {
+        public Option<Action<SelCommand>> Settings { get; init; }
+
         static Command ICommandInput<Selection>.Plain(CommandDefinition<Selection> definition) => new PlainSelectionCommand(definition);
+
+        internal override Unit Configure(Command command) => command is SelCommand selector ? Settings.Iter(write => write(selector)) : unit;
     }
 
     public sealed record Subobjects(Func<RhinoObject, SelectionAnswer> Filter) : CommandInput, ICommandInput<Subobjects> {
+        public Option<Action<SelCommand>> Settings { get; init; }
+
         static Command ICommandInput<Subobjects>.Plain(CommandDefinition<Subobjects> definition) => new PlainSubobjectsCommand(definition);
+
+        internal override Unit Configure(Command command) => command is SelCommand selector ? Settings.Iter(write => write(selector)) : unit;
     }
 
     public sealed record Transformation(string Prompt, ObjectType Filter, Func<RhinoDoc, RunMode, TransformObjectList, IO<(Transform Xform, bool Copy)>> Body)
@@ -50,16 +60,20 @@ public abstract record PlugInCommand(string EnglishName) {
     public Option<HistoryReplay> History { get; init; }
     public Option<HelpTopic> Help { get; init; }
 
-    public static PlugInCommand Of<TCommand, TInput>() where TCommand : Command, IDefined<CommandDefinition<TInput>>, new() where TInput : CommandInput, ICommandInput<TInput> =>
-        TCommand.Definition with { Declared = Some<Func<Command>>(static () => new TCommand()) };
-
     internal abstract Command Realized();
+
+    internal abstract Unit Configure(Command command);
 }
 
 public sealed record CommandDefinition<TInput>(string EnglishName, TInput Input) : PlugInCommand(EnglishName) where TInput : CommandInput, ICommandInput<TInput> {
-    internal Option<Func<Command>> Declared { get; init; }
+    public Option<Func<Command>> Shell { get; init; }
 
-    internal override Command Realized() => Declared.Match(Some: static create => create(), None: () => TInput.Plain(this));
+    internal override Command Realized() => Shell.Match(Some: static create => create(), None: () => TInput.Plain(this));
+
+    internal override Unit Configure(Command command) {
+        if (History.Exists(static history => history.ReplayOnAttributeChange)) command.HistoryReplayOnObjectAttributeChange = true;
+        return Input.Configure(command);
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -82,11 +96,6 @@ public static class Results {
             Result.UnknownCommand => Fault.Of(RhinoReason.Unknown, (member, line)),
             _ => Fault.Of(RhinoReason.Declined, (member, line)),
         };
-
-    public static IO<T> Value<T>(Func<(Result Result, T Value)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) =>
-        IO.lift(() => call() switch {
-            var (result, value) => Ended(result, member, line).Map(_ => value),
-        });
 
     public static Fin<Result> Of(Fin<Unit> outcome) =>
         outcome.Map(static _ => Result.Success).BindFail(static error => Precedence.Find(toHashSet(error.AsIterable().Choose(Ending)).Contains).ToFin(error));
