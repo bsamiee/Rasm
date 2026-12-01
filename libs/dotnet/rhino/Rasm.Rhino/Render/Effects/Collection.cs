@@ -104,17 +104,16 @@ public static class EffectList {
             data.On = on;
             data.Shown = shown;
             return effects;
-        }), $"shown {effect} = ({on}, {shown})");
+        }), (effect, on, shown));
 
     public static Step<PostEffectCollection> Selected(Guid effect) =>
         new(effects => Found(effects, effect).Map(_ => {
             effects.SetSelectedPostEffect(ToneMappingStage, effect);
             return effects;
-        }), $"selected {effect}");
+        }), effect);
 
     public static Step<PostEffectCollection> Ordered(Seq<Guid> ids) =>
-        new(effects => IO.lift(() => Products.Each(ids, (id, index) => Fault.Unless(effects.MovePostEffectBefore(id, Guid.Empty), RhinoReason.Declined, id, index))).Map(_ => effects),
-            $"ordered {ids}");
+        new(effects => IO.lift(() => Products.Each(ids, (id, index) => Fault.Unless(effects.MovePostEffectBefore(id, Guid.Empty), RhinoReason.Declined, id, index))).Map(_ => effects), ids);
 
     public static Step<PostEffectCollection> Tuned<TState>(Guid effect, TState state) where TState : notnull => Tuned(effect, Encoded(state));
 

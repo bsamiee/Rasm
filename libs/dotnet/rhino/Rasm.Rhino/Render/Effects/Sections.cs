@@ -31,7 +31,7 @@ public sealed class DefinedEffectSection<TState> : EtoPostEffectCollapsibleSecti
         hosted = new HostedSection(this, row.Actions, Some(ProviderIds.RdkRenderingPostEffects), () => Excluded, visible: true,
             from document in IO.lift(() => Optional(ViewModel?.GetData(ProviderIds.RdkRendering, bForWrite: false, bAutoChangeBracket: false))
                 .Bind(static rendering => Optional(RhinoDoc.FromRuntimeSerialNumber(EffectList.RhinoDocumentId(rendering))))
-                .ToFin(Fault.Of(RhinoReason.Missing, $"document of post effect section {row.Caption}")))
+                .ToFin(Fault.Of(RhinoReason.Missing, (row.Caption, typeof(RhinoDoc)))))
             from scope in RowScope.Open(Some(document), new CommitMode.Immediate())
             from body in ViewBody.Realize(row, row.Actions, scope)
             select body);
