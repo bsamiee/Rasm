@@ -6,6 +6,7 @@
 // --- [BUILD_OPTIONS]
 
 ALWAYS_SEARCH_USER_PATHS = NO
+DEBUG_INFORMATION_FORMAT[config=Debug] = dwarf
 DEBUG_INFORMATION_FORMAT[config=Release] = dwarf-with-dsym
 ENABLE_DEBUG_DYLIB = NO
 

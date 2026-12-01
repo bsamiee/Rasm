@@ -60,8 +60,12 @@ package enum AutomationServer {
         InstrumentationSystem.instrument.extract(ProcessInfo.processInfo.environment, into: &context, using: EnvironmentCarrier())
         let installation = Result { () throws(ApplicationFailure) in try Installation(at: Bundle.main.bundleURL) }
         let agents = Result { () throws(LaunchdFailure) in try LaunchAgent.declared(in: Bundle.main.bundleURL) }
+        let installed: Bool = FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask).map(\.standardizedFileURL).contains(
+            Bundle.main.bundleURL.deletingLastPathComponent().standardizedFileURL
+        )
         let (lines, received) = AsyncThrowingStream<Data, any Error>.makeStream()
         let registration = ClosureService {
+            guard installed else { return logger.notice("Bundle outside every Applications folder registers no agent") }
             do {
                 var registered: [Result<Void, LaunchdFailure>] = []
                 for agent in try agents.get() { registered.append(await Result { () async throws(LaunchdFailure) in try await agent.register() }) }

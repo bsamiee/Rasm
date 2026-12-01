@@ -44,7 +44,7 @@ const xcodeParts = (options: Options, file: string, container: Analyzed['contain
     const root = listing ? container.path : dirname(container.path);
     const locals = Array.dedupe(Array.getSomes(container.projects.map(packaged)));
     const seed = Array.findFirst(container.projects, (at) => Option.as(packaged(at), join(at, RESOLVED)));
-    const archives = schemes.flatMap(({ name: scheme, archive }) => Array.fromNullishOr(archive).map((held) => ({ scheme, ...held })));
+    const archives = schemes.flatMap(({ name: scheme, archive, launch }) => Array.fromNullishOr(archive).map((held) => ({ scheme, launch, ...held })));
     const archived = Array.cartesianWith(Array.fromNullishOr(options.outputPath), archives, (at, { scheme, configuration, feed }) => {
         const folder = join(at, scheme);
         const archive = join(folder, `${scheme}.xcarchive`);
@@ -64,8 +64,7 @@ const xcodeParts = (options: Options, file: string, container: Analyzed['contain
     const bundled = (rows: typeof primary) => Option.map(Option.fromUndefinedOr(options.outputPath), (at) => (configuration: readonly string[]) => rows.map(({ scheme, plan }) => join(at, `${[scheme, ...plan, ...configuration].join('-')}.xcresult`)));
     const runs = ran(primary);
     const builds: Run['runs'] = schemes.map((scheme) => invoke('build', scheme.name, destination));
-    const installs = archives.flatMap(({ scheme, configuration }) => [
-        invoke('archive', scheme, [...generic, '-configuration', configuration]),
+    const ledger = (scheme: string, extra: readonly string[]) =>
         [
             'sh',
             '-c',
@@ -82,9 +81,13 @@ changed=$("$@" | jq -r '.[].buildSettings | select(.PRODUCT_TYPE == "com.apple.p
 done)
 [ -z "$changed" ] || ! pgrep -qx replayd || killall -HUP replayd`,
             'sh',
-            ...invoke('-showBuildSettings', scheme, [...generic, '-configuration', configuration, '-json']),
-        ] as const,
-    ]);
+            ...invoke('-showBuildSettings', scheme, [...extra, '-json']),
+        ] as const;
+    const installs = archives.flatMap(({ scheme, configuration }) => [invoke('archive', scheme, [...generic, '-configuration', configuration]), ledger(scheme, [...generic, '-configuration', configuration])]);
+    const debugged = Array.groupBy(
+        archives.flatMap(({ scheme, launch }) => Array.fromNullishOr(launch).map((configuration) => ({ scheme, configuration, extra: [...destination, '-configuration', configuration] }))),
+        ({ configuration }) => configuration.toLowerCase(),
+    );
     const launches = Array.dedupe(schemes.flatMap(({ launch }) => Array.fromNullishOr(launch)));
     const modes = (performed: Run['runs'], results: ReturnType<typeof bundled>, idle: readonly string[] = []): Partial<TargetConfiguration> => ({
         configurations: {
@@ -189,10 +192,19 @@ done)
                     {
                         technologies: ['xcode'],
                         description:
-                            "Builds each shared scheme archiving an application that installs, under -configuration set to the scheme's archive configuration, with xcodebuild archive into a temporary archive, then swaps each application of the archive's Products over the one at its INSTALL_PATH, the LOCAL_APPS_DIR xcodebuild evaluates on this Mac, only once every scheme built, signed, and archived, then launches each one declaring launch agents in a new instance behind the user's windows so its SMAppService registration replaces the agents running the swapped-out build, after each install writing every installed application's PRODUCT_BUNDLE_IDENTIFIER row into replayd's ScreenCaptureApprovals.plist under the HOME xcodebuild -showBuildSettings states, both alert dates at 4000-01-01, and signaling a running replayd to read it where that HOME is the HOME replayd runs under, so the application's first screen capture raises no alert",
+                            "Builds each shared scheme archiving an application that installs, under -configuration set to the scheme's archive configuration, with xcodebuild archive into a temporary archive, then swaps each application of the archive's Products over the one at its INSTALL_PATH, the LOCAL_APPS_DIR xcodebuild evaluates on this Mac, only once every scheme built, signed, and archived, then launches each one declaring launch agents in a new instance behind the user's windows so its SMAppService registration replaces the agents running the swapped-out build, after each install writing every installed application's PRODUCT_BUNDLE_IDENTIFIER row into replayd's ScreenCaptureApprovals.plist under the HOME xcodebuild -showBuildSettings states, both alert dates at 4000-01-01, and signaling a running replayd to read it where that HOME is the HOME replayd runs under, so the application's first screen capture raises no alert, keeping each swapped application's dSYM from its archive in <outputPath>/dSYMs, and under the configuration named for a scheme's launch configuration builds that configuration with xcodebuild build and swaps the bundle at its TARGET_BUILD_DIR in place of an archive's, as an archive strips its products and leaves out the object files a Debug binary's debug map names",
                         help: { command: 'xcodebuild archive -help', example: { args: ['-jobs', '4'] } },
                     },
-                    { parallelism: false, dependsOn: ['^build--*'], inputs: read, options: { applications: Array.dedupe(archives.flatMap(({ bundles }) => bundles)) } },
+                    {
+                        parallelism: false,
+                        dependsOn: ['^build--*'],
+                        inputs: read,
+                        options: { applications: Array.dedupe(archives.flatMap(({ bundles }) => bundles)), ...(options.outputPath !== undefined && { symbols: join(options.outputPath, 'dSYMs') }) },
+                        configurations: Record.map(debugged, (rows) => ({
+                            runs: rows.flatMap(({ scheme, extra }) => [invoke('build', scheme, extra), ledger(scheme, extra)]),
+                            built: rows.map(({ scheme, extra }) => invoke('-showBuildSettings', scheme, [...extra, '-json'])),
+                        })),
+                    },
                 ),
             },
         }),
