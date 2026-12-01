@@ -5,7 +5,7 @@
 #:package ModelContextProtocol.Core
 #:package RhinoCommon
 #:property PublishAot=false
-#:property TargetFramework=$(RepoTargetFramework)
+#:property TargetFramework=net10.0
 
 using System.Collections;
 using System.Collections.Generic;

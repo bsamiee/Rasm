@@ -67,7 +67,7 @@ Rhino runs plug-ins on its bundled .NET under the hardened runtime, and each rou
 - Rhino command `TestKeepDebuggable` sets `MRKeepDebuggableAfterUpdate`, and Rhino's next launch asks "Make This Rhino Debuggable?", where `Re-sign and Restart` quits Rhino and signs it ad hoc with `get-task-allow`
 - Rhino then reopens through `open -a <app> <launch arguments>`, which refuses arguments it reads as files ("The file /YES does not exist."), so a launch of its own follows
 - Ad hoc signatures fail the code requirement of Rhino's TCC grants, and the first ad hoc launch turns an allowed Full Disk Access grant to denied
-- Denied grants stay denied once McNeel's signature is back, so the owner decides on the re-sign before it runs and switches the grant on after it
+- Denied grants stay denied once McNeel's signature is back, so the user decides on the re-sign before it runs and switches the grant on after it
 - Clones of `Contents/MacOS/Rhinoceros` and `Contents/_CodeSignature/CodeResources` made before the re-sign restore McNeel's signature with Rhino quit
 - `defaults delete com.mcneel.rhinoceros.9 MRKeepDebuggableAfterUpdate` follows the session
 
