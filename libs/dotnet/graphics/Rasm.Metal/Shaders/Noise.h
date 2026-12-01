@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Hash.h>
+#include <Lattice.h>
 #include <ShaderTypes.h>
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -144,7 +145,7 @@ inline auto gradient_slope(const int rank, const uint word, const float4 offset)
                        : bit_flipped(h, 1u, h < 24u ? offset.x : offset.y) + bit_flipped(h, 2u, h < 16u ? offset.y : offset.z) + bit_flipped(h, 4u, h < 8u ? offset.z : offset.w);
 }
 
-inline auto lattice_scale(const int rank) -> float { return rank == 1 ? 0.25f : rank == 2 ? 0.6616f : rank == 3 ? 0.982f : 0.8344f; }
+inline auto lattice_scale(const int rank) -> float { return rank == 1 ? LatticeScaleOne : rank == 2 ? LatticeScaleTwo : rank == 3 ? LatticeScaleThree : LatticeScaleFour; }
 
 inline constexpr auto gradient_repeat() -> float { return 100000.0f; }
 
