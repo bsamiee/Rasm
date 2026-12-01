@@ -917,11 +917,6 @@ auto perform(NSHapticFeedbackPattern pattern) -> void { [NSHapticFeedbackManager
 
 // --- [SETTLING]
 
-auto document_of_hold(const Hold& held) -> std::optional<const CRhinoDoc&> {
-    const CRhinoDoc* const document = CRhinoDoc::FromRuntimeSerialNumber(held.document);
-    return document == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*document};
-}
-
 auto apply_joins(display::List& list, display::Evaluation& evaluation, const Hold& held, std::uint32_t primary, std::span<const double> initials, std::vector<double> settled) -> std::vector<double> {
     const display::Rows& rows = list.rows;
     const std::vector<std::uint32_t> members = drag_of(rows, held.part)
@@ -997,7 +992,8 @@ auto follow_pointer(display::List& list, display::Evaluation& evaluation, Hold& 
     const display::Rows& rows = list.rows;
     const std::uint32_t part = *held.part;
     const RasmRhinoPart& row = rows.parts[part];
-    const std::optional<const CRhinoDoc&> document = document_of_hold(held);
+    const std::expected<std::reference_wrapper<CRhinoDoc>, Refusal> found = document_of(held.document);
+    const std::optional<const CRhinoDoc&> document = found ? std::optional<const CRhinoDoc&>{found->get()} : std::nullopt;
     const ON_3dPoint point = pointer.snap.transform([&](const CRhinoSnapEvent& event) { return closest(held.settings, event.m_snap___point, viewport); }).value_or(pointer.point);
     const std::optional<std::array<ON_3dVector, 2>> trackball = row.frame_kind == RasmRhinoFrameKindScreen ? std::nullopt : trackball_of(viewport, held.sampled, point);
     const bool geared = row.frame_kind == RasmRhinoFrameKindScreen || row.frame_kind == RasmRhinoFrameKindFacing;
@@ -1007,7 +1003,7 @@ auto follow_pointer(display::List& list, display::Evaluation& evaluation, Hold& 
     const std::vector<double> initials = values_of(list, &display::Value::initial);
     const std::vector<double> currents = values_of(list, &display::Value::current);
     const std::uint32_t primary = row.step.count != 0U ? row.step.first : held.order.empty() ? held.components.front() : held.order.front();
-    const std::vector<double> requested = pointer.typed ? [&] {
+    std::vector<double> requested = pointer.typed ? [&] {
         std::vector<double> held_values = currents;
         held_values[primary] = *pointer.typed;
         return held_values;
@@ -1029,7 +1025,7 @@ auto follow_pointer(display::List& list, display::Evaluation& evaluation, Hold& 
         .capture = pointer.snap.transform([&](const CRhinoSnapEvent& event) { return Capture{.at = point, .name = ON_wString{RhinoApp().OsnapName(event.m_snap_mode)}}; }),
         .clamped = false,
     };
-    for (const std::uint32_t component : pointer.typed ? std::vector{primary} : held.order) {
+    for (const std::uint32_t component : pointer.typed ? std::span<const std::uint32_t>{&primary, 1U} : std::span<const std::uint32_t>{held.order}) {
         const ON_Interval limit = limit_of(list, evaluation, held, component);
         const double asked = requested[component];
         const double inside = std::clamp(asked, limit.Min(), limit.Max());
@@ -1045,12 +1041,11 @@ auto follow_pointer(display::List& list, display::Evaluation& evaluation, Hold& 
             return settled.capture;
         });
     }
-    std::vector<double> asked = requested;
     if (const RasmRhinoRange pressure = drag_of(rows, held.part)->pressure; pressure.count != 0U && pointer.pressure) {
         settled.values[pressure.first] = value_at(rows.components[pressure.first], std::clamp(*pointer.pressure, 0.0, 1.0));
-        asked[pressure.first] = settled.values[pressure.first];
+        requested[pressure.first] = settled.values[pressure.first];
     }
-    settle(list, evaluation, held, primary, initials, currents, std::move(asked), std::move(settled));
+    settle(list, evaluation, held, primary, initials, currents, std::move(requested), std::move(settled));
 }
 
 auto pointer_evaluation(display::List& list, const Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<std::reference_wrapper<display::Evaluation>, Refusal> {

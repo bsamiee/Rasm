@@ -245,13 +245,9 @@ public:
         settings_ = input::Settings{
             .constraint = constraint_of(m_pick_result),
             .base = center,
-            .base_object = std::nullopt,
-            .distance = std::nullopt,
-            .snap_points = {},
             .construction_points = {center},
             .previews = previews_,
             .flags = flag_of(CRhinoGumballAppearance::default_bSnappy || m_pick_result.m_gumball_mode == gb_mode_translatefree, RasmRhinoDragFlagBitsObjectSnap) | RasmRhinoDragFlagBitsOrtho,
-            .elevator = 0,
         };
         return settings_;
     }

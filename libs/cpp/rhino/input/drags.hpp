@@ -47,15 +47,15 @@ struct VirtualPlane {
 using Constraint = std::variant<std::monostate, ON_Line, ON_Arc, ON_Circle, ON_Plane, ON_Sphere, ON_Cylinder, Geometric, ConstructionPlane, TargetPlane, VirtualPlane>;
 
 struct Settings {
-    Constraint constraint;
-    std::optional<ON_3dPoint> base;
-    std::optional<CRhinoObjRef> base_object;
-    std::optional<double> distance;
-    std::vector<ON_3dPoint> snap_points;
-    std::vector<ON_3dPoint> construction_points;
-    std::vector<CRhinoObjRef> previews;
-    RasmRhinoDragFlags flags;
-    int elevator;
+    Constraint constraint{};
+    std::optional<ON_3dPoint> base{};
+    std::optional<CRhinoObjRef> base_object{};
+    std::optional<double> distance{};
+    std::vector<ON_3dPoint> snap_points{};
+    std::vector<ON_3dPoint> construction_points{};
+    std::vector<CRhinoObjRef> previews{};
+    RasmRhinoDragFlags flags{};
+    int elevator{};
 };
 
 // --- [POINTERS]
