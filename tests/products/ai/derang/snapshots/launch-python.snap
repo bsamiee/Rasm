@@ -1,0 +1,101 @@
+---
+source: tests/products/ai/derang/main.rs
+assertion_line: 23
+expression: transcript
+---
+[
+  {
+    "connection": "agent",
+    "tool": "session",
+    "arguments": {
+      "action": "launch",
+      "language": "python",
+      "program": "[repo]/tests/products/ai/derang/fixtures/python/app.py",
+      "cwd": "[folder]",
+      "breakpoints": [
+        {
+          "file": "[repo]/tests/products/ai/derang/fixtures/python/app.py",
+          "statement": "following = value + len(names)"
+        }
+      ],
+      "wait_seconds": 60
+    },
+    "failed": false,
+    "answer": [
+      "handle: [uuid], pass it on later calls",
+      "session: 1",
+      "tracer: compiled",
+      "state: stopped, breakpoint, thread 1",
+      "frame 0: main, [repo]/tests/products/ai/derang/fixtures/python/app.py:39",
+      "frame 1: <module>, [repo]/tests/products/ai/derang/fixtures/python/app.py:45",
+      "local names: ['ada', 'grace', 'linus'], type list, ref 6",
+      "local paced: False, type bool",
+      "local ticks: repeat(None), type repeat, ref 7",
+      "local value: 0, type int",
+      "local _: None, type NoneType"
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "read",
+    "arguments": {
+      "handle": "[uuid]",
+      "of": "scopes"
+    },
+    "failed": false,
+    "answer": [
+      "frame: 0",
+      "scope Locals, ref 4",
+      "  locals names: ['ada', 'grace', 'linus'], type list, ref 6",
+      "  locals paced: False, type bool",
+      "  locals ticks: repeat(None), type repeat, ref 7",
+      "  locals value: 0, type int",
+      "  locals _: None, type NoneType",
+      "scope Globals, ref 5, read by its ref"
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "evaluate",
+    "arguments": {
+      "handle": "[uuid]",
+      "expression": "value * 10"
+    },
+    "failed": false,
+    "answer": [
+      "result: 0, type int"
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "resume",
+    "arguments": {
+      "handle": "[uuid]",
+      "action": "continue",
+      "wait_seconds": 60
+    },
+    "failed": false,
+    "answer": [
+      "state: stopped, breakpoint, thread 1",
+      "frame 0: main, [repo]/tests/products/ai/derang/fixtures/python/app.py:39",
+      "frame 1: <module>, [repo]/tests/products/ai/derang/fixtures/python/app.py:45",
+      "changed following: (none) -> 3",
+      "changed value: 0 -> 1",
+      "output: 3"
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "session",
+    "arguments": {
+      "handle": "[uuid]",
+      "action": "detach",
+      "terminate": true
+    },
+    "failed": false,
+    "answer": [
+      "session 1: detached",
+      "program: ended"
+    ]
+  }
+]

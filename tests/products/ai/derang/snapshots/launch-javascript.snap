@@ -1,0 +1,99 @@
+---
+source: tests/products/ai/derang/main.rs
+assertion_line: 23
+expression: transcript
+---
+[
+  {
+    "connection": "agent",
+    "tool": "session",
+    "arguments": {
+      "action": "launch",
+      "language": "javascript",
+      "program": "[repo]/tests/products/ai/derang/fixtures/javascript/app.ts",
+      "cwd": "[folder]",
+      "breakpoints": [
+        {
+          "file": "[repo]/tests/products/ai/derang/fixtures/javascript/app.ts",
+          "statement": "const following = value + names.length;"
+        }
+      ],
+      "wait_seconds": 60
+    },
+    "failed": false,
+    "answer": [
+      "handle: [uuid], pass it on later calls",
+      "session: 1",
+      "state: stopped, breakpoint, Paused on breakpoint, thread 0, program 1",
+      "frame 0: <anonymous>, [repo]/tests/products/ai/derang/fixtures/javascript/app.ts:26",
+      "frames 1-4: external, no source",
+      "frames: 6 more - read {\"session\":1,\"of\":\"frames\",\"start\":5}",
+      "local this: undefined, type undefined",
+      "child 1: app.ts [pid]",
+      "output: [console] [tool] ./../../../../tests/products/ai/derang/fixtures/javascript/app.ts",
+      "output: [stderr] Debugger attached."
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "read",
+    "arguments": {
+      "handle": "[uuid]",
+      "of": "scopes"
+    },
+    "failed": false,
+    "answer": [
+      "frame: 0",
+      "scope Block, ref 1",
+      "  block this: undefined, type undefined",
+      "scope Block, ref 2, read by its ref",
+      "scope Module, ref 3, read by its ref",
+      "scope Global, ref 4, read by its ref"
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "evaluate",
+    "arguments": {
+      "handle": "[uuid]",
+      "expression": "value * 10"
+    },
+    "failed": false,
+    "answer": [
+      "result: 0, type number"
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "resume",
+    "arguments": {
+      "handle": "[uuid]",
+      "action": "continue",
+      "wait_seconds": 60
+    },
+    "failed": false,
+    "answer": [
+      "state: stopped, breakpoint, Paused on breakpoint, thread 0, program 1",
+      "frame 0: <anonymous>, [repo]/tests/products/ai/derang/fixtures/javascript/app.ts:26",
+      "frames 1-4: external, no source",
+      "frames: 8 more - read {\"session\":1,\"of\":\"frames\",\"start\":5}",
+      "changed following: (none) -> 3",
+      "child 1: app.ts [pid]",
+      "output: 3"
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "session",
+    "arguments": {
+      "handle": "[uuid]",
+      "action": "detach",
+      "terminate": true
+    },
+    "failed": false,
+    "answer": [
+      "session 1: detached",
+      "program: ended"
+    ]
+  }
+]

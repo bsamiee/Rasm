@@ -654,7 +654,6 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 "tests/tools/refurb/test_defaults.py"                 = ["exec-builtin", "suspicious-eval-usage"] # The oracle runs each case module and each reported call with and without its keyword, comparing what the call returns and prints
 "tests/tools/refurb/test_python_versions.py"          = ["suspicious-eval-usage"]                 # The oracle evaluates each flagged expression and the rewrite its finding proposes over drawn rows
 "tests/libs/python/runtime/telemetry/test_process.py" = ["banned-api", "import-private-name"]     # Cases log through third-party stdlib loggers and read the logger class the scope restores, and opentelemetry-sdk holds its log exporters in private `_logs` alone
-"tests/products/ai/derang/fixtures/python/app.py"     = ["debugger"]                              # Paced runs listen through debugpy, the program the debugger suite attaches to by address
 
 # --- [LIBRARIES]
 

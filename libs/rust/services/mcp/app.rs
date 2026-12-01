@@ -11,8 +11,8 @@ use std::sync::nonpoison::Mutex;
 
 use arc_swap::ArcSwapOption;
 use derive_where::derive_where;
-use futures::future::{self, BoxFuture};
-use futures::{FutureExt as _, StreamExt as _, TryFuture, TryFutureExt as _};
+use futures::future::{self, BoxFuture, OptionFuture};
+use futures::{FutureExt as _, StreamExt as _, TryFuture, TryFutureExt as _, stream};
 use itertools::Itertools as _;
 use moka::sync::Cache;
 use rmcp::handler::server::prompt::PromptContext;
@@ -28,15 +28,16 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::task_manager::TaskManager;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
+use tokio::time;
 use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
+use tokio_util::task::{AbortOnDropHandle, TaskTracker};
 use validated::Validated;
 
 use self::resources::{ResourceRouter, Resources};
 use self::tools::{Paused, Record};
 use crate::error::internal;
-use crate::{Handle, McpError, Subscribe};
+use crate::{Handle, McpError, Row, Subscribe};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,6 +46,8 @@ pub trait Server: Clone + Send + Sync + 'static {
     type State: Default + Send + Sync + 'static = ();
 
     fn serve(self, _: Routers<Self>, stopping: CancellationToken) -> impl Future<Output = Result<(), Self::Error>> + Send { stopping.cancelled_owned().map(Ok) }
+
+    fn notices(&self, _: &watch::Sender<Self::State>) -> impl Future<Output = Vec<Row>> + Send { ready(Vec::new()) }
 }
 
 type Completer<A> = Box<dyn Fn(A, ArgumentInfo, Option<CompletionContext>) -> BoxFuture<'static, Result<Vec<String>, ErrorData>> + Send + Sync>;
@@ -174,6 +177,7 @@ where A: Server
     paused: Arc<Mutex<Paused>>,
     #[derive_where(skip)]
     records: Cache<Handle, Record<A::State>>,
+    _evicting: AbortOnDropHandle<()>,
     tracker: TaskTracker,
     halted: CancellationToken,
     #[derive_where(skip)]
@@ -185,11 +189,10 @@ where A: Server
 {
     pub async fn new(
         identity: Implementation,
-        settings: Settings,
+        Settings { instructions, page, retention, versions }: Settings,
         notifier: broadcast::Sender<ServerNotification>,
         build: impl AsyncFnOnce(Routers<A>) -> Result<A, A::Error>,
     ) -> Result<Self, A::Error> {
-        let Settings { instructions, page, retention, versions } = settings;
         let routers = Routers { notifier, tools: Arc::default(), prompts: Arc::default(), resources: Arc::default(), completions: Arc::default() };
         let app = build(routers.clone()).await?;
         let (tools, resources) = (routers.tools.load().is_some(), routers.resources.load().is_some());
@@ -209,8 +212,10 @@ where A: Server
         capabilities.resources = capabilities.resources.filter(|_| resources);
         let capabilities = if tools { capabilities.enable_tasks() } else { capabilities }.build();
         let info = instructions.into_iter().fold(ServerConfig::new(capabilities).with_server_info(identity), ServerConfig::with_instructions);
-        let records = Cache::builder().time_to_idle(retention).build();
-        Ok(Self { app, info, routers, page, retention, versions, paused: Arc::default(), records, tracker: TaskTracker::new(), halted: CancellationToken::new(), tasks: TaskManager::default() })
+        let (records, tracker, halted) = (Cache::builder().time_to_idle(retention).build(), TaskTracker::new(), CancellationToken::new());
+        let maintained = records.clone();
+        let evicting = AbortOnDropHandle::new(tokio::spawn(stream::repeat(retention).then(time::sleep).map(move |()| maintained.run_pending_tasks()).collect::<()>()));
+        Ok(Self { app, info, routers, page, retention, versions, paused: Arc::default(), records, _evicting: evicting, tracker, halted, tasks: TaskManager::default() })
     }
 
     pub fn serve(&self, stopping: CancellationToken) -> impl Future<Output = Result<(), A::Error>> + Send {
@@ -250,10 +255,7 @@ where A: Server
             }),
             _ => None,
         };
-        let values = match completer {
-            Some(complete) => complete(self.app.clone(), request.argument, request.context).await?,
-            None => Vec::new(),
-        };
+        let values = OptionFuture::from(completer.map(|complete| complete(self.app.clone(), request.argument, request.context))).await.transpose()?.unwrap_or_default();
         let total = values.len();
         CompletionInfo::with_pagination(values.into_iter().take(CompletionInfo::MAX_VALUES).collect(), u32::try_from(total).ok(), total > CompletionInfo::MAX_VALUES)
             .map(CompleteResult::new)

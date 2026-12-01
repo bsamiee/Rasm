@@ -1,14 +1,28 @@
-"""Debuggee of the derang suite: counts past a stated list, with --paced listening through debugpy and taking one step per line of standard input."""
+"""Debuggee of the derang suite: counts past a stated list, with --paced writing its process id and taking one step per line of standard input."""
 
+from collections.abc import Iterator
 import itertools
 import os
+import select
 import sys
-
-lazy import debugpy
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 PACED = "--paced"
+WAKE = 0.1
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def lines() -> Iterator[str]:
+    """Yield each line of standard input, returning to Python every `WAKE` seconds so code `sys.remote_exec` schedules runs while it waits."""
+    while True:
+        if not select.select([sys.stdin], [], [], WAKE)[0]:
+            continue
+        if not (line := sys.stdin.readline()):
+            return
+        yield line
+
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
@@ -18,10 +32,9 @@ def main() -> None:
     names = ["ada", "grace", "linus"]
     paced = PACED in sys.argv
     if paced:
-        _, port = debugpy.listen(("127.0.0.1", 0))
-        sys.stdout.write(f"{port}\n{os.getpid()}\n")
+        sys.stdout.write(f"{os.getpid()}\n")
         sys.stdout.flush()
-    ticks = iter(sys.stdin.readline, "") if paced else itertools.repeat(None)
+    ticks = lines() if paced else itertools.repeat(None)
     for value, _ in enumerate(ticks):
         following = value + len(names)
         sys.stdout.write(f"{following}\n")

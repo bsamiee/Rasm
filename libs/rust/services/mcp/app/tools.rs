@@ -1,8 +1,9 @@
-use core::error::Error;
 use core::future::ready;
+use core::iter;
 use core::pin::pin;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
 
@@ -10,13 +11,15 @@ use derive_where::derive_where;
 use futures::future::{self, BoxFuture, Either};
 use futures::{FutureExt as _, StreamExt as _, stream};
 use itertools::Itertools as _;
+use jsonschema::error::ValidationErrorKind;
 use jsonschema::validator_for;
 use nonempty_collections::NEVec;
-use rmcp::handler::server::tool::{IntoCallToolResult, ToolCallContext, ToolRoute};
+use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
+use rmcp::handler::server::tool::{IntoCallToolResult as _, ToolCallContext, ToolRoute};
 use rmcp::handler::server::tool_name_validation::validate_and_warn_tool_name;
 use rmcp::model::{
     CallToolRequestMethod, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, CreateTaskResult, ElicitRequest, ElicitRequestParams, ElicitationAction, ElicitationSchema,
-    InputRequest, InputRequiredResult, JsonObject, ServerResult,
+    InputRequest, InputRequiredResult, JsonObject,
 };
 use rmcp::schemars::SchemaGenerator;
 use rmcp::service::{ElicitationSafe, RequestContext};
@@ -25,7 +28,6 @@ use rmcp::{ErrorData, RoleServer, ServiceError};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use serde_path_to_error::Track;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time;
 use tokio_stream::wrappers::{UnboundedReceiverStream, WatchStream};
@@ -36,8 +38,8 @@ use uuid::Uuid;
 use validated::Validated;
 
 use super::{Router, Server};
-use crate::error::{Data, coded, internal, reported};
-use crate::{Handle, McpError, Next, Progress, ToolError};
+use crate::error::{Broken, internal};
+use crate::{Handle, McpError, Progress, Report, Row};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,22 +47,18 @@ pub(super) type Paused = BTreeMap<String, (Running, AbortOnDropHandle<()>)>;
 
 type Executions = Arc<Mutex<BTreeMap<usize, Execution>>>;
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const HANDLE: &str = "handle";
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-impl<E> IntoCallToolResult for ToolError<E>
-where E: Serialize + Error
-{
-    fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> { structured(&self.0, None) }
-}
-
-impl IntoCallToolResult for McpError {
-    fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> { structured(&self, coded(&self).1) }
-}
-
 #[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Declared {
     #[serde(default)]
     properties: JsonObject,
+    additional_properties: Option<Value>,
     #[serde(flatten)]
     rest: JsonObject,
 }
@@ -79,27 +77,25 @@ pub(super) struct Record<S> {
     executions: Executions,
 }
 
-#[derive(Debug, Clone, Serialize)]
 struct Execution {
     tool: Cow<'static, str>,
     arguments: Option<JsonObject>,
-    outcome: Outcome,
+    outcome: Option<Result<CallToolResponse, ErrorData>>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "_tag")]
-enum Outcome {
-    Running,
-    Returned { result: Box<ServerResult> },
-    Failed { error: ErrorData },
-}
-
-#[derive(Debug, Serialize)]
-struct Appended {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    handle: Option<Handle>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    executions: Vec<Execution>,
+impl Execution {
+    fn row(&self) -> Row {
+        let head = |state: &str| Row::new([state, "call", &self.tool]);
+        match &self.outcome {
+            None => head("running"),
+            Some(Ok(CallToolResponse::Complete(returned))) => {
+                let lines = returned.content.iter().filter_map(ContentBlock::as_text).flat_map(|text| text.text.lines()).map(|line| Row::new([line]));
+                head("finished").facts((returned.is_error == Some(true)).then_some("failed")).rows(lines)
+            }
+            Some(Ok(_)) => head("finished"),
+            Some(Err(error)) => head("failed").value(&error.message),
+        }
+    }
 }
 
 struct AwaitingInput {
@@ -116,7 +112,7 @@ pub(super) struct Running {
     destructive: bool,
     released: DropGuard,
     executions: Executions,
-    minted: Option<Handle>,
+    leading: BoxFuture<'static, Vec<Row>>,
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -141,7 +137,6 @@ impl Elicitation {
     }
 
     async fn ask(&self, params: ElicitRequestParams) -> Result<Option<Value>, McpError> {
-        let abandoned = || McpError::Abandoned;
         let supported = self.context.client_capabilities().and_then(|capabilities| capabilities.elicitation).is_some_and(|modes| match &params {
             ElicitRequestParams::FormElicitationParams { .. } => modes.form.is_some() || modes.url.is_none(),
             ElicitRequestParams::UrlElicitationParams { .. } => modes.url.is_some(),
@@ -152,10 +147,9 @@ impl Elicitation {
             self.context.peer.create_elicitation(params).await.map_err(|source| McpError::Service { source })?
         } else {
             let (responder, answered) = oneshot::channel();
-            self.asked
-                .send((Uuid::new_v4().to_string(), AwaitingInput { request: InputRequest::Elicitation(ElicitRequest::new(params)), responder }))
-                .map_err(|mpsc::error::SendError(_)| abandoned())?;
-            let answer = answered.await.map_err(|oneshot::error::RecvError { .. }| abandoned())?;
+            let awaiting = AwaitingInput { request: InputRequest::Elicitation(ElicitRequest::new(params)), responder };
+            self.asked.send((Uuid::new_v4().to_string(), awaiting)).map_err(|mpsc::error::SendError(_)| McpError::Abandoned)?;
+            let answer = answered.await.map_err(|oneshot::error::RecvError { .. }| McpError::Abandoned)?;
             serde_path_to_error::deserialize(&answer).map_err(|source| McpError::Answer { data: answer, source })?
         };
         match result.action {
@@ -167,37 +161,45 @@ impl Elicitation {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn structured<E>(error: &E, next: Option<Next>) -> Result<CallToolResponse, ErrorData>
-where E: Serialize + Error {
-    let mut result = CallToolResult::error(vec![ContentBlock::text(reported(error, next))]);
-    result.structured_content = Some(serde_json::to_value(Data { error, next }).map_err(internal)?);
-    Ok(result.into())
+pub async fn roots(context: &RequestContext<RoleServer>) -> Vec<PathBuf> {
+    let declared = context.client_capabilities().and_then(|capabilities| capabilities.roots).is_some();
+    let answered = if declared { context.peer.list_roots().await.map(|listed| listed.roots) } else { Ok(Vec::new()) };
+    let listed = answered.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(error), "client roots unread")).into_iter().flatten();
+    let parsed = listed.filter_map(|root| Url::parse(&root.uri).inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(error), root.uri, "client root unparsed")).ok());
+    parsed.filter_map(|url| url.to_file_path().ok()).collect()
 }
 
 pub(super) fn validated<A>(route: ToolRoute<A>) -> Validated<(Cow<'static, str>, ToolRoute<A>), McpError>
 where A: Send + Sync + 'static {
     let ToolRoute { call, mut attr, .. } = route;
     let declared = serde_path_to_error::deserialize::<_, Declared>(Value::Object(JsonObject::clone(&attr.input_schema)))
-        .and_then(|Declared { mut properties, rest }| {
-            properties.insert("handle".to_owned(), SchemaGenerator::default().subschema_for::<Handle>().into());
-            let encoded = serde_json::to_value(Declared { properties, rest }).map_err(|source| serde_path_to_error::Error::new(Track::new().path(), source))?;
-            serde_path_to_error::deserialize::<_, JsonObject>(encoded)
+        .and_then(|Declared { mut properties, additional_properties: _, rest }| {
+            properties.insert(HANDLE.to_owned(), SchemaGenerator::default().subschema_for::<Handle>().into());
+            let parameters = properties.keys().cloned().collect_vec();
+            let encoded = serde_path_to_error::serialize(&Declared { properties, additional_properties: Some(false.into()), rest }, serde_json::value::Serializer)?;
+            attr.input_schema = Arc::new(serde_path_to_error::deserialize(encoded)?);
+            Ok(parameters)
         })
-        .map(|schema| attr.input_schema = Arc::new(schema))
         .map_err(|source| McpError::Properties { tool: attr.name.clone(), source });
     let named = validate_and_warn_tool_name(&attr.name).ok_or_else(|| McpError::ToolName { tool: attr.name.clone() });
     let compiled = validator_for(&attr.schema_as_json_value()).map_err(|source| McpError::Schema { tool: attr.name.clone(), source });
-    Validated::from(declared).map3(Validated::from(named), Validated::from(compiled), |(), (), validator| {
-        let name = attr.name.clone();
+    Validated::from(declared).map3(Validated::from(named), Validated::from(compiled), |parameters: Vec<String>, (), validator| {
+        let nearest = move |unexpected: &str| {
+            let similarity = |name: &&String| strsim::normalized_damerau_levenshtein(unexpected, name);
+            parameters.iter().k_largest_by(3, |left, right| similarity(left).total_cmp(&similarity(right))).join(", ")
+        };
         let routed = ToolRoute::new_dyn(attr, move |context: ToolCallContext<'_, A>| {
             let arguments = Value::Object(context.arguments.clone().unwrap_or_default());
-            let violations = validator.evaluate(&arguments).iter_errors().map(|entry| (entry.instance_location.clone(), entry.error.message().to_owned())).collect();
-            match NEVec::try_from_vec(violations) {
+            let violations = validator.iter_errors(&arguments).flat_map(|error| match error.kind() {
+                ValidationErrorKind::AdditionalProperties { unexpected } => unexpected.iter().map(|key| (error.instance_path().join(key), Broken::Unexpected { nearest: nearest(key) })).collect_vec(),
+                _ => vec![(error.instance_path().clone(), Broken::Invalid(error.to_owned()))],
+            });
+            match NEVec::try_from_vec(violations.collect()) {
                 None => call(context),
                 Some(violations) => ready(McpError::Arguments { tool: context.name, violations }.into_call_tool_result()).boxed(),
             }
         });
-        (name, routed)
+        (routed.attr.name.clone(), routed)
     })
 }
 
@@ -206,19 +208,17 @@ where A: Server {
     fn deliver(key: &str, responder: oneshot::Sender<Value>, answer: Value) {
         responder.send(answer).unwrap_or_else(|unawaited| tracing::debug!(question = key, %unawaited, "question no longer awaits its answer"));
     }
-    fn appended(executions: &Executions, minted: Option<Handle>, mut result: CallToolResult) -> Result<CallToolResult, ErrorData> {
+    async fn led(executions: &Executions, leading: BoxFuture<'static, Vec<Row>>, mut result: CallToolResult) -> CallToolResult {
         let listed = executions.with_mut(|rows| {
-            let finished = rows.extract_if(.., |_, held| !matches!(held.outcome, Outcome::Running)).map(|(_, held)| held).collect_vec();
-            finished.into_iter().chain(rows.values().cloned()).collect_vec()
+            let finished = rows.extract_if(.., |_, held| held.outcome.is_some()).map(|(_, held)| held.row()).collect_vec();
+            iter::chain(finished, rows.values().map(Execution::row)).collect_vec()
         });
-        let appended = Appended { handle: minted, executions: listed };
-        if appended.handle.is_some() || !appended.executions.is_empty() {
-            result.content.push(ContentBlock::json(&appended)?);
-        }
-        Ok(result)
+        let leading = iter::chain(leading.await, listed).collect::<Report>();
+        result.content = iter::chain((!leading.rows.is_empty()).then(|| ContentBlock::text(leading.text())), result.content).collect();
+        result
     }
     async fn tasked(running: Running, task: TaskContext, halted: CancellationToken) -> Result<CallToolResult, TaskExit> {
-        let Running { mut call, questions, pending, progress, execution: _, destructive, released, executions, minted } = running;
+        let Running { mut call, questions, pending, progress, execution: _, destructive, released, executions, leading } = running;
         let asked = stream::iter(pending).chain(UnboundedReceiverStream::new(questions)).map(Either::Left);
         let reported = WatchStream::new(progress.0.subscribe()).filter_map(|latest| ready(latest.and_then(|held| held.message))).map(Either::Right);
         let side = stream::select(asked, reported).for_each_concurrent(None, |item| {
@@ -241,7 +241,7 @@ where A: Server {
                 }
             };
             match completed? {
-                CallToolResponse::Complete(result) => appended(&executions, minted, result).map_err(TaskExit::Error),
+                CallToolResponse::Complete(result) => Ok(led(&executions, leading, result).await),
                 _ => Err(TaskExit::Error(internal(ServiceError::UnexpectedResponse))),
             }
         };
@@ -256,10 +256,7 @@ where A: Server {
             rows.insert(key, execution);
             key
         });
-        let outcome = match call.await {
-            Ok(response) => Outcome::Returned { result: Box::new(response.into()) },
-            Err(error) => Outcome::Failed { error },
-        };
+        let outcome = Some(call.await);
         executions.with_mut(|rows| {
             rows.entry(key).and_modify(|held| held.outcome = outcome);
         });
@@ -288,28 +285,30 @@ where A: Server {
         held
     } else {
         let connection = context.extensions.get::<Handle>().copied().filter(|_| context.protocol_version().is_none_or(|version| version.has_initialize()));
-        let resolved = given.and_then(|given| match (given, connection) {
-            (Some(handle), _) => server.records.get(&handle).map(|record| (handle, record, None)).ok_or(McpError::Handle { handle }),
-            (None, connection) => {
+        let resolved = given.and_then(|given| {
+            if let Some(handle) = given {
+                server.records.get(&handle).map(|record| (handle, record, None)).ok_or(McpError::Handle { handle })
+            } else {
                 let handle = connection.unwrap_or_else(|| Handle(Uuid::new_v4()));
-                Ok((handle, server.records.get_with(handle, Record::default), connection.is_none().then_some(handle)))
+                Ok((handle, server.records.get_with(handle, Record::default), connection.is_none().then(|| Row::new([HANDLE]).value(handle).facts(["pass it on later calls"]))))
             }
         });
-        let (handle, Record { state, executions }, minted) = match resolved {
+        let (handle, Record { state, executions }, minted): (Handle, Record<A::State>, Option<Row>) = match resolved {
             Ok(resolved) => resolved,
             Err(refused) => return refused.into_call_tool_result(),
         };
         let destructive = tools.get(&request.name).is_some_and(|tool| tool.annotations.as_ref().is_none_or(|hints| hints.read_only_hint != Some(true) && hints.is_destructive()));
-        let execution = Execution { tool: request.name.clone(), arguments: request.arguments.clone(), outcome: Outcome::Running };
+        let execution = Execution { tool: request.name.clone(), arguments: request.arguments.clone(), outcome: None };
         let (progress, (asked, questions), mut called) = (Progress::default(), mpsc::unbounded_channel(), context.clone());
         called.ct = CancellationToken::new();
         called.extensions.insert(progress.clone());
         called.extensions.insert(handle);
-        called.extensions.insert(state);
+        called.extensions.insert(state.clone());
         called.extensions.insert(Elicitation { context: called.clone(), asked });
-        let (app, released) = (server.app.clone(), called.ct.clone().drop_guard());
+        let (app, noticing, released) = (server.app.clone(), server.app.clone(), called.ct.clone().drop_guard());
+        let leading = async move { iter::chain(minted, noticing.notices(&state).await).collect_vec() }.boxed();
         let call = async move { tools.call(ToolCallContext::new(&app, request, called)).await };
-        Running { call: call.boxed(), questions, pending: BTreeMap::new(), progress, execution, destructive, released, executions, minted }
+        Running { call: call.boxed(), questions, pending: BTreeMap::new(), progress, execution, destructive, released, executions, leading }
     };
     let pause = |paused: Running| {
         let state = Uuid::new_v4().to_string();
@@ -331,7 +330,7 @@ where A: Server {
                 Ok(pause(running))
             }
             completed = running.progress.relay(&context, &mut running.call) => match completed? {
-                CallToolResponse::Complete(result) => appended(&running.executions, running.minted, result).map(CallToolResponse::from),
+                CallToolResponse::Complete(result) => Ok(led(&running.executions, running.leading, result).await.into()),
                 response => Ok(response),
             },
             () = context.ct.cancelled() => {

@@ -1,90 +1,71 @@
-use core::str;
-use core::sync::atomic::{AtomicI64, Ordering};
+use core::future::ready;
+use core::mem::{self, DropGuard};
+use core::{fmt, iter, str};
 use std::collections::BTreeMap;
+use std::error::Report;
 use std::io;
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
 
 use bytes::{Buf as _, BytesMut};
-use futures::{SinkExt as _, StreamExt as _};
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use dap_types::messages::{Events, Message, Request as Asked, Response};
+use dap_types::requests::{Cancel, Request};
+use dap_types::{CancelArguments, Capabilities, ErrorResponse};
+use futures::{StreamExt as _, TryFutureExt as _, TryStreamExt as _, stream};
+use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
+use serde_json::{Map, Value};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::codec::{Decoder, Encoder, FramedRead, FramedWrite};
 use tokio_util::task::TaskTracker;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Undecoded = serde_path_to_error::Error<serde_json::Error>;
+
+pub(crate) type Listening = Box<dyn FnOnce(Box<dyn FnMut(Received) + Send>) + Send>;
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SEPARATOR: &[u8] = b"\r\n\r\n";
 const LENGTH: &str = "Content-Length:";
+const SEPARATOR: &str = "\r\n\r\n";
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub(crate) enum Incoming {
-    Response {
-        request_seq: i64,
-        success: bool,
-        command: String,
-        #[serde(default)]
-        message: Option<String>,
-        #[serde(default)]
-        body: Option<Value>,
-    },
-    Event {
-        event: String,
-        #[serde(default)]
-        body: Option<Value>,
-    },
-    Request {
-        seq: i64,
-        command: String,
-        #[serde(default)]
-        arguments: Option<Value>,
-    },
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum Notice {
-    Event { event: String, body: Value },
-    Request { seq: i64, command: String, arguments: Value },
-    Closed { cause: String },
+#[derive(Debug)]
+pub(crate) enum Received {
+    Event(Box<Events>),
+    Asked(Asked),
+    Closed(Option<Arc<io::Error>>),
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub(crate) enum DapError {
-    #[error("adapter refused {command}: {message}")]
-    Refused { command: String, message: String },
-    #[error("adapter closed: {cause}")]
-    Closed { cause: String },
-    #[error("undecodable {command} answer: {detail}")]
-    Body { command: String, detail: String },
+    #[error("adapter refused: {command}{}", fmt::from_fn(|formatter| iter::chain(message, error).try_for_each(|text| write!(formatter, ", {text}"))))]
+    Refused { command: &'static str, message: Option<String>, error: Option<String> },
+    #[error("adapter closed")]
+    Closed { source: Option<Arc<io::Error>> },
+    #[error("adapter answer undecodable: {command}")]
+    Body { command: &'static str, source: Undecoded },
+    #[error("request unencodable: {command}")]
+    Encode { command: &'static str, source: serde_json::Error },
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Framing;
+struct Framing;
 
 impl Decoder for Framing {
     type Error = io::Error;
-    type Item = Incoming;
+    type Item = Result<Message, Undecoded>;
 
-    fn decode(&mut self, src: &mut BytesMut) -> Result<Option<Incoming>, io::Error> {
-        let Some(end) = memchr::memmem::find(src, SEPARATOR) else { return Ok(None) };
-        let header = str::from_utf8(src.get(..end).unwrap_or_default()).map_err(io::Error::other)?;
-        let length = header
-            .lines()
-            .find_map(|line| line.strip_prefix(LENGTH))
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("frame header holds no {LENGTH}: {header}")))?
-            .trim()
-            .parse::<usize>()
-            .map_err(io::Error::other)?;
+    fn decode(&mut self, src: &mut BytesMut) -> Result<Option<Self::Item>, io::Error> {
+        let Some(end) = memchr::memmem::find(src, SEPARATOR.as_bytes()) else { return Ok(None) };
+        let header = str::from_utf8(&src[..end]).map_err(io::Error::other)?;
+        let stated = header.lines().find_map(|line| line.strip_prefix(LENGTH)).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("frame header: {header}")))?;
+        let length = stated.trim().parse::<usize>().map_err(io::Error::other)?;
         let start = end.saturating_add(SEPARATOR.len());
         let total = start.saturating_add(length);
         if src.len() < total {
@@ -92,110 +73,121 @@ impl Decoder for Framing {
             return Ok(None);
         }
         src.advance(start);
-        let body = src.split_to(length);
-        serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_slice(&body)).map(Some).map_err(io::Error::other)
+        Ok(Some(serde_path_to_error::deserialize(&mut serde_json::Deserializer::from_slice(&src.split_to(length)))))
     }
 }
 
-impl Encoder<Value> for Framing {
+impl Encoder<Message> for Framing {
     type Error = io::Error;
 
-    fn encode(&mut self, item: Value, dst: &mut BytesMut) -> Result<(), io::Error> {
+    fn encode(&mut self, item: Message, dst: &mut BytesMut) -> Result<(), io::Error> {
         let body = serde_json::to_vec(&item).map_err(io::Error::other)?;
-        dst.extend_from_slice(format!("{LENGTH} {}\r\n\r\n", body.len()).as_bytes());
+        dst.extend_from_slice(format!("{LENGTH} {}{SEPARATOR}", body.len()).as_bytes());
         dst.extend_from_slice(&body);
         Ok(())
     }
 }
 
-type Waiting = BTreeMap<i64, oneshot::Sender<Result<Value, DapError>>>;
-
-#[derive(Debug, Clone)]
-pub(crate) struct Connection {
-    outgoing: mpsc::UnboundedSender<Value>,
-    waiting: Arc<Mutex<Waiting>>,
-    sequence: Arc<AtomicI64>,
+#[derive(Debug)]
+struct Link {
+    outgoing: Result<mpsc::UnboundedSender<Message>, Option<Arc<io::Error>>>,
+    sent: u64,
+    cancels: bool,
+    waiters: BTreeMap<u64, oneshot::Sender<Result<Response, DapError>>>,
 }
 
+impl Link {
+    fn send(&mut self, message: impl FnOnce(u64) -> Message) -> Result<(), DapError> {
+        let outgoing = self.outgoing.as_ref().map_err(|cause| DapError::Closed { source: cause.clone() })?;
+        self.sent = self.sent.saturating_add(1);
+        outgoing.send(message(self.sent)).map_err(|mpsc::error::SendError(_)| DapError::Closed { source: None })
+    }
+
+    fn close(&mut self, cause: Option<&Arc<io::Error>>) {
+        self.outgoing = Err(cause.cloned());
+        for waiter in mem::take(&mut self.waiters).into_values() {
+            drop(waiter.send(Err(DapError::Closed { source: cause.cloned() })));
+        }
+    }
+
+    fn answer(&mut self, response: Response) {
+        if let Some(waiter) = self.waiters.remove(&response.request_seq) {
+            drop(waiter.send(Ok(response)));
+        }
+    }
+
+    fn ask<R>(&mut self, arguments: R::Arguments) -> Result<u64, DapError>
+    where R: Request {
+        let encoded = serde_json::to_value(arguments).map_err(|source| DapError::Encode { command: R::COMMAND, source })?;
+        self.send(|seq| Message::Request(Asked { seq, command: R::COMMAND.to_owned(), arguments: Some(encoded) }))?;
+        Ok(self.sent)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Connection(Arc<Mutex<Link>>);
+
 impl Connection {
-    pub(crate) fn open<R, W>(reader: R, writer: W, tracker: &TaskTracker) -> (Self, mpsc::UnboundedReceiver<Notice>)
+    pub(crate) fn open<R, W>(reader: R, writer: W, tracker: &TaskTracker) -> (Self, Listening)
     where
         R: AsyncRead + Send + Unpin + 'static,
         W: AsyncWrite + Send + Unpin + 'static,
     {
-        let (outgoing, mut queued) = mpsc::unbounded_channel::<Value>();
-        let (notices, received) = mpsc::unbounded_channel();
-        let waiting = Arc::new(Mutex::new(Waiting::new()));
-        let mut sink = FramedWrite::new(writer, Framing);
-        tracker.spawn(async move { drop(sink.send_all(&mut futures::stream::poll_fn(move |context| queued.poll_recv(context)).map(Ok)).await) });
-        let pending = Arc::clone(&waiting);
-        tracker.spawn(async move {
-            let mut frames = FramedRead::new(reader, Framing);
-            let cause = loop {
-                match frames.next().await {
-                    Some(Ok(incoming)) => deliver(&pending, &notices, incoming),
-                    Some(Err(error)) => break error.to_string(),
-                    None => break "end of stream".to_owned(),
+        async fn read(reader: impl AsyncRead + Unpin, link: Arc<Mutex<Link>>, mut received: Box<dyn FnMut(Received) + Send>) {
+            let read = FramedRead::new(reader, Framing).try_for_each(|frame| {
+                match frame {
+                    Ok(Message::Response(response)) => link.with_mut(|held| held.answer(response)),
+                    Ok(Message::Event(event)) => received(Received::Event(event)),
+                    Ok(Message::Request(asked)) => received(Received::Asked(asked)),
+                    Err(undecoded) => tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(undecoded), "adapter message undecodable"),
                 }
-            };
-            let orphans = pending.with_mut(core::mem::take);
-            for responder in orphans.into_values() {
-                drop(responder.send(Err(DapError::Closed { cause: cause.clone() })));
-            }
-            drop(notices.send(Notice::Closed { cause }));
-        });
-        (Self { outgoing, waiting, sequence: Arc::new(AtomicI64::new(1)) }, received)
-    }
-
-    pub(crate) fn send(&self, command: &str, arguments: Value) -> oneshot::Receiver<Result<Value, DapError>> {
-        let seq = self.sequence.fetch_add(1, Ordering::Relaxed);
-        let (responder, answered) = oneshot::channel();
-        self.waiting.with_mut(|held| held.insert(seq, responder));
-        let mut message = json!({ "seq": seq, "type": "request", "command": command });
-        message["arguments"] = compact(arguments);
-        if self.outgoing.send(message).is_err()
-            && let Some(waiter) = self.waiting.with_mut(|held| held.remove(&seq))
-        {
-            drop(waiter.send(Err(DapError::Closed { cause: "the writer ended".to_owned() })));
+                ready(Ok(()))
+            });
+            let cause = read.await.err().map(Arc::new);
+            link.with_mut(|held| held.close(cause.as_ref()));
+            received(Received::Closed(cause));
         }
-        answered
+        let (outgoing, mut queued) = mpsc::unbounded_channel();
+        let link = Arc::new(Mutex::new(Link { outgoing: Ok(outgoing), sent: 0, cancels: false, waiters: BTreeMap::new() }));
+        let written = stream::poll_fn(move |context| queued.poll_recv(context)).map(Ok).forward(FramedWrite::new(writer, Framing));
+        tracker.spawn(written.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "adapter message unwritten")));
+        let (shared, owner) = (Arc::clone(&link), tracker.clone());
+        (Self(link), Box::new(move |received| drop(owner.spawn(read(reader, shared, received)))))
     }
 
-    pub(crate) async fn request<T>(&self, command: &str, arguments: Value) -> Result<T, DapError>
-    where T: DeserializeOwned {
-        let body = self.send(command, arguments).await.map_err(|_| DapError::Closed { cause: "no answer before the reader ended".to_owned() })??;
-        serde_path_to_error::deserialize(body).map_err(|error| DapError::Body { command: command.to_owned(), detail: error.to_string() })
-    }
+    pub(crate) fn declare(&self, capabilities: &Capabilities) { self.0.with_mut(|link| link.cancels = capabilities.supports_cancel_request.unwrap_or_default()); }
 
-    pub(crate) fn respond(&self, request_seq: i64, command: &str, outcome: &Result<Value, String>) {
-        let seq = self.sequence.fetch_add(1, Ordering::Relaxed);
-        let message = match outcome {
-            Ok(body) => json!({ "seq": seq, "type": "response", "request_seq": request_seq, "success": true, "command": command, "body": body }),
-            Err(message) => json!({ "seq": seq, "type": "response", "request_seq": request_seq, "success": false, "command": command, "message": message }),
-        };
-        drop(self.outgoing.send(message));
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn deliver(pending: &Mutex<Waiting>, notices: &mpsc::UnboundedSender<Notice>, incoming: Incoming) {
-    match incoming {
-        Incoming::Response { request_seq, success, command, message, body } => {
-            let answer = if success { Ok(body.unwrap_or(Value::Null)) } else { Err(DapError::Refused { command, message: message.unwrap_or_default() }) };
-            if let Some(waiter) = pending.with_mut(|held| held.remove(&request_seq)) {
-                drop(waiter.send(answer));
+    pub(crate) fn request<R>(&self, arguments: R::Arguments) -> impl Future<Output = Result<R::Response, DapError>> + Send
+    where R: Request {
+        let (waiter, answered) = oneshot::channel();
+        let sent = self.0.with_mut(|link| link.ask::<R>(arguments).inspect(|&seq| link.waiters.extend([(seq, waiter)])));
+        let abandoned = sent.map(|seq| DropGuard::new(seq, move |seq| self.abandon(seq)));
+        async move {
+            let abandoned = abandoned?;
+            let Response { success, body, message, .. } = answered.await.map_err(|oneshot::error::RecvError { .. }| DapError::Closed { source: None })??;
+            DropGuard::dismiss(abandoned);
+            let undecodable = |source| DapError::Body { command: R::COMMAND, source };
+            match (success, body) {
+                (true, Some(body)) => serde_path_to_error::deserialize(body).map_err(undecodable),
+                (true, None) => serde_path_to_error::deserialize(Value::Null).or_else(|_null: Undecoded| serde_path_to_error::deserialize(Value::Object(Map::new()))).map_err(undecodable),
+                (false, body) => {
+                    let refusal = body.map(serde_path_to_error::deserialize::<_, ErrorResponse>).transpose().map_err(undecodable)?.and_then(|refused| refused.error);
+                    let variables = refusal.as_ref().and_then(|held| held.variables.as_ref()).map(serde_path_to_error::deserialize::<_, BTreeMap<String, String>>).transpose().map_err(undecodable)?;
+                    let error = refusal.map(|held| variables.iter().flatten().fold(held.format, |text, (name, value)| text.replace(&format!("{{{name}}}"), value)));
+                    Err(DapError::Refused { command: R::COMMAND, message, error })
+                }
             }
         }
-        Incoming::Event { event, body } => drop(notices.send(Notice::Event { event, body: body.unwrap_or(Value::Null) })),
-        Incoming::Request { seq, command, arguments } => drop(notices.send(Notice::Request { seq, command, arguments: arguments.unwrap_or(Value::Null) })),
     }
-}
 
-fn compact(value: Value) -> Value {
-    match value {
-        Value::Object(fields) => Value::Object(fields.into_iter().filter(|(_, field)| !field.is_null()).map(|(key, field)| (key, compact(field))).collect()),
-        Value::Array(items) => Value::Array(items.into_iter().map(compact).collect()),
-        other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)) => other,
+    pub(crate) fn respond(&self, asked: &Asked, refusal: Option<String>) -> Result<(), DapError> {
+        self.0.with_mut(|link| link.send(|seq| Message::Response(Response { seq, request_seq: asked.seq, success: refusal.is_none(), command: asked.command.clone(), body: None, message: refusal })))
+    }
+
+    fn abandon(&self, seq: u64) {
+        let cancelled = self.0.with_mut(|link| (link.waiters.remove(&seq).is_some() && link.cancels).then(|| link.ask::<Cancel>(CancelArguments { request_id: Some(seq), progress_id: None })));
+        if let Some(Err(error)) = cancelled {
+            tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), seq, "cancel unsent");
+        }
     }
 }

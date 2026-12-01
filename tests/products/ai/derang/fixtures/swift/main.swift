@@ -4,6 +4,16 @@ import Foundation
 
 let pacedFlag = "--paced"
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+func nextLine() -> String? {
+    errno = 0
+    let line = readLine()
+    guard line == nil, errno == EINTR else { return line }
+    clearerr(stdin)
+    return nextLine()
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 func run() {
@@ -14,7 +24,7 @@ func run() {
         fflush(stdout)
     }
     for value in 0... {
-        guard !paced || readLine() != nil else { break }
+        guard !paced || nextLine() != nil else { break }
         let following = value + names.count
         print(following)
         fflush(stdout)

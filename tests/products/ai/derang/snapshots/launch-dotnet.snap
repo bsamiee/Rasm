@@ -1,0 +1,99 @@
+---
+source: tests/products/ai/derang/main.rs
+assertion_line: 23
+expression: transcript
+---
+[
+  {
+    "connection": "agent",
+    "tool": "session",
+    "arguments": {
+      "action": "launch",
+      "language": "dotnet",
+      "program": "[repo]/.artifacts/dotnet/bin/Derang.Fixture/debug/Derang.Fixture.dll",
+      "cwd": "[folder]",
+      "breakpoints": [
+        {
+          "file": "[repo]/tests/products/ai/derang/fixtures/dotnet/Program.cs",
+          "statement": "int following = value + names.Length;"
+        }
+      ],
+      "wait_seconds": 60
+    },
+    "failed": false,
+    "answer": [
+      "handle: [uuid], pass it on later calls",
+      "session: 1",
+      "state: stopped, breakpoint, thread [thread]",
+      "frame 0: Derang.Fixture.Program.Main(string[] args), [repo]/tests/products/ai/derang/fixtures/dotnet/Program.cs:12",
+      "frame 1: [External Code]",
+      "local args: {string[0]}, type string[], memory [address]",
+      "local names: {string[3]}, type string[], ref 2, memory [address]",
+      "local paced: false, type bool, memory [address]",
+      "local value: 0, type int, memory [address]",
+      "local following: 0, type int, memory [address]"
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "read",
+    "arguments": {
+      "handle": "[uuid]",
+      "of": "scopes"
+    },
+    "failed": false,
+    "answer": [
+      "frame: 0",
+      "scope Locals, ref 3",
+      "  locals args: {string[0]}, type string[], memory [address]",
+      "  locals names: {string[3]}, type string[], ref 4, memory [address]",
+      "  locals paced: false, type bool, memory [address]",
+      "  locals value: 0, type int, memory [address]",
+      "  locals following: 0, type int, memory [address]"
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "evaluate",
+    "arguments": {
+      "handle": "[uuid]",
+      "expression": "value * 10"
+    },
+    "failed": false,
+    "answer": [
+      "result: 0, type int, memory [address]"
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "resume",
+    "arguments": {
+      "handle": "[uuid]",
+      "action": "continue",
+      "wait_seconds": 60
+    },
+    "failed": false,
+    "answer": [
+      "state: stopped, breakpoint, thread [thread]",
+      "frame 0: Derang.Fixture.Program.Main(string[] args), [repo]/tests/products/ai/derang/fixtures/dotnet/Program.cs:12",
+      "frame 1: [External Code]",
+      "changed following: 0 -> 3",
+      "changed value: 0 -> 1",
+      "output: 3"
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "session",
+    "arguments": {
+      "handle": "[uuid]",
+      "action": "detach",
+      "terminate": true
+    },
+    "failed": false,
+    "answer": [
+      "session 1: detached",
+      "program: ended"
+    ]
+  }
+]

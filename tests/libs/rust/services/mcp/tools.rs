@@ -7,7 +7,6 @@ use rasm_mcp_tests::{Everything, Recorder, Seen, everything, paired};
 use rmcp::model::{CallToolRequestParams, CallToolResult, JsonObject, ProtocolVersion};
 use rmcp::service::ClientLifecycleMode;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use tokio::time;
 
 use crate::seen;
@@ -30,13 +29,6 @@ struct Declared {
     properties: BTreeMap<String, Typed>,
     #[serde(default)]
     required: Vec<String>,
-}
-
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-struct Refused {
-    #[serde(rename = "_tag")]
-    tag: String,
-    handle: String,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -132,14 +124,14 @@ async fn stateless_call_without_handle_mints_one_and_names_it_in_its_result() {
     let (recorder, _events) = Recorder::new(ProtocolVersion::V_2026_07_28);
     let (running, _serving) = assert_ok!(paired(shared.connection(), recorder, ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::V_2026_07_28] }).await);
     let minted = assert_ok!(running.peer().call_tool(CallToolRequestParams::new("test_handle")).await);
-    let [counted, appended] = assert_ok!(<[&str; 2]>::try_from(texts(&minted)), "a minted handle is named in one block");
+    let [leading, counted] = assert_ok!(<[&str; 2]>::try_from(texts(&minted)), "a minted handle leads the result in its own block");
     let (handle, calls) = assert_some!(counted.split_once(' '));
     assert_eq!(calls, "1");
-    assert_eq!(assert_ok!(decode::<Value>(appended.as_bytes())), json!({ "handle": handle }), "the result names the handle it minted");
+    assert_eq!(leading, format!("handle: {handle}, pass it on later calls"), "the result names the handle it minted");
     let named = assert_ok!(running.peer().call_tool(handled(handle)).await);
     assert_eq!(texts(&named), [format!("{handle} 2")], "a call naming its handle reaches its state and mints nothing");
     let fresh = assert_ok!(running.peer().call_tool(CallToolRequestParams::new("test_handle")).await);
-    let [restarted, _] = assert_ok!(<[&str; 2]>::try_from(texts(&fresh)), "a minted handle is named in one block");
+    let [_, restarted] = assert_ok!(<[&str; 2]>::try_from(texts(&fresh)), "a minted handle leads the result in its own block");
     assert!(restarted.ends_with(" 1") && !restarted.starts_with(handle), "a stateless call without handle starts new state: {restarted}");
 }
 
@@ -151,6 +143,6 @@ async fn unknown_handle_is_refused_by_name() {
     let (running, _serving) = assert_ok!(paired(shared.connection(), recorder, ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::V_2026_07_28] }).await);
     let refused = assert_ok!(running.peer().call_tool(handled(UNKNOWN)).await);
     assert_eq!(refused.is_error, Some(true));
-    let structured = assert_ok!(decode::<Refused>(&assert_ok!(serde_json::to_vec(&assert_some!(refused.structured_content)))));
-    assert_eq!(structured, Refused { tag: "Handle".to_owned(), handle: UNKNOWN.to_owned() });
+    assert_eq!(refused.structured_content, None, "a refusal states itself in text alone");
+    assert_eq!(texts(&refused), [format!("handle {UNKNOWN} unknown\nnext: retry without handle")], "the refusal names the handle and the call that follows");
 }

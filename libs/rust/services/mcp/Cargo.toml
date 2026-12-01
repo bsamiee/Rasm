@@ -5,7 +5,7 @@ name              = "rasm-mcp"
 version           = "0.1.0"
 edition.workspace = true
 publish           = false
-description       = "MCP service parts over rmcp: one service shared by many connections, a stdio proxy forwarding message envelopes to one upstream server, request tracing, and a routed server framework with elicitation"
+description       = "MCP service parts over rmcp: one service shared by many connections, a stdio proxy forwarding message envelopes to one upstream server, request tracing, agent reports with next calls, and a routed server framework with elicitation"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ bench   = false
 proxy     = ["dep:backon", "dep:bytes", "dep:memchr", "dep:bytesize", "dep:nonempty-collections", "dep:serde_path_to_error", "dep:serde_with", "dep:jiff", "serde_json/raw_value", "tokio-util/time", "rmcp/client"]
 telemetry = ["dep:opentelemetry", "dep:rasm-telemetry"]
 http      = ["rmcp/transport-streamable-http-server"]
-app       = ["dep:arc-swap", "dep:moka", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:matchit", "dep:percent-encoding", "dep:url", "rmcp/elicitation"]
+app       = ["dep:arc-swap", "dep:moka", "dep:nonempty-collections", "dep:validated", "dep:derive-where", "dep:bytes", "dep:data-encoding", "dep:serde_path_to_error", "dep:serde_urlencoded", "dep:jsonschema", "dep:form_urlencoded", "dep:matchit", "dep:percent-encoding", "dep:url", "dep:strsim", "rmcp/elicitation"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -39,6 +39,7 @@ validated                          = { workspace = true, optional = true }
 derive-where                       = { workspace = true, optional = true }
 derive_more                        = { workspace = true }
 itertools                          = { workspace = true }
+strsim                             = { workspace = true, optional = true }
 bytes                              = { workspace = true, optional = true }
 memchr                             = { workspace = true, optional = true }
 bytesize                           = { workspace = true, optional = true }

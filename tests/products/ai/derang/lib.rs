@@ -1,5 +1,5 @@
 use core::iter;
-use core::net::{Ipv4Addr, SocketAddr};
+use core::net::SocketAddr;
 use core::num::ParseIntError;
 use core::str::FromStr;
 use core::time::Duration;
@@ -47,6 +47,7 @@ pub enum Target {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Of {
+    Frames,
     Scopes,
 }
 
@@ -79,10 +80,13 @@ struct Plugin {
 }
 
 #[derive(Debug, Deserialize)]
-struct Row {
-    command: String,
-    #[serde(default)]
-    args: Vec<String>,
+#[serde(tag = "type", rename_all = "lowercase")]
+enum Row {
+    Stdio {
+        #[serde(default)]
+        args: Vec<String>,
+    },
+    Http,
 }
 
 #[derive(Debug, Deserialize)]
@@ -128,7 +132,7 @@ impl Fixture {
             Language::Javascript => ("javascript/app.ts", "const following = value + names.length;"),
             Language::Python => ("python/app.py", "following = value + len(names)"),
             Language::Dotnet => ("dotnet/Program.cs", "int following = value + names.Length;"),
-            Language::Cpp => ("cpp/main.cpp", "const std::size_t following = value + names.size();"),
+            Language::Cpp => ("cpp/main.cpp", "std::cout << following << std::endl;"),
             Language::Rust => ("rust/main.rs", "let following = value + names.len();"),
             Language::Swift => ("swift/main.swift", "let following = value + names.count"),
         };
@@ -149,6 +153,8 @@ pub enum Lifecycle {
     Launch {
         language: Language,
         program: PathBuf,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        args: Vec<&'static str>,
         cwd: Utf8PathBuf,
         breakpoints: Vec<Breakpoint>,
         wait_seconds: u64,
@@ -160,6 +166,7 @@ pub enum Lifecycle {
         breakpoints: Vec<Breakpoint>,
         wait_seconds: u64,
     },
+    Restart,
     Detach {
         terminate: bool,
     },
@@ -174,6 +181,8 @@ pub enum Request {
         of: Of,
         #[serde(skip_serializing_if = "Option::is_none")]
         session: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        start: Option<u64>,
     },
     Evaluate {
         expression: &'static str,
@@ -194,9 +203,9 @@ pub struct Call {
 
 impl Call {
     #[must_use]
-    pub fn launch(fixture: &Fixture, program: &Program, folder: &Utf8Path) -> Self {
+    pub fn launch(fixture: &Fixture, program: &Program, folder: &Utf8Path, args: Vec<&'static str>) -> Self {
         let Fixture { language, breakpoint } = fixture.clone();
-        Self::from(Request::Session(Lifecycle::Launch { language, program: program.path.clone(), cwd: folder.to_owned(), breakpoints: vec![breakpoint], wait_seconds: STOPPED }))
+        Self::from(Request::Session(Lifecycle::Launch { language, program: program.path.clone(), args, cwd: folder.to_owned(), breakpoints: vec![breakpoint], wait_seconds: STOPPED }))
     }
 
     #[must_use]
@@ -209,10 +218,13 @@ impl Call {
     pub fn detach(terminate: bool) -> Self { Self::from(Request::Session(Lifecycle::Detach { terminate })) }
 
     #[must_use]
-    pub fn list() -> Self { Self::from(Request::Session(Lifecycle::List)) }
+    pub fn session(lifecycle: Lifecycle) -> Self { Self::from(Request::Session(lifecycle)) }
 
     #[must_use]
-    pub fn read(session: Option<u32>) -> Self { Self::from(Request::Read { of: Of::Scopes, session }) }
+    pub fn read(session: Option<u32>) -> Self { Self::from(Request::Read { of: Of::Scopes, session, start: None }) }
+
+    #[must_use]
+    pub fn frames(start: u64) -> Self { Self::from(Request::Read { of: Of::Frames, session: None, start: Some(start) }) }
 
     #[must_use]
     pub fn evaluate(expression: &'static str) -> Self { Self::from(Request::Evaluate { expression }) }
@@ -306,15 +318,9 @@ impl Scene {
     pub async fn connect(&self, connection: &'static str) -> Result<Conversation, HarnessError> {
         const PLUGIN: &str = include_str!("../../../../plugins/shared/tool/.mcp.json");
         let Plugin { mut servers } = decoded(PLUGIN).map_err(|source| HarnessError::Plugin { source })?;
-        let Row { command, args } = servers.remove(ROW).ok_or(HarnessError::Absent)?;
-        let resolved = |word: &String| {
-            [self.built.muxer, self.built.derang]
-                .into_iter()
-                .map(Path::new)
-                .find(|built| built.file_name().is_some_and(|name| name == word.as_str()))
-                .map_or_else(|| PathBuf::from(word), Path::to_path_buf)
-        };
-        let mut relay = Command::new(resolved(&command));
+        let Some(Row::Stdio { args }) = servers.remove(ROW) else { return Err(HarnessError::Absent) };
+        let resolved = |word: &String| Path::new(self.built.derang).file_name().filter(|name| *name == word.as_str()).map_or_else(|| PathBuf::from(word), |_| PathBuf::from(self.built.derang));
+        let mut relay = Command::new(self.built.muxer);
         relay
             .args(args.iter().map(resolved))
             .env("MCP_MUXER_RUNTIME_DIR", "r")
@@ -384,13 +390,12 @@ impl Scene {
         let (stdin, stdout) = (child.stdin.take().ok_or_else(unpiped)?, child.stdout.take().ok_or_else(unpiped)?);
         let mut lines = BufReader::new(stdout).lines();
         let address = match fixture.language {
-            Language::Python => Some(SocketAddr::from((Ipv4Addr::LOCALHOST, parsed(&program.path, &written(&mut lines, &program.path, STARTED).await?)?))),
             Language::Javascript => {
                 let line = written(&mut lines, &program.path, STARTED).await?;
                 let inspector = url::Url::parse(&line).map_err(|source| HarnessError::Inspector { program: program.path.clone(), line: line.clone(), source })?;
                 inspector.socket_addrs(|| None)?.into_iter().next()
             }
-            Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift => None,
+            Language::Python | Language::Dotnet | Language::Cpp | Language::Rust | Language::Swift => None,
         };
         let pid = parsed(&program.path, &written(&mut lines, &program.path, STARTED).await?)?;
         Ok(Paced { program: program.path.clone(), child, stdin, lines, target: address.map_or(Target::Pid(pid), Target::Address), pid })
@@ -410,6 +415,12 @@ impl Scene {
         }
         settings.add_filter("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "[uuid]");
         settings.add_filter("0x[0-9a-fA-F]{6,}", "[address]");
+        settings.add_filter(r"\\u001b\[[0-9;]*m", "");
+        settings.add_filter("thread [0-9]{5,}", "thread [thread]");
+        settings.add_filter("process [0-9]+", "process [pid]");
+        settings.add_filter(r"\[[0-9]{3,}\]", "[pid]");
+        settings.add_filter(r#"[^\s"]*/\.rustup/toolchains/[^\s"]+"#, "[toolchain]");
+        settings.add_filter(r#"[^\s"]*/mise/installs/[^\s"]+"#, "[tool]");
         settings
     }
 
@@ -438,6 +449,7 @@ impl Conversation {
     pub fn handle(&self) -> Option<&str> { self.handle.as_deref() }
 
     pub async fn call(&mut self, transcript: &mut Vec<Exchange>, call: Call) -> Result<(), HarnessError> {
+        const UNORDERED: &str = "output: [console] warning: This version of LLDB has no plugin for the language \"rust\". Inspection of frame variables will be limited.";
         let call = Call { handle: call.handle.or_else(|| self.handle.clone()), ..call };
         let tool = <&'static str>::from(&call.request);
         let encoded = serde_json::to_value(&call).map_err(|source| HarnessError::Encoded { tool, source })?;
@@ -450,7 +462,7 @@ impl Conversation {
             Err(source) => return Err(HarnessError::Called { connection: self.connection, tool, source: Box::new(source) }),
         };
         self.handle = self.handle.take().or_else(|| answer.iter().find_map(|line| line.strip_prefix("handle: ")?.split(',').next().map(str::to_owned)));
-        transcript.push(Exchange { connection: self.connection, tool, arguments: call, failed, answer });
+        transcript.push(Exchange { connection: self.connection, tool, arguments: call, failed, answer: answer.into_iter().filter(|line| line != UNORDERED).collect() });
         Ok(())
     }
 }

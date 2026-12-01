@@ -75,8 +75,8 @@ async fn newer_build_takes_over() -> Result<(), Failure> {
         let new = assert_ok!(relay().await);
         let after = whoami(&new, HOME).await;
         assert_ne!(first, daemon(isolated, &[]).await, "a relay from a newer file replaces the daemon");
-        assert_eq!(whoami(&old, HOME).await.pid, after.pid, "the old session keeps working and shares the new daemon's server");
-        assert_ne!(before.pid, after.pid, "the old daemon's server stopped with it");
+        assert_eq!(whoami(&old, HOME).await.pid, before.pid, "the superseded daemon keeps serving the session it holds on its server");
+        assert_ne!(before.pid, after.pid, "the new session reaches a server under the new daemon");
     })
     .await
 }

@@ -33,4 +33,4 @@ exceptions = [{ crate = "sprs-ldl", allow = ["LGPL-2.1-or-later"] }]
 # --- [SOURCES] --------------------------------------------------------------------------
 
 [sources]
-allow-org = { github = ["jondo2010", "MathNya", "rust-lang", "typst"] }
+allow-org = { github = ["jondo2010", "MathNya", "rust-lang", "typst", "zed-industries"] }

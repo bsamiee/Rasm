@@ -1,11 +1,9 @@
 #![feature(error_reporter, lock_value_accessors, nonpoison_mutex, sync_nonpoison)]
 #![cfg_attr(feature = "app", feature(associated_type_defaults, default_field_values))]
-#![cfg_attr(any(feature = "app", feature = "proxy"), feature(integer_casts))]
-#![cfg_attr(feature = "proxy", feature(deref_patterns))]
+#![cfg_attr(any(feature = "app", feature = "proxy"), feature(deref_patterns, integer_casts))]
 
 use core::future::{Ready, ready};
 use core::pin::pin;
-use std::error::Report;
 
 use futures::{FutureExt as _, Stream, StreamExt as _, TryFutureExt as _, TryStreamExt as _, future, stream};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
@@ -45,14 +43,7 @@ impl Progress {
     where F: Future<Output: Send> + Send {
         let (latest, (ended, ending)) = (self.0.subscribe(), oneshot::channel::<()>());
         let updates = WatchStream::new(latest.clone()).take_until(ending).chain(stream::once(async move { latest.borrow().clone() })).filter_map(ready);
-        relayed(
-            context,
-            updates,
-            call.map(move |output| {
-                drop(ended);
-                output
-            }),
-        )
+        relayed(context, updates, call.inspect(move |_| drop(ended)))
     }
 }
 
@@ -72,7 +63,7 @@ where F: Future<Output: Send> + Send {
         let relayed = increasing
             .map(Ok)
             .try_for_each(|held| cancelled.run_until_cancelled(peer.notify_progress(held)).map(|sent| sent.unwrap_or(Err(ServiceError::Cancelled { reason: None }))))
-            .unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "progress relay failed"));
+            .unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %std::error::Report::new(error), "progress relay failed"));
         match future::select(pin!(call), pin!(relayed)).await {
             future::Either::Left((output, relayed)) => {
                 relayed.await;
@@ -90,6 +81,7 @@ mod app;
 mod error;
 #[cfg(feature = "proxy")]
 mod proxy;
+mod report;
 mod shared;
 #[cfg(feature = "telemetry")]
 mod telemetry;
@@ -100,9 +92,11 @@ mod telemetry;
 pub use app::{
     CompletionRouter, Router, Routers, Server, Settings,
     resources::{IntoResourceContents, ResourceRouter},
-    tools::Elicitation,
+    tools::{Elicitation, roots},
 };
-pub use error::{McpError, Next, ToolError};
+#[cfg(feature = "app")]
+pub use error::Broken;
+pub use error::{McpError, Next, Remedy, ToolError};
 #[cfg(feature = "proxy")]
 pub use error::{Part, Unrouted};
 #[cfg(feature = "proxy")]
@@ -112,6 +106,7 @@ pub use proxy::{
     pool::{Pool, Store},
     session::{Ended, Resumable},
 };
+pub use report::{Call, Report, Row};
 pub use shared::{Connection, Handle, Logging, Shared};
 #[cfg(feature = "telemetry")]
 pub use telemetry::Traced;

@@ -1,194 +1,140 @@
+use core::iter;
+use core::net::SocketAddr;
 use core::time::Duration;
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::sync::nonpoison::Mutex;
 
 use camino::{Utf8Path, Utf8PathBuf};
-use rasm_mcp::{McpError, Routers, Server};
+use rasm_mcp::{Call, McpError, Progress, Report, Routers, Row, Server, ToolError};
+use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::{tool, tool_router};
+use rmcp::model::{JsonObject, MetaObject, ProgressNotificationParam, Tool};
+use rmcp::service::RequestContext;
+use rmcp::{RoleServer, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use strum::VariantArray as _;
+use serde_json::{Map, Value};
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
-use uuid::Uuid;
 
-use crate::adapter::{Adapter, Attach, Environment, Language, Launch, Liveness, Target, is_source};
-use crate::session::{Action, Edit, FunctionSpec, Registry, Request, Session, Spec, source_is_newer};
-use crate::{DerangError, report};
+use crate::adapter::{Adapter, Environment, Language, Target};
+use crate::session::{Action, Edit, Evaluate, FunctionSpec, Read, Registry, Request, Resume, Seen, Session, Spec};
+use crate::{Argument, DerangError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Answer = Result<String, String>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, JsonSchema, derive_more::Display)]
+#[serde(rename_all = "lowercase")]
+#[display(rename_all = "lowercase")]
+pub(crate) enum Lifecycle {
+    #[default]
+    #[schemars(description = "Sessions of this handle and the target")]
+    List,
+    #[schemars(description = "Start program, module, test, or url under its language's debugger")]
+    Launch,
+    #[schemars(description = "Attach to pid, to a debug adapter listening at address, or to a CDP websocket")]
+    Attach,
+    #[schemars(description = "Launch or attach the session again as first started, its breakpoints kept, after a rebuild")]
+    Restart,
+    #[schemars(description = "Clear every breakpoint, then end a launched program or let an attached one run")]
+    Detach,
+}
+
+type Answer = Result<Report, ToolError<DerangError>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const FIRST_WAIT: u64 = 10;
-const STEP_WAIT: u64 = 30;
-const WAIT: u64 = 60;
-const LONGEST: u64 = 600;
-const UNSET_TMPDIR: &str = "/tmp/";
-const LAUNCH: &str = concat!(
-    "Start a program under its language's debugger and answer its session id, then its first stop, its exit, or that it runs. ",
-    "Breakpoints, function breakpoints, and exception filters given here bind before the program runs.",
-);
-const ATTACH: &str = concat!(
-    "Attach to a running process by pid, to a listening debug server by address (debugpy.listen, a Node inspector), or to a CDP websocket, and answer the session id and the state. ",
-    "The adapter comes from the caller's project, and facts of the target (TMPDIR, its CoreCLR pipes) from the target.",
+const SETTLE: Duration = Duration::from_secs(3);
+const SESSION: &str = concat!(
+    "Launch, attach, list, restart, or detach debug sessions. Launch and attach answer the session number, make that session the target of every later call, ",
+    "then answer its first stop, its exit, or that it runs; breakpoints given here bind before the program runs",
 );
 const BREAKPOINTS: &str = concat!(
-    "Add, remove, or replace breakpoints: line breakpoints by line or by the line's text (statement), function breakpoints, and exception filters. ",
-    "Conditions, hit counts, and logpoints are refused where the adapter does not declare them. Answers every breakpoint, whether it bound, and its stops.",
+    "Add, remove, or replace line breakpoints (by line, or by the text of the line), function breakpoints, and exception filters, and answer each with its state (bound, pending, failed) ",
+    "and its stops; conditions, hit counts, and logpoints the adapter does not declare are refused",
 );
-const DETACH: &str = concat!(
-    "End a session: clear every breakpoint, continue a stopped program, let it go or end it with terminate, ",
-    "and answer the process state the kernel reports, resuming a process the adapter left stopped.",
-);
+const RESUME: &str = "Continue, step, or pause, then answer the next stop or the exit; wait answers the stop held or waits for one, and a wait that ends first answers the program running";
+const READ: &str = "Read the stopped program: frames, scopes and their values, children of a value, threads, modules with their symbol status, the exception, or output";
+const EVALUATE: &str = "Evaluate an expression in a frame, run a debugger console command, or set a variable or expression to value, and answer the result and what the program printed";
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub(crate) struct LaunchRequest {
-    pub(crate) language: Language,
-    #[serde(flatten)]
-    pub(crate) launch: Launch,
-    #[schemars(description = "Breakpoints bound before the program runs")]
+pub(crate) struct Started {
     #[serde(default)]
-    pub(crate) breakpoints: Vec<Spec>,
-    #[schemars(description = "Function breakpoints bound before the program runs")]
+    pub(crate) action: Lifecycle,
+    #[schemars(description = "Session number launch or attach answered; the target session when absent")]
+    pub(crate) session: Option<u32>,
+    pub(crate) language: Option<Language>,
+    #[schemars(with = "Option<String>", description = "Launch: program to run, a script, a built binary, a DLL, or a bundle; absolute")]
+    pub(crate) program: Option<Utf8PathBuf>,
     #[serde(default)]
-    pub(crate) functions: Vec<FunctionSpec>,
-    #[schemars(description = "Exception filters of the adapter (debugpy: raised, uncaught, userUnhandled; js-debug: all, uncaught; lldb: cpp_throw, cpp_catch, objc_throw, rust_panic)")]
+    pub(crate) args: Vec<String>,
+    #[schemars(
+        with = "Option<String>",
+        description = "Working folder whose project gives the environment; launch defaults to the program's folder and runs a test where its Nx test target runs, attach to the target's folder"
+    )]
+    pub(crate) cwd: Option<Utf8PathBuf>,
+    #[schemars(description = "Launch: variables laid over the project's environment")]
     #[serde(default)]
-    pub(crate) exceptions: Vec<String>,
-    #[schemars(description = "Seconds to wait for a first stop or the exit before answering, 0 to 600, default 10")]
-    pub(crate) wait_seconds: Option<u64>,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub(crate) struct AttachRequest {
-    pub(crate) language: Language,
-    #[serde(flatten)]
-    pub(crate) attach: Attach,
+    pub(crate) env: BTreeMap<String, String>,
+    #[schemars(description = "Launch, Python: run this module in place of a program")]
+    pub(crate) module: Option<String>,
+    #[schemars(description = "Launch, Python: one pytest node id; runs in the environment of its Nx test target and stops where the test fails")]
+    pub(crate) test: Option<String>,
+    #[schemars(with = "Option<String>", description = "Launch, Python: interpreter to run; uv's choice for the program's folder, or for a script its metadata, when absent")]
+    pub(crate) python: Option<Utf8PathBuf>,
+    #[schemars(description = "Launch, JavaScript: open this URL in a browser js-debug starts")]
+    pub(crate) url: Option<String>,
+    #[schemars(description = "Attach: process id")]
+    pub(crate) pid: Option<u32>,
+    #[schemars(description = "Attach: host:port of a debug adapter listening there (debugpy.listen, lldb-dap or CodeLLDB in server mode), or for JavaScript a Node inspector")]
+    pub(crate) address: Option<SocketAddr>,
+    #[schemars(description = "Attach, JavaScript: a CDP websocket URL (a page, a worker, workerd)")]
+    pub(crate) websocket: Option<String>,
+    #[schemars(description = "Stop at the first line or instruction, or as soon as the attach completes")]
     #[serde(default)]
-    pub(crate) breakpoints: Vec<Spec>,
+    pub(crate) stop_on_entry: bool,
+    #[schemars(description = "Launch: follow child processes the program starts")]
     #[serde(default)]
-    pub(crate) functions: Vec<FunctionSpec>,
+    pub(crate) children: bool,
+    #[schemars(description = "Adapter launch or attach keys laid over the generated configuration (initCommands, postRunCommands), a null removing a generated key")]
     #[serde(default)]
-    pub(crate) exceptions: Vec<String>,
-    #[schemars(description = "Seconds to wait for a stop before answering, default 0")]
-    pub(crate) wait_seconds: Option<u64>,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub(crate) struct Location {
-    #[schemars(with = "String")]
-    pub(crate) file: Utf8PathBuf,
-    pub(crate) line: u32,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub(crate) struct BreakpointsRequest {
-    #[schemars(description = "Session id launch or attach answered")]
-    pub(crate) session: String,
+    pub(crate) settings: Map<String, Value>,
     #[serde(default)]
-    pub(crate) add: Vec<Spec>,
+    breakpoints: Vec<Spec>,
     #[serde(default)]
-    pub(crate) remove: Vec<Location>,
-    #[schemars(description = "Replaces every function breakpoint")]
-    pub(crate) functions: Option<Vec<FunctionSpec>>,
-    #[schemars(description = "Replaces the exception filters")]
-    pub(crate) exceptions: Option<Vec<String>>,
-    #[schemars(description = "Removes every breakpoint before the rest of the call")]
+    functions: Vec<FunctionSpec>,
+    #[schemars(description = "Exception filters of the adapter; its defaults when absent")]
+    exceptions: Option<Vec<String>>,
+    #[schemars(range(max = 300), description = "Seconds to wait for a stop or the exit; default 10 for launch, 0 for attach")]
+    wait_seconds: Option<u64>,
+    #[schemars(description = "Detach: end an attached program in place of leaving it running")]
     #[serde(default)]
-    pub(crate) clear: bool,
+    terminate: bool,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub(crate) struct ResumeRequest {
-    pub(crate) session: String,
-    pub(crate) action: Action,
-    pub(crate) thread: Option<i64>,
-    #[schemars(description = "Program of the session: 0 the root, higher its children; defaults to the one that stopped")]
-    pub(crate) target: Option<usize>,
-    #[schemars(description = "Seconds to wait for the next stop or the exit, default 30")]
-    pub(crate) wait_seconds: Option<u64>,
+#[derive(Debug, Clone)]
+struct Held {
+    session: Session,
+    language: Language,
+    name: String,
+    seen: Seen,
+    started: Started,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub(crate) struct PauseRequest {
-    pub(crate) session: String,
-    pub(crate) thread: Option<i64>,
-    pub(crate) target: Option<usize>,
+#[derive(Debug, Default)]
+pub(crate) struct Debugging {
+    sessions: BTreeMap<u32, Held>,
+    target: Option<u32>,
+    opened: u32,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub(crate) struct WaitRequest {
-    pub(crate) session: String,
-    #[schemars(description = "Seconds to wait for a stop or the exit, 0 for the state now, default 60")]
-    pub(crate) wait_seconds: Option<u64>,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub(crate) struct ReadRequest {
-    pub(crate) session: String,
-    #[schemars(description = "A value's ref from a snapshot or an earlier read, to list its children")]
-    pub(crate) reference: Option<i64>,
-    #[schemars(description = "Frame index of the stopped thread, 0 the top")]
-    pub(crate) frame: Option<usize>,
-    pub(crate) start: Option<i64>,
-    pub(crate) count: Option<i64>,
-    pub(crate) target: Option<usize>,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub(crate) struct EvaluateRequest {
-    pub(crate) session: String,
-    pub(crate) expression: String,
-    pub(crate) frame: Option<usize>,
-    pub(crate) target: Option<usize>,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub(crate) struct CommandRequest {
-    pub(crate) session: String,
-    #[schemars(description = "Debugger console command: an lldb command for C, C++, Rust, and Swift (process handle, memory read, image lookup), a console line for the other adapters")]
-    pub(crate) command: String,
-    pub(crate) target: Option<usize>,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub(crate) struct AssignRequest {
-    pub(crate) session: String,
-    #[schemars(description = "Variable name, or an expression for adapters that set expressions")]
-    pub(crate) name: String,
-    pub(crate) value: String,
-    #[schemars(description = "Ref of the scope or value that holds the variable")]
-    pub(crate) reference: Option<i64>,
-    pub(crate) frame: Option<usize>,
-    pub(crate) target: Option<usize>,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub(crate) struct OutputRequest {
-    pub(crate) session: String,
-    #[schemars(description = "Line number to read from, the next value of the last read; 0 for the oldest kept")]
-    #[serde(default)]
-    pub(crate) since: u64,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub(crate) struct DetachRequest {
-    pub(crate) session: String,
-    #[schemars(description = "End the program in place of leaving it running; launched programs end by default")]
-    #[serde(default)]
-    pub(crate) terminate: bool,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub(crate) struct AdaptersRequest {
-    #[schemars(with = "Option<String>", description = "Folder whose project environment resolves the adapters; the server's own folder when absent")]
-    pub(crate) folder: Option<Utf8PathBuf>,
+impl Debugging {
+    fn held(&self, asked: Option<u32>) -> Result<(u32, Held), DerangError> {
+        let found = asked.or(self.target).and_then(|key| self.sessions.get(&key).map(|held| (key, held.clone())));
+        found.ok_or_else(|| DerangError::Absent { session: asked, known: self.sessions.keys().copied().collect() })
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -197,176 +143,179 @@ pub(crate) struct AdaptersRequest {
 pub(crate) struct Derang {
     tracker: TaskTracker,
     folder: Utf8PathBuf,
-    sessions: Arc<Mutex<BTreeMap<String, Session>>>,
 }
 
-impl Server for Derang {}
+impl Server for Derang {
+    type State = Debugging;
+
+    fn notices(&self, state: &watch::Sender<Debugging>) -> impl Future<Output = Vec<Row>> + Send {
+        let mut rows = Vec::new();
+        state.send_modify(|debugging| {
+            rows.extend(debugging.sessions.iter_mut().flat_map(|(key, held)| {
+                let (noticed, seen) = held.session.noticed(*key, &held.seen);
+                held.seen = seen;
+                noticed
+            }));
+        });
+        core::future::ready(rows)
+    }
+}
 
 #[tool_router(vis = "pub(crate)")]
 impl Derang {
     pub(crate) fn build(routers: &Routers<Self>, tracker: TaskTracker, folder: Utf8PathBuf) -> Result<Self, McpError> {
         routers.tools(Self::tool_router())?;
-        Ok(Self { tracker, folder, sessions: Arc::default() })
+        Ok(Self { tracker, folder })
     }
 
-    #[tool(description = LAUNCH)]
-    async fn launch(&self, Parameters(request): Parameters<LaunchRequest>) -> Answer { told(self.launched(request).await) }
-
-    #[tool(description = ATTACH)]
-    async fn attach(&self, Parameters(request): Parameters<AttachRequest>) -> Answer { told(self.attached(request).await) }
-
-    #[tool(description = BREAKPOINTS)]
-    async fn breakpoints(&self, Parameters(request): Parameters<BreakpointsRequest>) -> Answer {
-        let BreakpointsRequest { session, add, remove, functions, exceptions, clear } = request;
-        told(
-            async {
-                let held = self.held(&session)?;
-                let edit = Edit { add, remove: remove.into_iter().map(|Location { file, line }| (file, line)).collect(), functions, exceptions, clear };
-                let registry = held.breakpoints(edit).await?;
-                Ok(report::registry(&registry, &held.filters()))
+    #[tool(description = SESSION, annotations(open_world_hint = false), meta = always_loaded())]
+    async fn session(
+        &self,
+        Parameters(started): Parameters<Started>,
+        Extension(state): Extension<watch::Sender<Debugging>>,
+        Extension(progress): Extension<Progress>,
+        context: RequestContext<RoleServer>,
+    ) -> Answer {
+        match started.action {
+            Lifecycle::List => {
+                let debugging = state.borrow();
+                let rows = debugging.sessions.iter().map(|(key, held)| {
+                    let facts = [Some(held.name.clone()), held.session.state().phase.row(*key).value, (debugging.target == Some(*key)).then(|| "target".to_owned())];
+                    Row::new(["session".to_owned(), key.to_string()]).value(held.language).facts(facts.into_iter().flatten())
+                });
+                Ok(rows.chain(debugging.sessions.is_empty().then(|| Row::new(["sessions"]).value("none"))).collect())
             }
-            .await,
-        )
-    }
-
-    #[tool(description = "Continue, step over (next), step into, or step out, then wait for the next stop or the exit and answer it")]
-    async fn resume(&self, Parameters(request): Parameters<ResumeRequest>) -> Answer {
-        told(
-            async {
-                let held = self.held(&request.session)?;
-                let after = held.control(request.action, request.thread, request.target).await?;
-                Ok(report::snapshot(&held.wait_for_next(after, seconds(request.wait_seconds, STEP_WAIT)).await))
+            Lifecycle::Launch | Lifecycle::Attach => self.started(&state, started, None, &progress, &context).await,
+            Lifecycle::Restart => {
+                let (key, held) = state.borrow().held(started.session)?;
+                let kept = held.session.state().registry.reset();
+                held.session.release(true).await;
+                self.started(&state, held.started, Some((key, kept)), &progress, &context).await
             }
-            .await,
-        )
-    }
-
-    #[tool(description = "Pause a running program. Answers its stop, or an error when the adapter took the pause and the program never stopped in a frame of its own")]
-    async fn pause(&self, Parameters(request): Parameters<PauseRequest>) -> Answer {
-        told(async { Ok(report::snapshot(&self.held(&request.session)?.pause(request.thread, request.target).await?)) }.await)
-    }
-
-    #[tool(description = "Answer the stop the session holds, or wait for the next stop (breakpoint, step, signal, exception, pause) or the exit; 0 seconds answers the state now")]
-    async fn wait(&self, Parameters(request): Parameters<WaitRequest>) -> Answer {
-        told(async { Ok(report::snapshot(&self.held(&request.session)?.settle(seconds(request.wait_seconds, WAIT)).await)) }.await)
-    }
-
-    #[tool(description = "Read the stopped program: frames and every scope of a frame, or the children of one value by its ref")]
-    async fn read(&self, Parameters(request): Parameters<ReadRequest>) -> Answer {
-        told(async { Ok(report::reading(&self.held(&request.session)?.read(request.reference, request.frame, (request.start, request.count), request.target).await?)) }.await)
-    }
-
-    #[tool(description = "Evaluate an expression in a frame of the stopped program")]
-    async fn evaluate(&self, Parameters(request): Parameters<EvaluateRequest>) -> Answer {
-        told(async { Ok(report::evaluated(&self.held(&request.session)?.evaluate(&request.expression, request.frame, false, request.target).await?)) }.await)
-    }
-
-    #[tool(description = "Run a debugger console command in the session and answer what it printed")]
-    async fn command(&self, Parameters(request): Parameters<CommandRequest>) -> Answer {
-        told(async { Ok(report::evaluated(&self.held(&request.session)?.evaluate(&request.command, None, true, request.target).await?)) }.await)
-    }
-
-    #[tool(description = "Set a variable or an expression of the stopped program to a new value")]
-    async fn assign(&self, Parameters(request): Parameters<AssignRequest>) -> Answer {
-        told(async { Ok(report::evaluated(&self.held(&request.session)?.assign(&request.name, &request.value, request.reference, request.frame, request.target).await?)) }.await)
-    }
-
-    #[tool(description = "Read the program's output and the adapter's own lines from a line number on")]
-    fn output(&self, Parameters(request): Parameters<OutputRequest>) -> Answer { told(self.held(&request.session).map(|held| report::lines(&held.output(request.since)))) }
-
-    #[tool(description = DETACH)]
-    async fn detach(&self, Parameters(request): Parameters<DetachRequest>) -> Answer {
-        told(
-            async {
-                let held = self.sessions.with_mut(|sessions| sessions.remove(&request.session)).ok_or(DerangError::Absent)?;
-                Ok(report::released(&held.release(request.terminate).await))
+            Lifecycle::Detach => {
+                let (key, held) = state.borrow().held(started.session)?;
+                state.send_modify(|debugging| {
+                    debugging.sessions.remove(&key);
+                    debugging.target = debugging.target.filter(|target| *target != key).or_else(|| debugging.sessions.keys().last().copied());
+                });
+                let left = held.session.release(started.terminate).await;
+                Ok([Row::new(["session".to_owned(), key.to_string()]).value("detached"), Row::new(["program"]).value(left)].into_iter().collect())
             }
-            .await,
-        )
+        }
     }
 
-    #[tool(description = "Resolve each language's adapter in a folder's project environment, and answer the program each would run or what is missing")]
-    async fn adapters(&self, Parameters(request): Parameters<AdaptersRequest>) -> Answer {
-        told(
-            async {
-                let folder = request.folder.unwrap_or_else(|| self.folder.clone());
-                let environment = Environment::of(&folder).await?;
-                let mut lines = Vec::new();
-                for language in Language::VARIANTS {
-                    let probe = Launch { program: Some(folder.join("probe")), ..Launch::default() };
-                    lines.push(match Adapter::for_launch(*language, &probe, environment.clone()).await {
-                        Ok(adapter) => format!("{language}: {} {}", adapter.program.as_deref().map_or_else(String::new, ToString::to_string), adapter.arguments.join(" ")),
-                        Err(error) => format!("{language}: {error}"),
-                    });
+    #[tool(description = BREAKPOINTS, annotations(destructive_hint = false, idempotent_hint = true, open_world_hint = false), meta = always_loaded())]
+    async fn breakpoints(Parameters(edit): Parameters<Edit>, Extension(state): Extension<watch::Sender<Debugging>>) -> Answer {
+        let (_, held) = state.borrow().held(edit.session)?;
+        Ok(held.session.breakpoints(edit).await?.into_iter().collect())
+    }
+
+    #[tool(description = RESUME, annotations(destructive_hint = false, open_world_hint = false), meta = always_loaded())]
+    async fn resume(
+        Parameters(resume): Parameters<Resume>,
+        Extension(state): Extension<watch::Sender<Debugging>>,
+        Extension(progress): Extension<Progress>,
+        context: RequestContext<RoleServer>,
+    ) -> Answer {
+        let (key, held) = state.borrow().held(resume.session)?;
+        let action = resume.action;
+        let limit = match action {
+            Action::Pause => SETTLE,
+            Action::Wait => Duration::from_secs(resume.wait_seconds.unwrap_or(60)),
+            Action::Continue | Action::Next | Action::StepIn | Action::StepOut => Duration::from_secs(resume.wait_seconds.unwrap_or(30)),
+        };
+        let Some((after, temporary)) = held.session.resume(resume).await? else { return Ok(answered(&state, key, &held.session).await) };
+        let phase = held.session.settle((action != Action::Wait).then_some(after), limit, reporter(&progress, &context, limit), &context.ct).await;
+        if let Some(temporary) = temporary {
+            held.session.forget(temporary).await?;
+        }
+        match (action, held.session.stops() > after, phase.ended()) {
+            (Action::Pause, false, false) => Err(DerangError::PauseIgnored { settle: SETTLE }.into()),
+            (Action::Pause, true, false) if !held.session.in_program().await? => Err(DerangError::NoProgramFrame.into()),
+            (Action::Pause | Action::Wait | Action::Continue | Action::Next | Action::StepIn | Action::StepOut, _, _) => Ok(answered(&state, key, &held.session).await),
+        }
+    }
+
+    #[tool(description = READ, annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false), meta = always_loaded())]
+    async fn read(Parameters(read): Parameters<Read>, Extension(state): Extension<watch::Sender<Debugging>>) -> Answer {
+        let (key, held) = state.borrow().held(read.session)?;
+        Ok(held.session.read(key, read).await?.into_iter().collect())
+    }
+
+    #[tool(description = EVALUATE, annotations(open_world_hint = false), meta = always_loaded())]
+    async fn evaluate(Parameters(evaluate): Parameters<Evaluate>, Extension(state): Extension<watch::Sender<Debugging>>, cancelled: CancellationToken) -> Answer {
+        let (_, held) = state.borrow().held(evaluate.session)?;
+        Ok(cancelled.run_until_cancelled(held.session.evaluate(evaluate)).await.ok_or(DerangError::Cancelled)??.into_iter().collect())
+    }
+
+    async fn started(&self, state: &watch::Sender<Debugging>, started: Started, again: Option<(u32, Registry)>, progress: &Progress, context: &RequestContext<RoleServer>) -> Answer {
+        let language = started.language.ok_or(DerangError::Required { argument: Argument::Language })?;
+        let (named, argument) = match started.action {
+            Lifecycle::Attach => ([started.pid.map(|pid| format!("pid {pid}")), started.address.map(|address| address.to_string()), started.websocket.clone()], Argument::Attached),
+            Lifecycle::Launch | Lifecycle::List | Lifecycle::Restart | Lifecycle::Detach =>
+                ([started.program.as_ref().map(ToString::to_string), started.module.clone(), started.test.clone().or_else(|| started.url.clone())], Argument::Launched),
+        };
+        let name = named.into_iter().flatten().next().ok_or(DerangError::Required { argument })?;
+        let root = rasm_mcp::roots(context).await.into_iter().next().map(Utf8PathBuf::from_path_buf).transpose().map_err(|path| DerangError::Unnamed { path })?;
+        let caller = root.unwrap_or_else(|| self.folder.clone());
+        let (again, kept) = again.unzip();
+        let registry = kept.map_or_else(|| Registry::of(language, started.breakpoints.clone(), started.functions.clone(), started.exceptions.clone()), Ok)?;
+        let (session, limit) = match started.action {
+            Lifecycle::Attach => {
+                let process = started.pid.map(Target::read).transpose()?;
+                let mut environment = Environment::of(started.cwd.clone().or_else(|| process.as_ref().and_then(|held| held.folder.clone())), &caller).await?;
+                if let (Language::Dotnet, Some(process)) = (language, &process) {
+                    environment.variables.insert("TMPDIR".into(), process.pipe()?.as_os_str().into());
                 }
-                Ok(lines.join("\n"))
+                let (adapter, configuration) = Adapter::attached(language, environment, &started, process.as_ref()).await?;
+                (Session::open(adapter, Request::Attach { pid: started.pid }, configuration, registry, &self.tracker).await?, Duration::from_secs(started.wait_seconds.unwrap_or(0)))
             }
-            .await,
-        )
-    }
-
-    fn held(&self, session: &str) -> Result<Session, DerangError> { self.sessions.with_mut(|sessions| sessions.get(session).cloned()).ok_or(DerangError::Absent) }
-
-    fn opened(&self, session: Session, answer: &str) -> String {
-        let id = Uuid::new_v4().simple().to_string();
-        self.sessions.with_mut(|sessions| sessions.insert(id.clone(), session));
-        format!("session: {id}\n{answer}")
-    }
-
-    async fn launched(&self, request: LaunchRequest) -> Result<String, DerangError> {
-        let LaunchRequest { language, launch, breakpoints, functions, exceptions, wait_seconds } = request;
-        if let Some(program) = &launch.program {
-            fs_err::exists(program).unwrap_or_default().then_some(()).ok_or_else(|| DerangError::NoProgram { program: program.clone() })?;
-            (!is_source(program) || matches!(language, Language::Python | Language::Javascript)).then_some(()).ok_or_else(|| DerangError::SourceProgram { program: program.clone() })?;
-        }
-        let registry = Registry::of(breakpoints, functions, exceptions)?;
-        if let (Some(program), Language::Cpp | Language::Rust | Language::Swift | Language::Dotnet) = (&launch.program, language)
-            && let Some(changed) = source_is_newer(program, &registry.files())
-        {
-            return Err(DerangError::Stale { program: program.clone(), changed });
-        }
-        let folder = launch.cwd.clone().or_else(|| launch.program.as_deref().and_then(Utf8Path::parent).map(Utf8Path::to_owned)).unwrap_or_else(|| self.folder.clone());
-        let environment = Environment::of(&folder).await?.beside(&Environment::of(&self.folder).await?);
-        let adapter = Adapter::for_launch(language, &launch, environment).await?;
-        let configuration = adapter.launch(&launch)?;
-        let session = Session::open(adapter, Request::Launch, configuration, registry, &self.tracker).await?;
-        let answer = report::snapshot(&session.settle(seconds(wait_seconds, FIRST_WAIT)).await);
-        Ok(self.opened(session, &answer))
-    }
-
-    async fn attached(&self, request: AttachRequest) -> Result<String, DerangError> {
-        let AttachRequest { language, attach, breakpoints, functions, exceptions, wait_seconds } = request;
-        let target = attach.pid.map(Target::read);
-        if let (Some(pid), Some(Target { liveness: Liveness::Gone, .. })) = (attach.pid, &target) {
-            return Err(DerangError::NoProcess { pid });
-        }
-        let folder = attach.cwd.clone().or_else(|| target.as_ref().and_then(|held| held.folder.clone())).unwrap_or_else(|| self.folder.clone());
-        let mut environment = Environment::of(&folder).await?.beside(&Environment::of(&self.folder).await?);
-        if let (Language::Dotnet, Some(pid), Some(held)) = (language, attach.pid, &target) {
-            let temporary = held.variables.get("TMPDIR").map_or_else(|| Utf8PathBuf::from(UNSET_TMPDIR), Utf8PathBuf::from);
-            let marker = format!("clr-debug-pipe-{pid}-");
-            let piped = fs_err::read_dir(&temporary).is_ok_and(|entries| entries.filter_map(Result::ok).any(|entry| entry.file_name().to_str().is_some_and(|name| name.starts_with(&marker))));
-            piped.then_some(()).ok_or_else(|| DerangError::Pipe { pid, folder: temporary.clone() })?;
-            environment.variables.insert("TMPDIR".into(), temporary.as_str().into());
-        }
-        let adapter = Adapter::for_attach(language, &attach, environment, target.as_ref()).await?;
-        let configuration = adapter.attach(&attach);
-        let registry = Registry::of(breakpoints, functions, exceptions)?;
-        let session = Session::open(adapter, Request::Attach { pid: attach.pid }, configuration, registry, &self.tracker).await?;
-        session.after_attach().await?;
-        let answer = report::snapshot(&session.settle(seconds(wait_seconds, 0)).await);
-        Ok(self.opened(session, &answer))
+            Lifecycle::Launch | Lifecycle::List | Lifecycle::Restart | Lifecycle::Detach => {
+                let test = started.test.as_ref().map(|test| started.cwd.as_deref().unwrap_or(&caller).join(test).into_string());
+                let folder = started.cwd.clone().or_else(|| started.program.as_deref().filter(|_| test.is_none()).and_then(Utf8Path::parent).map(Utf8Path::to_owned));
+                let launch = Started { test, ..started.clone() };
+                let (adapter, configuration) = Adapter::launched(language, Environment::of(folder, &caller).await?, &launch, &registry.files()).await?;
+                (Session::open(adapter, Request::Launch { test: launch.test.is_some() }, configuration, registry, &self.tracker).await?, Duration::from_secs(started.wait_seconds.unwrap_or(10)))
+            }
+        };
+        let mut key = 0;
+        state.send_modify(|debugging| {
+            key = again.unwrap_or_else(|| debugging.opened.saturating_add(1));
+            debugging.opened = debugging.opened.max(key);
+            debugging.sessions.insert(key, Held { session: session.clone(), language, name, seen: Seen::default(), started });
+            debugging.target = Some(key);
+        });
+        session.settle(None, limit, reporter(progress, context, limit), &context.ct).await;
+        let tracer = session.state().tracer.map(|tracer| Row::new(["tracer"]).value(tracer));
+        Ok(iter::once(Row::new(["session"]).value(key)).chain(tracer).chain(answered(state, key, &session).await.rows).collect())
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn told(result: Result<String, DerangError>) -> Answer { result.map_err(|error| error.to_string()) }
+fn call<const N: usize>(tool: fn() -> Tool, given: [(&str, Value); N]) -> Call { Call { tool: tool().name, given: given.into_iter().map(|(key, value)| (key.to_owned(), value)).collect() } }
 
-const fn seconds(asked: Option<u64>, default: u64) -> Duration {
-    let chosen = match asked {
-        Some(asked) => asked,
-        None => default,
-    };
-    Duration::from_secs(if chosen > LONGEST { LONGEST } else { chosen })
+pub(crate) fn session_call<const N: usize>(given: [(&str, Value); N]) -> Call { call(Derang::session_tool_attr, given) }
+
+pub(crate) fn resume_call<const N: usize>(given: [(&str, Value); N]) -> Call { call(Derang::resume_tool_attr, given) }
+
+pub(crate) fn read_call<const N: usize>(given: [(&str, Value); N]) -> Call { call(Derang::read_tool_attr, given) }
+
+fn always_loaded() -> MetaObject { MetaObject(JsonObject::from_iter([("anthropic/alwaysLoad".to_owned(), Value::Bool(true))])) }
+
+fn reporter<'call>(progress: &'call Progress, context: &'call RequestContext<RoleServer>, limit: Duration) -> impl Fn(Duration, Option<String>) + 'call {
+    move |elapsed, message| {
+        if let Some(token) = context.meta.get_progress_token() {
+            progress.report(message.into_iter().fold(ProgressNotificationParam::new(token, elapsed.as_secs_f64()).with_total(limit.as_secs_f64()), ProgressNotificationParam::with_message));
+        }
+    }
+}
+
+async fn answered(state: &watch::Sender<Debugging>, key: u32, session: &Session) -> Report {
+    let seen = state.borrow().sessions.get(&key).map_or_else(Seen::default, |held| held.seen.clone());
+    let (rows, advanced) = session.snapshot(key, &seen).await;
+    state.send_modify(|debugging| {
+        debugging.sessions.entry(key).and_modify(|held| held.seen = advanced);
+    });
+    rows.into_iter().collect()
 }

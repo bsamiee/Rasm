@@ -1,0 +1,89 @@
+---
+source: tests/products/ai/derang/main.rs
+assertion_line: 23
+expression: transcript
+---
+[
+  {
+    "connection": "agent",
+    "tool": "session",
+    "arguments": {
+      "action": "attach",
+      "language": "javascript",
+      "address": "127.0.0.1:[port]",
+      "breakpoints": [
+        {
+          "file": "[repo]/tests/products/ai/derang/fixtures/javascript/app.ts",
+          "statement": "const following = value + names.length;"
+        }
+      ],
+      "wait_seconds": 0
+    },
+    "failed": false,
+    "answer": [
+      "handle: [uuid], pass it on later calls",
+      "session: 1",
+      "state: running - resume {\"action\":\"wait\",\"session\":1}"
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "resume",
+    "arguments": {
+      "handle": "[uuid]",
+      "action": "wait",
+      "wait_seconds": 60
+    },
+    "failed": false,
+    "answer": [
+      "state: stopped, breakpoint, Paused on breakpoint, thread 0, program 1",
+      "frame 0: <anonymous>, [repo]/tests/products/ai/derang/fixtures/javascript/app.ts:26",
+      "frame 1: process.processTicksAndRejections, <node_internals>/internal/process/task_queues:104",
+      "local this: undefined, type undefined",
+      "child 1: Remote Process [0]"
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "read",
+    "arguments": {
+      "handle": "[uuid]",
+      "of": "scopes"
+    },
+    "failed": false,
+    "answer": [
+      "frame: 0",
+      "scope Block, ref 1",
+      "  block this: undefined, type undefined",
+      "scope Block, ref 2, read by its ref",
+      "scope Module, ref 3, read by its ref",
+      "scope Global, ref 4, read by its ref"
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "evaluate",
+    "arguments": {
+      "handle": "[uuid]",
+      "expression": "value * 10"
+    },
+    "failed": false,
+    "answer": [
+      "result: 0, type number"
+    ]
+  },
+  {
+    "connection": "agent",
+    "tool": "session",
+    "arguments": {
+      "handle": "[uuid]",
+      "action": "detach",
+      "terminate": false
+    },
+    "failed": false,
+    "answer": [
+      "session 1: detached",
+      "program: left running"
+    ]
+  }
+]

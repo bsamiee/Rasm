@@ -15,7 +15,8 @@ use jsonschema::{ValidationError, paths::Location};
 #[cfg(any(feature = "app", feature = "proxy"))]
 use nonempty_collections::NEVec;
 use rmcp::ErrorData;
-use rmcp::model::{ConstString as _, ErrorCode, ListResourcesRequestMethod};
+use rmcp::handler::server::tool::IntoCallToolResult;
+use rmcp::model::{CallToolResponse, CallToolResult, ConstString as _, ContentBlock, ErrorCode, ListResourcesRequestMethod};
 #[cfg(feature = "proxy")]
 use rmcp::model::{DiscoverRequestMethod, InitializeResultMethod, ProtocolVersion};
 #[cfg(feature = "app")]
@@ -26,6 +27,7 @@ use serde::de::value;
 #[cfg(feature = "app")]
 use serde_json::Value;
 
+use crate::Call;
 #[cfg(feature = "app")]
 use crate::Handle;
 #[cfg(feature = "proxy")]
@@ -55,40 +57,59 @@ pub enum Unrouted {
     Idle,
 }
 
+pub trait Remedy {
+    fn next(&self) -> Option<Next>;
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::From)]
 pub struct ToolError<E>(pub E);
 
 impl<E> From<ToolError<E>> for ErrorData
-where E: Serialize + Error
+where E: Error + Remedy
 {
-    fn from(value: ToolError<E>) -> Self { serde_json::to_value(&value.0).map_or_else(internal, |data| Self::internal_error(Report::new(&value.0).to_string(), Some(data))) }
+    fn from(value: ToolError<E>) -> Self { Self::internal_error(reported(&value.0), None) }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, derive_more::Display)]
+impl<E> IntoCallToolResult for ToolError<E>
+where E: Error + Remedy
+{
+    fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> { Ok(CallToolResult::error(vec![ContentBlock::text(reported(&self.0))]).into()) }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, derive_more::Display)]
+#[display(rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum Next {
-    #[display("retry")]
     Retry,
     #[display("retry without {_0}")]
     Without(&'static str),
-    #[display("{_0}")]
-    Call(&'static str),
+    Method(&'static str),
+    Call(Call),
     #[cfg(feature = "proxy")]
     #[display("retry with smaller {_0}")]
     Smaller(Part),
 }
 
 #[derive(Serialize)]
-pub(crate) struct Data<'error, E> {
+struct Data<'error, E> {
     #[serde(flatten)]
-    pub(crate) error: &'error E,
+    error: &'error E,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) next: Option<Next>,
+    next: Option<Next>,
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
+
+#[cfg(feature = "app")]
+#[derive(Debug, thiserror::Error)]
+pub enum Broken {
+    #[error("not a parameter, nearest {nearest}")]
+    Unexpected { nearest: String },
+    #[error(transparent)]
+    Invalid(ValidationError<'static>),
+}
 
 #[derive(Debug, Serialize, thiserror::Error)]
 #[serde(tag = "_tag")]
@@ -123,8 +144,15 @@ pub enum McpError {
         errors: NEVec<Self>,
     },
     #[cfg(feature = "app")]
-    #[error("tool {tool} arguments break input schema")]
-    Arguments { tool: Cow<'static, str>, violations: NEVec<(Location, String)> },
+    #[error("arguments: {tool} input schema broken{}", fmt::from_fn(|formatter| violations.iter().try_for_each(|(at, broken)| match at {
+        root if root.is_empty() => write!(formatter, "\n  {broken}"),
+        at => write!(formatter, "\n  {at}: {broken}"),
+    })))]
+    Arguments {
+        tool: Cow<'static, str>,
+        #[serde(skip)]
+        violations: NEVec<(Location, Broken)>,
+    },
     #[error("resource {uri} not found")]
     ResourceNotFound { uri: String },
     #[cfg(feature = "app")]
@@ -222,21 +250,29 @@ pub enum McpError {
 impl From<McpError> for ErrorData {
     fn from(value: McpError) -> Self {
         let (code, next) = coded(&value);
-        serde_json::to_value(Data { error: &value, next }).map_or_else(internal, |data| Self::new(code, reported(&value, next), Some(data)))
+        serde_json::to_value(Data { error: &value, next }).map_or_else(internal, |data| Self::new(code, reported(&value), Some(data)))
     }
+}
+
+impl IntoCallToolResult for McpError {
+    fn into_call_tool_result(self) -> Result<CallToolResponse, ErrorData> { ToolError(self).into_call_tool_result() }
+}
+
+impl Remedy for McpError {
+    fn next(&self) -> Option<Next> { coded(self).1 }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub(crate) const fn coded(error: &McpError) -> (ErrorCode, Option<Next>) {
+const fn coded(error: &McpError) -> (ErrorCode, Option<Next>) {
     match error {
-        McpError::ResourceNotFound { uri: _ } => (ErrorCode::RESOURCE_NOT_FOUND, Some(Next::Call(ListResourcesRequestMethod::VALUE))),
+        McpError::ResourceNotFound { uri: _ } => (ErrorCode::RESOURCE_NOT_FOUND, Some(Next::Method(ListResourcesRequestMethod::VALUE))),
         McpError::Task { task: _ } => (ErrorCode::INVALID_PARAMS, None),
         McpError::Stopping => (ErrorCode::INTERNAL_ERROR, Some(Next::Retry)),
         #[cfg(feature = "app")]
         McpError::Arguments { tool: _, violations: _ } => (ErrorCode::INVALID_PARAMS, Some(Next::Retry)),
         #[cfg(feature = "app")]
-        McpError::Variables { uri: _, source: _ } => (ErrorCode::INVALID_PARAMS, Some(Next::Call(ListResourceTemplatesRequestMethod::VALUE))),
+        McpError::Variables { uri: _, source: _ } => (ErrorCode::INVALID_PARAMS, Some(Next::Method(ListResourceTemplatesRequestMethod::VALUE))),
         #[cfg(feature = "app")]
         McpError::RequestState => (ErrorCode::INVALID_PARAMS, Some(Next::Without("requestState"))),
         #[cfg(feature = "app")]
@@ -262,7 +298,7 @@ pub(crate) const fn coded(error: &McpError) -> (ErrorCode, Option<Next>) {
         #[cfg(feature = "proxy")]
         McpError::Starting | McpError::Down { cause: _, sent: _ } | McpError::Lost => (ErrorCode::INTERNAL_ERROR, Some(Next::Retry)),
         #[cfg(feature = "proxy")]
-        McpError::Discover => (ErrorCode::METHOD_NOT_FOUND, Some(Next::Call(InitializeResultMethod::VALUE))),
+        McpError::Discover => (ErrorCode::METHOD_NOT_FOUND, Some(Next::Method(InitializeResultMethod::VALUE))),
         #[cfg(feature = "proxy")]
         McpError::Unrouted { method: _, reason: Unrouted::CallerAmbiguous } => (ErrorCode::METHOD_NOT_FOUND, Some(Next::Retry)),
         #[cfg(feature = "proxy")]
@@ -271,8 +307,8 @@ pub(crate) const fn coded(error: &McpError) -> (ErrorCode, Option<Next>) {
     }
 }
 
-pub(crate) fn reported(error: &impl Error, next: Option<Next>) -> String {
-    let stated = fmt::from_fn(|formatter| next.map_or(Ok(()), |next| write!(formatter, "\nnext: {next}")));
+fn reported(error: &(impl Error + Remedy)) -> String {
+    let stated = fmt::from_fn(|formatter| error.next().map_or(Ok(()), |next| write!(formatter, "\nnext: {next}")));
     format!("{}{stated}", Report::new(error))
 }
 

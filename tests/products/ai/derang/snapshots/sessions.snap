@@ -1,0 +1,215 @@
+---
+source: tests/products/ai/derang/main.rs
+assertion_line: 23
+expression: transcript
+---
+[
+  {
+    "connection": "first",
+    "tool": "session",
+    "arguments": {
+      "action": "launch",
+      "language": "rust",
+      "program": "[repo]/.artifacts/cargo/debug/derang-fixture",
+      "cwd": "[folder]",
+      "breakpoints": [
+        {
+          "file": "[repo]/tests/products/ai/derang/fixtures/rust/main.rs",
+          "statement": "let following = value + names.len();"
+        }
+      ],
+      "wait_seconds": 60
+    },
+    "failed": false,
+    "answer": [
+      "handle: [uuid], pass it on later calls",
+      "session: 1",
+      "state: stopped, breakpoint, thread [thread]",
+      "frame 0: derang_fixture::main, [repo]/tests/products/ai/derang/fixtures/rust/main.rs:27",
+      "frame 1: <fn() -> core::result::Result<(), core::io::error::Error> as core::ops::function::FnOnce<()>>::call_once, [toolchain]",
+      "frame 2: std::sys::backtrace::__rust_begin_short_backtrace::<fn() -> core::result::Result<(), core::io::error::Error>, core::result::Result<(), core::io::error::Error>>, [toolchain]",
+      "frame 3: std::rt::lang_start::<core::result::Result<(), core::io::error::Error>>::{closure#0}, [toolchain]",
+      "frame 4: <&dyn core::ops::function::Fn<(), Output = i32> + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe as core::ops::function::FnOnce<()>>::call_once, [toolchain]",
+      "frames: 11 more - read {\"session\":1,\"of\":\"frames\",\"start\":5}",
+      "local names: {\"ada\", \"grace\", \"linus\"}, type &str[3], ref 1021, memory [address]",
+      "local paced: false, type bool, memory [address]",
+      "local iter: {start:1}, type core::ops::range::RangeFrom<usize>, ref 1022, memory [address]",
+      "local value: 0, type usize, memory [address]",
+      "output: [console] Console is in 'commands' mode, prefix expressions with '?'.",
+      "output: [console] Loading Rust formatters from [toolchain]",
+      "output: [console] Launching: [repo]/.artifacts/cargo/debug/derang-fixture",
+      "output: [console] Launched process [pid] from '[repo]/.artifacts/cargo/debug/derang-fixture'"
+    ]
+  },
+  {
+    "connection": "second",
+    "tool": "session",
+    "arguments": {
+      "action": "list"
+    },
+    "failed": false,
+    "answer": [
+      "handle: [uuid], pass it on later calls",
+      "sessions: none"
+    ]
+  },
+  {
+    "connection": "second",
+    "tool": "read",
+    "arguments": {
+      "handle": "[uuid]",
+      "of": "scopes",
+      "session": 1
+    },
+    "failed": true,
+    "answer": [
+      "session: 1 unknown, sessions none",
+      "next: session {\"action\":\"list\"}"
+    ]
+  },
+  {
+    "connection": "second",
+    "tool": "read",
+    "arguments": {
+      "handle": "[uuid]",
+      "of": "scopes"
+    },
+    "failed": true,
+    "answer": [
+      "handle [uuid] unknown",
+      "next: retry without handle"
+    ]
+  },
+  {
+    "connection": "second",
+    "tool": "read",
+    "arguments": {
+      "handle": "[uuid]",
+      "of": "scopes"
+    },
+    "failed": true,
+    "answer": [
+      "handle [uuid] unknown",
+      "next: retry without handle"
+    ]
+  },
+  {
+    "connection": "first",
+    "tool": "read",
+    "arguments": {
+      "handle": "[uuid]",
+      "of": "frames",
+      "start": 2
+    },
+    "failed": false,
+    "answer": [
+      "frame 2: std::sys::backtrace::__rust_begin_short_backtrace::<fn() -> core::result::Result<(), core::io::error::Error>, core::result::Result<(), core::io::error::Error>>, [toolchain]",
+      "frame 3: std::rt::lang_start::<core::result::Result<(), core::io::error::Error>>::{closure#0}, [toolchain]",
+      "frame 4: <&dyn core::ops::function::Fn<(), Output = i32> + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe as core::ops::function::FnOnce<()>>::call_once, [toolchain]",
+      "frame 5: std::panicking::catch_unwind::do_call::<&dyn core::ops::function::Fn<(), Output = i32> + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe, i32>, [toolchain]",
+      "frame 6: std::panicking::catch_unwind::<i32, &dyn core::ops::function::Fn<(), Output = i32> + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe>, [toolchain]",
+      "frame 7: std::panic::catch_unwind::<&dyn core::ops::function::Fn<(), Output = i32> + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe, i32>, [toolchain]",
+      "frame 8: std::rt::lang_start_internal::{closure#0}, [toolchain]",
+      "frame 9: std::panicking::catch_unwind::do_call::<std::rt::lang_start_internal::{closure#0}, isize>, [toolchain]",
+      "frame 10: std::panicking::catch_unwind::<isize, std::rt::lang_start_internal::{closure#0}>, [toolchain]",
+      "frame 11: std::panic::catch_unwind::<std::rt::lang_start_internal::{closure#0}, isize>, [toolchain]",
+      "frame 12: std::rt::lang_start_internal, [toolchain]",
+      "frame 13: std::rt::lang_start::<core::result::Result<(), core::io::error::Error>>, [toolchain]",
+      "frames 14-15: external, no source"
+    ]
+  },
+  {
+    "connection": "first",
+    "tool": "session",
+    "arguments": {
+      "handle": "[uuid]",
+      "action": "restart"
+    },
+    "failed": false,
+    "answer": [
+      "session: 1",
+      "state: stopped, breakpoint, thread [thread]",
+      "frame 0: derang_fixture::main, [repo]/tests/products/ai/derang/fixtures/rust/main.rs:27",
+      "frame 1: <fn() -> core::result::Result<(), core::io::error::Error> as core::ops::function::FnOnce<()>>::call_once, [toolchain]",
+      "frame 2: std::sys::backtrace::__rust_begin_short_backtrace::<fn() -> core::result::Result<(), core::io::error::Error>, core::result::Result<(), core::io::error::Error>>, [toolchain]",
+      "frame 3: std::rt::lang_start::<core::result::Result<(), core::io::error::Error>>::{closure#0}, [toolchain]",
+      "frame 4: <&dyn core::ops::function::Fn<(), Output = i32> + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe as core::ops::function::FnOnce<()>>::call_once, [toolchain]",
+      "frames: 11 more - read {\"session\":1,\"of\":\"frames\",\"start\":5}",
+      "local names: {\"ada\", \"grace\", \"linus\"}, type &str[3], ref 1021, memory [address]",
+      "local paced: false, type bool, memory [address]",
+      "local iter: {start:1}, type core::ops::range::RangeFrom<usize>, ref 1022, memory [address]",
+      "local value: 0, type usize, memory [address]",
+      "output: [console] Console is in 'commands' mode, prefix expressions with '?'.",
+      "output: [console] Loading Rust formatters from [toolchain]",
+      "output: [console] Launching: [repo]/.artifacts/cargo/debug/derang-fixture",
+      "output: [console] Launched process [pid] from '[repo]/.artifacts/cargo/debug/derang-fixture'"
+    ]
+  },
+  {
+    "connection": "first",
+    "tool": "session",
+    "arguments": {
+      "handle": "[uuid]",
+      "action": "detach",
+      "terminate": true
+    },
+    "failed": false,
+    "answer": [
+      "session 1: detached",
+      "program: ended"
+    ]
+  },
+  {
+    "connection": "first",
+    "tool": "session",
+    "arguments": {
+      "handle": "[uuid]",
+      "action": "launch",
+      "language": "rust",
+      "program": "[repo]/.artifacts/cargo/debug/derang-fixture",
+      "args": [
+        "--help"
+      ],
+      "cwd": "[folder]",
+      "breakpoints": [
+        {
+          "file": "[repo]/tests/products/ai/derang/fixtures/rust/main.rs",
+          "statement": "let following = value + names.len();"
+        }
+      ],
+      "wait_seconds": 60
+    },
+    "failed": false,
+    "answer": [
+      "session: 2",
+      "state: exited, code 0",
+      "unhit [repo]/tests/products/ai/derang/fixtures/rust/main.rs:27: bound, Resolved locations: 1",
+      "output: [console] Console is in 'commands' mode, prefix expressions with '?'.",
+      "output: [console] Loading Rust formatters from [toolchain]",
+      "output: [console] Launching: [repo]/.artifacts/cargo/debug/derang-fixture --help",
+      "output: [console] Launched process [pid] from '[repo]/.artifacts/cargo/debug/derang-fixture'",
+      "output: Debuggee of the derang suite, counting past a stated list",
+      "output: ",
+      "output: Usage: derang-fixture [OPTIONS]",
+      "output: ",
+      "output: Options:",
+      "output:       --paced  Write the process id, then take one step per line of standard input until it ends",
+      "output:   -h, --help   Print help",
+      "output: [console] Process exited with code 0."
+    ]
+  },
+  {
+    "connection": "first",
+    "tool": "session",
+    "arguments": {
+      "handle": "[uuid]",
+      "action": "detach",
+      "terminate": true
+    },
+    "failed": false,
+    "answer": [
+      "session 2: detached",
+      "program: ended"
+    ]
+  }
+]

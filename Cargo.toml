@@ -44,6 +44,7 @@ dirs            = "7.0.0"                                                 # Per-
 interprocess    = { version = "2.4.10", features = ["tokio"] }            # Local sockets as Unix domain sockets and Windows named pipes under one name type
 libc            = "1.0.0-alpha.5"                                         # Native constants missing from higher-level process APIs
 libproc         = "0.15.0"                                                # Darwin process group membership and process information
+netstat2        = "0.11.2"                                                # TCP sockets with their states, ports, and owning processes on every platform
 nix             = { version = "0.32.0", features = ["resource", "user"] } # Account identity, home directories, and process resource usage from the operating system
 process-wrap    = { version = "11.0.0", features = ["tokio1"] }           # Child processes in groups and job objects that die with their owner
 rlimit          = "0.12.0"                                                # Open file limit raised to the per-process maximum each platform allows
@@ -102,6 +103,7 @@ apache-avro         = { version = "0.23.0", features = ["derive", "zstandard", "
 binrw               = "0.15.2"                                                                               # Binary formats read and written from one declaration
 bytes               = { version = "1.12.2", features = ["serde"] }                                           # Shared immutable byte buffers
 memchr              = "2.8.3"                                                                                # Vectorized byte search, line delimiters found without a per-byte loop
+object              = { version = "0.41.0", default-features = false, features = ["read", "std"] }           # Object file kinds and headers read from Mach-O, ELF, PE, and archive bytes
 cbor4ii             = { version = "1.2.5", features = ["serde1", "use_std"] }                                # CBOR codec
 csv                 = "1.4.0"                                                                                # CSV records decoded into and encoded from typed rows
 data-encoding       = "2.11.1"                                                                               # Base64, base32, and hex codecs
@@ -293,18 +295,19 @@ url                = { version = "2.5.9", features = ["serde"] }                
 
 # --- [REMOTE_PROCEDURE_CALLS]
 
-async-lsp           = { version = "0.2.4", features = ["tokio"] }                        # Language Server Protocol clients and servers as tower services
-buffa               = { version = "0.9.2", features = ["json"] }                         # Protobuf messages with editions, views, and canonical JSON
-buffa-types         = { version = "0.9.2", features = ["json", "jiff"] }                 # Protobuf well-known types with JSON mapping and jiff conversion
-connectrpc          = { version = "0.9.1", features = ["server", "client-tls", "axum"] } # Connect, gRPC, and gRPC-Web services and clients
-prost               = "0.14.6"                                                           # Protobuf message encoding that generated gRPC types derive
-prost-types         = "0.14.6"                                                           # Protobuf well-known types and the descriptor set gRPC reflection serves
-protovalidate-buffa = { version = "0.8.0", features = ["json"] }                         # Protovalidate rules compiled into message validation
-rmcp                = { version = "3.12.0", default-features = false }                   # MCP servers and clients over stdio, Unix sockets, child processes, and Streamable HTTP, each consumer naming its roles and transports, default `chrono` adds chrono beside jiff
-tonic               = { version = "0.14.9", features = ["gzip"] }                        # gRPC servers and clients over HTTP/2 with deadlines, streaming, and the gzip messages Connect clients send by default, `GrpcTimeout` answers CANCELLED after calling and polling its inner service
-tonic-health        = "0.14.9"                                                           # Standard `grpc.health.v1` service with a status reporter per served service
-tonic-prost         = "0.14.9"                                                           # prost codec that generated gRPC clients and servers encode messages with
-tonic-reflection    = "0.14.9"                                                           # gRPC server reflection over an encoded descriptor set, a failed request ends its stream with a status, `reflection.proto` states an `ErrorResponse`
+async-lsp           = { version = "0.2.4", features = ["tokio"] }                                                               # Language Server Protocol clients and servers as tower services
+dap-types           = { git = "https://github.com/zed-industries/dap-types", rev = "1b461b310481d01e02b2603c16d7144b926339f8" } # Debug Adapter Protocol messages generated from its schema, each request typed to its arguments and response, at the revision Zed pins
+buffa               = { version = "0.9.2", features = ["json"] }                                                                # Protobuf messages with editions, views, and canonical JSON
+buffa-types         = { version = "0.9.2", features = ["json", "jiff"] }                                                        # Protobuf well-known types with JSON mapping and jiff conversion
+connectrpc          = { version = "0.9.1", features = ["server", "client-tls", "axum"] }                                        # Connect, gRPC, and gRPC-Web services and clients
+prost               = "0.14.6"                                                                                                  # Protobuf message encoding that generated gRPC types derive
+prost-types         = "0.14.6"                                                                                                  # Protobuf well-known types and the descriptor set gRPC reflection serves
+protovalidate-buffa = { version = "0.8.0", features = ["json"] }                                                                # Protovalidate rules compiled into message validation
+rmcp                = { version = "3.12.0", default-features = false }                                                          # MCP servers and clients over stdio, Unix sockets, child processes, and Streamable HTTP, each consumer naming its roles and transports, default `chrono` adds chrono beside jiff
+tonic               = { version = "0.14.9", features = ["gzip"] }                                                               # gRPC servers and clients over HTTP/2 with deadlines, streaming, and the gzip messages Connect clients send by default, `GrpcTimeout` answers CANCELLED after calling and polling its inner service
+tonic-health        = "0.14.9"                                                                                                  # Standard `grpc.health.v1` service with a status reporter per served service
+tonic-prost         = "0.14.9"                                                                                                  # prost codec that generated gRPC clients and servers encode messages with
+tonic-reflection    = "0.14.9"                                                                                                  # gRPC server reflection over an encoded descriptor set, a failed request ends its stream with a status, `reflection.proto` states an `ErrorResponse`
 
 # --- [TRANSFER]
 

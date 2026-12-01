@@ -20,7 +20,7 @@ async fn launched_program_stops_at_a_statement_reads_evaluates_continues_and_end
         let program = scene.prepare(&fixture).await?;
         let mut agent = scene.connect("agent").await?;
         let mut transcript = Vec::new();
-        for call in [Call::launch(&fixture, &program, scene.folder()), Call::read(None), Call::evaluate("value * 10"), Call::resume(Action::Continue), Call::detach(true)] {
+        for call in [Call::launch(&fixture, &program, scene.folder(), Vec::new()), Call::read(None), Call::evaluate("value * 10"), Call::resume(Action::Continue), Call::detach(true)] {
             agent.call(&mut transcript, call).await?;
         }
         assert_transcript(scene, &format!("launch-{language}"), &transcript, &[]);
