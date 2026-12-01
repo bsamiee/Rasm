@@ -159,4 +159,3 @@ Installed apps come from an archive, which strips each binary and leaves build o
 4. `evaluate` `{"expression": "target symbols add <dSYM>", "context": "repl"}` adds the dSYM, and pending breakpoints bind
 
 Archived and exported apps carry no `get-task-allow`, so sessions take a Debug build of the same source.
-
