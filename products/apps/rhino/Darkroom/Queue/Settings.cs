@@ -41,11 +41,11 @@ internal sealed record QueueSettings(int Retries, Duration Delay, bool SampleEst
          Preferences.Setting(node, "FlamencoWorkerTag").Read)
             .Apply(static (manager, priority, scripts, tag) => (
                     Located(manager),
-                    tag.Traverse(static text => Guid.TryParse(text, out Guid id) ? Fin.Succ(id) : Fault.Of(DarkroomReason.Invalid, text)).As())
+                    tag.Traverse(static text => Guid.TryParse(text, out Guid id) ? Fin.Succ(id) : Fault.Of(DarkroomReason.WorkerTag, text)).As())
                 .Apply((located, workerTag) => new FlamencoSettings(located, priority, scripts, workerTag))
                 .As())
             .As()
             .Bind(IO.lift);
 
-    private static Fin<Uri> Located(string text) => Uri.TryCreate(text, UriKind.Absolute, out Uri? uri) ? uri : Fault.Of(DarkroomReason.Invalid, text);
+    private static Fin<Uri> Located(string text) => Uri.TryCreate(text, UriKind.Absolute, out Uri? uri) ? uri : Fault.Of(DarkroomReason.Address, text);
 }

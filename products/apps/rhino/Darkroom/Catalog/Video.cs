@@ -32,7 +32,7 @@ internal sealed partial class VideoStandard {
 [ValidationError<Fault<DarkroomReason>>]
 internal sealed partial class ScanLines {
     static partial void ValidateFactoryArguments(ref Fault<DarkroomReason>? validationError, ref int value) =>
-        validationError = value >= 1 ? null : Fault.Of(DarkroomReason.Invalid, value);
+        validationError = value >= 1 ? null : Fault.Of(DarkroomReason.LineCount, value);
 }
 
 internal sealed record CrtDisplay(

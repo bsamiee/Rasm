@@ -66,7 +66,7 @@ internal sealed record QueueJob(int RhinoVersion, string Copy, Seq<QueueJob.Entr
     internal IO<RenderBatch> Batch(RhinoDoc doc) =>
         from settings in use(RenderSettingsSources.Snapshot(doc))
         from entries in IO.lift(Entries.Map(static (entry, index) => (Entry: entry, Index: index))
-            .Traverse(held => Planned(held.Entry, settings).MapFail(error => Fault.Of(DarkroomReason.Invalid, "render queue job entry", held.Index, error)))
+            .Traverse(held => Planned(held.Entry, settings).MapFail(error => Fault.Of(DarkroomReason.Unplanned, held.Entry.Queued.Label, held.Index, error)))
             .As()
             .Bind(static entries => Conversions.Unique(entries, static entry => entry.Key)))
         from batch in RenderBatch.Placed(doc, entries, overwrite: true)

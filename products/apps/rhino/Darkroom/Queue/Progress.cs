@@ -126,7 +126,7 @@ internal static partial class SafeNativeMethods {
     internal static Fin<long> PeakResident() {
         Span<long> usage = stackalloc long[18];
         (int status, long peak) = (getrusage(0, usage), usage[4]);
-        return Fault.Unless(status is 0, DarkroomReason.Failed, Marshal.GetLastPInvokeError()).Map(_ => peak);
+        return Fault.Unless(status is 0, DarkroomReason.SystemCall, (nameof(getrusage), Marshal.GetLastPInvokeError())).Map(_ => peak);
     }
 }
 
@@ -295,9 +295,9 @@ internal static partial class QueueRuns {
         from framing in ChainScene.Sourced(scope.Doc, rendered.Padded, entry.Frames.Named(frame).Map(static number => Duration.FromSeconds((int)number / 24d)))
         from launched in Documents.RunScript(scope.Doc, $"_-{RenderCommand}", echo: false, display: None)
         from heard in scope.Heard.ValueIO
-        let lost = Fault.Of(DarkroomReason.Unsaved, frame)
+        let lost = Fault.Of(DarkroomReason.Unsaved, (entry.Queued.Label, frame))
         from ended in IO.lift(heard.Ended.ToFin(lost).Bind(result => Results.Ended(result).MapFail(error => Stopping(error) ? error : lost + error)))
-        from succeeded in IO.lift(Fault.Unless(heard.Succeeded.ForAll(static held => held), DarkroomReason.Unrenderable, frame))
+        from succeeded in IO.lift(Fault.Unless(heard.Succeeded.ForAll(static held => held), DarkroomReason.Unrendered, (entry.Queued.Label, frame)))
         from began in IO.lift(heard.Began.ToFin(lost))
         from saved in IO.lift(heard.Saved.ToFin(lost))
         from metadata in SaveSource.Metadata(scope.Doc, scope.Context.Clock)

@@ -170,5 +170,5 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
         select new PixelFrame(default, padded, padded, block => pixels.Span.CopyTo(block));
 
     private Fin<PixelExtent> Padded(int width, int height) =>
-        Fault.Unless(width == Frame.Padded.Width && height == Frame.Padded.Height, DarkroomReason.Invalid, (width, height)).Map(_ => Frame.Padded);
+        Fault.Unless(width == Frame.Padded.Width && height == Frame.Padded.Height, DarkroomReason.Padded, (width, height)).Map(_ => Frame.Padded);
 }

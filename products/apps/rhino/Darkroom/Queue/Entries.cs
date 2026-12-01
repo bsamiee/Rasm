@@ -117,13 +117,13 @@ internal sealed record QueuePlan {
     // --- [PLANS]
 
     public static Fin<QueuePlan> Of(OutputBook book, Option<string> saved, RenderSettings settings, Seq<QueuedEntry> entries) =>
-        from location in (book.Folder.Of(saved), book.Stem.Of(saved), toSeq(book.Targets).Traverse(static target => Fault.Unless(target.FileFormat.Depths.Exists(depth => depth == target.ColorDepth), DarkroomReason.Invalid, (target.FileFormat.Key, target.ColorDepth.Key))).As())
+        from location in (book.Folder.Of(saved), book.Stem.Of(saved), toSeq(book.Targets).Traverse(static target => Fault.Unless(target.FileFormat.Depths.Exists(depth => depth == target.ColorDepth), DarkroomReason.ColorDepth, (target.FileFormat.Key, target.ColorDepth.Key))).As())
             .Apply(static (folder, stem, _) => (Folder: folder, Stem: stem)).As()
         from planned in entries.Map(static (entry, index) => (Entry: entry, Index: index)).Traverse(held =>
                 (held.Entry.View.Traverse(NamePart.Validated).As(), FrameSpan.Of(held.Entry.Sun))
                     .Apply((scope, frames) => new QueueEntry<Unit>(held.Entry, settings, location.Folder, location.Stem, book.Overwrite, frames, book.Names(scope.ToSeq())))
                     .As()
-                    .MapFail(error => Fault.Of(DarkroomReason.Invalid, held.Entry.Label, held.Index, error)))
+                    .MapFail(error => Fault.Of(DarkroomReason.Unplanned, held.Entry.Label, held.Index, error)))
             .As()
         from unique in Conversions.Unique(planned, static entry => entry.Key)
         select new QueuePlan(book, unique);

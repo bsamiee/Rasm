@@ -16,9 +16,9 @@ namespace Darkroom.Catalog;
 internal sealed partial class FlareAnchor {
     public static readonly FlareAnchor Frame = new("frame", [], static (position, _, context) => Some(new AnchorTerms { Position = context.Extent.Point(position) }));
     public static readonly FlareAnchor Sun = new("sun", [GuideRole.Depth], static (_, _, context) =>
-        context.Lights.ToFin(Fault.Of(DarkroomReason.Lights, "Sun flare anchor")).Map(lights => lights.Sun.Bind(direction => Projected(context, new Vector4(direction, 0f)))));
+        context.Lights.ToFin(Fault.Of(DarkroomReason.Lights, Sun)).Map(lights => lights.Sun.Bind(direction => Projected(context, new Vector4(direction, 0f)))));
     public static readonly FlareAnchor Light = new("light", [GuideRole.Depth], static (_, light, context) =>
-        light.Traverse(target => context.Lights.ToFin(Fault.Of(DarkroomReason.Lights, target)).Map(lights =>
+        light.Traverse(target => context.Lights.ToFin(Fault.Of(DarkroomReason.Lights, (Light, target))).Map(lights =>
             lights.Points.Find(target).Map(static point => new Vector4(point, 1f)) | lights.Directions.Find(target).Map(static direction => new Vector4(direction, 0f)))).As()
         .Map(located => located.Flatten().Bind(target => Projected(context, target))));
 

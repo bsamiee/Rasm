@@ -83,7 +83,7 @@ internal sealed partial class NoticeSender : IDisposable {
             using HttpResponseMessage response = await client.PostAsync(server, content, environment.Token).ConfigureAwait(false);
             return response.StatusCode is HttpStatusCode.OK ? Fin.Succ(unit) : Fault.Of(DarkroomReason.Refused, (server, response.StatusCode));
         }).Bind(IO.lift)
-        | @catch(static error => error.HasException<HttpRequestException>(), error => IO.fail<Unit>(Fault.Of(DarkroomReason.Failed, server, inner: error)))
+        | @catch(static error => error.HasException<HttpRequestException>(), error => IO.fail<Unit>(Fault.Of(DarkroomReason.Request, server, inner: error)))
         | @catch(static error => error.Is(Errors.Cancelled), static error => cancelToken.Bind(token => IO.fail<Unit>(token.IsCancellationRequested ? error : Errors.TimedOut)));
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Title}: {Description}")]

@@ -43,11 +43,11 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
     // --- [READS]
 
     private static Seq<Error> Entered(RhinoDoc doc, Seq<NamedEntry> named, QueueEntry<Unit> entry, int index) =>
-        (Held(doc, named, entry.Queued) ? [] : Seq<Error>(Fault.Of(DarkroomReason.Unviewed, entry.Queued.Source, index)))
+        (Held(doc, named, entry.Queued) ? [] : Seq<Error>(Fault.Of(DarkroomReason.Unviewed, entry.Queued.Label, index)))
         + (entry.Queued.Overscan is 0d || entry.Queued.Source is RenderSettings.RenderingSources.ActiveViewport
             ? []
-            : Seq<Error>(Fault.Of(DarkroomReason.Overscan, entry.Queued.Source, index)))
-        + entry.Rendered.Match(Succ: static _ => Seq<Error>(), Fail: error => Seq<Error>(Fault.Of(DarkroomReason.Unrenderable, "entry", index, error)));
+            : Seq<Error>(Fault.Of(DarkroomReason.Overscan, entry.Queued.Label, index)))
+        + entry.Rendered.Match(Succ: static _ => Seq<Error>(), Fail: error => Seq<Error>(Fault.Of(DarkroomReason.Unsized, entry.Queued.Label, index, error)));
 
     private static bool Held(RhinoDoc doc, Seq<NamedEntry> named, QueuedEntry entry) =>
         entry.Source switch {
@@ -81,25 +81,25 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
         QueueTarget target, QueuePlan plan, RhinoDoc doc, Seq<NamedEntry> named, DocumentStatistics statistics, LinkClosure links, bool prompts,
         Option<Seq<RenderWindow.StandardChannels>> channels, Option<RunState> run, Host host, Disk disk, Textures textures) =>
         new(
-            (plan.Entries.IsEmpty ? Seq<Error>(Fault.Of(DarkroomReason.Empty, "render queue")) : [])
+            (plan.Entries.IsEmpty ? Seq<Error>(Fault.Of(DarkroomReason.Empty, doc.Name)) : [])
             + plan.Entries.Map((entry, index) => Entered(doc, named, entry, index)).Flatten()
             + disk.Output.Match(Succ: static held => held.ToSeq().Bind(static volume => volume.Refusals(None)), Fail: static error => Seq(error))
             + links.Broken.Choose(static broken => Stored(broken.Link.Target).Map<Error>(file => Fault.Of(DarkroomReason.Unreadable, (broken.Link.Name, file), inner: broken.Error)))
             + (target.RendersHere
-                ? (host.Installed ? [] : Seq<Error>(Fault.Of(DarkroomReason.Missing, host.Renderer)))
-                    + (host.AutoSaved ? [] : Seq<Error>(Fault.Of(DarkroomReason.Off, "automatic saving of finished renderings")))
+                ? (host.Installed ? [] : Seq<Error>(Fault.Of(DarkroomReason.Renderer, host.Renderer)))
+                    + (host.AutoSaved ? [] : Seq<Error>(Fault.Of(DarkroomReason.Off, nameof(SupportOptions.AutoSaveRenderings))))
                 : [])
             + run.Bind(static state => state.Free.Match(Succ: static _ => Option<Error>.None, Fail: Some)).ToSeq()
             + (target.Quits ? host.Untitled.Map<Error>(static serial => Fault.Of(DarkroomReason.Edited, serial)) : [])
-            + (target.Package.IsSome && prompts ? Seq<Error>(Fault.Of(DarkroomReason.Unattended, "prompting linked block updates")) : [])
+            + (target.Package.IsSome && prompts ? Seq<Error>(Fault.Of(DarkroomReason.Unattended, LinkedInstanceDefinitionUpdateStyle.Prompt)) : [])
             + disk.Package.ToSeq().Bind(volume => volume.Match(Succ: held => held.Refusals(statistics.FileLength), Fail: static error => Seq(error))),
             links.Stale.Choose(static link => Stored(link.Target).Map<Error>(file => Fault.Of(DarkroomReason.Stale, (link.Name, file))))
             + links.Graph.Condensed.Cycles.Map<Error>(static files => Fault.Of(DarkroomReason.Cyclic, files.Choose(Stored)))
             + links.Mismatched.Choose(static row => Stored(row.Link.Target).Map<Error>(file =>
                 Fault.Of(DarkroomReason.Units, (row.Link.Name, row.Link.Units, file, row.FileUnits))))
-            + textures.Absent.Map<Error>(static path => Fault.Of(DarkroomReason.Missing, $"texture {path}"))
+            + textures.Absent.Map<Error>(static path => Fault.Of(DarkroomReason.Texture, path))
             + (target.RendersHere
-                ? (host.SafeMode && host.Renderer == host.RhinoRender ? Seq<Error>(Fault.Of(DarkroomReason.Cpu, "Rhino Render in safe mode")) : [])
+                ? (host.SafeMode && host.Renderer == host.RhinoRender ? Seq<Error>(Fault.Of(DarkroomReason.Cpu, nameof(Cycles))) : [])
                 : (textures.Unpacked + toSeq(links.Graph.Edges).Choose(static link => Stored(link.Target))).Distinct().Map<Error>(static path => Fault.Of(DarkroomReason.Uncopied, path))),
             toMap(plan.Entries.Map((entry, index) => from frame in entry.Rendered.ToOption() from components in channels select (index, QueueEstimate.Memory(statistics, frame.Padded, components))).Somes()));
 

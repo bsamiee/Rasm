@@ -35,7 +35,7 @@ internal sealed partial class Hold {
 
     static partial void ValidateFactoryArguments(ref Fault<DarkroomReason>? validationError, ref Duration value) =>
         validationError = value >= Shortest && value <= Longest ? null
-            : Fault.Of(DarkroomReason.Invalid, value);
+            : Fault.Of(DarkroomReason.HoldRange, value);
 }
 
 internal sealed record Timing(Duration Clock, float Pace) {

@@ -243,10 +243,10 @@ internal static class FormationTables {
     public static LutSpace AgXLog { get; } = LutSpace.AgX(Lattice("luminance_compensation_bt2020.cube"));
 
     public static Lut3D Lattice(string resource) =>
-        (Table((resource, LutFormat.Cube)).Steps is [ColorTransform.Cube cube] ? Fin.Succ(cube.Lattice) : Fault.Of(DarkroomReason.Invalid, resource)).ThrowIfFail();
+        (Table((resource, LutFormat.Cube)).Steps is [ColorTransform.Cube cube] ? Fin.Succ(cube.Lattice) : Fault.Of(DarkroomReason.TableShape, resource)).ThrowIfFail();
 
     public static Lut1D Curve(string resource) =>
-        (Table((resource, LutFormat.Spi1d)).Steps is [ColorTransform.ChannelCurve curve] ? Fin.Succ(curve.Table) : Fault.Of(DarkroomReason.Invalid, resource)).ThrowIfFail();
+        (Table((resource, LutFormat.Spi1d)).Steps is [ColorTransform.ChannelCurve curve] ? Fin.Succ(curve.Table) : Fault.Of(DarkroomReason.TableShape, resource)).ThrowIfFail();
 
     private static Fin<Stream> Embedded(string resource) =>
         Optional(typeof(FormationTables).Assembly.GetManifestResourceStream(resource)).ToFin(Fault.Of(DarkroomReason.Missing, resource));

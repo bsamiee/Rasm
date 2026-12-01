@@ -86,9 +86,9 @@ internal sealed partial class TargetFile {
         from beauty in source.Linear
         from channels in source.Channels(target.Position)
         from position in IO.lift(target.Position
-            ? (channels.Find(static held => held.Channel == SavedChannel.Distance).ToFin(Fault.Of(DarkroomReason.Missing, nameof(SavedChannel.Distance))),
-               source.Scene.Camera.ToFin(Fault.Of(DarkroomReason.Missing, "scene camera")),
-               source.Scene.Meters.ToFin(Fault.Of(DarkroomReason.Missing, "scene meters")))
+            ? (channels.Find(static held => held.Channel == SavedChannel.Distance).ToFin(Fault.Of(DarkroomReason.Missing, SavedChannel.Distance)),
+               source.Scene.Camera.ToFin(Fault.Of(DarkroomReason.Missing, nameof(ChainScene.Camera))),
+               source.Scene.Meters.ToFin(Fault.Of(DarkroomReason.Missing, nameof(ChainScene.Meters))))
                 .Apply((distance, camera, meters) => Seq(reader.Naming.Position(GuideRole.Depth.Measured(distance.Channel.Plane(distance.Frame), distance.Frame.Size, meters), camera)))
                 .As()
             : Seq<ExrLayer<PixelPass>>())

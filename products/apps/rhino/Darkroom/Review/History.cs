@@ -64,7 +64,7 @@ internal static class RenderHistory {
 
     public static IO<Rendering> Annotated(Rendering rendering, Option<string> note) =>
         (from entered in use(IO.liftAsync(static environment => Recording.EnterAsync(environment.Token)))
-         from state in IO.lift(rendering.State.ToFin(Fault.Of(DarkroomReason.Missing, rendering.Image.FileName)))
+         from state in IO.lift(rendering.State.ToFin(Fault.Of(DarkroomReason.Unrecorded, rendering.Image.FileName)))
          from recorded in Recorded(rendering, state with { Note = note })
          select recorded).Bracket();
 
