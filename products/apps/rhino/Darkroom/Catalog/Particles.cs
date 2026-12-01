@@ -121,10 +121,11 @@ internal sealed record ParticleField(
               from order in SortOrder.Keyed.Validated(0, descending: true)
               let motes = new PixelPass.Sorted(
                   new PixelPass.Kernel(
-                      new PixelKernel<MoteField>(new MoteField { Particles = particles, Width = (uint)context.Extent.Width, Height = (uint)context.Extent.Height }), [lattice], extent),
+                      new PixelKernel<MoteField>(new MoteField { Particles = particles, Width = (uint)context.Extent.Width, Height = (uint)context.Extent.Height }) { Taps = lattices.Count },
+                      [lattice], extent),
                   order)
-              select Some(state.Layer.Over(input,
-                  new PixelPass.Kernel(new PixelKernel<ParticleLayer>(new ParticleLayer { Particles = particles }), [motes, lattice, table, rule, quadrature], context.Extent)));
+              let layer = new PixelKernel<ParticleLayer>(new ParticleLayer { Particles = particles }) { Taps = (long)extent.Width * (context.Integration.Order + 1) }
+              select Some(state.Layer.Over(input, new PixelPass.Kernel(layer, [motes, lattice, table, rule, quadrature], context.Extent)));
 
     private ParticleTerms Terms(PassContext context) =>
         new() {

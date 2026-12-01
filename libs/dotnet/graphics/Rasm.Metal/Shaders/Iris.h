@@ -16,6 +16,7 @@ typedef struct IrisTerms {
 typedef struct BokehGatherTerms {
     IrisTerms Iris;
     float Fringe;
+    float Cap;
 } BokehGatherTerms;
 
 typedef struct SpreadBokehTerms {

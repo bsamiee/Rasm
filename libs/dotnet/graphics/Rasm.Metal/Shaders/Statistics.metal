@@ -95,7 +95,9 @@ auto count(const metal::texture2d<float, metal::access::read> bins, const uint b
 [[kernel]] void palette_labels(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                                metal::texture2d<float, metal::access::read> colors [[texture(1)]],
                                metal::texture2d<float, metal::access::read> means [[texture(2)]],
-                               const uint2 position [[thread_position_in_grid]]) {
+                               constant GridOrigin& origin [[buffer(1)]],
+                               const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     const float4 color = colors.read(position);
     float nearest = INFINITY;
     float label = -1.0f;

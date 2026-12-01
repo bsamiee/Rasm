@@ -48,11 +48,19 @@ internal static class Images {
 
         // --- [ENCODING]
 
-        internal IO<Unit> Dispatch<T>(T values, MPSImage destination, Seq<MPSImage> inputs) where T : unmanaged => scope.Dispatch(Calls.Kernel(new PixelKernel<T>(values)), destination, inputs);
+        internal IO<Unit> Dispatch<T>(T values, MPSImage destination, Seq<MPSImage> inputs, long taps = 1L) where T : unmanaged =>
+            scope.Dispatch(Calls.Kernel(new PixelKernel<T>(values) { Taps = taps }), destination, inputs);
 
-        internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination) =>
+        internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long taps = 1L) =>
             IO.lift(() => {
-                kernel.EncodeToCommandBuffer(scope.Buffer, source, destination);
+                Seq<MTLRegion> regions = CommandSegments.Regions(destination.Width, destination.Height, taps, new MTLSize(1, 1, 1));
+                MPSOffset offset = kernel.Offset;
+                foreach (MTLRegion region in regions) {
+                    ignore(scope.Buffer.Spent(region.Size.Width * region.Size.Height * taps));
+                    if (regions.Count > 1)
+                        (kernel.ClipRect, kernel.Offset) = (region, new MPSOffset { X = offset.X + region.Origin.X, Y = offset.Y + region.Origin.Y, Z = offset.Z });
+                    kernel.EncodeToCommandBuffer(scope.Buffer, source, destination);
+                }
                 return unit;
             });
 

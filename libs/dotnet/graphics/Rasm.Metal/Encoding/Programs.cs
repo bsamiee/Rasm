@@ -77,7 +77,9 @@ public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
         };
 }
 
-public sealed record Call(Assembly Library, string Function, Terms Terms);
+public sealed record Call(Assembly Library, string Function, Terms Terms) {
+    public long Taps { get; init; } = 1L;
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -314,7 +316,7 @@ public static class Calls {
 
     // --- [KERNELS]
 
-    internal static Call Kernel(PixelKernel kernel) => new(kernel.Library, kernel.Entry, new Terms([.. kernel.Parameters.Span], []));
+    internal static Call Kernel(PixelKernel kernel) => new(kernel.Library, kernel.Entry, new Terms([.. kernel.Parameters.Span], [])) { Taps = kernel.Taps };
 
     // --- [QUANTIZATION]
 
@@ -339,11 +341,13 @@ public static class Calls {
                     .Map(map => Terms.Of(bind => new PaletteTerms { Strength = palette.Strength, Dither = Thresholded(map, bind) }).Called(Named(palette, map))),
                 Right: diffusion => Some(Terms.Of(bind => new PaletteTerms { Strength = palette.Strength, Dither = Diffused(diffusion, bind) }).Called(Named(palette, diffusion))));
 
+    private const long JpegGenerationTaps = 576L;
+
     public static Call Jpeg(QuantizationScheme.Jpeg jpeg) =>
         Terms.Of(new JpegTerms {
             Quality = jpeg.Codec.Quality, Color = jpeg.Codec.Color.Code, Generations = jpeg.Generations, HasCoded = jpeg.Coded.IsSome.Flag,
             Width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), Height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
-        }).Called(Named(jpeg));
+        }).Called(Named(jpeg)) with { Taps = JpegGenerationTaps * long.Max(jpeg.Generations, 1) };
 
     // --- [COMPOSITING]
 
@@ -362,7 +366,7 @@ public static class Calls {
                     lightness: static (keyed, lightness) => keyed with { Luminance = lightness.Working.Luminance },
                     luminance: static (keyed, luminance) => keyed with { Luminance = luminance.Working.Luminance, Levels = new Vector2(luminance.Levels.Low, luminance.Levels.High) },
                     clipping: static (keyed, clipping) => keyed with { Levels = new Vector2(clipping.Levels.Low, clipping.Levels.High) }))))
-            .Called(Named(composited));
+            .Called(Named(composited)) with { Taps = 1L + composited.Compositing.Masks.Count };
 
     // --- [WARPING]
 
@@ -370,7 +374,21 @@ public static class Calls {
         warped.Samples.Fold(
                 Terms.Of(new WarpedTerms { Samples = (uint)warped.Samples.Count }),
                 static (terms, sample) => terms.Record(Mapped(Terms.Of(new WarpSampleTerms { Gains = sample.Gains }), sample.Map)))
-            .Called(Named(warped));
+            .Called(Named(warped)) with { Taps = warped.Samples.Fold(0L, static (taps, sample) => taps + Taps(sample.Map) + Window(sample.Map.Sampling)) };
+
+    private static long Taps(CoordinateMap map) =>
+        map.Switch(
+            stMap: static _ => 4L,
+            offsets: static offsets => Window(offsets.Sampling),
+            gradient: static gradient => (gradient.Plane.IsSome ? 9L : 8L) * Window(gradient.Sampling),
+            composed: static composed => Taps(composed.First) + Taps(composed.Second),
+            planar: static _ => 1L,
+            reprojection: static _ => 1L,
+            displacement: static displacement => displacement.Field is Displacement.Wave wave ? long.Max(wave.Count, 1) : 1L,
+            polar: static _ => 1L,
+            shaken: static _ => 1L);
+
+    private static long Window(Sampling sampling) => long.Max(1L, 4L * sampling.Reach * sampling.Reach);
 
     private static Terms Mapped(Terms terms, CoordinateMap map) =>
         map.Switch((Terms: terms, Map: new MapTerms { Kind = map.Code, Sampling = map.Sampling.Code, Across = map.Wrap.Across.Code, Down = map.Wrap.Down.Code, Reach = map.Sampling.Reach }),
@@ -429,9 +447,13 @@ public static class Calls {
                 Tile = bind(new Table.Pass(tiled.Tile)), Frame = tiled.Frame, HasSeed = tiled.Seed.IsSome.Flag, Seed = tiled.Seed.Map(static seed => seed.Terms).IfNone(new SeedTerms()),
             }).Called(Named(tiled)),
             spectral: static _ => None,
-            distance: static distance => Fielded(Postfix(distance.Field, distance.Frame), static program => Terms.Of(program)).Called(Named(distance)),
-            focus: static focus => Fielded(Postfix(focus.Region, focus.Frame),
-                program => Terms.Of(new FocusTerms { Program = program, Feather = focus.Feather, Power = focus.Power, Cap = focus.Cap })).Called(Named(focus)),
+            distance: static distance => Postfix(distance.Field, distance.Frame) switch {
+                var steps => Fielded(steps, static program => Terms.Of(program)).Called(Named(distance)) with { Taps = steps.Count },
+            },
+            focus: static focus => Postfix(focus.Region, focus.Frame) switch {
+                var steps => Fielded(steps, program => Terms.Of(new FocusTerms { Program = program, Feather = focus.Feather, Power = focus.Power, Cap = focus.Cap }))
+                    .Called(Named(focus)) with { Taps = steps.Count },
+            },
             spread: static spread => spread.Function.Switch<ProceduralField.Spread, Option<Call>>(spread,
                 veiling: static (_, _) => None,
                 diffraction: static (_, _) => None,

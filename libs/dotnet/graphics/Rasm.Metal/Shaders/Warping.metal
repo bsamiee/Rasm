@@ -8,7 +8,9 @@
 [[kernel]] void warped(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                        metal::texture2d<float, metal::access::read> input [[texture(1)]],
                        const device WarpedTerms& terms [[buffer(0)]],
-                       const uint2 position [[thread_position_in_grid]]) {
+                       constant GridOrigin& origin [[buffer(1)]],
+                       const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     const float2 size = float2(input.get_width(), input.get_height());
     float4 sum = float4(0.0f);
     float4 total = float4(0.0f);

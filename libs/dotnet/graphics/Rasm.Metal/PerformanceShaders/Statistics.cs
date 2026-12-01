@@ -282,7 +282,7 @@ internal static class Statistics {
          from levelled in target.Scope.Dispatch(Luminance(region, None), levels, [target.Source])
          from picked in target.Scope.Execute(new LevelPicks(target.Extent, count), [colors, levels], [seeds])
          from clustered in CoreImage.Filters.Cluster(target.Scope, colors, target.Extent, seeds, count, means)
-         from labelled in target.Scope.Dispatch(new PaletteLabels(), labels, [colors, means])
+         from labelled in target.Scope.Dispatch(new PaletteLabels(), labels, [colors, means], count)
          from gathered in target.Scope.Execute(new ClusterMoments(target.Extent, count), [colors, labels], [target.Destination])
          select gathered).Bracket();
 

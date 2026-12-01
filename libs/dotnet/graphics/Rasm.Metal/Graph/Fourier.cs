@@ -160,9 +160,13 @@ internal static class Fourier {
                 }).Called(Calls.Named(diffraction, diffraction.Pupil)),
                 pupil, [])
             from transformed in scope.Execute(new PupilEnergy(side), [pupil], [energy])
-            from drawn in scope.Dispatch(Lines(new SpreadBlock { Width = extent.Width, Height = extent.Height }).Called(Calls.Named(default(DiffractionLines))), swept, [energy])
+            from drawn in scope.Dispatch(
+                Lines(new SpreadBlock { Width = extent.Width, Height = extent.Height }).Called(Calls.Named(default(DiffractionLines))) with {
+                    Taps = (long)extent.Width * ((extent.Height + strip.Height - 1) / strip.Height),
+                },
+                swept, [energy])
             from summed in scope.Encode(new MPSImageReduceColumnSum(scope.Device), swept, sums)
-            from spread in Blocked(scope, extent, destination, block => Lines(block).Called(Calls.Named(diffraction)), [energy, sums])
+            from spread in Blocked(scope, extent, destination, block => Lines(block).Called(Calls.Named(diffraction)) with { Taps = rows.Count }, [energy, sums])
             select spread).Bracket();
     }
 

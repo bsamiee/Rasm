@@ -46,5 +46,5 @@ public static class Bokeh {
         Gathered(input, iris, fringe, new PixelPass.Generated(extent, new ProceduralField.Focus(region, frame, feather, power, cap)), cap, 0d);
 
     private static Fin<PixelPass> Gathered(PixelPass input, Iris iris, double fringe, PixelPass radius, double cap, double smoothing) =>
-        Gaussian.Taps(cap * iris.Reach).Map(PixelPass (_) => new PixelPass.Filtered(input, new ImageFilter.BokehGather(iris, fringe, radius, smoothing)));
+        Gaussian.Taps(cap * iris.Reach).Map(PixelPass (_) => new PixelPass.Filtered(input, new ImageFilter.BokehGather(iris, fringe, radius, smoothing, cap)));
 }

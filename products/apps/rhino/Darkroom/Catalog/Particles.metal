@@ -161,7 +161,9 @@ inline auto mote_near(
 [[kernel]] void mote_field(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                            metal::texture2d<float, metal::access::read> lattices [[texture(1)]],
                            constant MoteField& terms [[buffer(0)]],
-                           const uint2 position [[thread_position_in_grid]]) {
+                           constant GridOrigin& origin [[buffer(1)]],
+                           const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     const float2 middle = float2(terms.Width, terms.Height) / 2.0f;
     const float side = float(metal::min(terms.Width, terms.Height));
     const Placed placed = mote_placed(lattices, position.x);
@@ -184,7 +186,9 @@ inline auto mote_near(
                                metal::texture2d<float, metal::access::read> rule [[texture(4)]],
                                metal::texture2d<float, metal::access::read> quadrature [[texture(5)]],
                                constant ParticleLayer& terms [[buffer(0)]],
-                               const uint2 position [[thread_position_in_grid]]) {
+                               constant GridOrigin& origin [[buffer(1)]],
+                               const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     constant ParticleTerms& particles = terms.Particles;
     const float2 middle = float2(output.get_width(), output.get_height()) / 2.0f;
     const float side = float(metal::min(output.get_width(), output.get_height()));

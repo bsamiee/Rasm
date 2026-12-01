@@ -157,7 +157,7 @@ internal sealed record AnalogVideo(
                 Bounce = (float)Bounce.Pixels(context.Extent),
                 Lines = Lines,
                 Seed = new HashSeed(Seed, Shot(context), Stream).Terms,
-            }),
+            }) { Taps = taps.Length },
             [table], context.Extent)
         select input.Through(new CoordinateMap.Composed(
             new CoordinateMap.Composed(

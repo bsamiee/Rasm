@@ -182,10 +182,12 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
                              Read radii [[texture(2)]],
                              Read extremes [[texture(3)]],
                              constant BokehGatherTerms& terms [[buffer(0)]],
-                             const uint2 position [[thread_position_in_grid]]) {
+                             constant GridOrigin& origin [[buffer(1)]],
+                             const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     const float own = metal::abs(radii.read(position).r);
     const float near = metal::max(0.0f, -extremes.read(uint2(0, 0)).r);
-    const int2 reach = int2(metal::ceil(metal::max(own, near) * terms.Iris.Circumradius * float2(1.0f / terms.Iris.Squeeze, 1.0f)));
+    const int2 reach = int2(metal::ceil(metal::min(metal::max(own, near), terms.Cap) * terms.Iris.Circumradius * float2(1.0f / terms.Iris.Squeeze, 1.0f)));
     float4 sum = float4(0.0f);
     float4 total = float4(0.0f);
     for (int down = -reach.y; down <= reach.y; ++down) {
@@ -251,8 +253,13 @@ bloom_merge(Write output [[texture(0)]], Read fine [[texture(1)]], Read coarse [
     output.write(float4(metal::dot(across, across), metal::dot(across, down), metal::dot(down, down), 0.0f), position);
 }
 
-[[kernel]] void kuwahara_sectors(
-    Write output [[texture(0)]], Read source [[texture(1)]], Read structure [[texture(2)]], constant KuwaharaSectorsTerms& terms [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void kuwahara_sectors(Write output [[texture(0)]],
+                                 Read source [[texture(1)]],
+                                 Read structure [[texture(2)]],
+                                 constant KuwaharaSectorsTerms& terms [[buffer(0)]],
+                                 constant GridOrigin& origin [[buffer(1)]],
+                                 const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     const float overlap = 2.0f / terms.Radius;
     metal::array<float4, 8> sums;
     metal::array<float4, 8> squares;
@@ -461,7 +468,12 @@ outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claim
     output.write(float4(sign * iris_mass(terms.Iris, float(terms.Side) / (2.0f * terms.Iris.Circumradius), 0.0f, float4(corner, corner + 1.0f), terms.Rule)), position);
 }
 
-[[kernel]] void diffraction_lines(Write output [[texture(0)]], Read half [[texture(1)]], const device DiffractionLines& terms [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void diffraction_lines(Write output [[texture(0)]],
+                                  Read half [[texture(1)]],
+                                  const device DiffractionLines& terms [[buffer(0)]],
+                                  constant GridOrigin& origin [[buffer(1)]],
+                                  const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     float sum = 0.0f;
     for (int down = int(position.y); down < terms.Block.Height; down += int(output.get_height())) {
         for (int across = 0; across < terms.Block.Width; ++across) {
@@ -471,8 +483,13 @@ outline_claim(Write output [[texture(0)]], Read marks [[texture(1)]], Read claim
     output.write(float4(sum), position);
 }
 
-[[kernel]] void
-diffraction(Write output [[texture(0)]], Read half [[texture(1)]], Read sums [[texture(2)]], const device DiffractionLines& terms [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void diffraction(Write output [[texture(0)]],
+                            Read half [[texture(1)]],
+                            Read sums [[texture(2)]],
+                            const device DiffractionLines& terms [[buffer(0)]],
+                            constant GridOrigin& origin [[buffer(1)]],
+                            const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     const int2 at = int2(position) + int2(terms.Block.Left, terms.Block.Top);
     const int2 size = int2(terms.Block.Width, terms.Block.Height);
     float3 sum = float3(0.0f);

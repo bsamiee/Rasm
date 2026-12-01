@@ -51,6 +51,11 @@ typedef struct StepHeader {
     uint32_t Reserved[3];
 } StepHeader;
 
+typedef struct GridOrigin {
+    uint32_t X;
+    uint32_t Y;
+} GridOrigin;
+
 #ifdef __METAL_VERSION__
 template <typename T>
 struct Optional {
@@ -68,6 +73,8 @@ static_assert(sizeof(StepHeader) == 16, "a record starts on the alignment of eve
 inline auto transform(const packed_float4x4 matrix) -> metal::float4x4 { return metal::float4x4(float4(matrix.Rows[0]), float4(matrix.Rows[1]), float4(matrix.Rows[2]), float4(matrix.Rows[3])); }
 
 inline auto transform(const packed_float3x2 matrix) -> metal::float3x2 { return metal::float3x2(float2(matrix.Rows[0]), float2(matrix.Rows[1]), float2(matrix.Rows[2])); }
+
+inline auto grid_position(const uint2 within, constant GridOrigin& origin) -> uint2 { return within + uint2(origin.X, origin.Y); }
 
 template <typename Terms>
 inline auto terms_of(const device uchar* const record) -> const device Terms& {

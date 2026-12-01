@@ -35,7 +35,7 @@ internal static class Filters {
              reduced: reduced => Reduce(scope, input, extent, int.Clamp(reduced.Colors.IfNone(QuantizerConstants.MaxColors), QuantizerConstants.MinColors, QuantizerConstants.MaxColors)),
              mapped: mapped => scope.Image(mapped.Lights))
          from written in dither.Match(
-             Some: call => scope.Dispatch(call, destination, [input, entries]),
+             Some: call => scope.Dispatch(call with { Taps = (long)entries.Width * (long)entries.Height }, destination, [input, entries]),
              None: () => Nearest(scope, input, entries, destination))
          select written).Bracket();
 
@@ -81,7 +81,7 @@ internal static class Filters {
         from settled in toSeq(Enumerable.Range(0, ClusterPasses)).Fold(IO.pure((MPSImage)seeds), (prior, _) =>
             from current in prior
             from next in scope.Scratch(moments)
-            from labelled in scope.Dispatch(new PaletteLabels(), labels, [colors, current])
+            from labelled in scope.Dispatch(new PaletteLabels(), labels, [colors, current], count)
             from gathered in scope.Execute(new ClusterMoments(extent, count), [colors, labels], [next])
             select (MPSImage)next)
         from copied in scope.Copy(settled, means, new Rectangle(0, 0, count, 1), Point.Empty)

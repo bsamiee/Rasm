@@ -116,7 +116,9 @@ inline auto ray_marched(constant RayMarch& terms, const metal::texture2d<float, 
                             metal::texture2d<float, metal::access::read> table [[texture(1)]],
                             metal::texture2d<float, metal::access::read> visibility [[texture(2)]],
                             constant FlareTerms& terms [[buffer(0)]],
-                            const uint2 position [[thread_position_in_grid]]) {
+                            constant GridOrigin& origin [[buffer(1)]],
+                            const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     const Optional<Projected> source = anchor_point(terms.Anchor);
     const float side = float(metal::min(output.get_width(), output.get_height()));
     const metal::float3x2 frame = transform(terms.Frame);
@@ -153,7 +155,9 @@ inline auto ray_marched(constant RayMarch& terms, const metal::texture2d<float, 
                           metal::texture2d<float, metal::access::read> light [[texture(1)]],
                           metal::texture2d<float, metal::access::read> tint [[texture(2)]],
                           constant RayMarch& terms [[buffer(0)]],
-                          const uint2 position [[thread_position_in_grid]]) {
+                          constant GridOrigin& origin [[buffer(1)]],
+                          const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     const Optional<Projected> source = anchor_point(terms.Anchor);
     const float2 point = float2(position) + 0.5f;
     const float offset = terms.Jitter == 0.0f ? 0.0f : uniforms(int4(int2(position), 0, 0), seeded(terms.Seed)).x;

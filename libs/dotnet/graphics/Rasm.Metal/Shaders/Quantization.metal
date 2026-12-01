@@ -346,7 +346,9 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
                                 metal::texture2d<float, metal::access::read> input [[texture(1)]],
                                 metal::texture2d<float, metal::access::read> entries [[texture(2)]],
                                 const device PaletteTerms& terms [[buffer(0)]],
-                                const uint2 position [[thread_position_in_grid]]) {
+                                constant GridOrigin& origin [[buffer(1)]],
+                                const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     const float4 color = unassociated(input.read(position));
     const float lift = color.a > 0.0f ? palette_spread(entries) * terms.Strength * ordered_threshold(terms.Dither.Thresholds, position) : 0.0f;
     output.write(associated(float4(nearest_entry(entries, color.rgb + lift), color.a)), position);
@@ -356,7 +358,9 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
                                     metal::texture2d<float, metal::access::read> input [[texture(1)]],
                                     metal::texture2d<float, metal::access::read> entries [[texture(2)]],
                                     const device PaletteTerms& terms [[buffer(0)]],
-                                    const uint2 position [[thread_position_in_grid]]) {
+                                    constant GridOrigin& origin [[buffer(1)]],
+                                    const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     const float4 color = unassociated(input.read(position));
     const float3 lift = color.a > 0.0f ? palette_spread(entries) * terms.Strength * (white_draws(position).rgb - 0.5f) : float3(0.0f);
     output.write(associated(float4(nearest_entry(entries, color.rgb + lift), color.a)), position);
@@ -366,7 +370,9 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
                                    metal::texture2d<float, metal::access::read> input [[texture(1)]],
                                    metal::texture2d<float, metal::access::read> entries [[texture(2)]],
                                    const device PaletteTerms& terms [[buffer(0)]],
-                                   const uint2 position [[thread_position_in_grid]]) {
+                                   constant GridOrigin& origin [[buffer(1)]],
+                                   const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     const float4 color = unassociated(input.read(position));
     const float3 lift = color.a > 0.0f ? palette_spread(entries) * terms.Strength * (blue_draws(terms.Dither.Thresholds, position).rgb - 0.5f) : float3(0.0f);
     output.write(associated(float4(nearest_entry(entries, color.rgb + lift), color.a)), position);
@@ -387,17 +393,19 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
 [[kernel]] void jpeg(metal::texture2d<float, metal::access::write> output [[texture(0)]],
                      metal::texture2d<float, metal::access::read> input [[texture(1)]],
                      const device JpegTerms& terms [[buffer(0)]],
-                     const uint2 position [[thread_position_in_grid]],
+                     constant GridOrigin& origin [[buffer(1)]],
+                     const uint2 within [[thread_position_in_grid]],
                      const uint2 local [[thread_position_in_threadgroup]],
                      const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float basis[64];
     threadgroup float pixels[4][jpeg_samples];
     threadgroup float planes[4][jpeg_samples];
     threadgroup float spectra[4][jpeg_samples];
+    const uint2 position = grid_position(within, origin);
     const uint2 frame = uint2(output.get_width(), output.get_height());
     const uint2 coded = terms.HasCoded != 0u ? uint2(terms.Width, terms.Height) : frame;
-    const uint2 origin = position - local;
-    const uint2 lanes = metal::min(size, frame - origin);
+    const uint2 group = position - local;
+    const uint2 lanes = metal::min(size, frame - group);
     const uint threads = lanes.x * lanes.y;
     const uint lane = local.y * lanes.x + local.x;
     const JpegLayout layout = jpeg_layout(terms.Color);
@@ -405,8 +413,8 @@ inline void jpeg_generation(threadgroup float (&pixels)[4][jpeg_samples],
     const float2 reach = float2(resize_scale(coded.x, frame.x), resize_scale(coded.y, frame.y));
     const auto center = [&](const uint2 at) { return float2(resize_center(at.x, coded.x, frame.x), resize_center(at.y, coded.y, frame.y)); };
     const int4 taps = resize_taps(center(position), reach);
-    const int2 low = metal::clamp(resize_taps(center(origin), reach).xy, int2(0), int2(coded) - 1);
-    const int2 high = metal::clamp(resize_taps(center(origin + lanes - 1u), reach).zw, int2(0), int2(coded) - 1);
+    const int2 low = metal::clamp(resize_taps(center(group), reach).xy, int2(0), int2(coded) - 1);
+    const int2 high = metal::clamp(resize_taps(center(group + lanes - 1u), reach).zw, int2(0), int2(coded) - 1);
     const uint2 first = uint2(low) / layout.Mcu;
     const uint2 last = uint2(high) / layout.Mcu;
     for (uint at = lane; at < 64u; at += threads) {

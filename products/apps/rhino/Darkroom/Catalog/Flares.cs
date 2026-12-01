@@ -94,7 +94,7 @@ internal sealed record LensFlare(
         from ghosts in RampLight.Of(GhostColors, context.Working)
         from table in RampLight.Table([.. hotspot.Samples, .. starburst.Samples, .. bar.Samples, .. ring.Samples, .. ghosts.Samples], context)
         from visibility in depth.Match(Some: guide => Seen(anchor, guide, context), None: static () => KernelTables.Data([new Vector4(1f, 0f, 0f, 1f)]))
-        select Layer.Over(input, new PixelPass.Kernel(new PixelKernel<FlareTerms>(Terms(anchor, context)), [table, visibility], context.Extent));
+        select Layer.Over(input, new PixelPass.Kernel(new PixelKernel<FlareTerms>(Terms(anchor, context)) { Taps = Ghosts.IsSome ? 1L + int.Max(GhostCount, 0) : 1L }, [table, visibility], context.Extent));
 
     private Fin<PixelPass> Seen(AnchorTerms anchor, PixelPass depth, PassContext context) =>
         (float)HotspotSize.Pixels(context.Extent) switch {
@@ -161,16 +161,18 @@ internal sealed record LightRays(
             select spread).As()).Map(static staged => staged.Flatten());
 
     private PixelPass Marched(PixelPass light, PixelPass tint, AnchorTerms anchor, Option<PixelPass> depth, PassContext context) =>
-        new PixelPass.Kernel(
-            new PixelKernel<RayMarch>(new RayMarch {
-                Anchor = anchor,
-                Seed = new HashSeed(Seed, BitConverter.SingleToUInt32Bits((float)Timing.At(context).TotalSeconds), Stream).Terms,
-                Reach = float.Truncate(Size * context.Extent.ShortSide),
-                Jitter = Jitter,
-                Gain = float.Exp2(Layer.Exposure),
-            }),
-            [depth.Match(
-                Some: guide => new PixelPass.Kernel(new PixelKernel<RayOcclusion>(new RayOcclusion { Anchor = anchor }), [light, guide], context.Extent),
-                None: () => light), tint],
-            context.Extent);
+        float.Truncate(Size * context.Extent.ShortSide) switch {
+            var reach => new PixelPass.Kernel(
+                new PixelKernel<RayMarch>(new RayMarch {
+                    Anchor = anchor,
+                    Seed = new HashSeed(Seed, BitConverter.SingleToUInt32Bits((float)Timing.At(context).TotalSeconds), Stream).Terms,
+                    Reach = reach,
+                    Jitter = Jitter,
+                    Gain = float.Exp2(Layer.Exposure),
+                }) { Taps = (long)reach + 1L },
+                [depth.Match(
+                    Some: guide => new PixelPass.Kernel(new PixelKernel<RayOcclusion>(new RayOcclusion { Anchor = anchor }), [light, guide], context.Extent),
+                    None: () => light), tint],
+                context.Extent),
+        };
 }

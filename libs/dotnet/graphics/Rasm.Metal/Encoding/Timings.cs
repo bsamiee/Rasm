@@ -18,6 +18,7 @@ internal sealed record Anchor(ulong Gpu, DateTimeOffset Wall, ActivityContext Pa
 
 internal sealed class Timings {
     private const ulong CounterErrorValue = ulong.MaxValue;
+    private const nuint CounterDontSample = nuint.MaxValue;
 
     private readonly IMTLDevice device;
     private readonly Option<IMTLCounterSet> timestamps;
@@ -44,11 +45,19 @@ internal sealed class Timings {
         private Seq<Stage> recorded = [];
         private volatile bool abandoned;
         private Option<(IMTLCounterSampleBuffer Samples, nuint Used)> open;
+        private Option<(IMTLCounterSampleBuffer Samples, nuint Start)> spanning;
 
-        internal IMTLComputeCommandEncoder Pass(IMTLCommandBuffer buffer, string name, Option<UInt128> node) =>
-            Sampled().Match(
-                Some: held => Recorded(new Stage(name, node, Some(held)), Boundary(buffer, held.Samples, held.Start)),
-                None: () => Recorded(new Stage(name, node, None), buffer.ComputeCommandEncoder));
+        internal IMTLComputeCommandEncoder Pass(IMTLCommandBuffer buffer, string name, Option<UInt128> node, bool opens, bool closes) {
+            Option<(IMTLCounterSampleBuffer Samples, nuint Start)> held = opens ? Sampled() : spanning;
+            spanning = closes ? None : held;
+            if (opens)
+                recorded = recorded.Add(new Stage(name, node, held));
+            return opens || closes
+                ? held.Match(
+                    Some: pair => Boundary(buffer, pair.Samples, opens ? pair.Start : CounterDontSample, closes ? pair.Start + 1 : CounterDontSample),
+                    None: () => buffer.ComputeCommandEncoder)
+                : buffer.ComputeCommandEncoder;
+        }
 
         internal Unit Staged(IMTLCommandBuffer buffer, int node) =>
             ignore(from shared in signal
@@ -72,11 +81,6 @@ internal sealed class Timings {
             return error;
         }
 
-        private IMTLComputeCommandEncoder Recorded(Stage stage, IMTLComputeCommandEncoder encoder) {
-            recorded = recorded.Add(stage);
-            return encoder;
-        }
-
         private Option<(IMTLCounterSampleBuffer Samples, nuint Start)> Sampled() {
             Option<(IMTLCounterSampleBuffer Samples, nuint Used)> current = open.Filter(static held => held.Used + 2 <= held.Samples.SampleCount) || Opened();
             open = current.Map(static held => (held.Samples, held.Used + 2));
@@ -88,12 +92,12 @@ internal sealed class Timings {
                     new MTLCounterSampleBufferDescriptor { CounterSet = set, SampleCount = (nuint)(2 * stages), StorageMode = MTLStorageMode.Shared }, out NSError? _)))
                 .Map(static samples => (samples, (nuint)0));
 
-        private static IMTLComputeCommandEncoder Boundary(IMTLCommandBuffer buffer, IMTLCounterSampleBuffer samples, nuint start) {
+        private static IMTLComputeCommandEncoder Boundary(IMTLCommandBuffer buffer, IMTLCounterSampleBuffer samples, nuint start, nuint end) {
             MTLComputePassDescriptor pass = MTLComputePassDescriptor.Create();
             MTLComputePassSampleBufferAttachmentDescriptor attachment = pass.SampleBufferAttachments[0];
             attachment.SampleBuffer = samples;
             attachment.StartOfEncoderSampleIndex = start;
-            attachment.EndOfEncoderSampleIndex = start + 1;
+            attachment.EndOfEncoderSampleIndex = end;
             return buffer.CreateComputeCommandEncoder(pass);
         }
 

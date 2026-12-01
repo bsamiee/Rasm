@@ -28,7 +28,7 @@ public abstract partial record ImageFilter {
     public sealed record NormalScores : ImageFilter;
     public sealed record Bloom(int Levels) : ImageFilter;
     public sealed record Ghosts(float Sigma, int Iterations, float Modulation) : ImageFilter;
-    public sealed record BokehGather(Iris Iris, double Fringe, PixelPass Radius, double Smoothing) : ImageFilter;
+    public sealed record BokehGather(Iris Iris, double Fringe, PixelPass Radius, double Smoothing, double Cap) : ImageFilter;
     public sealed record LocalTone(float Highlights, float Shadows, float Detail, double Cell, double Surround, Gamut Working) : ImageFilter;
     public sealed record KuwaharaQuadrants(double Radius) : ImageFilter;
     public sealed record KuwaharaSectors(double Radius, double Uniformity, float Sharpness, float Eccentricity) : ImageFilter;

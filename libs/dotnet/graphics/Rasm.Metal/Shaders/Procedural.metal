@@ -31,12 +31,20 @@ inline auto glass_height(const SurfaceTerms surface, const float2 extent, const 
     output.write(bilinear(terms.Tile, transform(terms.Frame) * float3(float2(position) + 0.5f, 1.0f) + offset, WrapModeCodePeriodic, WrapModeCodePeriodic), position);
 }
 
-[[kernel]] void distance(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device FieldProgramTerms& program [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void distance(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+                         const device FieldProgramTerms& program [[buffer(0)]],
+                         constant GridOrigin& origin [[buffer(1)]],
+                         const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     const FieldSample field = field_sample(records_after(program), program, float2(position));
     output.write(float4(field.Distance, field.Width, 0.0f, 1.0f), position);
 }
 
-[[kernel]] void focus(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device FocusTerms& terms [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void focus(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+                      const device FocusTerms& terms [[buffer(0)]],
+                      constant GridOrigin& origin [[buffer(1)]],
+                      const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     const float reach = metal::clamp(field_sample(records_after(terms), terms.Program, float2(position) + 0.5f).Distance / terms.Feather, 0.0f, 1.0f);
     output.write(float4(float3(terms.Cap * metal::pow(reach, float(terms.Power))), 1.0f), position);
 }

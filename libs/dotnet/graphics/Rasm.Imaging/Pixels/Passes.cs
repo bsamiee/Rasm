@@ -44,6 +44,7 @@ public abstract record PixelKernel {
     public abstract string Entry { get; }
     public abstract Assembly Library { get; }
     public abstract ReadOnlyMemory<byte> Parameters { get; }
+    public long Taps { get; init; } = 1L;
 }
 
 public sealed record PixelKernel<TParameters> : PixelKernel where TParameters : unmanaged {
@@ -55,10 +56,11 @@ public sealed record PixelKernel<TParameters> : PixelKernel where TParameters : 
     public override Assembly Library => typeof(TParameters).Assembly;
     public override ReadOnlyMemory<byte> Parameters { get; }
 
-    public bool Equals([NotNullWhen(true)] PixelKernel<TParameters>? other) => other is not null && Parameters.Span.SequenceEqual(other.Parameters.Span);
+    public bool Equals([NotNullWhen(true)] PixelKernel<TParameters>? other) => other is not null && Taps == other.Taps && Parameters.Span.SequenceEqual(other.Parameters.Span);
 
     public override int GetHashCode() {
         HashCode hash = new();
+        hash.Add(Taps);
         hash.AddBytes(Parameters.Span);
         return hash.ToHashCode();
     }

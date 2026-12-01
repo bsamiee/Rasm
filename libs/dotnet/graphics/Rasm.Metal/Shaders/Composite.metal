@@ -102,7 +102,9 @@ auto weight(const device CompositedTerms& terms, const float4 backdrop, const ui
                            metal::texture2d<float, metal::access::read> backdrop [[texture(1)]],
                            metal::texture2d<float, metal::access::read> layer [[texture(2)]],
                            const device CompositedTerms& terms [[buffer(0)]],
-                           const uint2 position [[thread_position_in_grid]]) {
+                           constant GridOrigin& origin [[buffer(1)]],
+                           const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
     const float4 under = backdrop.read(position);
     const bool covered = position.x < layer.get_width() && position.y < layer.get_height();
     const float4 over = covered ? layer.read(position) : float4(0.0f);
