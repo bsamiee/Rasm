@@ -1,3 +1,4 @@
+using System.Globalization;
 using Rasm.Rhino.Display;
 using Rasm.Rhino.UI;
 using Rasm.Rhino.UI.Numeric;
@@ -30,27 +31,33 @@ public static class Fields {
     // --- [NUMBERS]
 
     public static PanelField Bar(Parameter value) =>
+        Gauge(value, cell => new PartInput.Hold(new Motion.Translate(value, Screen, Axes.X) { Spans = [(0d, cell.Width)] }));
+
+    public static PanelField Meter(Parameter value) => Gauge(value, static _ => new PartInput.Passive());
+
+    public static PanelField Stepper<T>(WidgetState<T> state, string caption, Measure<double> measure, Func<T, double> get, Func<T, double, Fin<T>> set) =>
+        (Value: state.Parameter(caption, measure, get, set), Range: measure.Components[0].Range) switch {
+            var (value, range) => new PanelField.Drawn(cell =>
+                Step(cell, 0d, "−", state.Press(held => set(held, range.Stepped(get(held), -1d))))
+                + new Part(cell.Outline(cell.Height, cell.Width - cell.Height)) {
+                    Role = WidgetRole.Track, Step = Some<Parameter>(value),
+                    Input = new PartInput.Hold(new Motion.Translate(value, Screen, Axes.X) { Spans = [(cell.Height, cell.Width - cell.Height)] }),
+                }
+                + new Part(new Primitive.Label(value, Middle(cell, cell.Height, cell.Width - cell.Height))) { Role = WidgetRole.Caption }
+                + Step(cell, cell.Width - cell.Height, "+", state.Press(held => set(held, range.Stepped(get(held), 1d))))),
+        };
+
+    public static Seq<PanelRow> Components(Parameter value, int columns) =>
+        toSeq(Enumerable.Range(0, value.Measure.Components.Count).Chunk(columns)).Map(row => new PanelRow(toSeq(row).Map(at => Bar(value.Slice(at, 1)))));
+
+    private static PanelField.Drawn Gauge(Parameter value, Func<CellSize, PartInput> input) =>
         new PanelField.Drawn(cell =>
-            new Part(cell.Outline(0d, cell.Width)) {
-                Role = WidgetRole.Track,
-                Input = new PartInput.Hold(new Motion.Translate(value, Screen, Axes.X) { Spans = [(0d, cell.Width)] }),
-            }
+            new Part(cell.Outline(0d, cell.Width)) { Role = WidgetRole.Track, Input = input(cell) }
             + new Part(cell.Outline(0d, cell.Width * Fraction(value))) { Role = WidgetRole.Span }
             + new Part(new Primitive.Label(value, Middle(cell, 0d, cell.Width))) { Role = WidgetRole.Caption });
 
-    public static PanelField Range(Parameter span) =>
-        new PanelField.Drawn(cell => (Low: span.Slice(0, 1), High: span.Slice(1, 1)) switch {
-            var (low, high) =>
-                new Part(cell.Outline(0d, cell.Width)) { Role = WidgetRole.Track }
-                + new Part(cell.Outline(cell.Width * Fraction(low), cell.Width * Fraction(high))) { Role = WidgetRole.Span }
-                + Grip(cell, new Drag(new Motion.Translate(low, Screen, Axes.X) { Spans = [(0d, cell.Width)] }) { Limits = [(low.Measure.Components[0].Range.Low, span[1])] })
-                + Grip(cell, new Drag(new Motion.Translate(high, Screen, Axes.X) { Spans = [(0d, cell.Width)] }) { Limits = [(span[0], high.Measure.Components[0].Range.High)] }),
-        });
-
-    public static PanelField Pad(Parameter at) =>
-        new PanelField.Drawn(cell => new Motion.Translate(at, Screen, Axes.XY) { Spans = [(0d, cell.Width), (cell.Height, 0d)] } switch {
-            var moved => new Part(cell.Outline(0d, cell.Width)) { Role = WidgetRole.Track, Input = new PartInput.Hold(moved) } + Handles.Grip(moved),
-        });
+    private static Part Step(CellSize cell, Scalar at, Reading caption, StateEdit run) =>
+        new(cell.Outline(at, at + cell.Height), new Primitive.Label(caption, Middle(cell, at, at + cell.Height))) { Role = WidgetRole.Button, Input = new PartInput.Press(run) };
 
     // --- [ANGLES]
 
@@ -112,6 +119,14 @@ public static class Fields {
             },
         };
 
+    public static PanelRow Search<T, A>(WidgetState<T> state, string caption, Seq<A> items, Func<A, string> label, Func<T, string> filter, Func<T, string, Fin<T>> filtered, Func<T, A> get, Func<T, A, Fin<T>> set)
+        where A : notnull =>
+        (Query: filter(state.Value), Chosen: get(state.Value)) switch {
+            var (query, chosen) => new(
+                new PanelField.Entry(query, state.Entry(filtered)) { Placeholder = Some(caption) },
+                new PanelField.List(state.Parameter(caption, Measures.Choice(items.Filter(item => item.Equals(chosen) || label(item).Contains(query, StringComparison.OrdinalIgnoreCase)), label), get, set))),
+        };
+
     private static Seq<(double Value, Reading Label)> Choices(Parameter choice) =>
         choice.Measure.Components[0] switch {
             { Format: ValueFormat.Item { Labels: var labels } } => labels.Map(static (label, index) => ((double)index, (Reading)label)),
@@ -132,6 +147,42 @@ public static class Fields {
             state is 0 ? Seq<Primitive>()
             : state == count - 1 ? Seq<Primitive>(new Primitive.Path(new Place(cell.Height * 0.25d, cell.Height * 0.5d, 0d), new Place(cell.Height * 0.45d, cell.Height * 0.7d, 0d), new Place(cell.Height * 0.75d, cell.Height * 0.3d, 0d)))
             : Seq<Primitive>(new Primitive.Path(new Place(cell.Height * 0.25d, cell.Height * 0.5d, 0d), new Place(cell.Height * 0.75d, cell.Height * 0.5d, 0d))));
+
+    // --- [DATES]
+
+    public static PanelRow Date<T>(WidgetState<T> state, string caption, CultureInfo culture, Func<T, DateOnly> get, Func<T, DateOnly, Fin<T>> set) =>
+        new(
+            new PanelField.List(state.Parameter($"{caption} day", Measures.Choice(toSeq(Enumerable.Range(1, 31)), day => day.ToString(culture)),
+                held => get(held).Day, (held, day) => set(held, Dated(get(held).Year, get(held).Month, day)))),
+            new PanelField.List(state.Parameter($"{caption} month", Measures.Choice(toSeq(Enumerable.Range(1, 12)), culture.DateTimeFormat.GetAbbreviatedMonthName),
+                held => get(held).Month, (held, month) => set(held, Dated(get(held).Year, month, get(held).Day)))),
+            Stepper(state, $"{caption} year", Measures.Number(new NumberRange(1d, 9999d) { Step = 1d, Decimals = 0 }, new ValueFormat.Number()),
+                held => get(held).Year, (held, year) => set(held, Dated((int)year, get(held).Month, get(held).Day))));
+
+    private static DateOnly Dated(int year, int month, int day) => new(year, month, int.Min(day, DateTime.DaysInMonth(year, month)));
+
+    // --- [GROUPS]
+
+    public static Seq<PanelRow> Accordion(Parameter open, Reading caption, Seq<PanelRow> body) =>
+        new PanelRow(new PanelField.Drawn(cell => Choices(open) switch {
+            var states => Grouped(states.Map((state, index) =>
+                new Part(cell.Outline(0d, cell.Width), Chevron(cell, index), new Primitive.Label(caption, new Place(cell.Height, cell.Height * 0.5d, 0d)) { Horizontal = TextHorizontalAlignment.Left }) {
+                    Role = WidgetRole.Button, Input = new PartInput.Choose(open, states[(index + 1) % states.Count].Value), Shown = Some(open[0].Is(state.Value)),
+                })),
+        })).Cons(
+                body.Map(row => row with { Shown = Some(row.Shown.Map(shown => shown * open[0].Is(1d)).IfNone(open[0].Is(1d))) }));
+
+    public static Seq<PanelRow> Table<T, R>(
+        WidgetState<T> state, Seq<(string Caption, Func<R, IComparable> Key, Func<WidgetState<R>, PanelField> Cell)> columns,
+        Func<T, Seq<R>> get, Func<T, Seq<R>, Fin<T>> set, Func<T, int> sorted, Func<T, int, Fin<T>> sort) =>
+        new PanelRow(Segments(state.Parameter("Sort", Measures.Choice(toSeq(Enumerable.Range(0, columns.Count)), index => columns[index].Caption), sorted, sort))).Cons(
+            toSeq(state.Items(get, set).Zip(get(state.Value)).OrderBy(row => columns[sorted(state.Value)].Key(row.Second)))
+                .Map(row => new PanelRow(columns.Map(column => column.Cell(row.First)))));
+
+    private static Primitive.Path Chevron(CellSize cell, int open) =>
+        open is 0
+            ? new(new Place(cell.Height * 0.35d, cell.Height * 0.25d, 0d), new Place(cell.Height * 0.6d, cell.Height * 0.5d, 0d), new Place(cell.Height * 0.35d, cell.Height * 0.75d, 0d))
+            : new(new Place(cell.Height * 0.25d, cell.Height * 0.35d, 0d), new Place(cell.Height * 0.5d, cell.Height * 0.6d, 0d), new Place(cell.Height * 0.75d, cell.Height * 0.35d, 0d));
 
     // --- [ACTIONS]
 
@@ -177,12 +228,35 @@ public static class Fields {
                     : None)
                 .Fold(Widget.Empty, static (held, next) => held + next));
 
+    private const int Hues = 24;
+
+    public static PanelField Wheel(Parameter<Unicolour> color) =>
+        new PanelField.Drawn(cell => (Center: new Place(cell.Height * 0.5d, cell.Height * 0.5d, 0d), Outer: cell.Height * 0.5d, Left: cell.Height + Inset) switch {
+            var (center, outer, left) => (Hue: new Motion.Turn(color.Slice(0, 1), Screen) { Origin = Some(center) },
+                                          Field: new Motion.Translate(color.Slice(1, 2), Screen, Axes.XY) { Spans = [(left, cell.Width), (cell.Height, 0d)] }) switch {
+                                              var (hue, field) =>
+                                                  toSeq(Enumerable.Range(0, Hues)).Map(at => (Widget)new Part(new Primitive.Sector(Screen, outer * 0.75d, outer, at * Math.Tau / Hues, (at + 1) * Math.Tau / Hues) { Origin = Some(center) }) {
+                                                      Role = WidgetRole.Track, Look = new WidgetLook { Fill = Some<WidgetPaint>(new WidgetPaint.Hsv((at + 0.5d) * Math.Tau / Hues, 1d, 1d, 1d)) }, Input = new PartInput.Hold(hue),
+                                                  }).Fold(Widget.Empty, static (held, next) => held + next)
+                                                  + new Part(new Primitive.Path(new Place(center.X + (outer * 0.875d), center.Y, 0d))) { Role = WidgetRole.Handle, Motions = [hue], Input = new PartInput.Hold(hue) }
+                                                  + new Part(cell.Outline(left, cell.Width) with {
+                                                      Fill = new Gradient(new Place(left, 0d, 0d), new Place(cell.Width, 0d, 0d), GradientType.Linear,
+                                                          Seq(new GradientStop(0d, new WidgetPaint.Hsv(color[0], 0d, 1d, 1d)), new GradientStop(1d, new WidgetPaint.Hsv(color[0], 1d, 1d, 1d)))),
+                                                  }) { Role = WidgetRole.Track, Input = new PartInput.Hold(field) }
+                                                  + new Part(cell.Outline(left, cell.Width) with {
+                                                      Fill = new Gradient(new Place(left, cell.Height, 0d), new Place(left, 0d, 0d), GradientType.Linear,
+                                                          Seq(new GradientStop(0d, new WidgetPaint.Hsv(0d, 0d, 0d, 1d)), new GradientStop(1d, new WidgetPaint.Hsv(0d, 0d, 0d, 0d)))),
+                                                  }) { Role = WidgetRole.Span }
+                                                  + Handles.Grip(field),
+                                          },
+        });
+
     // --- [PLOTS]
 
     private static readonly WidgetSheet Compact = new(HashMap(((WidgetRole.TickLabel, Option<uint>.None), new WidgetLook { FontSize = Some<Scalar>(9d) })));
 
     public static PanelField Curve(Seq<Parameter> points) =>
-        new PanelField.Drawn(cell => ((Low: new Place(Inset, cell.Height - Inset, 0d), Wide: new Place(cell.Width - Inset, cell.Height - Inset, 0d), High: new Place(Inset, Inset, 0d)) switch {
+        new PanelField.Drawn(cell => (Area(cell) switch {
             var (low, wide, high) => points.Map((point, index) =>
                     Handles.Grip(new Motion.Translate(point, Screen, Axes.XY) { Spans = [(low.X, wide.X), (low.Y, high.Y)] }) with {
                         Look = index is 0 || index == points.Count - 1 ? Handles.Square with { Fill = Some<WidgetPaint>(WidgetSheet.Ink) } : Handles.Dot,
@@ -199,8 +273,28 @@ public static class Fields {
                     },
         }).Styled(Compact));
 
+    public static PanelField Histogram(Seq<double> counts) =>
+        new PanelField.Drawn(cell => (Width: cell.Width / int.Max(counts.Count, 1), Peak: counts.Fold(double.Epsilon, static (most, count) => Math.Max(most, count))) switch {
+            var (width, peak) => counts.Map((count, index) => (Widget)new Part(new Primitive.Path(
+                    new Place(width * index, cell.Height, 0d), new Place(width * (index + 1), cell.Height, 0d),
+                    new Place(width * (index + 1), cell.Height * (1d - (count / peak)), 0d), new Place(width * index, cell.Height * (1d - (count / peak)), 0d)) { Closed = true }) { Role = WidgetRole.Span })
+                .Fold(Widget.Empty, static (held, next) => held + next),
+        });
+
+    public static PanelField Plot(Seq<double> values, MeasureComponent across, MeasureComponent along) =>
+        new PanelField.Drawn(cell => (Area(cell) switch {
+            var (low, wide, high) =>
+                (Widget)new Part(new Primitive.Samples(values, (low.X, wide.X), (low.Y, high.Y))) { Role = WidgetRole.Line }
+                + Edge(new Primitive.Path(low, wide), across, RulerSide.Left)
+                + Edge(new Primitive.Path(low, high), along, RulerSide.Right),
+        }).Styled(Compact));
+
     public static PanelField Spark(Seq<double> values) =>
         new PanelField.Drawn(cell => new Part(new Primitive.Samples(values, (0d, cell.Width), (cell.Height, 0d))) { Role = WidgetRole.Line });
+
+    private static (Place Low, Place Wide, Place High) Area(CellSize cell) =>
+        (new Place(Inset, cell.Height - Inset, 0d), new Place(cell.Width - Inset, cell.Height - Inset, 0d), new Place(Inset, Inset, 0d));
+
 
     private static Part Edge(Primitive.Path along, MeasureComponent component, RulerSide side) =>
         new(new Primitive.Ruler(new Rail(along, component.Visible.T0, component.Visible.T1) { Scale = component.Range.Scale }, component.Format is ValueFormat.Angle { Display: var display }
