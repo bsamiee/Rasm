@@ -31,6 +31,8 @@ public sealed record NumberRange(double Low, double High) {
     private const double Divisions = 100d;
 
     public Option<double> Step { get; init; }
+    public Option<double> Origin { get; init; }
+    public Option<double> Rest { get; init; }
     public Option<int> Decimals { get; init; }
     public Option<string> Suffix { get; init; }
     public NumberScale Scale { get; init; } = NumberScale.Linear;
@@ -44,7 +46,9 @@ public sealed record NumberRange(double Low, double High) {
 
     public double Snapped(double value) =>
         Clamped(Step.Match(
-            Some: step => Low + (Math.Round((value - Low) / step, MidpointRounding.ToEven) * step),
+            Some: step => Origin.IfNone(Low) switch {
+                var origin => origin + (Math.Round((value - origin) / step, MidpointRounding.ToEven) * step),
+            },
             None: () => Scale.Value(this, Math.Round(Scale.Fraction(this, value) * Divisions, MidpointRounding.ToEven) / Divisions)));
 
     internal void Applied(NumericUpDownWithUnitParsing field) {

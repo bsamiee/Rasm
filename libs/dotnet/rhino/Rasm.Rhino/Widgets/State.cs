@@ -1,0 +1,69 @@
+using Rasm.Rhino.Document.Units;
+
+namespace Rasm.Rhino.Widgets;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+internal readonly record struct EditArgument(string Text, Option<Guid> Object, Point3d At);
+
+public readonly record struct StateEdit {
+    internal uint Index { get; init; }
+}
+
+public sealed class WidgetState<T> {
+
+    // --- [STATE]
+
+    private readonly Func<Measure, Action<T, Span<double>>, Func<T, ReadOnlySpan<double>, Fin<T>>, uint> declare;
+    private readonly Func<Func<T, EditArgument, IO<T>>, StateEdit> edit;
+
+    internal WidgetState(
+        T value,
+        UnitsAndTolerances tolerances,
+        bool held,
+        Option<Error> refused,
+        Func<Measure, Action<T, Span<double>>, Func<T, ReadOnlySpan<double>, Fin<T>>, uint> declare,
+        Func<Func<T, EditArgument, IO<T>>, StateEdit> edit) =>
+        (Value, Tolerances, Held, Refused, this.declare, this.edit) = (value, tolerances, held, refused, declare, edit);
+
+    public T Value { get; }
+
+    public UnitsAndTolerances Tolerances { get; }
+
+    public bool Held { get; }
+
+    public Option<Error> Refused { get; }
+
+    // --- [DECLARATIONS]
+
+    public Parameter<A> Parameter<A>(string caption, Measure<A> measure, Func<T, A> get, Func<T, A, Fin<T>> set) =>
+        new(measure, declare(measure, (state, values) => measure.Write(get(state), values), (state, values) => set(state, measure.Read(values))), caption);
+
+    public StateEdit Press(Func<T, Fin<T>> set) => edit((state, _) => IO.lift(set(state)));
+
+    public StateEdit Run(Func<T, IO<T>> run) => edit((state, _) => run(state));
+
+    public StateEdit Entry(Func<T, string, Fin<T>> set) => edit((state, given) => IO.lift(set(state, given.Text)));
+
+    public StateEdit Dropped(Func<T, Option<Guid>, Point3d, IO<T>> run) => edit((state, given) => run(state, given.Object, given.At));
+
+    // --- [COMPOSITION]
+
+    public WidgetState<A> Zoom<A>(Func<T, A> get, Func<T, A, Fin<T>> set) => Zoomed(get(Value), get, set);
+
+    public Seq<WidgetState<A>> Items<A>(Func<T, Seq<A>> get, Func<T, Seq<A>, Fin<T>> set) =>
+        get(Value).Map((item, index) => Zoomed(
+            item,
+            state => get(state)[index],
+            (state, changed) => get(state) switch {
+                var items => set(state, items.Take(index) + changed + items.Skip(index + 1)),
+            }));
+
+    public Option<WidgetState<A>> Maybe<A>(Func<T, Option<A>> get, Func<T, Option<A>, Fin<T>> set) =>
+        get(Value).Map(item => Zoomed(item, state => get(state).IfNone(item), (state, changed) => set(state, Some(changed))));
+
+    private WidgetState<A> Zoomed<A>(A value, Func<T, A> get, Func<T, A, Fin<T>> set) =>
+        new(value, Tolerances, Held, Refused,
+            (measure, read, change) => declare(measure, (state, values) => read(get(state), values), (state, values) => change(get(state), values).Bind(part => set(state, part))),
+            run => edit((state, given) => run(get(state), given).Bind(part => IO.lift(set(state, part)))));
+}

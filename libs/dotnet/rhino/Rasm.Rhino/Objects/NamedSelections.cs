@@ -59,15 +59,7 @@ public static class NamedSelections {
 
     private const char Quote = '"';
 
-    private static HostEvent<Option<uint>> Refreshed { get; } = new(
-        $"{Documents.Arrived.Label} | {Collection}",
-        static deliver =>
-            from scope in IO.env
-            from watches in IO.lift(static () => Ref(HashMap<uint, Owned<Unit>>()))
-            from arrived in Documents.Arrived.Attach(serial => Products.Replace(watches, serial, Watched(serial, deliver)).Scoped(scope))
-            from closed in Subscriptions.On<DocumentEventArgs>(static h => RhinoDoc.CloseDocument += h, static h => RhinoDoc.CloseDocument -= h)
-                .Attach(args => Products.Clear(watches, args.DocumentSerialNumber).Scoped(scope))
-            select unit);
+    private static HostEvent<Option<uint>> Refreshed { get; } = new($"{Documents.Arrived.Label} | {Collection}", static deliver => Documents.Following(doc => Watched(doc, deliver)));
 
     // --- [ROWS]
 
@@ -197,13 +189,12 @@ public static class NamedSelections {
     internal static IO<Seq<NamedSelection>> Named(RhinoDoc doc, string name) =>
         NamedSelection.Read(doc).Map(rows => rows.Filter(row => Table.Comparer.Equals(row.Name, name)).Strict());
 
-    private static IO<Unit> Watched(uint serial, Func<Option<uint>, IO<Unit>> deliver) =>
-        from doc in IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial)))
+    private static IO<Unit> Watched(RhinoDoc doc, Func<Option<uint>, IO<Unit>> deliver) =>
         from model in SelectionModel(doc)
         from notifier in IO.lift(Conversions.Cast<INotifyPropertyChanged>(model))
         from observed in Subscriptions.On<PropertyChangedEventHandler, PropertyChangedEventArgs>(
                 handler => notifier.PropertyChanged += handler, handler => notifier.PropertyChanged -= handler, static handler => handler.Invoke)
-            .Choose(args => Conversions.Present(string.Equals(args.PropertyName, Collection, StringComparison.Ordinal), Some(serial)))
+            .Choose(args => Conversions.Present(string.Equals(args.PropertyName, Collection, StringComparison.Ordinal), Some(doc.RuntimeSerialNumber)))
             .Attach(deliver)
         select unit;
 }
