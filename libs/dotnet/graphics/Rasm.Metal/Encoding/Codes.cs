@@ -248,7 +248,7 @@ public static class Codes {
     }
 
     extension(Camera camera) {
-        internal CameraTerms Terms => new() { ViewToWorld = camera.ViewToWorld, Lens = camera.Lens.Terms };
+        public CameraTerms Terms => new() { ViewToWorld = camera.ViewToWorld, Lens = camera.Lens.Terms };
     }
 
     private static ProjectionTerms Windowed(ProjectionTerms terms, ViewWindow window, Option<LensDistortion> distortion) =>
