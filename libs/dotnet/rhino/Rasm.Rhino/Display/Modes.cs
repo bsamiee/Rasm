@@ -170,32 +170,33 @@ public static class DisplayModes {
 
     private static IO<Unit> Reassigned(RhinoDoc doc, HashMap<Guid, Guid> moves) =>
         moves.Filter(static (source, target) => source != target) switch {
-            var moved => Products.Each(Seq(
-                Viewports.Edit(
-                    doc,
-                    new ViewportSet.Every(ViewTypeFilter.All, Details: true),
-                    viewport => Shown(viewport).Bind(id => moves.Find(id)).Match(
-                        Some: target => With(target, mode => IO.lift(() => { viewport.DisplayMode = mode; })),
-                        None: static () => IO.pure(unit)),
-                    new RedrawPolicy.AllViews(Deferred: true)).Map(unit),
-                when(!moved.IsEmpty, Products.Each(Seq(
-                    NamedViews.Reassigned(doc, moved),
-                    OperatingSystem.IsMacOSVersionAtLeast(27) ? Overrides(doc, moved) : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, moved)),
-                    Animations.Reassigned(doc, moved))).Map(unit)).As())).Map(unit),
+            var moved =>
+                from overrides in moved.IsEmpty ? IO.pure(HashMap<Guid, (RhinoObject Found, Seq<(Guid Slot, Guid Target)> Rows)>()) : Overrides(doc, moved)
+                from written in Products.Each(Seq(
+                    Viewports.Edit(
+                        doc,
+                        new ViewportSet.Every(ViewTypeFilter.All, Details: true),
+                        viewport => Shown(viewport).Bind(id => moves.Find(id)).Match(
+                            Some: target => With(target, mode => IO.lift(() => { viewport.DisplayMode = mode; })),
+                            None: static () => IO.pure(unit)),
+                        new RedrawPolicy.AllViews(Deferred: true)).Map(unit),
+                    when(!moved.IsEmpty, Products.Each(Seq(
+                        NamedViews.Reassigned(doc, moved),
+                        AttributeEdits.Modify(doc, toSeq(overrides.Values).Map(static row => row.Found), found => [Rows.Write<ObjectAttributes>(staged =>
+                                Products.Each(overrides[found.Id].Rows.Map(held => DisplayModeRules.SetDisplayModeOverride(staged, held.Slot, held.Target))).Map(unit)).Write],
+                            quiet: true).Map(unit),
+                        Animations.Reassigned(doc, moved))).Map(unit)).As()))
+                select unit,
         };
 
     [SupportedOSPlatform("macos27.0")]
-    private static IO<Unit> Overrides(RhinoDoc doc, HashMap<Guid, Guid> moved) =>
+    private static IO<HashMap<Guid, (RhinoObject Found, Seq<(Guid Slot, Guid Target)> Rows)>> Overrides(RhinoDoc doc, HashMap<Guid, Guid> moved) =>
         from slots in Viewports.Resolve(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true))
             .Map(static rows => (Seq(Guid.Empty) + rows.Map(static row => row.Viewport.Id)).Strict()).Bracket()
         from candidates in new ObjectTarget.Lookup(static table => table.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, IncludeLights = true }))
             .Objects(doc)
         from overridden in candidates.TraverseM(found => Overridden(doc, found.Id, slots, moved).Map(rows => (Found: found, Rows: rows))).As()
-        let rewrites = toHashMap(overridden.Filter(static row => !row.Rows.IsEmpty).Map(static row => (row.Found.Id, row.Rows)))
-        from rewritten in AttributeEdits.Modify(doc, candidates.Filter(found => rewrites.ContainsKey(found.Id)), found => [Rows.Write<ObjectAttributes>(staged =>
-                Products.Each(rewrites[found.Id].Map(held => DisplayModeRules.SetDisplayModeOverride(staged, held.Slot, held.Target))).Map(unit)).Write],
-            quiet: true)
-        select unit;
+        select toHashMap(overridden.Filter(static row => !row.Rows.IsEmpty).Map(static row => (row.Found.Id, row)));
 
     [SupportedOSPlatform("macos27.0")]
     private static IO<Seq<(Guid Slot, Guid Target)>> Overridden(RhinoDoc doc, Guid id, Seq<Guid> slots, HashMap<Guid, Guid> moved) =>
