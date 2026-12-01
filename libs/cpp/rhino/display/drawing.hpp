@@ -146,6 +146,7 @@ struct Marks {
     std::vector<ON_Line> lines;
     std::vector<Run> runs;
     std::vector<Mark> labels;
+    std::vector<double> values;
     std::uint64_t digest;
 };
 
@@ -310,13 +311,14 @@ auto snap(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
 
 // --- [RULERS]
 
-auto sample(const List& list, Evaluation& evaluation, const RasmRhinoRail& rail, std::span<const double> values, std::span<ON_3dPoint> points) -> void;
+auto sample(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRail& rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents)
+    -> void;
 
 auto marks_of(const List& list, Evaluation& evaluation, std::uint32_t primitive, const Look& look, CRhinoDisplayPipeline& pipeline) -> const Marks&;
 
 auto format(const List& list, const RasmRhinoFormat& format, double value, std::optional<const CRhinoDoc&> document) -> ON_wString;
 
-auto reading_of(const List& list, Evaluation& evaluation, RasmRhinoRange readings, std::optional<const CRhinoDoc&> document) -> ON_wString;
+auto reading_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange readings, std::optional<const CRhinoDoc&> document) -> ON_wString;
 
 auto measure(ON_wString text, const ON_Font& font, double height, float tracking) -> Run;
 
