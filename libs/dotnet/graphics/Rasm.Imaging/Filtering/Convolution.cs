@@ -33,7 +33,7 @@ public abstract partial record ImageFilter {
     public sealed record KuwaharaSectors(double Radius, double Uniformity, float Sharpness, float Eccentricity) : ImageFilter;
     public sealed record EdgeResponse(EdgeOperator Operator, EdgeSource Source) : ImageFilter;
     public sealed record Lines(float Threshold, float Width, SignalLight Line, SignalLight Under, float Floor) : ImageFilter;
-    public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Lines, Option<SignalLight> Paper, BlendingMode Mode) : ImageFilter;
+    public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, Option<SignalLight> Paper, BlendingMode Mode) : ImageFilter;
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
