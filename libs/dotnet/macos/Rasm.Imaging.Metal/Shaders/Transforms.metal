@@ -6,13 +6,13 @@ struct affine_terms {
     metal::float4x4 matrix;
 };
 
+struct signal_color_terms {
+    float4 color;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
-
-auto unpremultiply(const float4 color) -> float4 { return color.a > 0.0f && color.a < 1.0f ? float4(color.rgb / color.a, color.a) : color; }
-
-auto premultiply(const float4 color) -> float4 { return color.a > 0.0f && color.a < 1.0f ? float4(color.rgb * color.a, color.a) : color; }
 
 template <typename Terms>
 auto terms_of(const device uchar* const step) -> const device Terms& {
@@ -25,6 +25,14 @@ auto terms_of(const device uchar* const step) -> const device Terms& {
 
 [[stitchable]] auto next_step(const device uchar* const step) -> const device uchar* { return step + reinterpret_cast<const device uint4*>(step)->x; }
 
+[[stitchable]] auto unpremultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 {
+    return color.a > 0.0f && color.a < 1.0f ? float4(color.rgb / color.a, color.a) : color;
+}
+
+[[stitchable]] auto premultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 {
+    return color.a > 0.0f && color.a < 1.0f ? float4(color.rgb * color.a, color.a) : color;
+}
+
 [[stitchable]] auto affine(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     return float4((terms_of<affine_terms>(step).matrix * float4(color.rgb, 1.0f)).rgb, color.a);
 }
@@ -35,5 +43,9 @@ auto terms_of(const device uchar* const step) -> const device Terms& {
                               metal::texture2d<float, metal::access::read> input [[texture(1)]],
                               const device uchar* steps [[buffer(0)]],
                               const uint2 position [[thread_position_in_grid]]) {
-    output.write(premultiply(color_run(unpremultiply(input.read(position)), position, uint2(output.get_width(), output.get_height()), steps)), position);
+    output.write(color_run(input.read(position), position, uint2(output.get_width(), output.get_height()), steps), position);
+}
+
+[[kernel]] void signal_color(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant signal_color_terms& terms [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
+    output.write(terms.color, position);
 }
