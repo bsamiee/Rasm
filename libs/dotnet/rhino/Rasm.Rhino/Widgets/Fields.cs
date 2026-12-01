@@ -30,7 +30,7 @@ public static class Fields {
 
     private static Scalar Fraction(Parameter value) =>
         (value.Measure.Components[0].Visible, value.Measure.Components[0].Range.Scale) switch {
-            var (visible, scale) => (scale == NumberScale.Logarithmic ? (value[0] / visible.T0).Logarithm(visible.T1 / visible.T0) : (value[0] - visible.T0) / visible.Length).Least(1d).Most(0d),
+            var (visible, scale) => (scale == NumberScale.Logarithmic ? (value[0] / visible.T0).Logarithm(visible.T1 / visible.T0) : (value[0] - visible.T0) / visible.Length).Min(1d).Max(0d),
         };
 
     // --- [NUMBERS]
@@ -73,7 +73,7 @@ public static class Fields {
     // --- [ANGLES]
 
     public static PanelField Knob(Parameter angle) =>
-        new PanelField.Drawn(cell => (Center: new Place(cell.Width * 0.5d, cell.Height * 0.5d, 0d), Outer: cell.Width.Least(cell.Height) * 0.45d, Sweep: angle.Measure.Components[0].Visible) switch {
+        new PanelField.Drawn(cell => (Center: new Place(cell.Width * 0.5d, cell.Height * 0.5d, 0d), Outer: cell.Width.Min(cell.Height) * 0.45d, Sweep: angle.Measure.Components[0].Visible) switch {
             var (center, outer, sweep) => new Motion.Turn(angle, Screen) { Origin = Some(center) } switch {
                 var turn =>
                     new Part(new Primitive.Sector(Screen, outer * 0.7d, outer, sweep.T0, sweep.T1) { Origin = Some(center) }) { Role = WidgetRole.Track, Input = new PartInput.Hold(turn) }

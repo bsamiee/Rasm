@@ -87,17 +87,19 @@ public abstract partial record Scalar {
 
     public static Scalar operator >(Scalar left, Scalar right) => right < left;
 
+    public static Scalar operator <=(Scalar left, Scalar right) => 1d - (right < left);
+
+    public static Scalar operator >=(Scalar left, Scalar right) => right <= left;
+
     public Scalar Power(Scalar exponent) => new Applied(RasmRhinoOperationKind.Power, this, exponent);
 
     public Scalar Logarithm(Scalar @base) => new Applied(RasmRhinoOperationKind.Logarithm, this, @base);
 
-    public Scalar Least(Scalar other) => new Applied(RasmRhinoOperationKind.Minimum, this, other);
+    public Scalar Min(Scalar other) => new Applied(RasmRhinoOperationKind.Minimum, this, other);
 
-    public Scalar Most(Scalar other) => new Applied(RasmRhinoOperationKind.Maximum, this, other);
+    public Scalar Max(Scalar other) => new Applied(RasmRhinoOperationKind.Maximum, this, other);
 
     public Scalar Is(Scalar other) => new Applied(RasmRhinoOperationKind.Equal, this, other);
-
-    public Scalar AtMost(Scalar other) => 1d - (other < this);
 
     public Scalar Choose(Scalar then, Scalar otherwise) => (this * then) + ((1d - this) * otherwise);
 

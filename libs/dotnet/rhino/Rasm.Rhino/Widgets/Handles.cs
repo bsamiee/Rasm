@@ -40,7 +40,7 @@ public static class Handles {
 
     public static Widget Free(Parameter<Point3d> at) => Ring(new Motion.Translate(at, Plane.WorldXY, Axes.XYZ));
 
-    internal static Scalar Engaged(Part grip) => grip.In(WidgetStyleState.Hover).Most(grip.In(WidgetStyleState.Pressed));
+    internal static Scalar Engaged(Part grip) => grip.In(WidgetStyleState.Hover).Max(grip.In(WidgetStyleState.Pressed));
 
     // --- [TRAVEL]
 
