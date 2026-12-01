@@ -80,9 +80,9 @@ public abstract partial record RowPlan<TRow, TSpec> {
 
     public sealed record Change(TRow Row, TSpec Spec) : RowPlan<TRow, TSpec>;
 
-    public sealed record Remove(TRow Row, Prune Prune) : RowPlan<TRow, TSpec>;
+    public sealed record Remove(TRow Row, Option<Func<RhinoDoc, TRow, bool>> Purge) : RowPlan<TRow, TSpec>;
 
-    public sealed record Order(Seq<string> Keys) : RowPlan<TRow, TSpec>;
+    public sealed record Order(Seq<string> Keys, Action<RhinoDoc, Seq<int>> Sort) : RowPlan<TRow, TSpec>;
 }
 
 public sealed record RowChanges<T>(Seq<T> Written, Seq<ComponentIdentity> Removed) where T : ModelComponent;
@@ -94,6 +94,12 @@ public sealed partial class Prune {
     public static readonly Prune Purge = new();
 
     public bool Removes => this != Keep;
+
+    internal Fin<Option<Func<RhinoDoc, T, bool>>> Resolve<T>(Option<Func<RhinoDoc, T, bool>> purge) =>
+        Map<Fin<Option<Func<RhinoDoc, T, bool>>>>(
+            keep: Fault.Of(RhinoReason.Invalid, nameof(Keep)),
+            delete: Option<Func<RhinoDoc, T, bool>>.None,
+            purge: purge.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Purge), typeof(T)))).Map(static held => Some(held)));
 }
 
 // --- [TABLES] --------------------------------------------------------------------------
@@ -124,7 +130,7 @@ public static class TableKinds {
             ClippingPlaneObject plane => Some(plane.ClippingPlaneGeometry.DimensionStyleId),
             _ => Option<Guid>.None,
         })) switch {
-            var used => row => used.Contains(row.Id) || row.Index == doc.DimStyles.CurrentIndex || Conversions.Rows(doc.DimStyles).Exists(child => !child.IsDeleted && child.ParentId == row.Id),
+            var used => row => used.Contains(row.Id) || row.Index == doc.DimStyles.CurrentIndex || DimensionStyles.Live(doc).Exists(child => child.ParentId == row.Id),
         },
     };
 
@@ -189,7 +195,10 @@ public static class Rows {
         new(new Step<T>(row => IO.lift(() => {
             write(row, value);
             return row;
-        }), (member, line)), Some<Func<T, bool>>(row => (read(row), value) is (Color held, Color wanted) ? Conversions.Same(held, wanted) : EqualityComparer<TValue>.Default.Equals(read(row), value)));
+        }), (member, line)), Some<Func<T, bool>>(row => (read(row), value) switch {
+            (Color held, Color wanted) => Conversions.Same(held, wanted),
+            var (held, wanted) => EqualityComparer<TValue>.Default.Equals(held, wanted),
+        }));
 
     public static RowEdit<T> Write<T>(Func<T, IO<Unit>> write, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class =>
         new(new Step<T>(row => write(row).Map(_ => row), (member, line)), None);
@@ -203,7 +212,7 @@ public static class Rows {
         (from fresh in use(kind.Fresh)
          from placed in IO.lift(() => kind.Place(doc, None, key.IfNone(() => kind.FreeName(doc))))
          from staged in Edits.Apply(Stages.InPlace<T>(), fresh, (placed + edits).Map(static edit => edit.Write))
-         from index in IO.lift(() => Conversions.Required(Conversions.Present(kind.Add(doc, staged))))
+         from index in IO.lift(() => Conversions.Present(kind.Add(doc, staged)).ToFin(Fault.Of(RhinoReason.Declined, staged.Name)))
          from added in Find(kind.Table(doc), new ComponentRef<T>.ByIndex(index))
          select added).Bracket();
 
@@ -222,19 +231,22 @@ public static class Rows {
 
     public static Fin<Seq<RowPlan<TRow, TSpec>>> Plan<TRow, TSpec>(
         Seq<TRow> rows, Seq<TSpec> specs, Func<TRow, string> rowKey, Func<TSpec, string> key, IEqualityComparer<string> names, Prune prune,
-        Option<Func<Seq<TSpec>, Fin<Seq<TSpec>>>> arrange = default) =>
+        Option<Func<RhinoDoc, TRow, bool>> purge = default, Option<Func<Seq<TSpec>, Fin<Seq<TSpec>>>> arrange = default) =>
         from unique in Conversions.Unique(specs, key, names)
         from arranged in arrange.Match(Some: order => order(unique), None: () => unique)
         let held = rows.ToLookup(rowKey, names)
         let wanted = arranged.Map(key).ToHashSet(names)
+        from removed in prune.Removes
+            ? prune.Resolve(purge).Map(resolved => rows.Filter(row => !wanted.Contains(rowKey(row))).Map<RowPlan<TRow, TSpec>>(row => new RowPlan<TRow, TSpec>.Remove(row, resolved)))
+            : Fin.Succ(Seq<RowPlan<TRow, TSpec>>())
         select arranged.Map(spec => toSeq(held[key(spec)]).Head.Match<RowPlan<TRow, TSpec>>(
                 Some: row => new RowPlan<TRow, TSpec>.Change(row, spec),
                 None: () => new RowPlan<TRow, TSpec>.Create(spec)))
-            + (prune.Removes ? rows.Filter(row => !wanted.Contains(rowKey(row))).Map<RowPlan<TRow, TSpec>>(row => new RowPlan<TRow, TSpec>.Remove(row, prune)) : []);
+            + removed;
 
     public static IO<Seq<RowPlan<T, RowSpec<T>>>> Plan<T>(RhinoDoc doc, TableKind<T> kind, Seq<RowSpec<T>> specs, Prune prune) where T : ModelComponent =>
         from rows in IO.lift(() => kind.Live(doc).Filter(static row => !row.IsReference).Strict())
-        from matched in IO.lift(() => Plan(rows, specs, kind.Key, static spec => spec.Key, kind.Names, prune, Some(fun((Seq<RowSpec<T>> unique) => Arranged(kind, unique)))))
+        from matched in IO.lift(() => Plan(rows, specs, kind.Key, static spec => spec.Key, kind.Names, prune, kind.Purge, Some(fun((Seq<RowSpec<T>> unique) => Arranged(kind, unique)))))
         let parents = toHashMap(rows.Map(row => (row.Id, kind.Parent(row))))
         let pending = toSeq(matched
             .Filter(step => step is not RowPlan<T, RowSpec<T>>.Change change
@@ -245,7 +257,7 @@ public static class Rows {
         let keys = rows.Map(kind.Key)
         let arranged = matched.Choose(static step => step.Wanted.Map(static spec => spec.Key))
         let order = prune.Removes ? arranged : toSeq(arranged.Union(keys, kind.Names))
-        select kind.Sort.IsSome && !order.SequenceEqual(keys, kind.Names) ? pending.Add(new RowPlan<T, RowSpec<T>>.Order(order)) : pending;
+        select pending + kind.Sort.Filter(_ => !order.SequenceEqual(keys, kind.Names)).Map<RowPlan<T, RowSpec<T>>>(sort => new RowPlan<T, RowSpec<T>>.Order(order, sort)).ToSeq();
 
     private static Fin<Seq<RowSpec<T>>> Arranged<T>(TableKind<T> kind, Seq<RowSpec<T>> specs) where T : ModelComponent =>
         specs.ToLookup(static spec => spec.Key, kind.Names) switch {
@@ -263,9 +275,9 @@ public static class Rows {
                 select new RowChanges<T>([edited], []),
             remove: static (state, remove) =>
                 from kept in IO.lift(() => state.Used.Value(remove.Row))
-                from gone in kept ? IO.pure(Seq<ComponentIdentity>()) : Deleted(state.Document, state.Kind, remove.Row, remove.Prune).Map(static removed => Seq(removed))
+                from gone in kept ? IO.pure(Seq<ComponentIdentity>()) : Deleted(state.Document, state.Kind, remove.Row, remove.Purge).Map(static removed => Seq(removed))
                 select new RowChanges<T>([], gone),
-            order: static (state, order) => Sorted(state.Document, state.Kind, order.Keys).Map(static _ => new RowChanges<T>([], [])))).As()
+            order: static (state, order) => Sorted(state.Document, state.Kind, order.Keys, order.Sort).Map(static _ => new RowChanges<T>([], [])))).As()
         select new RowChanges<T>(applied.Bind(static change => change.Written).Strict(), applied.Bind(static change => change.Removed).Strict());
 
     public static IO<Committed<Seq<RowPlan<T, RowSpec<T>>>>> Reconcile<T>(RhinoDoc doc, TableKind<T> kind, Seq<RowSpec<T>> specs, Prune prune, RedrawPolicy redraw)
@@ -276,20 +288,18 @@ public static class Rows {
             select plan);
 
     public static IO<ComponentIdentity> Remove<T>(RhinoDoc doc, TableKind<T> kind, T row, Prune prune) where T : ModelComponent =>
+        from purge in IO.lift(() => prune.Resolve(kind.Purge))
         from unused in IO.lift(() => Fault.Unless(!kind.InUse(doc)(row), RhinoReason.Taken, kind.Key(row)))
-        from removed in Deleted(doc, kind, row, prune)
+        from removed in Deleted(doc, kind, row, purge)
         select removed;
 
-    private static IO<ComponentIdentity> Deleted<T>(RhinoDoc doc, TableKind<T> kind, T row, Prune prune) where T : ModelComponent =>
+    private static IO<ComponentIdentity> Deleted<T>(RhinoDoc doc, TableKind<T> kind, T row, Option<Func<RhinoDoc, T, bool>> purge) where T : ModelComponent =>
         from held in IO.lift(() => (Identity: ComponentIdentity.Of(row), Key: kind.Key(row)))
-        from removal in IO.lift(() => prune == Prune.Purge
-            ? kind.Purge.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(kind.Purge), held.Identity.Type))).Map(purge => purge(doc, row))
-            : kind.Table(doc).Delete(row))
+        from removal in IO.lift(() => purge.Match(Some: run => run(doc, row), None: () => kind.Table(doc).Delete(row)))
         from gone in IO.lift(Fault.Unless(removal, RhinoReason.Declined, held.Key))
         select held.Identity;
 
-    private static IO<Unit> Sorted<T>(RhinoDoc doc, TableKind<T> kind, Seq<string> keys) where T : ModelComponent =>
-        from sort in IO.lift(() => kind.Sort.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(kind.Sort), typeof(T)))))
+    private static IO<Unit> Sorted<T>(RhinoDoc doc, TableKind<T> kind, Seq<string> keys, Action<RhinoDoc, Seq<int>> sort) where T : ModelComponent =>
         from rows in IO.lift(() => kind.Live(doc))
         let owned = rows.Filter(static row => !row.IsReference).ToLookup(kind.Key, kind.Names)
         from sorted in IO.lift(() => sort(doc, toSeq(keys.Bind(key => toSeq(owned[key])).UnionBy(rows, static row => row.Id)).Map(static row => row.Index)))

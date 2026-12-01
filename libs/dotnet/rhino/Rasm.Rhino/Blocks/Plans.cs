@@ -61,13 +61,15 @@ public static class Plans {
 
     private static IO<Seq<DefinitionEdit>> Planned(RhinoDoc doc, Seq<PlannedDefinition> planned, Prune prune) =>
         from rows in IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Filter(static row => !row.IsReference).Strict())
-        from steps in IO.lift(Rows.Plan(rows, planned, static row => row.Name, static spec => spec.Metadata.Name, StringComparer.OrdinalIgnoreCase, prune, Some(Ordered)))
+        from steps in IO.lift(Rows.Plan(
+            rows, planned, static row => row.Name, static spec => spec.Metadata.Name, StringComparer.OrdinalIgnoreCase, prune,
+            Some<Func<RhinoDoc, InstanceDefinition, bool>>(static (document, row) => document.InstanceDefinitions.Purge(row.Index)), Some(Ordered)))
         from nesting in DefinitionGraph.Read(doc)
         from written in steps.Choose(step => step.Wanted.Map(spec => Written(doc, step, spec))).TraverseM(static edit => edit).As()
         let placed = planned.Bind(static spec => spec.Nested).ToHashSet(StringComparer.OrdinalIgnoreCase)
         let stale = toHashMap(steps.Choose(step => step is RowPlan<InstanceDefinition, PlannedDefinition>.Remove remove && !placed.Contains(remove.Row.Name) ? Some((remove.Row.Id, remove)) : None))
         let rewritten = prune == Prune.Purge ? HashSet<Guid>() : toHashSet(steps.Choose(static step => step.Wanted.Filter(static spec => spec is PlannedDefinition.Embedded).Bind(_ => step.Existing)).Map(static row => row.Id))
-        let removed = nesting.Removable(toHashSet(stale.Keys), rewritten).Choose(stale.Find).Map(remove => new DefinitionEdit(remove, Removed(doc.InstanceDefinitions, remove)))
+        let removed = nesting.Removable(toHashSet(stale.Keys), rewritten).Choose(stale.Find).Map(remove => new DefinitionEdit(remove, Removed(doc, remove)))
         select (written.Somes() + removed).Strict();
 
     // --- [ORDER]
@@ -126,10 +128,10 @@ public static class Plans {
         from relative in when(linked.Relative, Links.Relink(doc, made, linked.Path, linked.UpdateType, linked.LayerStyle, linked.Relative)).As()
         select unit;
 
-    private static IO<Unit> Removed(InstanceDefinitionTable table, RowPlan<InstanceDefinition, PlannedDefinition>.Remove remove) =>
-        Products.Accepted(() => remove.Prune == Prune.Purge
-            ? table.Purge(remove.Row.Index)
-            : table.Delete(remove.Row.Index, deleteReferences: false, quiet: true));
+    private static IO<Unit> Removed(RhinoDoc doc, RowPlan<InstanceDefinition, PlannedDefinition>.Remove remove) =>
+        Products.Accepted(() => remove.Purge.Match(
+            Some: purge => purge(doc, remove.Row),
+            None: () => doc.InstanceDefinitions.Delete(remove.Row.Index, deleteReferences: false, quiet: true)));
 
     // --- [COMPARISON]
 
