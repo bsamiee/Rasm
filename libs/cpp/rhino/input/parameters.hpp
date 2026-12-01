@@ -146,7 +146,7 @@ public:
     auto operator=(Subject&&) -> Subject& = delete("a getter holds its subject by reference");
     virtual ~Subject() = default;
 
-    [[nodiscard]] virtual auto pressed(CRhinoViewport& viewport, const Pointer& pointer) -> bool = 0;
+    [[nodiscard]] virtual auto pressed(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<std::reference_wrapper<const Settings>> = 0;
 
     [[nodiscard]] virtual auto moved(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<ON_Xform> = 0;
 
