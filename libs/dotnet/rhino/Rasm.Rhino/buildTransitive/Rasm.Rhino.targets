@@ -41,11 +41,32 @@
         <Exec Command="usvg --stylesheet &quot;%(_ThemedIcon.Stylesheet)&quot; &quot;%(_ThemedIcon.Master)&quot; &quot;%(_ThemedIcon.FullPath)&quot;" LogStandardErrorAsError="true" />
     </Target>
 
-    <Target Name="PlacePlugInNatives" AfterTargets="ResolvePackageAssets" Condition="'$(TargetExt)' == '.rhp'">
+    <Target Name="SelectPlugInNatives">
         <ItemGroup>
-            <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(AssetType)' == 'native' and '%(RuntimeIdentifier)' != 'osx-arm64' and '%(RuntimeIdentifier)' != 'win-x64' and '%(RuntimeIdentifier)' != 'win-arm64'" />
-            <RuntimeTargetsCopyLocalItems Update="@(RuntimeTargetsCopyLocalItems)" DestinationSubDirectory="lib/" Condition="'%(AssetType)' == 'native' and '%(RuntimeIdentifier)' == 'osx-arm64'" />
-            <RuntimeTargetsCopyLocalItems Update="@(RuntimeTargetsCopyLocalItems)" DestinationSubDirectory="lib/%(DestinationSubDirectory)" Condition="'%(AssetType)' != 'native' or '%(RuntimeIdentifier)' != 'osx-arm64'" />
+            <_PlugInRuntimeIdentifier Include="osx-arm64" NativeSubDirectory="lib/" />
+            <_PlugInRuntimeIdentifier Include="win-x64;win-arm64" />
+            <_PlugInNativeAsset Include="@(RuntimeTargetsCopyLocalItems->WithMetadataValue('AssetType', 'native'))" TargetRuntimeIdentifier="%(_PlugInRuntimeIdentifier.Identity)" NativeSubDirectory="%(_PlugInRuntimeIdentifier.NativeSubDirectory)" />
+        </ItemGroup>
+        <SelectRuntimeIdentifierSpecificItems TargetRuntimeIdentifier="%(_PlugInNativeAsset.TargetRuntimeIdentifier)" Items="@(_PlugInNativeAsset)" RuntimeIdentifierGraphPath="$(RuntimeIdentifierGraphPath)">
+            <Output TaskParameter="SelectedItems" ItemName="_PlugInCompatibleNative" />
+        </SelectRuntimeIdentifierSpecificItems>
+    </Target>
+
+    <Target Name="PickPlugInNatives" DependsOnTargets="SelectPlugInNatives" Outputs="%(_PlugInCompatibleNative.TargetRuntimeIdentifier);%(_PlugInCompatibleNative.NuGetPackageId)">
+        <PickBestRid RuntimeGraphPath="$(RuntimeIdentifierGraphPath)" TargetRid="%(_PlugInCompatibleNative.TargetRuntimeIdentifier)" SupportedRids="@(_PlugInCompatibleNative->'%(RuntimeIdentifier)')">
+            <Output TaskParameter="MatchingRid" PropertyName="_PlugInNativeRuntimeIdentifier" />
+        </PickBestRid>
+        <ItemGroup>
+            <_PlugInNative Include="@(_PlugInCompatibleNative->WithMetadataValue('RuntimeIdentifier', '$(_PlugInNativeRuntimeIdentifier)'))" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="PlacePlugInNatives" AfterTargets="ResolvePackageAssets" DependsOnTargets="PickPlugInNatives" Condition="'$(TargetExt)' == '.rhp'">
+        <ItemGroup>
+            <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems->WithMetadataValue('AssetType', 'native'))" />
+            <RuntimeTargetsCopyLocalItems Include="@(_PlugInNative->Distinct())" />
+            <RuntimeTargetsCopyLocalItems Update="@(RuntimeTargetsCopyLocalItems)" DestinationSubDirectory="%(RuntimeTargetsCopyLocalItems.NativeSubDirectory)" Condition="'%(RuntimeTargetsCopyLocalItems.NativeSubDirectory)' != ''" />
+            <RuntimeTargetsCopyLocalItems Update="@(RuntimeTargetsCopyLocalItems)" DestinationSubDirectory="lib/%(DestinationSubDirectory)" Condition="'%(RuntimeTargetsCopyLocalItems.NativeSubDirectory)' == ''" />
         </ItemGroup>
     </Target>
 </Project>
