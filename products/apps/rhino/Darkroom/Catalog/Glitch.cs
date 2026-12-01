@@ -1,11 +1,11 @@
 using System.Numerics;
-using System.Runtime.Intrinsics;
+using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
 using UnitsNet;
 
@@ -13,11 +13,18 @@ namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct GlitchOffsets(
+    Vector2 Block, Vector2 Shift, Vector2 Slide, float Jitter, float Density, float Tear, float TearPeriod, uint Blocked, uint Wrap, int Seed, uint Period, uint Stream);
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct GlitchCorruption(Vector2 Block, float Density, float Luma, float Chroma, int Seed, uint Period, uint Stream);
+
 internal sealed record PixelSort(SortMetric Key, float Low, float High, SortDirection Direction) : IPixelStage<PixelSort> {
     public static PixelSort Default { get; } = new(SortMetric.Luma, 0f, 0.3f, SortDirection.Right);
 
-    public static Fin<Option<PixelPass>> Pass(PixelSort state, PassContext context) =>
-        Some(state.Direction.Sorted(state.Key, context.Formed ? GradingStyle.Video : GradingStyle.Linear, context.Working.Luminance, state.Low, state.High));
+    public static Fin<Option<PixelPass>> Pass(PixelSort state, PixelPass input, PassContext context) =>
+        Some(state.Direction.Sorted(input, state.Key, context.Formed ? GradingStyle.Video : GradingStyle.Linear, context.Working, state.Low, state.High));
 }
 
 internal sealed record CodecDamage(int Quality, JpegColor ColorType, int Generations) : IPixelStage<CodecDamage> {
@@ -29,17 +36,18 @@ internal sealed record CodecDamage(int Quality, JpegColor ColorType, int Generat
 
     public Option<int> Coded { get; init; }
 
-    public static Fin<Option<PixelPass>> Pass(CodecDamage state, PassContext context) =>
-        Some<PixelPass>(new PixelPass.Frame((frame, progress) =>
-            from size in state.Coded.Traverse(lines =>
-                PixelExtent.Validated(int.CreateSaturating(double.Max(1d, double.Round((double)frame.Size.Width * lines / frame.Size.Height, MidpointRounding.ToEven))), lines)).As()
-            from recoded in Video.Recompressed(frame, VideoStandard.Encoding(context), new RasterCodec.Jpeg(state.Quality, state.ColorType), state.Generations, size)
-            select progress.Iter(report => report.Report(frame.Size.Height))));
+    public static Fin<Option<PixelPass>> Pass(CodecDamage state, PixelPass input, PassContext context) =>
+        state.Coded.Traverse(lines =>
+                PixelExtent.Validated(int.CreateSaturating(double.Max(1d, double.Round((double)context.Extent.Width * lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As()
+            .Map(size => Some<PixelPass>(new PixelPass.Quantized(input, new QuantizationScheme.Jpeg(
+                new RasterCodec.Jpeg(state.Quality, state.ColorType), state.Generations, size, VideoStandard.Encoding(context)))));
 }
 
 internal sealed record Glitch(
     ShortSideLength BlockWidth, ShortSideLength BlockHeight, float BlockDensity, ShortSideLength TearPeriod, float Split, Angle SplitDirection, float SplitJitter, float Slide,
     VideoStandard Matrix, float LumaCorruption, float ChromaCorruption, WrapMode Wrap, int Seed, Timing Timing, Hold Hold) : IPixelStage<Glitch> {
+    private const uint Stream = 3u;
+
     public static Glitch Default { get; } = new(
         ShortSideLength.Create(1f / (5f * 0.1f)), ShortSideLength.Create(1f / 5f), 0f, ShortSideLength.Create(MathF.Tau / 20f), 0f, Angle.Zero, 0f, 0f, VideoStandard.Rec601, 0f, 0f,
         WrapMode.Periodic, 0, Timing.Default, Hold.MinValue);
@@ -72,64 +80,41 @@ internal sealed record Glitch(
 
     private bool Corrupts => BlockDensity is not 0f && (LumaCorruption is not 0f || ChromaCorruption is not 0f);
 
-    public static Fin<Option<PixelPass>> Pass(Glitch state, PassContext context) =>
-        state.Moves || state.Split is not 0f || state.Corrupts ? Some<PixelPass>(new PixelPass.Frame((frame, progress) => Kernel(state, context, frame, progress))) : None;
-
-    private static Fin<Unit> Kernel(Glitch state, PassContext context, PixelFrame frame, Option<IProgress<int>> progress) {
-        PixelExtent extent = context.Extent;
-        uint field = CoordinateHash.Branch(state.Seed, state.Hold.Period(state.Timing.At(context)), 3u);
-        (uint sites, Vector4 draw) = (CoordinateHash.Branch(field, 1u), CoordinateHash.Uniforms(Vector128<int>.Zero, CoordinateHash.Branch(field, 3u)));
-        CoordinateMap blocks = new CoordinateMap.Analytic(Displacement(state, extent, sites, draw.X), Sampling.Nearest, (state.Wrap, state.Wrap));
-        return from moved in (state.Split is not 0f, state.Moves) switch {
-            (true, _) => Splits(state, context, draw.Y, blocks, frame, progress),
-            (false, true) => blocks.Apply(frame, progress),
-            (false, false) => unit,
-        }
-               from corrupted in state.Corrupts
-                   ? state.Matrix.Decomposed(frame, context, (luma, blue, red) => {
-                       Video.Corrupted(luma, blue, red, frame, state.LumaCorruption, state.ChromaCorruption, point => state.Cell(extent, point, sites).Map(static cell => cell.Site),
-                           CoordinateHash.Branch(field, 2u));
-                       return unit;
-                   })
-                   : unit
-               select corrupted;
-    }
-
-    private static Action<Span<Vector2>, Span<float>, PixelExtent> Displacement(Glitch state, PixelExtent extent, uint sites, float phase) {
-        Vector2 center = new Vector2(extent.Width, extent.Height) / 2f;
-        (float shift, float lift) = ((float)state.BlockShift.Pixels(extent), (float)state.BlockLift.Pixels(extent));
-        (float tear, float period) = ((float)state.Tear.Pixels(extent), (float)state.TearPeriod.Pixels(extent));
-        return (points, _, _) => {
-            foreach (ref Vector2 point in points) {
-                Vector2 offset = point - center;
-                Vector2 moved = state.Blocks
-                    ? state.Cell(extent, offset, sites).Map(cell => new Vector2(shift * ((2f * cell.Draw.Y) - 1f), lift * ((2f * cell.Draw.Z) - 1f))).IfNone(Vector2.Zero)
-                    : Vector2.Zero;
-                float band = ((offset.Y / period) + phase) switch { var turns => turns - float.Floor(turns) - 0.5f };
-                point -= moved + new Vector2(tear * band, 0f);
-            }
+    public static Fin<Option<PixelPass>> Pass(Glitch state, PixelPass input, PassContext context) =>
+        (state.Displaced(input, context), state.Corrupts) switch {
+            (var displaced, true) => state.Matrix.Decomposed(displaced.IfNone(input), context, signal => state.Corrupted(signal, context)).Map(static corrupted => Some(corrupted)),
+            (var displaced, false) => displaced,
         };
-    }
 
-    private static Fin<Unit> Splits(Glitch state, PassContext context, float draw, CoordinateMap blocks, PixelFrame frame, Option<IProgress<int>> progress) {
-        PixelExtent extent = context.Extent;
-        float reach = state.Split * extent.ShortSide * (1f - state.SplitJitter + (state.SplitJitter * ((2f * draw) - 1f)));
-        Vector2 direction = float.SinCos((float)state.SplitDirection.Radians.ToDouble()) switch { var (sin, cos) => new(cos, -sin) };
-        return reach is 0f ? state.Moves ? blocks.Apply(frame, progress) : unit
-            : CoordinateMap.Integrated(context.Integration,
-                tau => Subframe(reach * (1d - state.Slide + (state.Slide * tau)), Vector4.UnitX),
-                tau => Subframe(-reach * (1d - state.Slide + (state.Slide * tau)), Vector4.UnitZ),
-                _ => Subframe(0d, new Vector4(0f, 1f, 0f, 1f))).Run(frame, progress);
+    private Option<PixelPass> Displaced(PixelPass input, PassContext context) =>
+        (Split is not 0f, Moves) switch {
+            (true, _) => Some<PixelPass>(new PixelPass.Warped(
+                input,
+                CoordinateMap.Integrated(
+                    context.Integration, tau => Sample(context, 1d - Slide + (Slide * tau), Vector4.UnitX), tau => Sample(context, (Slide * (1d - tau)) - 1d, Vector4.UnitZ))
+                .Add(Sample(context, 0d, new Vector4(0f, 1f, 0f, 1f))))),
+            (false, true) => Some<PixelPass>(new PixelPass.Warped(input, [Sample(context, 0d, Vector4.One)])),
+            (false, false) => None,
+        };
 
-        Fin<(CoordinateMap Map, Vector4 Gains)> Subframe(double shift, Vector4 gains) =>
-            new CoordinateMap.Planar(Matrix3x2.CreateTranslation(-(float)shift * direction), Sampling.Linear, (state.Wrap, state.Wrap)) switch {
-                var moved => (state.Moves ? new CoordinateMap.Composed(blocks, moved) : moved, gains),
-            };
-    }
+    private WarpSample Sample(PassContext context, double share, Vector4 gains) =>
+        (context.Extent, Along: float.SinCos((float)SplitDirection.Radians.ToDouble())) switch {
+            var (extent, along) => new WarpSample(
+                new CoordinateMap.Offsets(
+                    new PixelPass.Kernel(
+                        new PixelKernel<GlitchOffsets>(new GlitchOffsets(
+                            Block(extent), new Vector2((float)BlockShift.Pixels(extent), (float)BlockLift.Pixels(extent)), (float)(share * Split * extent.ShortSide) * new Vector2(along.Cos, -along.Sin),
+                            SplitJitter, BlockDensity, (float)Tear.Pixels(extent), (float)TearPeriod.Pixels(extent), Convert.ToUInt32(Blocks), KernelCodes.Ordinal(WrapMode.Items, Wrap), Seed,
+                            Hold.Period(Timing.At(context)), Stream)),
+                        [], extent),
+                    Moves ? Sampling.Nearest : Sampling.Linear, (Wrap, Wrap)),
+                gains),
+        };
 
-    private Option<(System.Drawing.Point Site, Vector4 Draw)> Cell(PixelExtent extent, Vector2 offset, uint sites) {
-        System.Drawing.Point site = new((int)float.Floor(offset.X / (float)BlockWidth.Pixels(extent)), (int)float.Floor(offset.Y / (float)BlockHeight.Pixels(extent)));
-        Vector4 draw = CoordinateHash.Uniforms(Vector128.Create(site.X, site.Y, 0, 0), sites);
-        return draw.X < BlockDensity ? Some((site, draw)) : None;
-    }
+    private PixelPass.Kernel Corrupted(PixelPass signal, PassContext context) =>
+        new(new PixelKernel<GlitchCorruption>(new GlitchCorruption(
+                Block(context.Extent), BlockDensity, LumaCorruption, ChromaCorruption, Seed, Hold.Period(Timing.At(context)), Stream)),
+            [signal], context.Extent);
+
+    private Vector2 Block(PixelExtent extent) => new((float)BlockWidth.Pixels(extent), (float)BlockHeight.Pixels(extent));
 }

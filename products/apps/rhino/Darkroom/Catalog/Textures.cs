@@ -1,6 +1,7 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Darkroom.Chain;
-using Rasm.Imaging.Grade;
+using MathNet.Numerics;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using UnitsNet;
@@ -8,6 +9,11 @@ using UnitsNet;
 namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct NoiseLayer(
+    Matrix4x4 Frame, NoiseTerms Noise, NoiseTerms Warp, Vector4 Vortex, Vector2 Envelope, float WarpGain, float Extinction, int Arms, uint Swirled, uint Enveloped, uint Incandescent, uint Absorbing,
+    int Seed, uint Period, uint Stream);
 
 internal sealed record VortexField(int Arms, Angle Twist, ShortSideLength Radius, float Tunnel, float Spin) {
     public static VortexField Default { get; } = new(1, Angle.FromRadians(2.8d), ShortSideLength.Create(0.5f), 0.6f, 1f / float.Tau);
@@ -19,7 +25,10 @@ internal sealed record FieldEnvelope(ShortSideLength Width, ShortSideLength Heig
 
 internal sealed record NoiseTexture(
     NoiseSource Noise, FieldPlacement Placement, float Warp, NoiseBasis WarpBasis, Seq<RampStop> Colors, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<NoiseTexture> {
+    private const uint Stream = 12u;
+
     private static readonly Octaves VoronoiOctaves = new(1f, 0.5f, 2f);
+    private static readonly Polynomial Smoother = new(0d, 0d, 0d, 10d, -15d, 6d);
 
     public Option<VortexField> VortexShape { get; init; }
     public Option<FieldEnvelope> Envelope { get; init; }
@@ -36,17 +45,17 @@ internal sealed record NoiseTexture(
     public static NoiseTexture BlockNoise { get; } = Default with { Noise = Default.Noise with { Basis = NoiseBasis.White.Default } };
 
     public static NoiseTexture Diamonds { get; } = Default with {
-        Noise = Default.Noise with { Basis = NoiseBasis.Voronoi.Default with { Feature = VoronoiFeature.F2, Octaves = NoiseBasis.Perlin.Plain.Octaves, Randomness = 0f } },
+        Noise = Default.Noise with { Basis = Cellular(NoiseBasis.Perlin.Plain.Octaves, VoronoiFeature.F2, 2f, 0f, 0f) },
     };
 
-    public static NoiseTexture VoronoiNoise { get; } = TurbulentNoise with { Noise = TurbulentNoise.Noise with { Basis = NoiseBasis.Voronoi.Default with { Octaves = VoronoiOctaves } } };
+    public static NoiseTexture VoronoiNoise { get; } = TurbulentNoise with { Noise = TurbulentNoise.Noise with { Basis = Cellular(VoronoiOctaves, VoronoiFeature.F1, 2f, 1f, 0f) } };
 
     public static NoiseTexture Sparkle { get; } = VoronoiNoise with {
-        Noise = VoronoiNoise.Noise with { Basis = NoiseBasis.Voronoi.Default with { Octaves = VoronoiOctaves, Exponent = 1f, Smoothness = 1f } },
+        Noise = VoronoiNoise.Noise with { Basis = Cellular(VoronoiOctaves, VoronoiFeature.F1, 1f, 1f, 1f) },
     };
 
     public static NoiseTexture VoronoiCells { get; } = Default with {
-        Noise = Default.Noise with { Basis = NoiseBasis.Voronoi.Default with { Feature = VoronoiFeature.DistanceToEdge, Octaves = NoiseBasis.Perlin.Plain.Octaves }, DriftY = -0.6f },
+        Noise = Default.Noise with { Basis = Cellular(NoiseBasis.Perlin.Plain.Octaves, VoronoiFeature.DistanceToEdge, 2f, 1f, 0f), DriftY = -0.6f },
     };
 
     public static NoiseTexture Waves { get; } = Default with {
@@ -70,7 +79,7 @@ internal sealed record NoiseTexture(
         var (cover, tint) => Default with {
             Noise = NoiseSource.Default with { Basis = NoiseBasis.Perlin.Default with { Octaves = new(2.48f, 0f, 12.4f), Distortion = 7.25f }, Evolution = 0.15f },
             Warp = 0.0566f,
-            Colors = Presets.Sampled(n => new Vector4(Vector3.Lerp(new(0.305f, 0.129f, 1f), new(1f, 0.059f, 0.298f), DistanceField.SmootherStep(tint.Low, tint.High, n)), Presets.Map(n, cover)), 0.37f, 0.62f, 0.87f, 1f),
+            Colors = Presets.Sampled(n => new Vector4(Vector3.Lerp(new(0.305f, 0.129f, 1f), new(1f, 0.059f, 0.298f), (float)Smoother.Evaluate(Presets.Map(n, tint))), Presets.Map(n, cover)), 0.37f, 0.62f, 0.87f, 1f),
             Layer = GeneratedLayer.Added,
         },
     };
@@ -130,34 +139,22 @@ internal sealed record NoiseTexture(
         (nameof(Waves), static _ => Waves), (nameof(LightLeak), static _ => LightLeak), (nameof(Flow), static _ => Flow),
         (nameof(Vortex), static _ => Vortex), (nameof(Smoke), static _ => Smoke), (nameof(Mist), static _ => Mist)];
 
-    public static Fin<Option<PixelPass>> Pass(NoiseTexture state, PassContext context) {
-        (uint field, float time) = (CoordinateHash.Branch(state.Seed, 0u, 12u), (float)state.Timing.At(context).TotalSeconds);
-        Func<Vector2, Vector4> shape = state.VortexShape.Map<Func<Vector2, Vector4>>(vortex => {
-            (float size, float clock, float twist) = (vortex.Radius, vortex.Spin * time, (float)vortex.Twist.Radians);
-            return point => {
-                (float radius, float angle) = (point.Length(), float.Atan2(point.Y, point.X));
-                float turns = ((((angle * vortex.Arms) + (twist * (1f - (radius / size)))) / float.Tau) + clock) switch { var whole => whole - float.Floor(whole) };
-                (float sin, float cos) = float.SinCos(turns * float.Tau);
-                float reach = float.Min(radius, size);
-                return new Vector4(reach * cos, reach * sin, reach * vortex.Tunnel, 0f);
-            };
-        }).IfNone(static point => new Vector4(point, 0f, 0f));
-        Func<Vector2, float> rim = state.Envelope.Map<Func<Vector2, float>>(static envelope => point =>
-            float.Max(1f - float.Hypot(point.X / envelope.Width, point.Y / envelope.Height), 0f) switch { var edge => 1f - (edge * edge) }).IfNone(static _ => 0f);
-        Func<Vector4, Vector3> light = state.Incandescence.Map(emission => context.Derivations.Derived((context.Working, Emission: emission), static key => key.Emission.Glow(key.Working)) switch {
-            var glow => new Func<Vector4, Vector3>(color => glow.Sample(color.W).AsVector3()),
-        }).IfNone(static color => color.AsVector3());
-        Func<float, float> opacity = state.Extinction.Map<Func<float, float>>(static depth => cover => 1f - float.Exp(-depth * cover)).IfNone(static cover => cover);
-        ColorRamp colors = RampLight.Of(state.Colors, context);
-        return state.Layer.Pass((state.Noise.Sampler(time, CoordinateHash.Branch(field, 0u)), Warped(state, time, field)).Apply((noise, warp) =>
-            DistanceField.Fill(state.Placement.Frame(context.Extent), point =>
-                colors.Sample(noise(warp(shape(point))) - rim(point)) switch { var color => new Vector4(light(color), opacity(color.W)) })).As());
-    }
+    public static Fin<Option<PixelPass>> Pass(NoiseTexture state, PixelPass input, PassContext context) =>
+        from colors in RampLight.Of(state.Colors, context.Working)
+        let glow = state.Incandescence.Map(emission => emission.Glow(context.Working))
+        from table in RampLight.Table([.. colors.Samples, .. glow.ToSeq().Bind(static ramp => toSeq(ramp.Samples))], context)
+        let time = (float)state.Timing.At(context).TotalSeconds
+        let noise = NoiseTerms.Of(state.Noise, time)
+        let warp = NoiseTerms.Of(state.Noise with { Basis = state.WarpBasis }, time)
+        let vortex = state.VortexShape.IfNone(VortexField.Default)
+        let envelope = state.Envelope.IfNone(FieldEnvelope.Default)
+        select Some(state.Layer.Over(input, new PixelPass.Kernel(
+            new PixelKernel<NoiseLayer>(new NoiseLayer(
+                new Matrix4x4(state.Placement.Frame(context.Extent)), noise, warp, new Vector4((float)vortex.Twist.Radians, vortex.Radius, vortex.Tunnel, vortex.Spin * time),
+                new Vector2(envelope.Width, envelope.Height), 2f * state.Warp, state.Extinction.IfNone(0f), vortex.Arms, Convert.ToUInt32(state.VortexShape.IsSome), Convert.ToUInt32(state.Envelope.IsSome),
+                Convert.ToUInt32(glow.IsSome), Convert.ToUInt32(state.Extinction.IsSome), state.Seed, 0u, Stream)),
+            [table], context.Extent)));
 
-    private static Fin<Func<Vector4, Vector4>> Warped(NoiseTexture state, float time, uint field) =>
-        state.Warp is 0f ? new Func<Vector4, Vector4>(static at => at)
-            : (state.Noise with { Basis = state.WarpBasis }, 2f * state.Warp) switch {
-                var (source, gain) => (source.Sampler(time, CoordinateHash.Branch(field, 1u)), source.Sampler(time, CoordinateHash.Branch(field, 2u)))
-                    .Apply((across, along) => new Func<Vector4, Vector4>(at => at + new Vector4(gain * (across(at) - 0.5f), gain * (along(at) - 0.5f), 0f, 0f))).As(),
-            };
+    private static NoiseBasis.Voronoi Cellular(Octaves octaves, VoronoiFeature feature, float exponent, float randomness, float smoothness) =>
+        new(Rasm.Imaging.Procedural.VoronoiNoise.Create(NoiseDimensions.Three, octaves, feature, exponent, randomness, smoothness));
 }

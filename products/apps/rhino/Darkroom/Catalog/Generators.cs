@@ -1,6 +1,7 @@
 using System.Numerics;
-using CommunityToolkit.HighPerformance.Buffers;
+using System.Runtime.InteropServices;
 using Darkroom.Chain;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using UnitsNet;
@@ -24,12 +25,14 @@ internal sealed partial class Hold {
 
     public static Hold MinValue { get; } = new(Shortest);
 
-    public Int128 Period(Duration clock) =>
+    public uint Period(Duration clock) => uint.CreateTruncating(Periods(clock));
+
+    public Duration Held(Duration clock) => Duration.FromNanoseconds(_value.ToInt128Nanoseconds() * Periods(clock));
+
+    private Int128 Periods(Duration clock) =>
         Int128.DivRem(clock.ToInt128Nanoseconds(), _value.ToInt128Nanoseconds()) switch {
             var (period, remainder) => remainder < 0 ? period - 1 : period,
         };
-
-    public Duration Held(Duration clock) => Duration.FromNanoseconds(_value.ToInt128Nanoseconds() * Period(clock));
 
     static partial void ValidateFactoryArguments(ref Fault<DarkroomReason>? validationError, ref Duration value) =>
         validationError = value >= Shortest && value <= Longest ? null
@@ -55,29 +58,62 @@ internal sealed record GeneratedLayer(BlendingMode Mode, float Exposure) {
     public static GeneratedLayer Default { get; } = new(BlendingMode.Normal, 0f);
     public static GeneratedLayer Added { get; } = Default with { Mode = BlendingMode.Add };
 
-    public Fin<Option<PixelPass>> Pass(Fin<Action<Span<Vector4>, int, int>> fill) => fill.Map(layer => Some<PixelPass>(Layered(layer)));
+    public PixelPass Over(PixelPass input, PixelPass layer, float opacity = 1f) =>
+        Mode.Composite(input, Exposure is 0f ? layer : new PixelPass.Point(layer, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(float.Exp2(Exposure))))), opacity, []);
+}
 
-    public Fin<Unit> Run(Fin<Action<Span<Vector4>, int, int>> fill, PixelFrame frame, Option<IProgress<int>> progress) => fill.Bind(layer => Layered(layer).Run(frame, progress));
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct NoiseTerms(Vector4 Source, Vector4 Octaves, Vector4 Shape, uint Basis, int Dimensions, uint Variant, uint Profile) {
+    public static NoiseTerms Of(NoiseSource source, float time) =>
+        Of(source.Basis, new Vector4(source.ScaleX, source.ScaleY, source.DriftX * time, source.DriftY * time), source.Evolution * time);
 
-    private PixelPass.Positional Layered(Action<Span<Vector4>, int, int> fill) {
-        (float gain, BlendingMode mode) = (float.Exp2(Exposure), Mode);
-        return new((row, x, y) => {
-            using SpanOwner<Vector4> layer = SpanOwner<Vector4>.Allocate(row.Length);
-            using SpanOwner<float> weights = SpanOwner<float>.Allocate(row.Length);
-            fill(layer.Span, x, y);
-            for (int i = 0; i < row.Length; i++)
-                (weights.Span[i], layer.Span[i]) = (layer.Span[i].W, new Vector4(layer.Span[i].AsVector3() * gain, 1f));
-            if (mode == BlendingMode.Normal)
-                mode.Composite(row, layer.Span, weights.Span);
-            else {
-                mode.Mixed(row, layer.Span, weights.Span);
-                layer.Span.CopyTo(row);
-            }
-        });
-    }
+    public static NoiseTerms Of(NoiseBasis basis) => Of(basis, new Vector4(1f, 1f, 0f, 0f), 0f);
+
+    private static NoiseTerms Of(NoiseBasis basis, Vector4 source, float lift) =>
+        basis.Switch(
+            new NoiseTerms(source, Vector4.Zero, new Vector4(0f, 0f, 0f, lift), KernelCodes.Code(basis), 0, 0u, 0u),
+            perlin: static (terms, perlin) => terms with {
+                Octaves = Spread(perlin.Octaves, perlin.Distortion),
+                Shape = new Vector4(perlin.Offset, perlin.Gain, 0f, terms.Shape.W),
+                Dimensions = perlin.Dimensions.Key,
+                Variant = KernelCodes.Ordinal(Fractal.Items, perlin.Fractal),
+            },
+            voronoi: static (terms, voronoi) => terms with {
+                Octaves = Spread(voronoi.Noise.Octaves, 0f),
+                Shape = new Vector4(voronoi.Noise.Exponent, voronoi.Noise.Randomness, voronoi.Noise.Smoothness, terms.Shape.W),
+                Dimensions = voronoi.Noise.Dimensions.Key,
+                Variant = KernelCodes.Ordinal(VoronoiFeature.Items, voronoi.Noise.Feature),
+            },
+            gabor: static (terms, gabor) => terms with {
+                Shape = new Vector4(gabor.Frequency, gabor.Anisotropy, (float)gabor.Orientation.Radians, terms.Shape.W),
+                Dimensions = gabor.Dimensions.Key,
+            },
+            magic: static (terms, magic) => terms with {
+                Shape = new Vector4(magic.Noise.Distortion, 0f, 0f, terms.Shape.W),
+                Dimensions = NoiseDimensions.Three.Key,
+                Variant = (uint)magic.Noise.Depth,
+            },
+            wave: static (terms, wave) => terms with {
+                Octaves = Spread(wave.Octaves, wave.Distortion),
+                Shape = new Vector4((float)wave.Phase.Radians, wave.DetailScale, 0f, terms.Shape.W),
+                Dimensions = wave.Dimensions.Key,
+                Variant = KernelCodes.Ordinal(WaveForm.Items, wave.Form),
+                Profile = KernelCodes.Ordinal(WaveProfile.Items, wave.Profile),
+            },
+            white: static (terms, white) => terms with { Dimensions = white.Dimensions.Key });
+
+    private static Vector4 Spread(Octaves octaves, float distortion) => new(octaves.Detail, octaves.Roughness, octaves.Lacunarity, distortion);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class LayerPasses {
+    extension(PixelPass pass) {
+        public PixelPass Times(PixelPass light) =>
+            new PixelPass.Positional(BlendingMode.Multiply.Composite(pass.Opaque, light.Opaque, 1f, []),
+                new PositionalOperation.Channels(Some(pass), ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
+    }
+}
 
 internal static class OptionalLengths {
     extension(Option<ShortSideLength> length) {
@@ -85,4 +121,28 @@ internal static class OptionalLengths {
 
         public double Pixels(PixelExtent extent) => length.Map(held => held.Pixels(extent)).IfNone(0d);
     }
+}
+
+internal static class CameraWindows {
+    extension(Camera camera) {
+        public Option<(Vector4 Window, uint Parallel)> Window =>
+            camera.Lens.Switch(
+                rectilinear: static lens => Some((Placed(lens.Window), 0u)),
+                fitted: static _ => Option<(Vector4, uint)>.None,
+                orthographic: static lens => Some((Placed(lens.Window), 1u)),
+                equirectangular: static _ => Option<(Vector4, uint)>.None,
+                cylindrical: static _ => Option<(Vector4, uint)>.None,
+                equidistant: static _ => Option<(Vector4, uint)>.None,
+                equisolid: static _ => Option<(Vector4, uint)>.None,
+                stereographic: static _ => Option<(Vector4, uint)>.None,
+                panini: static _ => Option<(Vector4, uint)>.None);
+    }
+
+    private static Vector4 Placed(ViewWindow window) => new(window.Center, window.Size.X, window.Size.Y);
+}
+
+internal static class KernelTables {
+    public static Fin<PixelPass> Data(Seq<Vector4> texels) =>
+        PixelExtent.Validated(texels.Count, 1).Map(PixelPass (extent) => new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, extent, extent,
+            block => texels.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block))))));
 }

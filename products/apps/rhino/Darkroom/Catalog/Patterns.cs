@@ -1,7 +1,7 @@
 using System.Numerics;
-using System.Runtime.Intrinsics;
+using System.Runtime.InteropServices;
 using Darkroom.Chain;
-using Rasm.Imaging.Grade;
+using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using UnitsNet;
@@ -11,46 +11,47 @@ namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct RampGradient(Matrix4x4 Frame, Vector2 Extent, uint Kind);
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct CornerColors(Vector2 Extent);
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct GridLayer(
+    Matrix4x4 Frame, float RowHeight, float BrickWidth, float Offset, int OffsetFrequency, float Squash, int SquashFrequency, float MortarSize, float Band, uint Pattern, int Seed, uint Period, uint Stream);
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct StripeBins(uint Profile);
+
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct StripeLayer(Matrix4x4 Frame, Vector2 Bend, float Wavelength, float Start, float Width);
+
 [SmartEnum<string>]
 internal sealed partial class GradientKind {
-    public static readonly GradientKind Linear = new("linear", static extent => point => (0.5d + (point.X / (2d * extent.X)), 1d / (2d * extent.X)), static integral => integral.Mean);
-    public static readonly GradientKind Radial = new("radial", static extent => point => (X: (double)point.X / extent.X, Y: (double)point.Y / extent.Y) switch {
-        var (x, y) => double.Hypot(x, y) switch {
-            var level => (level, level > 0d ? double.Hypot(x / (extent.X * level), y / (extent.Y * level)) : 1d / extent.Y),
-        },
-    }, static integral => integral.Mean);
-    public static readonly GradientKind Angular = new("angular", static _ => static point => ((double.Atan2(point.Y, point.X) / double.Tau) + 0.5d, 1d / (double.Tau * double.Hypot(point.X, point.Y))), static integral => integral.PeriodicMean);
-    public static readonly GradientKind Box = new("box", static extent => point => (X: double.Abs(point.X) / extent.X, Y: double.Abs(point.Y) / extent.Y) switch {
-        var reach => reach.X >= reach.Y ? (reach.X, 1d / extent.X) : (reach.Y, 1d / extent.Y),
-    }, static integral => integral.Mean);
-
-    [UseDelegateFromConstructor]
-    public partial Func<Vector2, (double Position, double Slope)> Parameter(Vector2 extent);
-
-    [UseDelegateFromConstructor]
-    public partial Func<double, double, Vector4> Sample(RampIntegral integral);
+    public static readonly GradientKind Linear = new("linear");
+    public static readonly GradientKind Radial = new("radial");
+    public static readonly GradientKind Angular = new("angular");
+    public static readonly GradientKind Box = new("box");
 }
 
 [SmartEnum<string>]
 internal sealed partial class GridPattern {
-    public static readonly GridPattern Lines = new("lines", static (lattice, line, _, _, _) => point => new Vector4(line, lattice.Mortar(point)));
-    public static readonly GridPattern Checker = new("checker", static (lattice, line, cell, alternate, _) => point =>
-        new Vector4(lattice.Bricks(point, (i, j) => long.IsEvenInteger(i + j) ? cell : alternate, line), 1f));
-    public static readonly GridPattern Brick = new("brick", static (lattice, line, cell, alternate, field) => point =>
-        new Vector4(lattice.Bricks(point, (i, j) => Vector3.Lerp(cell, alternate, CoordinateHash.Uniforms(Vector128.Create((int)i, (int)j, 0, 0), field).X), line), 1f));
-
-    [UseDelegateFromConstructor]
-    public partial Func<Vector2, Vector4> Shade(BrickPattern lattice, Vector3 line, Vector3 cell, Vector3 alternate, uint field);
+    public static readonly GridPattern Lines = new("lines");
+    public static readonly GridPattern Checker = new("checker");
+    public static readonly GridPattern Brick = new("brick");
 }
 
 internal sealed record Gradient(GradientKind Kind, FieldPlacement Placement, ShortSideLength Width, ShortSideLength Height, Seq<RampStop> Colors, GeneratedLayer Layer) : IPixelStage<Gradient> {
     public static Gradient Default { get; } = new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(1f / 2f), Presets.Grayscale, GeneratedLayer.Default);
 
-    public static Fin<Option<PixelPass>> Pass(Gradient state, PassContext context) =>
-        (state.Kind.Parameter(new Vector2(state.Width, state.Height)), state.Kind.Sample(RampLight.Integral(state.Colors, None, context)), (double)context.Extent.ShortSide) switch {
-            var (parameter, mean, side) => state.Layer.Pass(DistanceField.Fill(state.Placement.Frame(context.Extent), point =>
-                parameter(point) switch { var (position, slope) => mean(position, slope / side) })),
-        };
+    public static Fin<Option<PixelPass>> Pass(Gradient state, PixelPass input, PassContext context) =>
+        from colors in RampLight.Integral(state.Colors, context.Working)
+        from bins in RampLight.Associated(colors.Samples, context)
+        select Some(state.Layer.Over(input, new PixelPass.Kernel(
+            new PixelKernel<RampGradient>(new RampGradient(
+                new Matrix4x4(state.Placement.Frame(context.Extent)), new Vector2(state.Width, state.Height), KernelCodes.Ordinal(GradientKind.Items, state.Kind))),
+            [bins, new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true))], context.Extent)));
 }
 
 internal sealed record CornerGradient(
@@ -60,25 +61,17 @@ internal sealed record CornerGradient(
     public static CornerGradient Default { get; } = new(
         new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), GeneratedLayer.Default);
 
-    public static Fin<Option<PixelPass>> Pass(CornerGradient state, PassContext context) {
-        (Vector3 topLeft, Vector3 topRight, Vector3 bottomRight, Vector3 bottomLeft) =
-            (RampLight.Light(state.TopLeft, context).AsVector3(), RampLight.Light(state.TopRight, context).AsVector3(),
-                RampLight.Light(state.BottomRight, context).AsVector3(), RampLight.Light(state.BottomLeft, context).AsVector3());
-        PixelExtent extent = context.Extent;
-        return state.Layer.Pass(new Action<Span<Vector4>, int, int>((row, x, y) => {
-            float down = DistanceField.SmootherStep(0f, extent.Height, y + 0.5f);
-            for (int i = 0; i < row.Length; i++) {
-                float across = DistanceField.SmootherStep(0f, extent.Width, x + i + 0.5f);
-                row[i] = new Vector4(Vector3.Lerp(Vector3.Lerp(topLeft, topRight, across), Vector3.Lerp(bottomLeft, bottomRight, across), down), 1f);
-            }
-        }));
-    }
+    public static Fin<Option<PixelPass>> Pass(CornerGradient state, PixelPass input, PassContext context) =>
+        RampLight.Table(RampLight.Lights([state.TopLeft, state.TopRight, state.BottomRight, state.BottomLeft], context.Working), context)
+            .Map(colors => Some(state.Layer.Over(input, new PixelPass.Kernel(new PixelKernel<CornerColors>(new CornerColors(context.Extent.Point(Vector2.One))), [colors], context.Extent))));
 }
 
 internal sealed record Grid(
     GridPattern Pattern, FieldPlacement Placement, ShortSideLength Cell, float Aspect, float Offset, Unicolour LineColor,
     Unicolour CellColor, Unicolour AlternateColor, GeneratedLayer Layer, int Seed)
     : IPixelStage<Grid> {
+    private const uint Stream = 18u;
+
     public Option<ShortSideLength> LineWidth { get; init; }
     public Option<ShortSideLength> Feather { get; init; }
 
@@ -88,11 +81,15 @@ internal sealed record Grid(
         LineWidth = ShortSideLength.Create(2f * (0.02f + (0.18f * 0.2f)) * (0.1f + (0.4f * 0.1f)) / 3f),
     };
 
-    public static Fin<Option<PixelPass>> Pass(Grid state, PassContext context) =>
-        state.Layer.Pass(DistanceField.Fill(state.Placement.Frame(context.Extent), state.Pattern.Shade(
-            new BrickPattern(state.Cell, state.Cell * state.Aspect, state.Offset, 2, 1f, 0, state.LineWidth.Share,
-                state.Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide),
-            RampLight.Light(state.LineColor, context).AsVector3(), RampLight.Light(state.CellColor, context).AsVector3(), RampLight.Light(state.AlternateColor, context).AsVector3(), CoordinateHash.Branch(state.Seed, 0u, 18u))));
+    public static Fin<Option<PixelPass>> Pass(Grid state, PixelPass input, PassContext context) =>
+        from colors in RampLight.Table(RampLight.Lights([state.LineColor, state.CellColor, state.AlternateColor], context.Working), context)
+        let lattice = new BrickPattern(
+            state.Cell, state.Cell * state.Aspect, state.Offset, 2, 1f, 0, state.LineWidth.Share, state.Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide)
+        select Some(state.Layer.Over(input, new PixelPass.Kernel(
+            new PixelKernel<GridLayer>(new GridLayer(
+                new Matrix4x4(state.Placement.Frame(context.Extent)), lattice.RowHeight, lattice.BrickWidth, lattice.Offset, lattice.OffsetFrequency, lattice.Squash, lattice.SquashFrequency,
+                lattice.MortarSize, lattice.Band, KernelCodes.Ordinal(GridPattern.Items, state.Pattern), state.Seed, 0u, Stream)),
+            [colors], context.Extent)));
 }
 
 internal sealed record Stripes(
@@ -100,10 +97,16 @@ internal sealed record Stripes(
     : IPixelStage<Stripes> {
     public static Stripes Default { get; } = new(WaveProfile.Sine, FieldPlacement.Default, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, Presets.Grayscale, GeneratedLayer.Default, Timing.Default);
 
-    public static Fin<Option<PixelPass>> Pass(Stripes state, PassContext context) {
-        ((float sin, float cos), double start, float wavelength) = (float.SinCos((float)state.Bend.Radians), state.Phase + ((double)state.Speed * (float)state.Timing.At(context).TotalSeconds), state.Wavelength);
-        (double width, RampIntegral footprint) = (1d / state.Wavelength.Pixels(context.Extent), RampLight.Integral(state.Colors, Some(state.Profile), context));
-        return state.Layer.Pass(DistanceField.Fill(state.Placement.Frame(context.Extent), point =>
-            footprint.PeriodicMean((((point.Y * cos) + (float.Abs(point.X) * sin)) / wavelength) + start, width)));
-    }
+    public static Fin<Option<PixelPass>> Pass(Stripes state, PixelPass input, PassContext context) =>
+        from colors in RampLight.Integral(state.Colors, context.Working)
+        from table in RampLight.Table(colors.Samples, context)
+        from extent in PixelExtent.Validated(colors.Samples.Length, 1)
+        let bins = new PixelPass.Kernel(new PixelKernel<StripeBins>(new StripeBins(KernelCodes.Ordinal(WaveProfile.Items, state.Profile))), [table], extent)
+        let start = state.Phase + ((double)state.Speed * (float)state.Timing.At(context).TotalSeconds)
+        let bend = float.SinCos((float)state.Bend.Radians)
+        select Some(state.Layer.Over(input, new PixelPass.Kernel(
+            new PixelKernel<StripeLayer>(new StripeLayer(
+                new Matrix4x4(state.Placement.Frame(context.Extent)), new Vector2(bend.Sin, bend.Cos), state.Wavelength, (float)(start - double.Floor(start)),
+                (float)(1d / state.Wavelength.Pixels(context.Extent)))),
+            [bins, new PixelPass.Filtered(bins, new ImageFilter.CumulativeSum(Axis: 1, Exclusive: true))], context.Extent)));
 }
