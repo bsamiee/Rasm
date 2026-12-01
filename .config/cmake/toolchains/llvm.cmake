@@ -44,6 +44,14 @@ if(NOT CMAKE_HOST_WIN32)
     endblock()
 endif()
 
+# --- [LIBRARY_HEADERS]
+
+if(CMAKE_HOST_APPLE)
+    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-resource-dir OUTPUT_VARIABLE resources OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    cmake_path(SET headers NORMALIZE "${resources}/../../../include/c++/v1")
+    string(APPEND CMAKE_CXX_FLAGS_INIT " -stdlib++-isystem${headers}")
+endif()
+
 # --- [COMMON_SETTINGS]
 
 include("${CMAKE_CURRENT_LIST_DIR}/../toolchain.cmake")
