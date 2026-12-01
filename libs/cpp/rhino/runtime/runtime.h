@@ -92,7 +92,7 @@ typedef struct RasmRhinoCylinder {
 } RasmRhinoCylinder;
 
 typedef struct RasmRhinoXform {
-    double m_xform[4][4];
+    double xform[4][4];
 } RasmRhinoXform;
 
 typedef struct RasmRhinoColor {
@@ -139,6 +139,8 @@ typedef enum RasmRhinoStatus {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 typedef struct RasmRhinoSession RasmRhinoSession;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_open(uint32_t abi, RasmRhinoUuid product, RasmRhinoSession* _Nullable* _Nonnull session);
 

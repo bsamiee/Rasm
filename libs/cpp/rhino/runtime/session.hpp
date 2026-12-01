@@ -31,9 +31,8 @@ class State;
 }
 
 struct RasmRhinoSession {
-    ON_UUID product;
     std::shared_ptr<rasm::rhino::widgets::State> widgets;
     std::shared_ptr<rasm::rhino::input::State> input;
-    std::shared_ptr<rasm::rhino::events::State> events;
-    std::shared_ptr<rasm::rhino::display::State> display;
+    std::unique_ptr<rasm::rhino::events::State> events;
+    std::unique_ptr<rasm::rhino::display::State> display;
 };

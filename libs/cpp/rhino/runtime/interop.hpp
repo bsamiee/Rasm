@@ -10,7 +10,6 @@
 #include <expected>
 #include <format>
 #include <functional>
-#include <iterator>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -48,7 +47,7 @@ static_assert(Mirrors<RasmRhinoEllipse, ON_Ellipse> && offsetof(RasmRhinoEllipse
 static_assert(Mirrors<RasmRhinoSphere, ON_Sphere> && offsetof(RasmRhinoSphere, radius) == offsetof(ON_Sphere, radius));
 static_assert(Mirrors<RasmRhinoCylinder, ON_Cylinder> && offsetof(RasmRhinoCylinder, height1) == offsetof(ON_Cylinder, height)
               && offsetof(RasmRhinoCylinder, height2) == offsetof(ON_Cylinder, height) + sizeof(double));
-static_assert(Mirrors<RasmRhinoXform, ON_Xform> && offsetof(RasmRhinoXform, m_xform) == offsetof(ON_Xform, m_xform));
+static_assert(Mirrors<RasmRhinoXform, ON_Xform> && offsetof(RasmRhinoXform, xform) == offsetof(ON_Xform, m_xform));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -73,13 +72,13 @@ inline auto object_of(const RasmRhinoObject& object) -> std::expected<std::refer
 
 // --- [ELEMENTS]
 
-template <std::contiguous_iterator Iterator>
-auto elements_of(Iterator first, std::size_t count) noexcept -> std::expected<std::span<const std::iter_value_t<Iterator>>, Refusal> {
-    if (count != 0 && std::to_address(first) == nullptr) {
+template <typename Element>
+auto elements_of(const Element* _Nullable first, std::size_t count) noexcept -> std::expected<std::span<const Element>, Refusal> {
+    if (count != 0 && first == nullptr) {
         return std::unexpected{Refusal::Invalid};
     }
 #pragma clang unsafe_buffer_usage begin
-    return std::span<const std::iter_value_t<Iterator>>{first, count};
+    return std::span<const Element>{first, count};
 #pragma clang unsafe_buffer_usage end
 }
 
@@ -98,13 +97,22 @@ auto decode_each(std::span<const Element> elements, Decode decode) {
     });
 }
 
-template <std::ranges::sized_range Range, typename Projection = std::identity>
+template <typename Element, std::ranges::sized_range Range, typename Projection = std::identity>
     requires std::ranges::input_range<const Range> && std::regular_invocable<Projection&, std::ranges::range_reference_t<const Range>>
-auto simple_array_of(const Range& range, Projection projection = {}) {
-    ON_SimpleArray<std::remove_cvref_t<std::invoke_result_t<Projection&, std::ranges::range_reference_t<const Range>>>> array{static_cast<std::size_t>(std::ranges::size(range))};
+             && std::convertible_to<std::invoke_result_t<Projection&, std::ranges::range_reference_t<const Range>>, Element>
+auto assign_range(ON_SimpleArray<Element>& array, const Range& range, Projection projection = {}) -> void {
+    array.Empty();
+    array.Reserve(static_cast<std::size_t>(std::ranges::size(range)));
     for (const auto& element : range) {
         array.Append(std::invoke(projection, element));
     }
+}
+
+template <std::ranges::sized_range Range, typename Projection = std::identity>
+    requires std::ranges::input_range<const Range> && std::regular_invocable<Projection&, std::ranges::range_reference_t<const Range>>
+auto simple_array_of(const Range& range, Projection projection = {}) {
+    ON_SimpleArray<std::remove_cvref_t<std::invoke_result_t<Projection&, std::ranges::range_reference_t<const Range>>>> array;
+    assign_range(array, range, projection);
     return array;
 }
 
@@ -114,6 +122,12 @@ template <auto False, auto True>
     requires std::is_enum_v<decltype(False)> && std::same_as<decltype(False), decltype(True)>
 constexpr auto boolean_of(decltype(False) value) noexcept -> std::expected<bool, Refusal> {
     return value == False ? std::expected<bool, Refusal>{false} : value == True ? std::expected<bool, Refusal>{true} : std::unexpected{Refusal::Invalid};
+}
+
+template <auto... Flags>
+    requires(sizeof...(Flags) != 0 && std::is_enum_v<decltype(Flags...[0])> && (std::same_as<decltype(Flags), decltype(Flags...[0])> && ...))
+constexpr auto flag_set_of(decltype(Flags...[0]) value) noexcept -> std::expected<decltype(Flags...[0]), Refusal> {
+    return (std::to_underlying(value) & ~(std::to_underlying(Flags) | ...)) == 0U ? std::expected<decltype(Flags...[0]), Refusal>{value} : std::unexpected{Refusal::Invalid};
 }
 
 template <typename Flags>
@@ -140,8 +154,8 @@ template <typename Geometry>
     requires requires(const Geometry& geometry) {
         { geometry.IsValid() } -> std::convertible_to<bool>;
     }
-auto check(Geometry geometry) -> std::expected<Geometry, Refusal> {
-    return geometry.IsValid() ? std::expected<Geometry, Refusal>{std::move(geometry)} : std::unexpected{Refusal::Invalid};
+auto check(const Geometry& geometry) -> std::expected<Geometry, Refusal> {
+    return geometry.IsValid() ? std::expected<Geometry, Refusal>{geometry} : std::unexpected{Refusal::Invalid};
 }
 
 template <std::derived_from<ON_Object> Derived>
@@ -161,27 +175,28 @@ inline auto plane_of(const RasmRhinoPlane& face) -> std::expected<ON_Plane, Refu
 
 inline auto line_of(const RasmRhinoLine& face) -> std::expected<ON_Line, Refusal> { return check(ON_Line{std::bit_cast<ON_3dPoint>(face.from), std::bit_cast<ON_3dPoint>(face.to)}); }
 
-inline auto circle_of(const RasmRhinoCircle& face) -> std::expected<ON_Circle, Refusal> {
+template <typename Shape, typename Face>
+    requires requires(Shape& shape, const Face& face) {
+        plane_of(face.plane);
+        shape.plane = ON_Plane{};
+        shape.radius = face.radius;
+    }
+auto radial_of(const Face& face) -> std::expected<Shape, Refusal> {
     return plane_of(face.plane).and_then([radius = face.radius](const ON_Plane& plane) {
-        ON_Circle circle;
-        circle.plane = plane;
-        circle.radius = radius;
-        return check(circle);
+        Shape shape;
+        shape.plane = plane;
+        shape.radius = radius;
+        return check(shape);
     });
 }
+
+inline auto circle_of(const RasmRhinoCircle& face) -> std::expected<ON_Circle, Refusal> { return radial_of<ON_Circle>(face); }
 
 inline auto arc_of(const RasmRhinoArc& face) -> std::expected<ON_Arc, Refusal> {
-    return circle_of({.plane = face.plane, .radius = face.radius}).and_then([angle = std::bit_cast<ON_Interval>(face.angle)](const ON_Circle& circle) { return check(ON_Arc{circle, angle}); });
+    return radial_of<ON_Circle>(face).and_then([angle = std::bit_cast<ON_Interval>(face.angle)](const ON_Circle& circle) { return check(ON_Arc{circle, angle}); });
 }
 
-inline auto sphere_of(const RasmRhinoSphere& face) -> std::expected<ON_Sphere, Refusal> {
-    return plane_of(face.plane).and_then([radius = face.radius](const ON_Plane& plane) {
-        ON_Sphere sphere;
-        sphere.plane = plane;
-        sphere.radius = radius;
-        return check(sphere);
-    });
-}
+inline auto sphere_of(const RasmRhinoSphere& face) -> std::expected<ON_Sphere, Refusal> { return radial_of<ON_Sphere>(face); }
 
 inline auto cylinder_of(const RasmRhinoCylinder& face) -> std::expected<ON_Cylinder, Refusal> {
     return circle_of(face.circle).and_then([&face](const ON_Circle& circle) {
