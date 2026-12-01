@@ -9,7 +9,7 @@ Every finding fails its run:
 - `nx check <project>` builds a member under its first workflow whose preset sets `CMAKE_CXX_CLANG_TIDY` and `CMAKE_OBJCXX_CLANG_TIDY` (`lint` for `llvm`, `xcode-lint` for `xcode`)
 - Lint builds run clang-tidy beside each compile with `--experimental-custom-checks` and `--config-file=.config/.clang-tidy`
 - `WarningsAsErrors: '*'` raises each check, each compiler warning clang-tidy reports as `clang-diagnostic-<flag>`, and a query check failing to parse (`clang-tidy-config`)
-- Headers under `products/`, `libs/`, or `tests/` report their findings, and `.artifacts/` and system headers, SDK headers included, stay silent
+- Every header outside a system include directory reports its findings under clang-tidy's default header filter, and SDK headers stay silent
 - `nx fix <project>` runs the lint build with findings as warnings, exports each fix-it, and applies them through `clang-apply-replacements --format`
 - `hk fix <paths>` formats C++, Objective-C++, and Metal units through clang-format and `.config/.clang-format`, and runs no clang-tidy
 - Findings are fixed at their cause, so `NOLINT` comments and `#pragma clang diagnostic` suppressions stay out
@@ -40,13 +40,15 @@ Each concern has one owner, and `.config/.clang-tidy` turns off each published c
 |  [18]   | Memory error, undefined behavior, data race                      | Sanitizer workflow                                  |
 |  [19]   | Rule of this skill no published check reads                      | `custom-*` query check                              |
 
-- `bugprone-unused-return-value` reads its built-in functions (`std::unique_ptr::release`, `mmap`, `readlink`), each `rasm::` function, and each `std::expected`, `std::optional`, `std::error_code`, or `std::unique_ptr` result
+- `bugprone-unused-return-value` reads its built-in functions (`std::unique_ptr::release`, `mmap`, `readlink`) and each `rasm::` function
+- Discarded `std::expected`, `std::optional`, `std::unique_ptr`, `std::error_code`, `std::error_condition`, and `std::errc` results report, as a set `CheckedReturnTypes` replaces its built-in list
 - Discarding through `(void)` is a finding too, as `AllowCastToVoid` keeps its default
 - Members libc++ marks `[[nodiscard]]` (`empty`, `std::remove`) report through `-Wunused-result`, and C standard functions through `cert-err33-c`
 - `bugprone-unsafe-functions` reports byte functions where `-Wunsafe-buffer-usage` stays silent: inside an `unsafe_buffer_usage` region, `memset(&x, 0, sizeof(x))`, `strlen` over a literal
 - `portability-restrict-system-includes` refuses every stream header (`<iosfwd>`, `<ostream>`, `<fstream>`, `<sstream>`, `<iomanip>`), and `assert` and `setjmp` headers in both spellings
 - Classes declaring a destructor or any copy or move member declare all five, an `= delete` counting as declared
 - Types other objects point into declare their destructor beside their deleted copy and move members
+- Classes whose base deletes copy and move declare neither, as `AllowImplicitlyDeletedCopyOrMove` passes members deleted implicitly
 - Reference and `const` fields pass only in a class neither copied nor moved, and a copyable or movable class borrows through `std::optional<T&>` or a view
 - Classes holding a private field keep each field private, and aggregates with every field public pass
 - Names take `CamelCase` for types, enumerators, concepts, aliases, and template parameters, and `UPPER_CASE` for macros
@@ -60,7 +62,8 @@ Each concern has one owner, and `.config/.clang-tidy` turns off each published c
 - `clang-analyzer-core.NullDereference` reads a binding pack over a tuple-like type as undefined pointers, so binding packs bind aggregates alone
 - `bugprone-exception-escape` ignores `bad_array_new_length` and `length_error`, a size past `max_size`, as it ignores `bad_alloc`
 - `bugprone-exception-escape` ignores `bad_optional_access` and `bad_variant_access`, which `throwing-member` and `variant-access` report at each access
-- Both throw inside libc++'s `optional::transform` and variant `visit` only after a test that exception analysis cannot read
+- `optional::transform` and a variant's `visit` throw `bad_optional_access` and `bad_variant_access` in libc++ only after a test exception analysis cannot read
+- `bugprone-exception-escape` ignores stdexec's `__assertion_failure`, which `STDEXEC_ASSERT` throws inside `if consteval` alone, ending constant evaluation
 - `readability-qualified-auto` stops at the first type alias, as libc++ declares array and string view iterators as pointers and Microsoft's STL as classes
 - Use `references/attributes.md` for the warning each attribute feeds
 
@@ -98,19 +101,24 @@ Rules no published check reads are query checks under `CustomChecks` of `.config
 - `throwing-member` reads `at` of standard and `immer` classes, and `value` of `std::optional` and `std::expected` alone, so `std::error_code::value` passes
 - `unscoped-enum`, `union-access`, `nullable-pointer`, and `leading-return` skip C declarations, and `c-export` reads those in headers alone, as a face's definitions sit in `.mm` units
 - `union-access` takes the place of `cppcoreguidelines-pro-type-union-access`, which reports a C face's tagged union, and skips unions a system header declares (`ON_U`)
-- `rtti` skips a `dynamic_cast` to a class a system header declares, as an SDK extending an interface through derived versions states no other route
-- `const-cast` takes the place of `cppcoreguidelines-pro-type-const-cast` and skips a cast passed straight to a function a system header declares
+- `rtti` skips a `dynamic_cast` to a class a system header declares outside `std`, as an SDK extending an interface through derived versions states no other route
+- `const-cast` takes the place of `cppcoreguidelines-pro-type-const-cast` and skips a cast passed straight to a function a system header declares outside `std`
 - SDK lookups return `const` objects that the SDK's own functions take as mutable pointers, so the cast sits in that call's argument list
-- `base-copy` takes the place of `bugprone-copy-constructor-init` and skips a base whose implicit copy constructor the standard deprecates
+- `base-copy` takes the place of `bugprone-copy-constructor-init` and skips a base outside `std` a system header declares with a deprecated implicit copy constructor
 - Implicit copy constructors copy an owning pointer as a value, so a copy default-constructs such a base and copies state through its declared members
 - `leading-return` reads overrides, so an SDK override writes `auto OnKeyDown(unsigned int key, unsigned int flags) -> bool override`
 - `nullable-pointer` and `pair-signature` skip overrides, whose base states the signature, and read a template's pattern alone
 - `nullable-pointer` skips lambda parameters, which the lambda's caller states (a `dispatch_apply_f` context), and reads lambda returns
+- `nullable-pointer` reports a parameter referring to a pointer (`const T* const&`)
+- `nullable-pointer` passes a pointer an integer count directly follows, the C span form its function turns into one view, at parameter positions 0 to 15
 - `nullable-pointer` passes Objective-C object pointers (`id<MTLDevice>`) and pointer typedefs Clang or a system header declares (`SEL`, `CFStringRef`)
 - `pair-signature` skips a pair or tuple depending on a template parameter, as a tuple over a pack holds unlike values with no field names
 - `pair-signature` skips lambdas, whose `std::pair` return orders a projection lexicographically
 - `lambda-state` skips `static` lambdas and lambdas taking `this auto&& self`, which reach captures through the closure's value category
 - `loop-accumulator` skips a variable its loop condition reads, as that variable controls the loop
+- `loop-accumulator` skips a variable its loop reads outside the fold, as that loop performs an effect per element
+- `sentinel-return` reports `-1` alone among negative literals
+- `type-test` reports a bare `std::is_same_v` condition, which an uninstantiated template holds with no enclosing expression
 - `ambient-input` reads no body of `main`, an `extern "C"` function (a face entry, `LLVMFuzzerTestOneInput`), or a host callback, and a lambda inside one is a callable of its own
 - Host callbacks are overrides of a system header's method (`ExecConduit`), and overrides in a template over a parameter base, unknown until instantiation
 - `ambient-input` skips template instantiations, so an injected clock type's `now()` is its caller's choice, and reports a clock a template's own body names
@@ -169,8 +177,9 @@ Workflow presets build the `llvm` family at `RelWithDebInfo` with debug hardenin
 |  [03]   | `fuzz`     | `fuzzer-no-link`, `address`, `undefined` | Crash or `asan` report on an input libFuzzer generates                      |
 
 - `undefined` reports signed overflow, a misaligned load, and a load of an invalid `bool` or enumerator
-- Each sanitizer ends its process at the first report, as `-fno-sanitize-recover=all` and `halt_on_error=1` in the `asan` and `tsan` test presets stop recovery
-- `add_fuzz_test` links a harness against libFuzzer under `fuzz` alone, running it over its corpus for `RUNS` inputs
+- Each sanitizer ends its process at the first report, as `-fno-sanitize-recover=all` and `halt_on_error=1` of the sanitizer test presets stop recovery
+- Test preset `fuzz` takes the sanitizer options of `asan`
+- `add_fuzz_test` of `tests/support/cpp/tests.cmake` links a harness against libFuzzer under `fuzz` alone, running it over its corpus for `RUNS` inputs
 - Other workflows compile a harness's sources as an object library, which `lint` reads
 - Hardened libc++ traps a subscript past a container's bound in every build of every family, sanitized or not
 
@@ -200,4 +209,4 @@ CustomChecks:
 - Qualified types hide their unqualified location from `typeLoc`, so a type test reads a `const char` whole
 - C++ turns `nothrow` into a non-throwing exception specification and keeps no attribute, so `isNoThrow()` reads it
 - Probes hold a positive and a negative unit per check in scratch, each run as `clang-tidy --experimental-custom-checks --config-file=.config/.clang-tidy <unit> -- -std=c++2c`
-- Probe headers sit under a `libs/` folder to pass the header filter, and `#pragma clang system_header` makes one stand for an SDK header
+- `#pragma clang system_header` makes a probe header stand for an SDK header
