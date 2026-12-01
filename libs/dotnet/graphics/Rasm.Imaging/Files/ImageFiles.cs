@@ -20,8 +20,6 @@ using SixLabors.ImageSharp.Formats.Png.Chunks;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
-using TinyEXR;
-using TinyEXR.IO;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Files;
@@ -146,17 +144,6 @@ public abstract partial record ImageFile {
 
     // --- [READING]
 
-    private static readonly ReaderOptions Whole = new(new ReaderLimits(
-        maximumHeaderByteCount: long.MaxValue, maximumParts: int.MaxValue, maximumAttributesPerPart: int.MaxValue, maximumTotalAttributes: int.MaxValue,
-        maximumChannelsPerPart: int.MaxValue, maximumAttributeByteCount: int.MaxValue, maximumTotalAttributeByteCount: long.MaxValue, maximumBlocksPerPart: int.MaxValue,
-        maximumTotalBlocks: long.MaxValue, maximumOffsetTableByteCount: long.MaxValue, maximumDimension: long.MaxValue, maximumCompressedBlockByteCount: int.MaxValue,
-        maximumUncompressedBlockByteCount: int.MaxValue, maximumMaterializedByteCount: long.MaxValue, maximumDeepSampleCount: long.MaxValue));
-    private static readonly FrozenDictionary<string, (int Family, int Component)> Roles = new (string Name, int Family, int Component)[] {
-        ("R", 0, 0), ("Red", 0, 0), ("G", 0, 1), ("Green", 0, 1), ("B", 0, 2), ("Blue", 0, 2), ("A", 0, 3), ("Alpha", 0, 3),
-        ("X", 1, 0), ("Y", 1, 1), ("Z", 1, 2), ("Depth", 1, 2), ("W", 1, 3),
-        ("U", 2, 0), ("V", 2, 1),
-    }.ToFrozenDictionary(static row => row.Name, static row => (row.Family, row.Component), StringComparer.OrdinalIgnoreCase);
-
     public static IO<PixelFrame> Read(string path, Option<string> layer = default) =>
         (from stream in use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
          from exr in IO.lift(() => Claimed(stream))
@@ -164,88 +151,6 @@ public abstract partial record ImageFile {
          select read)
             .Bracket()
             | @catch(static error => error.IsExceptional, error => IO.fail<PixelFrame>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
-
-    private static bool Claimed(Stream stream) {
-        Span<byte> magic = stackalloc byte[sizeof(uint)];
-        int count = stream.ReadAtLeast(magic, magic.Length, throwOnEndOfStream: false);
-        stream.Position = 0;
-        return ExrFile.IsExr(magic[..count]);
-    }
-
-    // --- [EXR]
-
-    private static IO<PixelFrame> Loaded(Stream stream, Option<string> layer) =>
-        (from source in use(() => new StreamDataSource(stream, leaveOpen: true))
-         from reader in use(() => ExrReader.OpenAsyncSource(source, Whole))
-         from parsed in IO.liftVAsync(environment => reader.ParseHeaderAsync(environment.Token))
-         from chosen in IO.lift(Opened(parsed).Bind(_ => Chosen(toSeq(Range(0, reader.NumParts)).Map(reader.GetHeader), layer)))
-         from part in IO.liftVAsync(environment => reader.ReadPartAsync(chosen.Index, environment.Token))
-         from read in IO.lift(Opened(part.Operation).Bind(_ => Optional(part.Value).ToFin(Fault.Of(ImagingReason.Refused, part.Status))).Bind(held => Layer(held, chosen.Channels)))
-         select read).Bracket();
-
-    private static Fin<Unit> Opened(ReaderResult result) =>
-        result.IsSuccess ? unit : Fault.Of(ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New));
-
-    private static Fin<(int Index, Seq<(Channel Channel, string Name)> Channels)> Chosen(Seq<Header> headers, Option<string> layer) =>
-        headers.Map(static (header, index) => (Index: index, Header: header))
-            .Bind(part => LayersOf(part.Header).Filter(held => layer.IsNone || held.Layer == layer).Map(held => (part.Index, part.Header, held.Channels)))
-            .Filter(static held => Rows(held.Channels.Map(static channel => channel.Name)).IsSome) switch {
-                var answering => answering.Find(static held => !held.Header.IsDeep).Map(static held => (held.Index, held.Channels))
-                    .ToFin(answering.Head.Match(Some: static held => Fault.Of(ImagingReason.Unsupported, held.Header.Name), None: () => Fault.Of(ImagingReason.Empty, layer))),
-            };
-
-    private static Seq<(Option<string> Layer, Seq<(Channel Channel, string Name)> Channels)> LayersOf(Header header) =>
-        toSeq(toSeq(header.Channels)
-            .Map(static channel => (Channel: channel, Dot: channel.Name.LastIndexOf('.')))
-            .GroupBy(static held => held.Dot > 0 ? Some(held.Channel.Name[..held.Dot]) : Option<string>.None)
-            .OrderBy(static layer => layer.Key.IsSome)
-            .Select(static layer => (Layer: layer.Key, Channels: toSeq(layer.Select(static held => (held.Channel, Name: held.Channel.Name[(held.Dot + 1)..]))))));
-
-    private static Option<(Seq<(int Component, int Channel)> Rows, bool Associated)> Rows(Seq<string> names) =>
-        toSeq(names.Choose(static (channel, name) => Roles.TryGetValue(name, out (int Family, int Component) role) ? Some((role.Family, role.Component, Channel: channel)) : None)
-            .OrderBy(static row => row.Family)
-            .DistinctBy(static row => row.Component)) switch {
-                [] => None,
-                var filled => Some((
-                    (filled.Filter(static row => row.Component < 3) is [var lone]
-                        ? filled + Seq(0, 1, 2).Filter(component => component != lone.Component).Map(component => lone with { Component = component })
-                        : filled).Map(static row => (row.Component, row.Channel)),
-                    filled.Exists(static row => row is { Family: 0, Component: 3 }))),
-            };
-
-    private static Fin<PixelFrame> Layer(Part part, Seq<(Channel Channel, string Name)> channels) =>
-        from level in (part.GetLevel(0, 0) is FlatLevel flat ? Some(flat) : None).ToFin(Fault.Of(ImagingReason.Unsupported, part.Header.Name))
-        let kept = new Part(
-            new Header(
-                PartType.Scanline, part.Header.DataWindow,
-                channels.Map(static held => new Channel(held.Name, held.Channel.PixelType, held.Channel.XSampling, held.Channel.YSampling, held.Channel.PerceptuallyLinear)),
-                displayWindow: part.Header.DisplayWindow, chromaticities: part.Header.Chromaticities),
-            [new FlatLevel(0, 0, level.Region, channels.Map(held => new ChannelBuffer(held.Name, held.Channel.PixelType, level.GetChannel(held.Channel.Name).Data)))],
-            isComplete: true)
-        let samples = PartConversion.IsLuminanceChroma(kept) ? PartConversion.LuminanceChromaToRgbaFloat(kept) : PartConversion.ToInterleavedFloat(kept)
-        let interop = toSeq(part.Header.Attributes).Find(static attribute => attribute is { Name: FileMetadata.InteropId, TypeName: "string" }).Map(static attribute => Encoding.UTF8.GetString(attribute.Data))
-        from header in (
-                Rows(toSeq(samples.ChannelNames)).ToFin(Fault.Of(ImagingReason.Empty, part.Header.Name)),
-                PixelExtent.Validated(int.CreateSaturating(part.Header.DisplayWindow.Width), int.CreateSaturating(part.Header.DisplayWindow.Height)))
-            .Apply(static (layout, extent) => (Layout: layout, Extent: extent))
-            .As()
-        let origin = new Point(part.Header.DataWindow.MinX - part.Header.DisplayWindow.MinX, part.Header.DataWindow.MinY - part.Header.DisplayWindow.MinY)
-        let placed = Rectangle.Intersect(new Rectangle(origin, new Size(samples.Width, samples.Height)), new Rectangle(0, 0, header.Extent.Width, header.Extent.Height))
-        select new PixelFrame(Point.Empty, header.Extent, header.Extent, block => {
-            Span2D<Vector4> canvas = MemoryMarshal.Cast<float, Vector4>(block).AsSpan2D(header.Extent.Height, header.Extent.Width);
-            canvas.Clear();
-            for (int y = placed.Top; y < placed.Bottom; y++) {
-                Span<Vector4> line = canvas.GetRowSpan(y)[placed.Left..placed.Right];
-                ReadOnlySpan2D<float> source = samples.Data
-                    .Slice((((y - origin.Y) * samples.Width) + (placed.Left - origin.X)) * samples.Channels, placed.Width * samples.Channels)
-                    .AsSpan2D(placed.Width, samples.Channels);
-                line.Fill(Vector4.UnitW);
-                foreach ((int component, int channel) in header.Layout.Rows)
-                    source.GetColumn(channel).CopyTo(MemoryMarshal.Cast<Vector4, float>(line).AsSpan2D(placed.Width, 4).GetColumn(component));
-                if (header.Layout.Associated && interop != FileMetadata.InteropData)
-                    Unassociated(line);
-            }
-        });
 
     // --- [RASTER]
 
