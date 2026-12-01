@@ -463,8 +463,8 @@ auto adopt_geometries(Rows rows, const RasmRhinoDisplayList& face, std::optional
 // --- [TEXT]
 
 auto widen(std::span<const std::uint16_t> utf16) -> std::expected<ON_wString, Refusal> {
-    const ON_UnicodeErrorParameters& masked = ON_UnicodeErrorParameters::MaskErrors;
-    return utf16.empty() ? std::expected<ON_wString, Refusal>{ON_wString{}} : require(std::in_range<int>(utf16.size()), Refusal::Outside).and_then([utf16, &masked] {
+    return utf16.empty() ? std::expected<ON_wString, Refusal>{ON_wString{}} : require(std::in_range<int>(utf16.size()), Refusal::Outside).and_then([utf16] {
+        const ON_UnicodeErrorParameters& masked = ON_UnicodeErrorParameters::MaskErrors;
         const int count = static_cast<int>(utf16.size());
         const int length = ON_ConvertUTF16ToWideChar(0, utf16.data(), count, nullptr, 0, nullptr, masked.m_error_mask, masked.m_error_code_point, nullptr);
         ON_wString text;
@@ -516,7 +516,7 @@ auto font_of(const Rows& rows, const RasmRhinoFont& font) -> std::expected<std::
                                                           stretch,
                                                           ON_Font::Default.IsUnderlined(),
                                                           ON_Font::Default.IsStrikethrough(),
-                                                          ON_Font::Default.LinefeedRatio(),
+                                                          ON_FontMetrics::DefaultLineFeedRatio,
                                                           ON_Font::Default.LogfontCharSet()),
                                   Refusal::Invalid);
                },
@@ -680,7 +680,8 @@ auto relative_of(const Rows& rows, std::span<const RasmRhinoScalar> scalars) -> 
 }
 
 auto measure_programs(Rows rows) -> std::expected<Rows, Refusal> {
-    const std::vector<RasmRhinoScalar> every = every_scalar(rows.scalars, rows.stops, rows.gradients, rows.styles, rows.readings, rows.rails, rows.motions, rows.joins, rows.primitives, rows.parts, rows.cells);
+    const std::vector<RasmRhinoScalar> every =
+        every_scalar(rows.scalars, rows.stops, rows.gradients, rows.styles, rows.readings, rows.rails, rows.motions, rows.joins, rows.primitives, rows.parts, rows.cells);
     return std::ranges::fold_left(every,
                                   std::expected<std::size_t, Refusal>{0U},
                                   [&rows](std::expected<std::size_t, Refusal> deepest, const RasmRhinoScalar& scalar) {
@@ -1042,11 +1043,17 @@ auto define(List& list, Rows rows) -> void {
     list.values = values_of(list.values, rows.values, held.transform([&list](std::uint32_t part) { return std::span<const std::uint32_t>{list.rows.writes[part]}; }));
     list.changes.resize(rows.parts.size(), Change{.at = {}, .from = RasmRhinoStyleStateIdle, .to = RasmRhinoStyleStateIdle});
     list.marked.resize(rows.parts.size(), Marked{.selected = false, .locked = false});
-    std::erase_if(list.images, [&rows](const auto& entry) {
+    auto [keys, svgs] = std::move(list.images).extract();
+    const auto entries = std::views::zip(keys, svgs);
+    const auto stale = std::ranges::remove_if(entries, [&rows](const auto& entry) {
         const auto& [key, svg] = entry;
         const auto text = rows.strings.find(key);
         return text == rows.strings.end() || svg.text != text->second;
     });
+    const std::ptrdiff_t kept = std::ranges::distance(entries.begin(), stale.begin());
+    keys.erase(std::ranges::next(keys.begin(), kept), keys.end());
+    svgs.erase(std::ranges::next(svgs.begin(), kept), svgs.end());
+    list.images.replace(std::move(keys), std::move(svgs));
     list.interaction.hovered = remaining(list.interaction.hovered);
     list.interaction.focused = remaining(list.interaction.focused);
     list.rows = std::move(rows);
