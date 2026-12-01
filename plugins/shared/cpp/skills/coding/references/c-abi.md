@@ -536,13 +536,13 @@ auto status_of(std::expected<std::unique_ptr<Owned>, Refusal> result, Out& out) 
     return status_of(std::move(result).transform([&out](std::unique_ptr<Owned> owned) noexcept { out = owned.release(); }));
 }
 
-template <std::contiguous_iterator Iterator>
-auto elements_of(Iterator first, std::size_t count) noexcept -> std::expected<std::span<const std::iter_value_t<Iterator>>, Refusal> {
-    if (count != 0 && std::to_address(first) == nullptr) {
+template <typename Element>
+auto elements_of(const Element* _Nullable first, std::size_t count) noexcept -> std::expected<std::span<const Element>, Refusal> {
+    if (count != 0 && first == nullptr) {
         return std::unexpected{Refusal::Invalid};
     }
 #pragma clang unsafe_buffer_usage begin
-    return std::span<const std::iter_value_t<Iterator>>{first, count};
+    return std::span<const Element>{first, count};
 #pragma clang unsafe_buffer_usage end
 }
 
@@ -575,7 +575,7 @@ extern "C" NativeStatus native_modeling_radius_spline_make(NativeInterval domain
 ```
 
 C# passes `data` from a `fixed` span with `(nuint)span.Length`, and `elements_of` refuses `Invalid` for a null pointer with a nonzero count before any helper reads the pair. `RhinoMakeRadiusSpline` takes its distances as an `ON_SimpleArray<MakeRadiusSplineData>`, which the loop fills once from the span, each element a `std::bit_cast` the layout assert proves, and `spline` receives the heap `ON_NurbsCurve` it returns, which `Interop.CreateFromNativePointer` adopts as a `NurbsCurve`.
-- `elements_of` takes a contiguous iterator, so a pointer and an `ON_SimpleArray` iterator pass alike, and its region holds the span construction alone
+- `elements_of` takes the face's nullable pointer itself, so the nullable-pointer check sees the one pair it exempts, and its region holds the span construction alone
 - Entries pass each pointer and count to it, and every helper takes the span it returns
 - Null pointers with a zero count are an empty span, and an operation needing an element refuses `Outside` on one
 - Arrays inside a face aggregate read through the same call over the aggregate's pointer and count fields (`elements_of(face.points, face.point_count)`)
