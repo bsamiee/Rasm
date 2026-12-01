@@ -64,7 +64,7 @@ internal static class ArchPrompts {
             starting: static (at, start) => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>(start.BothSides ? "Middle of span" : "Start of span") {
                 Accept = at.Kit.Accept,
                 Options = Seq(
-                    OptionSpecs.Of(OptionType.List(toSeq(at.Family.Choices), static choice => choice.Face.Option), start.Choice, choice => at.Kit.Replace(start with { Choice = choice }), caption: Type),
+                    OptionSpecs.Of(Type, OptionType.List(toSeq(at.Family.Choices), static choice => choice.Face.Option), start.Choice, choice => at.Kit.Replace(start with { Choice = choice })),
                     Toggle(at.Kit, BothSides, LabelPair.NoYes, start.BothSides, both => start with { BothSides = both })),
             }, pick => Conversions.Required(pick.Pick.View).Match(
                 Succ: view => at.Kit.Advance(new ArchStage.Ending(start.Choice, start.BothSides, pick.Pick.Point, view.ConstructionPlane.Normal, Flip: false)),
@@ -80,7 +80,7 @@ internal static class ArchPrompts {
                         foiled: static (held, foiled) => Seq(Toggle(held.Kit, "Shape", new LabelPair("Rounded", "Pointed"), foiled.Pointed, pointed => held.End with { Choice = foiled with { Pointed = pointed } }))
                             + (toSeq(foiled.Arch.Lobes) switch {
                                 var counts when counts.Tail.IsEmpty => Seq<OptionSpec<StageStep<ArchStage, Unit>>>(),
-                                var counts => Seq(OptionSpecs.Of(OptionType.Integer(counts.Head, counts.Last), foiled.Lobes, lobes =>
+                                var counts => Seq(OptionSpecs.Of(nameof(foiled.Lobes), OptionType.Integer(counts.Head, counts.Last), foiled.Lobes, lobes =>
                                     Fault.Unless(counts.Exists(count => count == lobes), ArchReason.LobesOutside, lobes).Match(
                                         Succ: _ => held.Kit.Replace(held.End with { Choice = foiled with { Lobes = lobes } }),
                                         Fail: held.Kit.Retry))),
@@ -115,7 +115,7 @@ internal static class ArchPrompts {
     // --- [TRANSITIONS]
 
     private static OptionSpec<StageStep<ArchStage, Unit>> Toggle(StageKit<ArchStage, Unit> kit, string caption, LabelPair labels, bool initial, Func<bool, ArchStage> next) =>
-        OptionSpecs.Of(OptionType.Toggle(labels), initial, value => kit.Replace(next(value)), caption);
+        OptionSpecs.Of(caption, OptionType.Toggle(labels), initial, value => kit.Replace(next(value)));
 
     private static IO<StageStep<ArchStage, Unit>> Finished(RhinoDoc doc, Tolerances tolerances, StageKit<ArchStage, Unit> kit, IO<Seq<Curve>> build) =>
         Commits.WithinRedraw(doc, new RedrawPolicy.AllViews(Deferred: true),

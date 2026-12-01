@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Drawing;
-using System.Runtime.CompilerServices;
 using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.Persistence;
 using Rhino;
@@ -19,6 +18,11 @@ public sealed record LabelPair(string Off, string On) {
 
 public sealed record AddedOption<T>(int Index, Func<CommandLineOption, IO<T>> Read);
 
+public sealed record OptionType<T>(Func<GetBaseClass, LocalizeStringPair, T, IO<AddedOption<T>>> Add) {
+    public OptionType<TOut> Map<TOut>(Func<T, TOut> to, Func<TOut, T> from) =>
+        new((getter, name, initial) => Add(getter, name, from(initial)).Map(added => new AddedOption<TOut>(added.Index, option => added.Read(option).Map(to))));
+}
+
 public sealed record OptionSpec<T>(string Caption, Func<GetBaseClass, LocalizeStringPair, IO<AddedOption<T>>> Add) {
     public bool Varies { get; init; }
 }
@@ -27,67 +31,61 @@ public sealed record OptionSpec<T>(string Caption, Func<GetBaseClass, LocalizeSt
 
 public static class OptionType {
 
-    // --- [ROWS]
+    // --- [VALUES]
 
-    public static readonly Func<GetBaseClass, LocalizeStringPair, Color, IO<AddedOption<Color>>> Swatch =
-        static (getter, name, initial) => Held(() => new OptionColor(initial), holder => getter.AddOptionColor(name, ref holder), static holder => Fin.Succ(holder.CurrentValue));
+    public static OptionType<Color> Swatch { get; } =
+        Held<Color, OptionColor>(static initial => new OptionColor(initial), static (getter, name, holder) => getter.AddOptionColor(name, ref holder), static holder => holder.CurrentValue);
 
-    public static Func<GetBaseClass, LocalizeStringPair, bool, IO<AddedOption<bool>>> Toggle(LabelPair labels) =>
-        (getter, name, initial) =>
+    public static OptionType<bool> Toggle(LabelPair labels) =>
+        new((getter, name, initial) =>
             from offName in Named(labels.Off)
             from onName in Named(labels.On)
-            from added in Held(() => new OptionToggle(initial, offName, onName), holder => getter.AddOptionToggle(name, ref holder), static holder => Fin.Succ(holder.CurrentValue))
-            select added;
+            from added in Held<bool, OptionToggle>(
+                value => new OptionToggle(value, offName, onName), static (host, option, holder) => host.AddOptionToggle(option, ref holder), static holder => holder.CurrentValue).Add(getter, name, initial)
+            select added);
 
-    public static Func<GetBaseClass, LocalizeStringPair, double, IO<AddedOption<double>>> Number(Option<double> lower, Option<double> upper) =>
-        (getter, name, initial) => Held(
-            () => (lower.Case, upper.Case) switch {
-                (double minimum, double maximum) => new OptionDouble(initial, minimum, maximum),
-                (double minimum, _) => new OptionDouble(initial, setLowerLimit: true, minimum),
-                (_, double maximum) => new OptionDouble(initial, setLowerLimit: false, maximum),
-                _ => new OptionDouble(initial),
-            },
-            holder => getter.AddOptionDouble(name, ref holder),
-            static holder => Fin.Succ(holder.CurrentValue));
+    public static OptionType<double> Number(Option<double> lower, Option<double> upper) =>
+        Held<double, OptionDouble>(
+            initial => new OptionDouble(initial, Conversions.Unset(lower), Conversions.Unset(upper)),
+            static (getter, name, holder) => getter.AddOptionDouble(name, ref holder),
+            static holder => holder.CurrentValue);
 
-    public static Func<GetBaseClass, LocalizeStringPair, int, IO<AddedOption<int>>> Integer(Option<int> lower, Option<int> upper) =>
-        (getter, name, initial) => Held(
-            () => (lower.Case, upper.Case) switch {
+    public static OptionType<int> Integer(Option<int> lower, Option<int> upper) =>
+        Held<int, OptionInteger>(
+            initial => (lower.Case, upper.Case) switch {
                 (int minimum, int maximum) => new OptionInteger(initial, minimum, maximum),
                 (int minimum, _) => new OptionInteger(initial, setLowerLimit: true, minimum),
                 (_, int maximum) => new OptionInteger(initial, setLowerLimit: false, maximum),
                 _ => new OptionInteger(initial),
             },
-            holder => getter.AddOptionInteger(name, ref holder),
-            static holder => Fin.Succ(holder.CurrentValue));
+            static (getter, name, holder) => getter.AddOptionInteger(name, ref holder),
+            static holder => holder.CurrentValue);
 
-    public static Func<GetBaseClass, LocalizeStringPair, Length, IO<AddedOption<Length>>> Distance(LengthUnit spaceUnit) =>
-        (getter, name, initial) => Held(
-            () => new OptionDouble(Quantities.As(initial, spaceUnit)),
-            holder => getter.AddOptionDouble(name, ref holder),
-            holder => Fin.Succ(Quantities.From(holder.CurrentValue, spaceUnit)));
+    public static OptionType<Length> Distance(LengthUnit spaceUnit) =>
+        Number(None, None).Map(value => Quantities.From(value, spaceUnit), length => Quantities.As(length, spaceUnit));
 
-    public static Func<GetBaseClass, LocalizeStringPair, TItem, IO<AddedOption<TItem>>> List<TItem>(Seq<TItem> items, Func<TItem, string> caption) where TItem : notnull =>
-        (getter, name, initial) =>
+    public static OptionType<string> Text(bool allowEmpty) =>
+        Held<string, OptionString>(initial => new OptionString(initial, allowEmpty), static (getter, name, holder) => getter.AddOptionString(name, ref holder), static holder => holder.CurrentValue);
+
+    public static OptionType<TItem> List<TItem>(Seq<TItem> items, Func<TItem, string> caption) where TItem : notnull =>
+        new((getter, name, initial) =>
             from values in items.TraverseM(item => Named(caption(item))).As()
             from index in IO.lift(Indexed(getter.AddOptionList(name, values, items.TakeWhile(item => !EqualityComparer<TItem>.Default.Equals(item, initial)).Count)))
-            select new AddedOption<TItem>(index, option => IO.lift(() => Conversions.Required(items.At(option.CurrentListOptionIndex))));
+            select new AddedOption<TItem>(index, option => IO.lift(() => Conversions.Required(items.At(option.CurrentListOptionIndex)))));
 
-    // --- [NAMES]
+    private static OptionType<T> Held<T, THolder>(Func<T, THolder> create, Func<GetBaseClass, LocalizeStringPair, THolder, int> add, Func<THolder, T> current) where THolder : class, IDisposable =>
+        new((getter, name, initial) =>
+            from holder in use(() => create(initial))
+            from index in IO.lift(Indexed(add(getter, name, holder)))
+            select new AddedOption<T>(index, _ => IO.lift(() => current(holder))));
+
+    // --- [REGISTRATION]
 
     internal static IO<LocalizeStringPair> Named(string english) =>
         IO.lift(() => Conversions.Required(RhinoGet.StringToCommandOptionName(english, LocalText.Of(english).Local)));
 
-    // --- [REGISTRATION]
-
     internal static Fin<int> Indexed(int index) =>
         Fault.Unless(index > 0, RhinoReason.Declined, index).Map(_ => index);
-
-    private static IO<AddedOption<TValue>> Held<THolder, TValue>(
-        Func<THolder> create, Func<THolder, int> add, Func<THolder, Fin<TValue>> current) where THolder : class, IDisposable =>
-        from holder in use(create)
-        from index in IO.lift(Indexed(add(holder)))
-        select new AddedOption<TValue>(index, _ => IO.lift(() => current(holder)));
 }
 
 public static class OptionSpecs {
@@ -95,12 +93,11 @@ public static class OptionSpecs {
         new(caption, (getter, name) => IO.lift(() => OptionType.Indexed(getter.AddOption(name, value.Map(static text => new LocalizeStringPair(text, text)).ValueUnsafe(), hidden)))
             .Map(index => new AddedOption<T>(index, chosen)));
 
-    public static OptionSpec<T> Of<T, TValue>(
-        Func<GetBaseClass, LocalizeStringPair, TValue, IO<AddedOption<TValue>>> add, TValue initial, Func<TValue, IO<T>> chosen, [CallerArgumentExpression(nameof(initial))] string caption = "") =>
-        new(caption[(caption.LastIndexOfAny(['.', ')', ' ']) + 1)..], (getter, name) => add(getter, name, initial).Map(added => new AddedOption<T>(added.Index, option => added.Read(option).Bind(chosen))));
+    public static OptionSpec<T> Of<T, TValue>(string caption, OptionType<TValue> type, TValue initial, Func<TValue, IO<T>> chosen) =>
+        new(caption, (getter, name) => type.Add(getter, name, initial).Map(added => new AddedOption<T>(added.Index, option => added.Read(option).Bind(chosen))));
 
-    public static IO<OptionSpec<T>> Seeded<T, TValue>(string caption, Preference<TValue> preference, Func<GetBaseClass, LocalizeStringPair, TValue, IO<AddedOption<TValue>>> add, Func<TValue, IO<T>> chosen) =>
-        preference.Read.Map(held => Of(add, held, value => preference.Write(value) >> chosen(value), caption));
+    public static IO<OptionSpec<T>> Seeded<T, TValue>(string caption, OptionType<TValue> type, Preference<TValue> preference, Func<TValue, IO<T>> chosen) =>
+        preference.Read.Map(held => Of(caption, type, held, value => preference.Write(value) >> chosen(value)));
 }
 
 public static class CommandOptions {

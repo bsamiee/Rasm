@@ -42,28 +42,28 @@ internal sealed record OutputEdit(OutputBook Book, int Current) {
 
     public Seq<OptionSpec<StageStep<OutputEdit, OutputBook>>> Options(RhinoDoc doc, StageKit<OutputEdit, OutputBook> kit) =>
         [
-            OptionSpecs.Of(OptionType.List(toSeq(TargetFile.Items), static file => file.Key), TargetFile.Png, file =>
-                kit.Advance(new OutputEdit(Book with { Targets = Book.Targets.Add(OutputTarget.Default.Retyped(file)) }, Book.Targets.Count)), caption: "Add"),
+            OptionSpecs.Of("Add", OptionType.List(toSeq(TargetFile.Items), static file => file.Key), TargetFile.Png, file =>
+                kit.Advance(new OutputEdit(Book with { Targets = Book.Targets.Add(OutputTarget.Default.Retyped(file)) }, Book.Targets.Count))),
             Exports.Literal(doc, "Folder", Book.Folder.ToValue(), text => OutputFolder.Validated(text).Map(held => this with { Book = Book with { Folder = held } }), kit),
             Exports.Literal(doc, nameof(Stem), Book.Stem.ToValue(), text => Stem.Validated(text).Map(held => this with { Book = Book with { Stem = held } }), kit),
-            OptionSpecs.Of(OptionType.Toggle(LabelPair.NoYes), Book.Overwrite, overwrite => kit.Advance(this with { Book = Book with { Overwrite = overwrite } })),
-            .. Book.Targets.IsEmpty ? [] : Seq(OptionSpecs.Of(OptionType.Integer(1, Book.Targets.Count), Current + 1, index => kit.Advance(this with { Current = index - 1 }), caption: nameof(Target))),
+            OptionSpecs.Of(nameof(Book.Overwrite), OptionType.Toggle(LabelPair.NoYes), Book.Overwrite, overwrite => kit.Advance(this with { Book = Book with { Overwrite = overwrite } })),
+            .. Book.Targets.IsEmpty ? [] : Seq(OptionSpecs.Of(nameof(Target), OptionType.Integer(1, Book.Targets.Count), Current + 1, index => kit.Advance(this with { Current = index - 1 }))),
             .. Target.ToSeq().Bind(target => Targeted(target, kit)),
         ];
 
     private Seq<OptionSpec<StageStep<OutputEdit, OutputBook>>> Targeted(OutputTarget target, StageKit<OutputEdit, OutputBook> kit) =>
         [
             OptionSpecs.Plain("Remove", None, hidden: false, _ => kit.Advance(new OutputEdit(Book with { Targets = Book.Targets.RemoveAt(Current) }, int.Max(Current - 1, 0)))),
-            OptionSpecs.Of(OptionType.List(toSeq(TargetFile.Items), static file => file.Key), target.FileFormat, file => Edited(kit, target.Retyped(file))),
-            OptionSpecs.Of(OptionType.Toggle(LabelPair.NoYes), target.Alpha, alpha => Edited(kit, target with { Alpha = alpha })),
-            OptionSpecs.Of(OptionType.List(target.FileFormat.Depths, static depth => depth.Key), target.ColorDepth, depth => Edited(kit, target with { ColorDepth = depth })),
+            OptionSpecs.Of(nameof(target.FileFormat), OptionType.List(toSeq(TargetFile.Items), static file => file.Key), target.FileFormat, file => Edited(kit, target.Retyped(file))),
+            OptionSpecs.Of(nameof(target.Alpha), OptionType.Toggle(LabelPair.NoYes), target.Alpha, alpha => Edited(kit, target with { Alpha = alpha })),
+            OptionSpecs.Of(nameof(target.ColorDepth), OptionType.List(target.FileFormat.Depths, static depth => depth.Key), target.ColorDepth, depth => Edited(kit, target with { ColorDepth = depth })),
             .. target.FileFormat == TargetFile.Exr
-                ? Seq(OptionSpecs.Of(OptionType.List(toSeq(ExrCompression.Items), static codec => codec.Key), target.Codec, codec => Edited(kit, target with { Codec = codec })))
+                ? Seq(OptionSpecs.Of(nameof(target.Codec), OptionType.List(toSeq(ExrCompression.Items), static codec => codec.Key), target.Codec, codec => Edited(kit, target with { Codec = codec })))
                 : [],
-            OptionSpecs.Of(OptionType.List(Option<LayerReader>.None.Cons(toSeq(LayerReader.Items).Map(Some)), static reader => reader.Map(static held => held.Key).IfNone(LabelPair.OffOn.Off)),
+            OptionSpecs.Of(nameof(target.Reader), OptionType.List(Option<LayerReader>.None.Cons(toSeq(LayerReader.Items).Map(Some)), static reader => reader.Map(static held => held.Key).IfNone(LabelPair.OffOn.Off)),
                 target.Reader, reader => Edited(kit, target with { Reader = reader })),
-            OptionSpecs.Of(OptionType.Toggle(LabelPair.NoYes), target.Position, position => Edited(kit, target with { Position = position })),
-            OptionSpecs.Of(OptionType.Integer(1, 100), target.Quality, quality => Edited(kit, target with { Quality = quality })),
+            OptionSpecs.Of(nameof(target.Position), OptionType.Toggle(LabelPair.NoYes), target.Position, position => Edited(kit, target with { Position = position })),
+            OptionSpecs.Of(nameof(target.Quality), OptionType.Integer(1, 100), target.Quality, quality => Edited(kit, target with { Quality = quality })),
         ];
 
     private IO<StageStep<OutputEdit, OutputBook>> Edited(StageKit<OutputEdit, OutputBook> kit, OutputTarget target) =>
@@ -106,12 +106,12 @@ internal static class Exports {
         from chosen in Getters.Stages<LutChoice, LutChoice>(LutChoice.Default, (choice, kit) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<LutChoice, LutChoice>>("LUT") {
             Accept = kit.Accept with { Nothing = Some(new NothingEntry<StageStep<LutChoice, LutChoice>>(None, kit.Done(choice))) },
             Options = [
-                OptionSpecs.Of(OptionType.Integer(2, 256), choice.Size, size => kit.Advance(choice with { Size = size })),
-                OptionSpecs.Of(OptionType.Number(-24d, 16d), (double)choice.Low, low => kit.Advance(choice with { Low = (float)low })),
-                OptionSpecs.Of(OptionType.Number(1d, 40d), (double)choice.Span, span => kit.Advance(choice with { Span = (float)span })),
-                OptionSpecs.Of(OptionType.List(Gamut.Known, static gamut => gamut.Rgb.Name), choice.Gamut, gamut => kit.Advance(choice with { Gamut = gamut })),
+                OptionSpecs.Of(nameof(choice.Size), OptionType.Integer(2, 256), choice.Size, size => kit.Advance(choice with { Size = size })),
+                OptionSpecs.Of(nameof(choice.Low), OptionType.Number(-24d, 16d), choice.Low, low => kit.Advance(choice with { Low = (float)low })),
+                OptionSpecs.Of(nameof(choice.Span), OptionType.Number(1d, 40d), choice.Span, span => kit.Advance(choice with { Span = (float)span })),
+                OptionSpecs.Of(nameof(choice.Gamut), OptionType.List(Gamut.Known, static gamut => gamut.Rgb.Name), choice.Gamut, gamut => kit.Advance(choice with { Gamut = gamut })),
                 Literal(doc, nameof(Transfer), choice.Transfer.ToValue(), text => Transfer.Read(text).Map(transfer => choice with { Transfer = transfer }), kit),
-                OptionSpecs.Of(OptionType.List(toSeq(LutFormat.Items), static format => format.Key), choice.Format, format => kit.Advance(choice with { Format = format })),
+                OptionSpecs.Of(nameof(choice.Format), OptionType.List(toSeq(LutFormat.Items), static format => format.Key), choice.Format, format => kit.Advance(choice with { Format = format })),
             ],
         }))
         from table in Getters.Await(doc, "Bake", None, _ => chosen.Bake(colors, context.Working))
@@ -133,10 +133,10 @@ internal static class Exports {
         from chosen in Getters.Stages<ReferenceChoice, ReferenceChoice>(ReferenceChoice.Default, (choice, kit) => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<ReferenceChoice, ReferenceChoice>>("Reference") {
             Accept = kit.Accept with { Nothing = Some(new NothingEntry<StageStep<ReferenceChoice, ReferenceChoice>>(None, kit.Done(choice))) },
             Options = [
-                OptionSpecs.Of(OptionType.List(toSeq(ReferencePreset.Items), static preset => preset.Key), choice.Preset, preset => kit.Advance(choice with { Preset = preset, Distribution = None })),
-                OptionSpecs.Of(OptionType.List(Option<ReferenceDistribution>.None.Cons(toSeq(ReferenceDistribution.Items).Map(Some)), static distribution => distribution.Map(static held => held.Key).IfNone(LabelPair.OffOn.Off)),
+                OptionSpecs.Of(nameof(choice.Preset), OptionType.List(toSeq(ReferencePreset.Items), static preset => preset.Key), choice.Preset, preset => kit.Advance(choice with { Preset = preset, Distribution = None })),
+                OptionSpecs.Of(nameof(choice.Distribution), OptionType.List(Option<ReferenceDistribution>.None.Cons(toSeq(ReferenceDistribution.Items).Map(Some)), static distribution => distribution.Map(static held => held.Key).IfNone(LabelPair.OffOn.Off)),
                     choice.Distribution, distribution => kit.Advance(choice with { Distribution = distribution })),
-                OptionSpecs.Of(OptionType.Integer(0, int.MaxValue), choice.Seed, seed => kit.Advance(choice with { Seed = seed })),
+                OptionSpecs.Of(nameof(choice.Seed), OptionType.Integer(0, int.MaxValue), choice.Seed, seed => kit.Advance(choice with { Seed = seed })),
             ],
         }))
         from pass in IO.lift(chosen.Lighting.Pass(extent, chosen.Seed))

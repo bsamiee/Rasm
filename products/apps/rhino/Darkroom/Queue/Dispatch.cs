@@ -113,18 +113,18 @@ internal static partial class Dispatch {
                          from window in IO.lift(SunWindow.Read(copy).Bind(static found => found.ToFin(Fault.Of(DarkroomReason.Missing, "document sun study"))))
                          select Seq(QueuePlacement.Active with { Sun = window })).Bracket(),
                         doc, request, kit),
-                    OptionSpecs.Of(OptionType.Toggle(LabelPair.OffOn), request.Clay.IsSome, clay => kit.Advance(request with { Clay = clay ? Some(Albedo) : None }), caption: "Clay"),
-                    OptionSpecs.Of(OptionType.Number(0d, 1d), request.Overscan, overscan => kit.Advance(request with { Overscan = overscan })),
-                    OptionSpecs.Of(OptionType.List(toSeq(RegionFrame.Items), static frame => frame.Key), request.Region, region => kit.Advance(request with { Region = region })),
-                    OptionSpecs.Of(OptionType.Toggle(LabelPair.NoYes), request.Resume, resume => kit.Advance(request with { Resume = resume })),
-                    OptionSpecs.Of(OptionType.Integer(1, None), 1, index => new QueueEdit.Remove(HashSet(index - 1)).Committed(doc).Bind(Shown) >> kit.Advance(request), caption: "Remove"),
-                    OptionSpecs.Of(OptionType.Integer(1, None), 1, index =>
+                    OptionSpecs.Of(nameof(request.Clay), OptionType.Toggle(LabelPair.OffOn), request.Clay.IsSome, clay => kit.Advance(request with { Clay = clay ? Some(Albedo) : None })),
+                    OptionSpecs.Of(nameof(request.Overscan), OptionType.Number(0d, 1d), request.Overscan, overscan => kit.Advance(request with { Overscan = overscan })),
+                    OptionSpecs.Of(nameof(request.Region), OptionType.List(toSeq(RegionFrame.Items), static frame => frame.Key), request.Region, region => kit.Advance(request with { Region = region })),
+                    OptionSpecs.Of(nameof(request.Resume), OptionType.Toggle(LabelPair.NoYes), request.Resume, resume => kit.Advance(request with { Resume = resume })),
+                    OptionSpecs.Of(nameof(QueueEdit.Remove), OptionType.Integer(1, None), 1, index => new QueueEdit.Remove(HashSet(index - 1)).Committed(doc).Bind(Shown) >> kit.Advance(request)),
+                    OptionSpecs.Of(nameof(QueueEdit.Toggle), OptionType.Integer(1, None), 1, index =>
                         QueueState.Read(doc).Bind(state => state.Entries.At(index - 1).ToFin(Fault.Of(DarkroomReason.Missing, "render queue entry", index)).Match(
                             Succ: entry => new QueueEdit.Toggle(index - 1, !entry.Renders).Committed(doc).Bind(Shown) >> kit.Advance(request),
-                            Fail: kit.Retry)), caption: "Toggle"),
+                            Fail: kit.Retry))),
                     OptionSpecs.Of(
-                        OptionType.List(targets, static target => target.Switch(local: static _ => nameof(QueueTarget.Local), packaged: static held => held.Use.Key, flamenco: static _ => nameof(QueueTarget.Flamenco))),
-                        targets[0], target => kit.Done(Send(doc, target, request.Resume)), caption: "Send"),
+                        nameof(Send), OptionType.List(targets, static target => target.Switch(local: static _ => nameof(QueueTarget.Local), packaged: static held => held.Use.Key, flamenco: static _ => nameof(QueueTarget.Flamenco))),
+                        targets[0], target => kit.Done(Send(doc, target, request.Resume))),
                 ],
             }))
         from sent in send
