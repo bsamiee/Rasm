@@ -1248,21 +1248,21 @@ auto draw_labels(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipe
         switch (candidate.claim) {
         case Claim::Readout:
             if (const std::optional<Run>& run = evaluation.readouts[candidate.part]) {
-                static_cast<void>(label(pipeline,
-                                        *run,
-                                        candidate,
-                                        look_with(list, evaluation, candidate.part, list.rows.parts[candidate.part].readout_style, readout_state(list, candidate.part, state), now),
-                                        list.interaction.focused == candidate.part));
+                label(pipeline,
+                      *run,
+                      candidate,
+                      look_with(list, evaluation, candidate.part, list.rows.parts[candidate.part].readout_style, readout_state(list, candidate.part, state), now),
+                      list.interaction.focused == candidate.part);
             }
             break;
         case Claim::Tick: {
             const Marks& marks = evaluation.marks[candidate.primitive];
             const Mark& mark = marks.labels[candidate.run];
-            static_cast<void>(label(pipeline,
-                                    marks.runs[mark.run],
-                                    candidate,
-                                    faint(look_with(list, evaluation, candidate.part, list.rows.primitives[candidate.primitive].data.ruler.label_style, state, now), static_cast<float>(mark.fade)),
-                                    false));
+            label(pipeline,
+                  marks.runs[mark.run],
+                  candidate,
+                  faint(look_with(list, evaluation, candidate.part, list.rows.primitives[candidate.primitive].data.ruler.label_style, state, now), static_cast<float>(mark.fade)),
+                  false);
             break;
         }
         case Claim::Label:
@@ -1278,11 +1278,11 @@ auto draw_labels(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipe
         const RasmRhinoPart& part = list.rows.parts[index];
         const std::optional<ON_Xform> device = device_of(projection_of(list, part, view.port, *selection.port), prefix_of(part, *selection.port, evaluation.dpi));
         if (const std::optional<Run>& run = evaluation.readouts[index]; run && device) {
-            static_cast<void>(label(pipeline,
-                                    *run,
-                                    readout_candidate(list, evaluation, index, *run, *device, *selection.port, 0.0, Verdict::Accepted),
-                                    look_with(list, evaluation, index, part.readout_style, readout_state(list, index, evaluation.placements[index].state), now),
-                                    list.interaction.focused == index));
+            label(pipeline,
+                  *run,
+                  readout_candidate(list, evaluation, index, *run, *device, *selection.port, 0.0, Verdict::Accepted),
+                  look_with(list, evaluation, index, part.readout_style, readout_state(list, index, evaluation.placements[index].state), now),
+                  list.interaction.focused == index);
         }
     }
 }

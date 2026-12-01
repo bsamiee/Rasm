@@ -390,6 +390,22 @@ auto check_rows(Rows rows) -> std::expected<Rows, Refusal> {
         .transform([&rows] { return std::move(rows); });
 }
 
+auto check_shadow(const Pool<Image>& images, const RasmRhinoStyle& style) -> std::expected<void, Refusal> {
+    return style.shadow.image.pool == 0U ? std::expected<void, Refusal>{} : images.find(style.shadow.image).and_then([](const Image& image) {
+        return image.visit(Overloaded{
+            [](const Bitmap&) { return std::expected<void, Refusal>{}; },
+            [](const Svg&) -> std::expected<void, Refusal> { return std::unexpected{Refusal::Mismatched}; },
+        });
+    });
+}
+
+auto check_shadows(const Pool<Image>& images, Rows rows) -> std::expected<Rows, Refusal> {
+    return std::ranges::fold_left(rows.styles,
+                                  std::expected<void, Refusal>{},
+                                  [&images](std::expected<void, Refusal> checked, const RasmRhinoStyle& style) { return checked.and_then([&images, &style] { return check_shadow(images, style); }); })
+        .transform([&rows] { return std::move(rows); });
+}
+
 // --- [POOLS]
 
 template <auto Elements, auto Count, auto Column>
@@ -1020,11 +1036,12 @@ auto same(const Rows& left_rows, const RasmRhinoMotion& left, const Rows& right_
            && (left.kind != RasmRhinoMotionKindAlong || rail(left_rows.rails[left.rail], right_rows.rails[right.rail]));
 }
 
-auto decode(const RasmRhinoDisplayList& face, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
+auto decode(const Pool<Image>& images, const RasmRhinoDisplayList& face, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
     return copy_pools(face)
         .and_then([&face, prior](Rows rows) { return adopt_geometries(std::move(rows), face, prior); })
         .and_then([&face](Rows rows) { return decode_text(std::move(rows), face); })
         .and_then(check_rows)
+        .and_then([&images](Rows rows) { return check_shadows(images, std::move(rows)); })
         .and_then(own_primitives)
         .and_then(measure_programs)
         .and_then(check_panel_styles)
@@ -1074,7 +1091,7 @@ auto release(State& state, RasmRhinoHandle handle) -> std::expected<void, Refusa
 extern "C" RasmRhinoStatus
 rasm_rhino_display_list_add(RasmRhinoSession* _Nonnull session, const RasmRhinoDisplayList* _Nonnull list, RasmRhinoDisplayCallbacks callbacks, RasmRhinoHandle* _Nonnull handle) noexcept {
     const std::shared_ptr<State>& state = session->display;
-    return status_of(decode(*list, std::nullopt)
+    return status_of(decode(state->images, *list, std::nullopt)
                          .and_then([&state, callbacks](Rows rows) {
                              return state->lists.add([&rows, callbacks](RasmRhinoHandle) {
                                  std::shared_ptr<List> made = std::make_shared<List>(List{
@@ -1104,10 +1121,11 @@ rasm_rhino_display_list_add(RasmRhinoSession* _Nonnull session, const RasmRhinoD
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_display_list_define(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, const RasmRhinoDisplayList* _Nonnull list) noexcept {
-    return status_of(session->display->lists.find(handle).and_then([list](const std::shared_ptr<List>& found) {
+    const State& state = *session->display;
+    return status_of(state.lists.find(handle).and_then([&state, list](const std::shared_ptr<List>& found) {
         List& target = *found;
         const Rows& prior = target.pending ? *target.pending : target.rows;
-        return decode(*list, prior).transform([&target](Rows rows) { define(target, std::move(rows)); });
+        return decode(state.images, *list, prior).transform([&target](Rows rows) { define(target, std::move(rows)); });
     }));
 }
 

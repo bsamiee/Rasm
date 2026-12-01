@@ -61,36 +61,35 @@ auto draw_rounded(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle, double s
 auto bands_of(int image, int from, int to, int corner) -> std::array<Band, 3> {
     const int edge = (image - 1) / 2;
     const int outer = std::max(0, std::min(corner, (to - from) / 2));
-    return {{
-        {.source = 0, .source_size = edge, .destination = from, .destination_size = outer},
-        {.source = edge, .source_size = image - (2 * edge), .destination = from + outer, .destination_size = to - from - (2 * outer)},
-        {.source = image - edge, .source_size = edge, .destination = to - outer, .destination_size = outer},
-    }};
+    return {
+        {
+            {.source = 0, .source_size = edge, .destination = from, .destination_size = outer},
+            {.source = edge, .source_size = image - (2 * edge), .destination = from + outer, .destination_size = to - from - (2 * outer)},
+            {.source = image - edge, .source_size = edge, .destination = to - outer, .destination_size = outer},
+        },
+    };
 }
 
-auto nine(CRhinoDisplayEngine& engine, Bitmap& bitmap, const ON_4iRect& frame, int corner) -> std::expected<void, Refusal> {
+auto nine(CRhinoDisplayEngine& engine, Bitmap& bitmap, const ON_4iRect& frame, int corner) -> void {
     const std::array<Band, 3> columns = bands_of(bitmap.width, frame.left, frame.right, corner);
-    bool drawn = true;
     for (const auto [down, caches] : std::views::zip(bands_of(bitmap.height, frame.top, frame.bottom, corner), bitmap.slices)) {
         for (const auto [across, cache] : std::views::zip(columns, caches)) {
-            const bool empty = down.source_size <= 0 || across.source_size <= 0 || down.destination_size <= 0 || across.destination_size <= 0;
-            const std::size_t offset = (static_cast<std::size_t>(down.source) * static_cast<std::size_t>(bitmap.row_stride)) + (static_cast<std::size_t>(across.source) * 4U);
-            drawn = (empty
-                     || engine.DrawBitmap(std::span{bitmap.pixels}.subspan(offset).data(),
-                                          across.source_size,
-                                          down.source_size,
-                                          CRhinoDisplayEngine::PixelFormat::BGRA8,
-                                          across.destination,
-                                          down.destination,
-                                          across.destination_size,
-                                          down.destination_size,
-                                          bitmap.row_stride,
-                                          false,
-                                          &cache))
-                    && drawn;
+            if (down.source_size > 0 && across.source_size > 0 && down.destination_size > 0 && across.destination_size > 0) {
+                const std::size_t offset = (static_cast<std::size_t>(down.source) * static_cast<std::size_t>(bitmap.row_stride)) + (static_cast<std::size_t>(across.source) * 4U);
+                engine.DrawBitmap(std::span{bitmap.pixels}.subspan(offset).data(),
+                                  across.source_size,
+                                  down.source_size,
+                                  CRhinoDisplayEngine::PixelFormat::BGRA8,
+                                  across.destination,
+                                  down.destination,
+                                  across.destination_size,
+                                  down.destination_size,
+                                  bitmap.row_stride,
+                                  false,
+                                  &cache);
+            }
         }
     }
-    return require(drawn, Refusal::Declined);
 }
 
 }
@@ -99,8 +98,13 @@ auto fill(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Loo
 
 auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void { draw_rounded(pipeline, rectangle, look.inner, look, ON_Color::UnsetColor); }
 
-auto shade(State& state, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> std::expected<void, Refusal> {
+auto shade(State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
     const RasmRhinoShadow& shadow = look.row.get().shadow;
+    CRhinoDisplayEngine* const engine = pipeline.Engine();
+    const std::expected<std::reference_wrapper<Image>, Refusal> image = state.images.find(shadow.image);
+    if (engine == nullptr || !image || look.opacity <= 0.0) {
+        return;
+    }
     const auto dpi = static_cast<float>(look.dpi);
     const float reach = shadow.blur * dpi;
     const int corner = static_cast<int>(std::lround(reach + (static_cast<float>(look.corner) * dpi)));
@@ -110,44 +114,43 @@ auto shade(State& state, CRhinoDisplayPipeline& pipeline, const ON_4fRect& recta
         cast.InflateRect(reach, reach);
         return pixels_of(cast);
     }();
-    return shadow.image.pool == 0U || look.opacity <= 0.0 ? std::expected<void, Refusal>{} : present(pipeline.Engine(), Refusal::Declined).and_then([&](CRhinoDisplayEngine& engine) {
-        return state.images.find(shadow.image).and_then([&](Image& image) {
-            return image.visit(Overloaded{
-                [&](Bitmap& bitmap) { return nine(engine, bitmap, frame, corner); },
-                [](const Svg&) -> std::expected<void, Refusal> { return std::unexpected{Refusal::Mismatched}; },
-            });
-        });
+    image->get().visit(Overloaded{
+        [&](Bitmap& bitmap) { nine(*engine, bitmap, frame, corner); },
+        [](const Svg&) { __builtin_verbose_trap("rasm-rhino", "a decoded style holds a shadow image its decode found no bitmap"); },
     });
 }
 
-auto write(CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at, double angle, const Look& look) -> std::expected<void, Refusal> {
+auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at, double angle, const Look& look) -> void {
     const ON_Color ink = faded(look.ink, look.opacity);
-    const float height = static_cast<float>(run.height);
-    return !visible(ink) ? std::expected<void, Refusal>{} : present(pipeline.Engine(), Refusal::Declined).transform([&](CRhinoDisplayEngine& engine) {
-        const auto placed = [at, angle](ON_2dVector offset) {
-            ON_2dVector screen{offset.x, -offset.y};
-            screen.Rotate(-angle);
-            return at + screen;
-        };
-        for (const Line& line : run.lines) {
-            if (line.positions.empty()) {
-                engine.DrawString(line.text.Array(), ink, placed(line.origin), angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), true);
-            }
-            for (const auto [character, position] : std::views::zip(std::wstring_view{line.text.Array(), static_cast<std::size_t>(line.text.Length())}, line.positions)) {
-                const std::array<wchar_t, 2> glyph{character, L'\0'};
-                engine.DrawString(glyph.data(), ink, placed(line.origin + ON_2dVector{position}), angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), false);
-            }
+    CRhinoDisplayEngine* const engine = pipeline.Engine();
+    if (engine == nullptr || !visible(ink)) {
+        return;
+    }
+    const auto height = static_cast<float>(run.height);
+    const auto placed = [at, angle](ON_2dVector offset) {
+        ON_2dVector screen{offset.x, -offset.y};
+        screen.Rotate(-angle);
+        return at + screen;
+    };
+    for (const Line& line : run.lines) {
+        if (line.positions.empty()) {
+            engine->DrawString(line.text.Array(), ink, placed(line.origin), angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), true);
         }
-    });
+        for (const auto [character, position] : std::views::zip(std::wstring_view{line.text.Array(), static_cast<std::size_t>(line.text.Length())}, line.positions)) {
+            const std::array<wchar_t, 2> glyph{character, L'\0'};
+            engine->DrawString(
+                glyph.data(), ink, placed(line.origin + ON_2dVector{position}), angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), false);
+        }
+    }
 }
 
-auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Candidate& candidate, const Look& look, bool focused) -> std::expected<void, Refusal> {
+auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Candidate& candidate, const Look& look, bool focused) -> void {
     const ON_4fRect box{static_cast<float>(candidate.min.x), static_cast<float>(candidate.min.y), static_cast<float>(candidate.max.x), static_cast<float>(candidate.max.y)};
     fill(pipeline, box, look);
     if (focused) {
         outline(pipeline, box, look);
     }
-    return write(pipeline, run, candidate.at, candidate.angle, look);
+    write(pipeline, run, candidate.at, candidate.angle, look);
 }
 
 auto blit(List& list, State& state, std::uint32_t primitive, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle) -> std::expected<void, Refusal> {

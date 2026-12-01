@@ -963,14 +963,13 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
     case RasmRhinoPrimitiveKindShape:
         draw_built(list, evaluation, primitive, built, look, pipeline);
         return {};
-    case RasmRhinoPrimitiveKindLabel:
-        return std::ranges::fold_left(
-            evaluation.candidates | std::views::filter([primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.verdict == Verdict::Accepted; }),
-            std::expected<void, Refusal>{},
-            [&](std::expected<void, Refusal> held, const Candidate& candidate) {
-                const std::expected<void, Refusal> written = label(pipeline, built.runs[candidate.run], candidate, look, list.interaction.focused == part);
-                return held ? written : held;
-            });
+    case RasmRhinoPrimitiveKindLabel: {
+        const auto accepted = [primitive](const Candidate& held) { return held.claim == Claim::Label && held.primitive == primitive && held.verdict == Verdict::Accepted; };
+        for (const Candidate& candidate : evaluation.candidates | std::views::filter(accepted)) {
+            label(pipeline, built.runs[candidate.run], candidate, look, list.interaction.focused == part);
+        }
+        return {};
+    }
     case RasmRhinoPrimitiveKindImage:
         return present(pipeline.Engine(), Refusal::Declined).and_then([&](const CRhinoDisplayEngine& engine) {
             const ON_3dPoint at = engine.WorldToScreen(true) * place_of(list, evaluation, part, row.data.image.at, Source::Current);
