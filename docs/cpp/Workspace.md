@@ -169,7 +169,7 @@ Target `GenerateNativeMethods` of `libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.cspro
 - `ListNativeMethodsInputs` writes constant `NativeMethods.FaceDigest`, and generates again once the digest or a release (generator, `clang++`) changes
 - Generation passes no `codegen` level, as the generator's default is the .NET release the repository targets
 - Section `[NativeMethods.g.cs]` of `.editorconfig` disables CS0649, and `.config/.globalconfig` disables CS8524
-- `_FaceRemap` rows bind each aggregate to its RhinoCommon value type and each flag mask to its `FlagBits` enumeration
+- `_FaceType` rows bind each aggregate to its RhinoCommon value type, and `_FaceFlags` stems bind each flag mask to its `FlagBits` enumeration
 - Projects copying package files copy each `NativeAsset` row of the SDK's runtime identifier and their `NativePreset`, through root `Directory.Build.targets`
 - `NativeAsset` rows with `Preset` metadata hold a build a project takes through property `NativePreset`, and none packs
 - Builds with `DebugSymbols` copy each native library's dSYM beside it, and `Release` builds and packs take the library alone
