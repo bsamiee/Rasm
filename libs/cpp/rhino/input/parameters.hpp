@@ -107,6 +107,7 @@ struct Held {
     Lowering lowering;
     ON_Xform outer;
     std::vector<std::uint32_t> components;
+    std::vector<std::uint32_t> carried;
     std::vector<double> increments;
     std::optional<Capture> capture;
     ON_3dPoint start;
@@ -185,6 +186,8 @@ auto transform_of(const display::List& list, display::Evaluation& evaluation, st
 auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const CRhinoViewport& viewport, const Pointer& pointer, std::uint32_t document) -> std::expected<Held, Refusal>;
 
 auto move(display::List& list, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal>;
+
+auto move(display::List& list, Held& held, std::uint32_t component, double value) -> std::expected<ON_Xform, Refusal>;
 
 auto stepped(const display::List& list, std::uint32_t component, double value, double steps) -> double;
 
