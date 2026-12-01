@@ -312,10 +312,10 @@ public abstract partial record ImageFile {
 
     // --- [ALPHA]
 
-    private static void Associated(ReadOnlySpan<Vector4> straight, Span<Vector4> associated) {
-        for (int x = 0; x < straight.Length; x++) {
-            (Vector128<float> lanes, Vector128<float> alpha, Vector128<float> partial) = Partial(straight[x]);
-            associated[x] = Vector128.ConditionalSelect(partial, lanes * alpha, lanes).AsVector4();
+    public static void Unassociated(Span<Vector4> pixels) {
+        for (int x = 0; x < pixels.Length; x++) {
+            (Vector128<float> lanes, Vector128<float> alpha, Vector128<float> partial) = Partial(pixels[x]);
+            pixels[x] = Vector128.ConditionalSelect(partial, lanes / alpha, lanes).AsVector4();
         }
     }
 
@@ -324,10 +324,10 @@ public abstract partial record ImageFile {
             Unassociated(MemoryMarshal.Cast<RgbaVector, Vector4>(pixels.GetRowSpan(y)));
     }
 
-    private static void Unassociated(Span<Vector4> pixels) {
-        for (int x = 0; x < pixels.Length; x++) {
-            (Vector128<float> lanes, Vector128<float> alpha, Vector128<float> partial) = Partial(pixels[x]);
-            pixels[x] = Vector128.ConditionalSelect(partial, lanes / alpha, lanes).AsVector4();
+    private static void Associated(ReadOnlySpan<Vector4> straight, Span<Vector4> associated) {
+        for (int x = 0; x < straight.Length; x++) {
+            (Vector128<float> lanes, Vector128<float> alpha, Vector128<float> partial) = Partial(straight[x]);
+            associated[x] = Vector128.ConditionalSelect(partial, lanes * alpha, lanes).AsVector4();
         }
     }
 
