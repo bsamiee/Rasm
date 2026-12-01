@@ -10,7 +10,7 @@ namespace Rasm.Grasshopper.UI;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record Drag(Action<PointF> Move, Action Restore) {
+internal sealed record CanvasDrag(Action<PointF> Move, Action Restore) {
     public Option<Action> Commit { get; init; }
 }
 
@@ -26,11 +26,11 @@ internal static class Drags {
     // --- [PROTOCOL]
 
     extension(Responses responder) {
-        public void OnDrag(Func<Canvas?> snapping, Func<PointF, Option<Drag>> begin) {
-            Atom<Option<Drag>> held = Atom(Option<Drag>.None);
+        public void OnDrag(Func<Canvas?> snapping, Func<PointF, Option<CanvasDrag>> begin) {
+            Atom<Option<CanvasDrag>> held = Atom(Option<CanvasDrag>.None);
             responder.MouseDownHook += args => {
                 if (args.Buttons is not MouseButtons.Primary) return Response.Ignored;
-                Option<Drag> begun = begin(args.ContentLocation);
+                Option<CanvasDrag> begun = begin(args.ContentLocation);
                 held.Swap(_ => begun);
                 return begun.IsSome ? Response.Capture : Response.Ignored;
             };
@@ -50,7 +50,7 @@ internal static class Drags {
                 None: static () => Response.Ignored);
             responder.LostFocus += (_, _) => held.Value.Iter(drag => Ended(drag.Restore));
 
-            Option<Drag> Primary(ResponseMouseArgs args) => held.Value.Filter(_ => args.Buttons is MouseButtons.Primary);
+            Option<CanvasDrag> Primary(ResponseMouseArgs args) => held.Value.Filter(_ => args.Buttons is MouseButtons.Primary);
 
             Response Toggled(KeyEventArgs args) {
                 Settings.CanvasSnapToObjects.Value = !Settings.CanvasSnapToObjects.Value;

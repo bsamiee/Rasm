@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Parameters;
-using Path = Grasshopper2.Data.Path;
 using WidgetAddress = (int Twig, int Item);
 
 namespace Rasm.Grasshopper.Widgets;
@@ -41,7 +40,7 @@ internal static class Holding {
         new(
             parameter,
             () => parameter.Inputs.Count > 0 || !parameter.Modifiers.IsEmpty || parameter.ExpressionEnabled,
-            (access, index, at, state) => (access.GetTree(index, out Tree<T> tree) ? At(tree, at) : None).Match(Some: value => set(state, value), None: () => FinSucc(state)),
+            (access, index, at, state) => (access.GetTree(index, out Tree<T> tree) ? At(tree, at) : None).Match(Some: value => set(state, value), None: () => state),
             (left, right) => EqualityComparer<T>.Default.Equals(get(left), get(right)),
             states => parameter.PersistentData = Stored(parameter.PersistentData, states.Map(get)));
 
@@ -56,7 +55,7 @@ internal static class Holding {
     private static Tree<T> Stored<T>(Tree<T> prior, HashMap<WidgetAddress, T> written) =>
         toSeq(Enumerable.Range(0, int.Max(prior.PathCount, written.Keys.Max(static at => at.Twig) + 1))).Strict() switch {
             var twigs => Garden.TreeFromTwigs(
-                new Paths(twigs.Map(twig => twig < prior.PathCount ? prior.Paths[twig] : new Path(twig))),
+                Paths.CreateConsecutive(twigs.Count, Paths.Zero[0], 0),
                 twigs.Map(twig => (Kept: twig < prior.PathCount ? prior.Twigs[twig].Pears.ToArray() : [], Moved: written.Filter((at, _) => at.Twig == twig)) switch {
                     var (kept, moved) => Garden.TwigFromPears(Enumerable.Range(0, int.Max(kept.Length, moved.IsEmpty ? 0 : moved.Keys.Max(static at => at.Item) + 1))
                         .Select(item => moved.ContainsKey((twig, item)) ? Garden.Pear(moved[(twig, item)]) : item < kept.Length ? kept[item] : null)),

@@ -15,6 +15,7 @@ using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
+using Rasm.Grasshopper.Doc;
 using Rasm.Rhino;
 
 namespace Rasm.Grasshopper.UI;
@@ -205,7 +206,7 @@ public static class Canvases {
         control.RegisterIResponsive(region);
         return region;
 
-        Option<Drag> Began(PointF point) {
+        Option<CanvasDrag> Began(PointF point) {
             RectangleF start = region.RegionBoundary;
             Option<Snapping> snapping = Optional(control as Canvas)
                 .Filter(static canvas => canvas.Document is not null)
@@ -217,7 +218,7 @@ public static class Canvases {
                     return frame.Resized;
                 })
                 : Conversions.Present<Func<PointF, RectangleF>>(start.Contains(point), location => Moved(snapping, start, point.SizeTo(location), FlexControl.ShiftKeyDown));
-            return step.Map(next => new Drag(location => Shown(next(location)), () => Shown(start)));
+            return step.Map(next => new CanvasDrag(location => Shown(next(location)), () => Shown(start)));
         }
 
         void Shown(RectangleF next) {

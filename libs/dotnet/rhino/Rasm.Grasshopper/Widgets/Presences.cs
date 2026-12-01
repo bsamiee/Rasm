@@ -15,11 +15,14 @@ internal static class Presences {
 
     // --- [RULES]
 
-    public static WidgetPresence Of<TState>(IDocumentObject owner, Seq<Held<TState>> held, WidgetPresence stated, Option<Color> tint) =>
+    public static WidgetPresence Of<TState>(IDocumentObject owner, Seq<Held<TState>> held, Seq<Declared<TState>> declared, WidgetPresence stated, Option<Color> tint) =>
         (owner.Document?.Display.Guises ?? Defaults.UserDefault) switch {
             var guises => stated with {
                 Visible = stated.Visible && Drawn(owner),
-                Enabled = stated.Enabled && (held.IsEmpty || held.Exists(static port => !port.Driven)),
+                Locked = stated.Locked + declared
+                    .Map(static (parameter, position) => (Parameter: parameter, Position: position))
+                    .Filter(bound => held.Exists(port => port.Driven && Moves(bound.Parameter, port)))
+                    .Map(static bound => bound.Position),
                 Sheet = Tinted((tint | held.Choose(static port => Optional(port.Parameter.ColourOverride)).Head.Map(static colour => colour.ToEto())).IfNone(guises.Standard.Curves.Colour))
                     .Combine(stated.Sheet)
                     .Combine(owner.Selected && owner.Document?.Display.OnlySelected is false && guises.Selected.Curves.HasColour ? Tinted(guises.Selected.Curves.Colour) : WidgetSheet.Empty),
@@ -30,6 +33,10 @@ internal static class Presences {
         owner is { Activity: ObjectActivity.Enabled, Document: { State: DocumentState.Active, Display: { Enabled: true } display } }
         && (display.DrawWires || display.DrawMeshes)
         && (display.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible);
+
+    private static bool Moves<TState>(Declared<TState> parameter, Held<TState> port) =>
+        parameter.Set(parameter.State, parameter.Measure.Components.Map((component, at) => parameter.Values[at].Equals(component.Range.High) ? component.Range.Low : component.Range.High).ToArray())
+            .Match(Succ: next => !port.Same(parameter.State, next), Fail: static _ => false);
 
     private static WidgetSheet Tinted(Color colour) => WidgetSheet.Empty.Tinted(new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, colour.R, colour.G, colour.B, colour.A)));
 

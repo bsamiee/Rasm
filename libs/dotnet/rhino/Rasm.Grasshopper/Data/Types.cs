@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
@@ -95,7 +94,7 @@ internal class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Op
 
     public override TValue Copy(TValue instance) => instance;
 
-    public override int Sort(TValue a, TValue b) => a is null || b is null ? base.Sort(a, b) : key.Sort(a.ToValue(), b.ToValue());
+    public override int Sort(TValue a, TValue b) => a is null || b is null ? Comparer<TValue>.Default.Compare(a, b) : key.Sort(a.ToValue(), b.ToValue());
 
     public override string DescribePrimary(Pear<TValue> pear) => key.DescribePrimary(Keyed(pear));
 
@@ -121,13 +120,12 @@ internal class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Op
 
     public override bool Write(GrasshopperIO.IWriter writer, GrasshopperIO.Name location, TValue instance) => key.Write(writer, location, instance.ToValue());
 
-    public override bool Read(GrasshopperIO.IReader reader, GrasshopperIO.Name location, [MaybeNullWhen(false)] out TValue instance) {
+    public override bool Read(GrasshopperIO.IReader reader, GrasshopperIO.Name location, out TValue instance) {
         if (key.Read(reader, location, out TKey stored) && Conversions<TValue, TKey, TError>.Validated(stored).ToOption().Case is TValue read) {
             instance = read;
             return true;
         }
-        instance = default;
-        return false;
+        return base.Read(reader, location, out instance);
     }
 
     // --- [CONTROLS]

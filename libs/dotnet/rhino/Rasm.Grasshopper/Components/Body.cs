@@ -27,12 +27,14 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
     private const string SizeKey = "Attr.Size";
     private const string Host = "Grasshopper2.Doc.Attributes.ModularComponentAttributes, Grasshopper2";
     private readonly ModularComponent component;
+    private readonly Func<SizeF> minimum;
+    private readonly Func<SizeF> maximum;
     private readonly Action<Context, Skin, Shade, RectangleF> paint;
     private readonly Option<IResponsive> widget;
     private readonly object modular;
 
-    public BodyAttributes(ModularComponent owner, SizeF minimum, SizeF maximum, Action<Context, Skin, Shade, RectangleF> paint, Option<IResponsive> widget) : base(owner) {
-        (component, Minimum, Maximum, this.paint, this.widget) = (owner, minimum, maximum, paint, widget);
+    public BodyAttributes(ModularComponent owner, Func<SizeF> minimum, Func<SizeF> maximum, Action<Context, Skin, Shade, RectangleF> paint, Option<IResponsive> widget) : base(owner) {
+        (component, this.minimum, this.maximum, this.paint, this.widget) = (owner, minimum, maximum, paint, widget);
         modular = Create(owner);
         Responder.OnDrag(static () => Editor.Instance?.Canvas, Resized);
         widget.Iter(Forwarded);
@@ -48,9 +50,9 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
         }
     }
 
-    private SizeF Minimum => SizeF.Max(field, new SizeF(0f, (StandardLayout.ParameterMinHeight * int.Max(component.ModularInputs.VisibleCount, component.ModularOutputs.VisibleCount)) - (2f * StandardLayout.IconPadding)));
+    private SizeF Minimum => SizeF.Max(minimum(), new SizeF(0f, (StandardLayout.ParameterMinHeight * int.Max(component.ModularInputs.VisibleCount, component.ModularOutputs.VisibleCount)) - (2f * StandardLayout.IconPadding)));
 
-    private SizeF Maximum => SizeF.Max(Minimum, field);
+    private SizeF Maximum => SizeF.Max(Minimum, maximum());
 
     private SizeF Limited(SizeF size) => SizeF.Max(Minimum, SizeF.Min(size, Maximum));
 
@@ -99,17 +101,17 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
 
     // --- [RESIZING]
 
-    private Option<Drag> Resized(PointF point) {
+    private Option<CanvasDrag> Resized(PointF point) {
         PaddingF margins = Margins;
         ResizingFrame frame = new(Bounds, Minimum + margins.Size, Maximum + margins.Size, SnappingConstraints.CreateFromDocument(Owner.Document, Owner.InstanceId), SnappingSettings.Current);
         ResizeAction undo = new(Owner);
-        return Conversions.Present(frame.Begin(point, Drags.Bands(Minimum, Maximum)), new Drag(
+        return Conversions.Present(frame.Begin(point, Drags.Bands(Minimum, Maximum)), new CanvasDrag(
             location => {
                 frame.Continue(location);
                 Placed(frame.Resized.Size - margins.Size, RectangleF.Inset(frame.Resized, margins).Center);
             },
             () => Placed(undo.Size, undo.Pivot)) {
-            Commit = Some<Action>(() => Owner.Document?.Undo.Do(new VerbNoun("Resize", Owner.Nomen.Name), undo)),
+            Commit = Some<System.Action>(() => Owner.Document?.Undo.Do(new VerbNoun("Resize", Owner.Nomen.Name), undo)),
         });
     }
 
@@ -142,6 +144,8 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
         Responder.KeyUpHook += target.KeyUp;
         Responder.TextInputHook += target.TextInput;
         Responder.RotationHook += target.Rotation;
+        Responder.GotFocus += (_, _) => target.HasFocus = true;
+        Responder.LostFocus += (_, _) => target.HasFocus = false;
 
         Func<ResponseMouseArgs, Response> Inside(Func<ResponseMouseArgs, Response> forward) =>
             args => ContentBox.Contains(args.ContentLocation) ? forward(args) : Response.Ignored;

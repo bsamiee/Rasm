@@ -2,10 +2,12 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
 using Eto.Drawing;
+using Grasshopper2.Animation;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
 using Grasshopper2.Doc;
+using Grasshopper2.Doc.Attributes;
 using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parsing;
@@ -21,8 +23,6 @@ using Rasm.Grasshopper.Widgets;
 using Rasm.Rhino;
 using Rasm.Rhino.Persistence;
 using Rhino;
-using Widget = Rasm.Rhino.Widgets.Widget;
-using WidgetPresence = Rasm.Rhino.Widgets.WidgetPresence;
 
 namespace Rasm.Grasshopper.Components;
 
@@ -43,7 +43,7 @@ internal sealed record PortSide(
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustomIoId, IPinCushion
+public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustomIoId, IPinCushion, IAnimatableObject
     where TSelf : Component<TSelf>, IComponentDefinition<TSelf> {
 
     // --- [IDENTITY]
@@ -90,15 +90,46 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
 
     // --- [DISPLAY]
 
-    public sealed override bool DisplayCapable => base.DisplayCapable || declared.Exists(static held => !held.Ports.Widgets.IsEmpty);
+    private Seq<IWidgetDisplay> Widgets => declared.ToSeq().Bind(static held => held.Ports.Widgets);
 
-    public sealed override BoundingBox DisplayBounds() =>
-        declared.ToSeq().Bind(static held => held.Ports.Widgets).Fold(base.DisplayBounds(), static (box, widget) => BoundingBox.Union(box, widget.Bounds));
+    public sealed override bool DisplayCapable => base.DisplayCapable || !Widgets.IsEmpty;
+
+    public sealed override BoundingBox DisplayBounds() => Widgets.Fold(base.DisplayBounds(), static (box, widget) => BoundingBox.Union(box, widget.Bounds));
 
     protected sealed override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) {
         base.PopulateDisplay(result, bag, token);
-        declared.Iter(held => held.Ports.Widgets.Iter(widget => widget.Published(result, Optional(bag.Rules))));
+        Widgets.Iter(widget => widget.Published(result, Optional(bag.Rules)));
     }
+
+    // --- [ANIMATION]
+
+    public bool CanAnimate => Widgets.Exists(static widget => widget.Animates);
+
+    public long SuggestedFrameCount(IObjectState start, IObjectState end) =>
+        (start, end) is (KnobState first, KnobState last)
+            ? Session.Run(Knob.All(Widgets).Map(knobs => knobs.Choose(knob =>
+                    from low in first.Values.Find(knob.At).Bind(knob.Number)
+                    from high in last.Values.Find(knob.At).Bind(knob.Number)
+                    select long.Abs(high.Tick - low.Tick) + 1L)
+                .Max(0L)), 0L)
+            : 0L;
+
+    public IObjectState GetCurrentState(out IObjectState lowest, out IObjectState highest) {
+        Seq<Knob> knobs = Session.Run(Knob.All(Widgets), []);
+        (lowest, highest) = (
+            KnobState.Of(knobs, static knob => knob.Measure.Range.Low > double.MinValue ? knob.Measure.Range.Low : knob.Value),
+            KnobState.Of(knobs, static knob => knob.Measure.Range.High < double.MaxValue ? knob.Measure.Range.High : knob.Value));
+        return KnobState.Of(knobs, static knob => knob.Value);
+    }
+
+    public IObjectState Animate(IObjectState start, IObjectState end, long currentFrame, long totalFrames) =>
+        Session.Run(
+            from posed in (start, end) is (KnobState first, KnobState last) ? Posed(first.Toward(last, totalFrames > 1 ? double.Clamp((double)currentFrame / (totalFrames - 1), 0d, 1d) : 0d)) : unitIO
+            from knobs in Knob.All(Widgets)
+            select (IObjectState)KnobState.Of(knobs, static knob => knob.Value),
+            KnobState.Of([], static knob => knob.Value));
+
+    private IO<Unit> Posed(HashMap<KnobAt, double> values) => Widgets.TraverseM(widget => widget.Posed(values)).As().Map(static _ => unit);
 
     // --- [PANELS]
 
@@ -269,13 +300,23 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
         Holding.Of(Bound(parameter, inputs, Access.Tree, Requirement.MayBeMissing, static held => held, Some(new Modularity("Values", OpenColor.Gray6, Hidden: true))), get, set);
 
     public Func<IDataAccess, TState, Fin<TState>> Widget<TState>(
-        Func<Rasm.Rhino.Widgets.WidgetState<TState>, Widget> definition, Func<TState, WidgetPresence> presence, params Seq<Held<TState>> held)
+        Func<Rasm.Rhino.Widgets.WidgetState<TState>, Rasm.Rhino.Widgets.Widget> definition, Func<TState, Rasm.Rhino.Widgets.WidgetPresence> presence, params Seq<Held<TState>> held)
         where TState : notnull {
-        WidgetInstances<TState> instances = new(Owner, definition, presence, held, inputs.IndexOf);
+        WidgetInstances<TState> instances = new(Owner, Widgets.Count, definition, presence, held, inputs.IndexOf);
         Widgets = Widgets.Add(instances);
         Attached(_ => instances.Attached);
+        ignore(GrasshopperIO.IO.RegisterRestorableType(typeof(KnobState)));
         return instances.Read;
     }
+
+    public Unit Sliders() =>
+        new WidgetSliders(IO.lift(() => Widgets).Bind(static widgets => Knob.All(widgets))) switch {
+            var sliders => Body(
+                () => new SizeF(StandardLayout.ParameterMinWidth, sliders.Height),
+                () => new SizeF(StandardLayout.LargeObjectWidth, sliders.Height),
+                (context, skin, _, box) => sliders.Paint(context, skin, box),
+                Some<IResponsive>(sliders)),
+        };
 
     // --- [CONTEXT]
 
@@ -345,7 +386,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
 
     // --- [ATTRIBUTES]
 
-    public Unit Body(SizeF minimum, SizeF maximum, Action<Context, Skin, Shade, RectangleF> paint, Option<IResponsive> widget = default) {
+    public Unit Body(Func<SizeF> minimum, Func<SizeF> maximum, Action<Context, Skin, Shade, RectangleF> paint, Option<IResponsive> widget = default) {
         Owner.OverrideAttributes(new BodyAttributes(Owner, minimum, maximum, paint, widget));
         return unit;
     }

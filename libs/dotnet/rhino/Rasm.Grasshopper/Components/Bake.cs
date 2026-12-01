@@ -38,7 +38,7 @@ public static class Bakes {
                 target.Groups.Add,
                 found => Optional(target.Objects.FindId(found)).Map(static held => held.Attributes),
                 found => Optional(target.Objects.FindId(found)).Exists(held => target.Objects.Delete(held, quiet: true, ignoreModes: true)),
-                (part, into) => into.Match(
+                (part, prior) => prior.Match(
                     Some: held =>
                         from replaced in Fault.Unless(target.Objects.Replace(held, part.Geometry, ignoreModes: true), RhinoReason.Declined, part.Key)
                         from modified in Fault.Unless(target.Objects.ModifyAttributes(held, part.Attributes, quiet: true), RhinoReason.Declined, part.Key)
@@ -56,7 +56,7 @@ public static class Bakes {
             target.AllGroups.AddGroup,
             found => Optional(target.Objects.FindId(found)).Map(static held => held.Attributes),
             target.Objects.Delete,
-            (part, into) => into.Traverse(held => Fault.Unless(target.Objects.Delete(held), RhinoReason.Declined, part.Key)).As().Bind(_ => Added(part, target.Objects.Add(part.Geometry, part.Attributes))),
+            (part, prior) => prior.Traverse(held => Fault.Unless(target.Objects.Delete(held), RhinoReason.Declined, part.Key)).As().Bind(_ => Added(part, target.Objects.Add(part.Geometry, part.Attributes))),
             (key, written) => key.AssignToObject(target.Objects.FindId(written)))))
         select ids;
 
