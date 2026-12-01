@@ -70,7 +70,7 @@ public:
     }
 
     auto remove(RasmRhinoHandle handle) noexcept -> std::expected<void, Refusal> {
-        return take(handle).transform([](Value&&) noexcept {});
+        return take(handle).transform([](const Value&) noexcept {});
     }
 
     auto entries() const noexcept [[clang::lifetimebound]] {

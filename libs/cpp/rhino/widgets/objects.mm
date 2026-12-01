@@ -115,7 +115,7 @@ auto entry_of(const CRhinoDoc& document, const grips::Shown& shown, std::uint32_
         ON_wString text = display::format(list, format, list.values[component].current, held_document);
         const CRhinoCommand::result got = RhinoGetString(static_cast<const wchar_t*>(prompt), FALSE, text);
         const std::expected<double, input::Unparsed> parsed = got == CRhinoCommand::success ? input::parse(list, format, text, held_document) : std::unexpected{input::Unparsed::Invalid};
-        if (!parsed || !input::move(list, held, component, input::typed(format, *parsed), now)) {
+        if (!parsed || !input::moved(list, held, component, input::typed(format, *parsed), now)) {
             input::cancel(list, std::move(held), now);
             return got == CRhinoCommand::success ? CRhinoCommand::failure : got;
         }
