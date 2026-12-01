@@ -36,6 +36,10 @@ use std::process;
 use std::process::{ExitStatus, Stdio};
 
 use itertools::Itertools as _;
+#[cfg(target_vendor = "apple")]
+use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
+#[cfg(target_vendor = "apple")]
+use nix::sys::time::TimeSpec;
 #[cfg(unix)]
 use nix::unistd::{Uid, User};
 use nonempty_collections::NEVec;
@@ -56,7 +60,7 @@ use tokio::net::UnixStream;
 #[cfg(unix)]
 use tokio::net::unix::pipe;
 use tokio::process::ChildStderr;
-#[cfg(windows)]
+#[cfg(any(target_vendor = "apple", target_os = "linux", windows))]
 use tokio::task;
 use tokio::time::{Instant, sleep_until, timeout};
 #[cfg(unix)]
@@ -222,6 +226,32 @@ pub fn standard(buffer: Option<usize>) -> io::Result<(impl AsyncRead + Send + Un
         }
     }
     Ok((attached(io::stdin(), buffer, pipe::Receiver::from_owned_fd, tokio::io::stdin())?, attached(io::stdout(), buffer, pipe::Sender::from_owned_fd, tokio::io::stdout())?))
+}
+
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+pub async fn exited(pid: NonZero<u32>, within: Duration) -> io::Result<bool> {
+    let waited = task::spawn_blocking(move || {
+        cfg_select! {
+            target_vendor = "apple" => {{
+                let queue = Kqueue::new()?;
+                let change = KEvent::new(pid.get().try_into().map_err(io::Error::other)?, EventFilter::EVFILT_PROC, EvFlags::EV_ADD | EvFlags::EV_ONESHOT, FilterFlag::NOTE_EXIT, 0, 0);
+                match queue.kevent(&[change], &mut [], None) {
+                    Ok(_) => Ok(queue.kevent(&[], &mut [change], Some(*TimeSpec::from_duration(within).as_ref()))? > 0),
+                    Err(nix::errno::Errno::ESRCH) => Ok(true),
+                    Err(error) => Err(error.into()),
+                }
+            }}
+            _ => {{
+                let target = rustix::process::Pid::from_raw(pid.get().cast_signed()).ok_or(io::ErrorKind::InvalidInput)?;
+                match rustix::process::pidfd_open(target, rustix::process::PidfdFlags::empty()) {
+                    Ok(descriptor) => Ok(rustix::event::poll(&mut [rustix::event::PollFd::new(&descriptor, rustix::event::PollFlags::IN)], Some(&within.try_into().map_err(io::Error::other)?))? > 0),
+                    Err(Errno::SRCH) => Ok(true),
+                    Err(error) => Err(error.into()),
+                }
+            }}
+        }
+    });
+    waited.await?
 }
 
 pub async fn tail<R>(reader: R, kept: usize, limit: u64, mut each: impl FnMut(&str)) -> VecDeque<String>
