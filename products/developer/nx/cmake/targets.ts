@@ -1,11 +1,11 @@
-import { isAbsolute, posix, relative } from 'node:path';
+import { posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type CreateNodesContext, normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs, quoteShellArg } from '@nx/devkit/internal';
 import { above, type Anchor, EXECUTORS, inside, LISTED, PLATFORM, projected, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
 import { Array, Filter, Option, Record, Schema, UndefinedOr } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
-import { contained, MACRO, REGISTRY, type Tree, WORKING, type Workflow } from '#/workspace';
+import { contained, MACRO, REGISTRY, rooted, type Tree, WORKING, type Workflow } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -35,7 +35,7 @@ const flagged = (workflow: Workflow, flag: string) => workflow.tidy.map(({ launc
 
 const varied = <A>(workflows: readonly Workflow[], each: (workflow: Workflow) => A) => Option.map(Array.head(workflows), (first) => ({ options: each(first), configurations: Record.fromIterableWith(Array.drop(workflows, 1), (workflow) => [workflow.name, each(workflow)] as const) }));
 
-const from = (base: string) => (at: string) => (isAbsolute(at) ? at : posix.normalize(posix.relative(base, at)));
+const from = (base: string) => (at: string) => (rooted(at) ? at : posix.normalize(posix.relative(base, at)));
 
 const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath }: Options, workflows: Array.NonEmptyReadonlyArray<Workflow>, declared: Stated, context: CreateNodesContext, anchor: Anchor) => {
     const head = Option.getOrElse(
@@ -173,7 +173,7 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
                 default: [
                     ...(getNamedInputs(member.root, context)['default'] ?? ['{projectRoot}/**/*']),
                     ...tree.inputs.filter((file) => !tree.members.some(({ root }) => root !== tree.root && root !== member.root && inside(root)(file))).map(templated('.')),
-                    ...pathInputs([...member.inputs.files, ...member.inputs.outside]),
+                    ...pathInputs(member.inputs),
                     { runtime: 'cmake --version' },
                     ...Array.dedupe(cached.flatMap(({ toolchain }) => Array.fromNullishOr(toolchain))).map((file) => ({ runtime: line(['cmake', `-DTOOLCHAIN=${file}`, '-P', normalizePath(relative(context.workspaceRoot, PROBE))]) })),
                     ...(tree.inputs.some((file) => posix.basename(file) === REGISTRY.manifest) ? [{ runtime: 'vcpkg version' }] : []),

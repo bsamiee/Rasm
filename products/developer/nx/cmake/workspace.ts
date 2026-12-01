@@ -17,16 +17,13 @@ const MANIFEST = 'CMakeLists.txt';
 const PRESETS = 'CMakePresets.json';
 const REGISTRY = { manifest: 'vcpkg.json', configuration: 'vcpkg-configuration.json' } as const;
 const VENDOR = 'rasm.dev/nx-cmake';
-const COMPILING = new Set(['add_library', 'add_executable']);
-const DEFINING = COMPILING.union(new Set(['add_custom_target']));
-const VERIFICATIONS = { interface: { modules: false }, private: { modules: true } } as const;
+const DEFINING = new Set(['add_library', 'add_executable', 'add_custom_target']);
 const INHERITED = Record.makeReducerUnion<string, string | null>(Combiner.first());
 const ON = new Set(['1', 'Y', 'ON', 'YES', 'TRUE']);
 const TIDY = /^CMAKE_(?:C|CXX|OBJC|OBJCXX)_CLANG_TIDY$/u;
 const DISABLING = /^CMAKE_DISABLE_FIND_PACKAGE_(?<name>.+)$/u;
 const WORKING = '$env{PWD}';
 const MACRO = /\$(?<space>env|penv)?\{(?<name>\w+)\}/gu;
-const REFERENCE = /\$(?:ENV|CACHE)?\{/u;
 const TOKEN = /#\[(?<comment>=*)\[[\s\S]*?\]\k<comment>\]|#[^\n]*|\[(?<bracket>=*)\[[\s\S]*?\]\k<bracket>\]|"(?<quoted>(?:\\[\s\S]|[^"\\])*)"|(?<head>[A-Za-z_]\w*)[ \t]*\(|[^\s()#"]+|[()]/gu;
 const SPENCER = /\\(?<escaped>[\s\S])|\[(?<members>\^?[\]-]?[^\]]*)\]|[{}\]]/gu;
 const HOST = { hostSystemName: process.platform === 'win32' ? 'Windows' : type(), pathListSep: delimiter };
@@ -169,9 +166,9 @@ const evaluate = (macros: (text: string) => string) => {
 
 const step = (steps: Presets['workflowPresets'][number]['steps'], kind: string) => steps.find((each) => each.type === kind)?.name;
 
-const contained = (at: string) => at.search(MACRO) === -1 && !isAbsolute(at) && inside('.')(at);
+const rooted = (at: string) => isAbsolute(at) || at.search(MACRO) === 0;
 
-const isOn = (stated: string | null | undefined) => Predicate.isString(stated) && ON.has(stated.toUpperCase());
+const contained = (at: string) => at.search(MACRO) === -1 && !isAbsolute(at) && inside('.')(at);
 
 const graph = <N>(nodes: readonly N[], key: (node: N) => string, successors: (node: N) => readonly string[]) => {
     const indexes = new Map(nodes.map((node, index) => [key(node), index] as const));
@@ -190,7 +187,7 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
     const sourced = (at: string, system: typeof HOST = HOST) => ({ sourceDir: at, sourceParentDir: `${at}/..`, sourceDirName: basename(source), fileDir: at, dollar: '$', ...system });
     const located = (macros: (at: string) => (text: string) => string) => (stated: string) => {
         const at = macros('.')(stated);
-        return isAbsolute(at) ? at : posix.join(root, normalizePath(at));
+        return rooted(at) ? at : posix.join(root, normalizePath(at));
     };
     const vendored = Record.map(vendor?.[VENDOR]?.inputs ?? {}, (stated) => stated.map(located((at) => expand(sourced(at), {}))));
     const byName = new Map(configurePresets.map((preset) => [preset.name, preset] as const));
@@ -237,14 +234,12 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
                         test: step(steps, 'test'),
                         after: Option.getOrUndefined(Array.findFirst(steps, (each, at) => (each.type === 'test' ? Option.fromUndefinedOr(step(steps.slice(at + 1), 'build')) : Option.none()))),
                         tree,
-                        contained: contained(tree),
                         toolchain: Option.getOrUndefined(Option.map(Option.firstSomeOf([Option.fromNullishOr(variables['VCPKG_CHAINLOAD_TOOLCHAIN_FILE']), Array.findFirst(chain, ({ toolchainFile }) => Option.fromUndefinedOr(toolchainFile)), Option.fromNullishOr(variables['CMAKE_TOOLCHAIN_FILE'])]), locate)),
                         tidy: Record.collect(
                             Record.filterMap(variables, (stated, variable) => (TIDY.test(variable) && stated !== null && stated !== '' ? Result.succeed(stated) : Result.failVoid)),
                             (variable, launcher) => ({ variable, launcher: macros(WORKING)(launcher) }),
                         ),
-                        disabled: new Set(Record.toEntries(variables).flatMap(([variable, stated]) => (isOn(stated) ? Array.fromNullishOr(DISABLING.exec(variable)?.groups?.['name']) : []))),
-                        verifies: Record.map(VERIFICATIONS, (_, set) => isOn(variables[`CMAKE_VERIFY_${set.toUpperCase()}_HEADER_SETS`])),
+                        disabled: new Set(Record.toEntries(variables).flatMap(([variable, stated]) => (stated !== null && ON.has(stated.toUpperCase()) ? Array.fromNullishOr(DISABLING.exec(variable)?.groups?.['name']) : []))),
                         confined: holding.length < Record.size(SYSTEMS) ? holding : [],
                     }),
             });
@@ -270,17 +265,6 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
             () => root,
         );
     const defined = Record.fromEntries(invoked.filter(({ name }) => DEFINING.has(name)).flatMap(({ folder, args }) => Array.take(args, 1).map(({ value }) => [value, owner(folder)] as const)));
-    const built = invoked
-        .filter(({ name, args }) => COMPILING.has(name) && !args.slice(1, 3).some(({ value }) => value === 'ALIAS' || value === 'IMPORTED'))
-        .flatMap(({ folder, args }) => Option.toArray(Option.filter(Array.head(args), ({ value }) => !REFERENCE.test(value))).map(({ value }) => ({ folder: owner(folder), target: value, module: args[1]?.value === 'MODULE' })));
-    const verifying = Map.groupBy(
-        built.flatMap(({ folder, target, module }) =>
-            Record.keys(VERIFICATIONS)
-                .filter((set) => VERIFICATIONS[set].modules || !module)
-                .map((set) => ({ folder, set, target: `${target}_verify_${set}_header_sets` })),
-        ),
-        ({ folder }) => folder,
-    );
     const linked = Map.groupBy(
         invoked.flatMap(({ file, folder, args }) => {
             const from = Option.getOrElse(
@@ -313,7 +297,6 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
                 .flatMap((reached) => required.get(reached.folder) ?? [])
                 .map(({ value }) => value),
         );
-        const [files, outside] = Array.partition(Array.dedupe(requires.values().flatMap((held) => vendored[held] ?? [])), (at) => (contained(at) ? Result.succeed(at) : Result.fail(at)));
         return {
             name,
             root: folder,
@@ -322,9 +305,8 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
             packaged: args.some(({ value }) => value === 'VERSION'),
             links: Array.dedupe((linked.get(folder) ?? []).map(({ root: to, file }) => ({ root: to, file }))),
             requires,
-            inputs: { files, outside },
+            inputs: Array.dedupe(requires.values().flatMap((held) => vendored[held] ?? [])),
             registries: registries.get(folder) ?? [],
-            verifiers: (verifying.get(folder) ?? []).map(({ set, target }) => ({ set, target })),
         };
     });
     return { root, workflows, packages, members, inputs };
@@ -332,4 +314,4 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { contained, findVersion, MACRO, MANIFEST, PRESETS, readTree, REGISTRY, type Tree, WORKING, type Workflow, writeVersion };
+export { contained, findVersion, MACRO, MANIFEST, PRESETS, readTree, REGISTRY, rooted, type Tree, WORKING, type Workflow, writeVersion };
