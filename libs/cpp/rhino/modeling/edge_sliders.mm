@@ -110,10 +110,7 @@ extern "C" RasmRhinoStatus rasm_rhino_modeling_edge_slider_create(const void* ge
                                                                   size_t vertex_count,
                                                                   double minimum_edge_length,
                                                                   RasmRhinoEdgeSlider* _Nullable* _Nonnull slider) noexcept {
-    return status_of(
-        build_from(
-            std::bind_front(create_slider, std::cref(*static_cast<const ON_Geometry*>(geometry))), elements_of(edges, edge_count), elements_of(vertices, vertex_count), valid(minimum_edge_length)),
-        *slider);
+    return status_of(build_from(create_slider, geometry_of<ON_Geometry>(geometry), elements_of(edges, edge_count), elements_of(vertices, vertex_count), valid(minimum_edge_length)), *slider);
 }
 
 extern "C" void rasm_rhino_modeling_edge_slider_destroy(RasmRhinoEdgeSlider* slider) noexcept { const std::unique_ptr<RasmRhinoEdgeSlider> adopted{slider}; }

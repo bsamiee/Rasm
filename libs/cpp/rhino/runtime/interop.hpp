@@ -122,6 +122,11 @@ auto cast(const ON_Object& object [[clang::lifetimebound]]) -> std::expected<std
     return present(Derived::Cast(&object), Refusal::Mismatched);
 }
 
+template <std::derived_from<ON_Geometry> Derived>
+auto geometry_of(const void* lent) -> std::expected<std::reference_wrapper<const Derived>, Refusal> {
+    return cast<Derived>(*static_cast<const ON_Geometry*>(lent));
+}
+
 inline auto adopt(std::unique_ptr<ON_Geometry> geometry) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
     return geometry == nullptr ? std::unexpected{Refusal::Declined} : std::expected<std::unique_ptr<ON_Geometry>, Refusal>{std::move(geometry)};
 }

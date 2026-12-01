@@ -46,11 +46,7 @@ rasm_rhino_modeling_radius_spline_make(RasmRhinoInterval domain, const RasmRhino
 }
 
 extern "C" RasmRhinoStatus rasm_rhino_modeling_curve_offset_normal(const void* surface, const void* curve, const void* heights, void* _Nullable* _Nonnull offset) noexcept {
-    return status_of(build_from(offset_normal,
-                                cast<ON_Surface>(*static_cast<const ON_Geometry*>(surface)),
-                                cast<ON_NurbsCurve>(*static_cast<const ON_Geometry*>(curve)),
-                                cast<ON_NurbsCurve>(*static_cast<const ON_Geometry*>(heights))),
-                     *offset);
+    return status_of(build_from(offset_normal, geometry_of<ON_Surface>(surface), geometry_of<ON_NurbsCurve>(curve), geometry_of<ON_NurbsCurve>(heights)), *offset);
 }
 
 }

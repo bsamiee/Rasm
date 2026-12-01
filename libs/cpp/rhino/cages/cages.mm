@@ -197,7 +197,7 @@ auto capture_joining(const RasmRhinoObject& target, const ON_SimpleArray<ON_UUID
 extern "C" RasmRhinoStatus rasm_rhino_cages_cage_set(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* id) noexcept { return status_of(set_cage(object, cage), *id); }
 
 extern "C" RasmRhinoStatus rasm_rhino_cages_cage_read(const void* geometry, RasmRhinoCage* cage, void* points, void* weights) noexcept {
-    return status_of(nurbs_cage_of(*static_cast<const ON_Geometry*>(geometry)).and_then(form_of).transform([cage, points, weights](CageForm form) noexcept {
+    return status_of(geometry_of<ON_Geometry>(geometry).and_then(nurbs_cage_of).and_then(form_of).transform([cage, points, weights](CageForm form) noexcept {
         *cage = form.definition;
         static_cast<ON_SimpleArray<ON_3dPoint>&>(*static_cast<ON_3dPointArray*>(points)) = std::move(form.points);
         *static_cast<ON_SimpleArray<double>*>(weights) = std::move(form.weights);
