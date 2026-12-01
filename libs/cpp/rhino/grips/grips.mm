@@ -185,7 +185,7 @@ private:
         const std::optional<CRhinoViewport&> viewport = viewport_of();
         if (viewport) {
             m_bNewLocation = false;
-            const auto moved = grips_ | std::views::transform([](const std::unique_ptr<DefinedGrip>& grip) -> const DefinedGrip& { return *grip; }) | std::views::filter(&DefinedGrip::GripMoved);
+            auto moved = grips_ | std::views::transform([](const std::unique_ptr<DefinedGrip>& grip) -> const DefinedGrip& { return *grip; }) | std::views::filter(&DefinedGrip::GripMoved);
             for (const DefinedGrip& grip : moved | std::views::filter([this](const DefinedGrip& grip) { return !std::ranges::contains(held_, std::optional{grip.part()}, &input::Held::part); })) {
                 static_cast<void>(press(grip.part(), grip.GripBasePoint()));
             }
