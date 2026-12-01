@@ -19,6 +19,7 @@ const presets = {
     workflowPresets: [{ name: 'default', steps: [{ type: 'configure', name: 'default' }] }],
 };
 const tree = {
+    'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
     'CMakePresets.json': JSON.stringify(presets),
     'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(Fixture LANGUAGES CXX)\nadd_subdirectory(libs/core)\nadd_subdirectory(apps/tool)\n',
     'libs/core/CMakeLists.txt': 'project(fixture_core LANGUAGES CXX)\nadd_library(fixture_core STATIC core.cpp)\ninstall(TARGETS fixture_core)\n',
