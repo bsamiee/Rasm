@@ -3,8 +3,8 @@
 #include <optional>
 
 #include "rhino/document/document.h"
-#include "rhino/runtime/handles.hpp"
 #include "rhino/runtime/interop.hpp"
+#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::document {
 
@@ -12,26 +12,22 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto layer_of(const CRhinoDoc& document, const ON_UUID& layer) -> std::expected<ON_UUID, Refusal> {
+auto check_layer(const CRhinoDoc& document, const ON_UUID& layer) -> std::expected<void, Refusal> {
     const int index = document.m_layer_table.FindLayerFromId(layer, false, false, ON_UNSET_INT_INDEX);
-    if (index == ON_UNSET_INT_INDEX) {
-        return std::unexpected{Refusal::Missing};
-    }
-    const CRhinoLayer& found = document.m_layer_table[index];
-    return found.IsDeleted() ? std::unexpected{Refusal::Missing} : found.IsReference() ? std::unexpected{Refusal::Invalid} : std::expected<ON_UUID, Refusal>{layer};
+    return index == ON_UNSET_INT_INDEX ? std::unexpected{Refusal::Missing} : document.m_layer_table[index].IsReference() ? std::unexpected{Refusal::Invalid} : std::expected<void, Refusal>{};
 }
 
 auto dimension_layer_of(const CRhinoDoc& document) -> std::expected<RasmRhinoUuid, Refusal> {
     const CRhinoDocProperties& properties = document.Properties();
-    return (properties.UseDimensionLayer() ? layer_of(document, properties.DimensionLayerId()) : std::unexpected{Refusal::Declined})
-        .transform([](const ON_UUID& layer) { return std::bit_cast<RasmRhinoUuid>(layer); })
-        .transform_error([](Refusal) { return Refusal::Declined; });
+    const ON_UUID layer = properties.DimensionLayerId();
+    return properties.UseDimensionLayer() && check_layer(document, layer) ? std::expected<RasmRhinoUuid, Refusal>{std::bit_cast<RasmRhinoUuid>(layer)} : std::unexpected{Refusal::Declined};
 }
 
 auto set_dimension_layer(CRhinoDoc& document, const std::optional<ON_UUID>& layer) -> std::expected<void, Refusal> {
     CRhinoDocProperties& properties = document.Properties();
-    const auto chosen = layer ? layer_of(document, *layer) : std::expected<ON_UUID, Refusal>{properties.DimensionLayerId()};
-    return chosen.transform([&properties, enabled = layer.has_value()](const ON_UUID& id) { properties.SetUseDimensionLayer(enabled, id); });
+    return (layer ? check_layer(document, *layer) : std::expected<void, Refusal>{}).transform([&properties, &layer] {
+        properties.SetUseDimensionLayer(layer.has_value(), layer.value_or(properties.DimensionLayerId()));
+    });
 }
 
 }
