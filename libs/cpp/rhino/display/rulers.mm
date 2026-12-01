@@ -96,11 +96,6 @@ struct Ruling {
     double cap;
 };
 
-struct Glyphs {
-    std::vector<ON_2dPoint> origins;
-    double advance;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [NUMBERS]
@@ -776,34 +771,6 @@ auto displacement_of(const List& list, std::optional<const CRhinoDoc&> document)
     return text;
 }
 
-auto glyphs_of(const ON_wString& text, const ON_Font& font, double scale, double tracking) -> Glyphs {
-    ON_SimpleArray<const ON_FontGlyph*> found;
-    ON_TextBox box;
-    const int lines = std::fabs(tracking) > 0.0 && !text.IsEmpty() ? ON_FontGlyph::GetGlyphList(text.Array(), &font, ON_UnicodeCodePoint::ON_InvalidCodePoint, found, false, 1.0, box) : 0;
-    const std::span<const ON_FontGlyph* const> glyphs = elements_of(found.Array(), static_cast<std::size_t>(std::max(found.Count(), 0))).value_or(std::span<const ON_FontGlyph* const>{});
-    if (lines != 1 || std::cmp_not_equal(glyphs.size(), text.Length())) {
-        return Glyphs{.origins = {}, .advance = 0.0};
-    }
-    const std::vector<int> numerals = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U) | std::views::transform([&font](ON__UINT32 point) { return font.CodePointGlyph(point); })
-                                      | std::views::filter([](const ON_FontGlyph* glyph) { return glyph != nullptr; })
-                                      | std::views::transform([](const ON_FontGlyph* glyph) { return glyph->GlyphBox().m_advance.i; }) | std::ranges::to<std::vector>();
-    const int tabular = numerals.empty() ? 0 : std::ranges::max(numerals);
-    const bool proportional = !numerals.empty() && std::ranges::min(numerals) != tabular;
-    const auto numeral = [proportional](const ON_FontGlyph* glyph) { return proportional && glyph->CodePoint() >= ON__UINT32{'0'} && glyph->CodePoint() <= ON__UINT32{'9'}; };
-    const std::vector<double> cells =
-        glyphs | std::views::transform([&](const ON_FontGlyph* glyph) { return scale * (numeral(glyph) ? tabular : glyph->GlyphBox().m_advance.i); }) | std::ranges::to<std::vector>();
-    std::vector<double> starts(cells.size());
-    std::exclusive_scan(cells.begin(), cells.end(), starts.begin(), 0.0);
-    return Glyphs{
-        .origins = std::views::zip(std::views::indices(glyphs.size()), glyphs, starts) | std::views::transform([&](const auto& glyph) {
-                       const auto& [index, held, start] = glyph;
-                       return ON_2dPoint{start + (static_cast<double>(index) * tracking) + (numeral(held) ? 0.5 * scale * (tabular - held->GlyphBox().m_advance.i) : 0.0), 0.0};
-                   })
-                   | std::ranges::to<std::vector>(),
-        .advance = starts.back() + cells.back() + (static_cast<double>(glyphs.size() - 1U) * tracking),
-    };
-}
-
 }
 
 // --- [RULERS]
@@ -873,15 +840,36 @@ auto reading_of(const List& list, Evaluation& evaluation, std::uint32_t part, Ra
 
 auto measure(ON_wString text, const ON_Font& font, double height, float tracking) -> Run {
     const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
+    const double spacing = static_cast<double>(tracking);
     ON_TextBox box;
+    ON_TextBox listed;
+    ON_SimpleArray<const ON_FontGlyph*> found;
     const bool laid = !text.IsEmpty() && ON_FontGlyph::GetGlyphListBoundingBox(text.Array(), &font, true, 1.0, box) > 0 && box.IsSet();
-    Glyphs glyphs = glyphs_of(text, font, scale, static_cast<double>(tracking));
+    const bool lined = laid && ON_FontGlyph::GetGlyphList(text.Array(), &font, ON_UnicodeCodePoint::ON_InvalidCodePoint, found, false, 1.0, listed) == 1;
+    const std::span<const ON_FontGlyph* const> glyphs =
+        lined ? elements_of(found.Array(), found.UnsignedCount()).value_or(std::span<const ON_FontGlyph* const>{}) : std::span<const ON_FontGlyph* const>{};
+    const std::vector<int> numerals = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U) | std::views::transform([&font](ON__UINT32 point) { return font.CodePointGlyph(point); })
+                                      | std::views::filter([](const ON_FontGlyph* glyph) { return glyph != nullptr; })
+                                      | std::views::transform([](const ON_FontGlyph* glyph) { return glyph->GlyphBox().m_advance.i; }) | std::ranges::to<std::vector>();
+    const int tabular = numerals.empty() ? 0 : std::ranges::max(numerals);
+    const bool proportional = !numerals.empty() && std::ranges::min(numerals) != tabular;
+    const auto numeral = [proportional](const ON_FontGlyph* glyph) { return proportional && glyph->CodePoint() >= ON__UINT32{'0'} && glyph->CodePoint() <= ON__UINT32{'9'}; };
+    const bool placed = std::cmp_equal(glyphs.size(), text.Length()) && (std::fabs(spacing) > 0.0 || std::ranges::any_of(glyphs, numeral));
+    const std::vector<double> cells =
+        placed ? glyphs | std::views::transform([&](const ON_FontGlyph* glyph) { return scale * (numeral(glyph) ? tabular : glyph->GlyphBox().m_advance.i); }) | std::ranges::to<std::vector>()
+               : std::vector<double>{};
+    std::vector<double> starts(cells.size());
+    std::exclusive_scan(cells.begin(), cells.end(), starts.begin(), 0.0);
     const double left = laid ? scale * box.m_bbmin.i : 0.0;
-    const double right = !glyphs.origins.empty() ? glyphs.advance : laid ? scale * box.m_bbmax.i : 0.0;
+    const double right = placed ? starts.back() + cells.back() + (static_cast<double>(cells.size() - 1U) * spacing) : laid ? scale * box.m_bbmax.i : 0.0;
     return Run{
         .text = std::move(text),
         .font = font,
-        .positions = std::move(glyphs.origins),
+        .positions = std::views::zip(std::views::indices(cells.size()), glyphs, starts) | std::views::transform([&](const auto& glyph) {
+                         const auto& [index, held, start] = glyph;
+                         return ON_2dPoint{start + (static_cast<double>(index) * spacing) + (numeral(held) ? 0.5 * scale * (tabular - held->GlyphBox().m_advance.i) : 0.0), 0.0};
+                     })
+                     | std::ranges::to<std::vector>(),
         .min = ON_2dPoint{std::min(left, 0.0), laid ? scale * box.m_bbmin.j : 0.0},
         .max = ON_2dPoint{right, laid ? scale * box.m_bbmax.j : 0.0},
         .height = height,
