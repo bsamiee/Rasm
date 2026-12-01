@@ -11,7 +11,7 @@ import hosting from '#/hosting.config';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 export default defineConfig({
-    build: { target: 'esnext', minify: true, rolldownOptions: { output: { strictExecutionOrder: true } } },
+    build: { target: 'esnext', minify: true, sourcemap: true, rolldownOptions: { output: { strictExecutionOrder: true, sourcemapExcludeSources: true } } },
     plugins: [
         checks(),
         react({ compiler: { panicThreshold: 'all_errors' } }),
