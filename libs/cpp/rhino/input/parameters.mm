@@ -111,6 +111,13 @@ auto order_of(const display::Rows& rows, std::optional<std::uint32_t> part) -> s
     return motions_of(rows, part) | std::views::transform([](const RasmRhinoMotion& motion) { return display::indices_of(motion.components); }) | std::views::join | std::ranges::to<std::vector>();
 }
 
+auto written_of(const display::Rows& rows, std::uint32_t part) -> std::vector<std::uint32_t> {
+    std::vector<std::uint32_t> written = rows.writes[part];
+    written.append_range(display::indices_of(rows.parts[part].step) | std::views::filter([&rows, part](std::uint32_t step) { return !std::ranges::binary_search(rows.writes[part], step); }));
+    std::ranges::sort(written);
+    return written;
+}
+
 auto locked(const display::Rows& rows, std::uint32_t component) -> bool { return has_flag(rows.components[component].flags, RasmRhinoComponentFlagBitsLocked); }
 
 auto values_of(const display::List& list, double display::Value::* field) -> std::vector<double> { return list.values | std::views::transform(field) | std::ranges::to<std::vector>(); }
@@ -988,7 +995,7 @@ auto pointed(display::List& list, display::Evaluation& evaluation, Held& held, c
     std::vector<double> settled = currents;
     std::optional<Capture> capture = pointer.snap.transform([&](const CRhinoSnapEvent& event) { return Capture{.at = point, .name = ON_wString{RhinoApp().OsnapName(event.m_snap_mode)}}; });
     bool clamped = false;
-    for (const std::uint32_t component : order | std::views::filter([&](std::uint32_t written) { return !pointer.typed || written == primary; })) {
+    for (const std::uint32_t component : pointer.typed ? std::vector{primary} : order) {
         const ON_Interval limit = limit_of(list, evaluation, held.part, component);
         const double asked = requested[component];
         const double inside = std::clamp(asked, limit.Min(), limit.Max());
@@ -1129,9 +1136,9 @@ auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const
     display::List& held = *list;
     const display::Rows& rows = held.rows;
     const RasmRhinoPart& row = rows.parts[part];
-    const std::span<const std::uint32_t> written = rows.writes[part];
+    const std::vector<std::uint32_t> components = written_of(rows, part);
     return require(!has_flag(row.flags, RasmRhinoPartFlagBitsDisabled) && !has_flag(rows.presence, RasmRhinoPresenceFlagBitsDisabled)
-                       && std::ranges::any_of(written, [&rows](std::uint32_t component) { return !locked(rows, component); }),
+                       && std::ranges::any_of(components, [&rows](std::uint32_t component) { return !locked(rows, component); }),
                    Refusal::Declined)
         .and_then([&] { return evaluated(held, viewport); })
         .and_then([&](display::Evaluation& evaluation) {
@@ -1139,7 +1146,6 @@ auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const
             const ON_Xform motions = outer_of(held, evaluation, part, currents);
             const ON_Xform outer = motions * framing_of(held, evaluation, part);
             return settings_of(held, evaluation, part, outer, motions, pointer.point, document).transform([&](Settings settings) {
-                const std::vector<std::uint32_t> components = written | std::ranges::to<std::vector>();
                 std::vector<double> increments = increments_of(held, evaluation, part, components, gauge_of(viewport, row, evaluation.dpi));
                 display::hold(held);
                 display::enter(held,
