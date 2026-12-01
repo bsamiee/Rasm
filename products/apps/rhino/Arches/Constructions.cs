@@ -123,7 +123,7 @@ internal sealed partial class Arch {
     public static readonly Arch Cinquefoil = new(nameof(Cinquefoil), "Cinquefoil", "Cinquefoil arch: five lobes", EitherCrown, IterableNE.create(5),
         static choice => Foils(choice, pointed: choice.Crown == ArchCrown.Pointed));
     public static readonly Arch Trefoil = new(nameof(Trefoil), "Trefoil", "Trefoil arch: three lobes", EitherCrown, IterableNE.create(3), QuarterFoils);
-    public static readonly Arch Multifoil = new(nameof(Multifoil), "Multifoil", "Multifoil arch: an odd number of lobes keying a lobe at the crown", EitherCrown, IterableNE.create(7, 9, 11, 13, 15, 17),
+    public static readonly Arch Multifoil = new(nameof(Multifoil), "Multifoil", "Multifoil arch: odd lobe count centering a lobe at the crown", EitherCrown, IterableNE.create(7, 9, 11, 13, 15, 17),
         static choice => Foils(choice, pointed: false));
     public static readonly Arch Parabolic = new(nameof(Parabolic), "Parabolic", "Parabolic arch: parabola at a chosen rise", ArchCrown.Rounded, new ArchConstruction(new Interval(0d, double.PositiveInfinity), static rise =>
         new Intrados.Conic(frame => Products.Of(() => NurbsCurve.CreateParabolaFromVertex(frame.At(new(0d, rise)), frame.At(ArchArc.Springing), frame.At(-ArchArc.Springing))))));

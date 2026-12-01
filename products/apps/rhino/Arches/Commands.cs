@@ -64,7 +64,7 @@ internal static class ArchCommand {
                     Succ: arch => end.Choice.Construction.RiseRatios.IsSingleton ? Finished(at.Doc, at.Kit, arch) : at.Kit.Advance(new ArchStage.Rising(arch)),
                     Fail: at.Kit.Retry))),
             rising: static (at, rise) => Previewed(at.Doc, rise.Arch.Span.Frame.Origin, cursor => Preview(at.Tolerances, rise.Arch.Span.Baseline, Some(rise.Arch with { Rise = rise.Arch.Span.Rise(cursor) })),
-                handlers => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>("Apex point or rise") {
+                handlers => Getters.Point(at.Doc, new PointRequest<StageStep<ArchStage, Unit>>("Crown of arch or rise") {
                     Accept = at.Kit.Accept with {
                         Number = new NumberEntry<StageStep<ArchStage, Unit>>.Plain(Zero: false, height => rise.Arch.Risen(at.Tolerances, height).Match(
                             Succ: arch => Finished(at.Doc, at.Kit, arch),

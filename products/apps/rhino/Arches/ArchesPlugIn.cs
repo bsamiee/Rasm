@@ -26,7 +26,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                             let macro = new Macro(ArchCommand.Definition.EnglishName, [new ScriptStep.Assign(nameof(ArchChoice.Type), new ScriptValue.Named(type.Key))])
                             select (Command<Macro>)new Command<Macro>.Run(button, macro) {
                                 Alternate = new Command<Macro>.Run(
-                                    button with { Help = $"{type.Help}, both sides from the middle" },
+                                    button with { Help = $"{type.Help}, from midpoint" },
                                     macro with { Steps = macro.Steps.Add(new ScriptStep.Assign(nameof(ArchStage.Starting.BothSides), new ScriptValue.Named(LabelPair.NoYes.On))) }),
                             })))))],
             },
