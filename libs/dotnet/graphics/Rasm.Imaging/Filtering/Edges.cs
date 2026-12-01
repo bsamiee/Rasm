@@ -2,7 +2,6 @@ using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Processing.Processors.Convolution;
 
@@ -90,7 +89,7 @@ public sealed partial class EdgeOperator {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Contours {
-    public static PixelPass Magnitudes(PixelPass input, PixelPass edges) => BlendingMode.Normal.Composite(input, edges, 1f, [], PixelAlphaCompositionMode.SrcAtop);
+    public static PixelPass Magnitudes(PixelPass input, PixelPass edges) => input.Recolored(edges);
 
     public static PixelPass Lines(PixelPass input, PixelPass edges, float threshold, float width, SignalLight line, SignalLight under, float floor, BlendingMode mode) =>
         mode.Composite(input, new PixelPass.Filtered(edges, new ImageFilter.Lines(threshold, width, line, under, floor)), 1f, []);

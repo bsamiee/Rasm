@@ -72,16 +72,10 @@ public static class Glare {
     public static Fin<Option<PixelPass>> Spread(PixelPass input, float threshold, float knee, Func<PixelPass, Fin<PixelPass>> spread, BlendingMode mode, float weight, Seq<Mask> masks) =>
         weight is 0f ? Option<PixelPass>.None
             : spread(new PixelPass.Positional(input, new PositionalOperation.BrightPass(threshold, knee))).Map(light => Some(input.Recolored(mode.Composite(input.Straight,
-                light.WithAlpha(input).Straight,
-                weight, masks.Map(mask => mask with { Matte = mask.Matte | Some(input) }), PixelAlphaCompositionMode.SrcAtop))));
+                BlendingMode.Normal.Composite(input, light.WithAlpha(input).Straight, 1f, [], PixelAlphaCompositionMode.SrcAtop).Straight,
+                weight, masks.Map(mask => mask with { Matte = mask.Matte | Some(input) })))));
 
     public static PixelPass Dirt(PixelPass light, PixelPass soil, float gain) =>
         BlendingMode.Multiply.Composite(light.Opaque, new PixelPass.Point(soil.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, [],
             PixelAlphaCompositionMode.SrcAtop);
-}
-
-internal static class Coverage {
-    extension(PixelPass pass) {
-        internal PixelPass Recolored(PixelPass color) => BlendingMode.Normal.Composite(pass, color.Opaque, 1f, [], PixelAlphaCompositionMode.SrcAtop);
-    }
 }
