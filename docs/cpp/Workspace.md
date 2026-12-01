@@ -232,7 +232,6 @@ Every finding fails its run, and `.config/.clang-tidy` states each check, option
 - Lint builds run clang-tidy beside each compile with `--experimental-custom-checks` and `--config-file=.config/.clang-tidy`
 - `nx fix <project>` builds in a tree of its own under `clang-tidy-fixes` of the lint tree, findings as warnings, then applies each exported fix-it through `clang-apply-replacements --format`
 - `hk fix <paths>` formats C++, Objective-C++, and Metal units through clang-format and root `.clang-format`, and runs no clang-tidy
-- Metal units take the C++ section labels
 - Every unit of `libs/cpp` is linted and every removal rebuilds its consumers, so `attribute-ban` keeps out attributes a check or an export list states (`[[nodiscard]]`, `[[deprecated]]`, `gnu::visibility`)
 
 ## [08]-[TESTS]
