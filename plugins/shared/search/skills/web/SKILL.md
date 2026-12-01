@@ -12,7 +12,7 @@ Choose retrieval by source location and required evidence.
 - Coverage: missing search results leave a claim unresolved
 - Selection: stop when source passages resolve the question
 - Composition: use another index for missing evidence
-- Output: `tvly` takes `--json`, Exa returns JSON, `-o .artifacts/search/<name>.json` keeps a response
+- Output: `tvly` takes `--json`, Exa returns JSON, `-o <dir>/<name>.json` keeps a response, `<dir>` a folder git ignores
 - Failure: Tavily `failed_results` and Exa `statuses[].error` record extraction failures, not page absence
 - Syntax: read complete source passages when code, table cells, or surrounding qualifications decide a claim
 
@@ -146,23 +146,23 @@ PDF page numbers differ from printed page labels. Inspect rendered pages when ex
 
 ```bash
 # Local PDF every later step reads
-curl -fsSL --create-dirs -o '.artifacts/search/<name>.pdf' '<pdf-url>'
+curl -fsSL --create-dirs -o '<dir>/<name>.pdf' '<pdf-url>'
 
 # PDF pages containing a heading or literal
-mutool draw -q -F stext.json -o - '.artifacts/search/<name>.pdf' \
+mutool draw -q -F stext.json -o - '<dir>/<name>.pdf' \
     | jq -r --arg lit '<literal>' '.pages | to_entries[] | select([.value.blocks[] | .lines[]?.text] | join("\n") | contains($lit)) | .key + 1'
 
 # Table rows from a selected PDF page as tab-separated cells
-mutool draw -q -F stext.json -O segment,table-hunt -o - '.artifacts/search/<name>.pdf' <page> \
+mutool draw -q -F stext.json -O segment,table-hunt -o - '<dir>/<name>.pdf' <page> \
     | jq -r '.. | objects | select(.std? == "TR") | [.contents[] | [.. | .text? // empty] | join(" ")] | @tsv'
 
 # Outline entries with PDF page numbers
-mutool show '.artifacts/search/<name>.pdf' outline | rg -- '<heading>'
+mutool show '<dir>/<name>.pdf' outline | rg -- '<heading>'
 ```
 
 ```text
 # Rendered pages from a downloaded PDF, up to 20 pages per call
-Read {"file_path": ".artifacts/search/<name>.pdf", "pages": "<page>-<page>"}
+Read {"file_path": "<dir>/<name>.pdf", "pages": "<page>-<page>"}
 ```
 
 ## [03]-[RESEARCH]
@@ -176,7 +176,7 @@ Tavily research passes `--model pro`. Schema `properties` entries require `type`
 tvly research run '<scope>' --model pro --no-wait --json
 
 # Schema for findings with supporting URLs
-cat > '.artifacts/search/<schema>.json' <<'JSON'
+cat > '<dir>/<schema>.json' <<'JSON'
 {
     "properties": {
         "claims": {
@@ -196,10 +196,10 @@ cat > '.artifacts/search/<schema>.json' <<'JSON'
 JSON
 
 # Structured report with claim and source fields defined in the schema
-tvly research run '<scope>' --model pro --output-schema '.artifacts/search/<schema>.json' --no-wait --json
+tvly research run '<scope>' --model pro --output-schema '<dir>/<schema>.json' --no-wait --json
 
 # Collect by request_id after independent reading
-tvly research poll '<request_id>' -o '.artifacts/search/<name>.json' --json
+tvly research poll '<request_id>' -o '<dir>/<name>.json' --json
 ```
 
 Exa runs take `effort` from `minimal` to `ultra` on every call, as API default `auto` is metered, and `budget.maxCostDollars` caps `auto` and `ultra`. `input.data` supplies rows for enrichment with `maxItems` set to the requested row count, and `input.exclusion` names rows to skip. `previousRunId` starts a new run from completed research. Header `Accept:text/event-stream` holds the call until the run ends, its last `data:` line holding the final run, and a call without it returns the run `id` at once. Only `status: completed` carries `output`, with results in `output.structured` and citations in `output.grounding`.
@@ -212,8 +212,8 @@ xh -I -b POST https://api.exa.ai/agent/runs "x-api-key:$EXA_API_KEY" Accept:text
         "items": {"type": "object", "required": ["name", "claim", "source_url"], "properties": {
             "name": {"type": "string"}, "claim": {"type": ["string", "null"]},
             "source_url": {"type": ["string", "null"], "format": "uri"}}}}}}' \
-    | rg -o '^data: (.*)' -r '$1' | tail -n1 > '.artifacts/search/<name>.json'
-jq '{id, status, stopReason, structured: .output.structured, grounding: .output.grounding}' '.artifacts/search/<name>.json'
+    | rg -o '^data: (.*)' -r '$1' | tail -n1 > '<dir>/<name>.json'
+jq '{id, status, stopReason, structured: .output.structured, grounding: .output.grounding}' '<dir>/<name>.json'
 
 # Detached follow-up with previously covered rows excluded
 xh -I -b POST https://api.exa.ai/agent/runs "x-api-key:$EXA_API_KEY" \
@@ -221,7 +221,7 @@ xh -I -b POST https://api.exa.ai/agent/runs "x-api-key:$EXA_API_KEY" \
     | jq -r '.id'
 
 # Collect by run id after independent reading
-xh -I -b GET 'https://api.exa.ai/agent/runs/<id>' "x-api-key:$EXA_API_KEY" -o '.artifacts/search/<name>.json'
+xh -I -b GET 'https://api.exa.ai/agent/runs/<id>' "x-api-key:$EXA_API_KEY" -o '<dir>/<name>.json'
 ```
 
 Research output proposes claims. Versions come from registries, releases from tags, issue state from repository APIs, and other facts from source text. Reports state conclusions with supporting URLs and unresolved questions with sources examined.
