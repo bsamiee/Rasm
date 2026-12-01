@@ -1,4 +1,4 @@
-#include "runtime/handles.hpp"
+#include "rhino/runtime/handles.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -22,7 +22,7 @@
 #include <vector>
 
 #include "model.hpp"
-#include "runtime/runtime.h"
+#include "rhino/runtime/runtime.h"
 
 namespace {
 

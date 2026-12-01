@@ -3,9 +3,9 @@
 #include <expected>
 #include <functional>
 
-#include "render/render.h"
-#include "runtime/handles.hpp"
-#include "runtime/interop.hpp"
+#include "rhino/render/render.h"
+#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/interop.hpp"
 
 namespace rasm::rhino::render {
 

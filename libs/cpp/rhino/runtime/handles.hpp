@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-#include "runtime/runtime.h"
+#include "rhino/runtime/runtime.h"
 
 namespace rasm::rhino {
 

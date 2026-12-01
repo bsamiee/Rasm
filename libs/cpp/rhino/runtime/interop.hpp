@@ -14,9 +14,9 @@
 #include <variant>
 #include <vector>
 
-#include "runtime/decoding.hpp"
-#include "runtime/handles.hpp"
-#include "runtime/runtime.h"
+#include "rhino/runtime/decoding.hpp"
+#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/runtime.h"
 
 namespace rasm::rhino {
 

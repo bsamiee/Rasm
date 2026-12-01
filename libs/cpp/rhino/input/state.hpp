@@ -5,8 +5,8 @@
 #include <optional>
 #include <variant>
 
-#include "input/input.h"
-#include "runtime/handles.hpp"
+#include "rhino/input/input.h"
+#include "rhino/runtime/handles.hpp"
 
 namespace rasm::rhino::input {
 

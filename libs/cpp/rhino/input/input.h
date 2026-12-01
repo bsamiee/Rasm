@@ -1,6 +1,6 @@
 #pragma once
 
-#include "runtime/runtime.h"
+#include "rhino/runtime/runtime.h"
 
 #ifdef __cplusplus
 extern "C" {

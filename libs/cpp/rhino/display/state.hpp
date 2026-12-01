@@ -2,7 +2,7 @@
 
 #include <memory>
 
-#include "runtime/handles.hpp"
+#include "rhino/runtime/handles.hpp"
 
 namespace rasm::rhino::display {
 

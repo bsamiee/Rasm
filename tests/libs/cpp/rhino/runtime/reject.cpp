@@ -1,8 +1,8 @@
 #include <cstdint>
 #include <string>
 
-#include "runtime/decoding.hpp"
-#include "runtime/handles.hpp"
+#include "rhino/runtime/decoding.hpp"
+#include "rhino/runtime/handles.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

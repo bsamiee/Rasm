@@ -9,8 +9,8 @@
 #include <variant>
 #include <vector>
 
-#include "events/events.h"
-#include "runtime/handles.hpp"
+#include "rhino/events/events.h"
+#include "rhino/runtime/handles.hpp"
 
 namespace rasm::rhino::events {
 

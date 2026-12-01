@@ -3,9 +3,9 @@
 #include <expected>
 #include <optional>
 
-#include "document/document.h"
-#include "runtime/handles.hpp"
-#include "runtime/interop.hpp"
+#include "rhino/document/document.h"
+#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/interop.hpp"
 
 namespace rasm::rhino::document {
 

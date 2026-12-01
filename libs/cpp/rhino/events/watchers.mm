@@ -10,11 +10,11 @@
 #include <variant>
 #include <vector>
 
-#include "events/events.h"
-#include "events/state.hpp"
-#include "runtime/handles.hpp"
-#include "runtime/interop.hpp"
-#include "runtime/session.hpp"
+#include "rhino/events/events.h"
+#include "rhino/events/state.hpp"
+#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/interop.hpp"
+#include "rhino/runtime/session.hpp"
 
 namespace rasm::rhino::events {
 

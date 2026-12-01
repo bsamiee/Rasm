@@ -6,10 +6,10 @@
 #include <utility>
 #include <variant>
 
-#include "runtime/handles.hpp"
-#include "runtime/interop.hpp"
-#include "widgets/state.hpp"
-#include "widgets/widgets.h"
+#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/interop.hpp"
+#include "rhino/widgets/state.hpp"
+#include "rhino/widgets/widgets.h"
 
 namespace rasm::rhino::widgets {
 

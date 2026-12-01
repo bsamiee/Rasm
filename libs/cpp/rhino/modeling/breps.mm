@@ -4,9 +4,9 @@
 #include <ranges>
 #include <span>
 
-#include "modeling/modeling.h"
-#include "runtime/handles.hpp"
-#include "runtime/interop.hpp"
+#include "rhino/modeling/modeling.h"
+#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/interop.hpp"
 
 namespace rasm::rhino::modeling {
 

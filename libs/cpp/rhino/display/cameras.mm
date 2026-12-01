@@ -6,9 +6,9 @@
 #include <span>
 #include <utility>
 
-#include "display/display.h"
-#include "runtime/handles.hpp"
-#include "runtime/interop.hpp"
+#include "rhino/display/display.h"
+#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/interop.hpp"
 
 namespace rasm::rhino::display {
 

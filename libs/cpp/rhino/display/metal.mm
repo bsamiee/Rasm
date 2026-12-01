@@ -1,7 +1,7 @@
 #include <expected>
 
-#include "display/display.h"
-#include "runtime/handles.hpp"
+#include "rhino/display/display.h"
+#include "rhino/runtime/handles.hpp"
 
 namespace rasm::rhino::display {
 

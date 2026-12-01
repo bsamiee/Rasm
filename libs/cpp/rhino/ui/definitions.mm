@@ -10,10 +10,10 @@
 #include <variant>
 #include <vector>
 
-#include "runtime/handles.hpp"
-#include "runtime/interop.hpp"
-#include "ui/state.hpp"
-#include "ui/ui.h"
+#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/interop.hpp"
+#include "rhino/ui/state.hpp"
+#include "rhino/ui/ui.h"
 
 namespace rasm::rhino::ui {
 

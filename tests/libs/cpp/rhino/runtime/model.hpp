@@ -12,8 +12,8 @@
 #include <utility>
 #include <vector>
 
-#include "runtime/handles.hpp"
-#include "runtime/runtime.h"
+#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/runtime.h"
 
 namespace rasm::rhino::tests {
 

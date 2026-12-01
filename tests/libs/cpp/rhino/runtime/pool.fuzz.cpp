@@ -9,7 +9,7 @@
 #include <string>
 
 #include "model.hpp"
-#include "runtime/decoding.hpp"
+#include "rhino/runtime/decoding.hpp"
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

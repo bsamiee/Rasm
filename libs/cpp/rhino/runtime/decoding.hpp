@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-#include "runtime/handles.hpp"
+#include "rhino/runtime/handles.hpp"
 
 namespace rasm::rhino {
 

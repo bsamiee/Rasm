@@ -5,14 +5,14 @@
 #include <expected>
 #include <memory>
 
-#include "display/state.hpp"
-#include "events/state.hpp"
-#include "input/state.hpp"
-#include "runtime/handles.hpp"
-#include "runtime/runtime.h"
-#include "runtime/session.hpp"
-#include "ui/state.hpp"
-#include "widgets/state.hpp"
+#include "rhino/display/state.hpp"
+#include "rhino/events/state.hpp"
+#include "rhino/input/state.hpp"
+#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/runtime.h"
+#include "rhino/runtime/session.hpp"
+#include "rhino/ui/state.hpp"
+#include "rhino/widgets/state.hpp"
 
 namespace rasm::rhino::runtime {
 

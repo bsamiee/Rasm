@@ -2,10 +2,10 @@
 #include <functional>
 #include <memory>
 
-#include "display/display.h"
-#include "display/state.hpp"
-#include "runtime/handles.hpp"
-#include "runtime/session.hpp"
+#include "rhino/display/display.h"
+#include "rhino/display/state.hpp"
+#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/session.hpp"
 
 namespace rasm::rhino::display {
 

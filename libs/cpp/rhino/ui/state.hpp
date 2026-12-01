@@ -9,8 +9,8 @@
 #include <variant>
 #include <vector>
 
-#include "runtime/handles.hpp"
-#include "ui/ui.h"
+#include "rhino/runtime/handles.hpp"
+#include "rhino/ui/ui.h"
 
 namespace rasm::rhino::ui {
 

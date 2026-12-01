@@ -8,11 +8,11 @@
 #include <utility>
 #include <variant>
 
-#include "input/input.h"
-#include "input/state.hpp"
-#include "runtime/handles.hpp"
-#include "runtime/interop.hpp"
-#include "runtime/session.hpp"
+#include "rhino/input/input.h"
+#include "rhino/input/state.hpp"
+#include "rhino/runtime/handles.hpp"
+#include "rhino/runtime/interop.hpp"
+#include "rhino/runtime/session.hpp"
 
 namespace rasm::rhino::input {
 

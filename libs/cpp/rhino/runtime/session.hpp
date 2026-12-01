@@ -2,7 +2,7 @@
 
 #include <memory>
 
-#include "runtime/runtime.h"
+#include "rhino/runtime/runtime.h"
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

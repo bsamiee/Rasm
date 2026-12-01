@@ -14,12 +14,17 @@ include(Catch)
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-rhino-runtime INTERFACE)
-target_include_directories(rasm-rhino-runtime SYSTEM INTERFACE "${CMAKE_SOURCE_DIR}/libs/cpp/rhino")
-add_executable(rasm-rhino-runtime-tests handles.test.cpp decoding.test.cpp)
-target_link_libraries(rasm-rhino-runtime-tests PRIVATE rasm-rhino-runtime Catch2::Catch2WithMain)
+target_sources(
+    rasm-rhino-runtime
+    INTERFACE
+        FILE_SET HEADERS
+            BASE_DIRS "${CMAKE_SOURCE_DIR}/libs/cpp"
+            FILES "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/decoding.hpp" "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/handles.hpp" "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/runtime/runtime.h"
+)
+target_include_directories(rasm-rhino-runtime SYSTEM INTERFACE "${CMAKE_SOURCE_DIR}/libs/cpp")
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-catch_discover_tests(rasm-rhino-runtime-tests)
+add_catch_tests(rasm-rhino-runtime-tests SOURCES handles.test.cpp decoding.test.cpp LIBRARIES rasm-rhino-runtime)
 add_reject_tests(rasm-rhino-runtime-reject SOURCE reject.cpp LIBRARIES rasm-rhino-runtime)
 add_fuzz_test(rasm-rhino-runtime-fuzz CORPUS corpus RUNS 200000 SOURCES pool.fuzz.cpp LIBRARIES rasm-rhino-runtime)

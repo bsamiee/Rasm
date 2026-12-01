@@ -6,9 +6,9 @@
 #include <utility>
 #include <vector>
 
-#include "runtime/handles.hpp"
-#include "widgets/state.hpp"
-#include "widgets/widgets.h"
+#include "rhino/runtime/handles.hpp"
+#include "rhino/widgets/state.hpp"
+#include "rhino/widgets/widgets.h"
 
 namespace rasm::rhino::widgets {
 
