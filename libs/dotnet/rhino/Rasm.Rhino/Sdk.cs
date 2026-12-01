@@ -40,9 +40,10 @@ internal sealed unsafe class NativeSession {
 
     // --- [CALLS]
 
-    public Fin<T> Call<T>(object subject, Entry<T> entry) where T : unmanaged {
+    public Fin<TResult> Call<T, TResult>(Entry<T> entry, Func<RasmRhinoStatus, T, Fin<TResult>> answer) where T : unmanaged {
         T value = default;
-        return entry(Value, &value).ToFin(subject, value);
+        RasmRhinoStatus status = entry(Value, &value);
+        return answer(status, value);
     }
 }
 
@@ -81,12 +82,19 @@ internal static unsafe class Sdk {
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<T> Call<T>(object subject, Entry<T> entry) where T : unmanaged =>
-        IO.lift(() => Session.Native.Bind(session => session.Call(subject, entry)));
+        IO.lift(() => Session.Native.Bind(session => session.Call(entry, (status, value) => status.ToFin(subject, value))));
+
+    [SupportedOSPlatform("macos27.0")]
+    public static IO<Option<T>> Find<T>(object subject, Entry<T> entry) where T : unmanaged =>
+        IO.lift(() => Session.Native.Bind(session => session.Call(entry, Fin<Option<T>> (status, value) => status switch {
+            RasmRhinoStatus.Declined => Option<T>.None,
+            _ => status.ToFin(subject, Some(value)),
+        })));
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<THandle> Acquire<THandle>(object subject, Entry<THandle> add, Removal<THandle> remove) where THandle : unmanaged =>
         IO.lift(static () => Session.Native).Bind(session => Products.Acquired(
-            IO.lift(() => session.Call(subject, add)),
+            IO.lift(() => session.Call(add, (status, value) => status.ToFin(subject, value))),
             handle => IO.lift(() => remove(session.Value, handle) switch {
                 var status => status is RasmRhinoStatus.Missing ? unit : status.ToFin(subject, unit),
             })));

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using Rasm.Rhino.Annotation.Styles;
 using Rasm.Rhino.Document.Tables;
 using Rhino;
@@ -27,13 +28,17 @@ public static class Annotations {
         from overridden in unless(overrides.IsEmpty, DimensionStyles.Override(doc, annotation, overrides)).As()
         select annotation;
 
-    public static IO<Guid> Add(RhinoDoc doc, AnnotationBase annotation, Option<Guid> page, Option<ObjectAttributes> attributes = default) =>
+    [SupportedOSPlatform("macos27.0")]
+    public static unsafe IO<Guid> Add(RhinoDoc doc, AnnotationBase annotation, Option<Guid> page, Option<ObjectAttributes> attributes = default) =>
         (from held in use(() => attributes.Match(Some: static given => given.Duplicate(), None: doc.CreateDefaultAttributes))
          from placed in IO.lift(() => { (held.Space, held.ViewportId) = (page.IsSome ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace, page.IfNone(Guid.Empty)); })
-         from layered in IO.lift(() => (UsesDimensionLayer(natives: null, doc.RuntimeSerialNumber) ? Conversions.Present(DimensionLayerIndex(natives: null, doc.RuntimeSerialNumber)) : None).Iter(index => held.LayerIndex = index))
+         from layer in Sdk.Find<Guid>(doc, (_, found) => NativeMethods.rasm_rhino_document_dimension_layer(doc.RuntimeSerialNumber, found))
+         from dimensions in IO.lift(() => layer.Traverse(dimension => Conversions.Required(doc.Layers.FindId(dimension), subject: dimension)).As())
+         from layered in IO.lift(() => dimensions.Iter(dimension => held.LayerIndex = dimension.Index))
          from id in IO.lift(Conversions.Required(Conversions.Present(doc.Objects.Add(annotation, held))))
          select id).Bracket();
 
+    [SupportedOSPlatform("macos27.0")]
     public static IO<Guid> Measured(
         RhinoDoc doc, DetailViewObject detail, Line span, Point3d through, Option<ComponentRef<DimensionStyle>> style, Seq<Step<DimensionStyle>> overrides) =>
         (from page in IO.lift(() => (Xform: detail.WorldToPageTransform, Scale: RhinoMath.UnitScale(doc.PageUnitSystem, doc.ModelUnitSystem) / detail.DetailGeometry.PageToModelRatio))
@@ -43,14 +48,6 @@ public static class Annotations {
          from measured in IO.lift(() => { (dimension.DetailMeasured, dimension.DistanceScale) = (detail.Id, page.Scale); })
          from id in Add(doc, dimension, Some(detail.Attributes.ViewportId))
          select id).Bracket();
-
-    // --- [LAYERS]
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "RHC_RhUseDimensionLayer")]
-    private static extern bool UsesDimensionLayer([UnsafeAccessorType("UnsafeNativeMethods, RhinoCommon")] object? natives, uint document);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "RHC_RhGetDimensionLayerIndex")]
-    private static extern int DimensionLayerIndex([UnsafeAccessorType("UnsafeNativeMethods, RhinoCommon")] object? natives, uint document);
 
     // --- [EDITS]
 

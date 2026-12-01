@@ -1,5 +1,4 @@
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Rasm.Rhino.Document;
 using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Document.Tables;
@@ -10,7 +9,6 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
-using Rhino.Runtime;
 
 namespace Rasm.Rhino.Display;
 
@@ -18,56 +16,29 @@ namespace Rasm.Rhino.Display;
 
 public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTarget> Viewport, Guid Mode);
 
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct DisplayMaterialRef(Guid ViewportId, Guid DisplayMaterialId);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DisplayModeRules {
 
-    // --- [NATIVES]
-
-    private static readonly nint OpenNurbs = OperatingSystem.IsWindows() ? NativeLibrary.Load("opennurbs") : NativeLibrary.GetMainProgramHandle();
-
-    private static readonly delegate* unmanaged<nint, DisplayMaterialRef*, DisplayMaterialRef*, byte> FindExport =
-        (delegate* unmanaged<nint, DisplayMaterialRef*, DisplayMaterialRef*, byte>)Export(
-            "?FindDisplayMaterialRef@ON_3dmObjectAttributes@@QEBA_NAEBVON_DisplayMaterialRef@@PEAV2@@Z",
-            "_ZNK22ON_3dmObjectAttributes22FindDisplayMaterialRefERK21ON_DisplayMaterialRefPS0_");
-
-    private static readonly delegate* unmanaged<nint, DisplayMaterialRef, byte> AddExport =
-        (delegate* unmanaged<nint, DisplayMaterialRef, byte>)Export(
-            "?AddDisplayMaterialRef@ON_3dmObjectAttributes@@QEAA_NVON_DisplayMaterialRef@@@Z",
-            "_ZN22ON_3dmObjectAttributes21AddDisplayMaterialRefE21ON_DisplayMaterialRef");
-
-    private static readonly delegate* unmanaged<nint, Guid, Guid, byte> RemoveExport =
-        (delegate* unmanaged<nint, Guid, Guid, byte>)Export(
-            "?RemoveDisplayMaterialRef@ON_3dmObjectAttributes@@QEAA_NUON_UUID_struct@@0@Z",
-            "_ZN22ON_3dmObjectAttributes24RemoveDisplayMaterialRefE14ON_UUID_structS0_");
-
-    private static nint Export(string microsoft, string itanium) => NativeLibrary.GetExport(OpenNurbs, OperatingSystem.IsWindows() ? microsoft : itanium);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern nint ConstPointer(CommonObject target);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern nint NonConstPointer(ObjectAttributes target);
-
     // --- [SLOTS]
 
-    internal static unsafe Option<Guid> DisplayMaterialRef(ObjectAttributes attributes, Guid viewport) {
-        DisplayMaterialRef search = default(DisplayMaterialRef) with { ViewportId = viewport };
-        DisplayMaterialRef found = search;
-        bool held = FindExport(ConstPointer(attributes), &search, &found) is not 0;
-        GC.KeepAlive(attributes);
-        return Conversions.Present(held && found.ViewportId == viewport, found.DisplayMaterialId);
-    }
+    [SupportedOSPlatform("macos27.0")]
+    internal static unsafe IO<Option<Guid>> FindDisplayMaterial(RhinoDoc doc, Guid id, Guid viewport) =>
+        Sdk.Find<Guid>((id, viewport), (_, material) =>
+            NativeMethods.rasm_rhino_document_display_material(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, viewport, material));
 
-    private static unsafe void AllViewportsRemoved(ObjectAttributes staged, Guid key) {
-        DisplayMaterialRef marked = default(DisplayMaterialRef) with { DisplayMaterialId = key };
-        AddExport(NonConstPointer(staged), marked);
-        RemoveExport(NonConstPointer(staged), marked.ViewportId, marked.DisplayMaterialId);
-        GC.KeepAlive(staged);
-    }
+    [SupportedOSPlatform("macos27.0")]
+    private static unsafe IO<Unit> RemoveDisplayMaterial(RhinoDoc doc, Guid id, Guid viewport) =>
+        Sdk.Call<Unit>((id, viewport), (_, _) =>
+            NativeMethods.rasm_rhino_document_display_material_remove(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, viewport));
+
+    internal static IO<Unit> SetDisplayModeOverride(ObjectAttributes staged, Guid slot, Guid mode) =>
+        DisplayModes.With(mode, description =>
+            from allowed in IO.lift(() => Assignable(description))
+            from written in IO.lift(() => { staged.SetDisplayModeOverride(description, slot); })
+            select written);
+
+    internal static Fin<Unit> Assignable(DisplayModeDescription mode) => Fault.Unless(mode.AllowObjectAssignment, RhinoReason.Unsupported, mode.EnglishName);
 
     // --- [MARKS]
 
@@ -82,36 +53,43 @@ public static class DisplayModeRules {
 
     // --- [RECONCILIATION]
 
+    [SupportedOSPlatform("macos27.0")]
     public static IO<Seq<Guid>> Reconcile(RhinoDoc doc, Seq<DisplayModeRule> rules, Seq<RhinoObject> objects, RedrawPolicy redraw) =>
         Commits.WithinRedraw(doc, redraw,
             from slots in Products.Each(rules.Map(rule => rule.Viewport
                 .Match(Some: target => Viewports.With(doc, target, static row => IO.pure(row.Viewport.Id)), None: static () => IO.pure(Guid.Empty))
                 .Map(slot => (Slot: slot, Rule: rule))))
-            from planned in Products.Each(objects.Map(found => Planned(found, slots)))
-            from written in Products.Each(planned.Somes().Map(row => new ObjectTarget.Ids(Seq(row.Id)).Objects(doc).Bind(found => AttributeEdits.Modify(
-                doc, found, _ => [Rows.Write<ObjectAttributes>(staged => Written(staged, row.Writes, row.Mark)).Write], quiet: true))))
+            from planned in Products.Each(objects.Map(found => Planned(doc, found, slots)))
+            from written in Products.Each(planned.Somes().Map(row =>
+                from found in new ObjectTarget.Ids(Seq(row.Id)).Objects(doc)
+                from modified in AttributeEdits.Modify(doc, found, _ => [Rows.Write<ObjectAttributes>(staged =>
+                    Written(staged, row.Writes.Choose(static write => write.Mode.Map(mode => (write.Slot, Mode: mode))), row.Mark)).Write], quiet: true)
+                from removed in Products.Each(row.Writes.Filter(static write => write.Mode.IsNone).Map(write => RemoveDisplayMaterial(doc, row.Id, write.Slot)))
+                select modified))
             select written.Flatten());
 
-    private static IO<Option<(Guid Id, Seq<(Guid Slot, Option<Guid> Mode)> Writes, HashMap<Guid, Guid> Mark)>> Planned(RhinoObject found, Seq<(Guid Slot, DisplayModeRule Rule)> slots) =>
+    [SupportedOSPlatform("macos27.0")]
+    private static IO<Option<(Guid Id, Seq<(Guid Slot, Option<Guid> Mode)> Writes, HashMap<Guid, Guid> Mark)>> Planned(
+        RhinoDoc doc, RhinoObject found, Seq<(Guid Slot, DisplayModeRule Rule)> slots) =>
         from marked in Marked(found.Attributes)
-        from ruled in IO.lift(() => Ruled(
-            slots.Fold(HashMap<Guid, Guid>(), (held, row) => held.ContainsKey(row.Slot) || !row.Rule.Applies(found) ? held : held.Add(row.Slot, row.Rule.Mode)),
-            marked,
-            slot => DisplayMaterialRef(found.Attributes, slot)))
+        from desired in IO.lift(() => slots.Fold(HashMap<Guid, Guid>(), (held, row) => held.ContainsKey(row.Slot) || !row.Rule.Applies(found) ? held : held.Add(row.Slot, row.Rule.Mode)))
+        from current in toSeq(toHashSet(desired.Keys.Concat(marked.Keys))).TraverseM(slot => FindDisplayMaterial(doc, found.Id, slot).Map(held => (Slot: slot, Current: held))).As()
+        let ruled = Ruled(desired, marked, current)
         select Conversions.Present(!ruled.Writes.IsEmpty || ruled.Mark != marked, (found.Id, ruled.Writes, ruled.Mark));
 
-    private static (Seq<(Guid Slot, Option<Guid> Mode)> Writes, HashMap<Guid, Guid> Mark) Ruled(HashMap<Guid, Guid> desired, HashMap<Guid, Guid> marked, Func<Guid, Option<Guid>> held) =>
-        toSeq(toHashSet(desired.Keys.Concat(marked.Keys))).Fold(
+    private static (Seq<(Guid Slot, Option<Guid> Mode)> Writes, HashMap<Guid, Guid> Mark) Ruled(
+        HashMap<Guid, Guid> desired, HashMap<Guid, Guid> marked, Seq<(Guid Slot, Option<Guid> Current)> current) =>
+        current.Fold(
             (Writes: Seq<(Guid Slot, Option<Guid> Mode)>(), Mark: HashMap<Guid, Guid>()),
-            (state, slot) => (Wanted: desired.Find(slot), Current: held(slot)) switch {
-                var (wanted, current) when current.IsNone || current == marked.Find(slot) => (
-                    current == wanted ? state.Writes : state.Writes.Add((slot, wanted)),
-                    wanted.Match(Some: mode => state.Mark.Add(slot, mode), None: () => state.Mark)),
+            (state, row) => desired.Find(row.Slot) switch {
+                var wanted when row.Current.IsNone || row.Current == marked.Find(row.Slot) => (
+                    row.Current == wanted ? state.Writes : state.Writes.Add((row.Slot, wanted)),
+                    wanted.Match(Some: mode => state.Mark.Add(row.Slot, mode), None: () => state.Mark)),
                 _ => state,
             });
 
-    private static IO<Unit> Written(ObjectAttributes staged, Seq<(Guid Slot, Option<Guid> Mode)> writes, HashMap<Guid, Guid> mark) =>
-        from overridden in Products.Each(writes.Map(write => DisplayModeOverride(staged, write.Slot, write.Mode)))
+    private static IO<Unit> Written(ObjectAttributes staged, Seq<(Guid Slot, Guid Mode)> overrides, HashMap<Guid, Guid> mark) =>
+        from overridden in Products.Each(overrides.Map(write => SetDisplayModeOverride(staged, write.Slot, write.Mode)))
         let owner = DictionaryOwner.Of(IO.pure(staged))
         from marked in mark.IsEmpty
             ? ArchivableDictionaries.Remove(owner, Mark)
@@ -120,6 +98,7 @@ public static class DisplayModeRules {
 
     // --- [REGISTRATION]
 
+    [SupportedOSPlatform("macos27.0")]
     public static IO<Unit> Declared(Seq<DisplayModeRule> rules) =>
         from assignable in Products.Each(rules.Map(static rule => rule.Mode).Distinct().Map(static mode => DisplayModes.With(mode, static description => IO.lift(() => Assignable(description)))))
         from post in Mailboxes.Idle<(uint Document, Option<Guid> Object), Unit>(pending => Drained(rules, pending))
@@ -143,6 +122,7 @@ public static class DisplayModeRules {
     private static HostEvent<(uint Document, Option<Guid> Object)> Touches<TArgs>(DocumentEvent<TArgs> row, Func<TArgs, Option<Option<Guid>>> touched) =>
         row.Choose(args => from serial in row.Serial(args) from found in touched(args) select (serial, found));
 
+    [SupportedOSPlatform("macos27.0")]
     private static IO<Unit> Drained(Seq<DisplayModeRule> rules, HashMap<(uint Document, Option<Guid> Object), Unit> pending) =>
         Products.Each(toSeq(pending.Keys).Map(static key => key.Document).Distinct()
             .Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))
@@ -156,18 +136,4 @@ public static class DisplayModeRules {
             : touched.Somes().Choose(id => Optional(doc.Objects.FindId(id))))
         .Filter(static found => !found.IsDeleted && !found.IsReference && !found.IsInstanceDefinitionGeometry)
         .Strict();
-
-    // --- [OVERRIDES]
-
-    internal static IO<Unit> DisplayModeOverride(ObjectAttributes staged, Guid slot, Option<Guid> mode) =>
-        mode.Match(
-            Some: id => DisplayModes.With(id, description =>
-                from allowed in IO.lift(() => Assignable(description))
-                from written in IO.lift(() => { staged.SetDisplayModeOverride(description, slot); })
-                select written),
-            None: () => slot == Guid.Empty
-                ? IO.lift(() => AllViewportsRemoved(staged, Guid.NewGuid()))
-                : IO.lift(() => staged.RemoveDisplayModeOverride(slot)));
-
-    internal static Fin<Unit> Assignable(DisplayModeDescription mode) => Fault.Unless(mode.AllowObjectAssignment, RhinoReason.Unsupported, mode.EnglishName);
 }

@@ -1,6 +1,7 @@
-using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using Rasm.Rhino.Document;
 using Rhino.Display;
+using Rhino.Runtime;
 
 namespace Rasm.Rhino.Display;
 
@@ -35,23 +36,16 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
         }
     });
 
-    public static RenderState Attributes(Action<DisplayPipelineAttributes> edit) =>
-        new((pipeline, draw) => {
-            DisplayPipelineAttributes attributes = pipeline.DisplayPipelineAttributes;
-            using DisplayPipelineAttributes held = Copy(attributes);
-            try {
-                edit(attributes);
-                draw(pipeline);
-            } finally {
-                CopyContents(attributes, held);
-            }
-        });
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    private static extern DisplayPipelineAttributes Copy(DisplayPipelineAttributes other);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern void CopyContents(DisplayPipelineAttributes target, DisplayPipelineAttributes other);
+    [SupportedOSPlatform("macos27.0")]
+    public static unsafe RenderState Attributes(Action<DisplayPipelineAttributes> edit) =>
+        new((pipeline, draw) => Session.Run(
+            (from saved in Sdk.Acquire<RasmRhinoDisplayAttributes>(
+                 pipeline,
+                 (session, held) => NativeMethods.rasm_rhino_display_attributes_save(session, (void*)Interop.NativeNonConstPointer(pipeline), held),
+                 (session, held) => NativeMethods.rasm_rhino_display_attributes_restore(session, (void*)Interop.NativeNonConstPointer(pipeline), held))
+             from edited in IO.lift(() => edit(pipeline.DisplayPipelineAttributes))
+             from drawn in IO.lift(() => draw(pipeline))
+             select unit).Bracket()));
 
     // --- [DRAWING]
 
