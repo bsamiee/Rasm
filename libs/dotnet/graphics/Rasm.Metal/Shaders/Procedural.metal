@@ -4,6 +4,7 @@
 #include <Noise.h>
 #include <Sampling.h>
 #include <ShaderTypes.h>
+#include <Television.h>
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -20,7 +21,7 @@ inline auto glass_height(const SurfaceTerms surface, const float2 extent, const 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void normals(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device NormalsTerms& terms [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {
-    const uint line = terms.HasLines != 0 ? uint(ulong(position.y) * ulong(terms.Lines) / ulong(output.get_height())) : position.y;
+    const uint line = terms.HasLines != 0 ? scanline(position.y, terms.Lines, output.get_height()) : position.y;
     output.write(normal_draws(int4(int(position.x), int(line), 0, 0), seeded(terms.Seed)), position);
 }
 
