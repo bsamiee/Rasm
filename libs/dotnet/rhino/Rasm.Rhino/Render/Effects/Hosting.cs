@@ -14,7 +14,7 @@ namespace Rasm.Rhino.Render.Effects;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos27.0")]
-public sealed record EffectFrame(Rectangle Rect, Rectangle Extent, bool Rendering, IMTLTexture Read, IMTLTexture Write, FrozenDictionary<RenderWindow.StandardChannels, IMTLTexture> Guides);
+public sealed record EffectFrame(Rectangle Rect, Rectangle Extent, bool Rendering, IMTLTexture Read, IMTLTexture Write, FrozenDictionary<RenderWindow.StandardChannels, IMTLTexture> Guides, IProgress<int> Progress);
 
 [method: SupportedOSPlatform("macos27.0")]
 public sealed record EffectDefinition<TState>(TState Default, [property: SupportedOSPlatform("macos27.0")] Func<TState, EffectFrame, IO<IMTLCommandBuffer>> Encode) where TState : notnull {
@@ -25,6 +25,19 @@ public sealed record EffectDefinition<TState>(TState Default, [property: Support
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
+
+internal sealed class PipelineProgress(PostEffectPipeline pipeline) : IProgress<int>, IDisposable {
+    private readonly Lock gate = new();
+    private Option<IProgress<int>> open = Some<IProgress<int>>(pipeline);
+
+    public void Report(int value) {
+        lock (gate) open.Iter(host => host.Report(value));
+    }
+
+    public void Dispose() {
+        lock (gate) open = None;
+    }
+}
 
 public abstract class DefinedEffect<TSelf, TState> : PostEffect
     where TSelf : DefinedEffect<TSelf, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull {
@@ -60,8 +73,9 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
          from target in use(IO.lift(() => Channels.Texture(write)))
          from writable in IO.lift(Fault.Unless(target.Usage.HasFlag(MTLTextureUsage.ShaderWrite), RhinoReason.Unsupported, (write.Id, target.Usage)))
          from guides in TSelf.Definition.Channels(state).Filter(static channel => channel is not RenderWindow.StandardChannels.RGBA).Distinct().TraverseM(channel => OpenGuide(pipeline, channel)).As()
+         from progress in use(() => new PipelineProgress(pipeline))
          from buffer in use(TSelf.Definition.Encode(state, new EffectFrame(
-             rect, Channels.Extent(pipeline), pipeline.IsRendering, source, target, guides.Somes().ToFrozenDictionary(static guide => guide.Channel, static guide => guide.Texture))))
+             rect, Channels.Extent(pipeline), pipeline.IsRendering, source, target, guides.Somes().ToFrozenDictionary(static guide => guide.Channel, static guide => guide.Texture), progress)))
          from completed in IO.lift(Complete(buffer))
          from committed in IO.lift(write.Commit)
          select unit).Bracket();
