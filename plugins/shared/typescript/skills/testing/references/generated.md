@@ -130,7 +130,7 @@ Replay: [<0 or 1>,"<seed>",<attempt>,<size>,[<shrink path>],"<ReturnedFalse | Pr
 - Tests holding a token fail before their fix as falsified and after it as `PropertyPassed`, so a token stays out of every commit
 - Tokens address attempts and shrink steps of one arbitrary, so a changed generator or Effect release reads another input
 - Checks with no `seed` draw a master seed from `Random`, which `Math.random` backs, so each run draws new cases and its token records the seed
-- Checks with `seed` draw the same cases on every run (`seed: 2026` above)
+- Checks with `seed` draw the same cases on every run
 - Exhausted checks print `Seed: <seed>` and each unsupported pattern, and that `seed` reproduces the exhausted run
 
 Counterexamples become named example rows:

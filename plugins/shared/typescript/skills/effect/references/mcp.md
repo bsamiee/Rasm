@@ -84,7 +84,7 @@ Protocol `v2026_07_28` keeps no session, and each request holds its caller's sta
 - `requestState` crosses the client sealed (`Jwt.encrypt` with the tool as audience), as a client can return any string
 - Per-caller state sits under a handle the server issues and every tool takes as an argument, held in an `RcMap` with `idleTimeToLive`
 - Handle state is one `TxSubscriptionRef`, events reaching every handle in one `Effect.tx` and followers reading `changesStream`
-- Events reach a model inside tool results alone
+- Events reach a model inside tool results alone, and other readers bind, follow, and acknowledge a handle over an `HttpApi` beside `layerHttp`
 - `McpSchema.ProgressToken` decodes `requestMetadata.progressToken`, and `server.notifications['notifications/progress']` reports against it
 
 `McpServer` traces each request and serves it over a transport layer:

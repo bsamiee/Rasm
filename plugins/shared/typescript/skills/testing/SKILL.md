@@ -40,7 +40,7 @@ Tests use each module below before a hand form:
 - `silent: 'passed-only'` prints the console of failing tests, and `truncateThreshold: 0` prints each compared value whole
 - `flakyTest` of `@effect/vitest` and the Vitest `retry` option turn a flaky failure green and stay out of every suite
 
-Dev dependencies select a project's environment, first row winning:
+Workspace roots build one Vitest project per manifest naming `vitest`, its dev dependencies selecting the environment, first row winning:
 
 | [INDEX] | [DEPENDENCY]                | [ENVIRONMENT]                                       |
 | :-----: | :-------------------------- | :-------------------------------------------------- |

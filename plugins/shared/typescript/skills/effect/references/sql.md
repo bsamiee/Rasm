@@ -80,7 +80,7 @@ Finders decode rows as one array, so a column holding a stored document catches 
 const Container = Schema.Struct({ bundle: Schema.String, language: Schema.String, locator: Locator, body: Stored(Entry) });
 ```
 
-`Stored` wraps a document schema in the absent-document `Schema.catchDecoding` form of typescript:coding, `Entry` is the document schema, and `Locator` its key. Columns read from a stored document are generated `VIRTUAL` columns that writes omit and indexes and `WHERE` read, never a second written copy.
+`Stored` wraps a document schema in the absent-document `Schema.catchDecoding` form of `typescript:coding`, `Entry` is the document schema, and `Locator` its key. Columns read from a stored document are generated `VIRTUAL` columns that writes omit and indexes and `WHERE` read, never a second written copy.
 
 Resolvers batch concurrent requests into one statement:
 - `SqlResolver` batches key on the caller's transaction alone and run with the first caller's services

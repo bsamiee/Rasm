@@ -128,8 +128,9 @@ Spans name an operation, and attributes hold the values that differ per call:
 - HTTP server and client spans take the method alone as name, and `HttpMiddleware.SpanNameGenerator` and `HttpClient.SpanNameGenerator` rename them
 - Request span names are `<method> <target>` over a low-cardinality target (a route, a URI template), each concrete value an attribute
 - `HttpTraceContext.toHeaders(span)` writes a span to headers, and `fromHeaders(headers)` returns an `Option` of the remote span to parent from
-- Spawns write their span into a child's environment as `TRACEPARENT` through `toHeaders`
-- Children parent their spans to that `TRACEPARENT` through `Layer.parentSpan(makeExternalSpan(...))` of `@effect/opentelemetry/OtelTracer`
+- Parents spawning a child set its environment from `HttpTraceContext.toHeaders(span)` with upper-cased keys (`TRACEPARENT`)
+- Children extract that context through `W3CTraceContextPropagator` over `EnvironmentGetter` of `@opentelemetry/propagator-env-carrier`
+- `Layer.parentSpan(makeExternalSpan(spanContext))` of `@effect/opentelemetry/OtelTracer` parents a child's spans to the extracted context
 
 Metrics take names from `@opentelemetry/semantic-conventions` (`METRIC_*`, `ATTR_*`, `/incubating` for development ones), and an attribute read from the outcome records after the run:
 

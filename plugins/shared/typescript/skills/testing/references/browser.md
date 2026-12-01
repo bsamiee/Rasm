@@ -4,7 +4,7 @@ Suites in a browser: Vitest browser mode over components, Storybook stories as t
 
 ## [01]-[VITEST_BROWSER]
 
-Browser projects take one option set:
+Browser projects share one `test.browser` option set:
 
 | [INDEX] | [OPTION]                | [VALUE]                                        | [EFFECT]                                            |
 | :-----: | :---------------------- | :--------------------------------------------- | :-------------------------------------------------- |
@@ -14,7 +14,7 @@ Browser projects take one option set:
 |  [04]   | `screenshotDirectory`   | `<artifacts>/<name>/screenshots`               | Screenshots of failing tests                        |
 |  [05]   | `trace`                 | `{ mode: 'retain-on-failure', tracesDir }`     | Trace of each failing test                          |
 
-Suites listing `vitest-browser-react` compile through React Compiler at `panicThreshold: 'all_errors'`, so a component the compiler refuses fails its suite:
+Suites listing `vitest-browser-react` compile through `@vitejs/plugin-react` with `compiler: { panicThreshold: 'all_errors' }`, so a component React Compiler refuses fails its suite:
 
 ```tsx
 it('confirms through an alert dialog titled by its label, focusing cancel first', async () => {
@@ -39,7 +39,8 @@ it('confirms through an alert dialog titled by its label, focusing cancel first'
 ## [02]-[STORYBOOK]
 
 Packages listing `@storybook/addon-vitest` keep stories beside their components, and `storybookTest({ configDir })` runs each story as a test:
-- `.storybook/main.ts` passes `framework`, `stories`, and the vitest, a11y, and docs addons to `defineMain`, telemetry off
+- `.storybook/main.ts` passes `framework`, `stories`, and addons `@storybook/addon-vitest`, `addon-a11y`, and `addon-docs` to `defineMain`
+- `core: { disableTelemetry: true }` turns telemetry off, and `viteFinal` merges the suites' React plugin into Storybook's Vite config
 - `.storybook/preview.ts` passes `addons: [addonA11y(), addonDocs()]` and `parameters` (`layout: 'fullscreen'`) to `definePreview`
 - Preview `parameters` set `a11y.test: 'error'` over `runOnly` tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`, and `best-practice`, so an axe violation fails its story
 - Violations are fixed in the component, as `a11y.test` at `'todo'` or `'off'` and `a11y.disable` turn a story green over a defect
@@ -68,7 +69,7 @@ Each kind of case takes the form that observes it:
 - `PLAYWRIGHT_<REPORTER>_OUTPUT_DIR` places html, blob, and perfetto reports over folders a config states
 - Playwright empties each project's `outputDir` before a run, so a media run holds no earlier file
 - `playwright install chromium` from the locked Playwright installs the Chromium Vitest browser projects and Playwright suites drive
-- Suites name their product as a `workspace:*` dev dependency, so the workspace builds it before a run
+- Suites name their product as a `workspace:*` dev dependency, so a test task depending on `^build` builds it before a run
 
 ## [04]-[FIXTURES]
 
@@ -114,7 +115,7 @@ it('serves the published site with its landmarks and no WCAG A or AA violation',
 
 ## [06]-[EXTENSIONS]
 
-Extension suites load the built extension into a persistent Chromium context through four fixtures:
+Extension suites load the built extension into a persistent Chromium context through these fixtures:
 
 | [INDEX] | [FIXTURE]   | [SCOPE] | [HOLDS]                                                                                                  |
 | :-----: | :---------- | :------ | :------------------------------------------------------------------------------------------------------- |
@@ -130,7 +131,7 @@ Extension suites load the built extension into a persistent Chromium context thr
 
 ## [07]-[MEDIA]
 
-Store media come from one test over the built extension per scene and per promo tile, each writing a PNG to project `media`'s `outputDir`:
+`*.media.ts` files register one test over the built extension per scene and per promo tile, each writing a PNG to project `media`'s `outputDir`, and each scene holds these fields:
 
 | [INDEX] | [FIELD]       | [USE]                                                          |
 | :-----: | :------------ | :------------------------------------------------------------- |
