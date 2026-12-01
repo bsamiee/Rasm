@@ -434,8 +434,8 @@ describe(InterfaceMap, () => {
                     proof: 'change',
                     route: { _tag: 'window', number: 7 },
                     tried: [
-                        { route: 'accessibility', failure: ApplicationFailure.of('unchanged', 'value') },
-                        { route: 'process', failure: ApplicationFailure.of('unchanged', 'value') },
+                        { route: 'accessibility', failure: ApplicationFailure.of('readBack', 'value') },
+                        { route: 'process', failure: ApplicationFailure.of('readBack', 'value') },
                     ],
                     popUps: [],
                 }),
