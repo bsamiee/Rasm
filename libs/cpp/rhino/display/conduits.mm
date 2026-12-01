@@ -77,9 +77,9 @@ public:
             bool exclusive,
             bool extends)
         : CRhinoDisplayConduit{std::ranges::fold_left(stages, lighting ? CSupportChannels::SC_SETUPLIGHTING : 0U, [](UINT channels, const Stage& stage) { return channels | stage.channel; })},
+          Host{list},
           state_{std::move(state)},
           lighting_{std::move(lighting)},
-          list_{list},
           space_{space},
           extends_{extends} {
         if (viewport) {
@@ -97,12 +97,9 @@ public:
         }
     }
 
-    ~Conduit() override { Disable(); }
-
 private:
     std::weak_ptr<State> state_;
     std::optional<Lighting> lighting_;
-    RasmRhinoHandle list_;
     ON::active_space space_;
     bool extends_;
 
@@ -110,7 +107,7 @@ public:
     // --- [HOST]
 
     auto shows(const CRhinoViewport& viewport) const -> bool override {
-        return IsEnabled(viewport.DocumentRuntimeSerialNumber()) && IsBound(viewport)
+        return IsEnabled(viewport.DocumentRuntimeSerialNumber()) && IsBound(viewport, true)
                && (space_ == ON::active_space::no_space || space_ == CRhinoViewport::ActiveSpaceFromViewType(viewport.View().m_view_type));
     }
 
@@ -119,17 +116,20 @@ public:
     // --- [CHANNELS]
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
-        const auto stage = std::ranges::find(stages, channel, &Stage::channel);
         const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
-        const bool shown = viewport != nullptr && shows(*viewport);
-        if (shown && channel == CSupportChannels::SC_SETUPLIGHTING && lighting_ && m_pChannelAttrs != nullptr) {
+        const std::shared_ptr<State> state = state_.lock();
+        const auto stage = std::ranges::find(stages, channel, &Stage::channel);
+        if (viewport == nullptr || !shows(*viewport)) {
+            return true;
+        }
+        if (channel == CSupportChannels::SC_SETUPLIGHTING && lighting_ && m_pChannelAttrs != nullptr) {
             m_pChannelAttrs->m_eLightingScheme = lighting_->scheme;
             m_pChannelAttrs->m_Lights = lighting_->lights;
         }
-        if (const std::shared_ptr<State> state = state_.lock(); shown && state != nullptr && stage != stages.end()) {
-            if (const auto found = state->lists.find(list_)) {
-                const std::shared_ptr<List> list = found->get();
-                draw(*list, *state, pipeline, {.port = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list->rows.parts.size())}, .inputs = 0U, .depth = stage->depth});
+        if (state != nullptr && stage != stages.end()) {
+            if (const auto found = state->lists.find(list())) {
+                List& list = *found->get();
+                draw(list, *state, pipeline, {.port = std::nullopt, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list.rows.parts.size())}, .inputs = 0U, .depth = stage->depth});
             }
         }
         return true;
@@ -145,8 +145,6 @@ public:
         Enable();
     }
 
-    ~Extents() override { Disable(); }
-
 private:
     std::weak_ptr<State> state_;
 
@@ -158,17 +156,15 @@ public:
         const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
         const auto join = std::ranges::find(joins, channel, &Join::channel);
         if (state != nullptr && viewport != nullptr && m_pChannelAttrs != nullptr && join != joins.end()) {
-            m_pChannelAttrs->m_BoundingBox.Union(
-                std::ranges::fold_left(state->lists.entries() | std::views::transform([](const auto& entry) -> List& { return *entry.value.get(); }) | std::views::filter([&](const List& list) {
-                                           return std::ranges::any_of(list.hosts, [&](RasmRhinoHandle host) {
-                                               return state->hosts.find(host).transform([&](const std::unique_ptr<Host>& held) { return std::invoke(join->shows, *held, *viewport); }).value_or(false);
-                                           });
-                                       }),
-                                       ON_BoundingBox::EmptyBoundingBox,
-                                       [viewport](ON_BoundingBox joined, List& list) {
-                                           joined.Union(bounds_of(list, *viewport));
-                                           return joined;
-                                       }));
+            m_pChannelAttrs->m_BoundingBox.Union(std::ranges::fold_left(state->lists.entries() | std::views::filter([&](const auto entry) {
+                                                                            return std::ranges::any_of(hosts_of(*state, entry.handle),
+                                                                                                       [&](const auto host) { return std::invoke(join->shows, *host.value.get(), *viewport); });
+                                                                        }) | std::views::transform([](const auto entry) -> List& { return *entry.value.get(); }),
+                                                                        ON_BoundingBox::EmptyBoundingBox,
+                                                                        [viewport](ON_BoundingBox joined, List& list) {
+                                                                            joined.Union(bounds_of(list, *viewport));
+                                                                            return joined;
+                                                                        }));
         }
         return true;
     }
@@ -176,11 +172,10 @@ public:
     // --- [NOTIFICATIONS]
 
     auto NotifyConduit(EConduitNotifiers notification, CRhinoDisplayPipeline& pipeline) -> void override {
-        CRhinoDisplayConduit::NotifyConduit(notification, pipeline);
         const std::shared_ptr<State> state = state_.lock();
         const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
         if (state != nullptr && viewport != nullptr && ends(notification)) {
-            for (const auto& entry : state->lists.entries()) {
+            for (const auto entry : state->lists.entries()) {
                 std::erase_if(entry.value.get()->evaluations, [serial = viewport->RuntimeSerialNumber()](const Evaluation& evaluation) { return evaluation.viewport == serial; });
             }
         }
@@ -190,11 +185,11 @@ private:
     static constexpr auto ends(EConduitNotifiers notification) noexcept -> bool {
         switch (notification) {
         case CN_PIPELINEDELETED:
-        case CN_PIPELINECLOSED:
             return true;
         case CN_PIPELINEADDED:
         case CN_PIPELINECLONED:
         case CN_PIPELINEOPENED:
+        case CN_PIPELINECLOSED:
         case CN_FRAMESIZECHANGED:
         case CN_PROJECTIONCHANGED:
         case CN_NESTEDPIPELINE_OPENED:
@@ -212,9 +207,7 @@ auto lighting_of(const RasmRhinoConduit& face) -> std::expected<std::optional<Li
                                   : build_from(
                                         [](const std::vector<ON_Light>& lights, ELightingScheme scheme) {
                                             ON_ObjectArray<ON_Light> held{lights.size()};
-                                            for (const ON_Light& light : lights) {
-                                                held.Append(light);
-                                            }
+                                            held.Append(static_cast<int>(lights.size()), lights.data());
                                             return std::optional<Lighting>{Lighting{.lights = std::move(held), .scheme = scheme}};
                                         },
                                         light_list_of(*static_cast<const ON_SimpleArray<ON_Geometry*>*>(face.lights)),
@@ -222,7 +215,8 @@ auto lighting_of(const RasmRhinoConduit& face) -> std::expected<std::optional<Li
 }
 
 auto space_of(RasmRhinoActiveSpace face) -> std::expected<ON::active_space, Refusal> {
-    return require(face >= 0 && static_cast<int>(ON::ActiveSpace(face)) == face, Refusal::Invalid).transform([face] { return ON::ActiveSpace(face); });
+    const ON::active_space space = ON::ActiveSpace(face);
+    return std::cmp_equal(std::to_underlying(space), face) ? std::expected<ON::active_space, Refusal>{space} : std::unexpected{Refusal::Invalid};
 }
 
 auto conduit_of(const std::shared_ptr<State>& state, RasmRhinoHandle list, const RasmRhinoConduit& face) -> std::expected<std::unique_ptr<Host>, Refusal> {
@@ -233,7 +227,7 @@ auto conduit_of(const std::shared_ptr<State>& state, RasmRhinoHandle list, const
             return std::make_unique<Conduit>(
                 state, list, std::move(lighting), bound, document, space, has_flag(flags, RasmRhinoConduitFlagBitsExclusive), has_flag(flags, RasmRhinoConduitFlagBitsExtents));
         },
-        ON_UuidIsNil(viewport) ? std::expected<std::optional<const CRhinoViewport&>, Refusal>{std::nullopt}
+        ON_UuidIsNil(viewport) ? require(!has_flag(face.flags, RasmRhinoConduitFlagBitsExclusive), Refusal::Invalid).transform([] { return std::optional<const CRhinoViewport&>{}; })
                                : present(CRhinoViewport::FromViewportId(viewport), Refusal::Missing).transform([](const CRhinoViewport& found) { return std::optional<const CRhinoViewport&>{found}; }),
         face.document == CRhinoDoc::NullRuntimeSerialNumber ? std::expected<std::optional<unsigned int>, Refusal>{std::nullopt}
                                                             : document_of(face.document).transform([](const CRhinoDoc& document) { return std::optional{document.RuntimeSerialNumber()}; }),
@@ -250,14 +244,8 @@ auto extents_of(const std::shared_ptr<State>& state) -> std::unique_ptr<CRhinoDi
 
 extern "C" RasmRhinoStatus rasm_rhino_display_conduit_add(RasmRhinoSession* _Nonnull session, RasmRhinoHandle list, const RasmRhinoConduit* _Nonnull conduit, RasmRhinoHandle* _Nonnull host) noexcept {
     const std::shared_ptr<State>& state = session->display;
-    return status_of(state->lists.find(list).and_then([&state, list, conduit](const std::shared_ptr<List>& held) {
-        return conduit_of(state, list, *conduit)
-            .and_then([&state](std::unique_ptr<Host> made) { return state->hosts.add([&made](RasmRhinoHandle) { return std::move(made); }); })
-            .transform([&held](RasmRhinoHandle added) {
-                held->hosts.push_back(added);
-                return added;
-            });
-    }),
+    return status_of(state->lists.find(list).and_then(
+                         [&state, list, conduit](const std::shared_ptr<List>&) { return state->hosts.add([&state, list, conduit](RasmRhinoHandle) { return conduit_of(state, list, *conduit); }); }),
                      *host);
 }
 

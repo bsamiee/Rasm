@@ -408,8 +408,6 @@ Scripts answer through one `script.setResult` call and fire no timers:
 InDesign runs `main` of every enabled plugin at launch, panel shown or hidden, and timers fire while it is hidden:
 - `host.app` other than `ID` rejects the folder, and panels become Window menu actions where commands and shortcuts bind none
 - Floating panel tabs show `label` alone
-- `featureFlags.uncaughtException` delivers uncaught exceptions as events beside `unhandledRejection`
-- `~/Library/Logs/Adobe/Adobe InDesign/UXPLogs_*.log` records each load and each rejection neither flag delivers
 - `addEventListener(<type>, <handler>)` checks `<type>` against the target's `events`, and typings take `InDesignEventMap` keys or any string
 - `adobe:indesign` exports no `InDesignEventMap`, and listeners pass its camelCase keys (`afterSelectionChanged`) as literals
 - Selection views listen to `afterSelectionChanged`, `afterSelectionAttributeChanged` (same objects), and `afterContextChanged` (another front document)

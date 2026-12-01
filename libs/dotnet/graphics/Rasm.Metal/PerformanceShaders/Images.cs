@@ -48,7 +48,7 @@ internal static class Images {
 
         // --- [ENCODING]
 
-        internal IO<Unit> Dispatch<T>(T values, MPSImage destination, Seq<MPSImage> inputs) where T : unmanaged => scope.Dispatch(Kernels.Of(values), destination, inputs);
+        internal IO<Unit> Dispatch<T>(T values, MPSImage destination, Seq<MPSImage> inputs) where T : unmanaged => scope.Dispatch(Calls.Kernel(new PixelKernel<T>(values)), destination, inputs);
 
         internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination) =>
             IO.lift(() => {
@@ -69,9 +69,4 @@ internal static class Images {
 
         internal IO<Unit> Copy(MPSImage source, MPSImage destination, PixelExtent extent) => scope.Copy(source, destination, new Rectangle(0, 0, extent.Width, extent.Height), Point.Empty);
     }
-}
-
-internal static class Kernels {
-    internal static Call Of<T>(T values) where T : unmanaged =>
-        new PixelKernel<T>(values) switch { var kernel => new Call(kernel.Entry, new Terms([.. kernel.Parameters.Span], [])) };
 }

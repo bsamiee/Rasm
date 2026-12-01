@@ -130,7 +130,7 @@ public sealed record Place(Scalar X, Scalar Y, Scalar Z) {
 
     public Place Toward(Place to, Scalar at) => new(X + ((to.X - X) * at), Y + ((to.Y - Y) * at), Z + ((to.Z - Z) * at));
 
-    public Scalar Distance(Place other) => (((other.X - X) * (other.X - X)) + ((other.Y - Y) * (other.Y - Y)) + ((other.Z - Z) * (other.Z - Z))).Power(0.5d);
+    public Scalar Distance(Place other) => ((other.X - X).Power(2d) + (other.Y - Y).Power(2d) + (other.Z - Z).Power(2d)).Power(0.5d);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

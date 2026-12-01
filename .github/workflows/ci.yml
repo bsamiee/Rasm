@@ -281,3 +281,11 @@ jobs:
               with:
                   mise-env: ci
             - run: nx affected --targets=check,test,build --exclude='*,!tag:host:unreal'
+            - if: ${{ failure() }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: unreal-${{ matrix.engine }}-reports-${{ github.run_attempt }}
+                  if-no-files-found: ignore
+                  path: |-
+                      .artifacts/distribution/*/report
+                      **/Saved/Crashes

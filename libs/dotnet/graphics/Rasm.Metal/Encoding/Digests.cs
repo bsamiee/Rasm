@@ -15,7 +15,9 @@ namespace Rasm.Metal.Encoding;
 
 internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
     private readonly Dictionary<PixelPass, UInt128> digests = new();
-    private readonly Dictionary<UInt128, Lowered> lowered = new();
+    private readonly OrderedDictionary<UInt128, Node> lowered = new();
+
+    internal Seq<Node> Nodes => toSeq(lowered.Values);
 
     internal UInt128 Digest(PixelPass pass) {
         if (digests.TryGetValue(pass, out UInt128 known))
@@ -26,14 +28,12 @@ internal sealed class PassGraph(Func<ImageSource, UInt128> content) {
         return digest;
     }
 
-    internal Lowered Found(UInt128 digest) => lowered[digest];
-
     private UInt128 Lower(PixelPass pass) {
         Work work = Plan.Lowering(pass);
         XxHash128 digest = new();
         Seq<UInt128> edges = new Visit(pass, Digest, content).Appended(digest, work).Distinct().Strict();
         UInt128 key = digest.GetCurrentHashAsUInt128();
-        lowered.TryAdd(key, new Lowered(key, work, edges, Plan.Constant(work, edges.Map(edge => lowered[edge].Constant))));
+        lowered.TryAdd(key, new Node(key, work, edges, Readers: 0, Plan.Constant(work, edges.Map(edge => lowered[edge].Constant))));
         return key;
     }
 }
@@ -54,6 +54,7 @@ internal sealed record Visit(PixelPass Self, Func<PixelPass, UInt128> Pass, Func
             PixelPass pass when !ReferenceEquals(pass, Self) => Pass(pass) switch { var edge => Wrote(digest.Integer(edge)).Add(edge) },
             PixelPass => Fields(digest, value, shape),
             ImageSource source => Wrote(digest.Integer(Content(source))),
+            Assembly library => Wrote(digest.Text(library.GetName().FullName)),
             string text => Wrote(digest.Text(text)),
             bool flag => Wrote(digest.Integer(flag ? (byte)1 : (byte)0)),
             byte number => Wrote(digest.Integer(number)),
@@ -80,7 +81,7 @@ internal sealed record Visit(PixelPass Self, Func<PixelPass, UInt128> Pass, Func
             ReadOnlyMemory2D<float> grid => Wrote(toSeq(Range(0, grid.Height)).Fold(digest.Integer(grid.Height).Integer(grid.Width), (written, row) => written.Bytes(MemoryMarshal.AsBytes(grid.Span.GetRowSpan(row))))),
             Delegate => throw new NotSupportedException(shape.Type.FullName),
             _ when shape.Singletons.TryGetValue(value, out string? named) => Wrote(digest.Text(named)),
-            Thinktecture.IConvertible<string> text => Wrote(digest.Text(text.ToValue())),
+            IConvertible<string> text => Wrote(digest.Text(text.ToValue())),
             IEnumerable items when shape.Unordered => Ordered(digest, toSeq(items.Cast<object?>()).Map(Child).Strict()),
             IEnumerable items when shape.Enumerated => toSeq(items.Cast<object?>()).Strict() switch { var listed => listed.Fold(Wrote(digest.Integer(listed.Count)), (edges, item) => edges + Appended(digest, item)) },
             _ when shape.Type.IsValueType => Fields(digest, value, shape),

@@ -10,7 +10,7 @@ namespace Rasm.Metal.Encoding;
 
 public sealed record Reporting(ActivitySource Activities, TimeProvider Time, Option<IProgress<int>> Progress);
 
-internal sealed record Stage(string Name, Option<int> Node, Option<(IMTLCounterSampleBuffer Samples, nuint Start)> Boundaries);
+internal sealed record Stage(string Name, Option<UInt128> Node, Option<(IMTLCounterSampleBuffer Samples, nuint Start)> Boundaries);
 
 internal sealed record Anchor(ulong Gpu, DateTimeOffset Wall, ActivityContext Parent);
 
@@ -45,7 +45,7 @@ internal sealed class Timings {
         private volatile bool abandoned;
         private Option<(IMTLCounterSampleBuffer Samples, nuint Used)> open;
 
-        internal IMTLComputeCommandEncoder Pass(IMTLCommandBuffer buffer, string name, Option<int> node) =>
+        internal IMTLComputeCommandEncoder Pass(IMTLCommandBuffer buffer, string name, Option<UInt128> node) =>
             Sampled().Match(
                 Some: held => Recorded(new Stage(name, node, Some(held)), Boundary(buffer, held.Samples, held.Start)),
                 None: () => Recorded(new Stage(name, node, None), buffer.ComputeCommandEncoder));
@@ -126,16 +126,16 @@ internal sealed class Timings {
                 .IfNone([]);
 
         private Unit Spans(Seq<Node> nodes, Seq<(Stage Stage, ulong Start, ulong End)> sampled) {
-            HashMap<int, (ulong Start, ulong End)> measured = sampled.Fold(HashMap<int, (ulong Start, ulong End)>(), static (spans, entry) =>
+            HashMap<UInt128, (ulong Start, ulong End)> measured = sampled.Fold(HashMap<UInt128, (ulong Start, ulong End)>(), static (spans, entry) =>
                 entry.Stage.Node.Match(Some: node => spans.AddOrUpdate(node, held => (ulong.Min(held.Start, entry.Start), ulong.Max(held.End, entry.End)), (entry.Start, entry.End)), None: () => spans));
             sampled.Iter(entry => Emitted(entry.Stage.Name, entry.Start, entry.End));
-            toSeq(nodes.Index()).Filter(entry => !measured.ContainsKey(entry.Index)).Iter(entry => Bracketed(nodes, measured, entry.Index, entry.Item));
+            nodes.Filter(node => !measured.ContainsKey(node.Digest)).Iter(node => Bracketed(nodes, measured, node));
             return unit;
         }
 
-        private Unit Bracketed(Seq<Node> nodes, HashMap<int, (ulong Start, ulong End)> measured, int index, Node node) =>
+        private Unit Bracketed(Seq<Node> nodes, HashMap<UInt128, (ulong Start, ulong End)> measured, Node node) =>
             ignore(from start in Bound(node.Inputs.Map(input => measured.Find(input)).Somes().Map(static span => span.End), ulong.Max)
-                   from end in Bound(toSeq(nodes.Index()).Filter(reader => reader.Item.Inputs.Exists(input => input == index)).Map(reader => measured.Find(reader.Index)).Somes().Map(static span => span.Start), ulong.Min)
+                   from end in Bound(nodes.Filter(reader => reader.Inputs.Exists(input => input == node.Digest)).Map(reader => measured.Find(reader.Digest)).Somes().Map(static span => span.Start), ulong.Min)
                    where end > start
                    select Emitted(Calls.Named(node.Work), start, end));
 

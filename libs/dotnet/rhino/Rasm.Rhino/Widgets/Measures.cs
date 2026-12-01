@@ -1,0 +1,101 @@
+using Rasm.Rhino.UI.Numeric;
+using Rhino.DocObjects;
+using Wacton.Unicolour;
+
+namespace Rasm.Rhino.Widgets;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+[Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
+public abstract partial record ValueFormat {
+    public sealed record Length : ValueFormat {
+        public int Dimension { get; init; } = 1;
+    }
+
+    public sealed record Angle(DimensionStyle.AngleDisplayFormat Display) : ValueFormat;
+
+    public sealed record Number : ValueFormat {
+        public double Factor { get; init; } = 1d;
+        public string Suffix { get; init; } = string.Empty;
+    }
+
+    public sealed record Split(params Seq<(double Radix, string Separator, int Padding)> Pieces) : ValueFormat;
+
+    public sealed record Item(Seq<string> Labels) : ValueFormat;
+}
+
+public sealed record MeasureComponent(NumberRange Range, ValueFormat Format) {
+    public Option<Interval> Soft { get; init; }
+    public bool Adaptive { get; init; }
+
+    public Interval Visible => Soft.IfNone(new Interval(Range.Low, Range.High));
+}
+
+public abstract record Measure(Seq<MeasureComponent> Components);
+
+public sealed record Measure<A>(Seq<MeasureComponent> Components, Func<ReadOnlySpan<double>, A> Read, Action<A, Span<double>> Write) : Measure(Components) {
+    public Measure<B> Map<B>(Func<A, B> to, Func<B, A> from) =>
+        new(Components, values => to(Read(values)), (value, values) => Write(from(value), values));
+
+    public Measure<(A First, B Second)> Zip<B>(Measure<B> other) =>
+        new(Components + other.Components,
+            values => (Read(values[..Components.Count]), other.Read(values[Components.Count..])),
+            (pair, values) => {
+                Write(pair.First, values[..Components.Count]);
+                other.Write(pair.Second, values[Components.Count..]);
+            });
+
+    public Measure<A> Each(Func<MeasureComponent, MeasureComponent> change) => this with { Components = Components.Map(change) };
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class Measures {
+
+    // --- [RANGES]
+
+    private static readonly NumberRange Everywhere = new(double.MinValue, double.MaxValue);
+    private static readonly NumberRange Unit = new(0d, 1d);
+    private static readonly ValueFormat Percent = new ValueFormat.Number { Factor = 100d, Suffix = "%" };
+
+    // --- [NUMBERS]
+
+    public static Measure<double> Number(NumberRange range, ValueFormat format) =>
+        new([new MeasureComponent(range, format)], static values => values[0], static (value, values) => values[0] = value);
+
+    public static Measure<double> Length(NumberRange range) => Number(range, new ValueFormat.Length());
+
+    public static Measure<double> Angle(NumberRange range, DimensionStyle.AngleDisplayFormat display) => Number(range, new ValueFormat.Angle(display));
+
+    public static Measure<int> Count(NumberRange range) =>
+        Number(range with { Step = range.Step | Some(1d), Decimals = Some(0) }, new ValueFormat.Number()).Map(static value => (int)Math.Round(value), static count => count);
+
+    // --- [CHOICES]
+
+    public static Measure<A> Choice<A>(Seq<A> items, Func<A, string> label) where A : notnull =>
+        Number(new NumberRange(0d, items.Count - 1d) { Step = 1d, Decimals = 0 }, new ValueFormat.Item(items.Map(label)))
+            .Map(value => items[(int)Math.Round(value)], item => items.TakeWhile(held => !held.Equals(item)).Count);
+
+    public static Measure<bool> Flag(string off, string on) => Choice(Seq(false, true), held => held ? on : off);
+
+    // --- [SPACES]
+
+    public static Measure<Interval> Interval(NumberRange range) =>
+        Length(range).Zip(Length(range)).Map(static pair => new Interval(pair.First, pair.Second), static interval => (interval.T0, interval.T1));
+
+    public static Measure<Point3d> Point { get; } =
+        Length(Everywhere).Zip(Length(Everywhere)).Zip(Length(Everywhere))
+            .Map(static held => new Point3d(held.First.First, held.First.Second, held.Second), static at => ((at.X, at.Y), at.Z));
+
+    public static Measure<Vector3d> Vector { get; } = Point.Map(static at => (Vector3d)at, static along => (Point3d)along);
+
+    public static Measure<Plane> Frame { get; } =
+        Point.Zip(Vector).Zip(Vector).Map(static held => new Plane(held.First.First, held.First.Second, held.Second), static plane => ((plane.Origin, plane.XAxis), plane.YAxis));
+
+    // --- [COLORS]
+
+    public static Measure<Unicolour> Color { get; } =
+        Angle(new NumberRange(0d, Math.Tau), DimensionStyle.AngleDisplayFormat.DecimalDegrees).Zip(Number(Unit, Percent)).Zip(Number(Unit, Percent)).Zip(Number(Unit, Percent))
+            .Map(static held => new Unicolour(ColourSpace.Hsb, double.RadiansToDegrees(held.First.First.First), held.First.First.Second, held.First.Second, held.Second),
+                static color => (((double.DegreesToRadians(color.Hsb.H), color.Hsb.S), color.Hsb.B), color.Alpha.A));
+}

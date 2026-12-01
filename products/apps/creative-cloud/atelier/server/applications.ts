@@ -8,6 +8,8 @@ import { PreferencesFolder } from '@rasm/creative-cloud-installation/preferences
 import { InstalledProduct, ProductRegistry } from '@rasm/creative-cloud-installation/registry.node';
 import { readShortcuts as illustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { readShortcuts as indesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
+import type { Installation } from '@rasm/macos-automation/application/installation';
+import { Installed } from '@rasm/macos-automation/application/installed';
 import type { ToolDeclaration } from '@rasm/macos-automation/interface/description';
 import { setting } from '@rasm/mcp/cli';
 import { Handle } from '@rasm/mcp/server';
@@ -77,11 +79,17 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
     }),
 }) {
     static readonly Registry = setting('registry', Schema.String, Flag.withDefault('/Library/Application Support/Adobe/caps/hdpim.db'), 'Creative Cloud registry database listing the Adobe applications it installed');
-    static readonly fromInstallations = flow(
-        InstalledProduct.fromInstallations,
-        Effect.tap((rows) => Applications.use(({ installed }) => SubscriptionRef.set(installed, rows))),
-        Effect.map(Array.map(({ url, identifier, name, product, channel, version, build }) => ({ url, identifier, name, product, aliases: [], facts: { product, channel, version, ...Record.getSomes({ build }) } }))),
-    );
+    static readonly fromInstallations = Effect.fnUntraced(function* (offered: readonly Installation[]) {
+        const [rows, entries] = yield* Effect.all([InstalledProduct.fromInstallations(offered), Installed.fromInstallations(offered)]);
+        yield* Applications.use(({ installed }) => SubscriptionRef.set(installed, rows));
+        const listed = Record.fromIterableBy(entries, ({ url }) => url.href);
+        return Array.filterMap(rows, ({ url, product, channel, version, build }) =>
+            Result.fromOption(
+                Option.map(Record.get(listed, url.href), (entry) => ({ ...entry, product, facts: { product, channel, version, ...Record.getSomes({ build }) } })),
+                Function.constVoid,
+            ),
+        );
+    });
     static readonly layer = Layer.effect(Applications, Applications.make).pipe(Layer.provide(ToolDeclarations.layer), Layer.provideMerge([Layer.effect(ProductRegistry, Applications.Registry), Layer.succeed(PreferencesFolder, join(homedir(), 'Library', 'Preferences'))]));
 }
 

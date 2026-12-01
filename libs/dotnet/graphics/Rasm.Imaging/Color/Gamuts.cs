@@ -28,7 +28,7 @@ public sealed partial record Gamut : IConvertible<string> {
         Luminance = new Configuration(rgb, new XyzConfiguration(rgb.WhitePoint)) switch {
             var own => Columns(own, ColourSpace.RgbLinear, own, ColourSpace.Xyz) switch { var native => new Vector3(native.M12, native.M22, native.M32) },
         };
-        primaries = Vector256.Create<float>([.. Coordinates(rgb.ChromaticityR, rgb.ChromaticityG, rgb.ChromaticityB, rgb.WhitePoint).Map(static coordinate => (float)coordinate)]);
+        primaries = Vector256.Create([.. Coordinates(rgb.ChromaticityR, rgb.ChromaticityG, rgb.ChromaticityB, rgb.WhitePoint).Map(static coordinate => (float)coordinate)]);
     }
 
     private Gamut(Chromaticity red, Chromaticity green, Chromaticity blue, WhitePoint white, Option<string> name = default)

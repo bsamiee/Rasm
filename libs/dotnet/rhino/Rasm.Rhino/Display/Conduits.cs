@@ -76,25 +76,26 @@ public sealed record ConduitChannel {
     public static ConduitChannel List(ShownWidget shown) =>
         new() {
             Bind = (definition, viewports) =>
-                viewports
-                    .Match(None: static () => Seq(new RasmRhinoConduit()), Some: static ports => ports.Map(static port => new RasmRhinoConduit { viewport = port }))
-                    .Map(row => definition.Binding.Switch(row, everywhere: static (held, _) => held, bound: static (held, bound) => held with {
-                        document = bound.Document.RuntimeSerialNumber,
-                        flags = bound.Exclusive ? RasmRhinoConduitFlagBits.Exclusive : 0,
-                    }))
-                    .Map(row => row with { space = definition.Space, flags = row.flags | (definition.Extents ? RasmRhinoConduitFlagBits.Extents : 0) })
-                    .TraverseM(row => definition.Lighting.Match(
-                        Some: held => Hosted(shown, row with { lighting = held.Scheme }, held.Lights),
-                        None: () => Hosted(shown, row, [])))
-                    .As()
-                    .Map(unit),
+                definition.Binding.Switch(
+                        new RasmRhinoConduit { space = definition.Space, flags = definition.Extents ? RasmRhinoConduitFlagBits.Extents : 0 },
+                        everywhere: static (row, _) => row,
+                        bound: static (row, bound) => row with {
+                            document = bound.Document.RuntimeSerialNumber,
+                            flags = row.flags | (bound.Exclusive ? RasmRhinoConduitFlagBits.Exclusive : 0),
+                        }) switch {
+                            var row => viewports
+                                .Match(None: () => Seq(row), Some: ports => ports.Map(port => row with { viewport = port }))
+                                .TraverseM(held => Hosted(shown, held, definition.Lighting))
+                                .As()
+                                .Map(unit),
+                        },
         };
 
     [SupportedOSPlatform("macos27.0")]
-    private static unsafe IO<RasmRhinoHandle> Hosted(ShownWidget shown, RasmRhinoConduit row, Seq<Light> lights) =>
+    private static unsafe IO<RasmRhinoHandle> Hosted(ShownWidget shown, RasmRhinoConduit row, Option<(Seq<Light> Lights, DisplayPipelineAttributes.LightingSchema Scheme)> lighting) =>
         Native.Acquire(shown, (session, handle) => {
-            using SimpleArrayGeometryPointer listed = new(lights);
-            RasmRhinoConduit conduit = row with { lights = lights.IsEmpty ? null : (void*)listed.ConstPointer() };
+            using SimpleArrayGeometryPointer listed = new(lighting.Map(static held => held.Lights).IfNone([]));
+            RasmRhinoConduit conduit = lighting.Map(held => row with { lights = (void*)listed.ConstPointer(), lighting = held.Scheme }).IfNone(row);
             return NativeMethods.rasm_rhino_display_conduit_add(session, shown.Handle, &conduit, handle);
         });
 }

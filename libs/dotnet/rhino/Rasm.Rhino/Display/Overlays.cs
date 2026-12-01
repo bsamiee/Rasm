@@ -60,9 +60,9 @@ public sealed record Frame {
 
     public Option<ViewCaptureSettings> Print { get; private init; }
 
-    public Option<IMTLCommandQueue> Queue { get; private init; }
+    public unsafe Option<IMTLCommandQueue> Queue => Optional(Runtime.GetINativeObject<IMTLCommandQueue>((nint)Facts.command_queue, owns: false));
 
-    public Option<IMTLRenderCommandEncoder> Encoder { get; private init; }
+    public unsafe Option<IMTLRenderCommandEncoder> Encoder => Optional(Runtime.GetINativeObject<IMTLRenderCommandEncoder>((nint)Facts.render_encoder, owns: false));
 
     public Option<double> ThicknessScale => Facts.flags.HasFlag(RasmRhinoFrameFlagBits.ThickDisplayActive) ? Facts.thickness_scale : None;
 
@@ -73,12 +73,7 @@ public sealed record Frame {
     public static unsafe IO<Frame> Read(DisplayPipeline pipeline, double tolerance) =>
         from facts in Native.Call<RasmRhinoFrame>(pipeline, (_, frame) => NativeMethods.rasm_rhino_display_frame_read((void*)Interop.NativeNonConstPointer(pipeline), tolerance, frame))
         from print in Products.Acquired(IO.lift(() => Optional(Interop.ViewCaptureFromPointer((nint)facts.print_info))))
-        select new Frame {
-            Facts = facts,
-            Print = print,
-            Queue = Optional(Runtime.GetINativeObject<IMTLCommandQueue>((nint)facts.command_queue, owns: false)),
-            Encoder = Optional(Runtime.GetINativeObject<IMTLRenderCommandEncoder>((nint)facts.render_encoder, owns: false)),
-        };
+        select new Frame { Facts = facts, Print = print };
 
     // --- [PASSES]
 

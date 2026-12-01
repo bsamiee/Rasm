@@ -2,6 +2,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -14,22 +15,16 @@
 #include <ranges>
 #include <span>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "rhino/display/drawing.h"
 #include "rhino/display/drawing.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/interop.hpp"
-#include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::display {
 
 namespace {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-using RailCurve = std::variant<std::unique_ptr<ON_Curve>, std::reference_wrapper<const ON_Curve>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -39,7 +34,6 @@ constexpr double chord_tolerance = 0.25;
 constexpr double label_clearance = 16.0;
 constexpr double rank_emergence = 0.5;
 constexpr double turn_limit = 0.5;
-constexpr wchar_t increment_sign = L'Δ';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -51,7 +45,8 @@ struct View {
 };
 
 struct Track {
-    RailCurve curve;
+    std::unique_ptr<ON_Curve> built;
+    std::reference_wrapper<const ON_Curve> curve;
     ON_Interval scale;
     double start;
     bool by_length;
@@ -101,64 +96,57 @@ struct Ruling {
     double cap;
 };
 
-struct Glyphs {
-    std::vector<ON_2dPoint> origins;
-    double advance;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [NUMBERS]
 
 auto direction_of(ON_3dVector vector) -> ON_3dVector { return vector.Unitize() ? vector : ON_3dVector::ZeroVector; }
 
-auto last_place_of(int places) -> double { return places <= 0 ? 1.0 : places == 1 ? 1.0 / 60.0 : 1.0 / (3600.0 * std::pow(10.0, places - 2)); }
-
-auto resolution_of(double radians, int resolution) -> int {
-    const double degrees = radians * 180.0 / std::numbers::pi;
-    const auto rounded = [degrees](int places) { return std::round(degrees / last_place_of(places)) * last_place_of(places); };
-    const double exact = rounded(resolution);
-    return *std::ranges::find_if(std::views::iota(0, std::max(resolution, 0) + 1), [&](int places) { return std::fabs(rounded(places) - exact) <= 0.5 * last_place_of(resolution); });
+auto decimal(double base) {
+    return [base](int places) { return std::pow(base, -places); };
 }
 
-auto depth_of(double step, double base, int deepest) -> int {
-    const auto whole = [step, base](int places) {
-        const double scaled = step * std::pow(base, places);
-        return std::fabs(std::round(scaled) - scaled) <= ON_SQRT_EPSILON * std::max(1.0, std::fabs(scaled));
-    };
+auto sexagesimal(int places) -> double { return places <= 0 ? 1.0 : places == 1 ? 1.0 / 60.0 : 1.0 / (3600.0 * std::pow(10.0, places - 2)); }
+
+auto places_of(double value, int deepest, std::invocable<int> auto place) -> int {
+    const auto rounded = [value, &place](int places) { return std::round(value / place(places)) * place(places); };
+    const double exact = rounded(deepest);
+    const double tolerance = std::max(0.5 * place(deepest), ON_SQRT_EPSILON * std::fabs(value));
     const auto places = std::views::iota(0, std::max(deepest, 0) + 1);
-    const auto found = std::ranges::find_if(places, whole);
+    const auto found = std::ranges::find_if(places, [&](int held) { return std::fabs(rounded(held) - exact) <= tolerance; });
     return found == places.end() ? std::max(deepest, 0) : *found;
 }
 
 auto arc_digits_of(ON_DimStyle::angle_format display, double step) -> int {
     switch (display) {
     case ON_DimStyle::angle_format::DecimalDegrees:
-        return depth_of(step * 180.0 / std::numbers::pi, 10.0, 6);
+        return places_of(step * ON_RADIANS_TO_DEGREES, 6, decimal(10.0));
     case ON_DimStyle::angle_format::DegMinSec:
-        return resolution_of(step, 6);
+        return places_of(step * ON_RADIANS_TO_DEGREES, 6, sexagesimal);
     case ON_DimStyle::angle_format::Radians:
-        return depth_of(step, 10.0, 6);
+        return places_of(step, 6, decimal(10.0));
     case ON_DimStyle::angle_format::Grads:
-        return depth_of(step * 200.0 / std::numbers::pi, 10.0, 6);
+        return places_of(step * 200.0 / ON_PI, 6, decimal(10.0));
     }
+    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
 }
 
 auto digits_of(const RasmRhinoFormat& shown, double step, std::optional<const CRhinoDoc&> document) -> int {
     switch (shown.kind) {
     case RasmRhinoFormatKindLength: {
         const ON::OBSOLETE_DistanceDisplayMode display = (document ? document->Properties().ModelUnitsAndTolerances() : ON_3dmUnitsAndTolerances::Millimeters).DistanceDisplayMode();
-        return depth_of(step, shown.dimension <= 1 && display != ON::OBSOLETE_DistanceDisplayMode::Decimal ? 2.0 : 10.0, 7);
+        return places_of(step, 7, decimal(shown.dimension <= 1 && display != ON::OBSOLETE_DistanceDisplayMode::Decimal ? 2.0 : 10.0));
     }
     case RasmRhinoFormatKindAngle:
         return arc_digits_of(ON_DimStyle::AngleFormatFromUnsigned(shown.angle), step);
     case RasmRhinoFormatKindNumber:
-        return depth_of(step * shown.factor, 10.0, 7);
+        return places_of(step * shown.factor, 7, decimal(10.0));
     case RasmRhinoFormatKindSplit:
-        return depth_of(step, 10.0, 7);
+        return places_of(step, 7, decimal(10.0));
     case RasmRhinoFormatKindItem:
         return shown.digits;
     }
+    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
 }
 
 auto digest_of(const ON_SHA1& sha1) -> std::uint64_t {
@@ -170,65 +158,46 @@ auto digest_of(const ON_SHA1& sha1) -> std::uint64_t {
 
 // --- [TRACKS]
 
-auto places_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places) -> std::vector<ON_3dPoint> {
-    const std::span<const RasmRhinoScalar> scalars = std::span{list.rows.scalars}.subspan(places.first, places.count);
-    return std::views::indices(scalars.size() / 3U) | std::views::transform([&](std::size_t place) {
-               const std::span<const RasmRhinoScalar> axes = scalars.subspan(3U * place, 3U);
-               return ON_3dPoint{evaluate(list, evaluation, part, axes[0]), evaluate(list, evaluation, part, axes[1]), evaluate(list, evaluation, part, axes[2])};
-           })
-           | std::ranges::to<std::vector>();
-}
-
-auto curve_in(const RailCurve& curve [[clang::lifetimebound]]) -> const ON_Curve& {
-    return curve.visit(Overloaded{
-        [](const std::unique_ptr<ON_Curve>& owned) -> const ON_Curve& { return *owned; },
-        [](std::reference_wrapper<const ON_Curve> held) -> const ON_Curve& { return held.get(); },
-    });
-}
-
-auto rail_curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRail& rail) -> std::optional<RailCurve> {
-    if (rail.places.count >= 6U) {
-        std::unique_ptr<ON_Curve> owned = curve_of(list, evaluation, part, rail.places, rail.degree, 0U);
-        return owned == nullptr ? std::nullopt : std::optional<RailCurve>{std::move(owned)};
+auto track_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRail& rail) -> std::optional<Track> {
+    std::unique_ptr<ON_Curve> built = rail.places.count != 0U ? curve_of(list, evaluation, part, rail.places, rail.degree, 0U) : nullptr;
+    const ON_Curve* const curve = rail.places.count != 0U ? built.get() : ON_Curve::Cast(list.rows.geometries[rail.geometry].get());
+    if (curve == nullptr) {
+        return std::nullopt;
     }
-    const ON_Curve* const held = ON_Curve::Cast(list.rows.geometries[rail.geometry].get());
-    return held == nullptr ? std::nullopt : std::optional<RailCurve>{std::cref(*held)};
-}
-
-auto track_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRail& rail, double from, double to) -> std::optional<Track> {
+    const double from = evaluate(list, evaluation, part, rail.from);
+    const double to = evaluate(list, evaluation, part, rail.to);
     const bool logarithmic = has_flag(rail.flags, RasmRhinoRailFlagBitsLogarithmic);
-    return rail_curve_of(list, evaluation, part, rail).transform([&](RailCurve curve) {
-        const bool closed = curve_in(curve).IsClosed();
-        return Track{
-            .curve = std::move(curve),
-            .scale = logarithmic ? ON_Interval{std::log(from), std::log(to)} : ON_Interval{from, to},
-            .start = from,
-            .by_length = has_flag(rail.flags, RasmRhinoRailFlagBitsByLength),
-            .logarithmic = logarithmic,
-            .closed = closed,
-        };
-    });
+    return Track{
+        .built = std::move(built),
+        .curve = *curve,
+        .scale = logarithmic ? ON_Interval{std::log(from), std::log(to)} : ON_Interval{from, to},
+        .start = from,
+        .by_length = has_flag(rail.flags, RasmRhinoRailFlagBitsByLength),
+        .logarithmic = logarithmic,
+        .closed = curve->IsClosed(),
+    };
 }
 
 auto raw_of(const Track& track, double value) -> double { return track.scale.NormalizedParameterAt(track.logarithmic ? std::log(value) : value); }
 
 auto normalized_of(const Track& track, double value) -> double {
     const double raw = raw_of(track, value);
-    return !ON_IsValid(raw) || !std::isfinite(raw) ? ON_DBL_QNAN : track.closed ? raw - std::floor(raw) : std::clamp(raw, 0.0, 1.0);
+    return !ON_IsValid(raw) ? ON_DBL_QNAN : track.closed ? raw - std::floor(raw) : std::clamp(raw, 0.0, 1.0);
 }
 
 auto within_turn(const Track& track, double first, double value) -> bool { return !track.closed || std::fabs(raw_of(track, value) - raw_of(track, first)) < 1.0 - ON_SQRT_EPSILON; }
 
-auto parameters_at(const Track& track, std::span<const double> normalized) -> std::vector<double> {
-    const ON_Curve& curve = curve_in(track.curve);
+auto parameters_of(const Track& track, std::span<const double> values) -> std::vector<double> {
+    const ON_Curve& curve = track.curve.get();
     const ON_Interval domain = curve.Domain();
+    const std::vector<double> normalized = values | std::views::transform([&track](double value) { return normalized_of(track, value); }) | std::ranges::to<std::vector>();
     if (!track.by_length) {
         return normalized | std::views::transform([&domain](double fraction) { return std::isfinite(fraction) ? domain.ParameterAt(fraction) : ON_DBL_QNAN; }) | std::ranges::to<std::vector>();
     }
     std::vector<std::size_t> order =
-        std::views::indices(normalized.size()) | std::views::filter([normalized](std::size_t index) { return std::isfinite(normalized[index]); }) | std::ranges::to<std::vector>();
-    std::ranges::sort(order, {}, [normalized](std::size_t index) { return normalized[index]; });
-    const std::vector<double> lengths = order | std::views::transform([normalized](std::size_t index) { return normalized[index]; }) | std::ranges::to<std::vector>();
+        std::views::indices(normalized.size()) | std::views::filter([&normalized](std::size_t index) { return std::isfinite(normalized[index]); }) | std::ranges::to<std::vector>();
+    std::ranges::sort(order, {}, [&normalized](std::size_t index) { return normalized[index]; });
+    const std::vector<double> lengths = order | std::views::transform([&normalized](std::size_t index) { return normalized[index]; }) | std::ranges::to<std::vector>();
     std::vector<double> found(order.size(), ON_DBL_QNAN);
     std::vector<double> parameters(normalized.size(), ON_DBL_QNAN);
     if (!order.empty() && curve.GetNormalizedArcLengthPoints(static_cast<int>(order.size()), lengths.data(), found.data())) {
@@ -239,13 +208,8 @@ auto parameters_at(const Track& track, std::span<const double> normalized) -> st
     return parameters;
 }
 
-auto parameters_of(const Track& track, std::span<const double> values) -> std::vector<double> {
-    const std::vector<double> normalized = values | std::views::transform([&track](double value) { return normalized_of(track, value); }) | std::ranges::to<std::vector>();
-    return parameters_at(track, normalized);
-}
-
 auto points_at(const Track& track, std::span<const double> parameters) -> std::vector<ON_3dPoint> {
-    const ON_Curve& curve = curve_in(track.curve);
+    const ON_Curve& curve = track.curve.get();
     return parameters | std::views::transform([&curve](double parameter) { return std::isfinite(parameter) ? curve.PointAt(parameter) : ON_3dPoint::UnsetPoint; }) | std::ranges::to<std::vector>();
 }
 
@@ -320,46 +284,43 @@ auto visible_of(std::span<const ON_3dPoint> points, const CRhinoDisplayPipeline&
 
 // --- [STROKES]
 
-auto polyline_of(const View& view, const ON_Curve& curve, ON_Interval domain) -> std::vector<ON_3dPoint> {
-    const double pixel =
-        std::ranges::min(std::array{0.0, 0.5, 1.0} | std::views::transform([&](double fraction) {
-                             const ON_3dPoint point = curve.PointAt(domain.ParameterAt(fraction));
-                             return screen_of(view, point).transform([&](const ON_3dPoint& screen) { return pixel_of(view, point, screen); }).value_or(std::numeric_limits<double>::infinity());
-                         }));
-    ON_Interval increasing = domain;
-    ON_PolylineCurve polyline;
-    const bool made =
-        std::isfinite(pixel) && increasing.MakeIncreasing() && RhinoConvertCurveToPolyline(curve, 0, 0, chord_angle, 0.0, 0.0, chord_tolerance * pixel, 0.0, 0.0, polyline, true, &increasing);
-    std::vector<ON_3dPoint> points = made ? elements_of(polyline.m_pline.Array(), static_cast<std::size_t>(std::max(polyline.m_pline.Count(), 0)))
-                                                .transform([](std::span<const ON_3dPoint> held) { return held | std::ranges::to<std::vector>(); })
-                                                .value_or(std::vector<ON_3dPoint>{})
-                                          : std::vector<ON_3dPoint>{};
-    if (domain.IsDecreasing()) {
-        std::ranges::reverse(points);
-    }
-    return points;
+auto sides_of(const View& view, const ON_3dPoint& point) -> std::array<double, 5> {
+    const ON_4dPoint clip = view.screen * ON_4dPoint{point.x, point.y, point.z, 1.0};
+    return {clip.w - ON_ZERO_TOLERANCE, clip.x - (view.port.left * clip.w), (view.port.right * clip.w) - clip.x, clip.y - (view.port.top * clip.w), (view.port.bottom * clip.w) - clip.y};
+}
+
+auto kept_of(std::span<const double> start, std::span<const double> end) -> std::optional<ON_Interval> {
+    const auto [low, high] = std::ranges::fold_left(std::views::zip(start, end), std::array{0.0, 1.0}, [](const std::array<double, 2>& kept, const auto& sides) {
+        const auto [from, to] = sides;
+        const double crossing = from / (from - to);
+        return std::array{from < 0.0 ? std::max(kept[0], crossing) : kept[0], to < 0.0 ? std::min(kept[1], crossing) : kept[1]};
+    });
+    return low < high ? std::optional{ON_Interval{low, high}} : std::nullopt;
 }
 
 auto append_stroke(const View& view, std::span<const ON_3dPoint> polyline, double on, double off, double phase, std::vector<ON_Line>& lines) -> void {
     const double period = on + off;
     for (const auto [from, to] : polyline | std::views::pairwise) {
-        const std::optional<ON_3dPoint> start = screen_of(view, from);
-        const std::optional<ON_3dPoint> end = screen_of(view, to);
-        if (!start || !end) {
-            continue;
+        const std::array<double, 5> start = sides_of(view, from);
+        const std::array<double, 5> end = sides_of(view, to);
+        const std::optional<ON_Interval> ahead = kept_of(std::span{start}.first<1>(), std::span{end}.first<1>());
+        const std::optional<ON_Interval> shown = kept_of(start, end);
+        const auto at = [&](double along) { return screen_of(view, from + ((to - from) * along)).value_or(ON_3dPoint::UnsetPoint); };
+        const auto apart = [](const ON_3dPoint& here, const ON_3dPoint& there) { return std::hypot(there.x - here.x, there.y - here.y); };
+        if (shown && ahead) {
+            const ON_3dPoint enter = at(shown->Min());
+            const ON_3dVector across = at(shown->Max()) - enter;
+            const double length = std::hypot(across.x, across.y);
+            const double offset = std::fmod(phase + apart(at(ahead->Min()), enter), period);
+            lines.append_range(std::views::indices(static_cast<std::size_t>(std::ceil((length + offset) / period))) | std::views::transform([&](std::size_t dash) {
+                                   const double begin = (static_cast<double>(dash) * period) - offset;
+                                   return std::array{std::max(begin, 0.0), std::min(begin + on, length)};
+                               })
+                               | std::views::filter([](const std::array<double, 2>& inked) { return inked[0] < inked[1]; }) | std::views::transform([&](const std::array<double, 2>& inked) {
+                                     return ON_Line{local_of(view, enter + (across * (inked[0] / length))), local_of(view, enter + (across * (inked[1] / length)))};
+                                 }));
         }
-        const ON_3dVector across = *end - *start;
-        const double span = std::hypot(across.x, across.y);
-        for (double walked = 0.0; walked < span;) {
-            const double within = std::fmod(phase, period);
-            const bool inked = within < on;
-            const double step = std::min((inked ? on : period) - within, span - walked);
-            if (inked) {
-                lines.emplace_back(local_of(view, *start + (across * (walked / span))), local_of(view, *start + (across * ((walked + step) / span))));
-            }
-            walked += step;
-            phase += step;
-        }
+        phase += ahead ? apart(at(ahead->Min()), at(ahead->Max())) : 0.0;
     }
 }
 
@@ -368,10 +329,21 @@ auto dash(const View& view, const CRhinoDisplayPipeline& pipeline, const ON_Curv
     const std::vector<ON_3dPoint> chords = std::views::indices(cull_chords + 1U)
                                            | std::views::transform([&](std::size_t chord) { return curve.PointAt(domain.ParameterAt(static_cast<double>(chord) / static_cast<double>(cull_chords))); })
                                            | std::ranges::to<std::vector>();
-    if (const std::optional<ON_Interval> seen = visible_of(chords, pipeline)) {
+    const std::optional<ON_Interval> seen = visible_of(chords, pipeline);
+    if (!seen) {
+        return;
+    }
+    ON_Interval drawn = domain.ParameterAt(*seen);
+    const double pixel =
+        std::ranges::min(std::array{0.0, 0.5, 1.0} | std::views::transform([&](double fraction) {
+                             const ON_3dPoint point = curve.PointAt(drawn.ParameterAt(fraction));
+                             return screen_of(view, point).transform([&](const ON_3dPoint& screen) { return pixel_of(view, point, screen); }).value_or(std::numeric_limits<double>::infinity());
+                         }));
+    ON_PolylineCurve polyline;
+    if (std::isfinite(pixel) && RhinoConvertCurveToPolyline(curve, 0, 0, chord_angle, 0.0, 0.0, chord_tolerance * pixel, 0.0, 0.0, polyline, true, &drawn)) {
         const std::size_t skipped = static_cast<std::size_t>(std::lround(seen->Min() * static_cast<double>(cull_chords)));
         append_stroke(view,
-                      polyline_of(view, curve, ON_Interval{domain.ParameterAt(seen->Min()), domain.ParameterAt(seen->Max())}),
+                      elements_of(polyline.m_pline.Array(), polyline.m_pline.UnsignedCount()).value_or(std::span<const ON_3dPoint>{}),
                       on,
                       off,
                       projected_length(view, std::span{chords}.first(skipped + 1U)),
@@ -379,39 +351,23 @@ auto dash(const View& view, const CRhinoDisplayPipeline& pipeline, const ON_Curv
     }
 }
 
-auto curves_of(const List& list, std::uint32_t primitive) -> std::vector<std::reference_wrapper<const ON_Curve>> {
-    const RasmRhinoPrimitive& row = list.rows.primitives[primitive];
-    switch (row.kind) {
-    case RasmRhinoPrimitiveKindGeometry:
-        return present(ON_Curve::Cast(list.rows.geometries[row.data.geometry.geometry].get()), Refusal::Mismatched)
-            .transform([](const ON_Curve& curve) { return std::vector{std::cref(curve)}; })
-            .value_or(std::vector<std::reference_wrapper<const ON_Curve>>{});
-    case RasmRhinoPrimitiveKindPoint:
-    case RasmRhinoPrimitiveKindSector:
-    case RasmRhinoPrimitiveKindPath:
-    case RasmRhinoPrimitiveKindRuler:
-    case RasmRhinoPrimitiveKindShape:
-    case RasmRhinoPrimitiveKindLabel:
-    case RasmRhinoPrimitiveKindImage:
-    case RasmRhinoPrimitiveKindObject:
-        return list.built[primitive].strokes | std::views::transform([](const Stroke& stroke) { return std::cref(*stroke.curve); }) | std::ranges::to<std::vector>();
-    }
-}
-
 auto dash_strokes(const List& list, const Evaluation& evaluation, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline, Marks& marks) -> void {
     const double on = static_cast<double>(look.dash_on) * view.dpi;
     const double off = static_cast<double>(look.dash_off) * view.dpi;
+    if (!(on > 0.0 && off >= 0.0 && std::isfinite(on + off))) {
+        return;
+    }
     ON_SHA1 sha1;
     sha1.AccumulateUnsigned64(list.revision);
     sha1.AccumulateUnsigned64(list.built[primitive].digest);
     accumulate(sha1, evaluation, view);
     sha1.AccumulateDouble(on);
     sha1.AccumulateDouble(off);
-    if (const std::uint64_t digest = digest_of(sha1); on > 0.0 && digest != marks.dashed) {
+    if (const std::uint64_t digest = digest_of(sha1); digest != marks.dashed) {
         marks.dashes.clear();
         marks.dashed = digest;
-        for (const ON_Curve& curve : curves_of(list, primitive)) {
-            dash(view, pipeline, curve, on, off, marks.dashes);
+        for (const Stroke& stroke : list.built[primitive].strokes) {
+            dash(view, pipeline, *stroke.curve, on, off, marks.dashes);
         }
     }
 }
@@ -441,24 +397,13 @@ auto crowded(std::span<const ON_2dPoint> screen, std::size_t index, double lengt
     return (index > 0U && close(index - 1U)) || close(index + 1U);
 }
 
-auto label_of(const Ruling& ruling, const RasmRhinoGraduation& graduation, double value, double ordinal) -> Run {
-    const RasmRhinoFormat& stated = ruling.list.rows.formats[graduation.format];
-    const RasmRhinoFormat shown = [&] {
-        RasmRhinoFormat held = stated;
-        held.digits = stated.digits < 0 && graduation.marks.count == 0U ? digits_of(stated, graduation.step, ruling.document) : stated.digits;
-        return held;
-    }();
-    const double items = static_cast<double>(shown.items.count);
-    const double index = graduation.marks.count == 0U && items > 0.0 ? std::fmod(std::fmod(ordinal, items) + items, items) : ordinal;
-    return measure(format(ruling.list, shown, shown.kind == RasmRhinoFormatKindItem ? index : value, ruling.document), ruling.font, ruling.height, static_cast<float>(ruling.tracking));
-}
-
 auto rank_of(const Ruling& ruling, const RasmRhinoGraduation& graduation, std::span<const double> marked) -> std::optional<Rank> {
     const bool regular = graduation.marks.count == 0U;
     const double step = graduation.step;
     const double first = regular ? std::ceil((ruling.visible.Min() / step) - ON_SQRT_EPSILON) : 0.0;
-    const double count = regular ? std::floor((ruling.visible.Max() / step) + ON_SQRT_EPSILON) - first + 1.0 : static_cast<double>(marked.size());
-    if ((regular && !(step > 0.0)) || !(count <= ruling.cap)) {
+    const double count = regular ? std::floor((ruling.visible.Max() / step) + ON_SQRT_EPSILON) - first + 1.0
+                                 : static_cast<double>(std::ranges::count_if(marked, [&ruling](double mark) { return ruling.visible.Includes(mark); }));
+    if (!(count <= ruling.cap)) {
         return std::nullopt;
     }
     std::vector<std::array<double, 2>> majors =
@@ -475,9 +420,18 @@ auto rank_of(const Ruling& ruling, const RasmRhinoGraduation& graduation, std::s
     std::vector<double> parameters = parameters_of(ruling.track, values);
     std::vector<ON_2dPoint> screen =
         points_at(ruling.track, parameters) | std::views::transform([&ruling](const ON_3dPoint& point) { return flat_of(ruling.view, point); }) | std::ranges::to<std::vector>();
-    std::vector<Run> runs = has_flag(ruling.ruler.flags, RasmRhinoRulerFlagBitsLabels)
-                                ? majors | std::views::transform([&](const std::array<double, 2>& major) { return label_of(ruling, graduation, major[0], major[1]); }) | std::ranges::to<std::vector>()
-                                : std::vector<Run>{};
+    const RasmRhinoFormat& stated = ruling.list.rows.formats[graduation.format];
+    const RasmRhinoFormat shown = [&] {
+        RasmRhinoFormat held = stated;
+        held.digits = stated.digits < 0 && regular ? digits_of(stated, step, ruling.document) : stated.digits;
+        return held;
+    }();
+    const double items = static_cast<double>(shown.items.count);
+    const auto label = [&](const std::array<double, 2>& major) {
+        const double index = regular && items > 0.0 ? std::fmod(std::fmod(major[1], items) + items, items) : major[1];
+        return measure(format(ruling.list, shown, shown.kind == RasmRhinoFormatKindItem ? index : major[0], ruling.document), ruling.font, ruling.height, static_cast<float>(ruling.tracking));
+    };
+    std::vector<Run> runs = has_flag(ruling.ruler.flags, RasmRhinoRulerFlagBitsLabels) ? majors | std::views::transform(label) | std::ranges::to<std::vector>() : std::vector<Run>{};
     const double spacing = runs.empty() ? ruling.spacing : std::max(ruling.spacing, std::ranges::fold_left(runs, 0.0, [](double held, const Run& run) {
                                                                                         return std::max(held, run.max.x - run.min.x);
                                                                                     }) + (label_clearance * ruling.view.dpi));
@@ -490,7 +444,7 @@ auto facing_of(const Ruling& ruling, double parameter, const ON_3dVector& tangen
     return ruling.plane                                                      ? direction_of(ON_CrossProduct(ruling.plane->zaxis, tangent))
            : has_flag(ruling.ruler.flags, RasmRhinoRulerFlagBitsFacesNormal) ? [&] {
                  ON_Plane frame;
-                 return curve_in(ruling.track.curve).FrameAt(parameter, frame) ? direction_of(frame.yaxis) : ON_3dVector::ZeroVector;
+                 return ruling.track.curve.get().FrameAt(parameter, frame) ? direction_of(frame.yaxis) : ON_3dVector::ZeroVector;
              }()
                                                                              : ON_3dVector::ZeroVector;
 }
@@ -498,7 +452,7 @@ auto facing_of(const Ruling& ruling, double parameter, const ON_3dVector& tangen
 auto across_of(const Ruling& ruling, double parameter) -> std::optional<Across> {
     ON_3dPoint point;
     ON_3dVector tangent;
-    if (!std::isfinite(parameter) || !curve_in(ruling.track.curve).EvTangent(parameter, point, tangent)) {
+    if (!std::isfinite(parameter) || !ruling.track.curve.get().EvTangent(parameter, point, tangent)) {
         return std::nullopt;
     }
     return screen_of(ruling.view, point).and_then([&](const ON_3dPoint& screen) {
@@ -551,13 +505,14 @@ auto mark_of(const Run& run, std::uint32_t index, double fade, const Across& acr
 
 auto ticks_of(const Ruling& ruling, const Rank& rank) -> std::vector<Tick> {
     const RasmRhinoGraduation& graduation = rank.graduation.get();
+    const double step = graduation.step;
     const double major = static_cast<double>(ruling.ruler.major) * ruling.view.dpi;
     const double divisions = static_cast<double>(graduation.divisions);
+    const double first = std::floor(ruling.visible.Min() / step);
     const std::vector<std::array<double, 2>> intervals =
         graduation.marks.count == 0U
-            ? std::views::iota(static_cast<std::int64_t>(std::floor(ruling.visible.Min() / graduation.step)), static_cast<std::int64_t>(std::floor(ruling.visible.Max() / graduation.step)) + 1)
-                  | std::views::transform([&graduation](std::int64_t multiple) { return std::array{static_cast<double>(multiple) * graduation.step, graduation.step}; })
-                  | std::ranges::to<std::vector>()
+            ? std::views::indices(static_cast<std::size_t>(std::floor(ruling.visible.Max() / step) - first + 1.0))
+                  | std::views::transform([first, step](std::size_t multiple) { return std::array{(first + static_cast<double>(multiple)) * step, step}; }) | std::ranges::to<std::vector>()
             : rank.values | std::views::pairwise | std::views::transform([](const auto& pair) { return std::array{std::get<0>(pair), std::get<1>(pair) - std::get<0>(pair)}; })
                   | std::ranges::to<std::vector>();
     std::vector<Tick> ticks = rank.values | std::views::transform([major](double value) { return Tick{.value = value, .length = major, .fixed = true}; }) | std::ranges::to<std::vector>();
@@ -638,25 +593,25 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
                                                                                     return primitive >= held.primitives.first && primitive - held.primitives.first < held.primitives.count;
                                                                                 })));
     const auto value = [&](const RasmRhinoScalar& scalar) { return evaluate(list, evaluation, part, scalar); };
+    const auto scalars = [&list](RasmRhinoRange range) { return std::span{list.rows.scalars}.subspan(range.first, range.count); };
     const std::span<const RasmRhinoGraduation> graduations = std::span{list.rows.graduations}.subspan(ruler.graduations.first, ruler.graduations.count);
-    const std::vector<std::vector<double>> marked =
-        graduations | std::views::transform([&](const RasmRhinoGraduation& graduation) {
-            return std::span{list.rows.scalars}.subspan(graduation.marks.first, graduation.marks.count) | std::views::transform(value) | std::ranges::to<std::vector>();
-        })
-        | std::ranges::to<std::vector>();
+    const auto marks_in = [&scalars](const RasmRhinoGraduation& graduation) { return scalars(graduation.marks); };
     const RasmRhinoStyle& lettering = style_of(list, evaluation, ruler.label_style);
-    const double from = value(rail.from);
-    const double to = value(rail.to);
     const double drawn_from = value(ruler.drawn_from);
     const double drawn_to = value(ruler.drawn_to);
-    const std::array<double, 5> read{from, to, drawn_from, drawn_to, value(std::span{lettering.states}[static_cast<std::size_t>(evaluation.placements[part].state)].font_size) * view.dpi};
+    const std::array<double, 5> read{
+        value(rail.from), value(rail.to), drawn_from, drawn_to, value(std::span{lettering.states}[static_cast<std::size_t>(evaluation.placements[part].state)].font_size) * view.dpi};
     const CRhinoDoc* const source = pipeline.GeometrySource();
     ON_SHA1 sha1;
     sha1.AccumulateUnsigned64(list.revision);
     accumulate(sha1, evaluation, view);
     sha1.AccumulateDoubleArray(read.size(), read.data());
-    std::ranges::for_each(places_of(list, evaluation, part, rail.places), [&sha1](const ON_3dPoint& place) { sha1.Accumulate3dPoint(place); });
-    std::ranges::for_each(marked, [&sha1](const std::vector<double>& values) { sha1.AccumulateDoubleArray(values.size(), values.data()); });
+    for (const RasmRhinoScalar& scalar : scalars(rail.places)) {
+        sha1.AccumulateDouble(value(scalar));
+    }
+    for (const RasmRhinoScalar& scalar : graduations | std::views::transform(marks_in) | std::views::join) {
+        sha1.AccumulateDouble(value(scalar));
+    }
     sha1.AccumulateUnsigned32(source == nullptr ? 0U : source->RuntimeSerialNumber());
     const std::uint64_t digest = digest_of(sha1);
     if (digest == marks.digest) {
@@ -667,13 +622,16 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
     marks.labels.clear();
     marks.values.clear();
     marks.digest = digest;
-    const std::optional<Track> track = track_of(list, evaluation, part, rail, from, to);
+    const std::optional<Track> track = track_of(list, evaluation, part, rail);
+    if (!track) {
+        return;
+    }
     const ON_Interval drawn{std::min(drawn_from, drawn_to), std::max(drawn_from, drawn_to)};
     const std::vector<double> chord_values = std::views::indices(cull_chords + 1U)
                                              | std::views::transform([&drawn](std::size_t chord) { return drawn.ParameterAt(static_cast<double>(chord) / static_cast<double>(cull_chords)); })
                                              | std::ranges::to<std::vector>();
-    const std::vector<ON_3dPoint> chords = track ? points_at(*track, parameters_of(*track, chord_values)) : std::vector<ON_3dPoint>{};
-    const std::optional<ON_Interval> seen = track ? visible_of(chords, pipeline) : std::nullopt;
+    const std::vector<ON_3dPoint> chords = points_at(*track, parameters_of(*track, chord_values));
+    const std::optional<ON_Interval> seen = visible_of(chords, pipeline);
     if (!seen) {
         return;
     }
@@ -697,6 +655,9 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
         .spacing = spacing,
         .cap = (projected_length(view, std::span{chords}.subspan(lead, tail - lead + 1U)) / spacing) + 2.0,
     };
+    const std::vector<std::vector<double>> marked =
+        graduations | std::views::transform([&](const RasmRhinoGraduation& graduation) { return marks_in(graduation) | std::views::transform(value) | std::ranges::to<std::vector>(); })
+        | std::ranges::to<std::vector>();
     std::optional<Rank> chosen;
     std::optional<Rank> finer;
     for (const auto [graduation, values] : std::views::zip(graduations, marked)) {
@@ -722,30 +683,27 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
 
 // --- [TEXT]
 
-auto separator_of(std::optional<const CRhinoDoc&> document) -> wchar_t { return document ? document->m_dimstyle_table.CurrentDimStyle().DecimalSeparator() : ON_DimStyle::Default.DecimalSeparator(); }
-
-auto decimal_of(double value, int digits, wchar_t separator) -> ON_wString {
+auto number_of(double value, int digits, std::optional<const CRhinoDoc&> document) -> ON_wString {
     ON_wString text;
+    if (digits < 0) {
+        RhinoFormatNumber(value, text);
+        return text;
+    }
+    const wchar_t separator = document ? document->m_dimstyle_table.CurrentDimStyle().DecimalSeparator() : ON_DimStyle::Default.DecimalSeparator();
     ON_TextContent::FormatLength(value, ON_DimStyle::LengthDisplay::ModelUnits, 0.0, digits, ON_DimStyle::suppress_zero::None, false, separator, text);
-    return text;
-}
-
-auto plain_of(double value) -> ON_wString {
-    ON_wString text;
-    RhinoFormatNumber(value, text);
     return text;
 }
 
 auto length_of(const RasmRhinoFormat& shown, double value, std::optional<const CRhinoDoc&> document) -> ON_wString {
     if (!document) {
-        return shown.digits >= 0 ? decimal_of(value, shown.digits, separator_of(document)) : plain_of(value);
+        return number_of(value, shown.digits, std::nullopt);
     }
     ON_3dmUnitsAndTolerances units = document->Properties().ModelUnitsAndTolerances();
     if (shown.digits >= 0) {
         units.SetDistanceDisplayPrecision(shown.digits);
     }
     if (shown.dimension > 1) {
-        ON_wString text = decimal_of(value, units.DistanceDisplayPrecision(), separator_of(document));
+        ON_wString text = number_of(value, units.DistanceDisplayPrecision(), document);
         text += static_cast<wchar_t>(ON_UnicodeCodePoint::ON_Space);
         text += RhinoLocalizedUnitSystemName(false, false, true, units.m_unit_system);
         text += static_cast<wchar_t>(shown.dimension == 2 ? ON_UnicodeCodePoint::ON_Superscript2 : ON_UnicodeCodePoint::ON_Superscript3);
@@ -761,7 +719,7 @@ auto angle_of(const RasmRhinoFormat& shown, double value, std::optional<const CR
     const ON_DimStyle::angle_format display = ON_DimStyle::AngleFormatFromUnsigned(shown.angle);
     const int resolution = shown.digits >= 0 ? shown.digits : style.AngleResolution();
     style.SetAngleFormat(display);
-    style.SetAngleResolution(display == ON_DimStyle::angle_format::DegMinSec ? resolution_of(value, resolution) : resolution);
+    style.SetAngleResolution(display == ON_DimStyle::angle_format::DegMinSec ? places_of(value * ON_RADIANS_TO_DEGREES, resolution, sexagesimal) : resolution);
     ON_wString text;
     ON_TextContent::FormatAngleMeasurement(value, &style, nullptr, text);
     return text;
@@ -816,42 +774,11 @@ auto displacement_of(const List& list, std::optional<const CRhinoDoc&> document)
     const std::span<const std::uint32_t> listed = changed.empty() ? std::span<const std::uint32_t>{held}.first(std::min<std::size_t>(held.size(), 1U)) : std::span<const std::uint32_t>{changed};
     ON_wString text;
     for (const auto [index, component] : std::views::zip(std::views::indices(listed.size()), listed)) {
-        if (index == 0U) {
-            text += increment_sign;
-        }
-        text += index == 0U ? L" " : L", ";
+        text += index == 0U ? L"Δ " : L", ";
         text += moved(component) > 0.0 ? L"+" : L"";
         text += format(list, list.rows.formats[list.rows.components[component].format], moved(component), document);
     }
     return text;
-}
-
-auto glyphs_of(const ON_wString& text, const ON_Font& font, double scale, double tracking) -> Glyphs {
-    ON_SimpleArray<const ON_FontGlyph*> found;
-    ON_TextBox box;
-    const int lines = std::fabs(tracking) > 0.0 && !text.IsEmpty() ? ON_FontGlyph::GetGlyphList(text.Array(), &font, ON_UnicodeCodePoint::ON_InvalidCodePoint, found, false, 1.0, box) : 0;
-    const std::span<const ON_FontGlyph* const> glyphs = elements_of(found.Array(), static_cast<std::size_t>(std::max(found.Count(), 0))).value_or(std::span<const ON_FontGlyph* const>{});
-    if (lines != 1 || std::cmp_not_equal(glyphs.size(), text.Length())) {
-        return Glyphs{.origins = {}, .advance = 0.0};
-    }
-    const std::vector<int> numerals = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U) | std::views::transform([&font](ON__UINT32 point) { return font.CodePointGlyph(point); })
-                                      | std::views::filter([](const ON_FontGlyph* glyph) { return glyph != nullptr; })
-                                      | std::views::transform([](const ON_FontGlyph* glyph) { return glyph->GlyphBox().m_advance.i; }) | std::ranges::to<std::vector>();
-    const int tabular = numerals.empty() ? 0 : std::ranges::max(numerals);
-    const bool proportional = !numerals.empty() && std::ranges::min(numerals) != tabular;
-    const auto numeral = [proportional](const ON_FontGlyph* glyph) { return proportional && glyph->CodePoint() >= ON__UINT32{'0'} && glyph->CodePoint() <= ON__UINT32{'9'}; };
-    const std::vector<double> cells =
-        glyphs | std::views::transform([&](const ON_FontGlyph* glyph) { return scale * (numeral(glyph) ? tabular : glyph->GlyphBox().m_advance.i); }) | std::ranges::to<std::vector>();
-    std::vector<double> starts(cells.size());
-    std::exclusive_scan(cells.begin(), cells.end(), starts.begin(), 0.0);
-    return Glyphs{
-        .origins = std::views::zip(std::views::indices(glyphs.size()), glyphs, starts) | std::views::transform([&](const auto& glyph) {
-                       const auto& [index, held, start] = glyph;
-                       return ON_2dPoint{start + (static_cast<double>(index) * tracking) + (numeral(held) ? 0.5 * scale * (tabular - held->GlyphBox().m_advance.i) : 0.0), 0.0};
-                   })
-                   | std::ranges::to<std::vector>(),
-        .advance = starts.back() + cells.back() + (static_cast<double>(glyphs.size() - 1U) * tracking),
-    };
 }
 
 }
@@ -860,10 +787,10 @@ auto glyphs_of(const ON_wString& text, const ON_Font& font, double scale, double
 
 auto sample(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRail& rail, std::span<const double> values, std::span<ON_3dPoint> points, std::span<ON_3dVector> tangents)
     -> void {
-    const std::optional<Track> track = track_of(list, evaluation, part, rail, evaluate(list, evaluation, part, rail.from), evaluate(list, evaluation, part, rail.to));
+    const std::optional<Track> track = track_of(list, evaluation, part, rail);
     const std::vector<double> parameters = track ? parameters_of(*track, values) : std::vector<double>(values.size(), ON_DBL_QNAN);
     for (auto&& [parameter, point, tangent] : std::views::zip(parameters, points, tangents)) {
-        const bool evaluated = track && std::isfinite(parameter) && curve_in(track->curve).EvTangent(parameter, point, tangent);
+        const bool evaluated = track && std::isfinite(parameter) && track->curve.get().EvTangent(parameter, point, tangent);
         point = evaluated ? point : ON_3dPoint::UnsetPoint;
         tangent = evaluated ? tangent : ON_3dVector::ZeroVector;
     }
@@ -891,12 +818,13 @@ auto format(const List& list, const RasmRhinoFormat& format, double value, std::
         case RasmRhinoFormatKindAngle:
             return angle_of(format, value, document);
         case RasmRhinoFormatKindNumber:
-            return format.digits >= 0 ? decimal_of(value * format.factor, format.digits, separator_of(document)) : plain_of(value * format.factor);
+            return number_of(value * format.factor, format.digits, document);
         case RasmRhinoFormatKindSplit:
             return split_of(list, format, value);
         case RasmRhinoFormatKindItem:
             return item_of(list, format, value);
         }
+        __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
     }();
     text += text_of(list.rows, format.suffix);
     return text;
@@ -914,6 +842,7 @@ auto reading_of(const List& list, Evaluation& evaluation, std::uint32_t part, Ra
             case RasmRhinoReadingKindDisplacement:
                 return displacement_of(list, document);
             }
+            __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
         }();
     }
     return text;
@@ -921,15 +850,36 @@ auto reading_of(const List& list, Evaluation& evaluation, std::uint32_t part, Ra
 
 auto measure(ON_wString text, const ON_Font& font, double height, float tracking) -> Run {
     const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
+    const double spacing = static_cast<double>(tracking);
     ON_TextBox box;
+    ON_TextBox listed;
+    ON_SimpleArray<const ON_FontGlyph*> found;
     const bool laid = !text.IsEmpty() && ON_FontGlyph::GetGlyphListBoundingBox(text.Array(), &font, true, 1.0, box) > 0 && box.IsSet();
-    Glyphs glyphs = glyphs_of(text, font, scale, static_cast<double>(tracking));
+    const bool lined = laid && ON_FontGlyph::GetGlyphList(text.Array(), &font, ON_UnicodeCodePoint::ON_InvalidCodePoint, found, false, 1.0, listed) == 1;
+    const std::span<const ON_FontGlyph* const> glyphs =
+        lined ? elements_of(found.Array(), found.UnsignedCount()).value_or(std::span<const ON_FontGlyph* const>{}) : std::span<const ON_FontGlyph* const>{};
+    const std::vector<int> numerals = std::views::iota(ON__UINT32{'0'}, ON__UINT32{'9'} + 1U) | std::views::transform([&font](ON__UINT32 point) { return font.CodePointGlyph(point); })
+                                      | std::views::filter([](const ON_FontGlyph* glyph) { return glyph != nullptr; })
+                                      | std::views::transform([](const ON_FontGlyph* glyph) { return glyph->GlyphBox().m_advance.i; }) | std::ranges::to<std::vector>();
+    const int tabular = numerals.empty() ? 0 : std::ranges::max(numerals);
+    const bool proportional = !numerals.empty() && std::ranges::min(numerals) != tabular;
+    const auto numeral = [proportional](const ON_FontGlyph* glyph) { return proportional && glyph->CodePoint() >= ON__UINT32{'0'} && glyph->CodePoint() <= ON__UINT32{'9'}; };
+    const bool placed = std::cmp_equal(glyphs.size(), text.Length()) && (std::fabs(spacing) > 0.0 || std::ranges::any_of(glyphs, numeral));
+    const std::vector<double> cells =
+        placed ? glyphs | std::views::transform([&](const ON_FontGlyph* glyph) { return scale * (numeral(glyph) ? tabular : glyph->GlyphBox().m_advance.i); }) | std::ranges::to<std::vector>()
+               : std::vector<double>{};
+    std::vector<double> starts(cells.size());
+    std::exclusive_scan(cells.begin(), cells.end(), starts.begin(), 0.0);
     const double left = laid ? scale * box.m_bbmin.i : 0.0;
-    const double right = !glyphs.origins.empty() ? glyphs.advance : laid ? scale * box.m_bbmax.i : 0.0;
+    const double right = placed ? starts.back() + cells.back() + (static_cast<double>(cells.size() - 1U) * spacing) : laid ? scale * box.m_bbmax.i : 0.0;
     return Run{
         .text = std::move(text),
         .font = font,
-        .positions = std::move(glyphs.origins),
+        .positions = std::views::zip(std::views::indices(cells.size()), glyphs, starts) | std::views::transform([&](const auto& glyph) {
+                         const auto& [index, held, start] = glyph;
+                         return ON_2dPoint{start + (static_cast<double>(index) * spacing) + (numeral(held) ? 0.5 * scale * (tabular - held->GlyphBox().m_advance.i) : 0.0), 0.0};
+                     })
+                     | std::ranges::to<std::vector>(),
         .min = ON_2dPoint{std::min(left, 0.0), laid ? scale * box.m_bbmin.j : 0.0},
         .max = ON_2dPoint{right, laid ? scale * box.m_bbmax.j : 0.0},
         .height = height,

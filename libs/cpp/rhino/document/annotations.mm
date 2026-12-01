@@ -13,7 +13,7 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto usable_layer(const CRhinoDoc& document, const ON_UUID& layer) -> std::expected<ON_UUID, Refusal> {
-    const int index = document.m_layer_table.FindLayerFromId(layer, false, false, ON_UNSET_INT_INDEX);
+    const int index = document.m_layer_table.FindLayerFromId(layer, true, false, ON_UNSET_INT_INDEX);
     return index == ON_UNSET_INT_INDEX ? std::unexpected{Refusal::Missing} : document.m_layer_table[index].IsReference() ? std::unexpected{Refusal::Invalid} : std::expected<ON_UUID, Refusal>{layer};
 }
 

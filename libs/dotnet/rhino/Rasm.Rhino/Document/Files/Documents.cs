@@ -67,6 +67,14 @@ public static class Documents {
                     },
                 };
 
+    public static IO<Unit> Following(Func<RhinoDoc, IO<Unit>> follow) =>
+        from scope in IO.env
+        from follows in IO.lift(static () => Ref(HashMap<uint, Owned<Unit>>()))
+        from arrived in Arrived.Attach(serial => Products.Replace(follows, serial, IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial))).Bind(follow)).Scoped(scope))
+        from closed in Subscriptions.On<DocumentEventArgs>(static h => RhinoDoc.CloseDocument += h, static h => RhinoDoc.CloseDocument -= h)
+            .Attach(args => Products.Clear(follows, args.DocumentSerialNumber).Scoped(scope))
+        select unit;
+
     // --- [PROPERTIES]
 
     public static readonly HostEvent<DocumentEventArgs> PropertiesChanged =

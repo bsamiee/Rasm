@@ -116,7 +116,7 @@ internal sealed record LevelPicks(PixelExtent Extent, int Count) : GraphOperatio
         MPSGraphTensor covered = graph.Plane(feeds[1], 3, count);
         MPSGraphTensor level = graph.Select(
             graph.GreaterThan(covered, graph.Scalar(0d), name: null), graph.Plane(feeds[1], 0, count), graph.Scalar(double.PositiveInfinity), name: null);
-        MPSGraphTensor shares = graph.Values<float>([.. Enumerable.Range(0, Count).Select(pick => (pick + 0.5f) / Count)], MPSDataType.Float32);
+        MPSGraphTensor shares = graph.Values([.. Enumerable.Range(0, Count).Select(pick => (pick + 0.5f) / Count)], MPSDataType.Float32);
         MPSGraphTensor total = graph.Cast(graph.Covered(graph.GreaterThan(covered, graph.Scalar(0d), name: null)), MPSDataType.Float32, name: null);
         MPSGraphTensor index = graph.Cast(graph.Floor(graph.Multiplication(shares, total, name: null), name: null), MPSDataType.Int32, name: null);
         MPSGraphTensor place = graph.Gather(graph.ArgSort(level, 0, descending: false, name: null), index, 0, 0, name: null);

@@ -152,7 +152,7 @@ public abstract partial record ColorModifier {
     private static Unicolour Lifted(Unicolour color, Unicolour against, double ratio) =>
         color.Contrast(against) >= ratio
             ? color
-            : Lightened(color, (against.Contrast(White) >= against.Contrast(Black) ? Seq(1d, 0d) : Seq(0d, 1d))
+            : Lightened(color, (IsDark(against) ? Seq(1d, 0d) : Seq(0d, 1d))
                 .Choose(extreme => Bisection.TryFindRoot(lightness => Lightened(color, lightness).Contrast(against) - ratio, Math.Min(color.Oklch.L, extreme), Math.Max(color.Oklch.L, extreme), ContrastAccuracy, ContrastIterations, out double root)
                     ? Some(root)
                     : None)

@@ -191,10 +191,8 @@ internal static partial class QueueRuns {
             IO.lift(clock.GetTimestamp).Bind(at => heard.SwapIO(_ => Heard.Empty with { Began = Some(at) })).Map(unit)).As())
         from saved in Subscriptions.Inline<ImageFileEventArgs>(static h => ImageFile.Saved += h, static h => ImageFile.Saved -= h).Attach(args =>
             IO.lift(clock.GetTimestamp).Bind(at => heard.SwapIO(was => was with { Saved = Some((args.SessionId, at)) })).Map(unit))
-        from finished in OperatingSystem.IsMacOSVersionAtLeast(27)
-            ? Subscriptions.Rendering.Of<RenderingEvent.Finished>().Attach(args => when(args.Document.Exists(held => held.RuntimeSerialNumber == doc.RuntimeSerialNumber),
-                heard.SwapIO(was => was with { Succeeded = Some(args.Succeeded) }).Map(unit)).As())
-            : IO.pure(unit)
+        from finished in Subscriptions.Rendering.Of<RenderingEvent.Finished>().Attach(args => when(args.Document.Exists(held => held.RuntimeSerialNumber == doc.RuntimeSerialNumber),
+            heard.SwapIO(was => was with { Succeeded = Some(args.Succeeded) }).Map(unit)).As())
         from ended in Subscriptions.Inline<CommandEventArgs>(static h => Command.EndCommand += h, static h => Command.EndCommand -= h).Attach(args => when(args.CommandId == render,
             heard.SwapIO(was => was with { Ended = Some(args.CommandResult) }).Map(unit)).As())
         select unit;
@@ -284,9 +282,7 @@ internal static partial class QueueRuns {
                          select unit).Bracket()
         from closed in Documents.RunScript(scope.Doc, "_CloseRenderWindow", echo: false, display: None)
         from finished in IO.lift(scope.Context.Clock.GetTimestamp)
-        from peak in OperatingSystem.IsMacOS()
-            ? IO.lift(SafeNativeMethods.PeakResident)
-            : (from self in use(Process.GetCurrentProcess) select self.PeakWorkingSet64).Bracket()
+        from peak in IO.lift(SafeNativeMethods.PeakResident)
         from recorded in Recorded(scope, new FrameTiming(entry.Key, frame, started, began, saved.At, finished, peak))
         select unit;
 

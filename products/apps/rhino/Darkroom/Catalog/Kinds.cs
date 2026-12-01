@@ -81,7 +81,7 @@ internal static class Kinds {
     internal static readonly EffectKind Lens = EffectKind.Of(new Guid(0x944522ca, 0xdde2, 0x4e3e, 0x81, 0xb0, 0x82, 0x56, 0x57, 0x28, 0x95, 0x1b), PostEffectType.Early, EffectRow.Of<LensProfile>());
 
     internal static readonly EffectKind ImageFormation =
-        EffectKind.Of(new Guid(0x72433230, 0x65e7, 0x4c28, 0xb1, 0xa9, 0x0a, 0xfa, 0x4e, 0x6f, 0x32, 0xe2), PostEffectType.ToneMapping, EffectRow.Of<Darkroom.Catalog.ImageFormation>() with { Mix = None, Listed = true });
+        EffectKind.Of(new Guid(0x72433230, 0x65e7, 0x4c28, 0xb1, 0xa9, 0x0a, 0xfa, 0x4e, 0x6f, 0x32, 0xe2), PostEffectType.ToneMapping, EffectRow.Of<ImageFormation>() with { Mix = None, Listed = true });
 
     public static Seq<EffectKind> Ordered { get; } = [
         EffectKind.Of(new Guid(0x7465f313, 0x020e, 0x49ce, 0xac, 0xd3, 0x58, 0xad, 0xe3, 0x4c, 0x75, 0x0a), PostEffectType.Early, EffectRow.Of<Denoise>() with { Mix = None }),

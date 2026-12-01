@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Darkroom.Chain;
 using Darkroom.Output;
+using Foundation;
 using NodaTime.Text;
 using Rasm.Rhino;
 using Rasm.Rhino.Commands;
@@ -179,7 +180,7 @@ internal static partial class Dispatch {
                           flamenco: static (state, farm) => Completed(
                               from installed in farm.Farm.Scripts.Traverse(InstallCompiler).As()
                               from paths in Packed(state.Doc, state.Plan, state.Resumed, farm.Folder, farm.Stem, state.Stamp).OnUiThread()
-                              from submitted in Session.Activities.Span($"{nameof(QueueTarget.Flamenco)}.{nameof(Submitted)}", Submitted(farm.Farm, paths[PackageFile.Copy], farm.Farm.Platform.Arguments(FarmScript)))
+                              from submitted in Session.Activities.Span($"{nameof(QueueTarget.Flamenco)}.{nameof(Submitted)}", Submitted(farm.Farm, paths[PackageFile.Copy], Arguments(FarmScript)))
                               from noticed in state.Context.Notify(new QueueEvent.Submitted(submitted))
                               select unit, state.Scope))).Scoped(scope).Flatten()).Uninterruptible());
 
@@ -192,6 +193,8 @@ internal static partial class Dispatch {
 
     private static string FarmScript => $"_-{RenderFarm.EnglishName}";
 
+    private static string[] Arguments(string script) => ["-nosplash", $"-runscript={script}"];
+
     public static IO<Unit> InstallCompiler(string scripts) =>
         (from path in IO.lift(() => OutputPath.Of(Path.Join(scripts, CompilerFile)))
          from source in use(Products.Of(static () => typeof(Dispatch).Assembly.GetManifestResourceStream(CompilerFile)))
@@ -199,7 +202,7 @@ internal static partial class Dispatch {
          select written).Bracket();
 
     private static IO<bool> FarmStartup =>
-        IO.lift(static () => (OperatingSystem.IsMacOS() ? SafeNativeMethods.Arguments() : Environment.GetCommandLineArgs()).AsSpan().EndsWith(WorkerPlatform.Current().Arguments(FarmScript)));
+        IO.lift(static () => NSProcessInfo.ProcessInfo.Arguments.AsSpan().EndsWith(Arguments(FarmScript)));
 
     private static IO<Uri> Submitted(FlamencoSettings farm, string copy, string[] arguments) =>
         (from client in use(static () => new HttpClient())
@@ -209,7 +212,7 @@ internal static partial class Dispatch {
          from compiled in IO.lift(toSeq(types.JobTypes).Find(job => string.Equals(job.Name, type, StringComparison.Ordinal)).ToFin(Fault.Of(DarkroomReason.Missing, type)))
          from submitted in IO.liftAsync(async environment => {
              using JsonContent content = JsonContent.Create(new FlamencoJob(
-                 Path.GetFileNameWithoutExtension(copy), type, compiled.Etag, farm.Priority, WorkerPlatform.Current().Key,
+                 Path.GetFileNameWithoutExtension(copy), type, compiled.Etag, farm.Priority,
                  new FlamencoJob.Parameters(copy, arguments), farm.WorkerTag.ToNullable()), FlamencoContext.Default.FlamencoJob);
              using HttpResponseMessage response = await client.PostAsync(new Uri(farm.Manager, "/api/v3/jobs"), content, environment.Token).ConfigureAwait(false);
              return response.StatusCode is HttpStatusCode.OK
@@ -239,26 +242,19 @@ internal static partial class Dispatch {
          from paths in Packed(doc, plan, resumed, folder, stem, stamp).OnUiThread()
          from moved in resumed.Traverse(record => QueueProgress.Write(
              context.Record, record with { Job = Some((string)paths[PackageFile.Job]), Ended = record.Ended | Some(RunEnd.Stopped) })).As()
-         from start in IO.lift(Launch(paths[PackageFile.Job]))
+         from start in IO.lift(() => Launch(paths[PackageFile.Job]))
          from relayed in use(Products.Of(() => Process.Start(start)))
          from quit in Quit.OnUiThread()
          select unit).Bracket();
 
-    private static Fin<ProcessStartInfo> Launch(string job) {
+    private static ProcessStartInfo Launch(string job) {
         string script = $"_{RenderJob.EnglishName}";
         Dictionary<string, string?> variables = new(StringComparer.Ordinal) { [JobVariable] = job, [ParentVariable] = Environment.ProcessId.ToString(CultureInfo.InvariantCulture) };
         ProcessEnvironment.Inject(variables, Some(Session.Activities.Name));
-        return OperatingSystem.IsMacOS()
-            ? new ProcessStartInfo("open", [
-                "-n", "-g", "-a", RhinoApp.GetInstallDirectory().FullName,
-                .. variables.SelectMany(static variable => Seq("--env", $"{variable.Key}={variable.Value}")), "--args", .. WorkerPlatform.MacOs.Arguments(script),
-            ]) { UseShellExecute = false }
-            : Conversions.Required(Environment.ProcessPath).Map(path => variables.Aggregate(
-                new ProcessStartInfo(path, WorkerPlatform.Windows.Arguments(script)) { UseShellExecute = false },
-                static (start, variable) => {
-                    start.Environment[variable.Key] = variable.Value;
-                    return start;
-                }));
+        return new ProcessStartInfo("open", [
+            "-n", "-g", "-a", RhinoApp.GetInstallDirectory().FullName,
+            .. variables.SelectMany(static variable => Seq("--env", $"{variable.Key}={variable.Value}")), "--args", .. Arguments(script),
+        ]) { UseShellExecute = false };
     }
 
     private static IO<Unit> Quit =>

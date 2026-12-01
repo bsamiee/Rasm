@@ -37,7 +37,7 @@ public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
 
     public static Terms Empty { get; } = new([], []);
 
-    public static Terms Of<T>(T value) where T : unmanaged => Of<T>(_ => value);
+    public static Terms Of<T>(T value) where T : unmanaged => Of(_ => value);
 
     public static Terms Of<T>(Func<Func<Table, TableTexture>, T> written) where T : unmanaged {
         Seq<Table> tables = [];
@@ -59,7 +59,7 @@ public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
                 at.Bindings + body.Bindings.Map(binding => binding with { Offset = binding.Offset + at.Bytes.Length + Span })),
         };
 
-    public Call Called(string function) => new(function, Aligned(Span));
+    public Call Called(string function) => new(typeof(Call).Assembly, function, Aligned(Span));
 
     private Terms Aligned(int alignment) =>
         (Bytes.Length % alignment) switch { 0 => this, var over => this with { Bytes = Bytes.AddRange(new byte[alignment - over]) } };
@@ -77,7 +77,7 @@ public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
         };
 }
 
-public sealed record Call(string Function, Terms Terms);
+public sealed record Call(Assembly Library, string Function, Terms Terms);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -312,6 +312,10 @@ public static class Calls {
             }).Called(Named(depth)),
             reciprocal: static reciprocal => Terms.Empty.Called(Named(reciprocal)));
 
+    // --- [KERNELS]
+
+    internal static Call Kernel(PixelKernel kernel) => new(kernel.Library, kernel.Entry, new Terms([.. kernel.Parameters.Span], []));
+
     // --- [QUANTIZATION]
 
     public static Call Uniform(QuantizationScheme.Uniform uniform) =>
@@ -460,7 +464,7 @@ public static class Calls {
         new PixelPass.Point(new PixelPass.Kernel(new PixelKernel<SignalColor>(new SignalColor { Color = new Vector4(light.Linear.AsVector3(), 1f) }), [], Texel), light.Encoding);
 
     internal static Seq<PixelPass> Lights(ImageFilter filter) =>
-        filter.Switch<Seq<SignalLight>>(
+        filter.Switch(
             gaussian: static _ => [],
             separable: static _ => [],
             convolution: static _ => [],
@@ -578,7 +582,7 @@ public static class Calls {
         commutes && Need(second) > Need(first) ? second + first : first + second;
 
     private static Seq<(FieldInstructionTerms Instruction, int Change)> Postfix(DistanceField field, Matrix3x2 frame) =>
-        field.Switch<Matrix3x2, Seq<(FieldInstructionTerms Instruction, int Change)>>(frame,
+        field.Switch(frame,
             empty: static (frame, empty) => [Leaf(empty, frame, Vector4.Zero, Vector4.Zero)],
             ellipse: static (frame, ellipse) => [Leaf(ellipse, frame, new Vector4(ellipse.Half, ellipse.Exponent, 0f), Vector4.Zero)],
             box: static (frame, box) => [Leaf(box, frame, new Vector4(box.Half, box.Roundness, 0f), Vector4.Zero)],

@@ -152,7 +152,9 @@ public sealed record BindingGroup(Seq<ValueBinding> Bindings) {
     internal IO<Seq<IO<ValueDiff>>> Prepared(ValueSet incoming, HashSet<EntryKey> locks) =>
         incoming.Entries.Except(locks) switch {
             var unlocked => Products.Each(Bindings
-                .Map(binding => (binding.Prepare, Values: new ValueSet(unlocked.Intersect(binding.Defaults.Entries.Keys))))
+                .Map(binding => toHashSet(toSeq(binding.Defaults.Entries.Keys).Map(static key => key.Owner)) switch {
+                    var owners => (binding.Prepare, Values: new ValueSet(unlocked.Filter((key, _) => owners.Contains(key.Owner)))),
+                })
                 .Filter(static row => !row.Values.Entries.IsEmpty)
                 .Map(static row => row.Prepare(row.Values))),
         };

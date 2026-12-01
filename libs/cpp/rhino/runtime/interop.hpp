@@ -7,11 +7,9 @@
 #include <expected>
 #include <functional>
 #include <iterator>
-#include <memory>
 #include <ranges>
 #include <span>
 #include <type_traits>
-#include <utility>
 #include <vector>
 
 #include "rhino/runtime/decoding.hpp"
@@ -89,16 +87,6 @@ auto check(const Geometry& geometry) -> std::expected<Geometry, Refusal> {
 template <std::derived_from<ON_Object> Derived>
 auto cast(const ON_Object& object) -> std::expected<std::reference_wrapper<const Derived>, Refusal> {
     return present(Derived::Cast(&object), Refusal::Mismatched);
-}
-
-inline auto duplicate_curve(const ON_Geometry& geometry) -> std::expected<std::unique_ptr<ON_Curve>, Refusal> {
-    return cast<ON_Curve>(geometry).and_then([](const ON_Curve& curve) -> std::expected<std::unique_ptr<ON_Curve>, Refusal> {
-        if (!curve.IsValid()) {
-            return std::unexpected{Refusal::Invalid};
-        }
-        std::unique_ptr<ON_Curve> duplicate{curve.DuplicateCurve()};
-        return duplicate ? std::expected<std::unique_ptr<ON_Curve>, Refusal>{std::move(duplicate)} : std::unexpected{Refusal::Declined};
-    });
 }
 
 inline auto point_of(const RasmRhinoPoint& face) -> std::expected<ON_3dPoint, Refusal> { return check(std::bit_cast<ON_3dPoint>(face)); }

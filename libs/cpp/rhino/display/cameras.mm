@@ -13,14 +13,20 @@ namespace rasm::rhino::display {
 
 namespace {
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr std::size_t perspective_pairs = 6U;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto match_perspective(std::uint32_t serial, const std::vector<ON_3dPoint>& world, std::span<const RasmRhinoScreenPoint> screen) -> std::expected<ON_Viewport, Refusal> {
-    return present(CRhinoView::FromRuntimeSerialNumber(serial), Refusal::Missing).and_then([&world, screen](CRhinoView& view) -> std::expected<ON_Viewport, Refusal> {
-        ON_3dmView matched;
-        const auto pixels = simple_array_of(screen, [](const RasmRhinoScreenPoint& point) { return POINT{.x = point.x, .y = point.y}; });
-        return RhinoPerspectiveMatch(&view, pixels, simple_array_of(world), matched) ? std::expected<ON_Viewport, Refusal>{matched.m_vp} : std::unexpected{Refusal::Declined};
-    });
+    return require(screen.size() >= perspective_pairs, Refusal::Outside)
+        .and_then([serial] { return present(CRhinoView::FromRuntimeSerialNumber(serial), Refusal::Missing); })
+        .and_then([&world, screen](CRhinoView& view) -> std::expected<ON_Viewport, Refusal> {
+            ON_3dmView matched;
+            const auto pixels = simple_array_of(screen, [](const RasmRhinoScreenPoint& point) { return POINT{.x = point.x, .y = point.y}; });
+            return RhinoPerspectiveMatch(&view, pixels, simple_array_of(world), matched) ? std::expected<ON_Viewport, Refusal>{matched.m_vp} : std::unexpected{Refusal::Declined};
+        });
 }
 
 }

@@ -174,15 +174,13 @@ internal sealed record QueueSettings(int Retries, Duration Delay, bool SampleEst
 
     private static IO<FlamencoSettings> Farmed(SettingsNode node) =>
         (Preferences.Setting(node, "FlamencoManager", "http://localhost:8080").Read,
-         Preferences.Setting(node, "FlamencoPlatform", WorkerPlatform.Current().Key).Read,
          Preferences.Setting(node, "FlamencoPriority", 50, Some<Func<int, bool>>(static priority => priority is >= 0 and <= 100)).Read,
          Preferences.Setting(node, "FlamencoScripts").Read,
          Preferences.Setting(node, "FlamencoWorkerTag").Read)
-            .Apply(static (manager, platform, priority, scripts, tag) => (
+            .Apply(static (manager, priority, scripts, tag) => (
                     Located(manager),
-                    WorkerPlatform.TryGet(platform, out WorkerPlatform? worker) ? Fin.Succ(worker) : Fault.Of(DarkroomReason.Invalid, platform),
                     tag.Traverse(static text => Guid.TryParse(text, out Guid id) ? Fin.Succ(id) : Fault.Of(DarkroomReason.Invalid, text)).As())
-                .Apply((located, worker, workerTag) => new FlamencoSettings(located, worker, priority, scripts, workerTag))
+                .Apply((located, workerTag) => new FlamencoSettings(located, priority, scripts, workerTag))
                 .As())
             .As()
             .Bind(IO.lift);

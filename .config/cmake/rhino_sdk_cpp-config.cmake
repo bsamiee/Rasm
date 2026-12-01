@@ -7,7 +7,7 @@ find_file(rhino_sdk_cpp_VERSION_HEADER NAMES Version.h PATHS ENV RHINO_SDK_CPP_R
 foreach(library IN ITEMS RhCore OpenNURBS RhMaterialEditor)
     find_file(rhino_sdk_cpp_${library}_IMPLIB NAMES ${library}.tbd PATHS ENV RHINO_SDK_CPP_ROOT PATH_SUFFIXES lib NO_DEFAULT_PATH NO_CACHE)
 endforeach()
-foreach(settings IN ITEMS Base Release)
+foreach(settings IN ITEMS Base Debug Release)
     find_file(rhino_sdk_cpp_${settings}_XCCONFIG NAMES ${settings}.xcconfig PATHS ENV RHINO_SDK_CPP_ROOT PATH_SUFFIXES XCConfig NO_DEFAULT_PATH NO_CACHE)
 endforeach()
 include(FindPackageHandleStandardArgs)
@@ -20,6 +20,7 @@ find_package_handle_standard_args(
         rhino_sdk_cpp_OpenNURBS_IMPLIB
         rhino_sdk_cpp_RhMaterialEditor_IMPLIB
         rhino_sdk_cpp_Base_XCCONFIG
+        rhino_sdk_cpp_Debug_XCCONFIG
         rhino_sdk_cpp_Release_XCCONFIG
     VERSION_VAR rhino_sdk_cpp_VERSION
     HANDLE_VERSION_RANGE
@@ -30,9 +31,13 @@ find_package_handle_standard_args(
 if(NOT rhino_sdk_cpp_FOUND OR TARGET rhino_sdk_cpp::RhCore)
     return()
 endif()
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${rhino_sdk_cpp_VERSION_HEADER}" "${rhino_sdk_cpp_Base_XCCONFIG}" "${rhino_sdk_cpp_Release_XCCONFIG}")
+set_property(
+    DIRECTORY
+    APPEND
+    PROPERTY CMAKE_CONFIGURE_DEPENDS "${rhino_sdk_cpp_VERSION_HEADER}" "${rhino_sdk_cpp_Base_XCCONFIG}" "${rhino_sdk_cpp_Debug_XCCONFIG}" "${rhino_sdk_cpp_Release_XCCONFIG}"
+)
 block(SCOPE_FOR VARIABLES)
-    foreach(settings IN ITEMS Base Release)
+    foreach(settings IN ITEMS Base Debug Release)
         file(STRINGS "${rhino_sdk_cpp_${settings}_XCCONFIG}" rows REGEX "^(CLANG_ENABLE_OBJC_ARC|GCC_PREPROCESSOR_DEFINITIONS|OTHER_CFLAGS) *=")
         foreach(row IN LISTS rows)
             if(row MATCHES "^([A-Z_]+) *= *(.*)$")
@@ -47,7 +52,10 @@ block(SCOPE_FOR VARIABLES)
         set_property(TARGET rhino_sdk_cpp::${library} PROPERTY IMPORTED_IMPLIB "${rhino_sdk_cpp_${library}_IMPLIB}")
     endforeach()
     target_include_directories(rhino_sdk_cpp::RhCore INTERFACE "${rhino_sdk_cpp_INCLUDE_DIR}")
-    target_compile_definitions(rhino_sdk_cpp::RhCore INTERFACE "$<$<COMPILE_LANGUAGE:OBJCXX>:${rhino_sdk_cpp_Release_GCC_PREPROCESSOR_DEFINITIONS}>")
+    target_compile_definitions(
+        rhino_sdk_cpp::RhCore
+        INTERFACE "$<$<COMPILE_LANGUAGE:OBJCXX>:$<IF:$<CONFIG:Debug>,${rhino_sdk_cpp_Debug_GCC_PREPROCESSOR_DEFINITIONS},${rhino_sdk_cpp_Release_GCC_PREPROCESSOR_DEFINITIONS}>>"
+    )
     target_compile_options(
         rhino_sdk_cpp::RhCore
         INTERFACE

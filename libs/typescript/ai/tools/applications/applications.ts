@@ -152,7 +152,8 @@ const open = Effect.fnUntraced(function* (application: string | undefined, { doc
     const front = yield* Effect.when(Effect.result(server.activate({ instance: launched.instance })), Effect.succeed(activate));
     const live = yield* Effect.fromOption(yield* claim(launched.instance), () => new Cause.NoSuchElementError(Report.text(new Report({ rows: [new Row({ head: [row.name, verb], facts: ['target taken by a later open'], call: Target.open(row.name) })] }))));
     const targets = yield* Handles.use(({ states }) => Stream.runHead(states(Target)));
-    const { active, hidden } = Instance.State.matchOrElse(live.state, { running: (state) => ({ active: state.active, hidden: state.windows.some(({ kind }) => kind !== 'menu') }) }, () => ({ active: false, hidden: false }));
+    const { active, windowed } = Instance.State.matchOrElse(live.state, { running: (state) => ({ active: state.active, windowed: state.windows.some(({ kind }) => kind !== 'menu') }) }, () => ({ active: false, windowed: false }));
+    const viewing = windowed ? { call: new Call({ tool: 'view', given: { of: 'all' } }) } : {};
     const before = Option.filter(yield* handle.get(Address.Held), (last) => last.instance === live.instance);
     const outline = yield* Address.read({ row, live }).pipe(
         Effect.flatMap((read) => {
@@ -160,10 +161,10 @@ const open = Effect.fnUntraced(function* (application: string | undefined, { doc
             const changed = Option.map(before, (last) => Outline.changes(last, read, new Set()));
             const fresh = new Set(Option.getOrElse(changed, Array.empty<Row>).flatMap(({ head }) => Array.take(head, 1)));
             const kept = shown.filter(({ kind, ref }) => !fresh.has(Address.refer(kind, ref))).map(({ kind, ref, title }) => new Row({ head: Outline.caption(kind, ref, title) }));
-            const bare = new Row({ head: ['windows'], value: 'none shown', ...(hidden ? { call: new Call({ tool: 'view', given: { of: 'all' } }) } : {}) });
+            const bare = new Row({ head: ['windows'], value: 'none shown', ...viewing });
             return Array.isReadonlyArrayEmpty(shown) ? Effect.succeed([bare]) : Option.match(changed, { onNone: () => Effect.fromResult(Outline.render(Address.narrow(read, shown))), onSome: (lines) => Effect.succeed([...kept, ...lines]) });
         }),
-        Effect.catch((error) => Effect.succeed([new Row({ head: [unread('interface', error)] })])),
+        Effect.catch((error) => Effect.succeed([new Row({ head: [unread('interface', error)], ...viewing })])),
     );
     const lead = yield* Outline.subject(row.name, live, {
         verb: active ? verb : `${verb} behind`,

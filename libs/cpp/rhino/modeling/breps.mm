@@ -25,10 +25,7 @@ auto mark(ON_ObjectArray<Component>& components, ON_U Component::* user, std::sp
 }
 
 auto straighten(const ON_Brep& brep, double tolerance) {
-    return modify(std::unique_ptr<ON_Brep>{ON_Brep::New(brep)}, [tolerance](ON_Brep& straightened) {
-        RhinoStraightenBrep(straightened, tolerance);
-        return true;
-    });
+    return modify(std::unique_ptr<ON_Brep>{ON_Brep::New(brep)}, [tolerance](ON_Brep& straightened) { return RhinoStraightenBrep(straightened, tolerance) > 0; });
 }
 
 auto merge_cylindrical_faces(const ON_Brep& brep, std::int32_t face0, std::int32_t face1, double tolerance, double angle_tolerance) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {

@@ -14,10 +14,7 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto straighten(const ON_Surface& surface, double tolerance) {
-    return modify(std::unique_ptr<ON_Surface>{surface.DuplicateSurface()}, [tolerance](ON_Surface& straightened) {
-        RhinoMakeG1Surface(straightened, tolerance);
-        return true;
-    });
+    return modify(std::unique_ptr<ON_Surface>{surface.DuplicateSurface()}, [tolerance](ON_Surface& straightened) { return RhinoMakeG1Surface(straightened, tolerance); });
 }
 
 auto linearize(const ON_NurbsSurface& surface, double tolerance) {

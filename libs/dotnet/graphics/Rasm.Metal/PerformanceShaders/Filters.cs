@@ -41,7 +41,7 @@ internal static class Filters {
     // --- [EXTENT]
 
     internal static PixelExtent Extent(ImageFilter filter, PixelExtent source) =>
-        filter.Switch<PixelExtent, PixelExtent>(source,
+        filter.Switch(source,
             gaussian: static (extent, _) => extent,
             separable: static (extent, _) => extent,
             convolution: static (extent, _) => extent,
@@ -71,7 +71,7 @@ internal static class Filters {
         from extent in source.Colored
         from written in destination.Colored
         from shaped in IO.lift(Fault.Unless(written == Extent(filter, extent), MetalReason.Mismatch, (written, extent)))
-        from encoded in filter.Switch<Target, IO<Unit>>(new Target(scope, source, destination, extent),
+        from encoded in filter.Switch(new Target(scope, source, destination, extent),
             gaussian: static (target, gaussian) => Blur(target, gaussian.Sigma, gaussian.Border),
             separable: Separate,
             convolution: static (target, convolution) => Convolve(target, convolution),

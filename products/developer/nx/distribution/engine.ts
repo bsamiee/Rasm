@@ -45,7 +45,10 @@ const engine = Effect.fnUntraced(function* (descriptor: string) {
     );
     const stamp = yield* Effect.mapError(fs.readFileString(path.join(root, 'Engine', 'Build', 'Build.version')), (cause) => new Cause.UnknownError(cause, `${descriptor} associates the engine at ${root}, which holds no Engine/Build/Build.version`));
     const { MajorVersion, MinorVersion } = yield* Schema.decodeEffect(Built)(stamp);
-    return { root, stamp, platform: host.name, version: `${MajorVersion}.${MinorVersion}`, binaries: path.join(root, 'Engine', 'Binaries', host.name), scripts: path.join(root, 'Engine', 'Build', 'BatchFiles') };
+    const version = `${MajorVersion}.${MinorVersion}`;
+    const installed = yield* fs.exists(path.join(root, 'Engine', 'Build', 'InstalledBuild.txt'));
+    const user = installed ? path.join(settings, 'UnrealEngine', version) : path.join(root, 'Engine');
+    return { root, stamp, platform: host.name, version, saved: path.join(user, 'Saved'), binaries: path.join(root, 'Engine', 'Binaries', host.name), scripts: path.join(root, 'Engine', 'Build', 'BatchFiles') };
 });
 
 const compiler = {

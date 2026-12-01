@@ -83,7 +83,7 @@ public abstract partial record ChartPlacement {
             .Map((corner, index) => (Previous: corners[(index + 3) % 4] - corner, Next: corners[(index + 1) % 4] - corner))
             .Map(static sides => Angle.FromRadians(double.Atan2(float.Abs(Vector2.Cross(sides.Previous, sides.Next)), Vector2.Dot(sides.Previous, sides.Next))));
         (Angle smallest, Angle largest) = (angles.Min(right), angles.Max(right));
-        Seq<int> outside = Switch<Vector2, Seq<int>>(
+        Seq<int> outside = Switch(
             frame.Point(Vector2.One),
             flat: static (bounds, flat) => flat.Footprints.Map(static (footprint, patch) => (Corners: footprint, Patch: patch))
                 .Filter(entry => entry.Corners.Exists(point => Vector2.Clamp(point, Vector2.Zero, bounds) != point)).Map(static entry => entry.Patch),

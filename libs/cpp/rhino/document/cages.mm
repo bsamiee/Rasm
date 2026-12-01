@@ -44,14 +44,15 @@ struct CageForm {
 // --- [CAGES]
 
 auto build_cage(ON_NurbsCage& cage, const RasmRhinoCage& face) -> std::expected<void, Refusal> {
-    const auto [order0, order1, order2] = std::to_array(face.order);
-    const auto [count0, count1, count2] = std::to_array(face.cv_count);
-    const auto corners = std::bit_cast<std::array<ON_3dPoint, std::extent_v<decltype(face.box_corners)>>>(face.box_corners);
-    int cv_capacity{static_cast<int>(sizeof(ON_3dPoint) / sizeof(double))};
-    if (ckd_mul(&cv_capacity, cv_capacity, count0) || ckd_mul(&cv_capacity, cv_capacity, count1) || ckd_mul(&cv_capacity, cv_capacity, count2)) {
-        return std::unexpected{Refusal::Outside};
-    }
-    return require(cage.Create(corners.data(), order0, order1, order2, count0, count1, count2) && std::ranges::equal(cage.m_order, face.order), Refusal::Invalid);
+    return points_of(face.box_corners).and_then([&cage, &face](const std::vector<ON_3dPoint>& corners) -> std::expected<void, Refusal> {
+        const auto [order0, order1, order2] = std::to_array(face.order);
+        const auto [count0, count1, count2] = std::to_array(face.cv_count);
+        int cv_capacity{static_cast<int>(sizeof(ON_3dPoint) / sizeof(double))};
+        if (ckd_mul(&cv_capacity, cv_capacity, count0) || ckd_mul(&cv_capacity, cv_capacity, count1) || ckd_mul(&cv_capacity, cv_capacity, count2)) {
+            return std::unexpected{Refusal::Outside};
+        }
+        return require(cage.Create(corners.data(), order0, order1, order2, count0, count1, count2) && std::ranges::equal(cage.m_order, face.order), Refusal::Invalid);
+    });
 }
 
 template <std::predicate<CRhinoCageObject*> Place>

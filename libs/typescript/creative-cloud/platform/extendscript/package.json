@@ -39,17 +39,20 @@
         "access": "public"
     },
     "dependencies": {
+        "@effect/platform-node": "catalog:",
         "@rasm/object-model": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/vite": "workspace:*",
         "@swc/wasm": "catalog:",
+        "@vscode/debugadapter": "catalog:",
         "acorn": "catalog:",
         "acorn-walk": "catalog:",
         "fast-xml-parser": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",
+        "@vscode/debugprotocol": "catalog:",
         "effect": "catalog:",
         "unplugin-macros": "catalog:",
         "vite": "catalog:"

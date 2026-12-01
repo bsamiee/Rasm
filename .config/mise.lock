@@ -1301,6 +1301,18 @@ url = "https://maven-central.storage-download.googleapis.com/maven2/com/google/e
 checksum = "sha256:061d7c4d4207d4f028809a0db7d6e7c9611530bdc5df38d606306c2cdebeb21c"
 url = "https://maven-central.storage-download.googleapis.com/maven2/com/google/errorprone/error_prone_core/2.53.0/error_prone_core-2.53.0-with-dependencies.jar"
 
+[[tools."http:extendscript-debug"]]
+version = "2.1.0"
+backend = "http:extendscript-debug"
+specifiers = ["latest"]
+
+[tools."http:extendscript-debug".options]
+format = "zip"
+
+[tools."http:extendscript-debug"."platforms.macos-arm64"]
+checksum = "blake3:9fe654be2084b3d5af821a2e265ac9c74be72677267aed571ca46fc69e58ab5f"
+url = "https://adobe.gallery.vsassets.io/_apis/public/gallery/publisher/adobe/extension/extendscript-debug/2.1.0/assetbyname/Microsoft.VisualStudio.Services.VSIXPackage"
+
 [[tools."http:jspecify"]]
 version = "1.0.1"
 backend = "http:jspecify"

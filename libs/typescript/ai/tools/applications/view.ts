@@ -69,7 +69,11 @@ const Render = Context.Reference<(row: Entry, id: string) => Effect.Effect<{ rea
 
 const windows = (state: Instance['state']): (typeof Instance.State.cases.running.Type)['windows'] => Instance.State.matchOrElse(state, { running: Struct.get('windows') }, Array.empty);
 const bounds = (listed: ReturnType<typeof windows>): Record.ReadonlyRecord<string, typeof Element.Frame.Type> => Record.fromIterableWith(listed, ({ number, frame }) => [`${number}`, frame]);
-const captions = (state: Instance['state']) => Record.fromIterableWith(windows(state), ({ number, container, kind = 'window', title }) => [`${number}`, [...(container === undefined ? [`${number}`] : []), ...Outline.caption(kind, container, title)]]);
+const captions = (state: Instance['state']) =>
+    Record.fromIterableWith(windows(state), ({ number, container, kind = 'window', title, frame: [origin] }) => [
+        `${number}`,
+        container === undefined && title === undefined ? ['untitled', ...Outline.caption(kind), 'at', Address.print('region')({ _tag: 'point', value: origin })] : Outline.caption(kind, container, title),
+    ]);
 const front = (state: Instance['state']) => {
     const shown = windows(state).filter((window) => window.presented && window.kind !== 'menu');
     return Option.map(Option.firstSomeOf([Array.findFirst(shown, (window) => window.asking || window.kind === 'window'), Array.head(shown)]), Struct.get('number'));

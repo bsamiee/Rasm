@@ -104,7 +104,6 @@
 
     <ItemGroup Label="Native Library">
         <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode/$(_NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" NxImplicitDependency="$(_NativeLibrary)" />
-        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/debug/$(_NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" Preset="debug" NxImplicitDependency="$(_NativeLibrary)" />
         <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/xcode-asan/$(_NativeMember)lib$(_NativeLibrary).dylib" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" NxImplicitDependency="$(_NativeLibrary)" />
         <BindingHeader Include="$(RepositoryRoot)$(_NativeMember)*/*.h" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$([MSBuild]::NormalizePath('$(RepositoryRoot)', '$(_NativeMember)', '..'))" />
         <BindingRemap Include="Guid" Declaration="RasmRhinoUuid" />
@@ -125,6 +124,7 @@
         <BindingRemap Include="PointStyle;GradientType" Declaration="RasmRhino%(Identity)" Namespace="Rhino.Display" />
         <BindingRemap Include="DisplayPipelineAttributes.LightingSchema" Declaration="RasmRhinoLightingSchema" Namespace="Rhino.Display" />
         <BindingRemap Include="ControlHorizontalAlignment;ControlVerticalAlignment" Declaration="RasmRhino%(Identity)" Namespace="Rhino.UI" />
+        <BindingRemap Include="GumballMode;GumballScaleMode" Declaration="RasmRhino%(Identity)" Namespace="Rhino.UI.Gumball" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Icons">
@@ -142,9 +142,9 @@
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="ReadFaceHeaders" BeforeTargets="ListBindingInputs">
-        <GetFileHash Files="@(BindingHeader)" Algorithm="SHA256">
-            <Output TaskParameter="Items" ItemName="_HashedFaceHeader" />
-        </GetFileHash>
+        <Exec Command="cmake -P &quot;$(RepositoryRoot)$(_NativeMember)digest.cmake&quot;" ConsoleToMSBuild="true" StandardOutputImportance="low">
+            <Output TaskParameter="ConsoleOutput" PropertyName="_FaceDigest" />
+        </Exec>
         <ReadLinesFromFile File="%(BindingHeader.Identity)">
             <Output TaskParameter="Lines" ItemName="_FaceLine" />
         </ReadLinesFromFile>
@@ -152,10 +152,7 @@
             <_FaceMask Include="$([System.Text.RegularExpressions.Regex]::Match('%(_FaceLine.Identity)', '(?&lt;=^typedef uint32_t )RasmRhino\w+(?=Flags\b)'))" />
             <BindingRemap Include="@(_FaceMask->'%(Identity)FlagBits')" Declaration="%(_FaceMask.Identity)Flags" Attribute="System.Flags" />
         </ItemGroup>
-        <PropertyGroup>
-            <_FaceDigest>@(_HashedFaceHeader->Metadata('FileHash')->Substring(0, 16)->'0x%(Identity)UL', ' ^ ')</_FaceDigest>
-        </PropertyGroup>
-        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.FaceDigest.g.cs" Lines="namespace $(RootNamespace)%3B;internal static partial class NativeMethods { public const ulong FaceDigest = $(_FaceDigest)%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <WriteLinesToFile File="$(IntermediateOutputPath)NativeMethods.FaceDigest.g.cs" Lines="namespace $(RootNamespace)%3B;internal static partial class NativeMethods { public const ulong FaceDigest = 0x$(_FaceDigest)UL%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
             <Compile Include="$(IntermediateOutputPath)NativeMethods.FaceDigest.g.cs" />
             <FileWrites Include="$(IntermediateOutputPath)NativeMethods.FaceDigest.g.cs" />
