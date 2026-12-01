@@ -190,11 +190,11 @@ private:
     static constexpr auto ends(EConduitNotifiers notification) noexcept -> bool {
         switch (notification) {
         case CN_PIPELINEDELETED:
-        case CN_PIPELINECLOSED:
             return true;
         case CN_PIPELINEADDED:
         case CN_PIPELINECLONED:
         case CN_PIPELINEOPENED:
+        case CN_PIPELINECLOSED:
         case CN_FRAMESIZECHANGED:
         case CN_PROJECTIONCHANGED:
         case CN_NESTEDPIPELINE_OPENED:
