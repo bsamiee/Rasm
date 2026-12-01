@@ -44,15 +44,9 @@ internal abstract partial record LutInput {
     }
 }
 
-internal sealed record LutLook(Option<string> Lut, LutInput Input) : IPixelStage<LutLook> {
-    private static readonly Func<(string Path, DateTime Written), Fin<ColorTransform>> Tables =
-        memoUnsafe(static ((string Path, DateTime Written) source) => LutFormat.Read(source.Path).RunSafe());
-
-    public static LutLook Default { get; } = new(None, LutInput.Encoded.Default);
-
-    public static Fin<Option<PixelPass>> Pass(LutLook state, PixelPass input, PassContext context) =>
-        state.Lut.Traverse(path =>
-            from written in Try.lift(() => File.GetLastWriteTimeUtc(path)).Run()
-            from table in Tables((path, written))
-            select (PixelPass)new PixelPass.Point(input, state.Input.Space.Around(new ColorEncoding(context.Working, context.Signal), table))).As();
+internal sealed record LutLook(Option<string> Lut, LutInput Input) {
+    public static EffectRow<LutLook> Row() => new LatestFile<ColorTransform>(LutFormat.Read) switch {
+        var tables => new(new LutLook(None, LutInput.Encoded.Default), (state, input, context) => state.Lut.Traverse(path =>
+            tables.Read(path).RunSafe().Map(PixelPass (table) => new PixelPass.Point(input, state.Input.Space.Around(new ColorEncoding(context.Working, context.Signal), table)))).As()),
+    };
 }
