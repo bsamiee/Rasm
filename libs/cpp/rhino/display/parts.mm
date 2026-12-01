@@ -896,14 +896,15 @@ auto digest_of(const List& list, const Evaluation& evaluation, std::optional<Clo
 }
 
 auto animating_of(const List& list, const Evaluation& evaluation, Clock::time_point now) -> bool {
-    return std::ranges::any_of(list.values, [now](const Value& value) { return running(value.transition, value.changed, now); })
-           || std::ranges::any_of(every(list.rows.parts.size()), [&](std::uint32_t part) {
-                  const RasmRhinoStyle& row = style_of(list, evaluation, list.rows.parts[part].style);
-                  const Placement& placement = evaluation.placements[part];
-                  const Change& change = list.changes[part];
-                  return running(surface_of(row, change.to).transition, change.at, now) || (placement.shown > 0.0 && placement.shown < 1.0)
-                         || running(surface_of(row, placement.state).transition, latest_of(list, part), now);
-              });
+    const double longest = std::ranges::fold_left(list.rows.styles | std::views::transform(&RasmRhinoStyle::states) | std::views::join, 0.0, [](double held, const RasmRhinoSurface& surface) {
+        return std::max(held, surface.transition.seconds);
+    });
+    const Clock::time_point changed = std::ranges::fold_left(list.values | std::views::transform(&Value::changed), Clock::time_point{}, std::ranges::max);
+    const Clock::time_point last = std::ranges::fold_left(list.changes | std::views::transform(&Change::at), changed, std::ranges::max);
+    return elapsed_of(last, now) < longest
+           || std::ranges::any_of(
+               list.values, [now](const Value& value) { return running(value.transition, value.changed, now); })
+           || std::ranges::any_of(evaluation.placements, [](const Placement& placement) { return placement.shown > 0.0 && placement.shown < 1.0; });
 }
 
 auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_point now) -> void {
