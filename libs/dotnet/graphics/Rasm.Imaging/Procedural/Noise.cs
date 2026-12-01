@@ -113,7 +113,7 @@ public abstract partial record ProceduralField {
 
     public sealed record Tiled(PixelPass Tile, Option<HashSeed> Seed) : ProceduralField;
 
-    public sealed record Spectral(double Exponent, double Scale, double Coverage, HashSeed Seed) : ProceduralField;
+    public sealed record Spectral(double Exponent, double Scale, double Density, HashSeed Seed) : ProceduralField;
 
     public sealed record Coverage(DistanceField Field, Matrix3x2 Frame, float Growth, float Band) : ProceduralField;
 
