@@ -19,8 +19,6 @@ using Rhino.Commands;
 using Rhino.Render;
 using Thinktecture.Text.Json.Serialization;
 
-[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-
 namespace Darkroom.Queue;
 
 // --- [MODELS] --------------------------------------------------------------------------

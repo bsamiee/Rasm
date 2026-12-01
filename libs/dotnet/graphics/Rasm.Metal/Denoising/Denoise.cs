@@ -9,8 +9,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Encoding;
 using Rasm.Metal.PerformanceShaders;
 
-[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory)]
-
 namespace Rasm.Metal.Denoising;
 
 // --- [MODELS] --------------------------------------------------------------------------

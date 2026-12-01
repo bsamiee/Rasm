@@ -19,6 +19,7 @@ dotnet_diagnostic.CA1716.severity = none # Cross-language keyword checks target 
 dotnet_diagnostic.CA1720.severity = none # `Int` and `Object` name host value kinds
 dotnet_diagnostic.CA1724.severity = none # Keep domain type names that coincide with dependency namespaces
 dotnet_diagnostic.CA2225.severity = none # Operators of expression records state their operation, a named alternate restates it
+dotnet_diagnostic.CA5392.severity = none # Native libraries ship beside their assembly, which the default DllImport probe reads
 
 # --- [OPTIONS]
 
