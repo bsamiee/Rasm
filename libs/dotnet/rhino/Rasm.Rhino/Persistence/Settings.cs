@@ -54,7 +54,7 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     public IO<Option<PersistentSettings>> Existing =>
         IO.lift(() => Root.Settings.Map(root => Path.Fold(Some(root), static (held, key) =>
-            held.Filter(parent => parent.ChildKeys.Contains(key)).Map(parent => parent.GetChild(key)))));
+            held.Bind(parent => Conversions.Present(parent.TryGetChild(key, out PersistentSettings child), child)))));
 
     public IO<PersistentSettings> Created =>
         IO.lift(() => Root.Settings.Map(root => Path.Fold(root, static (parent, key) => parent.AddChild(key))));
@@ -119,7 +119,7 @@ internal sealed class PersistentSettingsConfigurationProvider(Func<PersistentSet
         SettingsNode.Names(settings) switch {
             var (children, values) =>
                 values.Choose(key => SettingOverloads<string>.Read(settings, key).Map(value => KeyValuePair.Create(ConfigurationPath.Combine(path.Add(key)), (string?)value)))
-                + children.Bind(key => Rows(settings.GetChild(key), path.Add(key))),
+                + children.Choose(key => Conversions.Present(settings.TryGetChild(key, out PersistentSettings child), (Key: key, Child: child))).Bind(row => Rows(row.Child, path.Add(row.Key))),
         };
 }
 
