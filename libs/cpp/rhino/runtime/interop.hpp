@@ -8,10 +8,12 @@
 #include <expected>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <ranges>
 #include <span>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "rhino/runtime/decoding.hpp"
@@ -110,6 +112,15 @@ auto check(const Geometry& geometry) -> std::expected<Geometry, Refusal> {
 template <std::derived_from<ON_Object> Derived>
 auto cast(const ON_Object& object) -> std::expected<std::reference_wrapper<const Derived>, Refusal> {
     return present(Derived::Cast(&object), Refusal::Mismatched);
+}
+
+inline auto adopt(std::unique_ptr<ON_Geometry> geometry) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
+    return geometry == nullptr ? std::unexpected{Refusal::Declined} : std::expected<std::unique_ptr<ON_Geometry>, Refusal>{std::move(geometry)};
+}
+
+template <std::derived_from<ON_Geometry> Geometry, std::predicate<Geometry&> Modify>
+auto modify(std::unique_ptr<Geometry> geometry, Modify modification) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
+    return geometry != nullptr && std::invoke(modification, *geometry) ? std::expected<std::unique_ptr<ON_Geometry>, Refusal>{std::move(geometry)} : std::unexpected{Refusal::Declined};
 }
 
 inline auto point_of(const RasmRhinoPoint& face) -> std::expected<ON_3dPoint, Refusal> { return check(std::bit_cast<ON_3dPoint>(face)); }

@@ -7,7 +7,6 @@
 #include <utility>
 
 #include "rhino/modeling/modeling.h"
-#include "rhino/modeling/state.hpp"
 #include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/interop.hpp"
 #include "rhino/runtime/status.hpp"
