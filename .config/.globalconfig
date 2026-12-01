@@ -62,6 +62,7 @@ dotnet_diagnostic.RMG096.severity = error
 
 # --- [SEVERITY]
 
+dotnet_diagnostic.MA0007.severity = none # Measures a `with` expression from its receiver, so a one-line initializer after a multi-line receiver takes a comma
 dotnet_diagnostic.MA0018.severity = none # `CA1000` supersedes the deprecated rule
 dotnet_diagnostic.MA0038.severity = none # `CA1822` supersedes the deprecated rule
 dotnet_diagnostic.MA0045.severity = none # Roslyn and Rhino require synchronous callbacks. `MA0042` checks blocking calls in async methods
