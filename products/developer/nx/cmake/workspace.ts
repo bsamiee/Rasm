@@ -207,7 +207,7 @@ const resolved = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
         Array.findLast(chain(configure), ({ binaryDir }) => Option.fromUndefinedOr(binaryDir)).pipe(
             Option.map(macros(configure, source)),
             Option.getOrElse(() => '.'),
-            (at) => normalizePath(relative(workspaceRoot, resolve(source, at))) || '.',
+            (at) => ({ tree: normalizePath(relative(workspaceRoot, resolve(source, at))) || '.', expanded: at.search(MACRO) === -1 }),
         );
     const variables = (configure: string) => INHERITED.combineAll(chain(configure).map(({ cacheVariables = {} }) => cacheVariables));
     const toolchain = (configure: string) =>
@@ -233,7 +233,7 @@ const resolved = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
                             build: stepped(steps, 'build'),
                             test: stepped(steps, 'test'),
                             after: followed(steps),
-                            tree: rooted(configure),
+                            ...rooted(configure),
                             name,
                             configure,
                             tidy: launchers(configure),
@@ -279,14 +279,20 @@ const resolved = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
         inputs.filter((file) => posix.basename(file) === REGISTRY.manifest).map((manifest) => ({ folder: posix.dirname(manifest), inputs: [manifest, posix.join(posix.dirname(manifest), REGISTRY.configuration)].filter((at) => matched.has(at)) })),
         ({ folder }) => owner(folder),
     );
-    const members = placed.map(({ name, folder, args }) => ({
+    const indexed = new Map(placed.map(({ folder }, index) => [folder, index] as const));
+    const linking = Graph.fromSnapshot({
+        type: 'directed',
+        nodes: placed.map(({ folder }, index) => ({ index, data: (required.get(folder) ?? []).map(({ value }) => value) })),
+        edges: placed.flatMap(({ folder }, from) => Array.filterMap(linked.get(folder) ?? [], ({ root: to }) => Result.fromNullishOr(indexed.get(to), Function.constVoid)).map((target) => ({ source: from, target }))).map((edge, index) => ({ ...edge, index, data: undefined })),
+    });
+    const members = placed.map(({ name, folder, args }, index) => ({
         name,
         root: folder,
         build: posix.relative(root, folder),
         compiled: folder !== root && !args.some(({ value }) => value === 'NONE'),
         packaged: args.some(({ value }) => value === 'VERSION'),
         links: Array.dedupe((linked.get(folder) ?? []).map(({ root: to, file }) => ({ root: to, file }))),
-        requires: new Set((required.get(folder) ?? []).map(({ value }) => value)),
+        requires: new Set(linking.pipe(Graph.dfs({ start: [index] }), Graph.values, Array.fromIterable).flat()),
         registries: registries.get(folder) ?? [],
     }));
     return { root, workflows, packages, members, inputs, identifier: normalizePath(relative(workspaceRoot, IDENTIFIER)) };

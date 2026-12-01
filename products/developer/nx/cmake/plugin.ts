@@ -1,11 +1,10 @@
 import { posix } from 'node:path';
 import { type CreateNodes, type CreateNodesContext, createNodesFromFiles, DependencyType, type RawProjectGraphDependency } from '@nx/devkit';
-import { combineGlobPatterns, getNamedInputs, globWithWorkspaceContext } from '@nx/devkit/internal';
+import { combineGlobPatterns, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { type Anchor, anchored, inferring, linking, manifested } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Function, Record, Schema } from 'effect';
-import plugin from '#/package.json' with { type: 'json' };
-import { memberInputs, memberTargets } from '#/targets';
+import { memberProject } from '#/targets';
 import { MANIFEST, PRESETS, REGISTRY, resolved, type Tree } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -35,20 +34,8 @@ const inferred = Effect.fnUntraced(function* (context: CreateNodesContext, ancho
                     onNonEmpty: Effect.succeed,
                 },
             );
-            const head = Array.headNonEmpty(workflows);
             const declared = yield* manifested(context.workspaceRoot, member.root);
-            const targets = memberTargets(tree, member, settings, workflows, declared, anchor);
-            const released = 'pack--cpack' in targets;
-            const tags = [...(released ? ['release'] : []), ...head.confined.map((platform) => `os:${platform}`)];
-            return {
-                root: member.root,
-                name: member.name,
-                metadata: { technologies: ['cmake'] },
-                ...(member.compiled && { namedInputs: { default: memberInputs(tree, member, head, getNamedInputs(member.root, context)['default']) } }),
-                ...(Array.isReadonlyArrayNonEmpty(tags) && { tags }),
-                ...(released && { release: { version: { versionActions: `${plugin.name}/release/version-actions` } } }),
-                targets,
-            };
+            return { root: member.root, name: member.name, metadata: { technologies: ['cmake'] }, ...memberProject(tree, member, settings, workflows, declared, context, anchor) };
         }),
     );
     return { projects: Record.fromIterableBy(projects, ({ root }) => root) };
