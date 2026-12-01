@@ -856,7 +856,8 @@ auto fresh(const Rows& rows, unsigned int viewport) -> Evaluation {
 auto held(List& list, unsigned int viewport) -> Evaluation& {
     const auto found = std::ranges::find(list.evaluations, viewport, &Evaluation::viewport);
     Evaluation& evaluation = found == list.evaluations.end() ? list.evaluations.emplace_back(fresh(list.rows, viewport)) : *found;
-    const bool sized = evaluation.placements.size() == list.rows.parts.size() && evaluation.results.size() == list.rows.operations.size() && evaluation.marks.size() == list.rows.primitives.size();
+    const bool sized = evaluation.placements.size() == list.rows.parts.size() && evaluation.results.size() == list.rows.operations.size() && evaluation.marks.size() == list.rows.primitives.size()
+                       && evaluation.stack.size() >= list.rows.stack;
     return sized ? evaluation : (evaluation = fresh(list.rows, viewport));
 }
 
