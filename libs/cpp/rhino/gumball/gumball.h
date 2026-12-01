@@ -112,7 +112,7 @@ typedef struct RasmRhinoGumballDrag {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 __attribute__((nothrow)) RasmRhinoStatus
-rasm_rhino_gumball_frame_of(uint32_t document, const RasmRhinoUuid* _Nullable objects, size_t object_count, const RasmRhinoPlane* _Nullable plane, RasmRhinoGumballFrame* _Nonnull frame);
+rasm_rhino_gumball_frame_read(uint32_t document, const RasmRhinoUuid* _Nullable objects, size_t object_count, const RasmRhinoPlane* _Nullable plane, RasmRhinoGumballFrame* _Nonnull frame);
 
 __attribute__((nothrow)) RasmRhinoStatus
 rasm_rhino_gumball_drag(uint32_t document, const RasmRhinoGumballAppearance* _Nonnull appearance, const RasmRhinoUuid* _Nullable objects, size_t object_count, RasmRhinoGumballDrag* _Nonnull drag);

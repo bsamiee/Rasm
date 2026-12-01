@@ -318,7 +318,7 @@ public static class Gizmos {
             Guid[] ids = [.. objects];
             Plane stated = plane.IfNone(Plane.Unset);
             fixed (Guid* id = ids)
-                return NativeMethods.rasm_rhino_gumball_frame_of(doc.RuntimeSerialNumber, id, (nuint)ids.Length, plane.IsSome ? &stated : null, framed);
+                return NativeMethods.rasm_rhino_gumball_frame_read(doc.RuntimeSerialNumber, id, (nuint)ids.Length, plane.IsSome ? &stated : null, framed);
         }).Map(static framed => Raised(framed));
 
     private static Part Reach(Parameter<Plane> frame, Primitive shape, Motion moved, uint series, (float Low, float High) fade) =>
