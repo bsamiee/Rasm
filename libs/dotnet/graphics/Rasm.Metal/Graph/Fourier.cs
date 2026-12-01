@@ -191,11 +191,15 @@ internal static class Fourier {
     // --- [TENSORS]
 
     extension(MPSGraph graph) {
-        internal MPSGraphTensor Spectrum(MPSGraphTensor real) =>
-            graph.RealToHermiteanFft(real, [1, 2], new MPSGraphFftDescriptor { Inverse = false, ScalingMode = MPSGraphFftScalingMode.None }, name: null);
+        internal MPSGraphTensor Spectrum(MPSGraphTensor real) {
+            using MPSGraphFftDescriptor descriptor = new() { Inverse = false, ScalingMode = MPSGraphFftScalingMode.None };
+            return graph.RealToHermiteanFft(real, [1, 2], descriptor, name: null);
+        }
 
-        internal MPSGraphTensor Inverse(MPSGraphTensor spectrum, int width) =>
-            graph.HermiteanToRealFft(spectrum, [1, 2], new MPSGraphFftDescriptor { Inverse = true, ScalingMode = MPSGraphFftScalingMode.Size, RoundToOddHermitean = int.IsOddInteger(width) }, name: null);
+        internal MPSGraphTensor Inverse(MPSGraphTensor spectrum, int width) {
+            using MPSGraphFftDescriptor descriptor = new() { Inverse = true, ScalingMode = MPSGraphFftScalingMode.Size, RoundToOddHermitean = int.IsOddInteger(width) };
+            return graph.HermiteanToRealFft(spectrum, [1, 2], descriptor, name: null);
+        }
 
         internal MPSGraphTensor Filled(MPSGraphTensor image, int rows, int columns, int height, int width) =>
             graph.Pad(image, MPSGraphPaddingMode.Constant, [0, 0, 0, 0], [0, height - rows, width - columns, 0], 0d, name: null);

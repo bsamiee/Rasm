@@ -123,12 +123,15 @@ internal sealed class Programs(IMTLDevice device) {
 
     private static MTLLinkedFunctions Linked(IMTLFunction run) {
         MTLLinkedFunctions linked = MTLLinkedFunctions.Create();
-        linked.PrivateFunctions = [run];
+        linked.PrivateFunctions = new IMTLFunction[] { run };
         return linked;
     }
 
     private static MTLFunctionStitchingGraph Graph(Seq<string> functions) {
-        (MTLFunctionStitchingInputNode color, MTLFunctionStitchingInputNode position, MTLFunctionStitchingInputNode extent, MTLFunctionStitchingInputNode first) = (new(0), new(1), new(2), new(3));
+        using MTLFunctionStitchingInputNode color = new(0);
+        using MTLFunctionStitchingInputNode position = new(1);
+        using MTLFunctionStitchingInputNode extent = new(2);
+        using MTLFunctionStitchingInputNode first = new(3);
         Seq<MTLFunctionStitchingFunctionNode> nodes = functions.Fold(
             (Nodes: Seq<MTLFunctionStitchingFunctionNode>(), Color: (IMTLFunctionStitchingNode)color, Step: (IMTLFunctionStitchingNode)first),
             (state, name) => (state.Nodes.IsEmpty ? state.Step : new MTLFunctionStitchingFunctionNode(StepFunction, [state.Step], [])) switch {

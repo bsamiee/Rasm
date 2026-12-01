@@ -60,31 +60,34 @@ internal sealed class Executables(IMTLDevice device) {
     // --- [CACHE]
 
     internal Fin<Executable> Cached(GraphOperation operation) {
-        OperationKey key = new(operation);
-        lock (gate) {
-            if (cache.ObjectForKey(key) is Executable held) {
-                key.Dispose();
-                return held;
+        OperationKey? key = new(operation);
+        try {
+            lock (gate) {
+                if (cache.ObjectForKey(key) is Executable held)
+                    return held;
+                Fin<Executable> compiled = Compile(operation);
+                if (compiled is Fin<Executable>.Succ { Value: var made }) {
+                    cache.SetObjectForKey(made, key);
+                    key = null;
+                }
+                return compiled;
             }
-            Fin<Executable> compiled = Compile(operation);
-            compiled.IfSucc(made => cache.SetObjectForKey(made, key));
-            compiled.IfFail(_ => key.Dispose());
-            return compiled;
+        } finally {
+            key?.Dispose();
         }
     }
+
 
     // --- [COMPILATION]
 
     private Fin<Executable> Compile(GraphOperation operation) {
-        MPSGraph graph = MPSGraph.Create();
+        using MPSGraph graph = MPSGraph.Create();
         Seq<MPSGraphTensor> feeds = operation.Feeds.Map(feed => graph.Placeholder(feed.Shape, MPSDataType.Float32, name: null)).Strict();
         Seq<MPSGraphTensor> targets = operation.Build(graph, feeds).Strict();
-        MPSGraphExecutable compiled = graph.Compile(
-            MPSGraphDevice.Create(device),
-            new NSDictionary<MPSGraphTensor, MPSGraphShapedType>([.. feeds], [.. operation.Feeds.Map(static feed => new MPSGraphShapedType(feed.Shape, MPSDataType.Float32))]),
-            [.. targets],
-            targetOperations: null,
-            new MPSGraphCompilationDescriptor { OptimizationLevel = MPSGraphOptimization.Level0, WaitForCompilationCompletion = true });
+        using MPSGraphDevice target = MPSGraphDevice.Create(device);
+        using NSDictionary<MPSGraphTensor, MPSGraphShapedType> shapes = new([.. feeds], [.. operation.Feeds.Map(static feed => new MPSGraphShapedType(feed.Shape, MPSDataType.Float32))]);
+        using MPSGraphCompilationDescriptor descriptor = new() { OptimizationLevel = MPSGraphOptimization.Level0, WaitForCompilationCompletion = true };
+        MPSGraphExecutable compiled = graph.Compile(target, shapes, [.. targets], targetOperations: null, descriptor);
         return (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
             .Apply((inputs, outputs) => new Executable(compiled, inputs, outputs)).As()
             .ToFin(Fault.Of(MetalReason.Refused, operation));
