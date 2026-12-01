@@ -135,11 +135,6 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
 
     // --- [STATE]
 
-    private static readonly Measure<(double First, double Second)> Cell =
-        Measures.Number(new NumberRange(0d, double.MaxValue), new ValueFormat.Number()) switch {
-            var side => side.Zip(side),
-        };
-
     private readonly List<CommonObject> retired = [];
     private Lowering lowering = new();
     private RasmRhinoDisplayList header;
@@ -169,33 +164,6 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
     private sealed record Crossing(CommonObject Held, nint Pointer, Option<uint> Crc, bool Owned) {
         public bool Keeps(Crossing prior) => ReferenceEquals(Held, prior.Held) && (Owned || (Crc.IsSome && Crc == prior.Crc));
     }
-
-    // --- [TABLES]
-
-    private static readonly Seq<(ModifierKey Modifier, uint Mask)> Modifiers = [
-        (ModifierKey.MacCommand, (uint)NSEventModifierMask.CommandKeyMask),
-        (ModifierKey.Shift, (uint)NSEventModifierMask.ShiftKeyMask),
-        (ModifierKey.Alt, (uint)NSEventModifierMask.AlternateKeyMask),
-        (ModifierKey.MacControl, (uint)NSEventModifierMask.ControlKeyMask),
-    ];
-
-    private static readonly Seq<(Func<DragPermits, bool> Holds, RasmRhinoDragFlagBits Flag)> Permissions = [
-        (static held => held.ObjectSnap, RasmRhinoDragFlagBits.ObjectSnap),
-        (static held => held.Ortho, RasmRhinoDragFlagBits.Ortho),
-        (static held => held.TrackingLine, RasmRhinoDragFlagBits.TrackingLine),
-        (static held => held.From, RasmRhinoDragFlagBits.From),
-        (static held => held.Tab, RasmRhinoDragFlagBits.Tab),
-        (static held => held.CurveMarks, RasmRhinoDragFlagBits.CurveMarks),
-        (static held => held.OffObject, RasmRhinoDragFlagBits.OffObject),
-    ];
-
-    private static readonly Seq<(Func<Primitive.Ruler, bool> Holds, RasmRhinoRulerFlagBits Flag)> Markings = [
-        (static held => held.Labeled, RasmRhinoRulerFlagBits.Labels),
-        (static held => held.Turned, RasmRhinoRulerFlagBits.Turned),
-        (static held => held.Snaps, RasmRhinoRulerFlagBits.Snaps),
-    ];
-
-    private static uint Masked(ModifierKey modifier) => Modifiers.Fold(0u, (mask, row) => modifier.HasFlag(row.Modifier) ? mask | row.Mask : mask);
 
     // --- [LOWERING]
 
@@ -259,7 +227,21 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
         return 0u;
     }
 
+    private static readonly Seq<(ModifierKey Modifier, uint Mask)> Modifiers = [
+        (ModifierKey.MacCommand, (uint)NSEventModifierMask.CommandKeyMask),
+        (ModifierKey.Shift, (uint)NSEventModifierMask.ShiftKeyMask),
+        (ModifierKey.Alt, (uint)NSEventModifierMask.AlternateKeyMask),
+        (ModifierKey.MacControl, (uint)NSEventModifierMask.ControlKeyMask),
+    ];
+
+    private static uint Masked(ModifierKey modifier) => Modifiers.Fold(0u, (mask, row) => modifier.HasFlag(row.Modifier) ? mask | row.Mask : mask);
+
     // --- [LAYING]
+
+    private static readonly Measure<(double First, double Second)> Cell =
+        Measures.Number(new NumberRange(0d, double.MaxValue), new ValueFormat.Number()) switch {
+            var side => side.Zip(side),
+        };
 
     private void Lay(Widget widget, WidgetSheet chain, WidgetSheet over, bool panel) {
         WidgetSheet sheet = chain.Combine(over);
@@ -498,6 +480,16 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
 
     // --- [DRAGS]
 
+    private static readonly Seq<(Func<DragPermits, bool> Holds, RasmRhinoDragFlagBits Flag)> Permissions = [
+        (static held => held.ObjectSnap, RasmRhinoDragFlagBits.ObjectSnap),
+        (static held => held.Ortho, RasmRhinoDragFlagBits.Ortho),
+        (static held => held.TrackingLine, RasmRhinoDragFlagBits.TrackingLine),
+        (static held => held.From, RasmRhinoDragFlagBits.From),
+        (static held => held.Tab, RasmRhinoDragFlagBits.Tab),
+        (static held => held.CurveMarks, RasmRhinoDragFlagBits.CurveMarks),
+        (static held => held.OffObject, RasmRhinoDragFlagBits.OffObject),
+    ];
+
     private RasmRhinoDrag Lowered(Drag drag) =>
         new() {
             constraint = drag.Constraint.Map(Lowered).IfNone(new RasmRhinoConstraint { kind = RasmRhinoConstraintKind.None }),
@@ -541,6 +533,12 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             onVirtualPlane: static (_, held) => new RasmRhinoConstraint { kind = RasmRhinoConstraintKind.VirtualPlane, data = new() { plane = held.Plane } });
 
     // --- [PRIMITIVES]
+
+    private static readonly Seq<(Func<Primitive.Ruler, bool> Holds, RasmRhinoRulerFlagBits Flag)> Markings = [
+        (static held => held.Labeled, RasmRhinoRulerFlagBits.Labels),
+        (static held => held.Turned, RasmRhinoRulerFlagBits.Turned),
+        (static held => held.Snaps, RasmRhinoRulerFlagBits.Snaps),
+    ];
 
     private RasmRhinoPrimitive Lowered(Primitive primitive, uint label, Unicolour on, Backdrop backdrop) =>
         primitive.Switch(
