@@ -16,7 +16,6 @@
 #include "rhino/runtime/session.hpp"
 #include "rhino/runtime/status.hpp"
 #include "rhino/ui/state.hpp"
-#include "rhino/ui/ui.h"
 #include "rhino/widgets/state.hpp"
 #include "rhino/widgets/widgets.h"
 
@@ -50,7 +49,6 @@ constexpr auto endings = std::to_array<Ending>({
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(display::release(*session.display, handle)); },
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(session.input->release(handle)); },
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return status_of(session.events->release(handle)); },
-    [](RasmRhinoSession& session, RasmRhinoHandle handle) { return rasm_rhino_ui_object_remove(&session, {.handle = handle}); },
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return rasm_rhino_widgets_delete(&session, {.handle = handle}); },
     [](RasmRhinoSession& session, RasmRhinoHandle handle) { return rasm_rhino_widgets_phantom_object_delete(&session, {.handle = handle}); },
 });
