@@ -41,6 +41,6 @@ else()
     set(CMAKE_CXX_STANDARD_LIBRARIES_INIT "-nostdlib++ \"${CMAKE_SYSROOT}/lib64/libc++.a\" \"${CMAKE_SYSROOT}/lib64/libc++abi.a\"")
 endif()
 
-# --- [COMMON_SETTINGS]
+# --- [CLANG_SETTINGS]
 
-include("${CMAKE_CURRENT_LIST_DIR}/../toolchain.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/clang.cmake")

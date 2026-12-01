@@ -8,7 +8,7 @@ Root `CMakeLists.txt` adds every package and suite to one tree:
 - Root adds each outermost `CMakeLists.txt` under `libs/cpp/*` and `libs/cpp/*/*`, and leaves a nested one for its member to add or configure apart
 - Suites under `tests/libs/cpp/*` and `tests/libs/cpp/*/*` follow the members, with testing enabled in every preset
 - `CMAKE_MODULE_PATH` holds `.config/cmake` and `tests/support/cpp`, and `CMAKE_PROJECT_INCLUDE` runs `package.cmake` after each `project()`
-- `CMAKE_PREFIX_PATH` holds `.config/cmake`, where `find_package` reads the config package of an SDK no vcpkg port provides
+- `CMAKE_PREFIX_PATH` holds `.config/cmake`, where `find_package` reads folder `rhino_sdk_cpp/`, the config package of an SDK no vcpkg port provides
 - Header file sets take base directory `libs/cpp`, so an include names its file's path there, in the tree and installed alike (`"rhino/runtime/runtime.h"`)
 - Include folder `libs/cpp` also serves packages a target links no library of, which the link refuses
 - `CMAKE_COMPILE_WARNING_AS_ERROR` fails each build on any warning, and `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a link item naming no target
@@ -17,8 +17,12 @@ Root `CMakeLists.txt` adds every package and suite to one tree:
 - List files naming a disabled package in a `REQUIRED` call select no feature, as their member returns before `project()`
 - Root configure depends on `.config/cmake/triplets/llvm.cmake`, which the `xcode` and `unreal` triplets include
 - Root configure depends on each file under `.config/cmake/ports`, which vcpkg reads outside CMake, so a port edit reaches each tree's Nx inputs
-- Triplet `xcode` holds a block per port that departs from it: `oidn` builds dynamic, with its CPU device off, its Metal device on, and library name `rasm-oidn` unversioned, so `librasm-oidn.dylib`, `librasm-oidn_core.dylib`, and `librasm-oidn_device_metal.dylib` take install names no Rhino image holds
-- `OIDN_API_NAMESPACE` stays unset, as ClangSharp writes a namespaced function's Mach-O symbol (`__ZN...`) as its entry point and .NET resolves it through `dlsym`, which takes the name without that leading underscore, and Rhino's own OIDN images define no weak symbol, so each image binds its `oidn` symbols by install name
+- Triplet `xcode` holds a block per port that departs from it, and `oidn` builds dynamic with its CPU device off and its Metal device on
+- `oidn` takes library name `rasm-oidn` unversioned, so its dylibs take install names no Rhino image holds
+- `oidn` installs `librasm-oidn.dylib`, `librasm-oidn_core.dylib`, and `librasm-oidn_device_metal.dylib`
+- `OIDN_API_NAMESPACE` stays unset, as ClangSharp writes a namespaced function's Mach-O symbol (`__ZN...`) as its entry point
+- .NET resolves that entry point through `dlsym`, which takes the name without its leading underscore
+- Rhino's own OIDN images define no weak symbol, so each image binds its `oidn` symbols by install name
 - Rules reach C++ through compiler warnings and clang-tidy alone, as ast-grep fails on C++26 forms and on Objective-C++
 
 Packages sit in one folder per vendor or field:
@@ -33,7 +37,8 @@ tests/libs/cpp/
 ```
 
 - Vendor packages are their vendor folder, as one SDK states every concept they hold, and `libs/cpp/rhino` is `rasm-rhino`
-- `libs/cpp/oidn` is `rasm-oidn`, a member holding one `find_package(OpenImageDenoise CONFIG REQUIRED)` and no target, so it selects feature `openimagedenoise` and gives Nx the project whose build installs the port, which `Rasm.Metal` names as its native assets' implicit dependency
+- `libs/cpp/oidn` is `rasm-oidn`, holding one `find_package(OpenImageDenoise CONFIG REQUIRED)` and no target, so it selects feature `openimagedenoise`
+- `rasm-oidn` gives Nx the project whose build installs the port, which `Rasm.Metal` names as its native assets' implicit dependency
 - Packages hold no template folder, `PLACEMENT.txt`, or `.gitkeep`, and a vendor folder keeps `.gitkeep` until its first file
 - Vendor packages link field packages, and no field package links a vendor's
 
@@ -45,8 +50,9 @@ tests/libs/cpp/
 - `dependencies` stays empty, as vcpkg builds a port there on every configure of every family
 - `HWY_DYNAMIC_DISPATCH` indexes its target table in the calling unit, so a dispatch call sits inside its package's `unsafe_buffer_usage` region
 - `vcpkg-configuration` names `.config/cmake/triplets` as the overlay triplets and `.config/cmake/ports` as the overlay ports, and hk step `vcpkg` formats the file through `vcpkg format-manifest`
-- Overlay port `oidn` builds Open Image Denoise from its release source archive, which holds the trained weights its tag archive leaves out, as vcpkg's registry holds no `oidn` port
-- Preset `tree` stages ports under `.cache/vcpkg/<preset>`, as each C++ task configures its preset first and tasks of several presets run at once
+- Overlay port `oidn` builds Open Image Denoise, as vcpkg's registry holds no `oidn` port
+- `oidn` builds from the release source archive, which holds the trained weights its tag archive leaves out
+- Preset `tree` stages ports under `.cache/vcpkg/<preset>`, as each C++ task configures its preset first and tasks of different presets run at once
 
 ## [02]-[FAMILIES]
 
@@ -70,7 +76,8 @@ Each family builds what its toolchain serves:
 - `xcode` builds portable packages, OS packages, and `libs/cpp/rhino`
 - `unreal` builds the portable packages an Unreal plug-in names in its `.uplugin` `nx.packages`
 - Portable packages build in every family, so they hold members each family's library and standard has, and import no named module
-- `typegen--cmake` configures each available workflow preset and records its tree, graphs read the File API reply of each recorded tree, and a project takes as Nx configuration each workflow holding its `project()` with a target or test (`@rasm/nx-cmake`)
+- `typegen--cmake` configures each available workflow preset and records its tree, and graphs read the File API reply of each recorded tree
+- Projects take as Nx configuration each workflow holding their `project()` with a target or test (`@rasm/nx-cmake`)
 - Workspace data holding no recorded tree (a clone, `nx reset`) lists no C++ project until `nx run-many -t typegen--cmake` runs
 - Every C++ task runs `cmake --preset` first, so a refused configure fails that task alone and graphs keep the last reply
 - Projects holding imported targets alone (`rasm-oidn`) take a `build--cmake` that configures the tree and outputs the libraries vcpkg installed
@@ -82,13 +89,14 @@ Each family builds what its toolchain serves:
 - `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp` and `xcode` clears it, so a member requiring the Rhino SDK builds in `xcode` alone and enters macOS graphs alone
 - `tree` sets `CMAKE_DISABLE_FIND_PACKAGE_OpenImageDenoise` and `xcode` clears it, as for `rhino_sdk_cpp`, so the `oidn` port, which needs ISPC and the Metal toolchain, builds in `xcode` alone
 - `xcode` and `unreal` set `CMAKE_DISABLE_FIND_PACKAGE_Catch2`, so Catch2 suites build in `llvm` alone, and `xcode` runs the consumer test of a package requiring `rhino_sdk_cpp`
-- `xcode` disables Catch2 until Xcode's libc++ accepts a Catch2 comparison of two non-void `std::expected` values, where its `operator==` constraint recurses
+- `xcode` disables Catch2 until Xcode's libc++ accepts Catch2 comparing non-void `std::expected` values, where its `operator==` constraint recurses
 - `xcode-asan` builds `librasm-rhino.dylib` for Rhino's own .NET host and takes no test step, as no suite of `xcode` runs package code
 - `xcode-asan` leaves out `implicit-conversion` and `float-divide-by-zero`, as inline code of SDK headers compiles into the library
 - `tree` sets `CMAKE_CXX_SCAN_FOR_MODULES` off for every family, so named modules build in a target turning `CXX_SCAN_FOR_MODULES` on, in code `llvm` alone builds (suites, fuzz harnesses, tools)
 - `tidy` sets `CMAKE_VERIFY_INTERFACE_HEADER_SETS` and `CMAKE_VERIFY_PRIVATE_HEADER_SETS`, and `package.cmake` adds `<target>_verify_header_sets` to `all`, so `lint` and `xcode-lint` compile each header of a member's file sets alone
 - Interface headers state source property `LANGUAGE` `C`, so verification compiles each as C17 (`CMAKE_C_STANDARD` of `tree`) and units include it as Objective-C++
-- `package.cmake` turns `-Wnullability-extension` off for C and C++ in verification builds alone, as both call the nullability qualifiers of an interface header an extension and suites verify interface headers as C++
+- `package.cmake` turns `-Wnullability-extension` off for C and C++ in verification builds alone
+- C and C++ call the nullability qualifiers of an interface header an extension, and suites verify interface headers as C++
 - `package.cmake` makes each member source depend on the clang-tidy program and `--config-file` its launcher names, so a config or tool change lints every unit again
 - Members take `package.cmake`'s warning set as target options, so a member's CMake names no warning flag
 - `package.cmake` exports the prefix `rasm_` from each shared member, through the version script `exports.map` it writes on Linux
@@ -102,14 +110,17 @@ Each family builds what its toolchain serves:
 Toolchain files decide the compiler and standard library of a family's members, and of the vcpkg ports its triplet builds static and release:
 - `llvm` runs the first `clang++` on `PATH`, mise's LLVM row, and links that release's libc++ privately on macOS and Linux
 - `llvm` compiles Linux builds with `-glldb`, as Clang's Linux default tunes DWARF for GDB and writes a class definition beside its constructor alone
-- `xcode` is `.config/cmake/toolchain.cmake` alone, which gives it Apple clang, the system libc++, and the host architecture, as the deployment target's macOS runs on arm64 alone
+- `xcode` adds `-fexperimental-library` and libc++'s enforced assertion semantic to `clang.cmake`, and links the system libc++
+- `xcode` builds for the host architecture, as the deployment target's macOS runs on arm64 alone
 - `unreal` compiles for the engine at `UNREAL_ENGINE_ROOT` as that engine compiles its modules
-- Each toolchain includes `.config/cmake/toolchain.cmake`, which takes `/usr/bin/clang`, `/usr/bin/clang++`, and `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET` on macOS where its family names no compiler or deployment target, gives Objective-C++ the C++ flags, and includes `hardening.cmake`
-- `toolchain.cmake` records source paths relative to the source tree (`-ffile-prefix-map`, `-ffile-compilation-dir`), so a dSYM binds a checkout path on every machine
-- `toolchain.cmake` adds `-g` to `Release`, and every preset writes debug info
-- `toolchain.cmake` adds `-gkey-instructions`, off in Apple clang, to macOS `Release` and `RelWithDebInfo`, and steps skip interleaved instructions
+- Each toolchain includes `.config/cmake/toolchains/clang.cmake`, which gives Objective-C++ the C++ flags and includes `hardening.cmake`
+- On macOS, `clang.cmake` takes Apple clang (`/usr/bin/clang`, `/usr/bin/clang++`) where its family names no compiler
+- On macOS, `clang.cmake` takes `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET` where its family names no deployment target
+- `clang.cmake` records source paths relative to the source tree (`-ffile-prefix-map`, `-ffile-compilation-dir`), so a dSYM binds a checkout path on every machine
+- `clang.cmake` adds `-g` to `Release`, and every preset writes debug info
+- `clang.cmake` adds `-gkey-instructions`, off in Apple clang, to macOS `Release` and `RelWithDebInfo`, and steps skip interleaved instructions
 - Toolchain files scope scratch names in `block(SCOPE_FOR VARIABLES PROPAGATE <result>)`, and those holding loops set policy version 4.5, as vcpkg includes them under 3.16
-- `.config/cmake/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family, `-ffp-contract=off` among them
+- `.config/cmake/toolchains/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family, `-ffp-contract=off` among them
 - Sanitizer builds take `-fno-omit-frame-pointer` for Linux x86_64's AddressSanitizer unwinder and `-fno-optimize-sibling-calls` for each caller in a report's stack
 - Hardening defines `_MSVC_STL_HARDENING` on Windows, where `llvm` compiles against the MSVC STL, and a libc++ mode on every other host
 - Nx hashes into a project `CMAKE_SYSTEM_ENVIRONMENT_ID` and the toolchains, triplets, and other workspace files its workflows' configures read, as CMake's File API lists them
@@ -118,7 +129,7 @@ Toolchain files decide the compiler and standard library of a family's members, 
 
 ## [04]-[RHINO_SDK]
 
-mise installs the newest `rhino_sdk_cpp` tag through row `http:rhino-sdk-cpp` at `RHINO_SDK_CPP_ROOT`, and config package `.config/cmake/rhino_sdk_cpp-config.cmake` reads it there:
+mise installs the newest `rhino_sdk_cpp` tag through row `http:rhino-sdk-cpp` at `RHINO_SDK_CPP_ROOT`, and config package `.config/cmake/rhino_sdk_cpp/` reads it there:
 - Every search passes `PATHS ENV RHINO_SDK_CPP_ROOT NO_DEFAULT_PATH`, so no other SDK install mixes in
 - `rhino_sdk_cpp-config-version.cmake` reads the version from `Version.h` and accepts a requested version up to it, as Rhino loads plug-ins of its own service release or an older one
 - Both files set policy version 4.5, and the config keeps scratch names in `block()`, as `rasm-rhino` installs both and a consumer's configure runs them
@@ -170,17 +181,22 @@ Interface headers of the package take one form per decision:
 
 - `RasmRhinoStatus` holds `Done`, `Declined`, `Missing`, `Invalid`, `OutOfRange`, `Mismatched`, and `Unsupported`, and `Refusal` and C#'s `RhinoReason` hold every one but `Done` by its name
 - `Declined` states that Rhino refused the operation, or that a handler leaves its event to Rhino's own handling
-- `RasmRhinoSession` owns every concept's state, and `rasm_rhino_open` refuses `Declined` off Rhino's main thread, `Unsupported` unless the interface digest and the SDK release match, and `Invalid` for a nil product id
+- `RasmRhinoSession` owns every concept's state
+- `rasm_rhino_open` refuses `Declined` off Rhino's main thread, `Unsupported` unless interface digest and SDK release match, `Invalid` for a nil product id
 - Interface digests are the first 64 bits of the SHA-256 `digest.cmake` takes over each header's sorted `<sha256>  <path>` line, and both builds run it
 - Renaming an interface header, swapping content between headers, or editing any header changes the digest
 - `RASM_RHINO_INTERFACE_DIGEST` reaches `runtime/library.mm` and each target linking the package, and an edited interface header configures the tree again
 - Class identities derive from the product's plug-in id, so each product's copy of the library registers classes of its own
 - `Registration::ask` takes its registration by value, so every call in flight holds the callback set and `released` runs once, after every call in flight returned
 - `ask` answers `Missing` where its engine's slot went during the call, and an engine reads an event's answer after `Done` alone
-- `rasm_rhino_close` ends every registration, so an engine Rhino destroys later calls nothing, at once on the main thread outside every `ProtectedRegion` and on the next main queue turn elsewhere
-- `Pool` stamps each handle with the serial its session numbers it by at open, so a handle of another pool of the session answers `Mismatched`, and a caller passes a handle only to the session that issued it, as every session numbers its pools from 1
+- `rasm_rhino_close` ends every registration, so an engine Rhino destroys later calls nothing
+- Registrations end at once on the main thread outside every `ProtectedRegion`, and on the next main queue turn elsewhere
+- `Pool` stamps each handle with the serial its session numbers it by at open, so a handle of another pool of the session answers `Mismatched`
+- Callers pass a handle only to the session that issued it, as every session numbers its pools from 1
 - `rasm_rhino_release` asks each concept's ending in `runtime/library.mm` in turn, and the first answer other than `Mismatched` is its own
-- Every pool is read and written on the main thread, and a watcher Rhino calls on another thread posts its event to the main run loop through `CFRunLoopPerformBlock` in the common modes, where the subscription is looked up again
+- Every pool is read and written on the main thread
+- Watchers Rhino calls on another thread post their event to the main run loop through `CFRunLoopPerformBlock` in the common modes
+- Posted events look their subscription up again on the main run loop
 - `elements_of` of `runtime/decoding.hpp` holds the package's `unsafe_buffer_usage` region, and `runtime/interop.hpp` the layout asserts against SDK types
 
 ## [06]-[BINDINGS]
@@ -202,15 +218,20 @@ Target `GenerateBindings` of `.config/ClangSharp.targets` runs ClangSharpPInvoke
 - Section `[NativeMethods.g.cs]` of `.editorconfig` disables CS0649, and `.config/.globalconfig` disables CS8524
 - `BindingRemap` rows bind each aggregate or scalar to the RhinoCommon or `System.Drawing` value type of its layout
 - `ReadInterfaceHeaders` adds a `BindingRemap` row binding each `<Kind>Flags` mask of an interface header to its `FlagBits` enumeration, `Attribute` `System.Flags`
-- Rows name a RhinoCommon type as its namespace's members do (`PickStyle`, `DimensionStyle.ArrowType`), and their `Namespace` metadata reaches `--with-using`, which imports it at the generated file's top level, where `Rhino` names RhinoCommon's namespace and not `Rasm.Rhino`
-- Rows naming a type a global using already imports (`Rhino.Geometry`, `System`) state no namespace, and `System.Drawing` types keep their namespace, as importing it would make `Point` meet `Rhino.Geometry.Point` and `Font` meet `Rhino.DocObjects.Font`, which the font rows name simply
+- Rows name a RhinoCommon type as its namespace's members do (`PickStyle`, `DimensionStyle.ArrowType`)
+- Row `Namespace` metadata reaches `--with-using`, which imports it at the generated file's top level
+- `Rhino` names RhinoCommon's namespace at the generated file's top level, and not `Rasm.Rhino`
+- Rows naming a type a global using already imports (`Rhino.Geometry`, `System`) state no namespace
+- `System.Drawing` types keep their namespace, as importing it would make `Point` meet `Rhino.Geometry.Point` and `Font` meet `Rhino.DocObjects.Font`
+- Font rows name `Rhino.DocObjects.Font` unqualified
 - Projects copying package files copy each `NativeAsset` row of the SDK's runtime identifier and their `NativePreset`, through root `Directory.Build.targets`
 - `NativeAsset` rows with `Preset` metadata hold a build a project takes through property `NativePreset`, and none packs
 - `NativeAsset` rows name their C++ project in `NxImplicitDependency`, and `build--dotnet` builds those of the host's runtime identifier first
 - Builds with `DebugSymbols` copy each native library's dSYM beside it, and `Release` builds and packs take the library alone
 - `librasm-rhino.dylib` sits beside `Rasm.Rhino.dll` in a `.rhp`'s `lib/` and a test project's output, and packs at `runtimes/osx-arm64/native/`
 - `Rasm.Metal.csproj` binds `oidn.h` and `config.h` of the `xcode` tree's installed `oidn` port into `Rasm.Metal.Denoising.NativeMethods`, refusing a build where `nx build rasm-oidn` wrote no header
-- The three `librasm-oidn` libraries are `NativeAsset` rows of the `xcode` and `xcode-asan` trees with implicit dependency `rasm-oidn`, copied beside `Rasm.Metal.dll`, where the core loads the Metal device module from its own folder
+- `librasm-oidn` libraries are `NativeAsset` rows of the `xcode` and `xcode-asan` trees with implicit dependency `rasm-oidn`
+- `librasm-oidn` libraries copy beside `Rasm.Metal.dll`, where the core loads the Metal device module from its own folder
 
 `Rasm.Rhino/Native.cs` holds the managed side of every entry:
 - `NativeSession.Open` passes the product's plug-in id and `NativeMethods.InterfaceDigest` to `rasm_rhino_open`
@@ -222,7 +243,8 @@ Target `GenerateBindings` of `.config/ClangSharp.targets` runs ClangSharpPInvoke
 - `Native.Acquire` holds each engine as a scoped resource whose release calls `rasm_rhino_release` on its issuing session, taking `Missing` as an engine Rhino destroyed
 - `Native.Register` passes its context to a registering entry and holds the engine through `Native.Acquire`
 - `Native.Dispatch` and `Native.Released` each run in one `Session.Run`, and `Dispatch` answers `Declined` where its handler fails
-- Registration contexts end through one rule, disposing an `IDisposable` target and then freeing the handle: in `Native.Released` after the last call, and in `Native.Register` where the registering entry answers other than `Done`
+- Registration contexts end through one rule, disposing an `IDisposable` target and then freeing the handle
+- Contexts end in `Native.Released` after the last call, and in `Native.Register` where the registering entry answers other than `Done`
 - Analyzer RASM2204 requires one `Session.Run` per `[UnmanagedCallersOnly]` body
 
 ## [07]-[CHECKS]

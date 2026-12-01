@@ -59,6 +59,6 @@ if(CMAKE_HOST_APPLE)
     endblock()
 endif()
 
-# --- [COMMON_SETTINGS]
+# --- [CLANG_SETTINGS]
 
-include("${CMAKE_CURRENT_LIST_DIR}/../toolchain.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/clang.cmake")
