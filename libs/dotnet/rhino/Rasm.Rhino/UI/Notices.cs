@@ -2,6 +2,7 @@ using System.Globalization;
 using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.UI.Rows;
 using Rasm.Rhino.UI.Styling;
+using Rasm.Rhino.Viewport;
 using Rhino;
 using Rhino.Runtime.Notifications;
 using Rhino.UI;
@@ -96,12 +97,14 @@ public static class Notices {
 
     // --- [TOASTS]
 
-    public static IO<uint> Toast(RhinoDoc doc, string message, Option<int> textHeight = default) =>
-        from view in Products.Of(() => doc.Views.ActiveView)
-        from serial in IO.lift(() => textHeight.Match(
-            Some: height => view.ShowToast(LocalText.Of(message).Local, height),
-            None: () => view.ShowToast(LocalText.Of(message).Local)))
-        select serial;
+    public static IO<Seq<uint>> Toast(RhinoDoc doc, ViewportSet views, string message, Option<int> textHeight = default) =>
+        Viewports.Resolve(doc, views)
+            .Bind(rows => IO.lift(() => LocalText.Of(message).Local switch {
+                var local => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber))
+                    .Map(view => textHeight.Match(Some: height => view.ShowToast(local, height), None: () => view.ShowToast(local)))
+                    .Strict(),
+            }))
+            .Bracket();
 
     // --- [NOTICES]
 
