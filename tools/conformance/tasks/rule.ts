@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, posix, resolve } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
@@ -37,10 +38,11 @@ export default createConformanceRule({
     name: 'tasks',
     category: 'reliability',
     description:
-        'Keeps each output of a cached target, under each configuration, in a folder git ignores and apart from the outputs of every other cached target, as a replay deletes and restores it; names every cached target declaring outputs in the targets of a @rasm/nx:clean target of its project, as a clean run removes those alone, and keeps every cached task from depending on a @rasm/nx:clean task; has every cached task running an executor of a workspace project hash an input of that project, as Nx hashes executor files for @nx and @nrwl executors alone; and keeps a path under the checkout, home, or temporary folder out of the inputs of every cached target, the configuration of every project a cached task hashes, and every variable a cached task hashes, and a path outside the workspace out of the input filesets, outputs, working folder, and hashed variables of every cached target, as one remote cache serves every runner',
+        'Keeps each output of a cached target, under each configuration, in a folder git ignores and apart from the outputs of every other cached target, as a replay deletes and restores it; names every cached target declaring outputs in the targets of a @rasm/nx:clean target of its project, as a clean run removes those alone, and keeps every cached task from depending on a @rasm/nx:clean task; has every cached task running an executor of a workspace project hash an input of that project, as Nx hashes executor files for @nx and @nrwl executors alone; and keeps a path under the checkout, home, or temporary folder, spelled as Node names it or as its symlinks resolve, out of the inputs of every cached target, the configuration of every project a cached task hashes, and every variable a cached task hashes, and a path outside the workspace out of the input filesets, outputs, working folder, and hashed variables of every cached target, as one remote cache serves every runner',
     implementation: ({ tree, projectGraph }) => {
         const { root } = tree;
-        const machine = new RegExp(`(?<![\\w.~{}$/-])(?:${[root, homedir(), tmpdir()].map(RegExp.escape).join('|')})(?![\\w.-])`, 'u');
+        const spelled = Array.dedupe([root, homedir(), tmpdir()].flatMap((folder) => [folder, realpathSync(folder)]));
+        const machine = new RegExp(`(?<![\\w.~{}$/-])(?:${spelled.map(RegExp.escape).join('|')})(?![\\w.-])`, 'u');
         const outside = (path: string) => !inside(root)(resolve(root, path));
         const ignored = createGitIgnoreChecker(tree);
         const nxJson = readNxJson(tree) ?? {};
