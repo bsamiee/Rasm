@@ -30,7 +30,7 @@ __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_dimension_layer_set
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_add(uint32_t document, RasmRhinoCage cage, RasmRhinoUuid* _Nonnull id);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_replace(RasmRhinoObject object, RasmRhinoCage cage);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_replace(RasmRhinoObject object, RasmRhinoCage cage, RasmRhinoUuid* _Nonnull id);
 
 __attribute__((nothrow)) RasmRhinoStatus
 rasm_rhino_document_cage_read(RasmRhinoObject object, RasmRhinoCageStructure* _Nonnull structure, void* _Nonnull points, void* _Nonnull weights, void* _Nonnull knots);
