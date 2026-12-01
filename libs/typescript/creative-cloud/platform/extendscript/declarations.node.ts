@@ -1,7 +1,7 @@
 import { ZipFile } from 'node:zlib';
 import { Declaration } from '@rasm/object-model/declaration';
 import { run } from '@rasm/process';
-import { Array, Cause, Effect, FileSystem, Option, Path, PlatformError, Predicate, Record, Schema, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Option, Path, PlatformError, Predicate, Record, Schema, SchemaTransformation, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { XMLParser } from 'fast-xml-parser';
 
@@ -56,32 +56,31 @@ const readCoreOmv = Effect.fn('readCoreOmv')(function* (folder: string) {
     const bytes = yield* Effect.catch(Effect.all(Record.map(CORE.members, (member, key) => verify(member, fs.readFile(files[key])))), () => fetched);
     return Record.map(bytes, (each) => new TextDecoder().decode(each));
 });
-const nonEmpty = (text: string | undefined) => Option.filter(Option.map(Option.fromUndefinedOr(text), String.trim), String.isNonEmpty);
 const readDatatype = (datatypes: Classdef['datatype']) => ({
     type: Option.map(Option.fromUndefinedOr(datatypes), (alternatives) => Array.map(alternatives, ({ type, array }) => (array === undefined ? type : `${type}[]`)).join(' | ')),
     minimum: Array.findFirst(datatypes ?? [], ({ min }) => Option.fromUndefinedOr(min)),
     maximum: Array.findFirst(datatypes ?? [], ({ max }) => Option.fromUndefinedOr(max)),
 });
-const parameter = (each: Argument) => Declaration.Parameter.make({ name: each.name, description: nonEmpty(each.shortdesc), ...readDatatype(each.datatype), optional: each.optional ?? false });
+const parameter = (each: Argument) => Declaration.Parameter.make({ name: each.name, description: Declaration.trim(each.shortdesc), ...readDatatype(each.datatype), optional: each.optional ?? false });
 const hasGroup =
     (type: Classdef['elements'][number]['type']) =>
     ({ elements }: Classdef) =>
         elements.some((group) => group.type === type);
 const classdef = (constructible: Predicate.Predicate<Classdef>) => (definition: Classdef) => {
     const { name, shortdesc, enumeration, superclass, elements } = definition;
-    const description = nonEmpty(shortdesc);
+    const description = Declaration.trim(shortdesc);
     const properties = Array.flatMap(elements, (group) => group.property ?? []);
     const methods = Array.flatMap(elements, (group) => (group.type === 'constructor' ? [] : (group.method ?? [])));
     const declared =
         enumeration === true
-            ? Declaration.cases.Enumeration.make({ name, description, members: Array.map(properties, (each) => ({ name: each.name, description: nonEmpty(each.shortdesc), value: Array.findFirst(each.datatype ?? [], ({ value }) => Option.fromUndefinedOr(value)) })) })
+            ? Declaration.cases.Enumeration.make({ name, description, members: Array.map(properties, (each) => ({ name: each.name, description: Declaration.trim(each.shortdesc), value: Array.findFirst(each.datatype ?? [], ({ value }) => Option.fromUndefinedOr(value)) })) })
             : Declaration.cases.Class.make({
                   name,
                   description,
                   parents: Array.fromNullishOr(superclass),
                   constructible: constructible(definition),
-                  fields: Array.map(properties, (each) => Declaration.Field.make({ name: each.name, description: nonEmpty(each.shortdesc), ...readDatatype(each.datatype), readonly: each.rwaccess ?? false })),
-                  methods: Array.map(methods, (each) => Declaration.Method.make({ name: each.name, description: nonEmpty(each.shortdesc), ...readDatatype(each.datatype), parameters: Array.map(each.parameters?.parameter ?? [], parameter) })),
+                  fields: Array.map(properties, (each) => Declaration.Field.make({ name: each.name, description: Declaration.trim(each.shortdesc), ...readDatatype(each.datatype), readonly: each.rwaccess ?? false })),
+                  methods: Array.map(methods, (each) => Declaration.Method.make({ name: each.name, description: Declaration.trim(each.shortdesc), ...readDatatype(each.datatype), parameters: Array.map(each.parameters?.parameter ?? [], parameter) })),
               });
     return [name, declared] as const;
 };

@@ -1,5 +1,5 @@
 import { Unmatched } from '@rasm/search/unmatched';
-import { Array, Effect, Function, Option, Order, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Function, Option, Order, Record, Result, Schema, String, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -63,6 +63,7 @@ const Declaration = Object.assign(Declared, {
     Model,
     catalog,
     catalogOf: <P extends typeof Definition.Type>(definitions: Record.ReadonlyRecord<string, P>) => catalog(definitions, Function.identity, Declared.guards.Enumeration),
+    trim: (text: string | undefined) => Option.filter(Option.map(Option.fromUndefinedOr(text), String.trim), String.isNonEmpty),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

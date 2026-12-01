@@ -23,7 +23,7 @@ const Prefs = Dictionary.pipe(
     Schema.decodeTo(
         Schema.Struct({
             plugin: Schema.Struct({
-                KBSCShortcutFile: Schema.optionalKey(Schema.Struct({ IsPreset: Schema.Union([Schema.Literal('1').transform(true), Schema.Literal('0').transform(false)]), FileName: Schema.StringFromHex })),
+                KBSCShortcutFile: Schema.optionalKey(Schema.Struct({ IsPreset: Schema.Literals(['1', '0']).transform([true, false]), FileName: Schema.StringFromHex })),
                 AIMCPServer: Schema.optionalKey(Schema.Struct({ AuthToken: Schema.StringFromHex })),
             }),
         }),
