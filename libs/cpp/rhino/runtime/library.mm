@@ -11,6 +11,7 @@
 #include "runtime/handles.hpp"
 #include "runtime/runtime.h"
 #include "runtime/session.hpp"
+#include "ui/state.hpp"
 #include "widgets/state.hpp"
 
 namespace rasm::rhino::runtime {
@@ -25,6 +26,7 @@ auto open_session(std::uint32_t abi, const ON_UUID& product) -> std::expected<st
                                    : std::expected<std::unique_ptr<RasmRhinoSession>, Refusal>{std::make_unique<RasmRhinoSession>(RasmRhinoSession{
                                          .widgets = std::make_shared<widgets::State>(product),
                                          .input = std::make_shared<input::State>(),
+                                         .ui = std::make_shared<ui::State>(),
                                          .events = std::make_unique<events::State>(product),
                                          .display = std::make_unique<display::State>(),
                                      })};
