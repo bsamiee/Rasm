@@ -13,34 +13,34 @@ update:
 
 rules:
     undefined-property: { strict-event-payloads: true }
-    concurrency-cancels-prs: error
-    concurrency-cancels-release: error
-    concurrency-limits: { level: error, pedantic: true }
-    duplicate-triggers: error
-    gate-job-skipped-on-failure: error
-    insufficient-permissions: { level: error, pedantic: true }
-    missing-timeout: error
-    timeout-too-long: { level: error, max: 120 }
-    pipeline-without-pipefail: error
-    shell-syntax: error
-    ubuntu-slim-limits: { level: error, pedantic: true }
-    unpinned-uses: error
-    unused-job-output: error
-    anonymous-definition: error
-    continue-on-error: { level: error, steps: true }
-    deprecated-node-runtime: error
-    deprecated-runner-label: error
-    event-name-never-received: error
-    fail-fast-action-inputs: error
-    macos-gnu-flags: error
-    max-run-lines: { level: error, max: 20 }
-    missing-version-comment: error
-    mutable-runner-label: error
-    require-expression-wrapping: error
-    require-shell: error
-    self-repository: error
-    unmatched-paths-filter: error
-    unused-ignore: error
-    unused-needs: error
-    unused-workflow-input: error
-    unused-workflow-secret: error
+    concurrency-cancels-prs: true
+    concurrency-cancels-release: true
+    concurrency-limits: { pedantic: true }
+    duplicate-triggers: true
+    gate-job-skipped-on-failure: true
+    insufficient-permissions: { pedantic: true }
+    missing-timeout: true
+    timeout-too-long: { max: 120 }
+    pipeline-without-pipefail: true
+    shell-syntax: true
+    ubuntu-slim-limits: { pedantic: true }
+    unpinned-uses: true
+    unused-job-output: true
+    anonymous-definition: true
+    continue-on-error: { steps: true }
+    deprecated-node-runtime: true
+    deprecated-runner-label: true
+    event-name-never-received: true
+    fail-fast-action-inputs: true
+    macos-gnu-flags: true
+    max-run-lines: { max: 20 }
+    missing-version-comment: true
+    mutable-runner-label: true
+    require-expression-wrapping: true
+    require-shell: true
+    self-repository: true
+    unmatched-paths-filter: true
+    unused-ignore: true
+    unused-needs: true
+    unused-workflow-input: true
+    unused-workflow-secret: true
