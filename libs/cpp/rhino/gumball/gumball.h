@@ -19,58 +19,58 @@ typedef int32_t RasmRhinoGumballScaleMode;
 
 // --- [APPEARANCE]
 
-typedef enum RasmRhinoGumballControlBits {
-    RasmRhinoGumballControlBitsRelocate = 1U << 0U,
-    RasmRhinoGumballControlBitsMenu = 1U << 1U,
-    RasmRhinoGumballControlBitsTranslateX = 1U << 2U,
-    RasmRhinoGumballControlBitsTranslateY = 1U << 3U,
-    RasmRhinoGumballControlBitsTranslateZ = 1U << 4U,
-    RasmRhinoGumballControlBitsTranslateXY = 1U << 5U,
-    RasmRhinoGumballControlBitsTranslateYZ = 1U << 6U,
-    RasmRhinoGumballControlBitsTranslateZX = 1U << 7U,
-    RasmRhinoGumballControlBitsRotateX = 1U << 8U,
-    RasmRhinoGumballControlBitsRotateY = 1U << 9U,
-    RasmRhinoGumballControlBitsRotateZ = 1U << 10U,
-    RasmRhinoGumballControlBitsScaleX = 1U << 11U,
-    RasmRhinoGumballControlBitsScaleY = 1U << 12U,
-    RasmRhinoGumballControlBitsScaleZ = 1U << 13U,
-    RasmRhinoGumballControlBitsExtrudeX = 1U << 14U,
-    RasmRhinoGumballControlBitsExtrudeY = 1U << 15U,
-    RasmRhinoGumballControlBitsExtrudeZ = 1U << 16U,
-    RasmRhinoGumballControlBitsUvn = 1U << 17U,
-} RasmRhinoGumballControlBits;
+typedef enum RasmRhinoGumballControlFlagBits {
+    RasmRhinoGumballControlFlagBitsRelocate = 1U << 0U,
+    RasmRhinoGumballControlFlagBitsMenu = 1U << 1U,
+    RasmRhinoGumballControlFlagBitsTranslateX = 1U << 2U,
+    RasmRhinoGumballControlFlagBitsTranslateY = 1U << 3U,
+    RasmRhinoGumballControlFlagBitsTranslateZ = 1U << 4U,
+    RasmRhinoGumballControlFlagBitsTranslateXY = 1U << 5U,
+    RasmRhinoGumballControlFlagBitsTranslateYZ = 1U << 6U,
+    RasmRhinoGumballControlFlagBitsTranslateZX = 1U << 7U,
+    RasmRhinoGumballControlFlagBitsRotateX = 1U << 8U,
+    RasmRhinoGumballControlFlagBitsRotateY = 1U << 9U,
+    RasmRhinoGumballControlFlagBitsRotateZ = 1U << 10U,
+    RasmRhinoGumballControlFlagBitsScaleX = 1U << 11U,
+    RasmRhinoGumballControlFlagBitsScaleY = 1U << 12U,
+    RasmRhinoGumballControlFlagBitsScaleZ = 1U << 13U,
+    RasmRhinoGumballControlFlagBitsExtrudeX = 1U << 14U,
+    RasmRhinoGumballControlFlagBitsExtrudeY = 1U << 15U,
+    RasmRhinoGumballControlFlagBitsExtrudeZ = 1U << 16U,
+    RasmRhinoGumballControlFlagBitsUvn = 1U << 17U,
+} RasmRhinoGumballControlFlagBits;
 
-typedef uint32_t RasmRhinoGumballControls;
+typedef uint32_t RasmRhinoGumballControlFlags;
 
-typedef enum RasmRhinoGumballFieldBits {
-    RasmRhinoGumballFieldBitsCutAxis = 1U << 0U,
-    RasmRhinoGumballFieldBitsExtendAxis = 1U << 1U,
-    RasmRhinoGumballFieldBitsFreeTranslate = 1U << 2U,
-    RasmRhinoGumballFieldBitsXAxisColor = 1U << 3U,
-    RasmRhinoGumballFieldBitsYAxisColor = 1U << 4U,
-    RasmRhinoGumballFieldBitsZAxisColor = 1U << 5U,
-    RasmRhinoGumballFieldBitsMenuBallColor = 1U << 6U,
-    RasmRhinoGumballFieldBitsRadius = 1U << 7U,
-    RasmRhinoGumballFieldBitsTipLength = 1U << 8U,
-    RasmRhinoGumballFieldBitsTipWidth = 1U << 9U,
-    RasmRhinoGumballFieldBitsScaleHandleSize = 1U << 10U,
-    RasmRhinoGumballFieldBitsPlaneLocation = 1U << 11U,
-    RasmRhinoGumballFieldBitsPlaneSize = 1U << 12U,
-    RasmRhinoGumballFieldBitsAxisThickness = 1U << 13U,
-    RasmRhinoGumballFieldBitsArcThickness = 1U << 14U,
-    RasmRhinoGumballFieldBitsMenuBallLocation = 1U << 15U,
-    RasmRhinoGumballFieldBitsMenuBallSize = 1U << 16U,
-    RasmRhinoGumballFieldBitsPlaneVisibilityAngle = 1U << 17U,
-    RasmRhinoGumballFieldBitsExtrudeBallSize = 1U << 18U,
-} RasmRhinoGumballFieldBits;
+typedef enum RasmRhinoGumballFieldFlagBits {
+    RasmRhinoGumballFieldFlagBitsCutAxis = 1U << 0U,
+    RasmRhinoGumballFieldFlagBitsExtendAxis = 1U << 1U,
+    RasmRhinoGumballFieldFlagBitsFreeTranslate = 1U << 2U,
+    RasmRhinoGumballFieldFlagBitsXAxisColor = 1U << 3U,
+    RasmRhinoGumballFieldFlagBitsYAxisColor = 1U << 4U,
+    RasmRhinoGumballFieldFlagBitsZAxisColor = 1U << 5U,
+    RasmRhinoGumballFieldFlagBitsMenuBallColor = 1U << 6U,
+    RasmRhinoGumballFieldFlagBitsRadius = 1U << 7U,
+    RasmRhinoGumballFieldFlagBitsTipLength = 1U << 8U,
+    RasmRhinoGumballFieldFlagBitsTipWidth = 1U << 9U,
+    RasmRhinoGumballFieldFlagBitsScaleHandleSize = 1U << 10U,
+    RasmRhinoGumballFieldFlagBitsPlaneLocation = 1U << 11U,
+    RasmRhinoGumballFieldFlagBitsPlaneSize = 1U << 12U,
+    RasmRhinoGumballFieldFlagBitsAxisThickness = 1U << 13U,
+    RasmRhinoGumballFieldFlagBitsArcThickness = 1U << 14U,
+    RasmRhinoGumballFieldFlagBitsMenuBallLocation = 1U << 15U,
+    RasmRhinoGumballFieldFlagBitsMenuBallSize = 1U << 16U,
+    RasmRhinoGumballFieldFlagBitsPlaneVisibilityAngle = 1U << 17U,
+    RasmRhinoGumballFieldFlagBitsExtrudeBallSize = 1U << 18U,
+} RasmRhinoGumballFieldFlagBits;
 
-typedef uint32_t RasmRhinoGumballFields;
+typedef uint32_t RasmRhinoGumballFieldFlags;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct RasmRhinoGumballAppearance {
-    RasmRhinoGumballControls shown;
-    RasmRhinoGumballControls hidden;
+    RasmRhinoGumballControlFlags shown;
+    RasmRhinoGumballControlFlags hidden;
     int8_t cut_axis;
     int8_t extend_axis;
     int32_t free_translate;
@@ -90,7 +90,7 @@ typedef struct RasmRhinoGumballAppearance {
     int32_t menu_ball_size;
     double plane_visibility_angle;
     int32_t extrude_ball_size;
-    RasmRhinoGumballFields stated;
+    RasmRhinoGumballFieldFlags stated;
 } RasmRhinoGumballAppearance;
 
 typedef struct RasmRhinoGumballFrame {
@@ -101,7 +101,6 @@ typedef struct RasmRhinoGumballFrame {
     size_t extraordinary_count;
     int32_t active_extraordinary;
     RasmRhinoGumballScaleMode scale_mode;
-    int8_t extend_axis;
 } RasmRhinoGumballFrame;
 
 typedef struct RasmRhinoGumballDrag {

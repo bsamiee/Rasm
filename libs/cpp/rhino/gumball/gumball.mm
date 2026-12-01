@@ -37,13 +37,13 @@ using Scale = auto (*)(CRhinoGumballFrame& frame, const ON_Plane& plane, const C
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Control {
-    RasmRhinoGumballControlBits bit;
+    RasmRhinoGumballControlFlagBits bit;
     Write write;
 };
 
 template <typename Face, typename Slot, typename Accepts>
 struct Field {
-    RasmRhinoGumballFieldBits bit;
+    RasmRhinoGumballFieldFlagBits bit;
     Face RasmRhinoGumballAppearance::* face;
     Slot slot;
     Accepts accepts;
@@ -73,109 +73,109 @@ constexpr auto any = [](auto) { return true; };
 constexpr auto pixels = [](std::int32_t size) { return size >= 0; };
 
 constexpr auto controls = std::to_array<Control>({
-    {.bit = RasmRhinoGumballControlBitsRelocate, .write = enabling<&CRhinoGumballAppearance::m_bEnableRelocate>},
-    {.bit = RasmRhinoGumballControlBitsMenu, .write = enabling<&CRhinoGumballAppearance::m_bEnableMenu>},
-    {.bit = RasmRhinoGumballControlBitsTranslateX, .write = enabling<&CRhinoGumballAppearance::m_bEnableXTranslate>},
-    {.bit = RasmRhinoGumballControlBitsTranslateY, .write = enabling<&CRhinoGumballAppearance::m_bEnableYTranslate>},
-    {.bit = RasmRhinoGumballControlBitsTranslateZ, .write = enabling<&CRhinoGumballAppearance::m_bEnableZTranslate>},
-    {.bit = RasmRhinoGumballControlBitsTranslateXY, .write = enabling<&CRhinoGumballAppearance::m_bEnableXYTranslate>},
-    {.bit = RasmRhinoGumballControlBitsTranslateYZ, .write = enabling<&CRhinoGumballAppearance::m_bEnableYZTranslate>},
-    {.bit = RasmRhinoGumballControlBitsTranslateZX, .write = enabling<&CRhinoGumballAppearance::m_bEnableZXTranslate>},
-    {.bit = RasmRhinoGumballControlBitsRotateX, .write = enabling<&CRhinoGumballAppearance::m_bEnableXRotate>},
-    {.bit = RasmRhinoGumballControlBitsRotateY, .write = enabling<&CRhinoGumballAppearance::m_bEnableYRotate>},
-    {.bit = RasmRhinoGumballControlBitsRotateZ, .write = enabling<&CRhinoGumballAppearance::m_bEnableZRotate>},
-    {.bit = RasmRhinoGumballControlBitsScaleX, .write = enabling<&CRhinoGumballAppearance::m_bEnableXScale>},
-    {.bit = RasmRhinoGumballControlBitsScaleY, .write = enabling<&CRhinoGumballAppearance::m_bEnableYScale>},
-    {.bit = RasmRhinoGumballControlBitsScaleZ, .write = enabling<&CRhinoGumballAppearance::m_bEnableZScale>},
-    {.bit = RasmRhinoGumballControlBitsExtrudeX, .write = enabling<&CRhinoGumballAppearance::m_bEnableXExtrude>},
-    {.bit = RasmRhinoGumballControlBitsExtrudeY, .write = enabling<&CRhinoGumballAppearance::m_bEnableYExtrude>},
-    {.bit = RasmRhinoGumballControlBitsExtrudeZ, .write = enabling<&CRhinoGumballAppearance::m_bEnableZExtrude>},
-    {.bit = RasmRhinoGumballControlBitsUvn, .write = [](CRhinoGumballAppearance& appearance, bool enabled) { appearance.SetIsUvnGumball(enabled); }},
+    {.bit = RasmRhinoGumballControlFlagBitsRelocate, .write = enabling<&CRhinoGumballAppearance::m_bEnableRelocate>},
+    {.bit = RasmRhinoGumballControlFlagBitsMenu, .write = enabling<&CRhinoGumballAppearance::m_bEnableMenu>},
+    {.bit = RasmRhinoGumballControlFlagBitsTranslateX, .write = enabling<&CRhinoGumballAppearance::m_bEnableXTranslate>},
+    {.bit = RasmRhinoGumballControlFlagBitsTranslateY, .write = enabling<&CRhinoGumballAppearance::m_bEnableYTranslate>},
+    {.bit = RasmRhinoGumballControlFlagBitsTranslateZ, .write = enabling<&CRhinoGumballAppearance::m_bEnableZTranslate>},
+    {.bit = RasmRhinoGumballControlFlagBitsTranslateXY, .write = enabling<&CRhinoGumballAppearance::m_bEnableXYTranslate>},
+    {.bit = RasmRhinoGumballControlFlagBitsTranslateYZ, .write = enabling<&CRhinoGumballAppearance::m_bEnableYZTranslate>},
+    {.bit = RasmRhinoGumballControlFlagBitsTranslateZX, .write = enabling<&CRhinoGumballAppearance::m_bEnableZXTranslate>},
+    {.bit = RasmRhinoGumballControlFlagBitsRotateX, .write = enabling<&CRhinoGumballAppearance::m_bEnableXRotate>},
+    {.bit = RasmRhinoGumballControlFlagBitsRotateY, .write = enabling<&CRhinoGumballAppearance::m_bEnableYRotate>},
+    {.bit = RasmRhinoGumballControlFlagBitsRotateZ, .write = enabling<&CRhinoGumballAppearance::m_bEnableZRotate>},
+    {.bit = RasmRhinoGumballControlFlagBitsScaleX, .write = enabling<&CRhinoGumballAppearance::m_bEnableXScale>},
+    {.bit = RasmRhinoGumballControlFlagBitsScaleY, .write = enabling<&CRhinoGumballAppearance::m_bEnableYScale>},
+    {.bit = RasmRhinoGumballControlFlagBitsScaleZ, .write = enabling<&CRhinoGumballAppearance::m_bEnableZScale>},
+    {.bit = RasmRhinoGumballControlFlagBitsExtrudeX, .write = enabling<&CRhinoGumballAppearance::m_bEnableXExtrude>},
+    {.bit = RasmRhinoGumballControlFlagBitsExtrudeY, .write = enabling<&CRhinoGumballAppearance::m_bEnableYExtrude>},
+    {.bit = RasmRhinoGumballControlFlagBitsExtrudeZ, .write = enabling<&CRhinoGumballAppearance::m_bEnableZExtrude>},
+    {.bit = RasmRhinoGumballControlFlagBitsUvn, .write = [](CRhinoGumballAppearance& appearance, bool enabled) { appearance.SetIsUvnGumball(enabled); }},
 });
 
 constexpr std::tuple fields{
-    Field{.bit = RasmRhinoGumballFieldBitsCutAxis,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsCutAxis,
           .face = &RasmRhinoGumballAppearance::cut_axis,
           .slot = own<&CRhinoGumballAppearance::m_iCutAxis>,
           .accepts = [](std::int8_t axes) { return axes >= 0 && axes <= 7; }},
-    Field{.bit = RasmRhinoGumballFieldBitsExtendAxis,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsExtendAxis,
           .face = &RasmRhinoGumballAppearance::extend_axis,
           .slot = own<&CRhinoGumballAppearance::m_iExtendAxis>,
           .accepts = [](std::int8_t axis) { return axis >= -1 && axis <= 2; }},
-    Field{.bit = RasmRhinoGumballFieldBitsFreeTranslate,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsFreeTranslate,
           .face = &RasmRhinoGumballAppearance::free_translate,
           .slot = own<&CRhinoGumballAppearance::m_nEnableFreeTranslate>,
           .accepts = [](std::int32_t mode) { return mode >= 0 && mode <= 2; }},
-    Field{.bit = RasmRhinoGumballFieldBitsXAxisColor,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsXAxisColor,
           .face = &RasmRhinoGumballAppearance::x_axis_color,
           .slot = nested<&CRhinoGumballAppearance::m_colors, &CRhinoGumballColors::m_xcolor>,
           .accepts = any},
-    Field{.bit = RasmRhinoGumballFieldBitsYAxisColor,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsYAxisColor,
           .face = &RasmRhinoGumballAppearance::y_axis_color,
           .slot = nested<&CRhinoGumballAppearance::m_colors, &CRhinoGumballColors::m_ycolor>,
           .accepts = any},
-    Field{.bit = RasmRhinoGumballFieldBitsZAxisColor,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsZAxisColor,
           .face = &RasmRhinoGumballAppearance::z_axis_color,
           .slot = nested<&CRhinoGumballAppearance::m_colors, &CRhinoGumballColors::m_zcolor>,
           .accepts = any},
-    Field{.bit = RasmRhinoGumballFieldBitsMenuBallColor,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsMenuBallColor,
           .face = &RasmRhinoGumballAppearance::menu_ball_color,
           .slot = nested<&CRhinoGumballAppearance::m_colors, &CRhinoGumballColors::m_menubuttoncolor>,
           .accepts = any},
-    Field{.bit = RasmRhinoGumballFieldBitsRadius,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsRadius,
           .face = &RasmRhinoGumballAppearance::radius,
           .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_radius>,
           .accepts = pixels},
-    Field{.bit = RasmRhinoGumballFieldBitsTipLength,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsTipLength,
           .face = &RasmRhinoGumballAppearance::tip_length,
           .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_tip_length>,
           .accepts = pixels},
-    Field{.bit = RasmRhinoGumballFieldBitsTipWidth,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsTipWidth,
           .face = &RasmRhinoGumballAppearance::tip_width,
           .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_tip_width>,
           .accepts = pixels},
-    Field{.bit = RasmRhinoGumballFieldBitsScaleHandleSize,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsScaleHandleSize,
           .face = &RasmRhinoGumballAppearance::scale_handle_size,
           .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_tail_size>,
           .accepts = pixels},
-    Field{.bit = RasmRhinoGumballFieldBitsPlaneLocation,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsPlaneLocation,
           .face = &RasmRhinoGumballAppearance::plane_location,
           .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_ptran_dist>,
           .accepts = pixels},
-    Field{.bit = RasmRhinoGumballFieldBitsPlaneSize,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsPlaneSize,
           .face = &RasmRhinoGumballAppearance::plane_size,
           .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_ptran_size>,
           .accepts = pixels},
-    Field{.bit = RasmRhinoGumballFieldBitsAxisThickness,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsAxisThickness,
           .face = &RasmRhinoGumballAppearance::axis_thickness,
           .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_axis_thickness>,
           .accepts = pixels},
-    Field{.bit = RasmRhinoGumballFieldBitsArcThickness,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsArcThickness,
           .face = &RasmRhinoGumballAppearance::arc_thickness,
           .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_arc_thickness>,
           .accepts = pixels},
-    Field{.bit = RasmRhinoGumballFieldBitsMenuBallLocation,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsMenuBallLocation,
           .face = &RasmRhinoGumballAppearance::menu_ball_location,
           .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_menu_dist>,
           .accepts = pixels},
-    Field{.bit = RasmRhinoGumballFieldBitsMenuBallSize,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsMenuBallSize,
           .face = &RasmRhinoGumballAppearance::menu_ball_size,
           .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_menu_size>,
           .accepts = pixels},
-    Field{.bit = RasmRhinoGumballFieldBitsPlaneVisibilityAngle,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsPlaneVisibilityAngle,
           .face = &RasmRhinoGumballAppearance::plane_visibility_angle,
           .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_gumball_ptran_angle>,
           .accepts = [](double degrees) { return std::isfinite(degrees) && degrees >= 0.0 && degrees <= 90.0; }},
-    Field{.bit = RasmRhinoGumballFieldBitsExtrudeBallSize,
+    Field{.bit = RasmRhinoGumballFieldFlagBitsExtrudeBallSize,
           .face = &RasmRhinoGumballAppearance::extrude_ball_size,
           .slot = nested<&CRhinoGumballAppearance::m_sizes, &CRhinoGumballSizes::m_extrude_ball_size>,
           .accepts = pixels},
 };
 
-constexpr RasmRhinoGumballControls every_control =
-    std::ranges::fold_left(controls, RasmRhinoGumballControls{}, [](RasmRhinoGumballControls held, const Control& control) { return held | control.bit; });
+constexpr RasmRhinoGumballControlFlags every_control =
+    std::ranges::fold_left(controls, RasmRhinoGumballControlFlags{}, [](RasmRhinoGumballControlFlags held, const Control& control) { return held | control.bit; });
 
-constexpr RasmRhinoGumballFields every_field = std::apply([](const auto&... field) { return (RasmRhinoGumballFields{} | ... | field.bit); }, fields);
+constexpr RasmRhinoGumballFieldFlags every_field = std::apply([](const auto&... field) { return (RasmRhinoGumballFieldFlags{} | ... | field.bit); }, fields);
 
 static_assert(std::cmp_equal(std::popcount(every_control), controls.size()) && std::cmp_equal(std::popcount(every_field), std::tuple_size_v<decltype(fields)>));
 
@@ -408,7 +408,6 @@ auto face_of(const CRhinoGumballFrame& frame, const RasmRhinoGumballFrame& lent)
         .extraordinary_count = lent.extraordinary_count,
         .active_extraordinary = frame.ActiveUvnExtraordinaryDirection(),
         .scale_mode = frame.m_scale_mode,
-        .extend_axis = frame.m_iExtendAxis,
     };
 }
 
@@ -420,8 +419,8 @@ auto frame_of(const RasmRhinoGumballFrame& face) -> std::expected<CRhinoGumballF
         .and_then([&face, &vector_of](const std::pair<ON_Plane, std::span<const RasmRhinoVector>>& decoded) {
             const auto& [plane, extraordinary] = decoded;
             const bool cardinal = std::ranges::any_of(face.uvn, [&vector_of](const RasmRhinoVector& direction) { return !vector_of(direction).IsZero(); });
-            return require(face.scale_mode >= 0 && face.scale_mode <= 4 && face.extend_axis >= -1 && face.extend_axis <= 2 && face.active_extraordinary >= -1
-                               && std::cmp_less(face.active_extraordinary, extraordinary.size()) && vector_of(face.scale_grip_distance).IsValid(),
+            return require(face.scale_mode >= 0 && face.scale_mode <= 4 && vector_of(face.scale_grip_distance).IsValid()
+                               && (extraordinary.empty() || (face.active_extraordinary >= -1 && std::cmp_less(face.active_extraordinary, extraordinary.size()))),
                            Refusal::Invalid)
                 .and_then([&]() -> std::expected<CRhinoGumballFrame, Refusal> {
                     CRhinoGumballFrame frame;
@@ -430,8 +429,7 @@ auto frame_of(const RasmRhinoGumballFrame& face) -> std::expected<CRhinoGumballF
                                      && (extraordinary.empty() || frame.SetUvnExtraordinaryDirections(simple_array_of(extraordinary, vector_of)));
                     frame.m_scale_grip_distance = vector_of(face.scale_grip_distance);
                     frame.m_scale_mode = face.scale_mode;
-                    frame.m_iExtendAxis = face.extend_axis;
-                    frame.SetActiveUvnExtraordinaryDirection(face.active_extraordinary);
+                    frame.SetActiveUvnExtraordinaryDirection(extraordinary.empty() ? -1 : face.active_extraordinary);
                     return set ? std::expected<CRhinoGumballFrame, Refusal>{std::move(frame)} : std::unexpected{Refusal::Invalid};
                 });
         });
@@ -499,6 +497,7 @@ auto drag_gumball(CRhinoDoc& document, const CRhinoGumballAppearance& appearance
         }
         CRhinoGumball base{space};
         base.m_frame = std::move(frame);
+        base.m_frame.m_iExtendAxis = appearance.m_iExtendAxis;
         base.m_appearance = appearance;
         Dragger dragger{base, objects | std::views::transform([](const CRhinoObject& object) { return CRhinoObjRef{&object}; }) | std::ranges::to<std::vector>()};
         dragger.Enable(document.RuntimeSerialNumber());
