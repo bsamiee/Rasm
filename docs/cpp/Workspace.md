@@ -11,7 +11,7 @@ Root `CMakeLists.txt` adds every package and suite to one tree:
 - `CMAKE_PREFIX_PATH` holds `.config/cmake`, where `find_package` reads folder `rhino_sdk_cpp/`, the config package of an SDK no vcpkg port provides
 - Header file sets take base directory `libs/cpp`, so an include names its file's path there, in the tree and installed alike (`"rhino/runtime/runtime.h"`)
 - Include folder `libs/cpp` also serves packages a target links no library of, which the link refuses
-- `CMAKE_COMPILE_WARNING_AS_ERROR` fails each build on any warning, and `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a link item naming no target
+- `CMAKE_COMPILE_WARNING_AS_ERROR` and `CMAKE_LINK_WARNING_AS_ERROR` fail each build on any compiler or linker warning, and `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a link item naming no target
 - Preset `tree` makes each CMake diagnostic category a configure error but `uninitialized` and `unusedCli`, as `Catch2Targets.cmake` and the empty `default` tree raise them
 - Root configure depends on `.config/cmake/triplets/llvm.cmake`, which the `xcode` and `unreal` triplets include
 - Root configure depends on each file under `.config/cmake/ports`, which vcpkg reads outside CMake, so a port edit reaches each tree's Nx inputs
@@ -105,6 +105,7 @@ Each family builds what its toolchain serves:
 
 Toolchain files decide the compiler and standard library of a family's members, and of the vcpkg ports its triplet builds static and release:
 - `llvm` runs the first `clang++` on `PATH`, mise's LLVM row, and links that release's libc++ privately on macOS and Linux
+- `llvm` links through LLD on Linux and through Xcode's `ld`, which `xcrun --find ld` names, on macOS, as conda-forge's clang otherwise drives its own older ld64
 - `llvm` compiles Linux builds with `-glldb`, as Clang's Linux default tunes DWARF for GDB and writes a class definition beside its constructor alone
 - `xcode` adds `-fexperimental-library` and libc++'s enforced assertion semantic to `clang.cmake`, and links the system libc++
 - `xcode` builds for the host architecture, as the deployment target's macOS runs on arm64 alone
@@ -114,7 +115,7 @@ Toolchain files decide the compiler and standard library of a family's members, 
 - On macOS, `clang.cmake` takes `.config/xcode.xcconfig`'s `MACOSX_DEPLOYMENT_TARGET` where its family names no deployment target
 - `clang.cmake` records source paths relative to the source tree (`-ffile-prefix-map`, `-ffile-compilation-dir`), so a dSYM binds a checkout path on every machine
 - `clang.cmake` adds `-g` to `Release`, and every preset writes debug info
-- `clang.cmake` adds `-gkey-instructions`, off in Apple clang, to macOS `Release` and `RelWithDebInfo`, and steps skip interleaved instructions
+- `clang.cmake` adds `-gkey-instructions` to `Release` and `RelWithDebInfo` where it takes Apple clang, which leaves it off where LLVM's clang turns it on, and steps skip interleaved instructions
 - Toolchain files scope scratch names in `block(SCOPE_FOR VARIABLES PROPAGATE <result>)`, and those holding loops set policy version 4.5, as vcpkg includes them under 3.16
 - `.config/cmake/toolchains/hardening.cmake` holds every hardening and sanitizer flag of C and C++ units in every family, `-ffp-contract=off` among them
 - Sanitizer builds take `-fno-omit-frame-pointer` for Linux x86_64's AddressSanitizer unwinder and `-fno-optimize-sibling-calls` for each caller in a report's stack

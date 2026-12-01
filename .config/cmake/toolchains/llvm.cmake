@@ -23,6 +23,13 @@ if(CMAKE_HOST_LINUX)
     foreach(kind IN ITEMS EXE SHARED MODULE)
         set(CMAKE_${kind}_LINKER_FLAGS_INIT "--rtlib=compiler-rt --unwindlib=libunwind -static-libgcc -Wl,--exclude-libs,libc++.a:libc++abi.a")
     endforeach()
+elseif(CMAKE_HOST_APPLE)
+    block(SCOPE_FOR VARIABLES PROPAGATE CMAKE_EXE_LINKER_FLAGS_INIT CMAKE_SHARED_LINKER_FLAGS_INIT CMAKE_MODULE_LINKER_FLAGS_INIT)
+        execute_process(COMMAND xcrun --find ld OUTPUT_VARIABLE linker OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+        foreach(kind IN ITEMS EXE SHARED MODULE)
+            string(APPEND CMAKE_${kind}_LINKER_FLAGS_INIT " \"--ld-path=${linker}\"")
+        endforeach()
+    endblock()
 endif()
 
 # --- [STANDARD_LIBRARIES]
