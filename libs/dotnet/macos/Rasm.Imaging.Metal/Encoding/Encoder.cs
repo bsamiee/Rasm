@@ -58,16 +58,20 @@ public sealed class PassEncoder {
             None: () => Optional(device.CreateCommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)).Map(queue => Encoders.FindOrAdd(device.RegistryId, new PassEncoder(device, queue)))));
 
     public IO<MPSCommandBuffer> Encode(PixelPass pass, FrameTextures frame, Reporting reporting) =>
-        from buffer in IO.lift(() => MPSCommandBuffer.Create(Queue))
+        from buffer in Opened()
         from _ in Encoded(buffer, Some(frame), pass, new Output.Frame(new MPSImage(frame.Write, 4)), reporting)
-        select buffer;
+        select (MPSCommandBuffer)buffer;
 
-    private IO<MPSImage> Encoded(MPSCommandBuffer buffer, Option<FrameTextures> frame, PixelPass pass, Output output, Reporting reporting) =>
+    private IO<CommandSegments> Opened() =>
+        IO.lift(() => Optional(Queue.CommandBuffer()).ToFin(Fault.Of(MetalReason.Refused, Device.Name)).Map(static first => new CommandSegments(first)));
+
+    private IO<MPSImage> Encoded(CommandSegments buffer, Option<FrameTextures> frame, PixelPass pass, Output output, Reporting reporting) =>
         from graph in IO.lift(() => new PassGraph(Contents))
         from nodes in IO.lift(() => Plan.Of(graph, pass, Textures.Constant))
         from recording in IO.lift(() => Timings.Begin(reporting, nodes.Count, output.Switch(nodes.Count, frame: static (_, frame) => (int)frame.Target.Height, readBack: static (stages, _) => stages)))
         let scope = new CommandScope(this, buffer, frame, recording, graph)
-        from root in scope.Encoded(nodes, output)
+        from root in scope.Encoded(nodes, output).MapFail(recording.Abandoned)
+        from joined in IO.lift(() => buffer.Joined().MapFail(recording.Abandoned))
         from _ in IO.lift(() => scope.Finished(nodes))
         select root;
 
@@ -80,7 +84,8 @@ public sealed class PassEncoder {
 
     public static IO<PixelFrame> Rendered(PixelPass pass, PixelExtent extent, Reporting reporting) =>
         from read in ReadBack(pass, reporting)
-        from frame in IO.lift(Fault.Unless(read.Extent == extent, MetalReason.Mismatch, (read.Extent, extent)).Map(_ => Straight(read.Extent, read.Texels)))
+        from frame in IO.lift(Fault.Unless(read.Extent == extent, MetalReason.Mismatch, (read.Extent, extent))
+            .Map(_ => new PixelFrame(default, extent, extent, block => read.Texels.Span.CopyTo(MemoryMarshal.Cast<float, Vector4>(block)))))
         select frame;
 
     public static IO<MeasuredValue> Measure(PixelPass pass, Measurement measurement, Reporting reporting) =>
@@ -88,16 +93,18 @@ public sealed class PassEncoder {
         from value in IO.lift(PerformanceShaders.Statistics.Read(measurement, read.Texels.AsMemory2D(read.Extent.Height, read.Extent.Width)))
         select value;
 
-    public static IO<ColorTransform> Bake(LutSpace space, int size, ColorTransform chain, Gamut working, ColorEncoding target, Reporting reporting) =>
+    public static IO<ColorTransform> Bake(LutSpace space, int size, Func<PixelPass, PixelPass> chain, Gamut working, ColorEncoding target, Reporting reporting) =>
         from extent in IO.lift(PixelExtent.Validated(size, size * size))
-        from read in ReadBack(new PixelPass.Point(new PixelPass.Image(new ImageSource.Frame(Lattice(extent))), ColorTransform.Of([space.Back, space.Exact(chain, working, target)])), reporting)
-        from lattice in IO.lift(Lut3D.From(size, Samples(read.Texels), Vector3.Zero, Vector3.One))
-        select ColorTransform.Of([space.Into, new ColorTransform.Cube(lattice, LutInterpolation.Tetrahedral)]);
+        let linear = new ColorEncoding(working, new Transfer.Linear())
+        let lattice = new PixelPass.Point(new PixelPass.Data(new ImageSource.Frame(Lattice(extent))), ColorTransform.Of([space.Back, space.Encoding.To(linear)]))
+        from read in ReadBack(new PixelPass.Point(chain(lattice), linear.To(target)), reporting)
+        from table in IO.lift(Lut3D.From(size, Samples(read.Texels), Vector3.Zero, Vector3.One))
+        select ColorTransform.Of([space.Into, new ColorTransform.Cube(table, LutInterpolation.Tetrahedral)]);
 
     private static IO<(PixelExtent Extent, ReadOnlyMemory<Vector4> Texels)> ReadBack(PixelPass pass, Reporting reporting) =>
         from device in IO.lift(Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault))))
         from encoder in For(device)
-        from buffer in IO.lift(() => MPSCommandBuffer.Create(encoder.Queue))
+        from buffer in encoder.Opened()
         from root in encoder.Encoded(buffer, None, pass, new Output.ReadBack(), reporting)
         from extent in IO.lift(PixelExtent.Validated((int)root.Width, (int)root.Height))
         from shared in IO.lift(Optional(encoder.Device.CreateBuffer((nuint)extent.Width * (nuint)extent.Height * (nuint)Unsafe.SizeOf<Vector4>(), MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, extent)))
@@ -112,7 +119,7 @@ public sealed class PassEncoder {
         buffer.WaitUntilCompleted();
         return buffer.Status is MTLCommandBufferStatus.Completed
             ? new ReadOnlyMemory<Vector4>(new ReadOnlySpan<Vector4>((void*)shared.Contents, extent.Width * extent.Height).ToArray())
-            : Fin.Fail<ReadOnlyMemory<Vector4>>(Fault.Of(MetalReason.Failed, buffer.Status, inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error)))));
+            : Fin.Fail<ReadOnlyMemory<Vector4>>(CommandSegments.Refused(buffer));
     }
 
     private static PixelFrame Lattice(PixelExtent extent) =>
@@ -128,13 +135,26 @@ public sealed class PassEncoder {
         MemoryMarshal.Cast<Vector4, float>(texels.Span).AsSpan2D(texels.Length, 4)[.., ..3].CopyTo(samples.AsSpan().AsSpan2D(texels.Length, 3));
         return samples;
     }
+}
 
-    private static PixelFrame Straight(PixelExtent extent, ReadOnlyMemory<Vector4> texels) =>
-        new(default, extent, extent, block => {
-            Span<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(block);
-            for (int x = 0; x < pixels.Length; x++)
-                pixels[x] = texels.Span[x].Unpremultiplied();
-        });
+internal sealed class CommandSegments(IMTLCommandBuffer first) : MPSCommandBuffer(first) {
+    private readonly Atom<Seq<IMTLCommandBuffer>> committed = Atom(Seq<IMTLCommandBuffer>());
+
+    public override void CommitAndContinue() {
+        IMTLCommandBuffer segment = RootCommandBuffer;
+        ignore(committed.Swap(held => held.Add(segment)));
+        base.CommitAndContinue();
+    }
+
+    internal Fin<Unit> Joined() => committed.Value.TraverseM(segment => Completed(segment)).As().Map(static _ => unit);
+
+    private static Fin<Unit> Completed(IMTLCommandBuffer segment) {
+        segment.WaitUntilCompleted();
+        return segment.Status is MTLCommandBufferStatus.Completed ? Fin.Succ(unit) : Fin.Fail<Unit>(Refused(segment));
+    }
+
+    internal static Fault<MetalReason> Refused(IMTLCommandBuffer buffer) =>
+        Fault.Of(MetalReason.Failed, buffer.Status, inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error))));
 }
 
 public sealed class CommandScope {
@@ -174,8 +194,10 @@ public sealed class CommandScope {
             (prior, entry) => prior.Bind(_ => Encoded(entry.Item, entry.Index, entry.Index == nodes.Count - 1 ? Some(output) : None, entry.Item.Inputs.Map(input => encoded[nodes[input].Digest])).Map(static image => Some(image))))
             .Bind(static root => IO.lift(root.ToFin(Fault.Of(MetalReason.Missing, nameof(Plan)))));
 
-    internal Unit Finished(Seq<Node> nodes) =>
-        recording.Finished(Buffer, nodes, done => ignore(done.Status is MTLCommandBufferStatus.Completed ? encoder.Textures.Retain(used) : unit));
+    internal Unit Finished(Seq<Node> nodes) {
+        Retained retained = used;
+        return recording.Finished(Buffer, nodes, done => ignore(done.Status is MTLCommandBufferStatus.Completed ? encoder.Textures.Retain(retained) : unit));
+    }
 
     private IO<MPSImage> Encoded(Node node, int stage, Option<Output> output, Seq<MPSImage> inputs) =>
         from counts in IO.lift(() => Pin(inputs))

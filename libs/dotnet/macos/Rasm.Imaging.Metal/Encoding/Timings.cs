@@ -43,6 +43,7 @@ public sealed class Timings {
 
     internal sealed class Recording(Timings timings, Reporting reporting, Anchor anchor, int stages, int rows, long origin) {
         private Seq<Stage> recorded = [];
+        private volatile bool abandoned;
         private Option<(IMTLCounterSampleBuffer Samples, nuint Used)> open;
 
         internal IMTLComputeCommandEncoder Pass(IMTLCommandBuffer buffer, string name, Option<int> node) =>
@@ -61,8 +62,15 @@ public sealed class Timings {
                 completed(done);
                 if (done.Status is MTLCommandBufferStatus.Completed)
                     Spans(nodes, Resolved(passes));
+                else
+                    abandoned = true;
             });
             return unit;
+        }
+
+        internal Error Abandoned(Error error) {
+            abandoned = true;
+            return error;
         }
 
         private IMTLComputeCommandEncoder Recorded(Stage stage, IMTLComputeCommandEncoder encoder) {
@@ -91,7 +99,10 @@ public sealed class Timings {
         }
 
         private Unit Signaled(IMTLCommandBuffer buffer, IMTLSharedEvent shared, IProgress<int> progress, ulong value, int completedRows) {
-            shared.NotifyListener(timings.listener, value, (_, _) => progress.Report(completedRows));
+            shared.NotifyListener(timings.listener, value, (_, _) => {
+                if (!abandoned)
+                    progress.Report(completedRows);
+            });
             buffer.EncodeSignal(shared, value);
             return unit;
         }

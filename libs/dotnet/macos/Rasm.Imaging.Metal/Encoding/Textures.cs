@@ -126,8 +126,6 @@ public sealed class Textures(IMTLDevice device) {
 internal static class Association {
     extension(Vector4 color) {
         internal Vector4 Premultiplied() => color.W is > 0f and < 1f ? new Vector4(color.AsVector3() * color.W, color.W) : color;
-
-        internal Vector4 Unpremultiplied() => color.W is > 0f and < 1f ? new Vector4(color.AsVector3() / color.W, color.W) : color;
     }
 }
 
