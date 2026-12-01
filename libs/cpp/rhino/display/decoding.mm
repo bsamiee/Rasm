@@ -5,6 +5,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -123,6 +124,8 @@ auto check(const Rows& rows, const RasmRhinoComponent& component) -> std::expect
                flag_set_of<RasmRhinoComponentFlagBitsLogarithmic, RasmRhinoComponentFlagBitsAdaptive, RasmRhinoComponentFlagBitsLocked>(component.flags));
 }
 
+auto check(const Rows&, const RasmRhinoPiece& piece) -> std::expected<void, Refusal> { return all(positive(piece.radix)); }
+
 auto check(const Rows& rows, const RasmRhinoFormat& format) -> std::expected<void, Refusal> {
     return all(within(rows.texts.size(), format.items),
                within(rows.pieces.size(), format.pieces),
@@ -132,7 +135,9 @@ auto check(const Rows& rows, const RasmRhinoFormat& format) -> std::expected<voi
 }
 
 auto check(const Rows& rows, const RasmRhinoGraduation& graduation) -> std::expected<void, Refusal> {
-    return all(within(rows.scalars.size(), graduation.marks), within(rows.formats.size(), graduation.format));
+    return all(within(rows.scalars.size(), graduation.marks),
+               within(rows.formats.size(), graduation.format),
+               graduation.marks.count != 0U ? std::expected<double, Refusal>{graduation.step} : positive(graduation.step));
 }
 
 auto check(const Rows& rows, const RasmRhinoStop& stop) -> std::expected<void, Refusal> { return either(rows.scalars.size(), stop.color_components, hsva); }
@@ -177,9 +182,9 @@ auto check(const Rows& rows, const RasmRhinoMotion& motion) -> std::expected<voi
         within(rows.components.size(), motion.components),
         require(motion.spans.count == 0U || motion.spans.count == pair * motion.components.count, Refusal::Invalid),
         require(motion.axes < (1U << coordinates), Refusal::Invalid),
+        plane_of(motion.plane),
         enumerator_of<RasmRhinoMotionKindTranslate, RasmRhinoMotionKindTurn, RasmRhinoMotionKindScale, RasmRhinoMotionKindAlong>(motion.kind).and_then([&rows, &motion](RasmRhinoMotionKind kind) {
-            return kind == RasmRhinoMotionKindAlong ? within(rows.rails.size(), motion.rail)
-                                                    : all(plane_of(motion.plane), require(std::cmp_less_equal(std::popcount(motion.axes), motion.components.count), Refusal::Invalid));
+            return kind == RasmRhinoMotionKindAlong ? within(rows.rails.size(), motion.rail) : require(std::cmp_less_equal(std::popcount(motion.axes), motion.components.count), Refusal::Invalid);
         }));
 }
 
@@ -322,9 +327,8 @@ auto check(const Rows& rows, const RasmRhinoPart& part) -> std::expected<void, R
                within(rows.parts.size(), part.group),
                styled(rows, part.style),
                styled(rows, part.readout_style),
-               enumerator_of<RasmRhinoFrameKindModel, RasmRhinoFrameKindSized, RasmRhinoFrameKindFacing, RasmRhinoFrameKindScreen>(part.frame_kind).and_then([&part](RasmRhinoFrameKind kind) {
-                   return kind == RasmRhinoFrameKindModel || kind == RasmRhinoFrameKindSized ? plane_of(part.frame).transform([](const ON_Plane&) {}) : std::expected<void, Refusal>{};
-               }))
+               plane_of(part.frame),
+               enumerator_of<RasmRhinoFrameKindModel, RasmRhinoFrameKindSized, RasmRhinoFrameKindFacing, RasmRhinoFrameKindScreen>(part.frame_kind))
         .and_then(
             [&rows, &part] { return part.projection.count == 0U ? std::expected<void, Refusal>{} : cast<ON_Viewport>(*rows.geometries[part.projection.first]).transform([](const ON_Viewport&) {}); });
 }
@@ -356,7 +360,7 @@ auto check(const Rows& rows, const RasmRhinoPanel& panel) -> std::expected<void,
 }
 
 auto check(const Rows& rows) -> std::expected<void, Refusal> {
-    return all(require(rows.values.size() == rows.components.size(), Refusal::Invalid),
+    return all(require(rows.values.size() == rows.components.size() && std::ranges::all_of(rows.values, [](double value) { return std::isfinite(value); }), Refusal::Invalid),
                require(rows.alternate == 0U || rows.styles.size() == pair * std::size_t{rows.alternate}, Refusal::Invalid),
                flag_set_of<RasmRhinoPresenceFlagBitsHidden, RasmRhinoPresenceFlagBitsDisabled, RasmRhinoPresenceFlagBitsFollows, RasmRhinoPresenceFlagBitsKeepsUndo, RasmRhinoPresenceFlagBitsDark>(
                    rows.presence),
@@ -373,6 +377,7 @@ auto each(const Rows& rows, const std::vector<Row>& pool) -> std::expected<void,
 auto check_rows(Rows rows) -> std::expected<Rows, Refusal> {
     return all(check(rows),
                each(rows, rows.components),
+               each(rows, rows.pieces),
                each(rows, rows.formats),
                each(rows, rows.graduations),
                each(rows, rows.stops),
