@@ -16,7 +16,7 @@ public abstract partial record ValueFormat {
 
     public sealed record Number : ValueFormat {
         public double Factor { get; init; } = 1d;
-        public string Suffix { get; init; } = string.Empty;
+        public Option<string> Suffix { get; init; }
     }
 
     public sealed record Split(params Seq<(double Radix, string Separator, int Padding)> Pieces) : ValueFormat;
@@ -68,15 +68,15 @@ public static class Measures {
     public static Measure<double> Angle(NumberRange range, DimensionStyle.AngleDisplayFormat display) => Number(range, new ValueFormat.Angle(display));
 
     public static Measure<int> Count(NumberRange range) =>
-        Number(range with { Step = range.Step | Some(1d), Decimals = Some(0) }, new ValueFormat.Number()).Map(static value => (int)Math.Round(value), static count => count);
+        Number(range with { Step = range.Step | Some(1d), Decimals = Some(0) }, new ValueFormat.Number()).Map(static value => (int)Math.Round(value, MidpointRounding.ToEven), static count => count);
 
     // --- [CHOICES]
 
     public static Measure<A> Choice<A>(Seq<A> items, Func<A, string> label) where A : notnull =>
         Number(new NumberRange(0d, items.Count - 1d) { Step = 1d, Decimals = 0 }, new ValueFormat.Item(items.Map(label)))
-            .Map(value => items[(int)Math.Round(value)], item => items.TakeWhile(held => !held.Equals(item)).Count);
+            .Map(value => items[(int)Math.Round(value, MidpointRounding.ToEven)], item => items.TakeWhile(held => !held.Equals(item)).Count);
 
-    public static Measure<bool> Flag(string off, string on) => Choice(Seq(false, true), held => held ? on : off);
+    public static Measure<bool> Flag(string off, string on) => Choice<bool>([false, true], held => held ? on : off);
 
     // --- [SPACES]
 

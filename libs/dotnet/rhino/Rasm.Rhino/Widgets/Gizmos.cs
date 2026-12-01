@@ -110,7 +110,7 @@ public sealed record GumballLook {
 
     internal RasmRhinoGumballAppearance Face =>
         Fields.Fold(
-            new RasmRhinoGumballAppearance { shown = Stated(this, true), hidden = Stated(this, false) },
+            new RasmRhinoGumballAppearance { shown = Stated(this, enabled: true), hidden = Stated(this, enabled: false) },
             (held, row) => row.Write(this, held).Map(written => written with { stated = written.stated | row.Bit }).IfNone(held));
 
     private static RasmRhinoGumballControlFlagBits Stated(GumballLook look, bool enabled) =>
@@ -132,12 +132,11 @@ public static class Gizmos {
         + Handles.Ring(new Drag(new Motion.Along(high, rail)) { Limits = [(low, rail.To)] });
 
     public static Widget Stops<A>(Parameter<A> choice, Curve curve) =>
-        choice.Measure.Components[0].Format switch {
-            ValueFormat.Item { Labels: var labels } format => new Rail(curve, 0d, labels.Count - 1d) switch {
+        choice.Measure.Components[0].Format is ValueFormat.Item { Labels: var labels } format
+            ? new Rail(curve, 0d, labels.Count - 1d) switch {
                 var rail => new Part(new Primitive.Ruler(rail, [new Graduation(1d, 1, format)])) { Role = WidgetRole.Tick } + Handles.Ring(new Motion.Along(choice, rail)),
-            },
-            _ => Widget.Empty,
-        };
+            }
+            : Widget.Empty;
 
     // --- [DIALS]
 
@@ -255,7 +254,7 @@ public static class Gizmos {
                 var others => Handles.Grip(new Drag(new Motion.Along(key.Key, rail)) {
                     Joins = others.Map(static other => ((Scalar)other.Chosen, (Parameter)other.Key)),
                     Snaps = others.Map(static other => (Scalar)other.Key),
-                }) with { Look = Handles.Diamond },
+                }) with { Look = Handles.Diamond, },
             }) switch {
                 var marks =>
                     new Part(new Primitive.Ruler(rail, Graduations.Time())) {
@@ -282,7 +281,7 @@ public static class Gizmos {
     public static Widget Triad(Parameter<Plane> frame) =>
         (Radius: (double)GumballSettings.GumballRadius, Corner: (double)GumballSettings.PlaneLocation, Side: (double)GumballSettings.PlaneSize) switch {
             var (radius, corner, side) => (Math.Clamp(GumballSettings.TipLength / (2d * radius), 1d / 32d, 1d / 4d) * radius) switch {
-                var gap => Arms.Map((arm, index) => (Arm: arm, Series: (uint)index)).Fold(
+                var gap => Arms.Map(static (arm, index) => (Arm: arm, Series: (uint)index)).Fold(
                     (Widget)(Handles.Grip(new Drag(new Motion.Translate(frame, Plane.WorldXY, Axes.XYZ))) with { Readout = Some(new Reading(new ReadingRun.Displacement())) }),
                     (held, next) => held
                         + Reach(frame, new Primitive.Path(next.Arm.Normal.Origin + (next.Arm.Normal.Normal * gap), next.Arm.Normal.Origin + (next.Arm.Normal.Normal * radius)) {

@@ -26,7 +26,7 @@ namespace Rasm.Rhino.Widgets;
 
 internal sealed record Declared<T>(string Caption, Measure Measure, T State, double[] Values, Func<T, ReadOnlySpan<double>, Fin<T>> Set) {
     public string Captioned(int component) =>
-        Measure.Components.Count == 1 ? Caption : string.Create(CultureInfo.InvariantCulture, $"{Caption} {component + 1}");
+        Measure.Components.Count is 1 ? Caption : string.Create(CultureInfo.InvariantCulture, $"{Caption} {component + 1}");
 
     public Fin<T> With(int component, double value) => Set(State, Values.Select((held, at) => at == component ? value : held).ToArray());
 }
@@ -56,14 +56,14 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
 
     public WidgetState<T> State => new(state, tolerances, Held, refused, Parameter, Edit);
 
-    public WidgetState<TItem> Each<TItem>(Func<T, Seq<TItem>> items, Func<T, Seq<TItem>, T> set) =>
-        new(items(state).Head.ValueUnsafe()!, tolerances, Held, refused,
+    public Option<WidgetState<TItem>> Each<TItem>(Func<T, Seq<TItem>> items, Func<T, Seq<TItem>, T> set) =>
+        items(state).Head.Map(head => new WidgetState<TItem>(head, tolerances, Held, refused,
             (caption, measure, read, change) => Parameter(
                 caption,
                 measure,
                 (whole, written) => Merged(items(whole), read, written),
                 (whole, given) => Spread(items(whole), read, change, given.ToArray()).Map(changed => set(whole, changed))),
-            run => Edit((whole, given) => items(whole).TraverseM(item => run(item, given)).As().Map(changed => set(whole, changed))));
+            run => Edit((whole, given) => items(whole).TraverseM(item => run(item, given)).As().Map(changed => set(whole, changed)))));
 
     private uint Parameter(string caption, Measure measure, Action<T, Span<double>> read, Func<T, ReadOnlySpan<double>, Fin<T>> set) {
         uint first = declared(measure);
@@ -80,7 +80,7 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
     // --- [STEPS]
 
     public Fin<T> Stepped(double[] moved) =>
-        toSeq(parameters).Fold(FinSucc(state), (stepped, held) =>
+        toSeq(parameters).Fold(Fin.Succ(state), (stepped, held) =>
             values.Rows.Slice(held.First, held.Measure.Components.Count).SequenceEqual(moved.AsSpan(held.First, held.Measure.Components.Count))
                 ? stepped
                 : stepped.Bind(current => held.Set(current, moved.AsSpan(held.First, held.Measure.Components.Count))));
@@ -125,22 +125,22 @@ internal abstract unsafe class Shown : IDisposable {
         raised.values is null ? [] : new ReadOnlySpan<double>(raised.values, (int)raised.value_count).ToArray();
 
     protected static string TextOf(RasmRhinoDisplayEvent raised) =>
-        raised.text is null ? string.Empty : new string((char*)raised.text, 0, (int)raised.text_count);
+        raised.text is null ? "" : new string((char*)raised.text, 0, (int)raised.text_count);
 
     // --- [HOSTS]
 
     internal static IO<double> Refresh(WidgetHost host) =>
         from views in IO.lift(() => Viewed(host).Bind(static doc => toSeq(doc.Views)))
         from frames in views.TraverseM(Viewports.Frame).As()
-        from main in IO.lift(static () => Conversions.Required(NSScreen.MainScreen))
+        from main in IO.lift(Conversions.Required(NSScreen.MainScreen))
         let rates = frames.Choose(static frame => Optional(Eto.Forms.Screen.FromRectangle(frame)?.ControlObject as NSScreen)).Map(static screen => (double)screen.MaximumFramesPerSecond)
         select 1d / (rates.IsEmpty ? (double)main.MaximumFramesPerSecond : rates.Fold(0d, Math.Max));
 
     internal static IO<UnitsAndTolerances> Tolerances(WidgetHost host) =>
         IO.lift(() => host.Switch(
-                overlay: static held => held.Document.Match(Some: static doc => FinSucc(doc), None: static () => Conversions.Required(RhinoDoc.ActiveDoc)),
-                resident: static held => FinSucc(held.Document),
-                phantom: static held => FinSucc(held.Document))
+                overlay: static held => held.Document.Match(Some: static doc => doc, None: static () => Conversions.Required(RhinoDoc.ActiveDoc)),
+                resident: static held => held.Document,
+                phantom: static held => held.Document)
             .Map(Space.Model.Read));
 
     private static Seq<RhinoDoc> Viewed(WidgetHost host) =>
@@ -225,7 +225,7 @@ internal sealed unsafe class Shown<T>(
 
     private IO<RasmRhinoStatus> Moved(double[] values) =>
         from at in Current
-        from marked in IO.lift(() => pressed = pressed | Some(at.State))
+        from marked in IO.lift(() => pressed |= Some(at.State))
         from answer in at.Declared.Stepped(values).Match(
             Succ: next =>
                 from installed in Lowered(next, held: true, refusal: None, _ => Defined)
@@ -256,7 +256,7 @@ internal sealed unsafe class Shown<T>(
 
     private IO<RasmRhinoStatus> Committed(Func<Accepted, IO<T>> step) =>
         from at in Current
-        from stepped in step(at).Map(static next => FinSucc(next)) | @catch(static error => error.IsExpected, static error => IO.pure(FinFail<T>(error)))
+        from stepped in step(at).Map(static next => Fin.Succ(next)) | @catch(static error => error.IsExpected, static error => IO.pure(Fin.Fail<T>(error)))
         from answer in stepped.Match(
             Succ: next =>
                 from installed in Lowered(next, held: false, refusal: None, _ => Defined)
@@ -301,7 +301,7 @@ internal sealed unsafe class Shown<T>(
          from lowered in candidate.Lowered(widget, presence, host, Stated(fresh), refresh)
          select fresh).Scoped(scope);
 
-    private RasmRhinoPresenceFlagBits Stated(Declarations<T> fresh) => binding.Follows || fresh.Reads ? RasmRhinoPresenceFlagBits.Follows : 0;
+    private RasmRhinoPresenceFlagBits Stated(Declarations<T> fresh) => binding.Follows || fresh.Reads ? RasmRhinoPresenceFlagBits.Follows : default;
 
     private Unit Swapped(T next, Declarations<T> fresh, Option<Error> refusal) {
         (accepted, candidate) = (candidate, accepted);
@@ -444,7 +444,7 @@ public static unsafe class Hosts {
         Ref<HashMap<Guid, Owned<(ShownWidget Widget, IO<Unit> Refreshed)>>> handles,
         Ref<Option<Owned<(ShownWidget Widget, IO<Unit> Refreshed)>>> panel) where T : notnull =>
         from selected in IO.lift(() => Selected(doc, objects))
-        from shown in IO.lift(() => handles.Value)
+        let shown = handles.Value
         from removed in Products.Each(toSeq(shown.Keys).Filter(id => !selected.Exists(held => held.Owner.Id == id)).Map(id => Products.Clear(handles, id)))
         from added in Products.Each(selected.Filter(held => !shown.ContainsKey(held.Owner.Id)).Map(held => Products.Replace(handles, held.Owner.Id, Handled(doc, objects, definition, held.Owner))))
         from paneled in selected.IsEmpty
@@ -475,9 +475,11 @@ public static unsafe class Hosts {
                     edit => edit.Applied.Traverse(selection => Written(doc, objects, selection)).As().Map(static _ => unit)) {
                     Changed = Some(Replaced(doc).Choose(static _ => Some(unit))),
                 },
-                fresh => definition(fresh.Each(
-                    static selection => selection.Map(static held => held.State),
-                    static (selection, states) => selection.Zip(states).Map(static pair => (pair.Item1.Id, pair.Item2)))) with { Parts = [] },
+                fresh => fresh.Each(
+                        static selection => selection.Map(static held => held.State),
+                        static (selection, states) => selection.Zip(states).Map(static pair => (pair.Item1.Id, pair.Item2)))
+                    .Map(definition)
+                    .IfNone(Widget.Empty) with { Parts = [], },
                 host,
                 shown => Attached(shown, host),
                 None),
@@ -514,12 +516,12 @@ public static unsafe class Hosts {
     public static ControlRows Rows<T>(WidgetBinding<T> binding, Func<WidgetState<T>, Widget> definition) where T : notnull =>
         new(scope =>
             from state in binding.Read
-            from tolerances in IO.lift(() => scope.Document.Match(Some: static doc => FinSucc(doc), None: static () => Conversions.Required(RhinoDoc.ActiveDoc)).Map(Space.Model.Read))
+            from tolerances in IO.lift(scope.Document.Match(Some: static doc => doc, None: static () => Conversions.Required(RhinoDoc.ActiveDoc)).Map(Space.Model.Read))
             from presence in binding.Presence
             from declared in Declare(state, tolerances, definition)
             select declared
                 .Map((parameter, position) => parameter.Measure.Components.Map((component, at) => Field(binding, parameter, component, at, tolerances) with {
-                    Enabled = Conversions.Present(!presence.Enabled || presence.Locked.Exists(locked => locked == position), new RowRule(static _ => IO.pure(false))),
+                    Enabled = Conversions.Present(!presence.Enabled || presence.Locked.Exists(locked => locked == position), new RowRule(static _ => IO.pure(value: false))),
                 }))
                 .Bind(static rows => rows)
                 .Strict()) {
@@ -527,24 +529,30 @@ public static unsafe class Hosts {
         };
 
     private static Row Field<T>(WidgetBinding<T> binding, Declared<T> parameter, MeasureComponent component, int at, UnitsAndTolerances units) where T : notnull =>
-        (parameter.Measure, component.Format) switch {
-            (Measure<bool>, ValueFormat.Item { Labels.Count: 2 }) =>
-                Row.Of(parameter.Captioned(at), Values.Check(Some(parameter.Values[at] != 0d), edit => Sent(binding, parameter, at, edit.Mapped(static flag => flag ? 1d : 0d)))),
-            (_, ValueFormat.Item { Labels: var labels }) =>
-                Row.Of(parameter.Captioned(at), Values.Choice(
-                    Some((int)Math.Round(parameter.Values[at])),
-                    labels.Map(static (label, index) => new ChoiceItem<int>(index, label)),
-                    edit => Sent(binding, parameter, at, edit.Mapped(static index => (double)index)))),
-            (_, ValueFormat.Length) =>
-                Row.Of(parameter.Captioned(at), Values.Distance(
-                    Some(Quantities.From(parameter.Values[at], units.LengthUnit)),
-                    Quantities.From(component.Range.Low, units.LengthUnit),
-                    Quantities.From(component.Range.High, units.LengthUnit),
-                    modelUnits: true,
-                    edit => Sent(binding, parameter, at, edit.Mapped(length => Quantities.As(length, units.LengthUnit))))),
-            _ => Displayed(component) switch {
-                var (range, shown, held) => Row.Of(parameter.Captioned(at), Values.Number(Some(shown(parameter.Values[at])), range, edit => Sent(binding, parameter, at, edit.Mapped(held)))),
-            },
+        component.Format.Switch(
+            (Binding: binding, Parameter: parameter, Component: component, At: at, Units: units),
+            length: static (held, _) => Row.Of(held.Parameter.Captioned(held.At), Values.Distance(
+                Some(Quantities.From(held.Parameter.Values[held.At], held.Units.LengthUnit)),
+                Quantities.From(held.Component.Range.Low, held.Units.LengthUnit),
+                Quantities.From(held.Component.Range.High, held.Units.LengthUnit),
+                modelUnits: true,
+                edit => Sent(held.Binding, held.Parameter, held.At, edit.Mapped(length => Quantities.As(length, held.Units.LengthUnit))))),
+            angle: static (held, _) => Numbered(held.Binding, held.Parameter, held.Component, held.At),
+            number: static (held, _) => Numbered(held.Binding, held.Parameter, held.Component, held.At),
+            split: static (held, _) => Numbered(held.Binding, held.Parameter, held.Component, held.At),
+            item: static (held, item) => Listed(held.Binding, held.Parameter, item, held.At));
+
+    private static Row Listed<T>(WidgetBinding<T> binding, Declared<T> parameter, ValueFormat.Item item, int at) where T : notnull =>
+        parameter.Measure is Measure<bool> && item.Labels.Count is 2
+            ? Row.Of(parameter.Captioned(at), Values.Check(Some(parameter.Values[at] is not 0d), edit => Sent(binding, parameter, at, edit.Mapped(static flag => flag ? 1d : 0d))))
+            : Row.Of(parameter.Captioned(at), Values.Choice(
+                Some((int)Math.Round(parameter.Values[at], MidpointRounding.ToEven)),
+                item.Labels.Map(static (label, index) => new ChoiceItem<int>(index, label)),
+                edit => Sent(binding, parameter, at, edit.Mapped(static index => (double)index))));
+
+    private static Row Numbered<T>(WidgetBinding<T> binding, Declared<T> parameter, MeasureComponent component, int at) where T : notnull =>
+        Displayed(component) switch {
+            var (range, shown, held) => Row.Of(parameter.Captioned(at), Values.Number(Some(shown(parameter.Values[at])), range, edit => Sent(binding, parameter, at, edit.Mapped(held)))),
         };
 
     private static IO<Unit> Sent<T>(WidgetBinding<T> binding, Declared<T> parameter, int at, Edit<double> edit) where T : notnull =>
@@ -569,19 +577,27 @@ public static unsafe class Hosts {
             select step);
 
     private static OptionType<double> Typed(Measure measure, MeasureComponent component) =>
-        (measure, component.Format) switch {
-            (Measure<bool>, ValueFormat.Item { Labels: { Count: 2 } labels }) =>
-                OptionType.Toggle(new LabelPair(labels[0], labels[1])).Map(static flag => flag ? 1d : 0d, static value => value != 0d),
-            (_, ValueFormat.Item { Labels: var labels }) =>
-                OptionType.List(toSeq(Enumerable.Range(0, labels.Count)), index => labels[index]).Map(static index => (double)index, static value => (int)Math.Round(value)),
-            (Measure<int>, _) =>
-                OptionType.Integer(Whole(component.Range.Low), Whole(component.Range.High)).Map(static count => (double)count, static value => (int)Math.Round(value)),
-            _ => Displayed(component) switch {
+        component.Format.Switch(
+            (Measure: measure, Component: component),
+            length: static (held, _) => Ranged(held.Measure, held.Component),
+            angle: static (held, _) => Ranged(held.Measure, held.Component),
+            number: static (held, _) => Ranged(held.Measure, held.Component),
+            split: static (held, _) => Ranged(held.Measure, held.Component),
+            item: static (held, item) => Picked(held.Measure, item));
+
+    private static OptionType<double> Picked(Measure measure, ValueFormat.Item item) =>
+        measure is Measure<bool> && item.Labels.Count is 2
+            ? OptionType.Toggle(new LabelPair(item.Labels[0], item.Labels[1])).Map(static flag => flag ? 1d : 0d, static value => value is not 0d)
+            : OptionType.List(toSeq(Enumerable.Range(0, item.Labels.Count)), index => item.Labels[index]).Map(static index => (double)index, static value => (int)Math.Round(value, MidpointRounding.ToEven));
+
+    private static OptionType<double> Ranged(Measure measure, MeasureComponent component) =>
+        measure is Measure<int>
+            ? OptionType.Integer(Whole(component.Range.Low), Whole(component.Range.High)).Map(static count => (double)count, static value => (int)Math.Round(value, MidpointRounding.ToEven))
+            : Displayed(component) switch {
                 var (range, shown, held) => OptionType.Number(
                     Conversions.Present(range.Low > double.MinValue, range.Low),
                     Conversions.Present(range.High < double.MaxValue, range.High)).Map(held, shown),
-            },
-        };
+            };
 
     private static Option<int> Whole(double bound) => Optional(bound).Filter(static held => held is >= int.MinValue and <= int.MaxValue).Map(static held => (int)held);
 
@@ -596,24 +612,24 @@ public static unsafe class Hosts {
     private static (NumberRange Range, Func<double, double> Shown, Func<double, double> Held) Displayed(MeasureComponent component) =>
         component.Format.Switch(
             component.Range,
-            length: static (range, _) => Scaled(range, 1d, string.Empty),
+            length: static (range, _) => Scaled(range, 1d, None),
             angle: static (range, held) => held.Display switch {
-                DimensionStyle.AngleDisplayFormat.Radians => Scaled(range, 1d, string.Empty),
+                DimensionStyle.AngleDisplayFormat.Radians => Scaled(range, 1d, None),
                 DimensionStyle.AngleDisplayFormat.Grads => Scaled(range, RhinoMath.ToDegrees(1d) * 10d / 9d, "g"),
                 DimensionStyle.AngleDisplayFormat.DecimalDegrees or DimensionStyle.AngleDisplayFormat.DegMinSec => Scaled(range, RhinoMath.ToDegrees(1d), "°"),
             },
             number: static (range, held) => Scaled(range, held.Factor, held.Suffix),
-            split: static (range, _) => Scaled(range, 1d, string.Empty),
-            item: static (range, _) => Scaled(range, 1d, string.Empty));
+            split: static (range, _) => Scaled(range, 1d, None),
+            item: static (range, _) => Scaled(range, 1d, None));
 
-    private static (NumberRange Range, Func<double, double> Shown, Func<double, double> Held) Scaled(NumberRange range, double factor, string suffix) =>
+    private static (NumberRange Range, Func<double, double> Shown, Func<double, double> Held) Scaled(NumberRange range, double factor, Option<string> suffix) =>
         (range with {
             Low = Times(range.Low, factor),
             High = Times(range.High, factor),
             Step = range.Step.Map(step => Times(step, factor)),
             Origin = range.Origin.Map(origin => Times(origin, factor)),
             Rest = range.Rest.Map(rest => Times(rest, factor)),
-            Suffix = Conversions.Present(suffix) | range.Suffix,
+            Suffix = suffix | range.Suffix,
         },
             value => Times(value, factor),
             value => value / factor);

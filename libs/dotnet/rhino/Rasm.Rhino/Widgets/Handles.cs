@@ -46,7 +46,7 @@ public static class Handles {
 
     private static Widget Travel(Part grip, Drag drag, Motion motion, int index) =>
         motion.By.Measure.Components is [var component] && Lined(motion)
-            ? (Outer: grip.Motions.Filter(held => !drag.Motions.Contains(held)) + drag.Motions.Take(index),
+            ? (Outer: grip.Motions.Filter(held => !drag.Motions.Exists(motion => motion == held)) + drag.Motions.Take(index),
                Limit: Limit(drag, component, drag.Motions.Take(index).Sum(static held => held.By.Measure.Components.Count))) switch {
                    var (outer, limit) =>
                        limit.Map(bounds => (Widget)new Part(Span(grip, motion, component, bounds), Stop(grip, motion, component, bounds.Low), Stop(grip, motion, component, bounds.High)) {

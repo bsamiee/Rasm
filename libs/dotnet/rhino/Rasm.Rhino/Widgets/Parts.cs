@@ -24,7 +24,7 @@ public abstract partial record ReadingRun {
 public sealed class Reading {
     private static readonly ValueFormat Plain = new ValueFormat.Number();
 
-    public Reading(int literalLength, int formattedCount) => Runs = [];
+    public Reading(int _, int __) => Runs = [];
 
     public Reading(params Seq<ReadingRun> runs) => Runs = runs;
 
@@ -36,7 +36,7 @@ public sealed class Reading {
 
     public void AppendLiteral(string text) => Runs = Runs.Add(new ReadingRun.Text(text));
 
-    public void AppendFormatted(Parameter value) => Runs += Valued(value);
+    public void AppendFormatted<TParameter>(TParameter value) where TParameter : Parameter => Runs += Valued(value);
 
     public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadingRun.Value(value, FormatOf(value).IfNone(Plain)));
 
@@ -74,19 +74,20 @@ public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scal
 }
 
 [Union(ConversionFromValue = ConversionOperatorsGeneration.None)]
-public abstract partial record Motion(Parameter By) {
+public abstract partial record Motion {
+    public abstract Parameter By { get; init; }
     public Seq<(Scalar From, Scalar To)> Spans { get; init; }
     public Option<Place> Origin { get; init; }
 
-    public sealed record Translate(Parameter By, Plane Plane, Axes Axes) : Motion(By);
+    public sealed record Translate(Parameter By, Plane Plane, Axes Axes) : Motion;
 
-    public sealed record Turn(Parameter By, Plane Plane) : Motion(By) {
+    public sealed record Turn(Parameter By, Plane Plane) : Motion {
         public Axes Axes { get; init; } = Axes.Z;
     }
 
-    public sealed record Scale(Parameter By, Plane Plane, Axes Axes) : Motion(By);
+    public sealed record Scale(Parameter By, Plane Plane, Axes Axes) : Motion;
 
-    public sealed record Along(Parameter By, Rail Rail) : Motion(By) {
+    public sealed record Along(Parameter By, Rail Rail) : Motion {
         public bool Turns { get; init; }
     }
 
@@ -191,9 +192,9 @@ public abstract partial record WidgetShape {
     internal RasmRhinoShapeFlagBits Flags =>
         Switch(
             box: static _ => default,
-            plane: static held => (held.Forward ? RasmRhinoShapeFlagBits.NormalForward : 0) | (held.Backward ? RasmRhinoShapeFlagBits.NormalBackward : 0),
+            plane: static held => (held.Forward ? RasmRhinoShapeFlagBits.NormalForward : default) | (held.Backward ? RasmRhinoShapeFlagBits.NormalBackward : default),
             ellipsoid: static _ => default,
-            cylinder: static held => held.Capped ? RasmRhinoShapeFlagBits.Capped : 0);
+            cylinder: static held => held.Capped ? RasmRhinoShapeFlagBits.Capped : default);
 }
 
 [SmartEnum]
@@ -334,7 +335,7 @@ public abstract partial record PanelField {
     public sealed record Drawn(Func<CellSize, Widget> Of) : PanelField;
 
     public sealed record Entry(string Text, StateEdit Commit) : PanelField {
-        public string Placeholder { get; init; } = string.Empty;
+        public Option<string> Placeholder { get; init; }
     }
 
     public sealed record List(Parameter Of) : PanelField;

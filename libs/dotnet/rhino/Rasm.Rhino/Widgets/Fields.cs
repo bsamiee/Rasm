@@ -81,7 +81,7 @@ public static class Fields {
         new PanelField.Drawn(cell => Choices(flag) switch {
             var states => Grouped(states.Map((state, index) =>
                 new Part(Box(cell, index, states.Count)) {
-                    Role = index == 0 ? WidgetRole.Field : WidgetRole.Span,
+                    Role = index is 0 ? WidgetRole.Field : WidgetRole.Span,
                     Input = new PartInput.Choose(flag, states[(index + 1) % states.Count].Value),
                     Shown = Some(flag[0].Is(state.Value)),
                 })),
@@ -129,7 +129,7 @@ public static class Fields {
 
     private static Seq<Primitive> Box(CellSize cell, int state, int count) =>
         cell.Outline(0d, cell.Height).Cons(
-            state == 0 ? Seq<Primitive>()
+            state is 0 ? Seq<Primitive>()
             : state == count - 1 ? Seq<Primitive>(new Primitive.Path(new Place(cell.Height * 0.25d, cell.Height * 0.5d, 0d), new Place(cell.Height * 0.45d, cell.Height * 0.7d, 0d), new Place(cell.Height * 0.75d, cell.Height * 0.3d, 0d)))
             : Seq<Primitive>(new Primitive.Path(new Place(cell.Height * 0.25d, cell.Height * 0.5d, 0d), new Place(cell.Height * 0.75d, cell.Height * 0.5d, 0d))));
 
@@ -185,7 +185,7 @@ public static class Fields {
         new PanelField.Drawn(cell => ((Low: new Place(Inset, cell.Height - Inset, 0d), Wide: new Place(cell.Width - Inset, cell.Height - Inset, 0d), High: new Place(Inset, Inset, 0d)) switch {
             var (low, wide, high) => points.Map((point, index) =>
                     Handles.Grip(new Motion.Translate(point, Screen, Axes.XY) { Spans = [(low.X, wide.X), (low.Y, high.Y)] }) with {
-                        Look = index == 0 || index == points.Count - 1 ? Handles.Square with { Fill = Some<WidgetPaint>(WidgetSheet.Ink) } : Handles.Dot,
+                        Look = index is 0 || index == points.Count - 1 ? Handles.Square with { Fill = Some<WidgetPaint>(WidgetSheet.Ink) } : Handles.Dot,
                     }) switch {
                         var grips => points.Head.Match(
                             Some: first =>
@@ -203,11 +203,10 @@ public static class Fields {
         new PanelField.Drawn(cell => new Part(new Primitive.Samples(values, (0d, cell.Width), (cell.Height, 0d))) { Role = WidgetRole.Line });
 
     private static Part Edge(Primitive.Path along, MeasureComponent component, RulerSide side) =>
-        new(new Primitive.Ruler(new Rail(along, component.Visible.T0, component.Visible.T1) { Scale = component.Range.Scale }, component.Format switch {
-            ValueFormat.Angle { Display: var display } => Graduations.Angular(display),
-            var format => Graduations.Number(
+        new(new Primitive.Ruler(new Rail(along, component.Visible.T0, component.Visible.T1) { Scale = component.Range.Scale }, component.Format is ValueFormat.Angle { Display: var display }
+            ? Graduations.Angular(display)
+            : Graduations.Number(
                 component.Range.Decimals.IfNone(() => int.Max(0, (int)Math.Ceiling(-Math.Log10(component.Range.Stepped(component.Range.Low, 1d) - component.Range.Low)))),
                 component.Visible.Length,
-                format),
-        }) { Spacing = 40f, Major = 5f, Medium = 4f, Minor = 3f, Side = side }) { Role = WidgetRole.Tick };
+                component.Format)) { Spacing = 40f, Major = 5f, Medium = 4f, Minor = 3f, Side = side }) { Role = WidgetRole.Tick };
 }

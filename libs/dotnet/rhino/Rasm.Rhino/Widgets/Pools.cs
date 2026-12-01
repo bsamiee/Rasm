@@ -56,7 +56,7 @@ internal sealed class Pool<T> : Pool where T : unmanaged {
 
     public uint Interned(T row) {
         for (int at = 0; at < rows.WrittenCount; at++)
-            if (Equal(Rows[at], row))
+            if (Equal(in Rows[at], in row))
                 return (uint)at;
         return Add(row);
     }
@@ -131,7 +131,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
     private readonly Pool<char> characters = new();
 
     private Pool[] Shapes =>
-        field ??= [components, operations, Scalars, pieces, formats, graduations, Stops, gradients, styles, Fonts, readings, rails, motions, joins, drags, primitives, parts, cells, panels, keys, objects, texts, characters];
+        field ??= new Pool[] { components, operations, Scalars, pieces, formats, graduations, Stops, gradients, styles, Fonts, readings, rails, motions, joins, drags, primitives, parts, cells, panels, keys, objects, texts, characters };
 
     private Pool[] All => field ??= [Values, .. Shapes];
 
@@ -184,9 +184,9 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
         from acquired in toSeq(lowering.Parts.SelectMany(static laid => laid.Part.Primitives).OfType<Primitive.Image>().Select(static image => image.Of).OfType<DisplayImage.Pixels>().Distinct())
             .TraverseM(pixels => images.Find(pixels).Match(Some: static handle => IO.pure(handle), None: () => pixels.Acquire().Map(handle => images.FindOrAdd(pixels, handle)))).As()
         from backdrops in Looks.Backdrops(toSeq(lowering.Requests.Keys).Map(static request => request.Look))
-        from tables in IO.lift(() => Resolve(backdrops))
+        from tables in IO.lift(Resolve(backdrops))
         from written in IO.lift(() => Write(widget.Frame, presence, host, stated, refresh, backdrops.First, tables))
-        from verified in lowering.Faults.Count == 0 ? IO.pure(written) : IO.fail<Unit>(Error.Many(toSeq(lowering.Faults)))
+        from verified in lowering.Faults.Count is 0 ? IO.pure(written) : IO.fail<Unit>(Error.Many(toSeq(lowering.Faults)))
         select verified;
 
     public RasmRhinoScalar Lowered(Scalar scalar) {
@@ -200,7 +200,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
     public RasmRhinoPlace Lowered(Place place) => new() { x = Lowered(place.X), y = Lowered(place.Y), z = Lowered(place.Z) };
 
     public RasmRhinoRange Lowered(string text) =>
-        text.Length == 0 ? default
+        text.Length is 0 ? default
         : lowering.Strings.TryGetValue(text, out RasmRhinoRange held) ? held
         : lowering.Strings[text] = characters.Add(text.AsSpan());
 
@@ -286,7 +286,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             entry: static (state, held) => new RasmRhinoCell {
                 kind = RasmRhinoCellKind.Entry,
                 text = state.Pools.Lowered(held.Text),
-                placeholder = state.Pools.Lowered(held.Placeholder),
+                placeholder = held.Placeholder.Map(state.Pools.Lowered).IfNone(default(RasmRhinoRange)),
                 edit = held.Commit.Index,
             },
             list: static (_, held) => new RasmRhinoCell { kind = RasmRhinoCellKind.List, component = held.Of.First });
@@ -294,7 +294,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
     private RasmRhinoCell Lay(PanelField.Drawn drawn, WidgetSheet chain, WidgetSheet over) {
         uint component = Declared(Cell);
         _ = Values.Reserve(Cell.Components.Count);
-        Parameter<(double First, double Second)> size = new(Cell, component, string.Empty);
+        Parameter<(double First, double Second)> size = new(Cell, component, "");
         Widget cell = drawn.Of(new CellSize(size[0], size[1]));
         uint first = (uint)lowering.Parts.Count;
         Lay(cell, chain.Combine(cell.Sheet), over, panel: true);
@@ -324,7 +324,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             bool locked = presence.Locked.Exists(held => held == position);
             components.Add(lowering.Declarations[position].Measure.Components, component => Lowered(component, locked));
         }
-        bool alternates = tables.Exists(static pair => !Pool.Equal(pair.First, pair.Alternate));
+        bool alternates = tables.Exists(static pair => !Pool.Equal(in pair.First, in pair.Alternate));
         styles.Add(tables, static pair => pair.First);
         if (alternates)
             styles.Add(tables, static pair => pair.Alternate);
@@ -333,7 +333,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
         foreach (LaidPanel laid in lowering.Panels)
             Lowered(laid);
         (string singular, string plural) = host.Switch(
-            overlay: static _ => (string.Empty, string.Empty),
+            overlay: static _ => ("", ""),
             resident: static held => (held.Singular, held.Plural),
             phantom: static held => (held.Singular, held.Plural));
         header = new RasmRhinoDisplayList {
@@ -342,7 +342,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             singular = Lowered(singular),
             plural = Lowered(plural),
             frame = frame.Map(static held => Run(held)).IfNone(default(RasmRhinoRange)),
-            presence = stated | (presence.Visible ? 0 : RasmRhinoPresenceFlagBits.Hidden) | (presence.Enabled ? 0 : RasmRhinoPresenceFlagBits.Disabled) | (first.Dark ? RasmRhinoPresenceFlagBits.Dark : 0),
+            presence = stated | (presence.Visible ? default : RasmRhinoPresenceFlagBits.Hidden) | (presence.Enabled ? default : RasmRhinoPresenceFlagBits.Disabled) | (first.Dark ? RasmRhinoPresenceFlagBits.Dark : default),
             alternate = alternates ? (uint)tables.Count : 0u,
         };
         Transition = Looks.Transition(WidgetSheet.ValueMotion, first);
@@ -360,9 +360,9 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             origin = component.Range.Origin.IfNone(component.Range.Low),
             rest = Lowered(component.Range.Rest.Map(static rest => (Scalar)rest).ToSeq()),
             format = Lowered(component.Format, component.Range.Decimals.IfNone(-1)),
-            flags = (component.Range.Scale == NumberScale.Logarithmic ? RasmRhinoComponentFlagBits.Logarithmic : 0)
-                | (component.Adaptive ? RasmRhinoComponentFlagBits.Adaptive : 0)
-                | (locked ? RasmRhinoComponentFlagBits.Locked : 0),
+            flags = (component.Range.Scale == NumberScale.Logarithmic ? RasmRhinoComponentFlagBits.Logarithmic : default)
+                | (component.Adaptive ? RasmRhinoComponentFlagBits.Adaptive : default)
+                | (locked ? RasmRhinoComponentFlagBits.Locked : default),
         };
 
     private uint Lowered(ValueFormat format, int digits) =>
@@ -371,7 +371,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             (Pools: this, Row: new RasmRhinoFormat { factor = 1d, dimension = 1, digits = digits }),
             length: static (state, held) => state.Row with { kind = RasmRhinoFormatKind.Length, dimension = held.Dimension },
             angle: static (state, held) => state.Row with { kind = RasmRhinoFormatKind.Angle, angle = held.Display },
-            number: static (state, held) => state.Row with { kind = RasmRhinoFormatKind.Number, factor = held.Factor, suffix = state.Pools.Lowered(held.Suffix) },
+            number: static (state, held) => state.Row with { kind = RasmRhinoFormatKind.Number, factor = held.Factor, suffix = held.Suffix.Map(state.Pools.Lowered).IfNone(default(RasmRhinoRange)) },
             split: static (state, held) => state.Row with {
                 kind = RasmRhinoFormatKind.Split,
                 pieces = state.Pools.pieces.Add(held.Pieces, piece => new RasmRhinoPiece { radix = piece.Radix, separator = state.Pools.Lowered(piece.Separator), padding = piece.Padding }),
@@ -402,13 +402,13 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
                 primitives = primitives.Add(part.Primitives, primitive => Lowered(primitive, laid.Label, on, backdrop)),
                 motions = motions.Add(part.Motions, Lowered),
                 readout = part.Readout.Map(Lowered).IfNone(default(RasmRhinoRange)),
-                tooltip = Lowered(part.Tooltip.IfNone(() => Held(part.Input).Map(static held => held.Caption).IfNone(string.Empty))),
+                tooltip = (part.Tooltip | Held(part.Input).Map(static held => held.Caption)).Map(Lowered).IfNone(default(RasmRhinoRange)),
                 step = Indexed(part.Step || Held(part.Input), static held => held.First),
                 secondary = Indexed(part.Secondary, static held => held.Index),
                 group = part.Group.Match(Some: Index, None: () => Index(part)),
                 style = laid.Style,
                 readout_style = laid.Readout,
-                flags = part.Enabled ? 0 : RasmRhinoPartFlagBits.Disabled,
+                flags = part.Enabled ? default : RasmRhinoPartFlagBits.Disabled,
             },
         };
 
@@ -444,12 +444,9 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             passive: static _ => None,
             press: static _ => None,
             choose: static held => Some(held.Of),
-            hold: static held => held.Drag.Motions.Last.Map(By),
+            hold: static held => held.Drag.Motions.Last.Map(static motion => motion.By),
             enclose: static _ => None,
             carry: static _ => None);
-
-    private static Parameter By(Motion motion) =>
-        motion.Switch(translate: static held => held.By, turn: static held => held.By, scale: static held => held.By, along: static held => held.By);
 
     private static RasmRhinoRange Run(Parameter parameter) => new() { first = parameter.First, count = (uint)parameter.Measure.Components.Count };
 
@@ -468,7 +465,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
                 plane = Plane.WorldXY,
                 components = Run(held.By),
                 rail = pools.Lowered(held.Rail),
-                flags = held.Turns ? RasmRhinoMotionFlagBits.Turns : 0,
+                flags = held.Turns ? RasmRhinoMotionFlagBits.Turns : default,
             }) switch {
                 var row => row with { origin = Lowered(motion.Origin.IfNone((Place)row.plane.Origin)), spans = Lowered(motion.Spans.Bind(static span => Seq(span.From, span.To))) },
             };
@@ -484,7 +481,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             with {
             from = Lowered(rail.From),
             to = Lowered(rail.To),
-            flags = (rail.ByLength ? RasmRhinoRailFlagBits.ByLength : 0) | (rail.Scale == NumberScale.Logarithmic ? RasmRhinoRailFlagBits.Logarithmic : 0),
+            flags = (rail.ByLength ? RasmRhinoRailFlagBits.ByLength : default) | (rail.Scale == NumberScale.Logarithmic ? RasmRhinoRailFlagBits.Logarithmic : default),
         });
 
     // --- [DRAGS]
@@ -517,7 +514,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             elevator = drag.Permits.Elevator,
             flags = Permissions.Fold(default(RasmRhinoDragFlagBits), (flags, row) => row.Holds(drag.Permits) ? flags | row.Flag : flags)
                     | drag.Constraint.Map(static held => held is DragConstraint.OnConstructionPlane plane
-                        ? (plane.ThroughBase ? RasmRhinoDragFlagBits.ThroughBase : 0) | (plane.ProjectsSnaps ? RasmRhinoDragFlagBits.ProjectsSnaps : 0)
+                        ? (plane.ThroughBase ? RasmRhinoDragFlagBits.ThroughBase : default) | (plane.ProjectsSnaps ? RasmRhinoDragFlagBits.ProjectsSnaps : default)
                         : default).IfNone(default(RasmRhinoDragFlagBits)),
         };
 
@@ -581,7 +578,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
                             degree = held.Degree,
                             start_arrow = held.Start,
                             end_arrow = held.End,
-                            flags = (held.Interpolated ? RasmRhinoPathFlagBits.Interpolated : 0) | (held.Closed ? RasmRhinoPathFlagBits.Closed : 0),
+                            flags = (held.Interpolated ? RasmRhinoPathFlagBits.Interpolated : default) | (held.Closed ? RasmRhinoPathFlagBits.Closed : default),
                         },
                     },
                 },
@@ -652,8 +649,8 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
                     image = held.Of.Switch(
                             state.Pools,
                             svg: static (pools, svg) => new RasmRhinoImage { svg = pools.Lowered(svg.Text) },
-                            pixels: static (pools, pixels) => new RasmRhinoImage { image = pools.images[pixels] })
-                        with { at = state.Pools.Lowered(held.At), width = state.Pools.Lowered(held.Width), height = state.Pools.Lowered(held.Height) },
+                            pixels: static (pools, pixels) => new RasmRhinoImage { image = pools.Acquired(pixels) })
+                        with { at = state.Pools.Lowered(held.At), width = state.Pools.Lowered(held.Width), height = state.Pools.Lowered(held.Height), },
                 },
             },
             @object: static (_, held) => new RasmRhinoPrimitive { kind = RasmRhinoPrimitiveKind.Object, data = new() { @object = held.Id } });
@@ -669,6 +666,12 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             retired.Add(point);
         return Point(point.Location);
     }
+
+    private RasmRhinoHandle Acquired(DisplayImage.Pixels pixels) =>
+        images.Find(pixels).IfNone(() => {
+            lowering.Faults.Add(Fault.Of(RhinoReason.Missing, pixels));
+            return default;
+        });
 
     private RasmRhinoPrimitive Point(Place at) => new() { kind = RasmRhinoPrimitiveKind.Point, data = new() { point = Lowered(at) } };
 
@@ -699,7 +702,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             inset_y = placement.Inset.Height,
             horizontal = placement.Horizontal,
             vertical = placement.Vertical,
-            flags = (placement.FillsWidth ? RasmRhinoPanelFlagBits.FillsWidth : 0) | (placement.AtPointer ? RasmRhinoPanelFlagBits.AtPointer : 0),
+            flags = (placement.FillsWidth ? RasmRhinoPanelFlagBits.FillsWidth : default) | (placement.AtPointer ? RasmRhinoPanelFlagBits.AtPointer : default),
         });
         foreach ((LaidRow row, int index) in laid.Rows.Map(static (row, index) => (row, index))) {
             RasmRhinoScalar shown = Lowered(row.Row.Shown.IfNone(1d));
@@ -724,7 +727,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
 
     private static Option<uint> Digest(GeometryBase geometry) =>
         geometry.DataCRC(0u) switch {
-            var crc when crc != 0u || geometry.DataCRC(1u) != 1u => Some(crc),
+            var crc when crc is not 0u || geometry.DataCRC(1u) is not 1u => Some(crc),
             _ => None,
         };
 
@@ -734,7 +737,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
 
     public bool Shaped(DisplayPools other) =>
         Shapes.Zip(other.Shapes).All(static pair => pair.First.Same(pair.Second))
-        && Pool.Equal(header, other.header)
+        && Pool.Equal(in header, in other.header)
         && lowering.Crossings.Count == other.lowering.Crossings.Count
         && lowering.Crossings.Values.Zip(other.lowering.Crossings.Values).All(static pair => pair.First.Keeps(pair.Second));
 
