@@ -15,7 +15,6 @@ interface HandleState {
     readonly state: Context.Context<never>;
     readonly pending: Record.ReadonlyRecord<string, Schema.Json>;
     readonly dropped: number;
-    readonly leased: boolean;
     readonly held: readonly ((slot: HandleState) => HandleState)[];
     readonly notices: readonly Notice[];
     readonly handed: readonly Notice[];
@@ -32,7 +31,6 @@ interface HandleState {
 const HandleRecord = Schema.Struct({
     state: Schema.Record(Schema.String, Schema.Json),
     dropped: Schema.Int,
-    leased: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
     notices: Schema.Array(Notice),
     handed: Schema.Array(Notice),
     rows: HandlesApi.Rows,

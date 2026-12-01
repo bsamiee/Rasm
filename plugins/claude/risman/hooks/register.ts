@@ -2,8 +2,8 @@ import { Engine, Delivery } from '@rasm/claude-code/engine';
 import { host } from '@rasm/claude-code/mod';
 import { HandlesApi } from '@rasm/mcp/handles';
 import type { On, ToolMcpServer } from 'claude-code';
-import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Function, HashMap, HashSet, Layer, Option, Record, Ref, Result, Schema, Stream, Struct, SynchronizedRef } from 'effect';
-import { HttpStatus } from 'effect/http';
+import { Array, Context, Data, Duration, Effect, Equal, FiberMap, Function, HashMap, HashSet, Layer, Option, type PlatformError, Record, Ref, Result, Stream, Struct, SynchronizedRef } from 'effect';
+import { HttpClient, HttpClientError, HttpClientRequest, HttpStatus } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
 import { Host, NetAddress } from 'effect/net';
 
@@ -12,6 +12,7 @@ import { Host, NetAddress } from 'effect/net';
 interface Follower {
     readonly binding: Binding;
     readonly handle: string;
+    readonly api: HttpApiClient.ForApi<typeof HandlesApi>;
     readonly urls: HttpApiClient.UrlBuilder<typeof HandlesApi>;
     readonly after: Ref.Ref<number>;
 }
@@ -19,12 +20,8 @@ interface Follower {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const HTTP_FETCH_LIMIT = Duration.seconds(30);
-const { endpoints } = HandlesApi.groups.handles;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-const Claimed = Schema.Struct({ ok: Schema.Literal(true), text: Schema.fromJsonString(HandlesApi.Binding) });
-const Answered = Schema.Struct({ ok: Schema.Literal(true), text: Schema.fromJsonString(HandlesApi.Polled) });
 
 class Binding extends Data.Class<{ readonly origin: string; readonly agent: Option.Option<string> }> {}
 
@@ -42,9 +39,9 @@ class Bindings extends Context.Service<
     static readonly layer = Layer.effect(
         Bindings,
         Effect.gen(function* () {
-            const engine = yield* Engine;
-            const send = (name: keyof typeof endpoints, url: string) => engine.fetch(url, { method: endpoints[name].method });
+            const [engine, http] = yield* Effect.all([Engine, HttpClient.HttpClient]);
             const show = (handle: string, rows: Record.ReadonlyRecord<string, string>) => Effect.catchCause(engine.deliver(Delivery.Band({ group: handle, rows })), Effect.logWarning);
+            const forget = (follower: Follower) => SynchronizedRef.update(held, (known) => (Option.exists(HashMap.get(known, follower.binding), (kept) => kept === follower) ? HashMap.remove(known, follower.binding) : known));
             const [origins, bound, held, polls] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, string>>({}), Ref.make<Record.ReadonlyRecord<string, boolean>>({}), SynchronizedRef.make(HashMap.empty<Binding, Follower>()), FiberMap.make<string>()]);
             const deliver = Effect.fnUntraced(function* (follower: Follower, revision: number, polled: typeof HandlesApi.Polled.Type) {
                 const rows = Record.fromIterableWith(polled.rows.items, ({ key, text }) => [follower.urls.press({ params: { handle: follower.handle, key } }), text]);
@@ -68,10 +65,10 @@ class Bindings extends Context.Service<
                     Effect.as(Option.none<typeof HandlesApi.Polled.Type>()),
                 );
                 const query = { after: yield* Ref.get(follower.after), rows: revision, idle, wait: Duration.toSeconds(HTTP_FETCH_LIMIT) / 2 };
-                const polled = yield* send('poll', follower.urls.poll({ params: { handle: follower.handle }, query })).pipe(
-                    Effect.flatMap(Schema.decodeUnknownEffect(Answered)),
+                const polled = yield* follower.api.poll({ params: { handle: follower.handle }, query }).pipe(
                     Effect.tapError(() => show(follower.handle, {})),
-                    Effect.map(({ text }) => Option.some(text)),
+                    Effect.tapErrorTag('NotFound', () => forget(follower)),
+                    Effect.asSome,
                     Effect.raceFirst(turned),
                 );
                 const next = yield* Option.match(polled, { onNone: () => Effect.succeed(revision), onSome: (answer) => deliver(follower, revision, answer) });
@@ -84,27 +81,26 @@ class Bindings extends Context.Service<
                     Effect.annotateLogs({ origin: follower.binding.origin, handle: follower.handle }),
                 );
             const bind = Effect.fnUntraced(function* (binding: Binding, bindings: HashMap.HashMap<Binding, Follower>) {
-                const urls = HttpApiClient.urlBuilder(HandlesApi, { baseUrl: binding.origin });
-                const answer = yield* send('bind', urls.bind());
-                const claimed = yield* Effect.result(Schema.decodeUnknownEffect(Claimed)(answer));
-                yield* Effect.when(
-                    Ref.update(bound, (known) => Record.set(known, binding.origin, Result.isSuccess(claimed))),
-                    Effect.succeed(Result.isSuccess(claimed) || answer.status < HttpStatus.fromLiteral('InternalServerError')),
-                );
-                const { text } = yield* Effect.fromResult(claimed);
-                const follower: Follower = { binding, handle: text.handle, urls, after: yield* Ref.make(0) };
-                yield* FiberMap.run(polls, text.handle, follow(follower));
-                return [text.handle, HashMap.set(bindings, binding, follower)] as const;
+                const api = yield* Effect.provideService(HttpApiClient.make(HandlesApi, { baseUrl: binding.origin }), HttpClient.HttpClient, http);
+                const claimed = yield* Effect.result(api.bind());
+                const answered = Result.match(claimed, {
+                    onSuccess: Function.constTrue,
+                    onFailure: (failure) => HttpClientError.isHttpClientError(failure) && Option.exists(Option.fromUndefinedOr(failure.response), ({ status }) => status < HttpStatus.fromLiteral('InternalServerError')),
+                });
+                yield* Effect.when(Ref.update(bound, Record.set(binding.origin, Result.isSuccess(claimed))), Effect.succeed(answered));
+                const { handle } = yield* Effect.fromResult(claimed);
+                const follower: Follower = { binding, handle, api, urls: HttpApiClient.urlBuilder(HandlesApi, { baseUrl: binding.origin }), after: yield* Ref.make(0) };
+                yield* FiberMap.run(polls, handle, follow(follower));
+                return [handle, HashMap.set(bindings, binding, follower)] as const;
             });
             const resume = (agent: Option.Option<string>) => SynchronizedRef.get(held).pipe(Effect.flatMap((known) => Effect.forEach(HashMap.values(HashMap.filter(known, owns(agent))), (follower) => FiberMap.run(polls, follower.handle, follow(follower), { onlyIfMissing: true }), { discard: true })));
             const release = (owned: (follower: Follower) => boolean) =>
                 SynchronizedRef.getAndUpdate(held, (known) => HashMap.filter(known, (follower) => !owned(follower))).pipe(
                     Effect.flatMap((known) =>
-                        Effect.forEach(
-                            HashMap.values(HashMap.filter(known, owned)),
-                            (follower) => FiberMap.remove(polls, follower.handle).pipe(Effect.andThen(show(follower.handle, {})), Effect.andThen(send('release', follower.urls.release({ params: { handle: follower.handle } }))), Effect.catchCause(Effect.logWarning)),
-                            { concurrency: 'unbounded', discard: true },
-                        ),
+                        Effect.forEach(HashMap.values(HashMap.filter(known, owned)), (follower) => FiberMap.remove(polls, follower.handle).pipe(Effect.andThen(show(follower.handle, {})), Effect.andThen(follower.api.release({ params: { handle: follower.handle } })), Effect.catchCause(Effect.logWarning)), {
+                            concurrency: 'unbounded',
+                            discard: true,
+                        }),
                     ),
                 );
             yield* Effect.addFinalizer(() => release(Function.constTrue));
@@ -152,7 +148,7 @@ const owns =
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function register(on: On) {
-    host(on, {
+    host<Bindings, never, PlatformError.PlatformError | HttpClientError.HttpClientError>(on, {
         layer: Bindings.layer,
         hooks: {
             'agent.report': (e, next) =>
@@ -181,7 +177,7 @@ function register(on: On) {
                     Option.match({ onNone: () => next(e), onSome: (handle) => next({ ...e, handle }) }),
                 ),
         },
-        band: { press: (url) => Engine.use((engine) => engine.fetch(url, { method: endpoints.press.method })) },
+        band: { press: (url) => HttpClient.HttpClient.use((client) => client.execute(HttpClientRequest.make(HandlesApi.groups.handles.endpoints.press.method)(url))) },
     });
 }
 

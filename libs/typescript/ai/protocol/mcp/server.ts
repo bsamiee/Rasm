@@ -2,42 +2,7 @@ import { ATTR_ERROR_TYPE, ATTR_GEN_AI_OPERATION_NAME, ATTR_GEN_AI_PROMPT_NAME, A
 import { Report, Row } from '@rasm/agent-report';
 import { Column } from '@rasm/database/column';
 import { Unmatched } from '@rasm/search/unmatched';
-import {
-    Array,
-    Boolean,
-    Cause,
-    Context,
-    Data,
-    Deferred,
-    Duration,
-    Effect,
-    Exit,
-    Fiber,
-    FiberMap,
-    FiberSet,
-    Function,
-    Layer,
-    Match,
-    Metric,
-    Number,
-    Option,
-    Order,
-    Predicate,
-    RcMap,
-    Record,
-    Redacted,
-    Ref,
-    Result,
-    Schema,
-    type Scope,
-    Stream,
-    Struct,
-    SubscriptionRef,
-    Tuple,
-    TxRef,
-    TxSubscriptionRef,
-    UndefinedOr,
-} from 'effect';
+import { Array, Boolean, Cause, Context, Data, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Function, Layer, Match, Metric, Number, Option, Order, Predicate, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, type Tool, type Toolkit } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -59,7 +24,7 @@ type Routed = Option.Option<{ readonly notice?: { readonly text: string; readonl
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const FRESH: HandleState = { state: Context.empty(), pending: {}, dropped: 0, leased: false, held: [], notices: [], handed: [], rows: { revision: 0, items: [] }, blocks: [], calls: 0, polls: 0, inProgress: 0, running: [] };
+const FRESH: HandleState = { state: Context.empty(), pending: {}, dropped: 0, held: [], notices: [], handed: [], rows: { revision: 0, items: [] }, blocks: [], calls: 0, polls: 0, inProgress: 0, running: [] };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -153,10 +118,6 @@ class Handles extends Context.Service<
             idleTimeToLive: retention,
         });
         const { secret, sequence, interrupted } = yield* openStore({ scheme, folder, live, handles, persisted });
-        const leases = yield* FiberMap.make<string>();
-        const lease = (id: string) => FiberMap.run(leases, id, { onlyIfMissing: true, startImmediately: true })(handles.pipe(RcMap.get(id), Effect.andThen(Effect.never), Effect.scoped));
-        const restored = yield* Effect.all(Record.map(yield* TxSubscriptionRef.get(live), TxSubscriptionRef.get));
-        yield* Effect.forEach(Record.keys(Record.filter(restored, Struct.get('leased'))), lease, { discard: true });
         const numbered = TxRef.modify(sequence, (count) => [count + 1, count + 1]);
         yield* Effect.forEach(interrupted, ({ row, ...call }) => Effect.tx(Effect.flatMap(numbered, (at) => TxSubscriptionRef.update(row, finish(limit, at, call, Exit.interrupt())))), { discard: true });
         const key = yield* Effect.orDie(Jwk.importSecret(secret, 'dir'));
@@ -333,7 +294,7 @@ class Handles extends Context.Service<
                 yield* Fiber.interruptAll(Record.values(slots).flatMap(({ running }) => running.map(Struct.get('fiber'))));
             }),
             notifyListChanged,
-            bind: Effect.scoped(Effect.flatMap(issueHandle, ({ id, row }) => TxSubscriptionRef.update(row, (slot) => ({ ...slot, leased: true })).pipe(Effect.andThen(lease(id)), Effect.as({ handle: id })))),
+            bind: Effect.scoped(Effect.map(issueHandle, ({ id }) => ({ handle: id }))),
             poll: Effect.fnUntraced(function* (handle: string, { after, wait, ...query }: Parameters<Handles['Service']['poll']>[1]) {
                 const { id, row } = yield* findHandle(handle);
                 const turn = yield* TxSubscriptionRef.modify(row, (slot) => [slot.polls + 1, claim(after)(slot)]);
@@ -355,7 +316,7 @@ class Handles extends Context.Service<
                 yield* Effect.when(new Cause.NoSuchElementError(`Handle ${handle} holds no row ${pressed}`), Effect.succeed(!slot.rows.items.some((item) => item.key === pressed)));
                 yield* Effect.mapError(Effect.flip(Effect.forEach(sources, (run) => Effect.flip(run(pressed)))), (misses) => new Cause.UnknownError(misses, `Row ${pressed} answered no press`));
             }, Effect.scoped),
-            release: (handle) => Effect.scoped(findHandle(handle)).pipe(Effect.andThen(FiberMap.remove(leases, handle)), Effect.andThen(TxSubscriptionRef.update(live, Record.remove(handle))), Effect.andThen(RcMap.invalidate(handles, handle))),
+            release: (handle) => Effect.scoped(findHandle(handle)).pipe(Effect.andThen(TxSubscriptionRef.update(live, Record.remove(handle))), Effect.andThen(RcMap.invalidate(handles, handle))),
         });
         return Context.make(McpServer.McpServer, gatedServer).pipe(Context.add(Handles, service));
     }, Layer.effectContext);

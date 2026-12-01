@@ -1,5 +1,6 @@
 import type { EngineInterface, EventName, FsStat, FsStatOptions } from 'claude-code';
 import { Array, Bytes, ByteSize, Cause, Clock, ConfigProvider, DateTime, Effect, Exit, Fiber, FileSystem, Formatter, Function, Layer, Logger, Match, Option, Path, PlatformError, Predicate, Queue, Record, Redacted, Result, Scheduler, Sink, Stream, String } from 'effect';
+import { FetchHttpClient } from 'effect/http';
 import { KeyValueStore } from 'effect/persistence';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 
@@ -60,7 +61,20 @@ function platform($: EngineInterface) {
         call(`store.${method}`, key ?? $.plugin.name, run).pipe(Effect.mapError((cause) => new KeyValueStore.KeyValueStoreError({ method, ...(key === undefined ? {} : { key }), message: cause.message, cause })));
     const keys = storeCall('keys', undefined, () => $.store.keys());
     const remove = (key: string) => storeCall('delete', key, () => $.store.delete(key));
+    const fetch = (input: RequestInfo | URL, init?: RequestInit) =>
+        Effect.runPromise(
+            Effect.gen(function* () {
+                const request = new Request(input, init);
+                const sent = new Uint8Array(yield* Effect.promise(() => request.arrayBuffer()));
+                const feed = $.http.stream(request.url, { method: request.method, headers: Object.fromEntries(request.headers), ...(sent.byteLength === 0 ? {} : { body: { base64: sent.toBase64() } }) }, { as: 'bytes', signal: request.signal });
+                const pieces = yield* call('http.fetch', request.url, () => globalThis.Array.fromAsync(feed, (piece) => (Predicate.isString(piece.base64) ? Uint8Array.fromBase64(piece.base64) : new TextEncoder().encode(piece.text))));
+                const { status, headers } = yield* call('http.fetch', request.url, () => feed.result);
+                return new Response(Array.isReadonlyArrayEmpty(pieces) ? null : Bytes.concat(pieces), { status, headers });
+            }),
+        );
     return Layer.mergeAll(
+        FetchHttpClient.layer,
+        Layer.succeed(FetchHttpClient.Fetch)(fetch),
         Layer.succeed(FileSystem.FileSystem)(
             FileSystem.make(
                 FileSystem.makeNoop({

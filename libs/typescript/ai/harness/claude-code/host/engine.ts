@@ -1,4 +1,4 @@
-import type { AgentCallArgs, AgentInfo, AgentStatus, EngineInterface, HttpInit, InvalidatableEventName, SessionMessage, UiFocusArgs, UiScrollArgs } from 'claude-code';
+import type { AgentCallArgs, AgentInfo, AgentStatus, EngineInterface, InvalidatableEventName, SessionMessage, UiFocusArgs, UiScrollArgs } from 'claude-code';
 import { Array, ByteSize, Effect, Formatter, HashSet, Match, Option, PlatformError, Record, Ref, Result, Semaphore, Struct, SubscriptionRef } from 'effect';
 import { Delivery } from '#/engine';
 import { call } from '#/host/platform';
@@ -80,7 +80,6 @@ function makeEngine($: EngineInterface, turns: SubscriptionRef.SubscriptionRef<H
             compile: (bytes: Uint8Array) => call('wasm.compile', ByteSize.format(ByteSize.bytes(bytes.byteLength)), () => $.wasm.compile(bytes)),
             focus: (args: UiFocusArgs) => Effect.asVoid(call('ui.focus', args.key, () => $.ui.focus(args), Struct.get('deny'))),
             scroll: (args: UiScrollArgs) => Effect.asVoid(call('ui.scroll', args.in ?? Formatter.format(args.to), () => $.ui.scroll(args), Struct.get('deny'))),
-            fetch: (url: string, init?: HttpInit) => call('http.fetch', url, () => $.http.fetch(url, init)),
             callTool: (args: AgentCallArgs) => call('agent.call', args.tool, (signal) => $.agent.call(args, { signal })),
             cwd: call('session.cwd', 'session', () => $.session.cwd()),
             root: call('session.root', 'session', () => $.session.root()),

@@ -1,5 +1,6 @@
 import type { Args, Caught, EngineInterface, EventName, EventResult, Frozen, Next, On, RenderElement, RenderInput, StreamingEventName } from 'claude-code';
 import { Array, Effect, type FileSystem, Layer, ManagedRuntime, MutableRef, Option, type Path, type PlatformError, Predicate, Record, Ref, Struct } from 'effect';
+import type { HttpClient } from 'effect/http';
 import type { KeyValueStore } from 'effect/persistence';
 import type { ChildProcessSpawner } from 'effect/process';
 import { Engine, Plugin } from '#/engine';
@@ -14,7 +15,7 @@ import { Draft, Panes, Placed, Theme } from '#/ui';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Table<R, F> = { readonly [N in Exclude<EventName, StreamingEventName>]?: Hook<N, R, F> };
-type Provided = Engine | Ledger | Draft | Panes | Placed | Plugin | Theme | FileSystem.FileSystem | KeyValueStore.KeyValueStore | ChildProcessSpawner.ChildProcessSpawner | Path.Path;
+type Provided = Engine | Ledger | Draft | Panes | Placed | Plugin | Theme | FileSystem.FileSystem | HttpClient.HttpClient | KeyValueStore.KeyValueStore | ChildProcessSpawner.ChildProcessSpawner | Path.Path;
 interface Instance<A, E, F, S = never> {
     readonly layer: Layer.Layer<A, E, Provided>;
     readonly tables: readonly Table<A | Provided, F | PlatformError.PlatformError>[];
