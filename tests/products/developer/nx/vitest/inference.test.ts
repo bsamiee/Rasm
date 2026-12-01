@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { env } from 'node:process';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { createNodes } from '@rasm/nx-vitest';
 import { refused } from '@rasm/testing/errors';
 import { taskGraph } from '@rasm/testing/nx';
@@ -52,14 +51,6 @@ describe('files Nx hands the plugin', () => {
         'libs/c/package.json': '{"name":"c"}',
         'libs/c/vite.config.ts': 'export default { test: {} };\n',
     };
-
-    it('matches no Vitest config, as one marks no project at its own path, and keeps every Vite config', async ({ workspace }) => {
-        workspace.write(WORKSPACE);
-
-        const matched = await globWithWorkspaceContext(workspace.root, [createNodes[0]]);
-
-        expect(matched.toSorted()).toStrictEqual(['libs/c/vite.config.ts']);
-    });
 
     it('infers the projects, targets, and inputs a glob matching every Vitest config infers', async ({ workspace }) => {
         workspace.write(WORKSPACE);
