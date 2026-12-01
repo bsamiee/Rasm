@@ -1363,7 +1363,8 @@ extension InstanceObserver {
         diagnosis: (usage: Result<ResourceUsage.Interval, Errno>, load: Result<SystemLoad.Interval, ProcessFailure>, faults: Result<[LogEntry], ProcessFailure>)?,
         released: [ApplicationFailure]
     ) {
-        try await step {
+        await drive()
+        return try await step {
             [self] () async throws(ApplicationFailure) -> (
                 outcomes: [Result<ActStep.Delivery, ApplicationFailure>],
                 state: InstanceState,

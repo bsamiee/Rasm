@@ -148,13 +148,13 @@ const remember =
     (given: string) =>
         Effect.tap(
             Installed.use((installed) => lookup(installed)(given)),
-            (row) => retarget(({ attached }) => ({ named: Option.some(row), attached: Record.set(attached, row.url.href, row) })),
+            (row) => retarget(({ attached }) => ({ named: Option.some(row), attached: Option.isNone(row.claim) ? Record.set(attached, row.url.href, row) : attached })),
         );
 const depths = (targets: readonly State[], listed: readonly Instance[]) =>
     HashMap.fromIterable(
         Record.values(Instance.running(listed))
             .filter((row) => targets.some((target) => target.attaches(row)))
-            .map((row) => [row.instance, targets.some((target) => target.targets(row.instance)) ? 'driven' : 'attended'] as const),
+            .map((row) => [row.instance, targets.some((target) => HashSet.has(target.holding, row.instance)) ? 'driven' : 'attended'] as const),
     );
 const open = (application: string) => new Call({ tool: 'applications', given: { action: 'open', application } });
 const diagnose = (name: string) => (found: Option.Option<Instance>) => {

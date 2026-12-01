@@ -66,12 +66,6 @@ struct RunLoopSource: ~Copyable {
 package actor InstanceObserver {
     // --- [STATE]
 
-    private enum Driving: Equatable {
-        case attended
-        case owed
-        case answered(manual: Bool)
-    }
-
     package enum Depth: String, Decodable, Sendable {
         case attended
         case driven
@@ -103,10 +97,10 @@ package actor InstanceObserver {
     private var stepWindows: Set<CGWindowID> = []
     private var windowsChanged: Bool = false
     private var rows: [InstanceState.Window] = []
-    private var driving: Driving = .attended
+    private var depth: Depth = .attended
+    private var manual: Bool?
     private var observations: [NSKeyValueObservation] = []
-    private var unregistered: [String] = notifications.filter(attending.contains)
-    private var registered: Set<String> = []
+    private var answered: Set<String> = []
     private var table: [AXUIElement: Int] = [:]
     private var handles: [AXUIElement?] = []
     private var locators: [Locator]
@@ -217,25 +211,17 @@ package actor InstanceObserver {
             case .success: beat()
             case .failure(let failure): publish(.failed(failure: failure))
         }
-        let (owner, began): (ProcessInstance, Date) = (instance.process, .now)
-        let reporting: [Task<Void, Never>] = DiagnosticReport.directories.map { directory in
-            let reports = DiagnosticReport.written(since: began, in: directory).filter { @Sendable found in
-                found[case: \.success].map { report in report.kind != .crash && report.isWritten(by: owner) } ?? true
-            }
-            return Task { for await found in reports { self.emit(found.map(InstanceEvent.Change.reported(report:))) } }
-        }
-        tasks =
-            [
-                Task { [ticks] in
-                    for await _ in ticks.stream { self.beat() }
-                },
-                Task {
-                    for await notice in notices { self.note(notice) }
-                },
-                Task { [windowTicks] in
-                    for await _ in windowTicks.stream { self.refresh() }
-                },
-            ] + reporting
+        tasks = [
+            Task { [ticks] in
+                for await _ in ticks.stream { self.beat() }
+            },
+            Task {
+                for await notice in notices { self.note(notice) }
+            },
+            Task { [windowTicks] in
+                for await _ in windowTicks.stream { self.refresh() }
+            },
+        ]
         living = Task { [instance] in
             for await next in instance.lifetime(clock: SuspendingClock()) { self.publish(next) }
             await self.close()
@@ -246,42 +232,49 @@ package actor InstanceObserver {
     private func register() {
         guard case .success(let observer) = observer else { return }
         let refcon = unsafe Unmanaged.passUnretained(self).toOpaque()
-        let answers: [(notification: String, answer: AXError)] = unregistered.map { (notification: String) -> (notification: String, answer: AXError) in
-            (notification, unsafe AXObserverAddNotification(observer, applicationElement, notification as CFString, refcon))
-        }
-        unregistered = answers.filter { (held: (notification: String, answer: AXError)) -> Bool in held.answer == .cannotComplete }.map(\.notification)
-        registered.formUnion(answers.filter { (held: (notification: String, answer: AXError)) -> Bool in [AXError.success, .notificationAlreadyRegistered].contains(held.answer) }.map(\.notification))
-        for (notification, answer) in answers where ![AXError.success, .cannotComplete, .notificationUnsupported, .notificationAlreadyRegistered].contains(answer) {
+        let wanted: Set<String> = depth == .driven ? Set(notifications) : attending
+        let added: [(notification: String, answer: AXError)] = notifications.filter { (notification: String) -> Bool in wanted.contains(notification) && !answered.contains(notification) }
+            .map { (notification: String) -> (notification: String, answer: AXError) in
+                (notification, unsafe AXObserverAddNotification(observer, applicationElement, notification as CFString, refcon))
+            }
+        let removed: [(notification: String, answer: AXError)] =
+            steps.running > 0
+            ? []
+            : answered.subtracting(wanted).map { (notification: String) -> (notification: String, answer: AXError) in
+                (notification, AXObserverRemoveNotification(observer, applicationElement, notification as CFString))
+            }
+        let registered: [String] = added.filter { (held: (notification: String, answer: AXError)) -> Bool in held.answer != .cannotComplete }.map(\.notification)
+        let unregistered: [String] = removed.filter { (held: (notification: String, answer: AXError)) -> Bool in held.answer != .cannotComplete }.map(\.notification)
+        answered.formUnion(registered)
+        answered.subtract(unregistered)
+        let answers: [(notification: String, answer: AXError)] = added + removed
+        for (notification, answer) in answers where ![AXError.success, .cannotComplete, .notificationUnsupported, .notificationAlreadyRegistered, .notificationNotRegistered].contains(answer) {
             send(.failure(ApplicationFailure(answer, subject: "\(notification) notifications of \(applicationName)", process: instance.process.pid)))
         }
     }
 
     package func drive() {
-        guard driving == .attended else { return }
-        (driving, reordered) = (.owed, true)
-        unregistered += notifications.filter { (notification: String) -> Bool in !registered.contains(notification) && !unregistered.contains(notification) }
+        guard depth == .attended else { return }
+        (depth, manual, reordered) = (.driven, nil, true)
+        register()
         windowTicks.continuation.yield()
         ticks.continuation.yield()
     }
 
     package func attend() {
-        guard driving != .attended else { return }
-        let driven: Set<String> = registered.subtracting(attending)
-        let removals: [(notification: String, answer: AXError)] =
-            observer[case: \.success].map { (observer: AXObserver) -> [(notification: String, answer: AXError)] in
-                driven.map { (notification: String) -> (notification: String, answer: AXError) in
-                    (notification, AXObserverRemoveNotification(observer, applicationElement, notification as CFString))
-                }
-            } ?? []
-        for (notification, answer) in removals where ![AXError.success, .notificationNotRegistered].contains(answer) {
-            send(.failure(ApplicationFailure(answer, subject: "\(notification) notifications of \(applicationName)", process: instance.process.pid)))
-        }
-        let restored: AXError? = driving == .answered(manual: true) ? AXUIElementSetAttributeValue(applicationElement, kAXManualAccessibilityAttribute as CFString, kCFBooleanFalse) : nil
-        if let restored, restored != .success { send(.failure(applicationElement.failure(restored, reading: kAXManualAccessibilityAttribute))) }
-        registered.subtract(driven)
-        unregistered.removeAll { (notification: String) -> Bool in !attending.contains(notification) }
-        (driving, lowered, stepWindows) = (.attended, [], [])
+        guard depth == .driven else { return }
+        depth = .attended
+        if steps.running == 0 { release() }
     }
+
+    private func release() {
+        register()
+        let restored: AXError? = manual == true ? AXUIElementSetAttributeValue(applicationElement, kAXManualAccessibilityAttribute as CFString, kCFBooleanFalse) : nil
+        if let restored, restored != .success { send(.failure(applicationElement.failure(restored, reading: kAXManualAccessibilityAttribute))) }
+        (manual, lowered) = (nil, [])
+    }
+
+    func report(_ found: Result<DiagnosticReport, ProcessFailure>) { emit(found.map(InstanceEvent.Change.reported(report:))) }
 
     private func note(_ notice: Result<WindowServerConnection.Notice, ApplicationFailure>) {
         switch notice[case: \.success]?.notification {
@@ -355,7 +348,7 @@ package actor InstanceObserver {
         let appeared: [CGWindowID] = events.filter { (event: (change: WindowNotification, window: InstanceState.Window)) -> Bool in [WindowNotification.shown, .created].contains(event.change) }
             .map(\.window.number)
         if steps.running > 0 { stepWindows.formUnion(appeared) }
-        if driving != .attended, ordered || !appeared.isEmpty { repair() }
+        if depth == .driven, ordered || !appeared.isEmpty { repair() }
     }
 
     private func repair() {
@@ -489,7 +482,7 @@ package actor InstanceObserver {
         guard !state.is(\.exited) || next.is(\.exited), next[case: \.failed]?.reason != .system(.noSuchProcess) else { return }
         let (before, after) = (state[case: \.running], next[case: \.running])
         if let after, after.status != before?.status { emit(.status(status: after.status)) }
-        if driving != .attended, sampling == nil, after?.status.is(\.unresponsive) == true, before?.status.is(\.unresponsive) != true {
+        if depth == .driven, sampling == nil, after?.status.is(\.unresponsive) == true, before?.status.is(\.unresponsive) != true {
             let process: ProcessInstance = instance.process
             sampling = (
                 ContinuousClock.now,
@@ -530,6 +523,7 @@ package actor InstanceObserver {
     }
 
     package func intern(_ locators: [Locator]) -> [Int] {
+        drive()
         let opened: [Locator] = open.values.map(\.locator)
         let documented: [Locator] = opened.filter { (held: Locator) -> Bool in held != held.stored }
         let documents: [Locator: [Locator]] = Dictionary(grouping: documented) { (held: Locator) -> Locator in held.stored }
@@ -832,17 +826,17 @@ package actor InstanceObserver {
             if held { postponed = marked }
             do throws(ApplicationFailure) {
                 if !held, instance.application.activationPolicy != .prohibited || !marked.isEmpty { try reconcile(marked) }
-                let manual: Bool? =
-                    switch (held, driving) {
-                        case (false, .owed): try applicationElement.settable(kAXManualAccessibilityAttribute)
-                        case (true, _), (_, .attended), (_, .answered): nil
+                let settable: Bool? =
+                    switch (held, depth, manual) {
+                        case (false, .driven, nil): try applicationElement.settable(kAXManualAccessibilityAttribute)
+                        case (true, _, _), (_, .attended, _), (_, _, .some): nil
                     }
-                let written: AXError? = manual.map { (settable: Bool) -> AXError in
+                let written: AXError? = settable.map { (settable: Bool) -> AXError in
                     settable ? AXUIElementSetAttributeValue(applicationElement, kAXManualAccessibilityAttribute as CFString, kCFBooleanTrue) : .success
                 }
                 let refused: ApplicationFailure? = written.flatMap { answer in answer == .success ? nil : applicationElement.failure(answer, reading: kAXManualAccessibilityAttribute) }
                 if let refused, refused.reason.is(\.unanswered) || refused.reason.is(\.unansweredMayHaveRun) || refused.reason == .system(.noSuchProcess) { throw refused }
-                if let manual { driving = .answered(manual: manual && written == .success) }
+                if let settable { manual = settable && written == .success }
                 if let refused { send(.failure(refused)) }
             } catch  where error.reason.is(\.unanswered) || error.reason.is(\.unansweredMayHaveRun) {
                 postponed = marked
@@ -891,6 +885,7 @@ package actor InstanceObserver {
 
     package func model(_ scope: InterfaceModel.Scope, known: InterfaceModel.Known? = nil) async throws(ApplicationFailure) -> InterfaceModel {
         while !InstanceObserver.stepping, steps.running > 0 { await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in steps.waiting.append(waiter) } }
+        drive()
         beat()
         switch scope {
             case .application:
@@ -1395,6 +1390,7 @@ package actor InstanceObserver {
         steps.running += change
         guard steps.running == 0 else { return }
         for waiter in exchange(&steps.waiting, with: []) { waiter.resume() }
+        if depth == .attended { release() }
         guard !exchange(&stepWindows, with: []).isEmpty else { return }
         reordered = true
         windowTicks.continuation.yield()

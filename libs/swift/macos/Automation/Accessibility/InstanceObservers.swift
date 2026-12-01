@@ -4,6 +4,7 @@ import AppleEvents
 import AsyncAlgorithms
 import CasePaths
 import CasePathsCore
+import Diagnostics
 import Files
 package import OrderedCollections
 package import Processes
@@ -20,6 +21,7 @@ package actor InstanceObservers {
     }
 
     private var held: [ProcessInstance: InstanceObserver] = [:]
+    private var reporting: Task<Void, Never>?
     private let followers: Mutex<[UUID: AsyncStream<InstanceObserver>.Continuation]> = Mutex([:])
     private let windowServer: Result<WindowServerConnection, ApplicationFailure>
     private let swept: ApplicationFailure?
@@ -86,6 +88,7 @@ package actor InstanceObservers {
         if let watching = held[instance.process] { return watching }
         let started = InstanceObserver(instance)
         held[instance.process] = started
+        if reporting == nil { reporting = Task { await self.report() } }
         let windowed: Set<WindowNotification> = Set(WindowNotification.allCases).subtracting([.secureInputEnabled, .secureInputDisabled])
         await started.start(windows: notices(of: windowed, from: instance.process.pid)) { await self.remove(instance.process, started) }
         followers.withLock { following in
@@ -95,6 +98,7 @@ package actor InstanceObservers {
     }
 
     package func finish() async {
+        reporting?.cancel()
         let watching: [InstanceObserver] = Array(held.values)
         await withDiscardingTaskGroup { group in
             for watch in watching { group.addTask { await watch.finish() } }
@@ -107,6 +111,25 @@ package actor InstanceObservers {
     }
 
     private func remove(_ process: ProcessInstance, _ watch: InstanceObserver) { if held[process] === watch { held[process] = nil } }
+
+    private func report() async {
+        let began: Date = .now
+        await withDiscardingTaskGroup { group in
+            for directory in DiagnosticReport.directories {
+                group.addTask {
+                    for await found in DiagnosticReport.written(since: began, in: directory) { await self.deliver(found) }
+                }
+            }
+        }
+    }
+
+    private func deliver(_ found: Result<DiagnosticReport, ProcessFailure>) async {
+        let reached: [InstanceObserver] = held.filter { (process: ProcessInstance, _: InstanceObserver) -> Bool in
+            found[case: \.success].map { (report: DiagnosticReport) -> Bool in report.kind != .crash && report.isWritten(by: process) } ?? true
+        }
+        .map(\.value)
+        for watch in reached { await watch.report(found) }
+    }
 
     private func watched() -> AsyncStream<InstanceObserver> {
         let (stream, continuation) = AsyncStream<InstanceObserver>.makeStream()
