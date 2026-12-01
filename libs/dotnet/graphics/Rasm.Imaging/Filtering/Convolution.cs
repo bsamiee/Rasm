@@ -45,7 +45,7 @@ public abstract partial record PointSpread {
         Switch(frame,
                 veiling: static (extent, _) => Support(extent),
                 diffraction: static (extent, _) => Support(extent),
-                bokeh: static (_, bokeh) => Gaussian.Taps(float.Max(float.Max(bokeh.Radii.X, bokeh.Radii.Y), float.Max(bokeh.Radii.Z, bokeh.Radii.W)) * bokeh.Iris.Circumradius / double.Min(bokeh.Iris.Squeeze, 1d))
+                bokeh: static (_, bokeh) => Gaussian.Taps(float.Max(float.Max(bokeh.Radii.X, bokeh.Radii.Y), float.Max(bokeh.Radii.Z, bokeh.Radii.W)) * bokeh.Iris.Reach)
                     .Bind(static side => PixelExtent.Validated(side, side)))
             .Map(PixelPass (spread) => new PixelPass.Convolved(light, new PixelPass.Generated(spread, new ProceduralField.Spread(this)), border));
 
