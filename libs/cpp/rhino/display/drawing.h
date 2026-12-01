@@ -37,6 +37,8 @@ typedef int32_t RasmRhinoControlVerticalAlignment;
 
 typedef int32_t RasmRhinoLightingSchema;
 
+typedef int32_t RasmRhinoActiveSpace;
+
 typedef uint32_t RasmRhinoObjectType;
 
 // --- [PARAMETERS]
@@ -664,6 +666,8 @@ typedef struct RasmRhinoConduit {
     const void* _Nullable lights;
     uint32_t document;
     RasmRhinoLightingSchema lighting;
+    RasmRhinoActiveSpace space;
+    uint8_t exclusive;
     uint8_t extents;
 } RasmRhinoConduit;
 
@@ -705,7 +709,10 @@ __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_drag(RasmRhinoS
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_list_draw(RasmRhinoSession* _Nonnull session, RasmRhinoHandle handle, void* _Nonnull pipeline);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_conduit_add(RasmRhinoSession* _Nonnull session, RasmRhinoHandle list, const RasmRhinoConduit* _Nonnull conduit);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_display_conduit_add(RasmRhinoSession* _Nonnull session,
+                                                                        RasmRhinoHandle list,
+                                                                        const RasmRhinoConduit* _Nonnull conduit,
+                                                                        RasmRhinoHandle* _Nonnull host);
 
 #ifdef __cplusplus
 }

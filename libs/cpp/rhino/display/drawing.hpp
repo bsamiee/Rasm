@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -15,6 +16,7 @@
 #include "rhino/display/drawing.h"
 #include "rhino/display/state.hpp"
 #include "rhino/runtime/callbacks.hpp"
+#include "rhino/runtime/decoding.hpp"
 #include "rhino/runtime/status.hpp"
 
 namespace rasm::rhino::display {
@@ -29,6 +31,12 @@ enum class Depth : std::uint8_t {
     Front,
 };
 
+enum class Lettering : std::uint8_t {
+    Label,
+    Tick,
+    Readout,
+};
+
 class Host {
 public:
     Host() = default;
@@ -41,6 +49,32 @@ public:
     [[nodiscard]] virtual auto shows(const CRhinoViewport& viewport) const -> bool = 0;
 
     [[nodiscard]] virtual auto extends(const CRhinoViewport& viewport) const -> bool = 0;
+};
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+inline constexpr Correspondence point_styles{
+    Row{RasmRhinoPointStyle{0}, RPS_SQUARE},
+    Row{RasmRhinoPointStyle{1}, RPS_CONTROL_POINT},
+    Row{RasmRhinoPointStyle{2}, RPS_ACTIVE_POINT},
+    Row{RasmRhinoPointStyle{3}, RPS_X},
+    Row{RasmRhinoPointStyle{4}, RPS_CIRCLE},
+    Row{RasmRhinoPointStyle{5}, RPS_ROUND_CONTROL_POINT},
+    Row{RasmRhinoPointStyle{6}, RPS_ROUND_ACTIVE_POINT},
+    Row{RasmRhinoPointStyle{7}, RPS_TRIANGLE},
+    Row{RasmRhinoPointStyle{8}, RPS_HEART},
+    Row{RasmRhinoPointStyle{9}, RPS_CHEVRON},
+    Row{RasmRhinoPointStyle{10}, RPS_CLOVER},
+    Row{RasmRhinoPointStyle{11}, RPS_TAG},
+    Row{RasmRhinoPointStyle{12}, RPS_ASTERISK},
+    Row{RasmRhinoPointStyle{13}, RPS_PIN},
+    Row{RasmRhinoPointStyle{14}, RPS_ARROW_TAIL_OFF_POINT},
+    Row{RasmRhinoPointStyle{15}, RPS_ARROW_TIP_OFF_POINT},
+    Row{RasmRhinoPointStyle{16}, RPS_DIAMOND},
+    Row{RasmRhinoPointStyle{17}, RPS_DIAMOND_CONTROL_POINT},
+    Row{RasmRhinoPointStyle{50}, RPS_VARIABLE_DOT},
+    Row{RasmRhinoPointStyle{51}, RPS_ROUND_DOT},
+    Row{RasmRhinoPointStyle{1000}, RPS_SQUARE},
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -125,13 +159,17 @@ struct Stroke {
     std::unique_ptr<ON_Curve> curve;
     CRhinoCacheHandle cache;
     ON_Color color;
+    std::array<ON_Arrowhead::arrow_type, 2> heads;
 };
 
 struct Built {
     std::vector<Stroke> strokes;
     std::vector<Run> runs;
     std::optional<ON_Hatch> fill;
+    std::unique_ptr<ON_Geometry> body;
+    std::optional<CDisplayPipelineMaterial> material;
     CRhinoCacheHandle filled;
+    CRhinoCacheHandle wires;
     std::uint64_t digest;
 };
 
@@ -175,6 +213,7 @@ struct Candidate {
     std::uint32_t primitive;
     std::uint32_t run;
     std::int32_t priority;
+    Lettering lettering;
     bool accepted;
 };
 
@@ -184,6 +223,7 @@ struct Evaluation {
     std::vector<double> stack;
     std::vector<Placement> placements;
     std::vector<Marks> marks;
+    std::vector<std::optional<Run>> readouts;
     std::vector<Candidate> candidates;
     ON_SHA1_Hash projection;
     std::uint64_t revision;
@@ -238,7 +278,7 @@ struct List {
     std::vector<Built> built;
     std::vector<Evaluation> evaluations;
     std::flat_map<std::uint64_t, Image> images;
-    std::vector<std::unique_ptr<Host>> hosts;
+    std::vector<RasmRhinoHandle> hosts;
     std::optional<Rows> pending;
     Interaction interaction;
     std::uint64_t revision;
@@ -297,9 +337,11 @@ auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport) -> ON_
 
 // --- [PRIMITIVES]
 
+auto curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places, int degree, RasmRhinoPathFlags flags) -> std::unique_ptr<ON_Curve>;
+
 auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, Built& built) -> void;
 
-auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, const Look& look, CRhinoDisplayPipeline& pipeline) -> void;
+auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, const Look& look, CRhinoDisplayPipeline& pipeline) -> std::expected<void, Refusal>;
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void;
 
@@ -307,7 +349,7 @@ auto bounds_of(const List& list, Evaluation& evaluation, std::uint32_t primitive
 
 auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primitive, const CRhinoViewport& viewport, ON_2dPoint pointer) -> std::optional<double>;
 
-auto snap(const List& list, Evaluation& evaluation, std::uint32_t primitive, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool;
+auto snap(const List& list, Evaluation& evaluation, std::uint32_t primitive, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool;
 
 // --- [RULERS]
 

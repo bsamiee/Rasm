@@ -39,11 +39,14 @@ using Image = std::variant<Bitmap, Svg>;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+class Host;
+
 struct List;
 
 struct State {
     Pool<Image> images;
     Pool<std::shared_ptr<List>> lists;
+    Pool<std::unique_ptr<Host>> hosts;
     std::unique_ptr<CRhinoDisplayConduit> extents;
 };
 
