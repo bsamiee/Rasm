@@ -14,12 +14,6 @@
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
       },
-      "Emgu.CV": {
-        "type": "Direct",
-        "requested": "[5.0.0.6584, )",
-        "resolved": "5.0.0.6584",
-        "contentHash": "N9HYojUggspEphBeajO1rCdTowZYrylrL+8wMSxDoJzUlTnID7WC2yYK+4fYyaN6rwbACMKkJSvbe5NUk1W9eA=="
-      },
       "ErrorProne.NET.CoreAnalyzers": {
         "type": "Direct",
         "requested": "[0.9.0-beta.4, )",
