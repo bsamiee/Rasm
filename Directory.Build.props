@@ -9,17 +9,19 @@
         <Authors>Bardia Samiee</Authors>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <PackageProjectUrl>https://github.com/bsamiee/Rasm</PackageProjectUrl>
-        <PublishRepositoryUrl>true</PublishRepositoryUrl>
+        <RepositoryUrl>$(PackageProjectUrl)</RepositoryUrl>
+        <RepositoryType>git</RepositoryType>
         <IsPackable>false</IsPackable>
         <IsPublishable>false</IsPublishable>
         <DeterministicTimestamp>2000-01-01T00:00:00Z</DeterministicTimestamp> <!-- One instant for every entry of a package: NuGet otherwise stamps each entry with its file time, and two packs of one input differ -->
     </PropertyGroup>
 
     <PropertyGroup Label="Source Control">
-        <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion> <!-- Compiled output follows its hashed inputs, a commit alone recompiles nothing -->
+        <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries> <!-- Outputs follow their hashed inputs, so no assembly or package reads the commit, which a cached one would hold from an older run -->
         <EnableSourceLink>false</EnableSourceLink>
         <EmbedAllSources>true</EmbedAllSources> <!-- Debuggers read sources from the PDB in place of commit-pinned SourceLink URLs -->
         <DebugType>embedded</DebugType> <!-- Every assembly carries its PDB, so a host loading it from an install folder binds breakpoints with no symbol file beside it -->
+        <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild> <!-- Every build writes /_/ in place of the repository root, so one cached output serves every machine -->
     </PropertyGroup>
 
     <PropertyGroup Label="Package Licenses">
@@ -53,6 +55,7 @@
 
     <PropertyGroup Label="Restore">
         <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+        <RestoreLockedMode>true</RestoreLockedMode>
         <DisableImplicitAssetTargetFallback>true</DisableImplicitAssetTargetFallback>
     </PropertyGroup>
 
@@ -75,13 +78,11 @@
         <CreateHardLinksForCopyLocalIfPossible>true</CreateHardLinksForCopyLocalIfPossible>
     </PropertyGroup>
 
-    <PropertyGroup Label="Continuous Integration" Condition="'$(CI)' == 'true'">
-        <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
-        <RestoreLockedMode>true</RestoreLockedMode>
-        <UseSharedCompilation>false</UseSharedCompilation>
-    </PropertyGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Source Control">
+        <SourceRoot Include="$(MSBuildThisFileDirectory)" />
+    </ItemGroup>
 
     <ItemGroup Label="Diagnostics">
         <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory).config/.globalconfig" />

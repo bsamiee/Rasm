@@ -71,7 +71,7 @@ const targets = (node: Node, solution: (configuration: string) => Readonly<Recor
         ...files.map((input) => posix.join('{workspaceRoot}', input)),
         ...Option.toArray(listed).map((at) => ({ runtime: `${line(['git', 'hash-object', '--no-filters', '--stdin-paths'])} < ${quoteShellArg(at)}` })),
     ];
-    const [inputs, compiled, executed] = [hashed('^default', node.inputs), hashed('^default', node.inputs, { env: 'CI' }, PLATFORM), hashed({ dependentTasksOutputFiles: '**/!(*.sarif)', transitive: true }, node.loaded, { env: 'CI' }, PLATFORM)];
+    const [inputs, compiled, executed] = [hashed('^default', node.inputs), hashed('^default', node.inputs, PLATFORM), hashed({ dependentTasksOutputFiles: '**/!(*.sarif)', transitive: true }, node.loaded, PLATFORM)];
     const moded = <A extends object>(each: (mode: Node['evaluated']) => A) => ({ options: each(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), each(mode)] as const) });
     const verb = node.publishable ? 'publish' : 'build';
     const built = moded(({ configuration, outputs, published, reports, documents }) => ({

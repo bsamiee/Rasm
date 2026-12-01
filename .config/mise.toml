@@ -126,7 +126,7 @@ run = "uv sync --locked --no-active"
 [deps.msbuild-analyzer]
 dir     = "products/developer/nx/dotnet/analyzer"
 outputs = ["dist/*"]
-run     = "dotnet publish -p:RestoreLockedMode=true --output dist"
+run     = "dotnet publish --output dist"
 sources = ["*.cs", "MsbuildAnalyzer.csproj", "packages.lock.json"]
 
 # --- [WORKSPACE]
