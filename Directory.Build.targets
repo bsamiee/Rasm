@@ -23,7 +23,6 @@
 
     <PropertyGroup Label="Native Assets">
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackNativeAssets</TargetsForTfmSpecificContentInPackage>
-        <_NativeRuntimeIdentifier>$([MSBuild]::ValueOrDefault('$(RuntimeIdentifier)', '$(NETCoreSdkRuntimeIdentifier)'))</_NativeRuntimeIdentifier>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -76,7 +75,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Native Assets">
-        <NxImplicitDependency Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->'%(NxImplicitDependency)')" />
+        <NxImplicitDependency Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(NETCoreSdkRuntimeIdentifier)')->'%(NxImplicitDependency)')" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
@@ -90,7 +89,7 @@
     <Target Name="GetSupportedPlatforms" Returns="@(SupportedPlatform)" />
 
     <Target Name="RemoveUnsupportedProjectReferences" BeforeTargets="AssignProjectConfiguration" Condition="'@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false'))' != ''">
-        <MSBuild Projects="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false'))" Targets="GetSupportedPlatforms" BuildInParallel="$(BuildInParallel)" RemoveProperties="TargetFramework;RuntimeIdentifier" SkipNonexistentTargets="true">
+        <MSBuild Projects="@(ProjectReference->WithMetadataValue('ReferenceOutputAssembly', 'false'))" Targets="GetSupportedPlatforms" BuildInParallel="$(BuildInParallel)" RemoveProperties="TargetFramework" SkipNonexistentTargets="true">
             <Output TaskParameter="TargetOutputs" ItemName="_ReferencedPlatform" />
         </MSBuild>
         <ItemGroup>
@@ -106,9 +105,9 @@
         </MSBuild>
     </Target>
 
-    <Target Name="ResolveReferencedNativeAssets" AfterTargets="ResolveProjectReferences" DependsOnTargets="GetNativeAssets" Condition="'$(BuildingProject)' == 'true'">
+    <Target Name="ResolveReferencedNativeAssets" AfterTargets="ResolveProjectReferences" DependsOnTargets="GetNativeAssets" Condition="'$(BuildingProject)' == 'true' and '$(CopyLocalLockFileAssemblies)' == 'true'">
         <ItemGroup>
-            <_RuntimeNativeAsset Include="@(_ReferencedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->WithMetadataValue('Preset', '$(NativePreset)')->Distinct())" />
+            <_RuntimeNativeAsset Include="@(_ReferencedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(NETCoreSdkRuntimeIdentifier)')->WithMetadataValue('Preset', '$(NativePreset)')->Distinct())" />
             <_RuntimeNativeAsset Condition="'%(_RuntimeNativeAsset.Preset)' != ''" Switch=" -c %(_RuntimeNativeAsset.Preset)" />
         </ItemGroup>
         <Error Condition="'@(_RuntimeNativeAsset)' != '' and !Exists('%(_RuntimeNativeAsset.FullPath)')" Text="$(MSBuildProjectName) lacks %(_RuntimeNativeAsset.FullPath), which nx build--cmake %(_RuntimeNativeAsset.NxImplicitDependency)%(_RuntimeNativeAsset.Switch) writes" />

@@ -13,7 +13,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Toolbars">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" OutputItemType="RuiWriter" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" OutputItemType="RuiWriter" ReferenceOutputAssembly="false" Private="false" />
     </ItemGroup>
 
     <ItemGroup Label="Yak Package">
