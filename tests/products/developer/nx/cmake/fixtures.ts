@@ -42,23 +42,24 @@ const commands = (graph: ProjectGraph, project: string, target: string) =>
 
 // --- [HASHES]
 
-const hash = (workspace: Workspace, graph: ProjectGraph, project: string, target: string, set: Record.ReadonlyRecord<string, string> = {}) => {
+const digest = (workspace: Workspace, graph: ProjectGraph, project: string, target: string, set: Record.ReadonlyRecord<string, string> = {}) => {
     const tasks = taskGraph(graph, [project], [target]);
     return Effect.fromNullishOr(tasks.tasks[`${project}:${target}`]).pipe(
         Effect.flatMap((task) => Effect.promise(() => createTaskHasher(graph, readNxJson(workspace.root)).hashTask(task, tasks, environment(workspace.root, set)))),
         Effect.map(({ value }) => value),
-        Effect.runPromise,
     );
 };
 
-const rerun = (workspace: Workspace, target: string, projects: readonly string[], edit: () => unknown, set: Record.ReadonlyRecord<string, string> = {}) =>
-    Effect.gen(function* () {
-        const read = Effect.promise(() => workspace.graph(cmake)).pipe(Effect.flatMap((graph) => Effect.forEach(projects, (project) => Effect.promise(() => hash(workspace, graph, project, target, set)))));
-        const before = yield* read;
-        edit();
-        const after = yield* read;
-        return projects.filter((_, index) => before[index] !== after[index]);
-    }).pipe(Effect.runPromise);
+const hash = (...asked: Parameters<typeof digest>) => digest(...asked).pipe(Effect.runPromise);
+
+const rerun = (workspace: Workspace, target: string, projects: readonly string[], edit: () => unknown) => {
+    const read = Effect.promise(() => workspace.graph(cmake)).pipe(Effect.flatMap((graph) => Effect.forEach(projects, (project) => digest(workspace, graph, project, target))));
+    return read.pipe(
+        Effect.tap(() => Effect.sync(edit)),
+        Effect.zipWith(read, (before, after) => projects.filter((_, index) => before[index] !== after[index])),
+        Effect.runPromise,
+    );
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
