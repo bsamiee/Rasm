@@ -896,15 +896,6 @@ auto draw_built(List& list, Evaluation& evaluation, std::uint32_t primitive, con
     }
 }
 
-auto screen_box(const CRhinoDisplayPipeline& pipeline, const ON_3dPoint& center, RasmRhinoSize2f size) -> std::expected<ON_4fRect, Refusal> {
-    const double half_width = 0.5 * static_cast<double>(size.width * pipeline.DpiScale());
-    const double half_height = 0.5 * static_cast<double>(size.height * pipeline.DpiScale());
-    return present(pipeline.Engine(), Refusal::Declined).transform([&](const CRhinoDisplayEngine& engine) {
-        const ON_2dPoint at = engine.WorldToScreenPoint(center);
-        return ON_4fRect{static_cast<float>(at.x - half_width), static_cast<float>(at.y - half_height), static_cast<float>(at.x + half_width), static_cast<float>(at.y + half_height)};
-    });
-}
-
 // --- [SNAPPING]
 
 auto snap_point(const CRhinoObject& object, const CRhinoSnapContext& context, const ON_3dPoint& point, CRhinoSnapEvent& event) -> bool {
@@ -986,8 +977,15 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
                 return held ? written : held;
             });
     case RasmRhinoPrimitiveKindImage:
-        return screen_box(pipeline, place_of(list, evaluation, part, row.data.image.at), row.data.image.size).and_then([&](const ON_4fRect& box) {
-            return blit(list, state, primitive, pipeline, box);
+        return present(pipeline.Engine(), Refusal::Declined).and_then([&](const CRhinoDisplayEngine& engine) {
+            const ON_3dPoint at = engine.WorldToScreen(true) * place_of(list, evaluation, part, row.data.image.at);
+            const double half_width = 0.5 * static_cast<double>(row.data.image.size.width * pipeline.DpiScale());
+            const double half_height = 0.5 * static_cast<double>(row.data.image.size.height * pipeline.DpiScale());
+            return blit(list,
+                        state,
+                        primitive,
+                        pipeline,
+                        ON_4fRect{static_cast<float>(at.x - half_width), static_cast<float>(at.y - half_height), static_cast<float>(at.x + half_width), static_cast<float>(at.y + half_height)});
         });
     case RasmRhinoPrimitiveKindObject: {
         const CRhinoDoc* const source = pipeline.GeometrySource();
