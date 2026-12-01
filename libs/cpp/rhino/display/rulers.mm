@@ -284,46 +284,43 @@ auto visible_of(std::span<const ON_3dPoint> points, const CRhinoDisplayPipeline&
 
 // --- [STROKES]
 
-auto polyline_of(const View& view, const ON_Curve& curve, ON_Interval domain) -> std::vector<ON_3dPoint> {
-    const double pixel =
-        std::ranges::min(std::array{0.0, 0.5, 1.0} | std::views::transform([&](double fraction) {
-                             const ON_3dPoint point = curve.PointAt(domain.ParameterAt(fraction));
-                             return screen_of(view, point).transform([&](const ON_3dPoint& screen) { return pixel_of(view, point, screen); }).value_or(std::numeric_limits<double>::infinity());
-                         }));
-    ON_Interval increasing = domain;
-    ON_PolylineCurve polyline;
-    const bool made =
-        std::isfinite(pixel) && increasing.MakeIncreasing() && RhinoConvertCurveToPolyline(curve, 0, 0, chord_angle, 0.0, 0.0, chord_tolerance * pixel, 0.0, 0.0, polyline, true, &increasing);
-    std::vector<ON_3dPoint> points = made ? elements_of(polyline.m_pline.Array(), static_cast<std::size_t>(std::max(polyline.m_pline.Count(), 0)))
-                                                .transform([](std::span<const ON_3dPoint> held) { return held | std::ranges::to<std::vector>(); })
-                                                .value_or(std::vector<ON_3dPoint>{})
-                                          : std::vector<ON_3dPoint>{};
-    if (domain.IsDecreasing()) {
-        std::ranges::reverse(points);
-    }
-    return points;
+auto sides_of(const View& view, const ON_3dPoint& point) -> std::array<double, 5> {
+    const ON_4dPoint clip = view.screen * ON_4dPoint{point.x, point.y, point.z, 1.0};
+    return {clip.w - ON_ZERO_TOLERANCE, clip.x - (view.port.left * clip.w), (view.port.right * clip.w) - clip.x, clip.y - (view.port.top * clip.w), (view.port.bottom * clip.w) - clip.y};
+}
+
+auto kept_of(std::span<const double> start, std::span<const double> end) -> std::optional<ON_Interval> {
+    const auto [low, high] = std::ranges::fold_left(std::views::zip(start, end), std::array{0.0, 1.0}, [](const std::array<double, 2>& kept, const auto& sides) {
+        const auto [from, to] = sides;
+        const double crossing = from / (from - to);
+        return std::array{from < 0.0 ? std::max(kept[0], crossing) : kept[0], to < 0.0 ? std::min(kept[1], crossing) : kept[1]};
+    });
+    return low < high ? std::optional{ON_Interval{low, high}} : std::nullopt;
 }
 
 auto append_stroke(const View& view, std::span<const ON_3dPoint> polyline, double on, double off, double phase, std::vector<ON_Line>& lines) -> void {
     const double period = on + off;
     for (const auto [from, to] : polyline | std::views::pairwise) {
-        const std::optional<ON_3dPoint> start = screen_of(view, from);
-        const std::optional<ON_3dPoint> end = screen_of(view, to);
-        if (!start || !end) {
-            continue;
+        const std::array<double, 5> start = sides_of(view, from);
+        const std::array<double, 5> end = sides_of(view, to);
+        const std::optional<ON_Interval> ahead = kept_of(std::span{start}.first<1>(), std::span{end}.first<1>());
+        const std::optional<ON_Interval> shown = kept_of(start, end);
+        const auto at = [&](double along) { return screen_of(view, from + ((to - from) * along)).value_or(ON_3dPoint::UnsetPoint); };
+        const auto apart = [](const ON_3dPoint& here, const ON_3dPoint& there) { return std::hypot(there.x - here.x, there.y - here.y); };
+        if (shown && ahead) {
+            const ON_3dPoint enter = at(shown->Min());
+            const ON_3dVector across = at(shown->Max()) - enter;
+            const double length = std::hypot(across.x, across.y);
+            const double offset = std::fmod(phase + apart(at(ahead->Min()), enter), period);
+            lines.append_range(std::views::indices(static_cast<std::size_t>(std::ceil((length + offset) / period))) | std::views::transform([&](std::size_t dash) {
+                                   const double begin = (static_cast<double>(dash) * period) - offset;
+                                   return std::array{std::max(begin, 0.0), std::min(begin + on, length)};
+                               })
+                               | std::views::filter([](const std::array<double, 2>& inked) { return inked[0] < inked[1]; }) | std::views::transform([&](const std::array<double, 2>& inked) {
+                                     return ON_Line{local_of(view, enter + (across * (inked[0] / length))), local_of(view, enter + (across * (inked[1] / length)))};
+                                 }));
         }
-        const ON_3dVector across = *end - *start;
-        const double span = std::hypot(across.x, across.y);
-        for (double walked = 0.0; walked < span;) {
-            const double within = std::fmod(phase, period);
-            const bool inked = within < on;
-            const double step = std::min((inked ? on : period) - within, span - walked);
-            if (inked) {
-                lines.emplace_back(local_of(view, *start + (across * (walked / span))), local_of(view, *start + (across * ((walked + step) / span))));
-            }
-            walked += step;
-            phase += step;
-        }
+        phase += ahead ? apart(at(ahead->Min()), at(ahead->Max())) : 0.0;
     }
 }
 
@@ -332,10 +329,21 @@ auto dash(const View& view, const CRhinoDisplayPipeline& pipeline, const ON_Curv
     const std::vector<ON_3dPoint> chords = std::views::indices(cull_chords + 1U)
                                            | std::views::transform([&](std::size_t chord) { return curve.PointAt(domain.ParameterAt(static_cast<double>(chord) / static_cast<double>(cull_chords))); })
                                            | std::ranges::to<std::vector>();
-    if (const std::optional<ON_Interval> seen = visible_of(chords, pipeline)) {
+    const std::optional<ON_Interval> seen = visible_of(chords, pipeline);
+    if (!seen) {
+        return;
+    }
+    ON_Interval drawn = domain.ParameterAt(*seen);
+    const double pixel =
+        std::ranges::min(std::array{0.0, 0.5, 1.0} | std::views::transform([&](double fraction) {
+                             const ON_3dPoint point = curve.PointAt(drawn.ParameterAt(fraction));
+                             return screen_of(view, point).transform([&](const ON_3dPoint& screen) { return pixel_of(view, point, screen); }).value_or(std::numeric_limits<double>::infinity());
+                         }));
+    ON_PolylineCurve polyline;
+    if (std::isfinite(pixel) && RhinoConvertCurveToPolyline(curve, 0, 0, chord_angle, 0.0, 0.0, chord_tolerance * pixel, 0.0, 0.0, polyline, true, &drawn)) {
         const std::size_t skipped = static_cast<std::size_t>(std::lround(seen->Min() * static_cast<double>(cull_chords)));
         append_stroke(view,
-                      polyline_of(view, curve, ON_Interval{domain.ParameterAt(seen->Min()), domain.ParameterAt(seen->Max())}),
+                      elements_of(polyline.m_pline.Array(), polyline.m_pline.UnsignedCount()).value_or(std::span<const ON_3dPoint>{}),
                       on,
                       off,
                       projected_length(view, std::span{chords}.first(skipped + 1U)),
@@ -346,7 +354,7 @@ auto dash(const View& view, const CRhinoDisplayPipeline& pipeline, const ON_Curv
 auto dash_strokes(const List& list, const Evaluation& evaluation, std::uint32_t primitive, const Look& look, const View& view, const CRhinoDisplayPipeline& pipeline, Marks& marks) -> void {
     const double on = static_cast<double>(look.dash_on) * view.dpi;
     const double off = static_cast<double>(look.dash_off) * view.dpi;
-    if (!(on > 0.0)) {
+    if (!(on > 0.0 && off >= 0.0 && std::isfinite(on + off))) {
         return;
     }
     ON_SHA1 sha1;
