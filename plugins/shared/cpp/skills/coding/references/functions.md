@@ -59,19 +59,19 @@ Generic operations take the function varying between uses as a parameter, as `st
 #include <span>
 #include <type_traits>
 
-namespace rasm::goldens {
+namespace rasm::imaging {
 
 template <std::regular_invocable<float, float> Error>
-constexpr auto mean_error(std::span<const float> rendered, std::span<const float> golden, Error error) noexcept(std::is_nothrow_invocable_v<Error&, float, float>) -> std::optional<double> {
-    return rendered.size() != golden.size() || rendered.empty()
+constexpr auto mean_error(std::span<const float> rendered, std::span<const float> reference, Error error) noexcept(std::is_nothrow_invocable_v<Error&, float, float>) -> std::optional<double> {
+    return rendered.size() != reference.size() || rendered.empty()
                ? std::nullopt
-               : std::optional{std::ranges::fold_left(std::views::zip_transform(error, rendered, golden), 0.0, std::plus{}) / static_cast<double>(rendered.size())};
+               : std::optional{std::ranges::fold_left(std::views::zip_transform(error, rendered, reference), 0.0, std::plus{}) / static_cast<double>(rendered.size())};
 }
 
 }
 ```
 
-`mean_error` averages per-sample error between a rendered frame and its golden image: an absolute difference yields mean absolute error, and a squared difference yields mean squared error, which a peak signal-to-noise ratio reads.
+`mean_error` averages per-sample error between a rendered frame and its reference image: an absolute difference yields mean absolute error, and a squared difference yields mean squared error, which a peak signal-to-noise ratio reads.
 
 Rows pairing a predicate with a result are a `constexpr` array of aggregates holding a function pointer, as a captureless lambda converts to one in a constant expression and a table needs no allocation or type erasure:
 
@@ -163,12 +163,12 @@ Callables pass by name only as objects, so algorithm function objects and transp
 #include <ranges>
 #include <span>
 
-namespace rasm::goldens {
+namespace rasm::imaging {
 
-inline auto max_error(std::span<const float> rendered, std::span<const float> golden) noexcept -> std::optional<float> {
-    return rendered.size() != golden.size() || rendered.empty()
+inline auto max_error(std::span<const float> rendered, std::span<const float> reference) noexcept -> std::optional<float> {
+    return rendered.size() != reference.size() || rendered.empty()
                ? std::nullopt
-               : std::optional{std::ranges::max(std::views::zip_transform(std::minus{}, rendered, golden), {}, [](float difference) { return std::abs(difference); })};
+               : std::optional{std::ranges::max(std::views::zip_transform(std::minus{}, rendered, reference), {}, [](float difference) { return std::abs(difference); })};
 }
 
 }
