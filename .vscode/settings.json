@@ -85,7 +85,7 @@
         "Cargo.toml": "Cargo.lock, rust-toolchain.toml",
         "CLAUDE.md": "AGENTS.md",
         "clippy.toml": "deny.toml, nextest.toml, rustfmt.toml",
-        "CMakeLists.txt": "*.cmake, CMakePresets.json, vcpkg.json",
+        "CMakeLists.txt": ".clangd, *.cmake, CMakePresets.json, vcpkg.json",
         "Directory.Build.props": "Directory.Build.targets, Directory.Packages.props, global.json, NuGet.config, Workspace.slnx",
         "hk.pkl": ".globalconfig, jscpd.json, knip.json, pmd.xml, ryl.toml, shellcheckrc, stylelint.config.ts",
         "Info.plist": "*.entitlements",
