@@ -40,6 +40,15 @@ describe('inferred projects', () => {
         expect(graph.nodes['single']?.data.targets?.['build--cmake']?.options).toMatchObject({ targets: ['single'], outputs: ['build/default/single'] });
     });
 
+    it.for([
+        { case: 'a workflow preset stating a displayName', files: { 'CMakePresets.json': presets({ default: {} }, { workflowPresets: [{ name: 'default', displayName: 'Default build', steps: [{ type: 'configure', name: 'default' }] }] }) } },
+        { case: 'a presets file an include names through ${fileDir}', files: { 'CMakePresets.json': JSON.stringify({ version: 10, include: ['${fileDir}/cmake/presets.json'] }), 'cmake/presets.json': presets({ default: {} }) } },
+    ])('lists the projects of $case', async ({ files }, { workspace }) => {
+        const graph = await configuredGraph(workspace.write({ ...tree, ...files }));
+
+        expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['Fixture', 'fixture_core', 'fixture_tool']);
+    });
+
     it('gives upgrade--vcpkg to the project owning the vcpkg.json of VCPKG_MANIFEST_DIR the configure reads', async ({ workspace }) => {
         const graph = await configuredGraph(
             workspace.write({ ...configured, 'CMakeLists.txt': `${configured['CMakeLists.txt']}set(VCPKG_MANIFEST_DIR "\${CMAKE_CURRENT_SOURCE_DIR}" CACHE PATH "")\nset_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS vcpkg.json)\n`, 'vcpkg.json': '{ "name": "fixture", "dependencies": [] }\n' }),

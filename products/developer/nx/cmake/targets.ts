@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { type CreateNodesContext, DependencyType, normalizePath, type ProjectConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { getNamedInputs } from '@nx/devkit/internal';
+import { findProjectForPath, getNamedInputs } from '@nx/devkit/internal';
 import { above, type Anchor, below, EXECUTORS, executors, inside, line, PLATFORM, projected, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
 import { Array, Option, Record, Schema, Struct } from 'effect';
 import collection from '#/executors.json' with { type: 'json' };
@@ -38,7 +38,10 @@ const grouped = ({ configurations }: Entry) =>
         ),
     );
 
-const flag = (launcher: readonly string[], name: string) => Array.findFirst(launcher, (word) => (word.startsWith(name) ? Option.some(word.slice(name.length)) : Option.none()));
+const flag = (launcher: readonly string[], name: string) => {
+    const pattern = new RegExp(`^--?${RegExp.escape(name)}(?:=(?<value>.*))?$`, 'u');
+    return Array.findFirst(launcher, (word, index) => Option.flatMapNullishOr(Option.fromUndefinedOr(pattern.exec(word)?.groups), ({ value }) => value ?? launcher[index + 1]));
+};
 
 const preferred = <R extends Row>(held: readonly R[]) => [...held.filter(({ member }) => member.tested), ...held.filter(({ member }) => !member.tested)];
 
@@ -65,27 +68,19 @@ const memberProject = (
     const configured = (row: Row) => ({ tree, configure: row.configuration.configure });
     const built = (row: Row) => ({ ...configured(row), ...(row.configuration.build !== undefined && { build: row.configuration.build }), targets: row.member.targets });
     const linted = building.filter(({ member, configuration }) => Array.isReadonlyArrayNonEmpty(member.targets) && Array.isReadonlyArrayNonEmpty(configuration.tidy));
-    const roots = Array.dedupe(configurations.flatMap(({ members }) => members.map(Struct.get('root')))).filter((other) => other !== root && other !== tree);
-    const owners = (manifest: string) =>
-        Option.contains(
-            Array.findFirst(
-                Array.dedupe(configurations.flatMap(({ members }) => members.map(Struct.get('root')))).toSorted((left, right) => right.length - left.length),
-                (held) => Option.liftPredicate(held, () => inside(held)(manifest)),
-            ),
-            root,
-        );
-    const manifests = Array.dedupe(configurations.flatMap(({ manifest }) => Array.fromNullishOr(manifest))).filter(owners);
+    const roots = new Map([tree, ...configurations.flatMap(({ members }) => members.map(Struct.get('root')))].map((at) => [at, at] as const));
+    const manifests = Array.dedupe(configurations.flatMap(({ manifest }) => Array.fromNullishOr(manifest))).filter((manifest) => findProjectForPath(manifest, roots) === root);
     const configures = root === tree ? Array.dedupe(planned.map(Struct.get('configure'))) : [];
     const packing = Array.dedupeWith(
         building.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset }))),
         (left, right) => left.preset === right.preset,
     );
     const archives = (row: Row) => (outputPath === undefined ? posix.join(row.member.directory, 'packages') : posix.join(outputPath, 'cpack'));
-    const programs = Array.dedupe(linted.flatMap(({ configuration }) => configuration.tidy.map(({ launcher }) => launcher[0] ?? ''))).filter((program) => program !== '' && !posix.isAbsolute(program));
+    const programs = Array.dedupe(linted.flatMap(({ configuration }) => configuration.tidy.flatMap(({ launcher }) => Array.fromNullishOr(launcher[0])))).filter((program) => program !== '' && !posix.isAbsolute(program));
     const configs = Array.dedupe(
         linted.flatMap(({ configuration }) =>
             configuration.tidy.flatMap(({ launcher }) =>
-                Option.match(flag(launcher, '--config-file='), {
+                Option.match(flag(launcher, 'config-file'), {
                     onNone: () => [...above(posix.dirname(root)), posix.join(root, '**')].map((at) => posix.join(at, '.clang-tidy')),
                     onSome: (file) => Array.fromNullishOr(posix.isAbsolute(normalizePath(file)) ? normalizePath(posix.relative(normalizePath(context.workspaceRoot), normalizePath(file))) : undefined).filter(inside('.')),
                 }),
@@ -128,7 +123,7 @@ const memberProject = (
                         variables: row.configuration.tidy.map(Struct.get('variable')),
                         ...Option.getOrUndefined(
                             Option.map(
-                                Array.findFirst(row.configuration.tidy, ({ launcher }) => flag(launcher, '--format-style=')),
+                                Array.findFirst(row.configuration.tidy, ({ launcher }) => flag(launcher, 'format-style')),
                                 (style) => ({ style }),
                             ),
                         ),
@@ -230,7 +225,7 @@ const memberProject = (
         attach: Record.getSomes({ gh: Option.as(Array.head(packing), { dependsOn: ['pack--cpack'] }) }),
     };
     const released = versioned && Array.isReadonlyArrayNonEmpty(packing);
-    const files = Array.dedupe([...presets, ...rows.flatMap(({ configuration }) => configuration.inputs.filter((file) => !roots.some((other) => inside(other)(file)))), ...rows.flatMap(({ member }) => member.inputs)]).filter((file) => !inside(root)(file));
+    const files = Array.dedupe([...presets, ...rows.flatMap(({ configuration }) => configuration.inputs.filter((file) => (findProjectForPath(file, roots) ?? tree) === tree)), ...rows.flatMap(({ member }) => member.inputs)]).filter((file) => !inside(root)(file));
     return Option.liftPredicate(
         projected(root, 'cmake', tools, declared, anchor, {
             ...(name !== undefined && { name }),
