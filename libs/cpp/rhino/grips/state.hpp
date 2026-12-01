@@ -61,7 +61,7 @@ inline auto shown_of(const std::weak_ptr<display::State>& display, RasmRhinoHand
     return found ? std::optional{Shown{.state = std::move(state), .list = found->get()}} : std::nullopt;
 }
 
-inline auto writable_of(unsigned int document, const ON_UUID& object) -> CRhinoObject* { return const_cast<CRhinoObject*>(CRhinoObject::FromId(document, object)); }
+inline auto writable_of(unsigned int document, const ON_UUID& object) -> CRhinoObject* _Nullable { return const_cast<CRhinoObject*>(CRhinoObject::FromId(document, object)); }
 
 inline auto hit_of(display::List& list, const CRhinoPickContext& context, const display::Selection& selection) -> std::optional<display::Hit> {
     const CRhinoViewport* const viewport = context.m_view == nullptr ? nullptr : &context.m_view->ActiveViewport();

@@ -108,7 +108,6 @@ template <std::derived_from<CRhinoObject> Base>
 class DefinedObject : public Base {
 public:
     template <typename... Arguments>
-        requires std::constructible_from<Base, Arguments...>
     DefinedObject(std::shared_ptr<Residence> residence, const ON_ClassId& identity, Arguments&&... arguments)
         : Base{std::forward<Arguments>(arguments)...}, residence_{std::move(residence)}, identity_{identity} {}
 
