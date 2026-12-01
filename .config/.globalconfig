@@ -76,6 +76,7 @@ dotnet_diagnostic.MA0181.severity = none # Meziantou disables the cast rule by d
 # `all-errors` enables both opposing task rules. The `FixAllProvider.Create` callback returns its task directly
 dotnet_diagnostic.MA0214.severity = none
 dotnet_diagnostic.MA0215.severity = none
+dotnet_diagnostic.MA0245.severity = none # Every remedy the rule names is a suppression, as it reports each non-constant double to decimal conversion
 
 # --- [OPTIONS]
 
