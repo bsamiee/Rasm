@@ -29,7 +29,7 @@ final class LogLinePerformanceTests: XCTestCase {
 
 ## [02]-[METRICS]
 
-Each metric reports the values a baseline compares, named as the test report shows them:
+Each metric reports values named as the test report shows them:
 
 | [INDEX] | [METRIC]                                        | [REPORTS]                                      |
 | :-----: | :---------------------------------------------- | :--------------------------------------------- |
@@ -42,7 +42,7 @@ Each metric reports the values a baseline compares, named as the test report sho
 
 - Metric arrays are non-empty, and XCTest copies each metric for every iteration through `NSCopying`
 - `limitingToCurrentThread: true` counts the thread running the block alone, with lower variance than the process form for single-threaded work
-- Instructions retired vary least between runs of one Mac and differ between CPU designs, so they gate against that Mac's baseline alone
+- Instructions retired vary least between runs of one Mac and differ between CPU designs, so reports compare on one Mac alone
 - `XCTOSSignpostMetric` strings come from the emitter's `OSSignposter` (Relay's `AccountStore` takes `Program.current.identity.identifier` and `String(reflecting: AccountStore.self)`, with `AccountOperation.name` per interval)
 - `XCTApplicationLaunchMetric`, `XCTHitchMetric`, and each `init(application:)` form read an `XCUIApplication`, which only a UI testing bundle drives, and root `Package.swift` declares none
 
@@ -58,17 +58,18 @@ Each metric reports the values a baseline compares, named as the test report sho
 ## [04]-[BASELINES]
 
 Baselines record one Mac's accepted averages, and Xcode writes them from a test report's set-baseline action, as `xcodebuild` has no option that records one:
-- Package test targets keep them under `.swiftpm/xcode/xcshareddata/xcbaselines/<TestTarget>.xcbaseline/`, a tracked folder, as `.gitignore` excludes `xcuserdata/` alone
+- Xcode project unit-test targets keep them under `<project>.xcodeproj/xcshareddata/xcbaselines/<target id>.xcbaseline/`, which a build copies into its test bundle
+- Package test targets write them under `.swiftpm/xcode/xcshareddata/xcbaselines/<TestTarget>.xcbaseline/`, and no build copies them
 - `Info.plist` maps each run destination UUID under `runDestinationsByUUID` to a `localComputer` record (model code, CPU kind, core counts, clock speeds, platform) and a `targetArchitecture`
 - `<UUID>.plist` keys `classNames` by class, test method, and metric identifier to a `baselineAverage` with optional `maxPercentRegression`, `maxPercentRelativeStandardDeviation`, `maxRegression`, and `maxStandardDeviation`
-- Builds copy a target's baselines into its test bundle at `Contents/Resources/xcbaselines`, and the test harness takes the record matching the running Mac and architecture
-- Runs matching no record measure, report, and pass, as build setting `TREAT_MISSING_BASELINES_AS_TEST_FAILURES` defaults to `NO`
-- `TREAT_MISSING_BASELINES_AS_TEST_FAILURES = YES` in `.config/xcode.xcconfig`, the file `XCODE_XCCONFIG_FILE` applies to package targets, fails such a case with "No baseline average for" its metric, so no performance case passes on a Mac lacking its baseline
-- Macs of another model or CPU match no record and fail until a baseline of their own is set
+- Test harnesses take the record matching the running Mac and architecture from `Contents/Resources/xcbaselines` of a test bundle, which package targets lack
+- Runs matching no record measure, report, and pass under the default `TREAT_MISSING_BASELINES_AS_TEST_FAILURES = NO`
+- Value `YES` fails every package performance case with "No baseline average for" its metric
+- Package performance cases have no stored record, so a change compares by the report of an earlier run on the same Mac
 
 ## [05]-[HOSTED_RUNS]
 
-Hosted runners match no baseline, so performance targets stay out of every hosted run and its cached result:
+Hosted runners measure other machines, so performance targets stay out of every hosted run and its cached result:
 - Scheme `Rasm-Package` references `.config/Performance.xctestplan`, holding each `<Module>PerformanceTests` target, beside default plan `.config/Rasm-Package.xctestplan`
 - `test--xcodebuild` runs the default plan and caches its result, and `test--xcodebuild-plans` runs each other plan under the Nx configuration of its name with no cache, so `nx test Rasm-Package -c performance` measures on the owner's Mac on every run and CI's `nx affected -t test` runs no other plan
 - Test targets join a plan by name, so a target absent from both plans never runs
@@ -81,7 +82,7 @@ Other forms of leaving cases out fail one of those conditions:
 |  [02]   | Testable marked `skipped="YES"` in scheme     | Target unreachable by `-only-testing` on every machine                           |
 |  [03]   | `XCTSkip` under a CI variable                 | Skip reported, Nx caching the run as green                                       |
 |  [04]   | Performance class in a functional test target | Swift Testing tests in the measured process, plan split by a hand-kept test list |
-|  [05]   | Performance target in the default plan        | Hosted run passing with no baseline, or red under the setting                    |
+|  [05]   | Performance target in the default plan        | Hosted run passing with no baseline                                              |
 
 ## [06]-[COUNTS]
 

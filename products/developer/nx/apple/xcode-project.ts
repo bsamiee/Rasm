@@ -167,7 +167,7 @@ done)
                         {
                             technologies: ['xcode'],
                             description:
-                                "Tests each test plan a shared scheme references beside its default one with xcodebuild -testPlan, under the configuration of the plan's name in lowercase and never cached, as performance plans measure against baselines of this Mac alone, writing <outputPath>/<scheme>-<plan>.xcresult, and runs nothing with no configuration",
+                                "Tests each test plan a shared scheme references beside its default one with xcodebuild -testPlan, under the configuration of the plan's name in lowercase and never cached, as performance plans measure this Mac alone, writing <outputPath>/<scheme>-<plan>.xcresult, and runs nothing with no configuration",
                             help: { command: 'xcodebuild -help', example: { args: ['-test-iterations', '3'] } },
                         },
                         {
