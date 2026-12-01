@@ -17,7 +17,7 @@ const app = project('app', { targets: { codegen: aggregate('codegen'), 'codegen-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('targets', () => {
-    it('accepts valid options, dependsOn entries Nx resolves, and nx:noop aggregates stating exactly the inputs of their tool targets', async () => {
+    it('accepts valid options, dependsOn entries Nx resolves, and nx:noop aggregates reading exactly the inputs Nx reads for their tool targets, its default inputs for a tool stating none', async () => {
         const lib = project('lib', {
             targets: {
                 build: aggregate('build', ['default', { externalDependencies: ['typescript'] }, { dependentTasksOutputFiles: '**/*.d.ts', transitive: true }]),
@@ -26,7 +26,7 @@ describe('targets', () => {
                     dependsOn: ['^build--*', 'codegen--*', { projects: '*', target: 'clean--docker' }, 'app:codegen--cf'],
                     configurations: { watch: { command: 'tsc --watch' } },
                 }),
-                check: { executor: 'nx:noop', dependsOn: [{ target: 'check--*', params: 'forward', projects: ['lib'] }] },
+                check: { executor: 'nx:noop', dependsOn: [{ target: 'check--*', params: 'forward', projects: ['lib'] }], inputs: ['default', '^default'] },
                 'check--tsc': run({ dependsOn: ['build--tsc'] }),
             },
         });
@@ -66,13 +66,13 @@ describe('targets', () => {
         expect(reported(await checked(app, lib), rows)).toStrictEqual(rows);
     });
 
-    it('reports a tool target without the aggregate other projects forward to it, an aggregate without tools or running a command, an input one side states alone, and a target depending on an aggregate', async () => {
+    it('reports a tool target without the aggregate other projects forward to it, an aggregate without tools or running a command, an input one side reads alone, and a target depending on an aggregate', async () => {
         const rows = [
             'lib | lib holds pack--pnpm and no pack target',
             'lib | lib test runs no target matching test--*',
             'lib | lib build runs nx:run-commands after ["^build"]',
-            'lib | lib build lacks input "^production" of build--tsc',
-            'lib | lib build states input "{workspaceRoot}/README.md" no target matching build--* reads',
+            'lib | lib build lacks input {"input":"production","dependencies":true} of build--tsc',
+            'lib | lib build reads input {"fileset":"{workspaceRoot}/README.md"} no target matching build--* reads',
             'lib | lib build depends on build,',
             'lib | lib build--tsc depends on codegen,',
         ];
