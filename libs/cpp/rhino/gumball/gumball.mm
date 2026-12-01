@@ -513,7 +513,7 @@ auto frame_for(const CRhinoDoc& document, const Objects& objects, std::optional<
     return plane_for(objects, stated).and_then([&document, &objects](const ON_Plane& plane) -> std::expected<CRhinoGumballFrame, Refusal> {
         CRhinoGumballFrame frame;
         return frame.SetFromPlane(plane) && (objects.empty() || set_scale(frame, plane, objects, document.AbsoluteTolerance())) ? std::expected<CRhinoGumballFrame, Refusal>{std::move(frame)}
-                                                                                                                             : std::unexpected{Refusal::Invalid};
+                                                                                                                                : std::unexpected{Refusal::Invalid};
     });
 }
 
