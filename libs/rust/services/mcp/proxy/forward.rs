@@ -1,27 +1,32 @@
+use core::hash::BuildHasher as _;
+use core::mem::{self, DropGuard};
 use core::pin::pin;
 use core::time::Duration;
-use std::borrow::Cow;
 use std::error::Report;
+use std::hash::RandomState;
 use std::sync::Arc;
 
-use futures::{StreamExt as _, TryFutureExt as _, TryStreamExt as _, stream};
+use backon::{BackoffBuilder as _, ExponentialBackoff, ExponentialBuilder};
+use futures::{StreamExt as _, TryStreamExt as _, stream};
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
+use rmcp::handler::client::progress::ProgressDispatcher;
 use rmcp::model::{
     CallToolRequest, CallToolRequestParams, CallToolResponse, CancelTaskParams, CancelTaskRequest, ClientRequest, CompleteRequest, CompleteRequestParams, CompleteResult, CustomRequest, CustomResult,
-    DEFAULT_MRTR_MAX_ROUNDS, DiscoverResult, GetMeta as _, GetPromptRequest, GetPromptRequestParams, GetPromptResponse, GetSkillRequest, GetSkillRequestParams, GetSkillResult, GetTaskParams,
-    GetTaskRequest, GetTaskResult, InitializeRequestParams, InitializeResult, InputRequest, InputRequiredResult, InputResponses, ListPromptsRequest, ListPromptsResult, ListResourceTemplatesRequest,
-    ListResourceTemplatesResult, ListResourcesRequest, ListResourcesResult, ListSkillsRequest, ListSkillsResult, ListToolsRequest, ListToolsResult, NotificationMetaObject, PaginatedRequestParams,
-    ProgressNotificationParam, ProtocolVersion, ReadResourceDirectoryRequest, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequest, ReadResourceRequestParams,
-    ReadResourceResponse, RequestMetaObject, ServerConfig, ServerNotification, ServerRequest, ServerResult, SubscribeRequest, SubscribeRequestParams, SubscriptionFilter, UpdateTaskParams,
+    DEFAULT_MRTR_MAX_ROUNDS, DiscoverResult, ErrorCode, GetMeta as _, GetPromptRequest, GetPromptRequestParams, GetPromptResponse, GetSkillRequest, GetSkillRequestParams, GetSkillResult,
+    GetTaskParams, GetTaskRequest, GetTaskResult, InitializeRequestParams, InitializeResult, InputRequest, InputRequiredResult, InputResponses, ListPromptsRequest, ListPromptsResult,
+    ListResourceTemplatesRequest, ListResourceTemplatesResult, ListResourcesRequest, ListResourcesResult, ListSkillsRequest, ListSkillsResult, ListToolsRequest, ListToolsResult,
+    NotificationMetaObject, PaginatedRequestParams, ProgressNotificationParam, ReadResourceDirectoryRequest, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequest,
+    ReadResourceRequestParams, ReadResourceResponse, RequestMetaObject, ServerConfig, ServerNotification, ServerRequest, ServerResult, SubscribeRequestParams, SubscriptionFilter, UpdateTaskParams,
     UpdateTaskRequest,
 };
 use rmcp::service::{PeerRequestOptions, RequestContext, SubscriptionEnd};
 use rmcp::{ErrorData, Peer, RoleClient, RoleServer, ServerHandler, ServiceError};
-use tokio::sync::{broadcast, mpsc, oneshot};
-use tokio::time;
+use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
+use tokio::time::{self, Instant};
 use tokio_stream::wrappers::ReceiverStream;
+use tokio_util::sync::CancellationToken;
 
-use super::{Caller, Inner, Key, Reach, Served};
+use super::{Caller, Policy, Served, Server, State};
 use crate::error::internal;
 use crate::shared::resynced;
 use crate::{McpError, Subscribe, relayed};
@@ -29,30 +34,91 @@ use crate::{McpError, Subscribe, relayed};
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SILENCE: Duration = Duration::from_secs(30);
+const PACING: ExponentialBuilder = ExponentialBuilder::new().with_min_delay(Duration::from_millis(50)).with_max_delay(Duration::from_millis(250)).without_max_times();
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
 pub struct Forward {
-    inner: Arc<Inner>,
-    notifier: broadcast::Sender<ServerNotification>,
+    pub(super) policy: Policy,
+    pub(super) state: watch::Sender<State>,
+    pub(super) demand: Notify,
+    pub(super) stopping: CancellationToken,
+    pub(super) progress: ProgressDispatcher,
+    pub(super) notifier: broadcast::Sender<ServerNotification>,
+    pub(super) hasher: RandomState,
 }
 
 impl Forward {
-    pub(super) const fn new(inner: Arc<Inner>, notifier: broadcast::Sender<ServerNotification>) -> Self { Self { inner, notifier } }
+    // --- [STATE]
 
-    pub(super) fn notifier(&self) -> broadcast::Sender<ServerNotification> { self.notifier.clone() }
+    async fn ready(&self) -> Result<(), McpError> {
+        let mut state = self.state.subscribe();
+        loop {
+            match &state.borrow_and_update().server {
+                Server::Up { peer: _, replacing: _ } => return Ok(()),
+                Server::Down { cause } => return Err(McpError::Down { cause: cause.clone(), sent: false }),
+                Server::Stopped => return Err(McpError::Stopping),
+                Server::Idle { cause: _ } => self.demand.notify_one(),
+                Server::Starting => {}
+            }
+            state.changed().await.map_err(|watch::error::RecvError { .. }| McpError::Stopping)?;
+        }
+    }
+
+    async fn known(&self) -> Result<(), McpError> {
+        if self.state.borrow().info.is_some() {
+            return Ok(());
+        }
+        self.ready().await
+    }
+
+    async fn admit(&self, caller: Caller) -> Result<DropGuard<Served, impl FnOnce(Served)>, McpError> {
+        let caller = Arc::new(caller);
+        let served = loop {
+            self.ready().await?;
+            let mut admitted = None;
+            self.state.send_if_modified(|held| {
+                admitted = held.admit(&caller);
+                admitted.is_some()
+            });
+            if let Some(served) = admitted {
+                break served;
+            }
+        };
+        Ok(DropGuard::new(served, move |_| self.state.send_modify(|held| held.release(&caller))))
+    }
+
+    async fn refusal(&self, start: u32, sent: bool) -> McpError {
+        let mut state = self.state.subscribe();
+        let left = state.wait_for(|held| !held.serves(start)).await;
+        match left.as_deref().map(|held| &held.server) {
+            Ok(Server::Down { cause } | Server::Idle { cause: Some(cause) }) => McpError::Down { cause: cause.clone(), sent },
+            Ok(Server::Stopped) | Err(watch::error::RecvError { .. }) => McpError::Stopping,
+            Ok(Server::Idle { cause: None } | Server::Starting | Server::Up { peer: _, replacing: _ }) => McpError::Lost,
+        }
+    }
+
+    pub(super) fn hear(&self) {
+        self.state.send_if_modified(|held| {
+            held.heard = Instant::now();
+            false
+        });
+    }
+
+    // --- [FORWARDING]
 
     async fn forward(&self, mut request: ClientRequest, context: RequestContext<RoleServer>) -> Result<ServerResult, ErrorData> {
         *request.get_meta_mut() = context.meta.clone();
-        let served = self.inner.ready().await?;
         let initialized = context.protocol_version().is_none_or(|version| version.has_initialize());
-        let _held = self.inner.begin(Caller { peer: context.peer.clone(), initialized, key: Key::from(&request) });
-        let ((reported, updates), asked) = (mpsc::channel(1), &context);
+        let served = self.admit(Caller { peer: context.peer.clone(), initialized, key: keyed(&self.hasher, &request) }).await?;
+        let (reported, updates) = mpsc::channel(1);
+        let asked = &context;
         let rounds = async move {
+            let mut pacing = PACING.build();
             for _round in 0..DEFAULT_MRTR_MAX_ROUNDS {
                 match self.sent(&served, request.clone(), asked, &reported).await? {
-                    ServerResult::InputRequiredResult(required) if initialized => answered(&mut request, required, asked).await?,
+                    ServerResult::InputRequiredResult(required) if initialized => answered(&mut request, required, asked, &mut pacing).await?,
                     answer => return Ok(answer),
                 }
             }
@@ -62,32 +128,46 @@ impl Forward {
     }
 
     async fn sent(&self, served: &Served, request: ClientRequest, context: &RequestContext<RoleServer>, reported: &mpsc::Sender<ProgressNotificationParam>) -> Result<ServerResult, ErrorData> {
-        let stated = context.client_info().zip(context.client_capabilities()).filter(|_| !served.info.protocol_version.has_initialize());
-        let options = stated.into_iter().fold(PeerRequestOptions::no_options(), |options, (client, capabilities)| {
-            options.with_meta(RequestMetaObject::with_client_context(served.info.protocol_version.clone(), client, capabilities))
+        let stated = context.client_info().zip(context.client_capabilities());
+        let options = stated.map_or_else(PeerRequestOptions::no_options, |(client, capabilities)| {
+            PeerRequestOptions::no_options().with_meta(RequestMetaObject::with_client_context(served.info.protocol_version.clone(), client, capabilities))
         });
-        let mut handle = served.peer.send_cancellable_request(request, options).await.map_err(fault)?;
-        let mut updates = self.inner.progress.subscribe(handle.progress_token.clone()).await;
-        let mut silent = pin!(time::sleep(SILENCE));
-        loop {
+        let mut handle = match served.peer.send_cancellable_request(request, options).await {
+            Ok(handle) => handle,
+            Err(ServiceError::TransportClosed) => return Err(self.refusal(served.start, false).await.into()),
+            Err(error) => return Err(fault(error)),
+        };
+        let token = handle.progress_token.clone();
+        let updates = self.progress.subscribe(token.clone()).await;
+        let silent = stream::once(async move {
+            time::sleep(SILENCE).await;
+            ProgressNotificationParam::new(token, 0.0)
+        });
+        let mut reports = pin!(stream::select(updates, silent));
+        let received = loop {
             tokio::select! {
                 biased;
-                Some(update) = updates.next() => {
-                    let (Ok(()) | Err(mpsc::error::SendError(_))) = reported.send(update).await;
+                Some(report) = reports.next() => {
+                    let (Ok(()) | Err(mpsc::error::SendError(_))) = reported.send(report).await;
                 }
-                () = &mut silent, if !silent.is_elapsed() => {
-                    let (Ok(()) | Err(mpsc::error::SendError(_))) = reported.send(ProgressNotificationParam::new(handle.progress_token.clone(), 0.0)).await;
-                }
-                received = &mut handle.rx => break match received {
-                    Ok(Ok(answer)) => {
-                        self.inner.succeed();
-                        Ok(answer)
-                    }
-                    Ok(Err(ServiceError::TransportClosed)) | Err(oneshot::error::RecvError { .. }) => Err(self.inner.refusal(&served.info).await.into()),
-                    Ok(Err(error)) => Err(fault(error)),
-                },
-                () = context.ct.cancelled() => break handle.cancel(None).await.map_err(fault).and(Err(fault(ServiceError::Cancelled { reason: None }))),
+                received = &mut handle.rx => break received,
+                () = context.ct.cancelled() => return handle.cancel(None).await.map_err(fault).and(Err(fault(ServiceError::Cancelled { reason: None }))),
             }
+        };
+        match received {
+            Ok(Ok(answer)) => {
+                self.state.send_if_modified(|held| {
+                    held.heard = Instant::now();
+                    mem::take(&mut held.failures) > 0
+                });
+                Ok(answer)
+            }
+            Ok(Err(ServiceError::McpError(refused))) => {
+                self.hear();
+                Err(refused)
+            }
+            Ok(Err(ServiceError::TransportClosed)) | Err(oneshot::error::RecvError { .. }) => Err(self.refusal(served.start, true).await.into()),
+            Ok(Err(error)) => Err(fault(error)),
         }
     }
 }
@@ -137,35 +217,62 @@ impl ServerHandler for Forward {
     }
 
     async fn initialize(&self, request: InitializeRequestParams, context: RequestContext<RoleServer>) -> Result<InitializeResult, ErrorData> {
-        self.inner.info().await?;
+        self.known().await?;
         context.peer.set_peer_info(request.clone());
         self.negotiate_initialize(&request)
     }
 
     async fn discover(&self, _: RequestContext<RoleServer>) -> Result<DiscoverResult, ErrorData> {
-        self.inner.info().await?;
+        self.known().await?;
         Ok(DiscoverResult::from_server_info(self.supported_protocol_versions().into_owned(), self.get_info()))
     }
 
     fn get_info(&self) -> ServerConfig {
-        let known = self.inner.state.borrow().known.clone();
-        known.map_or_else(ServerConfig::default, |info| {
+        self.state.borrow().info.as_deref().map_or_else(ServerConfig::default, |info| {
             let mut capabilities = info.capabilities.clone();
             capabilities.logging = None;
             let mut config = info.server_info.clone().into_iter().fold(ServerConfig::new(capabilities), ServerConfig::with_server_info);
-            (config.instructions, config.meta) = (info.instructions.clone(), info.meta.clone());
+            config.instructions.clone_from(&info.instructions);
+            config.meta.clone_from(&info.meta);
             config
         })
     }
-
-    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> { Cow::Borrowed(ProtocolVersion::KNOWN_VERSIONS) }
 }
 
 impl Subscribe for Forward {
-    fn subscribe(&self, uri: &str) -> Result<impl Future<Output = ()> + Send + 'static, McpError> { Ok(subscribed(Arc::clone(&self.inner), self.notifier.clone(), uri.to_owned())) }
+    fn subscribe(&self, uri: &str) -> Result<impl Future<Output = ()> + Send + 'static, McpError> { Ok(subscribed(self.state.subscribe(), self.notifier.clone(), uri.to_owned())) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn keyed(hasher: &RandomState, request: &ClientRequest) -> u64 {
+    let target = match request {
+        ClientRequest::CallToolRequest(call) => Some(&*call.params.name),
+        ClientRequest::GetPromptRequest(prompt) => Some(prompt.params.name.as_str()),
+        ClientRequest::ReadResourceRequest(read) => Some(read.params.uri.as_str()),
+        ClientRequest::PingRequest(_)
+        | ClientRequest::InitializeRequest(_)
+        | ClientRequest::DiscoverRequest(_)
+        | ClientRequest::CompleteRequest(_)
+        | ClientRequest::SetLevelRequest(_)
+        | ClientRequest::ListPromptsRequest(_)
+        | ClientRequest::ListResourcesRequest(_)
+        | ClientRequest::ListResourceTemplatesRequest(_)
+        | ClientRequest::SubscriptionsListenRequest(_)
+        | ClientRequest::SubscribeRequest(_)
+        | ClientRequest::UnsubscribeRequest(_)
+        | ClientRequest::ListToolsRequest(_)
+        | ClientRequest::GetTaskRequest(_)
+        | ClientRequest::UpdateTaskRequest(_)
+        | ClientRequest::CancelTaskRequest(_)
+        | ClientRequest::ListSkillsRequest(_)
+        | ClientRequest::GetSkillRequest(_)
+        | ClientRequest::ReadResourceDirectoryRequest(_)
+        | ClientRequest::CustomRequest(_)
+        | _ => None,
+    };
+    hasher.hash_one((request.method(), target))
+}
 
 fn fault(error: ServiceError) -> ErrorData {
     match error {
@@ -181,63 +288,76 @@ fn acknowledged(result: &ServerResult) -> Result<(), ErrorData> {
     }
 }
 
-async fn answered(request: &mut ClientRequest, required: InputRequiredResult, context: &RequestContext<RoleServer>) -> Result<(), ErrorData> {
+async fn answered(request: &mut ClientRequest, required: InputRequiredResult, context: &RequestContext<RoleServer>, pacing: &mut ExponentialBackoff) -> Result<(), ErrorData> {
     let InputRequiredResult { input_requests, request_state, .. } = required;
-    let asked = stream::iter(input_requests.unwrap_or_default()).then(async |(key, input)| {
+    let inputs = input_requests.unwrap_or_default();
+    match (inputs.is_empty(), &request_state) {
+        (true, None) => return Err(fault(ServiceError::UnexpectedResponse)),
+        (true, Some(_)) => time::sleep(pacing.next().unwrap_or_default()).await,
+        (false, _) => *pacing = PACING.build(),
+    }
+    let answers = stream::iter(inputs).then(async |(key, input)| {
         let asked = match input {
-            InputRequest::CreateMessage(asked) => ServerRequest::CreateMessageRequest(asked),
-            InputRequest::Elicitation(asked) => ServerRequest::ElicitRequest(asked),
-            InputRequest::ListRoots(asked) => ServerRequest::ListRootsRequest(asked),
+            InputRequest::CreateMessage(message) => ServerRequest::CreateMessageRequest(message),
+            InputRequest::Elicitation(elicitation) => ServerRequest::ElicitRequest(elicitation),
+            InputRequest::ListRoots(roots) => ServerRequest::ListRootsRequest(roots),
             _ => return Err(fault(ServiceError::UnexpectedResponse)),
         };
         let answer = context.peer.send_request(asked).await.map_err(fault)?;
         serde_json::to_value(answer).map(|answer| (key, answer)).map_err(internal)
     });
-    let responses = asked.try_collect::<InputResponses>().await?;
+    let responses = answers.try_collect::<InputResponses>().await?;
     let (input_responses, state) = match request {
         ClientRequest::CallToolRequest(call) => (&mut call.params.input_responses, &mut call.params.request_state),
         ClientRequest::GetPromptRequest(get) => (&mut get.params.input_responses, &mut get.params.request_state),
         ClientRequest::ReadResourceRequest(read) => (&mut read.params.input_responses, &mut read.params.request_state),
         _ => return Err(fault(ServiceError::UnexpectedResponse)),
     };
-    (*input_responses, *state) = (Some(responses).filter(|responses| !responses.is_empty()), request_state);
+    *input_responses = (!responses.is_empty()).then_some(responses);
+    *state = request_state;
     Ok(())
 }
 
-async fn subscribed(inner: Arc<Inner>, notifier: broadcast::Sender<ServerNotification>, uri: String) {
-    while let Some(Served { peer, info }) = inner.linked().await {
-        if info.protocol_version.has_initialize() {
-            if let Err(error) = peer.send_request(ClientRequest::SubscribeRequest(SubscribeRequest::new(SubscribeRequestParams::new(&uri)))).await {
-                tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), uri, "server subscription refused");
-            }
-        } else {
-            followed(peer, notifier.clone(), SubscriptionFilter::builder().resource_subscription(&uri).build()).await;
-        }
-        drop::<Reach>(inner.left(&info).await);
+async fn linked(state: &mut watch::Receiver<State>) -> Option<Served> {
+    match state.wait_for(|held| matches!(held.server, Server::Up { peer: _, replacing: _ } | Server::Stopped)).await {
+        Ok(held) => held.served(),
+        Err(watch::error::RecvError { .. }) => None,
     }
 }
 
-pub(super) async fn followed(peer: Peer<RoleClient>, notifier: broadcast::Sender<ServerNotification>, filter: SubscriptionFilter) {
+#[expect(deprecated, reason = "servers opened with initialize take resources/subscribe, which rmcp deprecates for subscriptions/listen")]
+async fn subscribed(mut state: watch::Receiver<State>, notifier: broadcast::Sender<ServerNotification>, uri: String) {
+    while let Some(Served { peer, info: _, start }) = linked(&mut state).await {
+        let filter = SubscriptionFilter::builder().resource_subscription(&uri).build();
+        let kept = match followed(&peer, &notifier, filter).await {
+            Err(ServiceError::McpError(refused)) if refused.code == ErrorCode::METHOD_NOT_FOUND => peer.subscribe(SubscribeRequestParams::new(&uri)).await,
+            listened => listened,
+        };
+        if let Err(error) = kept {
+            tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), uri, "server subscription failed");
+        }
+        let (Ok(_) | Err(watch::error::RecvError { .. })) = state.wait_for(|held| !held.serves(start)).await;
+    }
+}
+
+pub(super) async fn followed(peer: &Peer<RoleClient>, notifier: &broadcast::Sender<ServerNotification>, filter: SubscriptionFilter) -> Result<(), ServiceError> {
     let fanned = |mut notification: ServerNotification| {
         *notification.get_meta_mut() = NotificationMetaObject::default();
-        if let Err(broadcast::error::SendError(unheard)) = notifier.send(notification) {
-            tracing::trace!(?unheard, "server notification had no listener");
-        }
+        let (Ok(_) | Err(broadcast::error::SendError(_))) = notifier.send(notification);
     };
-    let listened = async {
-        let mut subscription = peer.listen(filter).await?;
-        loop {
-            match (subscription.next().await?, subscription.end()) {
-                (Some(notification), _) => fanned(notification),
-                (None, Some(SubscriptionEnd::Lagged { capacity: _ })) => {
-                    subscription = peer.listen(subscription.acknowledged().clone()).await?;
-                    let acknowledged = subscription.acknowledged();
-                    resynced(acknowledged, acknowledged.resource_subscriptions.iter().flatten().cloned()).for_each(&fanned);
-                }
-                (None, end) => break tracing::debug!(?end, "server subscription ended"),
+    let mut subscription = peer.listen(filter).await?;
+    loop {
+        match (subscription.next().await?, subscription.end()) {
+            (Some(notification), _) => fanned(notification),
+            (None, Some(SubscriptionEnd::Lagged { capacity: _ })) => {
+                subscription = peer.listen(subscription.acknowledged().clone()).await?;
+                let acknowledged = subscription.acknowledged();
+                resynced(acknowledged, acknowledged.resource_subscriptions.iter().flatten().cloned()).for_each(&fanned);
+            }
+            (None, end) => {
+                tracing::debug!(?end, "server subscription ended");
+                return Ok(());
             }
         }
-        Ok::<(), ServiceError>(())
-    };
-    listened.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "server subscription failed")).await;
+    }
 }

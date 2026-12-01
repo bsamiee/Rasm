@@ -1,37 +1,32 @@
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use rmcp::model::{
-    ClientCapabilities, ClientCapabilitiesBuilder, ClientConfig, ClientResult, ConstString as _, CreateMessageRequestMethod, ElicitationCapability, ElicitationCreateRequestMethod,
-    ListRootsRequestMethod, ListRootsResult, PingRequestMethod, ProtocolVersion, RootsCapabilities, SamplingCapability, ServerNotification, ServerRequest,
+    ClientCapabilities, ClientConfig, ClientResult, ConstString as _, CreateMessageRequestMethod, ElicitationCreateRequestMethod, ListRootsRequestMethod, ListRootsResult, PingRequestMethod, Root,
+    ServerNotification, ServerRequest,
 };
 use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleClient, Service};
 use tokio::sync::broadcast;
 use url::Url;
 
-use super::{Caller, Inner};
+use super::Forward;
 use crate::error::internal;
+use crate::shared::Shared;
 use crate::{McpError, Unrouted};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
-pub(super) struct Upstream {
-    inner: Arc<Inner>,
-    notifier: broadcast::Sender<ServerNotification>,
-}
+#[derive(Debug)]
+pub(super) struct Upstream(pub(super) Arc<Shared<Forward>>);
 
 impl Upstream {
-    pub(super) const fn new(inner: Arc<Inner>, notifier: broadcast::Sender<ServerNotification>) -> Self { Self { inner, notifier } }
-
-    #[expect(deprecated, reason = "rmcp deprecates its roots types under SEP-2577, and servers opened with initialize still list roots")]
-    fn roots(&self) -> Result<ClientResult, ErrorData> {
-        let root = Url::from_directory_path(&self.inner.policy.root).map_err(|()| ErrorData::internal_error(format!("{} is no absolute directory", self.inner.policy.root.display()), None))?;
-        Ok(ListRootsResult::new(vec![rmcp::model::Root::new(root.to_string())]).into())
-    }
-
     async fn ask(&self, request: ServerRequest) -> Result<ClientResult, ErrorData> {
+        let routed = match self.0.service().state.borrow().calls.as_slice() {
+            [caller] if caller.initialized => Ok(caller.peer.clone()),
+            [_] => Err(Unrouted::InputRequired),
+            [] => Err(Unrouted::Idle),
+            [_, _, ..] => Err(Unrouted::CallerAmbiguous),
+        };
         let method = match &request {
             ServerRequest::CreateMessageRequest(_) => CreateMessageRequestMethod::VALUE,
             ServerRequest::ElicitRequest(_) => ElicitationCreateRequestMethod::VALUE,
@@ -39,39 +34,38 @@ impl Upstream {
             ServerRequest::ListRootsRequest(_) => ListRootsRequestMethod::VALUE,
             ServerRequest::CustomRequest(asked) => asked.method.as_str(),
             _ => "request",
-        }
-        .to_owned();
-        match self.inner.callers().as_slice() {
-            [Caller { peer, initialized: true, key: _ }] => peer.send_request(request).await.map_err(internal),
-            [Caller { peer: _, initialized: false, key: _ }] => Err(McpError::Unrouted { method, reason: Unrouted::InputRequired }.into()),
-            [] => Err(McpError::Unrouted { method, reason: Unrouted::Idle }.into()),
-            [_, _, ..] => Err(McpError::Unrouted { method, reason: Unrouted::CallerAmbiguous }.into()),
-        }
+        };
+        let peer = routed.map_err(|reason| McpError::Unrouted { method: method.to_owned(), reason })?;
+        peer.send_request(request).await.map_err(internal)
     }
 }
 
+#[expect(deprecated, reason = "rmcp deprecates roots and sampling under SEP-2577, and servers opened with initialize still ask for both")]
 impl Service<RoleClient> for Upstream {
     async fn handle_request(&self, request: ServerRequest, _: RequestContext<RoleClient>) -> Result<ClientResult, ErrorData> {
-        self.inner.hear();
+        let forward = self.0.service();
+        forward.hear();
         match request {
             ServerRequest::PingRequest(_) => Ok(ClientResult::empty(())),
-            ServerRequest::ListRootsRequest(_) => self.roots(),
+            ServerRequest::ListRootsRequest(_) => Url::from_directory_path(&forward.policy.root)
+                .map(|root| ListRootsResult::new(vec![Root::new(root)]).into())
+                .map_err(|()| ErrorData::internal_error(format!("{} is no absolute directory", forward.policy.root.display()), None)),
             asked => self.ask(asked).await,
         }
     }
 
     async fn handle_notification(&self, notification: ServerNotification, _: NotificationContext<RoleClient>) -> Result<(), ErrorData> {
-        self.inner.hear();
+        let forward = self.0.service();
+        forward.hear();
         match notification {
-            ServerNotification::ProgressNotification(reported) => self.inner.progress.handle_notification(reported.params).await,
+            ServerNotification::ProgressNotification(reported) => forward.progress.handle_notification(reported.params).await,
             ServerNotification::LoggingMessageNotification(logged) => tracing::debug!(level = ?logged.params.level, logger = logged.params.logger, data = %logged.params.data, "server log message"),
             notice @ (ServerNotification::ResourceUpdatedNotification(_)
             | ServerNotification::ResourceListChangedNotification(_)
             | ServerNotification::ToolListChangedNotification(_)
-            | ServerNotification::PromptListChangedNotification(_)) =>
-                if let Err(broadcast::error::SendError(unheard)) = self.notifier.send(notice) {
-                    tracing::trace!(?unheard, "server notification had no listener");
-                },
+            | ServerNotification::PromptListChangedNotification(_)) => {
+                let (Ok(_) | Err(broadcast::error::SendError(_))) = forward.notifier.send(notice);
+            }
             ServerNotification::CancelledNotification(_)
             | ServerNotification::SubscriptionsAcknowledgedNotification(_)
             | ServerNotification::TaskStatusNotification(_)
@@ -82,14 +76,7 @@ impl Service<RoleClient> for Upstream {
     }
 
     fn get_info(&self) -> ClientConfig {
-        let declared = ClientCapabilitiesBuilder {
-            roots: Some(RootsCapabilities::default()),
-            sampling: Some(SamplingCapability::default()),
-            elicitation: Some(ElicitationCapability::default()),
-            ..ClientCapabilities::builder()
-        };
-        ClientConfig::new(declared.build(), self.inner.policy.client.clone()).with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE)
+        let capabilities = ClientCapabilities::builder().enable_roots().enable_sampling().enable_elicitation().build();
+        ClientConfig::new(capabilities, self.0.service().policy.client.clone())
     }
-
-    fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> { Cow::Borrowed(ProtocolVersion::KNOWN_VERSIONS) }
 }
