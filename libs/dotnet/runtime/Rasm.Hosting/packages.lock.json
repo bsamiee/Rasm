@@ -216,17 +216,6 @@
         "resolved": "5.0.1",
         "contentHash": "sCZ0Di4B937wKa9pwKbdsE6Njr8A/FdCLw28+yDKyMaDZ/f8JWxcFn6NOCukzKhCG/eA6M2DbXlKkrPi0g0lIA=="
       },
-      "Thinktecture.Runtime.Extensions": {
-        "type": "Direct",
-        "requested": "[10.6.0, )",
-        "resolved": "10.6.0",
-        "contentHash": "KtEHcDcq3dkz9HTdK90t20fzlrqycnp0x5XagG16SHnsdHRNmcPaBMNQPEzhzkXi14OksRjPGiTjOFR9+SfvhA==",
-        "dependencies": {
-          "Thinktecture.Runtime.Extensions.Analyzers": "10.6.0",
-          "Thinktecture.Runtime.Extensions.Refactorings": "10.6.0",
-          "Thinktecture.Runtime.Extensions.SourceGenerator": "10.6.0"
-        }
-      },
       "Microsoft.Extensions.DependencyInjection.AutoActivation": {
         "type": "Transitive",
         "resolved": "11.0.1",
@@ -418,6 +407,17 @@
         "contentHash": "IlO8F0Y01ki0N5hJaeFJ5j3MVYJdbyNpDF9g7goU8wA3o8r/+ir9WJNnmte7QlUzM3iSV/aIuev1fqwF1CZOqg==",
         "dependencies": {
           "OpenTelemetry": "1.20.1"
+        }
+      },
+      "Thinktecture.Runtime.Extensions": {
+        "type": "CentralTransitive",
+        "requested": "[10.6.0, )",
+        "resolved": "10.6.0",
+        "contentHash": "KtEHcDcq3dkz9HTdK90t20fzlrqycnp0x5XagG16SHnsdHRNmcPaBMNQPEzhzkXi14OksRjPGiTjOFR9+SfvhA==",
+        "dependencies": {
+          "Thinktecture.Runtime.Extensions.Analyzers": "10.6.0",
+          "Thinktecture.Runtime.Extensions.Refactorings": "10.6.0",
+          "Thinktecture.Runtime.Extensions.SourceGenerator": "10.6.0"
         }
       },
       "Thinktecture.Runtime.Extensions.SourceGenerator": {

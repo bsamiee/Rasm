@@ -26,28 +26,37 @@ public sealed record SignalExporter(Option<Action<TracerProviderBuilder>> Traces
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ConfiguredExporterExtensions {
+
+    // --- [SIGNALS]
+
     private const string NoExporter = "none";
 
-    private static readonly Seq<(string Variable, Func<SignalExporter, Option<Func<IOpenTelemetryBuilder, IOpenTelemetryBuilder>>> Exported, Func<IOpenTelemetryBuilder, IOpenTelemetryBuilder> Unexported)> Signals = [
-        ("OTEL_TRACES_EXPORTER", static exporter => exporter.Traces.Map(static traces => fun((IOpenTelemetryBuilder sdk) => sdk.WithTracing(traces))),
+    private sealed record Signal(string Variable, Func<SignalExporter, Option<Func<IOpenTelemetryBuilder, IOpenTelemetryBuilder>>> Exported, Func<IOpenTelemetryBuilder, IOpenTelemetryBuilder> Unexported);
+
+    private sealed record Selection(Signal Signal, SettingRejection Asked, Option<Func<IOpenTelemetryBuilder, IOpenTelemetryBuilder>> Configure);
+
+    private static readonly Seq<Signal> Signals = [
+        new("OTEL_TRACES_EXPORTER", static exporter => exporter.Traces.Map(static traces => fun((IOpenTelemetryBuilder sdk) => sdk.WithTracing(traces))),
             static sdk => sdk.WithTracing(static tracing => tracing.SetSampler(new AlwaysOffSampler()))),
-        ("OTEL_METRICS_EXPORTER", static exporter => exporter.Metrics.Map(static metrics => fun((IOpenTelemetryBuilder sdk) => sdk.WithMetrics(metrics))), identity),
-        ("OTEL_LOGS_EXPORTER", static exporter => exporter.Logs.Map(static logs => fun((IOpenTelemetryBuilder sdk) => sdk.WithLogging(logs))), identity),
+        new("OTEL_METRICS_EXPORTER", static exporter => exporter.Metrics.Map(static metrics => fun((IOpenTelemetryBuilder sdk) => sdk.WithMetrics(metrics))), identity),
+        new("OTEL_LOGS_EXPORTER", static exporter => exporter.Logs.Map(static logs => fun((IOpenTelemetryBuilder sdk) => sdk.WithLogging(logs))), identity),
     ];
+
+    // --- [EXPORTERS]
 
     extension(IOpenTelemetryBuilder builder) {
         public IOpenTelemetryBuilder UseConfiguredExporters(IConfiguration configuration, HashMap<EqStringOrdinalIgnoreCase, string, SignalExporter> exporters, Action<ResourceBuilder> resource) {
-            Seq<(string Variable, string Name, Option<Func<IOpenTelemetryBuilder, IOpenTelemetryBuilder>> Configure, string Accepted)> named = (
+            Seq<Selection> named = (
                 from signal in Signals
                 from names in Optional(configuration[signal.Variable]).ToSeq()
                 from name in toSeq(names.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.OrdinalIgnoreCase))
                 where !string.Equals(name, NoExporter, StringComparison.OrdinalIgnoreCase)
-                select (signal.Variable, name, exporters.Find(name).Bind(signal.Exported),
-                    string.Join(", ", exporters.Filter(exporter => signal.Exported(exporter).IsSome).Keys.Add(NoExporter)))).Strict();
-            named.Filter(static row => row.Configure.IsNone).Iter(row => builder.Services.AddSingleton(new SettingRejection(row.Variable, row.Name, row.Accepted)));
+                let accepted = string.Join(", ", exporters.Filter(exporter => signal.Exported(exporter).IsSome).Keys.Add(NoExporter))
+                select new Selection(signal, new SettingRejection(signal.Variable, name, accepted), exporters.Find(name).Bind(signal.Exported))).Strict();
+            named.Filter(static row => row.Configure.IsNone).Iter(row => builder.Services.AddSingleton(row.Asked));
             Seq<Func<IOpenTelemetryBuilder, IOpenTelemetryBuilder>> exported = named.Choose(static row => row.Configure);
             Seq<Func<IOpenTelemetryBuilder, IOpenTelemetryBuilder>> unexported =
-                Signals.Filter(signal => !named.Exists(row => row.Configure.IsSome && string.Equals(row.Variable, signal.Variable, StringComparison.Ordinal))).Map(static signal => signal.Unexported);
+                Signals.Filter(signal => !named.Exists(row => row.Signal == signal && row.Configure.IsSome)).Map(static signal => signal.Unexported);
             return (exported + unexported).Fold(exported.IsEmpty ? builder : builder.ConfigureResource(resource), static (sdk, configure) => configure(sdk));
         }
     }

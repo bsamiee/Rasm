@@ -3,7 +3,7 @@
 
     <PropertyGroup Label="Package Metadata">
         <Version>0.1.0-alpha.0</Version>
-        <Description>JSON Lines logging, OpenTelemetry exporters chosen by configuration, and trace context passed to child processes</Description>
+        <Description>JSON Lines logging, per-user folders, OpenTelemetry exporters chosen by configuration, and trace context passed to child processes</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

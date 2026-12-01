@@ -30,16 +30,7 @@ public sealed partial class LogTarget {
     internal partial Target Open(LogFile file, string name, Layout record);
 }
 
-public sealed record LogFile(LogTarget Target, string Directory, long Size, FileArchivePeriod Age, int Files) {
-    public const string OutputSetting = "OUTPUT_DIR";
-
-    public static LogFile Default(string name) => new(LogTarget.File, UserDirectory(name), 8L << 20, FileArchivePeriod.Day, 7);
-
-    public static string UserDirectory(string name) =>
-        OperatingSystem.IsMacOS() ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Logs", name)
-        : OperatingSystem.IsWindows() ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), name, "Logs")
-        : Path.Join(Environment.GetEnvironmentVariable("XDG_STATE_HOME") ?? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state"), name);
-}
+public sealed record LogFile(LogTarget Target, string Directory, long Size, FileArchivePeriod Age, int Files);
 
 public sealed record SettingRejection(string Setting, string Value, string Accepted);
 
@@ -50,12 +41,13 @@ public sealed record LogSettings(LogFile File, Seq<LoggerFilterRule> Rules, Seq<
     private const string LevelSetting = "LOG_LEVEL";
     private const string FilterSetting = "LOG_FILTER";
 
-    private static readonly Seq<(string Setting, Func<string, LogFile, Option<LogFile>> Parsed, string Accepted)> Rows = [
-        ("LOG_TARGET", static (text, file) => LogTarget.TryGet(text, out LogTarget? target) ? Some(file with { Target = target }) : None, string.Join(", ", LogTarget.Items.Select(static target => target.Key))),
-        (LogFile.OutputSetting, static (text, file) => Path.IsPathFullyQualified(text) ? Some(file with { Directory = Path.Join(text, "log") }) : None, "a fully qualified folder path"),
-        ("LOG_SIZE", static (text, file) => long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long size) && size > 0 ? Some(file with { Size = size }) : None, "a positive byte count"),
-        ("LOG_AGE", static (text, file) => Enum.TryParse(text, ignoreCase: true, out FileArchivePeriod age) && Enum.IsDefined(age) ? Some(file with { Age = age }) : None, string.Join(", ", Enum.GetNames<FileArchivePeriod>())),
-        ("LOG_FILES", static (text, file) => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int files) && files > 0 ? Some(file with { Files = files }) : None, "a positive file count"),
+    private sealed record Row(string Setting, Func<string, LogFile, Option<LogFile>> Parse, string Accepted);
+
+    private static readonly Seq<Row> Rows = [
+        new("LOG_TARGET", static (text, file) => LogTarget.TryGet(text, out LogTarget? target) ? Some(file with { Target = target }) : None, string.Join(", ", LogTarget.Items.Select(static target => target.Key))),
+        new("LOG_SIZE", static (text, file) => long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long size) && size > 0 ? Some(file with { Size = size }) : None, "a positive byte count"),
+        new("LOG_AGE", static (text, file) => Enum.TryParse(text, ignoreCase: true, out FileArchivePeriod age) && Enum.IsDefined(age) ? Some(file with { Age = age }) : None, string.Join(", ", Enum.GetNames<FileArchivePeriod>())),
+        new("LOG_FILES", static (text, file) => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int files) && files > 0 ? Some(file with { Files = files }) : None, "a positive file count"),
     ];
 
     private static readonly FrozenDictionary<string, LogLevel> Levels =
@@ -63,30 +55,35 @@ public sealed record LogSettings(LogFile File, Seq<LoggerFilterRule> Rules, Seq<
 
     private static readonly string LevelNames = string.Join(", ", Levels.Keys);
 
+    private static readonly string FilterPairs = $"scope=level pairs with level {LevelNames}";
+
     // --- [READS]
 
+    private sealed record Leveled(SettingRejection Asked, Option<LoggerFilterRule> Rule) {
+        public static Leveled Of(string setting, string text, string scope, string level, string accepted) =>
+            new(new SettingRejection(setting, text, accepted), Levels.TryGetValue(level, out LogLevel least) ? Some(new LoggerFilterRule(providerName: null, scope, least, filter: null)) : None);
+    }
+
     public static LogSettings Read(IConfiguration settings, string name, Seq<string> roots) {
-        (LogFile file, Seq<SettingRejection> refused) = Rows.Fold((File: LogFile.Default(name), Refused: Seq<SettingRejection>()), (read, row) =>
+        LogFile initial = new(LogTarget.File, UserFolder.Log.Of(settings, name), 8L << 20, FileArchivePeriod.Day, 7);
+        (LogFile file, Seq<SettingRejection> refused) = Rows.Fold((File: initial, Refused: UserFolder.Rejected(settings)), (read, row) =>
             Optional(settings[row.Setting]).Match(
-                Some: text => row.Parsed(text, read.File).Match(Some: file => (file, read.Refused), None: () => (read.File, read.Refused.Add(new SettingRejection(row.Setting, text, row.Accepted)))),
+                Some: text => row.Parse(text, read.File).Match(Some: file => (file, read.Refused), None: () => (read.File, read.Refused.Add(new SettingRejection(row.Setting, text, row.Accepted)))),
                 None: () => read));
-        Seq<(SettingRejection Asked, Option<LoggerFilterRule> Rule)> leveled = (
+        Seq<Leveled> leveled = (
             (from text in Optional(settings[LevelSetting]).ToSeq()
              from root in roots
-             select Leveled(LevelSetting, text, root, text, LevelNames))
+             select Leveled.Of(LevelSetting, text, root, text, LevelNames))
             + (from text in Optional(settings[FilterSetting]).ToSeq()
                from pair in toSeq(text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
                select pair.Split('=', StringSplitOptions.TrimEntries) is [var scope, var level]
-                   ? Leveled(FilterSetting, pair, scope, level, $"scope=level pairs with level {LevelNames}")
-                   : (new SettingRejection(FilterSetting, pair, $"scope=level pairs with level {LevelNames}"), None))).Strict();
+                   ? Leveled.Of(FilterSetting, pair, scope, level, FilterPairs)
+                   : new Leveled(new SettingRejection(FilterSetting, pair, FilterPairs), None))).Strict();
         return new(
             file,
             roots.Map(static root => new LoggerFilterRule(providerName: null, root, LogLevel.Information, filter: null)) + leveled.Choose(static row => row.Rule),
             (refused + leveled.Filter(static row => row.Rule.IsNone).Map(static row => row.Asked)).Map(rejection => rejection with { Setting = ProcessEnvironment.Key(Some(name), rejection.Setting) }));
     }
-
-    private static (SettingRejection Asked, Option<LoggerFilterRule> Rule) Leveled(string setting, string text, string scope, string level, string accepted) =>
-        (new SettingRejection(setting, text, accepted), Levels.TryGetValue(level, out LogLevel least) ? Some(new LoggerFilterRule(providerName: null, scope, least, filter: null)) : None);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

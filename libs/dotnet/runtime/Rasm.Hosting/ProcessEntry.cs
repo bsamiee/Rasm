@@ -22,35 +22,6 @@ namespace Rasm.Hosting;
 
 public sealed record ProcessServices(string Name, IConfigurationRoot Settings, ILoggerFactory Loggers, ActivitySource Activities);
 
-[SmartEnum<string>]
-public sealed partial class UserFolder {
-    public static readonly UserFolder Log = new("log", static (settings, name, _) => LogSettings.Read(settings, name, []).File.Directory);
-    public static readonly UserFolder Image = new("image", Output);
-    public static readonly UserFolder Video = new("video", Output);
-    public static readonly UserFolder Audio = new("audio", Output);
-    public static readonly UserFolder Cache = new("cache", static (settings, name, _) => settings["CACHE_DIR"] ?? Cached(name));
-    public static readonly UserFolder State = new("state", static (settings, name, _) => settings["STATE_DIR"] ?? Path.Join(OperatingSystem.IsLinux() ? LinuxState : Local, name));
-    public static readonly UserFolder Runtime = new("runtime", static (settings, name, _) => settings["RUNTIME_DIR"] ?? Path.Join(
-        OperatingSystem.IsLinux() ? Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") ?? Path.Join(Path.GetTempPath(), Environment.UserName) : Path.GetTempPath(), name));
-
-    private static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-
-    private static string LinuxState =>
-        Environment.GetEnvironmentVariable("XDG_STATE_HOME") ?? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state");
-
-    [UseDelegateFromConstructor]
-    private partial string Resolved(IConfiguration settings, string name, string kind);
-
-    public string Of(IConfiguration settings, string name) => Resolved(settings, name, Key);
-
-    private static string Output(IConfiguration settings, string name, string kind) => Path.Join(settings[LogFile.OutputSetting] ?? Cached(name), kind);
-
-    private static string Cached(string name) =>
-        OperatingSystem.IsMacOS() ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.InternetCache), name)
-        : OperatingSystem.IsWindows() ? Path.Join(Local, name, "Cache")
-        : Path.Join(Environment.GetEnvironmentVariable("XDG_CACHE_HOME") ?? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache"), name);
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static partial class ProcessEntry {
@@ -68,45 +39,42 @@ public static partial class ProcessEntry {
 
     public static int Run(Func<ProcessServices, IO<int>> program) {
         string name = AppDomain.CurrentDomain.FriendlyName;
-        string? version = Assembly.GetEntryAssembly()?.GetName().Version?.ToString();
         IConfigurationRoot settings = new ConfigurationBuilder().AddEnvironmentVariables(ProcessEnvironment.Key(Some(name), "")).Build();
         IConfigurationRoot configuration = new ConfigurationBuilder().AddEnvironmentVariables().AddConfiguration(settings).Build();
-        using ActivitySource activities = new(name, version);
-        using OpenTelemetrySdk sdk = OpenTelemetrySdk.Create(sdk => Exported(sdk, configuration, name, version, [], [])
+        using ActivitySource activities = new(name, Version);
+        using OpenTelemetrySdk sdk = OpenTelemetrySdk.Create(sdk => Exported(sdk, configuration, name, [], [])
             .AddSingleton<IConfiguration>(configuration)
-            .AddLogging(logging => Logged(logging, settings, name, version)));
+            .AddLogging(logging => Logged(logging, settings, name)));
         ILoggerFactory loggers = sdk.GetLoggerFactory();
         ILogger logger = loggers.CreateLogger(Assembly.GetEntryAssembly()?.EntryPoint?.DeclaringType ?? typeof(ProcessEntry));
-        AppDomain.CurrentDomain.UnhandledException += (_, args) => {
-            if (args.ExceptionObject is Exception exception) Unhandled(logger, exception);
-            Stop([sdk.LoggerProvider], [sdk.TracerProvider], [sdk.MeterProvider]);
-        };
-        TaskScheduler.UnobservedTaskException += (_, args) => Unobserved(logger, args.Exception);
-        using (activities.StartActivity($"{name}.{nameof(Run)}", ActivityKind.Internal, ProcessEnvironment.Extract(None))) {
-            int code = program(new ProcessServices(name, settings, loggers, activities)).RunSafe().IfFail(error => {
+        Terminations terminations = new(logger, [sdk.LoggerProvider], [sdk.TracerProvider], [sdk.MeterProvider]);
+        terminations.Start();
+        int code;
+        using (activities.StartActivity($"{name}.{nameof(Run)}", ActivityKind.Internal, ProcessEnvironment.Extract(None)))
+            code = program(new ProcessServices(name, settings, loggers, activities)).RunSafe().IfFail(error => {
                 logger.Failed(error, name);
                 return 1;
             });
-            Stop([sdk.LoggerProvider], [sdk.TracerProvider], [sdk.MeterProvider]);
-            return code;
-        }
+        terminations.Stop();
+        return code;
     }
 
     extension(IHostApplicationBuilder builder) {
         public IHostApplicationBuilder AddTelemetry() {
             string name = builder.Environment.ApplicationName;
-            string? version = Assembly.GetEntryAssembly()?.GetName().Version?.ToString();
             builder.Configuration.AddEnvironmentVariables(ProcessEnvironment.Key(Some(name), ""));
-            Logged(builder.Logging.ClearProviders(), builder.Configuration, name, version);
-            Exported(builder.Services.AddOpenTelemetry(), builder.Configuration, name, version, HostSources, HostMeters).AddHostedService(static services => new Terminations(
-                services.GetRequiredService<ILoggerFactory>(), services.GetServices<LoggerProvider>(), services.GetServices<TracerProvider>(), services.GetServices<MeterProvider>()));
+            Logged(builder.Logging.ClearProviders(), builder.Configuration, name);
+            Exported(builder.Services.AddOpenTelemetry(), builder.Configuration, name, HostSources, HostMeters).AddHostedService(static services => new Terminations(
+                services.GetRequiredService<ILogger<Terminations>>(), services.GetServices<LoggerProvider>(), services.GetServices<TracerProvider>(), services.GetServices<MeterProvider>()));
             return builder;
         }
     }
 
     // --- [PARTS]
 
-    private static IServiceCollection Exported(IOpenTelemetryBuilder sdk, IConfiguration configuration, string name, string? version, Seq<string> sources, Seq<string> meters) =>
+    private static string? Version => Assembly.GetEntryAssembly()?.GetName().Version?.ToString();
+
+    private static IServiceCollection Exported(IOpenTelemetryBuilder sdk, IConfiguration configuration, string name, Seq<string> sources, Seq<string> meters) =>
         sdk.WithTracing(tracing => tracing.AddSource([name, .. sources]))
             .UseConfiguredExporters(
                 configuration,
@@ -115,13 +83,13 @@ public static partial class ProcessEntry {
                         tracing => traces(tracing.ConfigureServices(static services => services.AddLogging(static logging => logging.AddTraceBasedSampler()))))),
                 }),
                 resource => (bool.TryParse(configuration["DOTNET_RUNNING_IN_CONTAINER"], out bool contained) && contained ? resource.AddContainerDetector() : resource)
-                    .AddService(name, serviceVersion: version)
+                    .AddService(name, serviceVersion: Version)
                     .AddHostDetector().AddOperatingSystemDetector().AddProcessDetector().AddProcessRuntimeDetector())
             .Services
             .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(["System.Runtime", .. meters]).AddProcessInstrumentation());
 
-    private static void Logged(ILoggingBuilder logging, IConfiguration settings, string name, string? version) {
-        logging.AddJsonLines(settings, name, Optional(version), [name]);
+    private static void Logged(ILoggingBuilder logging, IConfiguration settings, string name) {
+        logging.AddJsonLines(settings, name, Optional(Version), [name]);
         if (settings.GetSection("RandomProbabilisticSampler").Exists()) logging.AddRandomProbabilisticSampler(settings);
         logging.Services.AddSingleton<ILoggerProvider>(_ =>
             LogSettings.Read(settings, name, [name]).File.Target == LogTarget.Stderr
@@ -132,32 +100,40 @@ public static partial class ProcessEntry {
                         .WriteTo(new ConsoleTarget { StdErr = true, Layout = "${message}${onexception:inner=\\: ${exception:format=Message}}" })).LogFactory));
     }
 
-    private static void Stop(IEnumerable<LoggerProvider> logs, IEnumerable<TracerProvider> traces, IEnumerable<MeterProvider> metrics) =>
-        Parallel.Invoke([
-            .. logs.Select(static provider => new Action(() => provider.Shutdown(ExportMilliseconds))),
-            .. traces.Select(static provider => new Action(() => provider.Shutdown(ExportMilliseconds))),
-            .. metrics.Select(static provider => new Action(() => provider.Shutdown(ExportMilliseconds))),
-        ]);
+    // --- [TERMINATION]
 
-    private sealed class Terminations(ILoggerFactory loggers, IEnumerable<LoggerProvider> logs, IEnumerable<TracerProvider> traces, IEnumerable<MeterProvider> metrics) : IHostedService {
-        private readonly ILogger logger = loggers.CreateLogger<Terminations>();
-
-        public Task StartAsync(CancellationToken cancellationToken) {
+    private sealed class Terminations(ILogger logger, IEnumerable<LoggerProvider> logs, IEnumerable<TracerProvider> traces, IEnumerable<MeterProvider> metrics) : IHostedService {
+        public void Start() {
             AppDomain.CurrentDomain.UnhandledException += Crashed;
             TaskScheduler.UnobservedTaskException += Faulted;
+        }
+
+        public void Stop() {
+            AppDomain.CurrentDomain.UnhandledException -= Crashed;
+            TaskScheduler.UnobservedTaskException -= Faulted;
+            Shutdown();
+        }
+
+        Task IHostedService.StartAsync(CancellationToken cancellationToken) {
+            Start();
             return Task.CompletedTask;
         }
 
-        public Task StopAsync(CancellationToken cancellationToken) {
-            AppDomain.CurrentDomain.UnhandledException -= Crashed;
-            TaskScheduler.UnobservedTaskException -= Faulted;
-            Stop(logs, traces, metrics);
+        Task IHostedService.StopAsync(CancellationToken cancellationToken) {
+            Stop();
             return Task.CompletedTask;
         }
+
+        private void Shutdown() =>
+            Parallel.Invoke([
+                .. logs.Select(static provider => new Action(() => provider.Shutdown(ExportMilliseconds))),
+                .. traces.Select(static provider => new Action(() => provider.Shutdown(ExportMilliseconds))),
+                .. metrics.Select(static provider => new Action(() => provider.Shutdown(ExportMilliseconds))),
+            ]);
 
         private void Crashed(object sender, UnhandledExceptionEventArgs args) {
             if (args.ExceptionObject is Exception exception) Unhandled(logger, exception);
-            Stop(logs, traces, metrics);
+            Shutdown();
         }
 
         private void Faulted(object? sender, UnobservedTaskExceptionEventArgs args) => Unobserved(logger, args.Exception);

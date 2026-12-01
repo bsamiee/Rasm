@@ -147,8 +147,7 @@
           "OpenTelemetry.Resources.Process": "[1.20.1-rc.1, 1.21.0)",
           "OpenTelemetry.Resources.ProcessRuntime": "[1.20.1-beta.1, 1.21.0)",
           "Rasm.Telemetry": "[0.1.0-alpha.0, )",
-          "Rasm.Telemetry.Api": "[0.1.0-alpha.0, )",
-          "Thinktecture.Runtime.Extensions": "[10.6.0, )"
+          "Rasm.Telemetry.Api": "[0.1.0-alpha.0, )"
         }
       },
       "rasm.rhino": {
