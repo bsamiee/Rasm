@@ -151,10 +151,7 @@ public static class Outputs {
                     from shot in Captured(Products.Of(() => ViewCapture.CaptureToBitmap(settings)), settings.Resolution)
                     select shot)),
                 screen: static (document, screen) => Views(document, screen.Set).Map(views => views.Map(view => Captured(Products.Of(() => screen.Capture.CaptureToBitmap(view)), None))),
-                mode: static (document, mode) => Views(document, mode.Set).Map(views => views.Map(view => Captured(DisplayModes.With(mode.Id, description =>
-                    from edited in IO.lift(() => mode.Edits.Iter(edit => edit(description.DisplayAttributes)))
-                    from bitmap in Products.Of(() => view.CaptureToBitmap(mode.Pixels.IfNone(() => view.ActiveViewport.Size), description.DisplayAttributes))
-                    select bitmap), None))),
+                mode: static (document, mode) => Views(document, mode.Set).Map(views => views.Map(view => Captured(Displayed(view, mode), None))),
                 posed: static (document, posed) => IO.pure(posed.Poses.Map(pose => Captured(Viewports.With(document, posed.Viewport, row => Cameras.Within(
                     row.Viewport, camera => IO.lift(() => Cameras.Pose(camera, pose)), Products.Of(() => row.View.CaptureToBitmap(posed.Pixels.IfNone(() => row.Viewport.Size))))), None))),
                 depth: static (document, depth) => IO.pure(Seq(Captured(Viewports.With(document, depth.Viewport, row => ZBuffer.Capture(row.Viewport, depth.Setup, static buffer => buffer.Grayscale)), None))))).As()
@@ -162,6 +159,12 @@ public static class Outputs {
 
     private static IO<Shot> Captured(IO<System.Drawing.Bitmap> capture, Option<double> density) =>
         use(capture).Map(bitmap => new Shot(bitmap, density));
+
+    private static IO<System.Drawing.Bitmap> Displayed(RhinoView view, RasterSource.Mode mode) =>
+        DisplayModes.With(mode.Id, description =>
+            from edited in IO.lift(() => mode.Edits.Iter(edit => edit(description.DisplayAttributes)))
+            from bitmap in Products.Of(() => view.CaptureToBitmap(mode.Pixels.IfNone(() => view.ActiveViewport.Size), description.DisplayAttributes))
+            select bitmap);
 
     private static IO<Seq<RhinoView>> Views(RhinoDoc doc, ViewportSet set) =>
         Viewports.Resolve(doc, set).Map(static rows => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Strict());

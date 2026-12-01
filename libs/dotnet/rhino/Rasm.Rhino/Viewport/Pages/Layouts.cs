@@ -138,13 +138,7 @@ public static class Layouts {
     public static IO<Unit> Number(RhinoDoc doc, NamingStandard grammar, HashMap<TitleField, TitleSource> sources) =>
         from sheets in Sheets(doc, grammar)
         let positions = toHashMap(StandardName.Positions(sheets).Map(static sheet => (sheet.Sheet.RuntimeSerialNumber, (sheet.Ordinal, sheet.Count))))
-        from written in Viewports.Pages(doc.Views.GetPageViews()).TraverseM(page =>
-            from position in IO.pure(positions.Find(page.RuntimeSerialNumber))
-            from stored in Seq(
-                    (Field: TitleField.Iso7200.SegmentNumber, Text: position.Map(static at => at.Ordinal.ToString(CultureInfo.InvariantCulture))),
-                    (Field: TitleField.Iso7200.SegmentCount, Text: position.Map(static at => at.Count.ToString(CultureInfo.InvariantCulture))))
-                .TraverseM(entry => sources.Find(entry.Field).Traverse(source => Stored(doc, page, source, entry.Text)).As()).As()
-            select unit).As()
+        from written in Viewports.Pages(doc.Views.GetPageViews()).TraverseM(page => Numbered(doc, page, positions.Find(page.RuntimeSerialNumber), sources)).As()
         select unit;
 
     public static IO<Unit> NumberFollowsPages(NamingStandard grammar, HashMap<TitleField, TitleSource> sources) =>
@@ -160,6 +154,13 @@ public static class Layouts {
                     .Choose(static args => Some(args.DocumentSerialNumber)))
             .Attach(serial => post(serial, unit))
         select unit;
+
+    private static IO<Unit> Numbered(RhinoDoc doc, RhinoPageView page, Option<(int Ordinal, int Count)> position, HashMap<TitleField, TitleSource> sources) =>
+        Seq(
+                (Field: TitleField.Iso7200.SegmentNumber, Text: position.Map(static at => at.Ordinal.ToString(CultureInfo.InvariantCulture))),
+                (Field: TitleField.Iso7200.SegmentCount, Text: position.Map(static at => at.Count.ToString(CultureInfo.InvariantCulture))))
+            .TraverseM(entry => sources.Find(entry.Field).Traverse(source => Stored(doc, page, source, entry.Text)).As()).As()
+            .Map(unit);
 
     // --- [FRAMES]
 
