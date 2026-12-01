@@ -10,7 +10,7 @@ sg() { mkdir -p <dir>/sg/$1 && xcrun swift-symbolgraph-extract -module-name "$1"
     jq -r '.symbols[] | [(.pathComponents | join(".")), .kind.identifier, .accessLevel, (.docComment.lines[0].text // "")] | @tsv' <dir>/sg/$1/*.symbols.json > <dir>/sg/$1.tsv; }
 ```
 
-Nested SwiftPM roots build apart, and their targets run `B=<root products> MM= sg <Module> <level>`, `<root products>` the folder their build writes modules to.
+Nested SwiftPM roots build apart, and targets of root folder `<root>` run `B=$(swift build --package-path <root> --show-bin-path) MM= sg <Module> <level>`.
 
 ## [01]-[SKILLS]
 
@@ -53,7 +53,7 @@ for m in System Subprocess; do sg $m public; done
 for m in Configuration ServiceLifecycle UnixSignals; do sg $m public; done
 for m in Logging Tracing Instrumentation OTel OTelSemanticConventions SystemMetrics; do sg $m public; done
 sg Sparkle public
-B=<root products> MM= sg ArgumentParser public
+B=$(swift build --package-path <root> --show-bin-path) MM= sg ArgumentParser public
 for m in Foundation AppKit Darwin; do sg $m public; done
 xcrun swift-synthesize-interface -module-name <SPI> -sdk "$(xcrun --show-sdk-path)" -target "arm64-apple-macos$(xcrun --show-sdk-version)" -I <maps>
 F=$(rg -oN 'link framework "(\w+)"' -r '$1' <maps>/module.modulemap) && dyld_info -exports "/System/Library/PrivateFrameworks/$F.framework/$F"
@@ -240,5 +240,5 @@ xcodebuild test -workspace <workspace> -scheme <scheme> -destination 'platform=m
 - Log: build logs read at "The following build commands failed" and "Please submit a bug report", never at `error:` lines alone
 - Stale: failed modules leave importers on a stale interface, and importer errors can be false until the first cause is fixed
 - Suites: pass changing a suite or code under test -> test line naming its target, its other forms in `swift:testing`
-- Scope: repository-wide knip and jscpd stay out of pass checks, as they report findings outside pass paths
+- Scope: repository-wide checks (clone and unused-export scans) stay out of pass checks, as they report findings outside pass paths
 - Nested roots: SwiftPM roots outside `<scheme>` build apart through `swift build --package-path <root>`

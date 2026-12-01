@@ -120,14 +120,14 @@ Commands read by their own rules:
 - Hidden items: `nutype` declares each type inside `#[doc(hidden)]` module `__nutype_<Name>__`, and JSON without `--document-hidden-items` omits it
 - Generated names: families and importers read last path segment, and a `nutype` type beside its `<Name>Error` is one declaration
 - Levels: `private` counts an item its own module reads alone, and `public` one the crate root reaches, as `unreachable_pub` denies every other `pub`
-- Narrowing: `check` after a narrowed item reports `pub` items the root never reaches (`unreachable_pub`) and items no code reads (`dead_code`)
+- Narrowing: `cargo check` after a narrowed item reports `pub` items the root never reaches (`unreachable_pub`) and items no code reads (`dead_code`)
 - Derive readers: derive dropped from its type makes `cargo check` over the package and its dependents name each reader (E0599, E0369, E0277)
 - Importers: full paths at call sites (`<crate>::<item>(..)`) and macro bodies hold no `use` item, and `rg -nw` reads them
 - Clones: jscpd exits 1 whenever a pair prints, and the ranking reads its report regardless
 - Nesting levels: each `{}` block and each `impl`, `trait`, and inline `mod` item, and methods hold one nested block fewer than free functions
 - Nesting gaps: `match` arms and closures without braces and combinator chains count none, and the map reads them per member
 - Nesting scope: Clippy exits 101 on a site, and `--no-deps` lints `<package>` alone, as path dependencies failing the threshold stop compilation
-- Shear: `shear/unused_workspace_dependency` lists catalog rows held for later members, and passes drop its rows
+- Shear: `shear/unused_workspace_dependency` lists catalog rows held for later members, and those rows stay
 - Shear gaps: artifact dependencies read through `env!("CARGO_BIN_FILE_<NAME>")` and lint fixture files outside any module tree read as unused
 
 ## [04]-[MECHANISMS]

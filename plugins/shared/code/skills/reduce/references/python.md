@@ -202,7 +202,7 @@ ty check --python "$(uv python find --script <script>)" <script>
 ```
 
 Warning: `uv run --exact --package <member>` syncs root `.venv` to one member and uninstalls every other package unless `UV_PROJECT_ENVIRONMENT` names an environment of its own, and `uv sync --locked --all-packages` in the root restores it:
-- Scope: repository-wide checks (knip, jscpd, cargo-deny) stay out of pass checks, as they fail on other work in shared working trees
+- Scope: repository-wide checks (clone and unused-export scans) stay out of pass checks, as they fail on other work in shared working trees
 - Types: `<paths>` in a uv root -> `ty` line over that root
 - Manifest: `<paths>` holding `pyproject.toml` or `uv.lock` -> `uv lock --check` in its root, and repository-wide checks run too
 - Blender: extension projects -> `blender --command extension validate <folder>`, Blender's own validator

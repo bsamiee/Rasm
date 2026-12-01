@@ -88,7 +88,7 @@ Command outputs read by their own rules:
 
 ## [04]-[MECHANISMS]
 
-TypeScript keeps separate value and type spaces, merges declarations sharing a name, and computes types from values. Most cuts delete a declaration by deriving it from the declaration that states its fact. Compiler options decide which forms compile: `erasableSyntaxOnly` rejects `enum`, value `namespace`, and parameter properties, `noUncheckedIndexedAccess` types each read through a `string` key as `V | undefined`, and a `tsc` the `@effect/language-service` patch holds fails on every diagnostic its `diagnosticSeverity` lists.
+TypeScript keeps separate value and type spaces, merges declarations sharing a name, and computes types from values. Most cuts delete a declaration by deriving it from the declaration that states its fact. Compiler options decide which forms compile: `erasableSyntaxOnly` rejects `enum`, value `namespace`, and parameter properties, `noUncheckedIndexedAccess` types each read through a `string` key as `V | undefined`, and `tsc` under the `@effect/language-service` patch fails on every diagnostic its `diagnosticSeverity` lists.
 
 [NAMES]:
 - Value and type: `const` and `type` of one concept share one name (`const Notice = Data.taggedEnum<Notice>()` beside its `type Notice`)

@@ -61,7 +61,7 @@ rg -l -i --no-ignore '<job words>' <uv-root>/.venv/lib/python*/site-packages --g
 
 Owners: BCL, `LanguageExt.Core`, Thinktecture, Mapperly, and RhinoCommon, Grasshopper, and Eto for Rhino targets, then the central catalog, `<obj>` naming the project's intermediate folder holding `project.assets.json`:
 - Version: the one a project restored, as catalog rows name MSBuild properties (`$(RhinoVersion)`) and conditional `Update` rows
-- Packages: folder NuGet reports, as `NuGet.config` can move it
+- Packages: `<packages>` folder NuGet reports, as `NuGet.config` can move it
 - Types: every public type, documented or not, as XML documentation lists documented types alone
 - Built-ins: BCL members from the reference pack's documentation ids
 - Members: each member taking or returning a job's type, read from its inventory, as extension and `Prelude` members sit outside the type

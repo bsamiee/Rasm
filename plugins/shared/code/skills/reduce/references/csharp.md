@@ -217,7 +217,7 @@ dotnet build <project> -warnaserror
 dotnet format <project> --verify-no-changes
 ```
 
-- Scope: repository-wide checks (jscpd, knip, NuGet restore) stay out of pass checks, as they report findings outside pass paths
+- Scope: repository-wide checks (clone scans, NuGet restore) stay out of pass checks, as they report findings outside pass paths
 - Build: `dotnet build` compiles with warnings as errors under every analyzer the project references, the repository's own analyzers included
 - Format: `dotnet format --verify-no-changes` checks style, and codelens `get_diagnostics` runs analyzers with no option values and decides nothing
 - Manifest: `<paths>` holding `.csproj`, `.props`, `.targets`, or `packages.lock.json` -> `dotnet restore --locked-mode` and repository-wide checks run too
