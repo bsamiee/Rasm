@@ -47,6 +47,6 @@ CompilationCachingDiskSizeLimit = "4G"
 IDEPackageOnlyUseVersionsFromResolvedFile = true
 
 [bootstrap.macos.launchd.agents.mcp-muxer]
-program     = '{{ env.CARGO_INSTALL_ROOT }}/bin/mcp-muxer'
+program     = "{{ env.CARGO_INSTALL_ROOT }}/bin/mcp-muxer"
 keep_alive  = true
 run_at_load = true
