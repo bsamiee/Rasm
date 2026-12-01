@@ -146,6 +146,8 @@ public:
     auto operator=(Subject&&) -> Subject& = delete("a getter holds its subject by reference");
     virtual ~Subject() = default;
 
+    [[nodiscard]] virtual auto pressed(CRhinoViewport& viewport, const Pointer& pointer) -> bool = 0;
+
     [[nodiscard]] virtual auto moved(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<ON_Xform> = 0;
 
     virtual auto drawn(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void = 0;
@@ -160,6 +162,8 @@ public:
     DefinedDrag(Subject& subject, const Settings& settings);
 
     auto CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint& point, ON_Xform& xform) -> BOOL32 override;
+
+    auto OnMouseDown(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* pixel) -> void override;
 
     auto OnMouseMove(CRhinoViewport& viewport, UINT flags, const ON_3dPoint& point, const ON_2iPoint* pixel) -> void override;
 
