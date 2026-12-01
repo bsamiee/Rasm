@@ -183,10 +183,12 @@ struct Mark {
 
 struct Marks {
     std::vector<ON_Line> lines;
+    std::vector<ON_Line> dashes;
     std::vector<Run> runs;
     std::vector<Mark> labels;
     std::vector<double> values;
     std::uint64_t digest;
+    std::uint64_t dashed;
 };
 
 // --- [EVALUATIONS]
