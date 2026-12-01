@@ -76,6 +76,7 @@ Each family builds what its toolchain serves:
 - Portable packages build in every family, so they hold members each family's library and standard has, and import no named module
 - `typegen--cmake` configures each available workflow preset and records its tree, and graphs read the File API reply of each recorded tree
 - Projects take as Nx configuration each workflow holding their `project()` with a target or test (`@rasm/nx-cmake`)
+- Workflows whose preset sets `CMAKE_<LANG>_CLANG_TIDY` give `check` and `fix` configurations alone, so a member holding header verification alone infers no `build`
 - Workspace data holding no recorded tree (a clone, `nx reset`) lists no C++ project until `nx run-many -t typegen--cmake` runs
 - Every C++ task runs `cmake --preset` first, so a refused configure fails that task alone and graphs keep the last reply
 - Each target defaults to its first workflow holding the project's tests, else its first, and `typegen--cmake` alone takes a workflow building outside the workspace

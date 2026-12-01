@@ -64,10 +64,10 @@ const memberProject = (
     anchor: Anchor,
 ): Option.Option<ProjectConfiguration> => {
     const contained = rows.filter(({ configuration }) => inside('.')(configuration.folder));
-    const building = preferred(contained.filter(({ member }) => Array.isReadonlyArrayNonEmpty(member.targets) || Array.isReadonlyArrayNonEmpty(member.artifacts)));
+    const building = preferred(contained.filter(({ member, configuration }) => Array.isReadonlyArrayEmpty(configuration.tidy) && (Array.isReadonlyArrayNonEmpty(member.targets) || Array.isReadonlyArrayNonEmpty(member.artifacts))));
     const configured = (row: Row) => ({ tree, configure: row.configuration.configure });
     const built = (row: Row) => ({ ...configured(row), ...(row.configuration.build !== undefined && { build: row.configuration.build }), targets: row.member.targets });
-    const linted = building.filter(({ member, configuration }) => Array.isReadonlyArrayNonEmpty(member.targets) && Array.isReadonlyArrayNonEmpty(configuration.tidy));
+    const linted = preferred(contained.filter(({ member, configuration }) => Array.isReadonlyArrayNonEmpty(member.targets) && Array.isReadonlyArrayNonEmpty(configuration.tidy)));
     const roots = new Map([tree, ...configurations.flatMap(({ members }) => members.map(Struct.get('root')))].map((at) => [at, at] as const));
     const manifests = Array.dedupe(configurations.flatMap(({ manifest }) => Array.fromNullishOr(manifest))).filter((manifest) => findProjectForPath(manifest, roots) === root);
     const configures = root === tree ? Array.dedupe(planned.map(Struct.get('configure'))) : [];
