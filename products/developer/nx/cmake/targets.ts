@@ -2,7 +2,7 @@ import { isAbsolute, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type CreateNodesContext, normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs, quoteShellArg } from '@nx/devkit/internal';
-import { above, type Anchor, EXECUTORS, inside, PLATFORM, projected, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
+import { above, type Anchor, EXECUTORS, inside, LISTED, PLATFORM, projected, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
 import { Array, Filter, Option, Record, Schema, UndefinedOr } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
 import { contained, MACRO, REGISTRY, type Tree, WORKING, type Workflow } from '#/workspace';
@@ -11,7 +11,6 @@ import { contained, MACRO, REGISTRY, type Tree, WORKING, type Workflow } from '#
 
 const SHELL = new RegExp(`${MACRO.source}|[\\\\"\`$]`, 'gu');
 const PROBE = fileURLToPath(import.meta.resolve('#/compiler.cmake'));
-const LISTED = new Intl.ListFormat('en', { type: 'conjunction' });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -187,4 +186,4 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { LISTED, memberProject, Options };
+export { memberProject, Options };

@@ -1,10 +1,10 @@
 import { posix } from 'node:path';
 import { AggregateCreateNodesError, type CreateNodes, type CreateNodesContext, DependencyType, type RawProjectGraphDependency } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { anchored, inferring, linking, manifested } from '@rasm/nx/inference';
+import { anchored, inferring, linking, LISTED, manifested } from '@rasm/nx/inference';
 import { run } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Function, Record, Struct } from 'effect';
-import { LISTED, memberProject, Options } from '#/targets';
+import { memberProject, Options } from '#/targets';
 import { MANIFEST, PRESETS, REGISTRY, readTree } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

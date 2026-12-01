@@ -344,4 +344,4 @@ const linking = () => {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { above, aggregated, type Anchor, anchored, below, caching, contains, EXECUTORS, executors, extended, inferring, inferringFiles, inside, joined, line, linking, manifested, Named, namedInput, child, parsed, type Pass, PLATFORM, projected, required, Root, Stated, tagged, templated, type Verbs, within };
+export { above, aggregated, type Anchor, anchored, below, caching, contains, EXECUTORS, executors, extended, inferring, inferringFiles, inside, joined, line, linking, LISTED, manifested, Named, namedInput, child, parsed, type Pass, PLATFORM, projected, required, Root, Stated, tagged, templated, type Verbs, within };
