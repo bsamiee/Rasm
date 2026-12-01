@@ -1515,7 +1515,7 @@ extension InstanceObserver {
                     return stated
                 }
             }
-            let last: InstanceState = await beat()
+            let last: InstanceState = await update()
             let stalled: Bool = last[case: \.running].map { activity in activity.status != .responding } == true
             let missed: Bool = outcomes.contains { outcome in outcome[case: \.success].map { delivery in delivery.proof == .unanswered } ?? true }
             guard stalled || missed else { return (outcomes, last, nil, released) }

@@ -1369,11 +1369,14 @@ package actor InstanceObserver {
         await hold(1)
         let session: AsyncStream<Message> = await messages()
         let outcome: Result<Value, Failure> = await Result { () async throws(Failure) -> Value in
-            try await Task.race({ () async throws(Failure) -> Value in try await InstanceObserver.$stepping.withValue(true) { await Result(catching: body) }.get() }) {
-                () async -> Result<Value, Failure>? in
-                _ = await session.first { (message: Message) -> Bool in message[case: \.event]?.change.is(\.exited) == true }
-                return nil
-            }
+            try await Task.race(
+                { () async throws(Failure) -> Value in try await InstanceObserver.$stepping.withValue(true) { await Result(catching: body) }.get() },
+                until: {
+                    () async -> Result<Value, Failure>? in
+                    _ = await session.first { (message: Message) -> Bool in message[case: \.event]?.change.is(\.exited) == true }
+                    return nil
+                },
+            )
         }
         await hold(-1)
         return try outcome.get()

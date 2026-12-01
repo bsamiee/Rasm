@@ -33,24 +33,24 @@ extension LoginSession {
             workspace.addObserver(for: NSWorkspace.SessionDidBecomeActiveMessage.self) { _ in activation.yield() },
             workspace.addObserver(for: NSWorkspace.SessionDidResignActiveMessage.self) { _ in activation.yield() },
         ]
+        nonisolated(unsafe) let locks: [any NSObjectProtocol] = [kScreenIsLockedNotification, kScreenIsUnlockedNotification].map { (name: String) -> any NSObjectProtocol in
+            distributed.addObserver(forName: Notification.Name(name), object: nil, queue: nil) { _ in activation.yield() }
+        }
         activation.onTermination = { _ in
             for token in tokens { workspace.removeObserver(token) }
+            for observer in unsafe locks { distributed.removeObserver(observer) }
         }
         let screens = merge(
             workspace.messages(for: NSWorkspace.ScreensDidSleepMessage.self).map { (_: NSWorkspace.ScreensDidSleepMessage) -> Void in () },
             workspace.messages(for: NSWorkspace.ScreensDidWakeMessage.self).map { (_: NSWorkspace.ScreensDidWakeMessage) -> Void in () },
             activations,
         )
-        let locks = merge(
-            distributed.notifications(named: Notification.Name(kScreenIsLockedNotification)).map { (_: Notification) -> Void in () },
-            distributed.notifications(named: Notification.Name(kScreenIsUnlockedNotification)).map { (_: Notification) -> Void in () },
-        )
         let secureNotices: Set<WindowNotification> = [WindowNotification.secureInputEnabled, WindowNotification.secureInputDisabled]
         let secureInput: AsyncStream<Result<WindowServerConnection.Notice, ApplicationFailure>> = watches.notices(of: secureNotices)
         let secureChanges = secureInput.map { (delivered: Result<WindowServerConnection.Notice, ApplicationFailure>) -> Result<Void, ApplicationFailure> in
             delivered.map { (_: WindowServerConnection.Notice) -> Void in () }
         }
-        let sessionChanges = merge(screens, locks).map { (_: Void) -> Result<Void, ApplicationFailure> in .success(()) }
+        let sessionChanges = screens.map { (_: Void) -> Result<Void, ApplicationFailure> in .success(()) }
         let changed = chain([Result<Void, ApplicationFailure>.success(())].async, merge(sessionChanges, secureChanges))
         let readings = changed.map { (change: Result<Void, ApplicationFailure>) -> Result<Self, ApplicationFailure> in change.map { (_: Void) -> Self in current() } }
         return readings.removeDuplicates()

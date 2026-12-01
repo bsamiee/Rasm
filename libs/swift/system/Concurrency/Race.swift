@@ -5,7 +5,7 @@ extension Task where Success == Never, Failure == Never {
         _ work: @escaping @Sendable () async throws(E) -> Value,
         against rival: @escaping @Sendable () async throws(E) -> Value,
     ) async throws(E) -> Value {
-        try await race(work) { await Result(catching: rival) }
+        try await race(work, until: { await Result(catching: rival) })
     }
 
     package static func withTimeout<Value: Sendable, E: Error>(
@@ -14,7 +14,7 @@ extension Task where Success == Never, Failure == Never {
         clock: some Clock<Duration> = SuspendingClock(),
         _ work: @escaping @Sendable () async throws(E) -> Value,
     ) async throws(E) -> Value {
-        try await race(work) { (try? await clock.sleep(for: timeout)).map { .failure(expired) } }
+        try await race(work, until: { (try? await clock.sleep(for: timeout)).map { .failure(expired) } })
     }
 
     package static func withTimeout<Value: Sendable, E: Error>(
@@ -34,7 +34,7 @@ extension Task where Success == Never, Failure == Never {
 
     package static func race<Value: Sendable, E: Error>(
         _ work: @escaping @Sendable () async throws(E) -> Value,
-        against rival: @escaping @Sendable () async -> Result<Value, E>?,
+        until rival: @escaping @Sendable () async -> Result<Value, E>?,
     ) async throws(E) -> Value {
         try await withTaskGroup(of: Result<Value, E>?.self) { group in
             group.addTask(name: "work") { await Result(catching: work) }
