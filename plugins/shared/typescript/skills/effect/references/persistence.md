@@ -84,13 +84,13 @@ const inferred = Effect.fnUntraced(function* (infer: (file: string) => Effect.Ef
 
 ```ts
 const queued = Effect.fnUntraced(function* <E, R>(name: string, work: (delivery: Delivery, attempts: number) => Effect.Effect<unknown, E, R>) {
-    const queue = yield* PersistedQueue.make({ name, schema: TailscaleEvent });
+    const queue = yield* PersistedQueue.make({ name, schema: WebhookEvent });
     yield* queue.take((event, { id, attempts }) => work({ id, event }, attempts)).pipe(Effect.ignoreCause({ log: 'Warn', message: `Webhook queue ${name} work failed` }), Effect.forever, Effect.forkScoped);
     return ({ id, event }: Delivery) => queue.offer(event, { id });
 });
 ```
 
-`TailscaleEvent` is a webhook's event schema, and `Delivery` pairs the sender's webhook id with its decoded event. `take` fails with a handler's failure after scheduling its retry, and `Effect.ignoreCause` keeps the loop taking:
+`WebhookEvent` is a webhook's event schema, and `Delivery` pairs the sender's webhook id with its decoded event. `take` fails with a handler's failure after scheduling its retry, and `Effect.ignoreCause` keeps the loop taking:
 - `take` marks an element done when the handler succeeds, and an interrupted handler releases it without counting an attempt
 - Attempts count when an element is claimed, a crash mid-handler consumes one, and handlers are idempotent
 - `maxAttempts` defaults to 10, `retrySchedule` to exponential delays from 1 second capped at 5 minutes

@@ -13,7 +13,7 @@
 - `layerHttp` turns markers left over into `HttpRouter.Request` markers an `HttpRouter.middleware` provides
 - `addTool` and its siblings take `services` merged under each request's context, request services winning
 
-Middleware wraps `tools/call`, `resources/read`, `prompts/get`, `completion/complete`, and `skills/get`, never `initialize`, and runs on list requests only where it wraps a visibility. It reads `{ method, target, payload, requestContext, headers, sessionId }` and sees the handler as an opaque `MiddlewareSuccess`, so it times, authenticates, or rejects a call and never reads its result. `@rasm/mcp` records the operation duration `McpServer` leaves unmeasured:
+Middleware wraps `tools/call`, `resources/read`, `prompts/get`, `completion/complete`, and `skills/get`, never `initialize`, and runs on list requests only where it wraps a visibility. It reads `{ method, target, payload, requestContext, headers, sessionId }` and sees the handler as an opaque `MiddlewareSuccess`, so it times, authenticates, or rejects a call and never reads its result. Middleware records the operation duration `McpServer` leaves unmeasured:
 
 ```ts
 const operations: Partial<Record<McpServer.MiddlewareMethod, (target: string) => Readonly<Record<string, string>>>> = {
@@ -42,7 +42,7 @@ const metrics = McpServer.middleware((effect, { method, target }) =>
 |  [04]   | `McpServer.visibility(check)`       | Registrations a check hides per request, on lists and calls alike |
 |  [05]   | `McpSchema.EnabledWhen` annotation  | Registrations hidden per client protocol and capability           |
 
-Changes to every registration (an argument the server adds, a result shape, a gate) decorate the service registrations read, as middleware never replaces a result. `McpServer.McpServer.of({ ...server, addTool })` provided in place of the built server routes each `addTool` call through the decoration, and `@rasm/mcp` links reuse Effect's tool-to-MCP conversion with no transport:
+Changes to every registration (an argument the server adds, a result shape, a gate) decorate the service registrations read, as middleware never replaces a result. `McpServer.McpServer.of({ ...server, addTool })` provided in place of the built server routes each `addTool` call through the decoration, and a server forwarding tools elsewhere reuses Effect's tool-to-MCP conversion with no transport:
 
 ```ts
 const [server, registered] = yield* Effect.all([McpServer.McpServer.make, Ref.make<Record.ReadonlyRecord<string, Parameters<McpServer.McpServer['Service']['addTool']>[0]>>({})]);
@@ -84,7 +84,7 @@ Protocol `v2026_07_28` keeps no session, and each request holds its caller's sta
 - `requestState` crosses the client sealed (`Jwt.encrypt` with the tool as audience), as a client can return any string
 - Per-caller state sits under a handle the server issues and every tool takes as an argument, held in an `RcMap` with `idleTimeToLive`
 - Handle state is one `TxSubscriptionRef`, events reaching every handle in one `Effect.tx` and followers reading `changesStream`
-- Events reach a model inside tool results alone, and `@rasm/mcp` serves handle bind, NDJSON follow, and ack as an `HttpApi` beside `layerHttp`
+- Events reach a model inside tool results alone
 - `McpSchema.ProgressToken` decodes `requestMetadata.progressToken`, and `server.notifications['notifications/progress']` reports against it
 
 `McpServer` traces each request and serves it over a transport layer:
@@ -110,7 +110,7 @@ const connect = Effect.flip(Effect.forEach(protocols, (protocol) => Effect.flip(
 `protocols` is `Object.values(McpProtocol)` newest first, and `info` the client's `{ name, version }`:
 - `McpClient.http({ url, protocol, headers })` reads `HttpClient`, `McpClient.stdio({ command, protocol })` spawns through `ChildProcessSpawner`
 - `McpClient.layerHttp` and `layerStdio` fix one protocol and provide `McpClient` to a program reading one server
-- `McpClient.ProtocolVersion` types `2025-11-25` and `2026-07-28` while the client runs any adapter, a repository patch widening it
+- `McpClient.ProtocolVersion` types `2025-11-25` and `2026-07-28` alone while the client runs any adapter
 - `timeout` on `make` (60 seconds by default) bounds `initialize` and each discovery scan, `discoveryLimits` capping pages and items
 - `callTool`, `getPrompt`, and `readResource` run unbounded unless given their own `timeout`
 - `client.callTool({ tool, arguments })` takes a descriptor `listTools` returned and returns the `CallToolResult`, `isError` included

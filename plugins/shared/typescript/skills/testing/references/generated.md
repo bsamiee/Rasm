@@ -7,28 +7,24 @@
 `it.prop` and `it.effect.prop` take a title, inputs, a body, and Vitest options holding `arbitrary: CheckOptions`:
 
 ```ts
-const Truth = {
-    conditions: Schema.Array(Condition).check(Schema.isMinLength(1), Schema.isMaxLength(10)),
-    reads: Schema.NonEmptyArray(Read).check(Schema.isMinLength(14), Schema.isMaxLength(24)),
-    owner: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999 })),
-    draft: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999 })),
+const Inputs = {
+    events: Schema.Array(Event).check(Schema.isMinLength(1), Schema.isMaxLength(10)),
+    user: User,
 };
 
 it.effect.prop(
-    'stores no document name or user name',
-    Truth,
-    Effect.fnUntraced(function* (truth) {
-        const world = app(truth);
-        const reads = yield* Effect.forEach(world.readings, (read) => Schema.decodeEffect(Observation)(world.observation(read)));
-        const last = reads.reduce((map, read) => map.fold(read, world.user)[1], InterfaceMap.empty);
-        const written = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(last);
-        assert.notInclude(written, world.user.username);
+    'stores no user name',
+    Inputs,
+    Effect.fnUntraced(function* ({ events, user }) {
+        const stored = events.reduce((store, event) => Store.apply(store, event, user), Store.empty);
+        const written = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(stored);
+        assert.notInclude(written, user.name);
     }),
     { arbitrary: { seed: 2026, runs: 300 } },
 );
 ```
 
-`interface/map.test.ts` declares `Condition`, `Read`, and `app` beside the test, and each input key reaches the body as one field:
+`Event` and `User` are schemas declared beside the test, `Store` the module under test, and each input key reaches the body as one field:
 - Inputs are a tuple or record of schemas and arbitraries, joined by `Arbitrary.all` at registration, so an underivable schema fails its file
 - `it.prop` bodies run synchronously and return `boolean` or `void`, a `false` or a throw falsifying, and any other value throws a `TypeError` naming `it.effect.prop`
 - `it.effect.prop` bodies falsify on `false`, a typed failure, a throw, or a defect such as a failed `assert`, each kept as its `Cause`, and an interruption interrupts the test
@@ -37,7 +33,7 @@ it.effect.prop(
 - Evaluations inside a `layer(L)` block share one build of `L`, and `{ buildPerTest: true }` builds `L` per evaluation in a fork of its parent's memo map
 - Failures reach Vitest as a defect holding the formatted result, and a timeout interrupts every phase except a synchronous body that never returns
 
-ClickHouse and Postgres suites start one container per block and create one database per evaluation through `outer.layer(Server.database, { buildPerTest: true })`, so evaluations hold no shared rows.
+Database suites start one container per block and create one database per evaluation through `outer.layer(Server.database, { buildPerTest: true })`, so evaluations hold no shared rows.
 
 `CheckOptions` settles each run, every option read once per check:
 
@@ -53,7 +49,7 @@ ClickHouse and Postgres suites start one container per block and create one data
 
 - `Arbitrary.configureGlobal({ check, sample })` replaces these defaults for each later check in its process, `replay` excepted
 - `concurrency` evaluates later cases ahead and interrupts them before a sequential shrink, so deterministic properties keep one verdict and token
-- Database suites pass `concurrency: 4` through `sampled(store, runs)`, as each evaluation owns its database
+- Database suites raise `concurrency`, as each evaluation owns its database
 - Properties return one outcome per input and mutate no input, as shrinks and replays evaluate it again with no clone or service reset
 - `Arbitrary.checkEffect` outside a test returns a `CheckResult`, passes on `true` alone, so a body returning `void` falsifies, and lets defects and interruptions through
 
@@ -74,18 +70,18 @@ Members of `effect/Arbitrary` compose generators, each carrying its shrinker:
 
 Schemas state a domain once for the code under test and its generator:
 - Checks carrying a generation constraint (`isBetween`, `isInt`, `isMinLength`, `isMaxLength`, `isPattern`) build values inside their range, and every other check (`Schema.makeFilter`, `isMultipleOf`) filters draws
-- ClickHouse `Bounds` refines a struct of literal bounds through `makeFilter`, so draws with unordered bounds or no common integer type discard
+- Structs of bounds refined through `makeFilter` discard draws with unordered bounds
 - `Arbitrary.filter` holds a condition no schema check states, `filterMap` transforms and rejects in one step, and each rejected root spends `maxDiscards`
 - Narrowed ranges state their reason in `annotate({ description })`, as code files hold no comments
-- Union members take equal shares of draws, uniform inside a nested `Literals`, so a `Schema.Literals(HOSTILE)` member holds a stated share (`Step` in `object-model/containment.es5.test.ts`)
+- Union members take equal shares of draws, uniform inside a nested `Literals`, so a `Schema.Literals(HOSTILE)` member holds a stated share
 - `Arbitrary.flatMap` callbacks are synchronous and deterministic, run again on shrink and replay, so a schema derived inside one derives again per call
 - `Arbitrary.schema` throws when it cannot compile a schema or find a finite route through a recursive one, and `array` throws `RangeError` on invalid bounds
 
 Draws favor limits, early attempts most:
 - Lengths fall on a bound and integers near zero or a bound in 1 draw of `2 + floor(log10(attempt + 1))`
 - Strings draw at that rate from a hostile set (`''`, `'\0'`, `'__proto__'`, `'constructor'`, lone surrogates, `'😀'`) fitting their length bounds
-- Records take a null prototype every `4 × (2 + floor(log10(attempt + 1)))` attempts, and `structuredClone` mapped over a draw gives each record `Object.prototype` (`Plain` in `host.test.ts`)
-- Domains refusing a hostile value filter it at its generator, as `construction.test.ts` drops `'\0'` and ill-formed strings from `unit`
+- Records take a null prototype every `4 × (2 + floor(log10(attempt + 1)))` attempts, and `structuredClone` mapped over a draw gives each record `Object.prototype`
+- Domains refusing a hostile value filter it at its generator (`'\0'` and ill-formed strings out of a name)
 - `size` climbs from 0 to its setting across runs, each unconstrained string, array, and record reading it apart, and stated minimums hold at 0
 
 ## [03]-[PATTERNS]
@@ -103,7 +99,7 @@ Draws favor limits, early attempts most:
 
 - Patterns without `^` or flag `y` take printable ASCII before their match, and patterns without `$` after it
 - Patterns without flag `u` draw code points below `0x10000` alone
-- Strings holding more than one pattern build from a random one and filter through the rest (`key` of `Step` in `object-model/containment.es5.test.ts`)
+- Strings holding more than one pattern build from a random one and filter through the rest
 - String lengths reach at most `max(minLength, shortest match, size)` under `maxLength`, so a match longer than `size` never draws until `size` covers it
 - Filter-only patterns discard until `maxDiscards`, and `Exhausted` names each as `UnsupportedPattern` with its path from the schema root
 
@@ -134,11 +130,11 @@ Replay: [<0 or 1>,"<seed>",<attempt>,<size>,[<shrink path>],"<ReturnedFalse | Pr
 - Tests holding a token fail before their fix as falsified and after it as `PropertyPassed`, so a token stays out of every commit
 - Tokens address attempts and shrink steps of one arbitrary, so a changed generator or Effect release reads another input
 - Checks with no `seed` draw a master seed from `Random`, which `Math.random` backs, so each run draws new cases and its token records the seed
-- Checks with `seed` draw the same cases on every run (`interface/map.test.ts` holds `seed: 2026`)
+- Checks with `seed` draw the same cases on every run (`seed: 2026` above)
 - Exhausted checks print `Seed: <seed>` and each unsupported pattern, and that `seed` reproduces the exhausted run
 
 Counterexamples become named example rows:
-1. Add `replay: '<token>'` to the failing test's `arbitrary` options, run it alone (`nx test <project> -- -t '<title>'`), and read its shrunk input
+1. Add `replay: '<token>'` to the failing test's `arbitrary` options, run it alone (`vitest run <file> -t '<title>'`), and read its shrunk input
 2. Write a named `it.effect` or an `it.effect.each` row holding the shrunk input as literals, and run it red before any fix
 3. Remove `replay`, and raise the counterexample's class in draws through a `Literals` union member, a bound, or a pattern
 4. Fix code until named test and property check both pass

@@ -13,7 +13,7 @@ Doubles enter where code under test reads its dependency, first matching row win
 |  [05]   | Member of a global object | `vi.spyOn(object, member)`                                                       |
 |  [06]   | Callback parameter        | `vi.fn<Signature>()`                                                             |
 
-Effect `Config` reads ignore `vi.stubEnv` after a file's first read: the default `ConfigProvider` is `fromEnv()`, built once per module instance, and `fromEnv` copies `process.env` at its first lookup. `project-graph.test.ts` (`tests/libs/typescript/developer/nx/`) stubs each Nx variable for Nx's own `workspaceDataDirectoryForWorkspace`, the reference oracle reading `process.env`, and passes the same record to the code under test through `ConfigProvider.fromUnknown`.
+Effect `Config` reads ignore `vi.stubEnv` after a file's first read: the default `ConfigProvider` is `fromEnv()`, built once per module instance, and `fromEnv` copies `process.env` at its first lookup. Tests against a reference oracle reading `process.env` (Nx's own `workspaceDataDirectoryForWorkspace`) stub each variable for the oracle and pass the same record to the code under test through `ConfigProvider.fromUnknown`.
 
 ## [02]-[PLATFORM]
 
@@ -28,7 +28,7 @@ Platform services take their own constructor, and members a double leaves out ta
 |  [05]   | `ChildProcessSpawner` | `ChildProcessSpawner.make(spawn)`     | `exitCode`, `string`, `lines`, `streamString`, `streamLines` |
 |  [06]   | `Path`                | `Path.layer`, real POSIX paths        | None                                                         |
 
-`makeNoop` alone derives nothing: beside a given `readFile` its `readFileString` fails `NotFound`, and beside a given `access` its `exists` answers `false`. Spread under the given members into `FileSystem.make`, it fills every member the run never reaches, and `make` replaces `exists`, `glob`, `readFileString`, `stream`, `sink`, and `writeFileString` with forms reading the given primitives. `tasks` of `@rasm/nx/project-graph` reads Nx's cached graph through both services:
+`makeNoop` alone derives nothing: beside a given `readFile` its `readFileString` fails `NotFound`, and beside a given `access` its `exists` answers `false`. Spread under the given members into `FileSystem.make`, it fills every member the run never reaches, and `make` replaces `exists`, `glob`, `readFileString`, `stream`, `sink`, and `writeFileString` with forms reading the given primitives. `tasks`, the code under test, reads Nx's cached graph through both services:
 
 ```ts
 const served = (files: ReadonlyMap<string, Uint8Array>) =>
@@ -46,7 +46,7 @@ const read = (files: ReadonlyMap<string, Uint8Array>, environment: Record.Readon
 - `Stdio.layerTest({ args, stdout: () => Sink.forEach(...) })` overrides the fields a case reads, a sink writing each chunk to a `Ref` the test reads after the run
 - `Terminal.make` takes `readInput` as a scoped queue of `UserInput` (`{ input, key: { name, ctrl, meta, shift } }`) for a prompt, and a prompt reading past its end fails with `QuitError`
 
-Spawner doubles record each command and answer from the request. `unspawned` (`extendscript/node.test.ts`) records each argument vector and fails with the error the test then asserts by identity, so the test proves both the attempt and the propagation:
+Spawner doubles record each command and answer from the request. `unspawned` records each argument vector and fails with the error the test then asserts by identity, so the test proves both the attempt and the propagation:
 
 ```ts
 const unspawned = (requested: Ref.Ref<ReadonlyArray<string>>, refused: PlatformError.PlatformError) =>
@@ -93,7 +93,7 @@ const model = (answer: (options: LanguageModel.ProviderOptions) => ReadonlyArray
 
 ## [05]-[MODULES]
 
-Module mocks replace a module export no service carries: a value computed at import (`workspaceDataDirectory` of `@nx/devkit/internal`), a host module absent outside its host (`adobe:uxp`), or `node:path` under another platform's separators (`windows` of `@rasm/testing/path`):
+Module mocks replace a module export no service carries: a value computed at import (`workspaceDataDirectory` of `@nx/devkit/internal`), a host module absent outside its host (`adobe:uxp`), or `node:path` under another platform's separators (`path.win32`):
 
 ```ts
 vi.mock(import('@nx/devkit/internal'), async (actual) => ({ ...(await actual()), workspaceDataDirectory: 'tmp/project-graph-cache' }));

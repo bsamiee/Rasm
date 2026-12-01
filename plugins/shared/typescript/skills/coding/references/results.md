@@ -55,7 +55,7 @@ const write = (target: InDesignDOMObject<unknown>, values: Record.ReadonlyRecord
 
 ## [03]-[RECOVERY]
 
-Consumers recover from failures they hold a response to, and every other failure passes on in `E`. A portfolio asset read answers store failures as unavailable and an absent row as not found:
+Consumers recover from failures they hold a response to, and every other failure passes on in `E`. An asset read answers store failures as unavailable and an absent row as not found:
 
 ```ts
 const unavailable = Effect.fn('unavailable')((error: Cause.YieldableError) => Cause.fail(error).pipe(Effect.logError, Effect.andThen(HttpApiError.ServiceUnavailable.make())));

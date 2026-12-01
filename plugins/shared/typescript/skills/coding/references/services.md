@@ -5,7 +5,7 @@
 Service classes are keys programs yield, and `make` states the implementation a static layer or a composition root builds:
 
 ```ts
-class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
+class Shell extends Context.Service<Shell>()('@app/shell/shell', {
     make: Effect.fnUntraced(function* (facts: { readonly processor: Processor }) {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const detect = (at: Parameters<typeof probe>[0]) => Effect.provideService(probe(at, facts.processor), ChildProcessSpawner.ChildProcessSpawner, spawner);
@@ -19,7 +19,7 @@ const shells = Layer.effect(Shell, Effect.flatMap(request('Wasm', 'compile', './
 `probe` runs a shell binary to read its dialect, `request` is the root's `Effect.tryPromise` over an engine call, and `$` is the Claude Code engine handle a hook receives. `make` takes the parser the root compiles from the engine's WebAssembly and reads the spawner once, so `Shell.dialect` requires nothing:
 - Shapes derive from `make`, members close over the services `make` read, and a member requiring a service adds it to every caller's `R`
 - Classes state their shape as the second type argument where a root alone holds the host handle building it, the root building the layer
-- Keys are package name and module path, followed by the class name where it differs from its file name (`'@rasm/agent-policy/claude/platform/Session'`)
+- Keys are package name and module path, followed by the class name where it differs from its file name (`'@app/policy/claude/platform/Session'`)
 - `make` takes a parameter for each value a composition root or a `LayerMap` key supplies, and its static `layer` takes the same parameters
 - Facts the composition fixes (a driver dialect, a host version) resolve in `make`, an unsupported one failing layer build in place of each call
 - Programs bind a service through `yield*`, and a call reaching one member uses `<Class>.use` or `useSync`
@@ -105,10 +105,10 @@ Layers compose at a composition root into one graph, and the compiler rejects a 
 |  [05]   | `a.pipe(Layer.provideMerge([b, c]))` | Outputs of `a`, `b`, and `c`, `b` and `c` readable      |
 
 ```ts
-const app = ApplicationTools.layer().pipe(Layer.provideMerge(Installed.layer(Installed.fromInstallations)), Layer.provideMerge(application));
+const app = Tools.layer().pipe(Layer.provideMerge(Installed.layer(Installed.fromInstallations)), Layer.provideMerge(server));
 ```
 
-`ApplicationTools.layer()` reads `Installed` and `AutomationServer`, the service `application` builds over the Swift automation server process, and hides its handler and `InterfaceMap.Store` layers behind `Layer.provide`. `Installed` reads `AutomationServer`, and each `provideMerge` keeps its service readable to every layer above:
+`Tools.layer()` reads `Installed` and `Server`, the service `server` builds over a helper process, and hides its handler and store layers behind `Layer.provide`. `Installed` reads `Server`, and each `provideMerge` keeps its service readable to every layer above:
 - Layers inside one `mergeAll` or `provide` array build concurrently and satisfy none of each other's requirements
 - Swappable dependencies stay in their reading layer's requirements, and each root provides its host's implementation
 - Layers memoize by reference within one build, a layer function's result binds to one `const`, `Layer.fresh` builds one per consumer

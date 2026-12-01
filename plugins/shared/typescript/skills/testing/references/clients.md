@@ -25,24 +25,23 @@ Contract clients run a family's own server and client code in one process, and e
 - `McpTest.makeClient` builds `McpServer.layer` over an in-memory `RpcServer.Protocol` and sends each message as a serialized JSON-RPC frame, so results and errors decode as a wire client sees them
 - `protocolVersion` selects one adapter of `protocols`, the first by default, and a version outside them fails with `IllegalArgumentError`
 - Stateful versions send `initialize` and `notifications/initialized` before the client returns, and the stateless version attaches client metadata to every request
-- `client.notifications` queues server notifications in wire encoding and delivery order, read through `Stream.fromQueue` and a schema decode (`resources.test.ts` `updated`)
-- Lists a test awaits read once, then again at each `notifications/<kind>/list_changed` until they hold the awaited entry (`fixtures.ts` `relisted`), as a server sends one only after a change
-- Events a test awaits arrive through `follow(handle)` of the `Handles` service, a stream of each line the handle holds (`fixtures.ts` `placed`)
+- `client.notifications` queues server notifications in wire encoding and delivery order, read through `Stream.fromQueue` and a schema decode
+- Lists a test awaits read once, then again at each `notifications/<kind>/list_changed` until they hold the awaited entry, as a server sends one only after a change
 - `McpRequestContext` reaches every handler and `McpServerClient` only when every adapter in `protocols` is stateful, and another `McpRequest` requirement takes MCP middleware
 - Server-to-client requests (elicitation, sampling, roots) answer method-not-found, so a tool asking its client for input tests over HTTP
-- `fixtures.ts` `opened` posts JSON-RPC to `HttpRouter.toWebHandler(layer)`, reaching session headers, protocol headers, and DNS-rebinding checks with no socket
+- JSON-RPC posted to `HttpRouter.toWebHandler(layer)` reaches session headers, protocol headers, and DNS-rebinding checks with no socket
 
 ```ts
-const client = yield* McpTest.makeClient(Layer.provide(app(probe), Handles.layer({ ...SETTINGS, scheme })), { protocols: [McpProtocol.v2025_11_25] });
+const client = yield* McpTest.makeClient(Layer.provide(app(probe), Server.layer), { protocols: [McpProtocol.v2025_11_25] });
 ```
 
-`app(probe)` registers the suite's tools and resources over a `Probe` service of queues and refs, and `Handles.layer` is `@rasm/mcp`'s server under test.
+`app(probe)` registers the suite's tools and resources over a `Probe` service of queues and refs, and `Server.layer` is the server under test.
 
 [RPC]:
 - `RpcTest.makeClient` joins `RpcClient.makeNoSerialization` to `RpcServer.makeNoSerialization` over handlers from context, so values cross undecoded and the server runs every call unbounded
 - Stream chunks take acknowledgements as on a socket protocol, and interrupts, headers, and middleware run their production code
 - Schema transforms in a group (`OptionFromOptionalKey`, `ErrorInstance`), decode failures, and the order a `concurrency: 1` server imposes reach a test over a real socket alone
-- `transport.test.ts` serves `@rasm/rpc` `listen` on port 0 and dials it, the form for a group's wire behavior
+- Tests of a group's wire behavior serve its socket protocol on port 0 and dial it
 - `{ disableFatalDefects: true }` matches a production server returning a defect as its own call's exit
 
 [CLUSTER]:
@@ -78,9 +77,9 @@ Tests serve on port 0 when behavior needs a socket (client aborts, upgrades, rec
 - Its client runs a fresh `FetchHttpClient.layer` with `keepalive: false`, so no connection outlives a test
 - `HttpServer.layerTestClient` builds that client over any `HttpServer` and `HttpClient`, replacing an unspecified listen address with IPv4 loopback and dying on a Unix socket address
 - `NodeHttpServer.layerServer(createServer, options)` provides the listening `HttpServer` alone, for an app configured from its own bound address
-- `transport.test.ts` closes a server's scope and listens again on its bound port, the form for a redial test
+- Redial tests close a server's scope and listen again on its bound port
 
-`official.test.ts` builds the server first, configures allowed hosts from its address, then serves the app on it for the conformance CLI to reach:
+Conformance runs build the server first, configure allowed hosts from its address, then serve the app on it for the conformance CLI to reach:
 
 ```ts
 const listening = Context.get(yield* Layer.build(layerServer(createServer, { host: '127.0.0.1', port: 0 })), HttpServer.HttpServer);
@@ -95,8 +94,8 @@ yield* Effect.provideService(Layer.build(HttpServer.serve(handler)), HttpServer.
 
 Code calling `HttpClient` through `FetchHttpClient.layer` reaches a handler in process through the `fetch` it reads:
 - `FetchHttpClient.Fetch` is a reference each request reads, `globalThis.fetch` by default, and `Layer.succeed(FetchHttpClient.Fetch, fetch)` replaces it for the code inside
-- References cache their default at first read, so a global `fetch` stub installs once per file and tests vary answers through a map (`store-publish.test.ts`)
-- `transport(app)` of `@rasm/testing/http` runs an `HttpServerRequest` handler for each `fetch` through `HttpEffect.toWebHandlerWith`, as web `Request` and `Response` with no socket
-- Apps under `transport` read services of the context building the layer, so a delivery test moves `TestClock` across `retry-after` delays (`delivery.test.ts`)
-- `HttpRouter.toWebHandler(layer)` serves a whole router as `fetch`, and a `MutableRef` holding its handler swaps the peer mid-test (`fixtures.ts` `proxied` `restart`)
+- References cache their default at first read, so a global `fetch` stub installs once per file and tests vary answers through a map
+- `HttpEffect.toWebHandlerWith(context)` turns an `HttpServerRequest` handler into a `fetch` over web `Request` and `Response` with no socket
+- Handlers read the services of the context they took, so a delivery test passing its own context moves `TestClock` across `retry-after` delays
+- `HttpRouter.toWebHandler(layer)` serves a whole router as `fetch`, and a `MutableRef` holding its handler swaps the peer mid-test
 - Replayed traffic answers from `Response` values keyed by `<method> <url>`, cloning each answer, answering 404 with the key it lacks, and recording every request for assertion

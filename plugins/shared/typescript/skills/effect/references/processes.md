@@ -33,7 +33,7 @@ const ignored = Effect.fn('ignored')(function* (cwd: string, paths: readonly str
 }, Effect.scoped);
 ```
 
-Effect holds no member failing on a non-zero exit, and `run` of `@rasm/process` reads every pipe and fails with `ExitError` holding command, code, stdout, and stderr, or with `TimeoutError` past its `within` deadline. Pipes default to `'pipe'`, a child blocks before exit on a full pipe no fiber reads, and each piped stream is read or set to `'inherit'` or `'ignore'`:
+Effect holds no member failing on a non-zero exit, so code reading one compares `exitCode` beside the output it reads. Pipes default to `'pipe'`, a child blocks before exit on a full pipe no fiber reads, and each piped stream is read or set to `'inherit'` or `'ignore'`:
 - `ChildProcessSpawner` `string`, `lines`, `streamString`, and `streamLines` read stdout, drain stderr, and succeed whatever the exit code
 - `includeStderr: true` interleaves stderr into a `ChildProcessSpawner` read
 - `exitCode` fails with `PlatformError` for a child a signal ended, and a failed `stdin` stream fails it first
@@ -51,14 +51,12 @@ Arguments are spelled once, and `make` parses a template when called:
 - Template text holding shell syntax (`|`, `$HOME`, `*`, `~`) throws `CommandLineError` at `make`, a defect the first run shows
 - `CommandLine.template` returns the words of text read at run time as a `Result`
 - `shell` takes the whole script as the command, a `${}` value in a shell template throwing and `shell` with arguments failing with `BadArgument`
-- Scripts holding values build through `Shell.script(dialect)` of `@rasm/shell`, quoting each hole by its place in the parsed script
-- `Shell.script` refuses a hole inside code a program runs as a script (the operand of `sh -c`), read from its usage catalog
 - `CommandLine.quote(word)` and `join(words)` quote one word or argument list as a `Result`, `{ format }` naming `posix`, `powershell`, or `windows`
 - `CommandLine.display(words)` renders a command for logs and errors, each `Redacted` word as `<redacted>`
 
 Release signals the process group a command leads, and each command leads one of its own while `detached` holds its default `true` outside Windows:
 - Scope close sends `killSignal` (`SIGTERM`) to the group, waits for its leader without limit, then up to one second for the group
-- `forceKillAfter` adds `SIGKILL` to scope close, and `run` sets it, so a leader ignoring `SIGTERM` holds no deadline open
+- `forceKillAfter` adds `SIGKILL` to scope close, so a leader ignoring `SIGTERM` holds no deadline open
 - Leaders exiting non-zero signal their group at exit, and a zero exit signals it at scope close, ending descendants a program left running
 - `detached: false` keeps the child in the parent's group: terminal interrupts reach it, release signals it alone, and its descendants outlive it
 - `handle.unref` lets a parent exit first and leaves its child running at scope close, the `Reref` effect it returns restoring both
