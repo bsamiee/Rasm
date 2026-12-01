@@ -116,7 +116,7 @@ Each process pays for every loaded catalog before it reads its input, one 11 KB 
 
 Nothing selects catalogs by input, these forms move the cost:
 - One process over every known path pays load once at flat peak memory, a process per file pays it per file
-- Java catalog adds about 140 M instructions (8 ms) per process and about 2 M per further Java file
+- Catalogs adding rows to a built-in language (Java) add about 140 M instructions (8 ms) per process and about 2 M per further file of it
 - Custom-language catalogs add about 1.7 B (110 ms) per process, and a tree run costs 64 B (500 ms) against 46 B (280 ms) without them
 - Narrowed configs cut a one-file TypeScript run to about half, rows unchanged
 - `--no-default-outline-rules` drops every row of a language with no project catalog

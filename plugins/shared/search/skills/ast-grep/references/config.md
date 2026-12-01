@@ -55,8 +55,8 @@ File-to-language resolution:
 - Projects write their canonical config path into the store at install, CI included, and callers inheriting `AST_GREP_TRUST_DIR` load custom languages with no flag
 - Missing libraries then fail every command at exit 79
 - Missing stores fail `scan` at exit 1 on a util naming a custom language, `run` and `outline` parse with built-in parsers
-- `--inspect entity` prints `appliedRuleCount=0` for a rule naming the built-in language over a file a custom row claims
-- Grammar packages on npm hold prebuilds `libraryPath` names, `node_modules/<package>/prebuilds/<platform>/<package>.node`
+- Rules over a claimed extension name the custom language, `--inspect entity` printing `appliedRuleCount=0` for one naming the built-in language
+- `libraryPath` names the npm prebuild of a grammar package, `node_modules/<package>/prebuilds/<platform>/<package>.node`
 - Grammars without a prebuild take a library `tree-sitter build --output <library>` compiles, after `tree-sitter generate` for an extended `grammar.js`
 - Custom rows parsing `.ts` files with the TSX grammar read an angle-bracket assertion (`<T>x`) as JSX, an `ERROR` that can swallow the lines after it
 

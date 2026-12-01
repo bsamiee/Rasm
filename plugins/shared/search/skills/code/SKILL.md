@@ -261,7 +261,7 @@ GitHub reads at the tag:
 3. Commit, author, and date that last changed each line range
 
 ```text
-get_repository_tree {"owner": "<owner>", "repo": "<repo>", "tree_sha": "<tag>", "recursive": true, "path_filter": "<dir>/"}
+get_repository_tree {"owner": "<owner>", "repo": "<repo>", "tree_sha": "<tag>", "recursive": true, "path_filter": "<path>/"}
 get_file_contents {"owner": "<owner>", "repo": "<repo>", "path": "<file>", "ref": "refs/tags/<tag>"}
 get_file_blame {"owner": "<owner>", "repo": "<repo>", "path": "<file>", "ref": "<tag>", "start_line": <n>, "end_line": <n>}
 ```
@@ -269,7 +269,7 @@ get_file_blame {"owner": "<owner>", "repo": "<repo>", "path": "<file>", "ref": "
 GitHub paths and fragments in one repository:
 
 ```text
-search_code {"query": "\"<phrase>\" repo:<owner>/<repo> path:<dir>", "perPage": 5, "fields": ["path", "text_matches"]}
+search_code {"query": "\"<phrase>\" repo:<owner>/<repo> path:<path>", "perPage": 5, "fields": ["path", "text_matches"]}
 ```
 
 ## [04]-[RELEASE]
@@ -329,9 +329,9 @@ gh api "repos/<owner>/<repo>/releases/tags/<tag>" --jq '.body'
 
 ## [05]-[SURVEY]
 
-Reads across many repositories run under an installation token of the owner's research App, which holds a quota apart from the account's:
+Reads across many repositories run under a GitHub App's installation token, which holds a quota apart from the account's:
 - Token: `gh-token` issues one from `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, and `GITHUB_APP_PRIVATE_KEY`, valid one hour
-- Reach: contents and metadata of public repositories and the owner's own, read-only
+- Reach: public repositories and the repositories the installation selects, within the App's permissions
 - Quota: 5,000 REST calls and 5,000 GraphQL points an hour, 30 searches and 10 code searches a minute, the sizes of the account pool
 - Batch: one GraphQL query aliases up to 100 `repository` fields for 1 point, where REST spends a call per repository and endpoint
 - Account: writes, projects, notifications, and the GitHub MCP stay on `GH_TOKEN`
