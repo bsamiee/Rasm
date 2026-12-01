@@ -70,9 +70,9 @@ describe('link edges', () => {
                 'checks/checks.cpp': 'int main() { return 0; }\n',
             })
             .graph(cmake);
-        const configured = (project: string) => `${graph.nodes[project]?.data.targets?.['build--cmake']?.options?.commands?.[0]?.command}`.split(' -- ').at(-1);
-
-        expect([graph.dependencies['checks'], configured('checks'), configured('host')]).toStrictEqual([[{ source: 'checks', target: 'host', type: 'static' }], 'cmake --preset portable', 'cmake --preset hosted']);
+        expect(graph.dependencies['checks']).toStrictEqual([{ source: 'checks', target: 'host', type: 'static' }]);
+        expect(graph.nodes['checks']?.data.targets?.['build--cmake']?.options).toMatchObject({ commands: expect.arrayContaining([expect.objectContaining({ command: expect.stringMatching(/ -- cmake --preset portable$/u) })]) });
+        expect(graph.nodes['host']?.data.targets?.['build--cmake']?.options).toMatchObject({ commands: expect.arrayContaining([expect.objectContaining({ command: expect.stringMatching(/ -- cmake --preset hosted$/u) })]) });
     });
 
     it('makes a link an ancestor list file states an implicit edge, as its file lies outside the source project', async ({ workspace }) => {
