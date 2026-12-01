@@ -95,7 +95,7 @@
         "pixi.toml": "pixi.lock",
         "pyproject.toml": "hatch_build.py, uv.lock",
         "README.md": "LICENSE",
-        "swiftlint.yml": "app.xcconfig, Performance.xctestplan, Rasm-Package.xctestplan, sparkle.xcconfig, swift-format.json, xcode.xcconfig"
+        "swiftlint.yml": "app.xcconfig, *.xctestplan, sparkle.xcconfig, swift-format.json, xcode.xcconfig"
     },
 
     // --- [CLANGD] ----------------------------------------------------------------------
@@ -104,6 +104,7 @@
 
     // --- [CMAKE] -----------------------------------------------------------------------
 
+    "cmake.allowUnsupportedPresetsVersions": true,
     "cmake.configureOnEdit": false,
     "cmake.configureOnOpen": false,
 

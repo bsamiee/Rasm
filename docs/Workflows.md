@@ -140,7 +140,7 @@ Workflow `Deploy` triggers and steps:
 - `mise bootstrap remote` continues past an unreachable machine, and `nx deploy` runs after a failed bootstrap
 - `nx deploy` applies the repository stack before machine stacks, and an unreachable machine fails its own stack alone
 - `nx deploy @rasm/infra` creates the whole Nx project graph, and a plugin failing graph creation stops each deploy before any stack applies
-- Job `deploy` allows 120 minutes, as a machine stack allows an Unreal image pull `2h` (`customTimeouts`)
+- Job `deploy` allows 120 minutes, the `jactionlint` limit, as a machine stack allows an Unreal image pull `2h` (`customTimeouts`)
 - After the apply, job `deploy` runs `nx dry-run @rasm/infra -c converged`, and `--expect-no-changes` fails it where a second apply changes a resource
 
 ## [07]-[RELEASE]
