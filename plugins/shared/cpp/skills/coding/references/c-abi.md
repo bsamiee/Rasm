@@ -143,29 +143,38 @@ C++ blocks restate inside `extern "C"` the face declarations their unit includes
 
 Target `GenerateNativeMethods` of `Rasm.Rhino.csproj` runs ClangSharpPInvokeGenerator over every face header into one `NativeMethods.g.cs`:
 
-| [INDEX] | [ARGUMENT]                                             | [EFFECT]                                                                    |
-| :-----: | :----------------------------------------------------- | :-------------------------------------------------------------------------- |
-|  [01]   | `--language c --std c17`                               | Parses each header as C17                                                   |
-|  [02]   | `--additional -ffreestanding`                          | Reads clang's own `stdint.h` and `stddef.h`, needing no macOS SDK           |
-|  [03]   | `--additional --target=arm64-apple-macos`              | Parses for the dylib's one target                                           |
-|  [04]   | `--config codegen=latest --config types=unix`          | Targets C# 14 and .NET 10 with Unix type defaults on every host             |
-|  [05]   | `--generate disable-runtime-marshalling`               | Asks for `[assembly: DisableRuntimeMarshalling]`                            |
-|  [06]   | `--generate helper-types`                              | Writes `NativeTypeNameAttribute` and the assembly attributes asked for      |
-|  [07]   | `--generate generated-code=type`                       | Marks each generated type `[GeneratedCode]`                                 |
-|  [08]   | `--generate macro-bindings`                            | Writes `RASM_RHINO_ABI` as a C# constant typed by its value                 |
-|  [09]   | `--generate enum-member-type-name=false`               | Strips its enumeration's name from each enumerator (`RasmRhinoStatus.Done`) |
-|  [10]   | `--exclude <Aggregate> --remap <Aggregate>=<Type>`     | Binds a face aggregate to its RhinoCommon value type, one per `_FaceRemap`  |
-|  [11]   | `--namespace`, `--method-class-name`, `--library-path` | Names the namespace, the class `NativeMethods` holding entries, the dylib   |
-|  [12]   | `--with-access-specifier *=Internal`                   | Declares every generated member `internal`                                  |
-|  [13]   | `--with-packing "RasmRhino*=0"`                        | Writes `[StructLayout]` at default packing on every face record             |
+| [INDEX] | [ARGUMENT]                                             | [EFFECT]                                                                        |
+| :-----: | :----------------------------------------------------- | :------------------------------------------------------------------------------ |
+|  [01]   | `--language c --std c17`                               | Parses each header as C17                                                       |
+|  [02]   | `--additional -ffreestanding`                          | Reads `stdint.h` and `stddef.h` from clang's resource directory                 |
+|  [03]   | `--additional --target=arm64-apple-macos`              | Parses for the dylib's one target                                               |
+|  [04]   | `--resource-directory <dir>`                           | Takes the resource directory `clang++ -print-resource-dir` prints               |
+|  [05]   | `--include-directory <package>`                        | Resolves `"runtime/runtime.h"`, which each face header includes                 |
+|  [06]   | `--config types=unix`                                  | Takes Unix type defaults on every host                                          |
+|  [07]   | `--generate disable-runtime-marshalling`               | Asks for `[assembly: DisableRuntimeMarshalling]`                                |
+|  [08]   | `--generate helper-types`                              | Writes `NativeTypeNameAttribute` and the assembly attributes asked for          |
+|  [09]   | `--generate generated-code=type`                       | Marks each generated type `[GeneratedCode]`                                     |
+|  [10]   | `--generate macro-bindings`                            | Writes `RASM_RHINO_ABI` as a C# constant typed by its value                     |
+|  [11]   | `--generate enum-member-type-name=false`               | Strips its enumeration's name from each enumerator (`RasmRhinoStatus.Done`)     |
+|  [12]   | `--generate file-scoped-namespaces`                    | Writes the namespace form `.editorconfig` requires                              |
+|  [13]   | `--exclude <Aggregate> --remap <Aggregate>=<Type>`     | Binds a face aggregate to its RhinoCommon value type, one per `_FaceRemap`      |
+|  [14]   | `--namespace`, `--method-class-name`, `--library-path` | Names the namespace, the class `NativeMethods` holding entries, the dylib       |
+|  [15]   | `--with-access-specifier *=Internal`                   | Declares every generated member `internal`                                      |
+|  [16]   | `--output NativeMethods.g.cs.tmp`                      | Writes a file the target moves over `NativeMethods.g.cs` once generation passes |
 
+- Generator releases follow the `latest` mise row, and an explicit resource directory replaces its search for an installed clang of its own LLVM major
+- `clang++` on `PATH` is the repository's LLVM, so generation, clang-tidy, and clang-format read one LLVM major
+- ClangSharp's native library names Homebrew's `libzstd.1.dylib` by absolute path, so the Exec sets `DYLD_FALLBACK_LIBRARY_PATH` to the `lib/` folder holding the resource directory
+- `dyld` finds `libzstd.1.dylib` there by leaf name once the absolute path misses, as the generator's ad hoc signature carries no hardened runtime
+- `ListNativeMethodsInputs` writes the generator's release and `clang++ -dumpversion` beside the face headers, so a new release generates again in MSBuild as in the Nx hash
+- Code generation keeps the generator's default .NET release, the one the repository builds, as `--config codegen=latest` names a newer one
 - Entries become `[DllImport("rasm-rhino", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]` over blittable types
 - `size_t` becomes `nuint`, and a function pointer field becomes `delegate* unmanaged[Cdecl]<...>`
 - Binding assemblies declare neither attribute, as a second `[assembly: DisableRuntimeMarshalling]` fails CS0579
 - ClangSharp passes clang `-Wno-pragma-once-outside-header`, as each header is the main file of its parse
 - Headers holding a clang error are skipped, and each binding warning adds one to the generator's exit code
 - Spellings the generator deprecates (`-c generate-*`, `latest-codegen`, `--libraryPath`, `--methodClassName`) warn at each run
-- Internal structs lacking `[StructLayout]` raise CS0649 per field C# never writes, and ClangSharp adds it unasked to unions and packed records alone
+- Native code writes the fields of each generated struct, so a `[NativeMethods.g.cs]` section of `.editorconfig` sets CS0649 to none
 - C# declares no face entry, struct, enumeration, or constant by hand, as `NativeMethods.g.cs` holds each one the headers state
 
 ## [03]-[LAYOUT]
