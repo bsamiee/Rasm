@@ -8,33 +8,6 @@
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
       },
-      "Emgu.CV": {
-        "type": "Direct",
-        "requested": "[5.0.0.6584, )",
-        "resolved": "5.0.0.6584",
-        "contentHash": "N9HYojUggspEphBeajO1rCdTowZYrylrL+8wMSxDoJzUlTnID7WC2yYK+4fYyaN6rwbACMKkJSvbe5NUk1W9eA=="
-      },
-      "Emgu.CV.runtime.mini.macos": {
-        "type": "Direct",
-        "requested": "[5.0.0.6584, )",
-        "resolved": "5.0.0.6584",
-        "contentHash": "CBl98q0OT1JbdX/mGWTwVUpg/NaPMyn0FR3YGp3tOxCBvJV9z2PzfNbZaqmW+HgyAu7akeg9XSfCXtwZ1bzzaQ==",
-        "dependencies": {
-          "Emgu.CV": "5.0.0.6584"
-        }
-      },
-      "Emgu.CV.runtime.mini.windows": {
-        "type": "Direct",
-        "requested": "[5.0.0.6584, )",
-        "resolved": "5.0.0.6584",
-        "contentHash": "jK2n6PWiNstWAFpASUC+/8l6Dc1nO5FjWYMnJETljN3XlcB5OFlz3aq1D7F+MpSp6Fi3gwS8cPZy3S06UZ1MBw==",
-        "dependencies": {
-          "Emgu.CV": "5.0.0.6584",
-          "Emgu.runtime.windows.msvc.rt.arm64": "19.51.36257",
-          "Emgu.runtime.windows.msvc.rt.x64": "19.51.36257",
-          "Emgu.runtime.windows.msvc.rt.x86": "19.51.36257"
-        }
-      },
       "ErrorProne.NET.CoreAnalyzers": {
         "type": "Direct",
         "requested": "[0.9.0-beta.4, )",
@@ -174,21 +147,6 @@
         "resolved": "8.0.0",
         "contentHash": "BOTEJsSzwVGM4ovknAtOwY0SlfHQ2C4rjEhVPX6JeshVYzxr3iJiDHH4e+jX0iSujgqHuByOudIrXiHMgQabWA=="
       },
-      "Emgu.runtime.windows.msvc.rt.arm64": {
-        "type": "Transitive",
-        "resolved": "19.51.36257",
-        "contentHash": "VWjz+GKS/to3npExX1ICZkFsvzatTAwKksQxDf5T4TL7dSymd//rbPV7KMxGdUdFap066ncLb4e4kPumNKjHfg=="
-      },
-      "Emgu.runtime.windows.msvc.rt.x64": {
-        "type": "Transitive",
-        "resolved": "19.51.36257",
-        "contentHash": "erukNuc6Zwwy1xyxdM5tuI/NGXVO5h/sH2LRadwElmD1iEhTJUIvpg0z9sgqSaFgecew+kpfesjNehh2jHZWkw=="
-      },
-      "Emgu.runtime.windows.msvc.rt.x86": {
-        "type": "Transitive",
-        "resolved": "19.51.36257",
-        "contentHash": "jsNd3m9vsXDSUCLyRxnoO0vipKaJdjXPODslJmefVCWW7nwLMBDRwSzNHUX6624rF2xDE7ALXkXVCxNpO3Dt8w=="
-      },
       "Microsoft.VisualStudio.Threading.Only": {
         "type": "Transitive",
         "resolved": "18.12.1",
@@ -227,7 +185,6 @@
         "dependencies": {
           "BitMiracle.LibTiff.NET": "[2.4.660, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
-          "Emgu.CV": "[5.0.0.6584, )",
           "LanguageExt.Core": "[5.0.0-beta-78, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "Rasm.Telemetry.Api": "[0.1.0-alpha.0, )",
@@ -236,6 +193,20 @@
           "System.Numerics.Tensors": "[11.0.0, )",
           "Thinktecture.Runtime.Extensions": "[10.6.0, )",
           "Thinktecture.Runtime.Extensions.Json": "[10.6.0, )",
+          "TinyEXR.NET": "[1.3.0, )",
+          "UnitsNet": "[6.0.0-pre021, )",
+          "Wacton.Unicolour": "[8.0.0, )"
+        }
+      },
+      "rasm.imaging.metal": {
+        "type": "Project",
+        "dependencies": {
+          "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "Rasm.Imaging": "[0.1.0-alpha.0, )",
+          "Rasm.Telemetry.Api": "[0.1.0-alpha.0, )",
+          "System.IO.Hashing": "[11.0.0, )",
+          "Thinktecture.Runtime.Extensions": "[10.6.0, )",
           "TinyEXR.NET": "[1.3.0, )",
           "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )"
