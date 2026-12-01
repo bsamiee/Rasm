@@ -27,7 +27,7 @@ namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-using Classes = std::tuple<ON_Curve, ON_Hatch, ON_PointCloud, ON_Mesh, ON_Brep, ON_Extrusion, ON_SubD, ON_Annotation, ON_TextDot, ON_Light, ON_NurbsCage>;
+using Classes = std::tuple<ON_Curve, ON_Hatch, ON_PointCloud, ON_Mesh, ON_Brep, ON_Surface, ON_SubD, ON_Annotation, ON_TextDot, ON_Light, ON_NurbsCage>;
 
 using Ends = std::array<ON_Arrowhead::arrow_type, 2>;
 
@@ -302,16 +302,6 @@ auto grade(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhi
     });
 }
 
-auto material_of(const ON_wString& texture) -> CDisplayPipelineMaterial {
-    ON_Material material;
-    if (!texture.IsEmpty()) {
-        material.SetDiffuse(ON_Color::White);
-        material.SetDisableLighting(true);
-        material.AddTexture(static_cast<const wchar_t*>(texture), ON_Texture::TYPE::bitmap_texture);
-    }
-    return CDisplayPipelineMaterial{material};
-}
-
 // --- [SHAPES]
 
 constexpr auto shape_of(RasmRhinoShapeKind kind) noexcept -> ShapeRow {
@@ -461,15 +451,17 @@ struct BuildVisit {
             .strokes = std::move(strokes), .runs = {}, .fill = grade(list, evaluation, part, row.fill, hatch), .body = nullptr, .material = std::nullopt, .filled = {}, .wires = {}, .digest = 0U};
     }
 
-    auto operator()(const ON_Mesh&) const -> Built { return shaded(material_of(text_of(list.rows, row.data.geometry.texture)), nullptr); }
+    auto operator()(const ON_Mesh&) const -> Built { return shaded(nullptr); }
 
-    auto operator()(const ON_Brep&) const -> Built { return shaded(material_of(ON_wString::EmptyString), nullptr); }
+    auto operator()(const ON_Brep&) const -> Built { return shaded(nullptr); }
 
-    auto operator()(const ON_Extrusion& extrusion) const -> Built { return shaded(material_of(ON_wString::EmptyString), std::unique_ptr<ON_Geometry>{extrusion.BrepForm()}); }
+    auto operator()(const ON_Surface& surface) const -> Built { return shaded(std::unique_ptr<ON_Geometry>{surface.BrepForm()}); }
 
-    auto operator()(const ON_SubD&) const -> Built { return shaded(material_of(ON_wString::EmptyString), nullptr); }
+    auto operator()(const ON_SubD&) const -> Built { return shaded(nullptr); }
 
-    auto operator()(const ON_Annotation& annotation) const -> Built { return shaded(std::nullopt, std::unique_ptr<ON_Geometry>{annotation.Duplicate()}); }
+    auto operator()(const ON_Annotation& annotation) const -> Built {
+        return Built{.strokes = {}, .runs = {}, .fill = std::nullopt, .body = std::unique_ptr<ON_Geometry>{annotation.Duplicate()}, .material = std::nullopt, .filled = {}, .wires = {}, .digest = 0U};
+    }
 
     auto operator()(const ON_PointCloud&) const -> Built { return Built{}; }
 
@@ -479,8 +471,15 @@ struct BuildVisit {
 
     auto operator()(const ON_NurbsCage&) const -> Built { return Built{}; }
 
-    static auto shaded(std::optional<CDisplayPipelineMaterial> material, std::unique_ptr<ON_Geometry> body) -> Built {
-        return Built{.strokes = {}, .runs = {}, .fill = std::nullopt, .body = std::move(body), .material = std::move(material), .filled = {}, .wires = {}, .digest = 0U};
+    auto shaded(std::unique_ptr<ON_Geometry> body) const -> Built {
+        const ON_wString& texture = text_of(list.rows, row.data.geometry.texture);
+        ON_Material material;
+        if (!texture.IsEmpty()) {
+            material.SetDiffuse(ON_Color::White);
+            material.SetDisableLighting(true);
+            material.AddTexture(static_cast<const wchar_t*>(texture), ON_Texture::TYPE::bitmap_texture);
+        }
+        return Built{.strokes = {}, .runs = {}, .fill = std::nullopt, .body = std::move(body), .material = CDisplayPipelineMaterial{material}, .filled = {}, .wires = {}, .digest = 0U};
     }
 };
 
@@ -526,14 +525,9 @@ struct DrawVisit {
         return true;
     }
 
-    auto operator()(const ON_Extrusion& extrusion) const -> bool {
-        if (const ON_Brep* const form = ON_Brep::Cast(built.body.get()); form != nullptr && shades()) {
-            pipeline.DrawShadedBrep(form, &*built.material, &built.filled);
-        }
-        if (visible(stroke)) {
-            pipeline.DrawExtrusion(extrusion, stroke, 1, false, &built.wires);
-        }
-        return true;
+    auto operator()(const ON_Surface&) const -> bool {
+        const ON_Brep* const form = ON_Brep::Cast(built.body.get());
+        return form == nullptr || (*this)(*form);
     }
 
     auto operator()(const ON_SubD& subd) const -> bool {
@@ -608,7 +602,7 @@ struct PickVisit {
             std::views::iota(0, brep.m_E.Count()), std::optional<double>{}, [this, &brep](std::optional<double> nearest, int edge) { return nearer(nearest, curve_hit(context, brep.m_E[edge])); });
     }
 
-    auto operator()(const ON_Extrusion&) const -> std::optional<double> {
+    auto operator()(const ON_Surface&) const -> std::optional<double> {
         const ON_Brep* const form = ON_Brep::Cast(built.body.get());
         return form == nullptr ? std::nullopt : (*this)(*form);
     }
