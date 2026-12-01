@@ -72,5 +72,6 @@
 
     <ItemGroup Label="Package Files">
         <None Update="Shaders/*.h" Pack="true" PackagePath="%(Identity)" />
+        <None Include="$(RepositoryRoot).config/ClangSharp.targets" Pack="true" PackagePath="buildTransitive/ClangSharp.targets" />
     </ItemGroup>
 </Project>

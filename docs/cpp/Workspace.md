@@ -163,7 +163,8 @@ Faces of the package take one form per decision:
 - `RasmRhinoStatus` holds `Done`, `Declined`, `Missing`, `Invalid`, `Outside`, `Mismatched`, and `Unsupported`, and `Refusal` and C#'s `RhinoReason` hold every one but `Done` by its name
 - `Declined` states that Rhino refused the operation, or that a handler leaves its event to Rhino's own handling
 - `RasmRhinoSession` owns every concept's state, and `rasm_rhino_open` refuses `Declined` off Rhino's main thread, `Unsupported` unless the face digest and the SDK release match, and `Invalid` for a nil product id
-- Face digests fold the first 64 bits of each face header's SHA-256 by exclusive or, so no file order changes one and any header edit does
+- Face digests are the first 64 bits of the SHA-256 `digest.cmake` takes over each face's sorted `<sha256>  <path>` line, and both builds run it
+- Renaming a face, swapping content between faces, or editing any header changes the digest
 - `RASM_RHINO_FACE_DIGEST` reaches `runtime/library.mm` and each target linking the package, and an edited face configures the tree again
 - Class identities derive from the product's plug-in id, so each product's copy of the library registers classes of its own
 - `Registration::ask` takes its registration by value, so every call in flight holds the callback set and `released` runs once, after every call in flight returned
@@ -176,16 +177,19 @@ Faces of the package take one form per decision:
 
 ## [06]-[BINDINGS]
 
-Target `GenerateBindings` of `libs/dotnet/graphics/Rasm.Metal/buildTransitive/Bindings.targets` runs ClangSharpPInvokeGenerator over a project's `BindingHeader` items into one `<MethodClassName>.g.cs` per method class, and `Rasm.Rhino.csproj` binds every face header into one `NativeMethods.g.cs`:
-- Root `Directory.Build.targets` imports `Bindings.targets`, and `Rasm.Metal.targets` imports it for Metal projects and package consumers
+Target `GenerateBindings` of `.config/ClangSharp.targets` runs ClangSharpPInvokeGenerator over a project's `BindingHeader` items into one `<MethodClassName>.g.cs` per method class, and `Rasm.Rhino.csproj` binds every face header into one `NativeMethods.g.cs`:
+- Root `Directory.Build.targets` imports `ClangSharp.targets` into every project, as an import condition reads no `BindingHeader` item
+- `Rasm.Metal.csproj` packs it at `buildTransitive/ClangSharp.targets`, which `Rasm.Metal.targets` imports for a package consumer embedding a Metal library
 - NuGet imports `buildTransitive/<package_id>.targets` of a package alone, and nothing of a project reference
-- `BindingHeader` metadata states a set's namespace, method class, library path, access, include directory, and using
-- Sets with a library path generate `[assembly: DisableRuntimeMarshalling]`
+- `BindingHeader` rows of one method class state one namespace, access, library path, include directory, and using, and `NxImplicitDependency` names a header's writer
+- `BindingRemap` rows name their set by `MethodClassName`, and `ListBindingInputs` refuses a row naming a set no header states
+- Sets with a library path generate `[assembly: DisableRuntimeMarshalling]`, so a project binds every library through one set
 - Generator releases follow the `latest` mise row, and resource directories come from `clang++` on `PATH`, so generation, clang-tidy, and clang-format read one LLVM major
-- On macOS hosts alone the Exec sets `DYLD_FALLBACK_LIBRARY_PATH` to the `lib/` folder of that LLVM
-- `ListBindingInputs` writes each set's arguments and releases (generator, `clang++`) to `<MethodClassName>.inputs`
-- Sets generate again once their `.inputs` file, a header, or a header of an include directory changes
-- `ReadFaceHeaders` of `Rasm.Rhino.csproj` writes constant `NativeMethods.FaceDigest` from the face headers
+- On macOS hosts alone the command sets `DYLD_FALLBACK_LIBRARY_PATH` to that LLVM's `lib/` folder inside the shell, as SIP strips it from `/bin/sh`
+- `ListBindingInputs` writes each set's arguments under the generator's `--version` lines to `<MethodClassName>.rsp`, the generator's response file
+- Sets generate again once their response file, a header, a header of their include directory, or `ClangSharp.targets` changes
+- `GenerateBindings` inputs name every `BindingHeader`, so Nx hashes a header outside the project folder
+- `ReadFaceHeaders` of `Rasm.Rhino.csproj` writes constant `NativeMethods.FaceDigest` from `digest.cmake` on every build, as a renamed face changes no header's time
 - Generation passes no `codegen` level, as the generator's default is the .NET release the repository targets
 - Section `[NativeMethods.g.cs]` of `.editorconfig` disables CS0649, and `.config/.globalconfig` disables CS8524
 - `BindingRemap` rows bind each aggregate or scalar to the RhinoCommon or `System.Drawing` value type of its layout
@@ -196,7 +200,7 @@ Target `GenerateBindings` of `libs/dotnet/graphics/Rasm.Metal/buildTransitive/Bi
 - `NativeAsset` rows with `Preset` metadata hold a build a project takes through property `NativePreset`, and none packs
 - Builds with `DebugSymbols` copy each native library's dSYM beside it, and `Release` builds and packs take the library alone
 - `librasm-rhino.dylib` sits beside `Rasm.Rhino.dll` in a `.rhp`'s `lib/` and a test project's output, and packs at `runtimes/osx-arm64/native/`
-- `Rasm.Metal.csproj` binds `oidn.h` and `config.h` of the `xcode` tree's installed `oidn` port into `Rasm.Metal.Denoising.NativeMethods`, refusing a build where `nx build--cmake rasm-oidn` wrote no header
+- `Rasm.Metal.csproj` binds `oidn.h` and `config.h` of the `xcode` tree's installed `oidn` port into `Rasm.Metal.Denoising.NativeMethods`, refusing a build where `nx build rasm-oidn` wrote no header
 - The three `librasm-oidn` libraries are `NativeAsset` rows of the `xcode` and `xcode-asan` trees with implicit dependency `rasm-oidn`, copied beside `Rasm.Metal.dll`, where the core loads the Metal device module from its own folder
 
 `Rasm.Rhino/Native.cs` holds the managed side of every entry:

@@ -58,5 +58,5 @@
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Import Project="$(MSBuildThisFileDirectory)Bindings.targets" />
+    <Import Project="$(MSBuildThisFileDirectory)ClangSharp.targets" Condition="'$(EmbedMetalLibrary)' == 'true' and Exists('$(MSBuildThisFileDirectory)ClangSharp.targets')" />
 </Project>
