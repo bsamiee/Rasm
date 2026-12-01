@@ -61,6 +61,7 @@ public sealed record Accepts<T> {
     public Option<Func<PointPick, IO<T>>> Point { get; init; }
     public Option<TimeoutEntry<T>> Timeout { get; init; }
     public Option<Func<object, IO<T>>> Message { get; init; }
+    public Option<Func<Error, IO<T>>> Refused { get; init; }
 }
 
 public sealed record Route<T>(GetResult Result, IO<T> Then) {
@@ -126,22 +127,25 @@ public sealed record StageKit<TStage, TValue>(
 public abstract partial record StageStep<TStage, TValue> {
     internal static IO<Next<(TStage Current, Seq<TStage> Earlier), TValue>> Transition(
         (TStage Current, Seq<TStage> Earlier) trail, Func<TStage, StageKit<TStage, TValue>, IO<StageStep<TStage, TValue>>> prompt) =>
-        from step in prompt(trail.Current, Kit(trail)) | @catch(Getters.Retried, static error => IO.pure<StageStep<TStage, TValue>>(new Retry(error)))
-        from next in step.Switch(
+        prompt(trail.Current, Kit(trail)).Bind(step => step.Switch(
             trail,
             advance: static (at, advance) => IO.pure(Next.Loop<(TStage Current, Seq<TStage> Earlier), TValue>((advance.Stage, advance.Undoable ? at.Current.Cons(at.Earlier) : at.Earlier))),
             back: static (_, back) => IO.pure(Next.Loop<(TStage Current, Seq<TStage> Earlier), TValue>((back.Stage, back.Earlier))),
             retry: static (at, retry) => IO.lift(() => RhinoApp.WriteLine(retry.Rejection.Messages())).Map(_ => Next.Loop<(TStage Current, Seq<TStage> Earlier), TValue>(at)),
-            done: static (_, done) => IO.pure(Next.Done<(TStage Current, Seq<TStage> Earlier), TValue>(done.Value)))
-        select next;
+            done: static (_, done) => IO.pure(Next.Done<(TStage Current, Seq<TStage> Earlier), TValue>(done.Value))));
+
+    private static readonly Func<Error, IO<StageStep<TStage, TValue>>> Retried = static error => IO.pure<StageStep<TStage, TValue>>(new Retry(error));
 
     private static StageKit<TStage, TValue> Kit((TStage Current, Seq<TStage> Earlier) trail) =>
         new(
             static stage => IO.pure<StageStep<TStage, TValue>>(new Advance(stage, Undoable: true)),
             static stage => IO.pure<StageStep<TStage, TValue>>(new Advance(stage, Undoable: false)),
-            static error => IO.pure<StageStep<TStage, TValue>>(new Retry(error)),
+            Retried,
             static value => IO.pure<StageStep<TStage, TValue>>(new Done(value)),
-            new Accepts<StageStep<TStage, TValue>> { Undo = trail.Earlier.Head.Map(earlier => IO.pure<StageStep<TStage, TValue>>(new Back(earlier, trail.Earlier.Tail))) });
+            new Accepts<StageStep<TStage, TValue>> {
+                Undo = trail.Earlier.Head.Map(earlier => IO.pure<StageStep<TStage, TValue>>(new Back(earlier, trail.Earlier.Tail))),
+                Refused = Some(Retried),
+            });
 
     public sealed record Advance(TStage Stage, bool Undoable) : StageStep<TStage, TValue>;
 
@@ -171,9 +175,6 @@ public static class Getters {
 
     // --- [ROUTES]
 
-    public static bool Retried(Error error) =>
-        error.IsExpected && !error.IsCancellation && !Results.Ends(error);
-
     private static IO<T> Run<TBase, TGetter, T>(Func<TGetter> create, GetterRequest<TBase, T> request, RhinoDoc doc, Func<TGetter, IO<GetResult>> get, Func<TGetter, Seq<Route<T>>> own)
         where TBase : GetBaseClass
         where TGetter : TBase =>
@@ -182,18 +183,23 @@ public static class Getters {
          let accepted = Accepted(getter, request, doc)
          from enabled in accepted.TraverseM(static route => route.Enable).As()
          from configured in request.Configure.TraverseM(configure => configure(getter)).As()
-         from result in CommandOptions.Using(getter, request.Options, chosen => Routed(own(getter) + accepted + Seq(new Route<T>(GetResult.Option, chosen)), get(getter), request.Prompt))
+         from result in CommandOptions.Using(getter, request.Options, chosen => Routed(own(getter) + accepted + Seq(new Route<T>(GetResult.Option, chosen)), get(getter), request.Prompt, request.Accept.Refused))
          select result).Bracket();
 
-    private static IO<T> Routed<T>(Seq<Route<T>> routes, IO<GetResult> get, string prompt) =>
+    private static IO<T> Routed<T>(Seq<Route<T>> routes, IO<GetResult> get, string prompt, Option<Func<Error, IO<T>>> refused) =>
         from result in get
-        from answer in routes.Find(route => route.Result == result).Map(static route => route.Then).IfNone(() => IO.fail<T>(result switch {
-            GetResult.Cancel or GetResult.Timeout => Errors.Cancelled,
-            GetResult.Nothing => Fault.Of(RhinoReason.Nothing, prompt),
-            GetResult.ExitRhino => Fault.Of(RhinoReason.Exited, prompt),
-            _ => Fault.Of(RhinoReason.Declined, (prompt, result)),
-        }))
+        from answer in routes.Find(route => route.Result == result).Match(
+            Some: route => result is GetResult.CustomMessage or GetResult.Timeout ? route.Then : refused.Map(refusal => route.Then | @catch(Refuses, refusal)).IfNone(route.Then),
+            None: () => IO.fail<T>(result switch {
+                GetResult.Cancel or GetResult.Timeout => Errors.Cancelled,
+                GetResult.Nothing => Fault.Of(RhinoReason.Nothing, prompt),
+                GetResult.ExitRhino => Fault.Of(RhinoReason.Exited, prompt),
+                _ => Fault.Of(RhinoReason.Declined, (prompt, result)),
+            }))
         select answer;
+
+    private static bool Refuses(Error error) =>
+        error.IsExpected && !error.IsCancellation && !Results.Ends(error);
 
     private static Seq<Route<T>> Accepted<TBase, T>(GetBaseClass getter, GetterRequest<TBase, T> request, RhinoDoc doc) where TBase : GetBaseClass =>
         Seq(
