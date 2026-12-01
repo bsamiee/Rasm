@@ -64,7 +64,7 @@ struct View {
     std::optional<const ON_Viewport&> viewport;
     std::optional<const CRhinoDoc&> document;
     ON_Xform camera;
-    ON_Xform screen;
+    ON_Xform device;
     ON_SHA1_Hash projection;
     ON_4iRect port;
     double dpi;
@@ -563,20 +563,19 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
     const CDisplayPipelineAttributes* const attributes = pipeline.DisplayAttrs();
     const CRhinoDoc* const document = pipeline.GeometrySource();
     const ON_Viewport& viewport = pipeline.VP();
-    const double dpi = static_cast<double>(pipeline.DpiScale());
     ON_Xform camera;
-    ON_Xform screen;
+    ON_Xform device;
     ON_4iRect port{0, 0, 0, 0};
-    const bool known = rhino != nullptr && attributes != nullptr && viewport.GetXform(ON::world_cs, ON::camera_cs, camera) && viewport.GetXform(ON::world_cs, ON::screen_cs, screen)
+    const bool known = rhino != nullptr && attributes != nullptr && viewport.GetXform(ON::world_cs, ON::camera_cs, camera) && viewport.GetXform(ON::world_cs, ON::screen_cs, device)
                        && viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top);
     return known ? std::optional{View{
                        .viewport = viewport,
                        .document = document == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*document},
                        .camera = camera,
-                       .screen = ON_Xform::DiagonalTransformation(1.0 / dpi, 1.0 / dpi, 1.0) * screen,
+                       .device = device,
                        .projection = viewport.ViewProjectionContentHash(),
                        .port = port,
-                       .dpi = dpi,
+                       .dpi = static_cast<double>(pipeline.DpiScale()),
                        .point_size = static_cast<double>(attributes->m_nPointSize),
                        .serial = rhino->RuntimeSerialNumber(),
                        .dark = dark_of(ground_of(*attributes, pipeline.GetRhinoView())),
@@ -589,7 +588,7 @@ auto unviewed() -> View {
         .viewport = std::nullopt,
         .document = std::nullopt,
         .camera = ON_Xform::IdentityTransformation,
-        .screen = ON_Xform::IdentityTransformation,
+        .device = ON_Xform::IdentityTransformation,
         .projection = ON_SHA1_Hash::ZeroDigest,
         .port = ON_4iRect::Zero,
         .dpi = 1.0,
@@ -627,11 +626,13 @@ auto projection_of(const List& list, const RasmRhinoPart& part, const ON_4iRect&
     return projected;
 }
 
-auto device_of(const RasmRhinoPart& part, const ON_Viewport& projection, const ON_4iRect& cell, double dpi) -> std::optional<ON_Xform> {
+auto prefix_of(const RasmRhinoPart& part, const ON_4iRect& cell, double dpi) -> ON_Xform {
+    return part.projection.count == 0U ? ON_Xform::TranslationTransformation(static_cast<double>(cell.left), static_cast<double>(cell.top), 0.0) * ON_Xform::DiagonalTransformation(dpi, dpi, 1.0)
+                                       : ON_Xform::IdentityTransformation;
+}
+
+auto device_of(const ON_Viewport& projection, const ON_Xform& prefix) -> std::optional<ON_Xform> {
     ON_Xform screen;
-    const ON_Xform prefix = part.projection.count == 0U
-                                ? ON_Xform::TranslationTransformation(static_cast<double>(cell.left), static_cast<double>(cell.top), 0.0) * ON_Xform::DiagonalTransformation(dpi, dpi, 1.0)
-                                : ON_Xform::IdentityTransformation;
     return projection.GetXform(ON::world_cs, ON::screen_cs, screen) ? std::optional{screen * prefix} : std::nullopt;
 }
 
@@ -712,11 +713,6 @@ auto motions_of(const List& list, Evaluation& evaluation, std::uint32_t part, Ra
     });
 }
 
-auto scale_of(const View& view, const ON_3dPoint& point) -> double {
-    double pixels = 0.0;
-    return view.viewport && view.viewport->GetWorldToScreenScale(point, &pixels) && pixels > 0.0 ? view.dpi / pixels : 0.0;
-}
-
 auto framed_of(const List& list, Evaluation& evaluation, const View& view, std::uint32_t index, Source source) -> Framed {
     const RasmRhinoPart& part = list.rows.parts[index];
     const ON_3dPoint origin = place_of(list, evaluation, index, part.origin, source);
@@ -724,8 +720,8 @@ auto framed_of(const List& list, Evaluation& evaluation, const View& view, std::
     const ON_Xform motion = motions_of(list, evaluation, index, part.motions, source);
     const ON_Xform xform = motion * ON_Xform::RotationTransformation(ON_Plane::World_xy, ON_Plane{origin, axes.xaxis, axes.yaxis});
     const ON_3dPoint placed = motion * origin;
-    const double scale = scale_of(view, placed);
-    const ON_Xform scaled = ON_Xform::DiagonalTransformation(scale, scale, scale);
+    double pixels = 0.0;
+    const ON_Xform scaled = ON_Xform::DiagonalTransformation(view.viewport && view.viewport->GetWorldToScreenScale(placed, &pixels) && pixels > 0.0 ? evaluation.dpi / pixels : 0.0);
     const bool ahead = !view.viewport || !view.viewport->IsPerspectiveProjection() || (view.camera * placed).z < 0.0;
     switch (part.frame_kind) {
     case RasmRhinoFrameKindModel:
@@ -804,8 +800,8 @@ auto readout_of(const List& list, Evaluation& evaluation, const View& view, std:
     return look.opacity <= 0.0 ? std::nullopt
                                : std::optional{measure(reading_of(list, evaluation, index, part.readout, view.document),
                                                        list.rows.fonts[row.font],
-                                                       look.font_size * view.dpi,
-                                                       static_cast<float>(static_cast<double>(row.tracking) * view.dpi))};
+                                                       look.font_size * evaluation.dpi,
+                                                       static_cast<float>(static_cast<double>(row.tracking) * evaluation.dpi))};
 }
 
 auto resolve(List& list, Evaluation& evaluation, const View& view, Clock::time_point now, bool settled) -> void {
@@ -918,14 +914,14 @@ auto animating_of(const List& list, const Evaluation& evaluation, Clock::time_po
 auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_point now) -> void {
     advance(list, now);
     evaluation.projection = view.projection;
-    evaluation.dpi = view.dpi;
+    evaluation.dpi = view.dpi * list.rows.scale;
     evaluation.point_size = view.point_size;
     evaluation.dark = view.dark;
     const std::uint64_t digest = digest_of(list, evaluation, animating_of(list, evaluation, now) ? std::optional{now} : std::nullopt);
     if (digest != evaluation.revision) {
         const bool settled = evaluation.revision != 0U;
         evaluation.revision = digest;
-        evaluation.screen = view.screen;
+        evaluation.screen = ON_Xform::DiagonalTransformation(1.0 / evaluation.dpi, 1.0 / evaluation.dpi, 1.0) * view.device;
         resolve(list, evaluation, view, now, settled);
         evaluation.at = now;
     }
@@ -1125,7 +1121,6 @@ auto order_of(const Candidate& candidate) noexcept [[clang::nonallocating]] {
 }
 
 auto collect(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const View& view, Clock::time_point now) -> void {
-    const ON_Xform device = ON_Xform::DiagonalTransformation(view.dpi, view.dpi, 1.0) * view.screen;
     evaluation.candidates.clear();
     for (const std::uint32_t index : every(list.rows.parts.size())) {
         const RasmRhinoPart& part = list.rows.parts[index];
@@ -1138,8 +1133,8 @@ auto collect(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline
         const bool active = placement.state == RasmRhinoStyleStatePressed || placement.state == RasmRhinoStyleStateHover || list.interaction.focused == index;
         const auto handle = [&list, active](std::uint32_t primitive) { return active && list.rows.primitives[primitive].kind == RasmRhinoPrimitiveKindPoint; };
         for (const std::uint32_t primitive : indices_of(part.primitives) | std::views::filter(handle)) {
-            const ON_3dPoint at = device * placement.sized * place_of(list, evaluation, index, list.rows.primitives[primitive].data.point, Source::Current);
-            const double half = 0.5 * look.extent * view.dpi;
+            const ON_3dPoint at = view.device * placement.sized * place_of(list, evaluation, index, list.rows.primitives[primitive].data.point, Source::Current);
+            const double half = 0.5 * look.extent * evaluation.dpi;
             evaluation.candidates.push_back(Candidate{
                 .at = at,
                 .min = ON_2dPoint{at.x - half, at.y - half},
@@ -1154,9 +1149,9 @@ auto collect(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline
                 .accepted = true,
             });
         }
-        enlist(list, evaluation, pipeline, index, placement.sized, device, look, depth, false);
+        enlist(list, evaluation, pipeline, index, placement.sized, view.device, look, depth, false);
         if (const std::optional<Run>& run = evaluation.readouts[index]) {
-            evaluation.candidates.push_back(readout_candidate(list, evaluation, index, *run, device, view.port, depth, active));
+            evaluation.candidates.push_back(readout_candidate(list, evaluation, index, *run, view.device, view.port, depth, active));
         }
     }
     std::ranges::sort(evaluation.candidates, {}, order_of);
@@ -1325,13 +1320,11 @@ auto draw_part(List& list,
         flush(pipeline, evaluation, batch);
         projected.emplace(pipeline, *cell, part.projection.count != 0U);
     }
-    const std::optional<ON_Xform> device = cell ? device_of(part, *cell, *selection.port, view.dpi) : std::optional{ON_Xform::DiagonalTransformation(view.dpi, view.dpi, 1.0) * view.screen};
+    const ON_Xform prefix = cell ? prefix_of(part, *selection.port, evaluation.dpi) : ON_Xform::IdentityTransformation;
+    const std::optional<ON_Xform> device = cell ? device_of(*cell, prefix) : std::optional{view.device};
     if ((projected && !*projected) || !device) {
         return;
     }
-    const ON_Xform prefix = cell && part.projection.count == 0U ? ON_Xform::TranslationTransformation(static_cast<double>(selection.port->left), static_cast<double>(selection.port->top), 0.0)
-                                                                      * ON_Xform::DiagonalTransformation(view.dpi, view.dpi, 1.0)
-                                                                : ON_Xform::IdentityTransformation;
     const ON_Xform placed = prefix * evaluation.placements[index].sized;
     if (primary && list.interaction.pressed == index && row.ghost > 0.0F) {
         draw_primitives(list,
@@ -1416,7 +1409,7 @@ auto draw_labels(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipe
     for (const std::uint32_t index :
          indices_of(selection.parts) | std::views::filter([&](std::uint32_t held_index) { return list.rows.parts[held_index].frame_kind == RasmRhinoFrameKindScreen && chosen(held_index); })) {
         const RasmRhinoPart& part = list.rows.parts[index];
-        const std::optional<ON_Xform> device = device_of(part, projection_of(list, part, view.port, *selection.port), *selection.port, view.dpi);
+        const std::optional<ON_Xform> device = device_of(projection_of(list, part, view.port, *selection.port), prefix_of(part, *selection.port, evaluation.dpi));
         if (const std::optional<Run>& run = evaluation.readouts[index]; run && device) {
             write_label(pipeline,
                         *run,
@@ -1456,7 +1449,7 @@ auto hit_of(const List& list, Evaluation& evaluation, const CRhinoViewport& view
     const double reach = static_cast<double>(style_of(list, evaluation, part.style).reach);
     ON_4iRect port{0, 0, 0, 0};
     const std::optional<ON_Xform> device = selection.port && viewport.VP().GetScreenPort(&port.left, &port.right, &port.bottom, &port.top)
-                                               ? device_of(part, projection_of(list, part, port, *selection.port), *selection.port, evaluation.dpi)
+                                               ? device_of(projection_of(list, part, port, *selection.port), prefix_of(part, *selection.port, evaluation.dpi))
                                                : std::nullopt;
     return device.and_then([&](const ON_Xform& transform) -> std::optional<Hit> {
         const ON_BoundingBox box = screen_box_of(list, evaluation, index, transform);
