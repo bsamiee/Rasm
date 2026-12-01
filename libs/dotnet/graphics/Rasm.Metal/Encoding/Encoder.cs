@@ -96,7 +96,7 @@ public sealed class PassEncoder : IDisposable {
 
     private IO<IMTLTexture> Encoded(CommandSegments buffer, Option<FrameTextures> frame, PixelPass pass, Output output, Reporting reporting) =>
         (from graph in IO.lift(static () => new PassGraph(Contents))
-         from nodes in IO.lift(() => Plan.Of(graph, pass, buffer.Lease.Constant))
+         from nodes in IO.lift(() => graph.Compiled(pass, buffer.Lease.Constant))
          from recording in IO.lift(() => Timings.Begin(buffer, reporting, Calls.Named(output), nodes.Count, output.Switch(nodes.Count, frame: static (_, frame) => (int)frame.Target.Height, readBack: static (stages, _) => stages)))
          let scope = new CommandScope(this, buffer, frame, recording, graph)
          from root in scope.Encoded(nodes, output).Map(static root => root.Texture).Bracket().MapFail(recording.Abandon)
@@ -310,7 +310,7 @@ internal sealed class CommandScope {
         toSeq(nodes.Index()).Fold(
             IO.pure(Option<MPSImage>.None),
             (prior, entry) => prior.Bind(_ => Encoded(entry.Item, entry.Index, entry.Index == nodes.Count - 1 ? Some(output) : None, entry.Item.Inputs.Map(input => encoded[input])).Map(static image => Some(image))))
-            .Bind(static root => IO.lift(root.ToFin(Fault.Of(MetalReason.Missing, nameof(Plan)))));
+            .Bind(static root => IO.lift(root.ToFin(Fault.Of(MetalReason.Missing, nameof(Node)))));
 
     internal Unit Finished(Seq<Node> nodes) {
         TextureLease leased = lease;
