@@ -28,9 +28,9 @@ public static class DisplayModeRules {
             NativeMethods.rasm_rhino_document_display_material_read(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, viewport, material));
 
     [SupportedOSPlatform("macos27.0")]
-    private static unsafe IO<Unit> RemoveDisplayMaterial(RhinoDoc doc, Guid id, Guid viewport) =>
-        Native.Call<Unit>((id, viewport), (_, _) =>
-            NativeMethods.rasm_rhino_document_display_material_remove(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, viewport));
+    private static unsafe IO<Unit> RemoveDisplayMaterial(RhinoDoc doc, Guid id) =>
+        Native.Call<Unit>((id, Guid.Empty), (_, _) =>
+            NativeMethods.rasm_rhino_document_display_material_remove(new RasmRhinoObject { document = doc.RuntimeSerialNumber, id = id }, Guid.Empty));
 
     internal static IO<Unit> SetDisplayModeOverride(ObjectAttributes staged, Guid slot, Guid mode) =>
         DisplayModes.With(mode, description =>
@@ -61,10 +61,9 @@ public static class DisplayModeRules {
                 .Map(slot => (Slot: slot, Rule: rule))))
             from planned in Products.Each(objects.Map(found => Planned(doc, found, slots)))
             from written in Products.Each(planned.Somes().Map(row =>
+                from removed in when(row.Writes.Exists(static write => write.Slot == Guid.Empty && write.Mode.IsNone), RemoveDisplayMaterial(doc, row.Id)).As()
                 from found in new ObjectTarget.Ids(Seq(row.Id)).Objects(doc)
-                from modified in AttributeEdits.Modify(doc, found, _ => [Rows.Write<ObjectAttributes>(staged =>
-                    Written(staged, row.Writes.Choose(static write => write.Mode.Map(mode => (write.Slot, Mode: mode))), row.Mark)).Write], quiet: true)
-                from removed in Products.Each(row.Writes.Filter(static write => write.Mode.IsNone).Map(write => RemoveDisplayMaterial(doc, row.Id, write.Slot)))
+                from modified in AttributeEdits.Modify(doc, found, _ => [Rows.Write<ObjectAttributes>(staged => Written(staged, row.Writes, row.Mark)).Write], quiet: true)
                 select modified))
             select written.Flatten());
 
@@ -88,8 +87,10 @@ public static class DisplayModeRules {
                 _ => state,
             });
 
-    private static IO<Unit> Written(ObjectAttributes staged, Seq<(Guid Slot, Guid Mode)> overrides, HashMap<Guid, Guid> mark) =>
-        from overridden in Products.Each(overrides.Map(write => SetDisplayModeOverride(staged, write.Slot, write.Mode)))
+    private static IO<Unit> Written(ObjectAttributes staged, Seq<(Guid Slot, Option<Guid> Mode)> writes, HashMap<Guid, Guid> mark) =>
+        from overridden in Products.Each(writes.Map(write => write.Mode.Match(
+            Some: mode => SetDisplayModeOverride(staged, write.Slot, mode),
+            None: () => when(write.Slot != Guid.Empty, IO.lift(() => staged.RemoveDisplayModeOverride(write.Slot))).As())))
         let owner = DictionaryOwner.Of(IO.pure(staged))
         from marked in mark.IsEmpty
             ? ArchivableDictionaries.Remove(owner, Mark)
