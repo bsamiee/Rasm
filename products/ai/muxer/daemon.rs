@@ -177,7 +177,8 @@ impl Daemon {
             let (key, servers, sockets, (attached, attachment)) = (key.clone(), servers.clone(), Arc::clone(&sockets), oneshot::channel());
             let (resolving, recording) = (key.clone(), servers.clone());
             let mut exited = async move {
-                let Command { program: _, arguments, directory, environment } = &resolving.0;
+                let Command { program: _, arguments, directory, environment, grace } = &resolving.0;
+                let grace = grace.unwrap_or(GRACE);
                 let login = match rasm_process::login(directory, &sockets, time::Instant::now().checked_add(LOGIN), GRACE, &stop).await {
                     Ok(login) => login,
                     Err(error) => return Report::new(&error).to_string(),
@@ -196,7 +197,7 @@ impl Daemon {
                 let mut process = tokio::process::Command::new(resolved);
                 process.args(arguments).current_dir(directory).env_clear().envs(environment).stderr(Stdio::piped());
                 let attach = async |streams| attached.send(streams).map_err(|rasm_process::Streams { id: _, stdin: _, stdout: _, stderr: _ }| io::Error::from(io::ErrorKind::BrokenPipe));
-                match rasm_process::run(process, Some(BUFFER), &sockets, None, GRACE, &stop, attach).await {
+                match rasm_process::run(process, Some(BUFFER), &sockets, None, grace, &stop, attach).await {
                     Ok(status) | Err(rasm_process::ProcessError { program: _, process: Some((_, Some(status))), failures: _ }) => status.to_string(),
                     Err(error) => Report::new(&error).to_string(),
                 }
@@ -228,7 +229,8 @@ impl Daemon {
             let members = self.pool.members();
             self.servers.send_if_modified(|servers| servers.extract_if(.., |key, _| !members.contains_key(key)).count() > 0);
             let known = self.servers.borrow();
-            Vec::from_iter(members.iter().filter_map(|(key, member)| Some((key.clone(), member.clone(), known.get(key)?.resolution.clone()))))
+            let shared = members.iter().filter(|(key, _)| key.1.is_none());
+            Vec::from_iter(shared.filter_map(|(key, member)| Some((key.clone(), member.clone(), known.get(key)?.resolution.clone()))))
         };
         for (key, member, held) in due {
             let moved = located(&key.0, held.search.clone())
@@ -365,6 +367,14 @@ pub(crate) async fn serve(endpoint: Endpoint, cache: &Utf8Path, idle: Option<Dur
         }
     };
     drop(listener);
+    if daemon.superseded.is_cancelled() {
+        tasks.close();
+        tokio::select! {
+            biased;
+            _ = signals.next() => {}
+            () = tasks.wait() => {}
+        }
+    }
     tokio::select! {
         biased;
         _ = signals.next() => {}

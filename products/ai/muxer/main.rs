@@ -96,6 +96,9 @@ struct Cli {
     env: Vec<String>,
     #[arg(long, value_name = "DIRECTORY", value_hint = ValueHint::DirPath, help = "Directory the server runs in, default this session's working directory")]
     directory: Option<PathBuf>,
+    #[arg(long, value_name = "DURATION", value_parser = |text: &str| SpanParser::new().parse_unsigned_duration(text))]
+    #[arg(help = "Time a server has to exit once its input closes, then again after TERM before KILL, default 500ms")]
+    grace: Option<Duration>,
     #[arg(long, env = rasm_cli::DERIVED, value_name = "DURATION", help_heading = "Daemon", value_parser = |text: &str| SpanParser::new().parse_unsigned_duration(text))]
     #[arg(help = "Time a server stays up after its last session left, default 300 times its start cost between 1m and 2h")]
     idle: Option<Duration>,
@@ -111,6 +114,7 @@ struct Command {
     arguments: Vec<String>,
     directory: PathBuf,
     environment: BTreeMap<String, String>,
+    grace: Option<Duration>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,7 +221,7 @@ async fn run(invocation: Invocation<Cli>) -> Result<ExitCode, MuxerError> {
         cache: &'held Utf8PathBuf,
     }
     let failed = |operation: Operation| move |source: io::Error| MuxerError::Io { operation, source };
-    let Invocation { args: Cli { per, env: assignments, directory, idle, daemon: serving, command: argv }, executable, styles: _, folders, filter: _, parent, settings, export } = invocation;
+    let Invocation { args: Cli { per, env: assignments, directory, grace, idle, daemon: serving, command: argv }, executable, styles: _, folders, filter: _, parent, settings, export } = invocation;
     let folder = |folder: Folder| folders[folder].as_ref().ok_or(CommandError::Folder { folder });
     let (runtime, cache) = (folder(Folder::Runtime)?, folder(Folder::Cache)?);
     let instance = match &serving {
@@ -268,7 +272,7 @@ async fn run(invocation: Invocation<Cli>) -> Result<ExitCode, MuxerError> {
             (Per::Session | Per::Directory | Per::User, stated) => path::absolute(stated.unwrap_or_else(|| PathBuf::from("."))),
         }
         .map_err(failed(Operation::Directory))?;
-        let request = hello(Request::Serve(Box::new(Launch { command: Command { program: program.into(), arguments: arguments.to_vec(), directory, environment: declared }, per })));
+        let request = hello(Request::Serve(Box::new(Launch { command: Command { program: program.into(), arguments: arguments.to_vec(), directory, environment: declared, grace }, per })));
         let start = || {
             let located = folders
                 .iter()
