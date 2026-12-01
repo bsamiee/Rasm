@@ -24,6 +24,7 @@ public abstract partial record ImageFilter {
     public sealed record Transpose : ImageFilter;
     public sealed record DistanceTransform : ImageFilter;
     public sealed record CumulativeSum(int Axis, bool Exclusive) : ImageFilter;
+    public sealed record RowMinimum : ImageFilter;
     public sealed record NormalScores : ImageFilter;
     public sealed record Bloom(int Levels) : ImageFilter;
     public sealed record Ghosts(float Sigma, int Iterations, float Modulation) : ImageFilter;
@@ -65,7 +66,7 @@ public static class Gaussian {
         Fault.Unless(radius >= 0d && radius <= (System.Array.MaxLength - 1) / 2, ImagingReason.Range, radius).Map(_ => (2 * (int)double.Ceiling(radius)) + 1);
 
     public static Fin<ImmutableArray<double>> Kernel(double sigma, double norm = 1d) =>
-        Taps(3d * sigma).Map(taps => sigma > 0d
+        Taps(4d * sigma).Map(taps => sigma > 0d
             ? ImmutableCollectionsMarshal.AsImmutableArray(MathNet.Numerics.LinearAlgebra.Vector<double>.Build.Dense(Window.Gauss(taps, 2d * sigma / (taps - 1))).Normalize(norm).AsArray())
             : [1d]);
 }

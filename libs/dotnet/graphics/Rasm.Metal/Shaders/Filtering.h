@@ -100,21 +100,29 @@ typedef struct OutlinesSilhouetteTerms {
     float StepSquared;
 } OutlinesSilhouetteTerms;
 
+typedef struct SpreadBlock {
+    int32_t Width;
+    int32_t Height;
+    int32_t Left;
+    int32_t Top;
+} SpreadBlock;
+
 typedef struct SpreadVeilingTerms {
     float DegreesPerPixel;
+    SpreadBlock Block;
 } SpreadVeilingTerms;
 
 typedef struct DiffractionIrisTerms {
     IrisTerms Iris;
     int32_t Side;
+    TableTexture Rule;
 } DiffractionIrisTerms;
 
 typedef struct DiffractionLines {
     float Airy;
     float Circumradius;
     int32_t Grid;
-    int32_t Width;
-    int32_t Height;
+    SpreadBlock Block;
     TableTexture Matching;
 } DiffractionLines;
 
@@ -123,4 +131,5 @@ typedef struct SpectralGain {
     int32_t Height;
     float Exponent;
     float Scale;
+    float Coverage;
 } SpectralGain;

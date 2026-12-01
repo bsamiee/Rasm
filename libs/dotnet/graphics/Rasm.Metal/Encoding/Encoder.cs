@@ -220,8 +220,8 @@ internal sealed class CommandScope {
 
     public IO<MPSImage> Image(PixelPass pass) => IO.lift(() => encoded.Find(graph.Digest(pass)).ToFin(Fault.Of(MetalReason.Missing, Calls.Named(pass))));
 
-    public IO<MPSTemporaryImage> Temporary(PixelExtent extent, int readers) =>
-        use(IO.lift(Textures.Bounded(extent)).Map(bounded => Textures.Temporary(Buffer, bounded, readers)), static image => ignore(image.Free()));
+    public IO<MPSTemporaryImage> Temporary(PixelExtent extent, int readers, int channels) =>
+        use(IO.lift(Textures.Bounded(extent)).Map(bounded => Textures.Temporary(Buffer, bounded, readers, channels)), static image => ignore(image.Free()));
 
     public IO<Unit> Dispatch(Call call, MPSImage destination, Seq<MPSImage> inputs) =>
         from pipeline in encoder.Programs.Kernel(typeof(Programs).Assembly, call.Function)
@@ -255,7 +255,7 @@ internal sealed class CommandScope {
             frame: _ => Bound(frame.Map(static bound => new MPSImage(bound.Read, 4)), nameof(Work.Frame), output),
             guide: guide => Bound(frame.Bind(bound => bound.Guides.TryGetValue(guide.Role, out IMTLTexture? texture) ? Some(texture) : None).Map(static texture => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float ? 1u : 4u)), guide.Role, output),
             data: data => Uploaded(data.Source).Bind(texture => Placed(new MPSImage(texture, 4), output)),
-            cached: cached => Placed(new MPSImage(cached.Texture, 4), output),
+            cached: cached => Placed(new MPSImage(cached.Texture, 4 * cached.Texture.ArrayLength), output),
             program: program =>
                 from source in Image(program.Source)
                 from extent in Extent(source)
@@ -296,11 +296,11 @@ internal sealed class CommandScope {
                 from spread in Image(convolved.Pass.Spread)
                 from extent in Extent(source)
                 from destination in Destination(node, output, extent)
-                from _ in Graph.Fourier.Convolved(this, source, spread, convolved.Pass.Border, destination)
+                from _ in Graph.Fourier.Convolved(this, source, spread, convolved.Pass, destination)
                 select destination,
             spectrum: spectrum =>
-                from destination in Destination(node, output, spectrum.Pass.Extent)
-                from _ in Graph.Fourier.Generated(this, spectrum.Pass.Field, destination)
+                from destination in Destination(node, output, Graph.Fourier.Layout(spectrum.Pass.Extent))
+                from _ in Graph.Fourier.Generated(this, spectrum.Pass, destination)
                 select destination,
             sorted: sorted =>
                 from source in Image(sorted.Pass.Input)
@@ -353,19 +353,22 @@ internal sealed class CommandScope {
 
     // --- [DESTINATIONS]
 
-    private IO<MPSImage> Destination(Node node, Option<Output> output, PixelExtent extent) =>
+    private IO<MPSImage> Destination(Node node, Option<Output> output, PixelExtent extent) => Destination(node, output, new Graph.TensorImage(extent, 4));
+
+    private IO<MPSImage> Destination(Node node, Option<Output> output, Graph.TensorImage shape) =>
         output.Match(
-            Some: root => root.Switch((Scope: this, Extent: extent),
-                frame: static (state, frame) => state.Scope.Matched(frame.Target, state.Extent),
-                readBack: static (state, _) => state.Scope.Persisted(state.Extent)),
-            None: () => Allocated(node, extent));
+            Some: root => root.Switch((Scope: this, Shape: shape),
+                frame: static (state, frame) => state.Scope.Matched(frame.Target, state.Shape.Extent),
+                readBack: static (state, _) => state.Scope.Persisted(state.Shape)),
+            None: () => Allocated(node, shape));
 
-    private IO<MPSImage> Allocated(Node node, PixelExtent extent) =>
+    private IO<MPSImage> Allocated(Node node, Graph.TensorImage shape) =>
         node.Constant
-            ? Persisted(extent).Bind(image => IO.lift(() => lease.Made(TextureKey.Pass(node.Digest), image.Texture)).Map(_ => image))
-            : Temporary(extent, node.Readers).Map(static image => (MPSImage)image);
+            ? Persisted(shape).Bind(image => IO.lift(() => lease.Made(TextureKey.Pass(node.Digest), image.Texture)).Map(_ => image))
+            : Temporary(shape.Extent, node.Readers, shape.Channels).Map(static image => (MPSImage)image);
 
-    private IO<MPSImage> Persisted(PixelExtent extent) => IO.lift(() => encoder.Textures.Persistent(extent).Map(static texture => new MPSImage(texture, 4)));
+    private IO<MPSImage> Persisted(Graph.TensorImage shape) =>
+        IO.lift(() => encoder.Textures.Persistent(shape.Extent, shape.Channels).Map(texture => new MPSImage(texture, (nuint)shape.Channels)));
 
     private static IO<MPSImage> Matched(MPSImage target, PixelExtent extent) =>
         target.Colored.Bind(bound => IO.lift(Fault.Unless(bound == extent, MetalReason.Mismatch, (bound, extent)).Map(_ => target)));

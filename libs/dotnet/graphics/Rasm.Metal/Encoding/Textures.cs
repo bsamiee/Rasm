@@ -61,7 +61,7 @@ internal sealed class TextureLease(Textures textures) {
 }
 
 internal sealed class Textures(IMTLDevice device) {
-    private const int MaximumExtent = 16_384;
+    internal const int MaximumExtent = 16_384;
     private const MTLTextureUsage Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget;
 
     private readonly Lock gate = new();
@@ -129,19 +129,20 @@ internal sealed class Textures(IMTLDevice device) {
     internal static Fin<PixelExtent> Bounded(PixelExtent extent) =>
         Fault.Unless(extent.Width <= MaximumExtent && extent.Height <= MaximumExtent, MetalReason.Oversize, (extent.Width, extent.Height)).Map(_ => extent);
 
-    internal static MPSTemporaryImage Temporary(MPSCommandBuffer buffer, PixelExtent extent, int readers) {
+    internal static MPSTemporaryImage Temporary(MPSCommandBuffer buffer, PixelExtent extent, int readers, int channels) {
         MPSTemporaryImage image = MPSTemporaryImage.GetTemporaryImage(
-            buffer, MPSImageDescriptor.GetImageDescriptor(MPSImageFeatureChannelFormat.Float32, (nuint)extent.Width, (nuint)extent.Height, 4, 1, Usage));
+            buffer, MPSImageDescriptor.GetImageDescriptor(MPSImageFeatureChannelFormat.Float32, (nuint)extent.Width, (nuint)extent.Height, (nuint)channels, 1, Usage));
         image.ReadCount = (nuint)readers;
         return image;
     }
 
-    internal Fin<IMTLTexture> Persistent(PixelExtent extent) => Created(extent.Width, extent.Height, MTLStorageMode.Private);
+    internal Fin<IMTLTexture> Persistent(PixelExtent extent, int channels) => Created(extent.Width, extent.Height, MTLStorageMode.Private, channels / 4);
 
-    private Fin<IMTLTexture> Created(int width, int height, MTLStorageMode storage) =>
+    private Fin<IMTLTexture> Created(int width, int height, MTLStorageMode storage, int layers) =>
         PixelExtent.Validated(width, height).Bind(Bounded).Bind(extent => Optional(device.CreateTexture(new MTLTextureDescriptor {
-            TextureType = MTLTextureType.k2D, PixelFormat = MTLPixelFormat.RGBA32Float, Width = (nuint)extent.Width, Height = (nuint)extent.Height, Usage = Usage, StorageMode = storage,
-        })).ToFin(Fault.Of(MetalReason.Refused, (width, height))));
+            TextureType = layers > 1 ? MTLTextureType.k2DArray : MTLTextureType.k2D, PixelFormat = MTLPixelFormat.RGBA32Float, Width = (nuint)extent.Width, Height = (nuint)extent.Height,
+            ArrayLength = (nuint)layers, Usage = Usage, StorageMode = storage,
+        })).ToFin(Fault.Of(MetalReason.Refused, (width, height, layers))));
 
     // --- [UPLOADS]
 
@@ -170,7 +171,7 @@ internal sealed class Textures(IMTLDevice device) {
         });
 
     private unsafe Fin<IMTLTexture> Written(ReadOnlySpan<Vector4> texels, int width, int height) {
-        Fin<IMTLTexture> created = Created(width, height, MTLStorageMode.Shared);
+        Fin<IMTLTexture> created = Created(width, height, MTLStorageMode.Shared, 1);
         if (created.Case is IMTLTexture texture) {
             fixed (Vector4* start = texels)
                 texture.ReplaceRegion(MTLRegion.Create2D(0, 0, width, height), 0, (nint)start, (nuint)(width * sizeof(Vector4)));

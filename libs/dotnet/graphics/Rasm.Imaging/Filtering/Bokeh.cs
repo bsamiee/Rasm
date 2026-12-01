@@ -1,4 +1,5 @@
 using System.Numerics;
+using MathNet.Numerics.Integration;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 
@@ -9,6 +10,9 @@ namespace Rasm.Imaging.Filtering;
 [ComplexValueObject]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class Iris {
+    public static ImmutableArray<Vector2> Quadrature { get; } =
+        new GaussLegendreRule(-1d, 1d, 16) switch { var rule => [.. rule.Abscissas.Zip(rule.Weights, static (abscissa, weight) => new Vector2((float)abscissa, (float)weight))] };
+
     public int Blades { get; }
     public double Rotation { get; }
     public double Roundness { get; }

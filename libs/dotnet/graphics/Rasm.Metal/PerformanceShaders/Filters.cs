@@ -16,8 +16,6 @@ namespace Rasm.Metal.PerformanceShaders;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal readonly record struct BloomWeights;
-
 internal readonly record struct GhostSources;
 
 internal readonly record struct BokehMagnitude;
@@ -54,6 +52,7 @@ internal static class Filters {
             transpose: static (extent, _) => extent.Transposed,
             distanceTransform: static (extent, _) => extent,
             cumulativeSum: static (extent, _) => extent,
+            rowMinimum: static (extent, _) => PixelExtent.Validated(1, extent.Height).ThrowIfFail(),
             normalScores: static (extent, _) => extent,
             bloom: static (extent, _) => extent,
             ghosts: static (extent, _) => extent,
@@ -70,6 +69,7 @@ internal static class Filters {
     internal static IO<Unit> Encode(CommandScope scope, ImageFilter filter, MPSImage source, MPSImage destination) =>
         from extent in source.Colored
         from written in destination.Colored
+        from shaped in IO.lift(Fault.Unless(written == Extent(filter, extent), MetalReason.Mismatch, (written, extent)))
         from encoded in filter.Switch<Target, IO<Unit>>(new Target(scope, source, destination, extent),
             gaussian: static (target, gaussian) => Blur(target, gaussian.Sigma, gaussian.Border),
             separable: Separate,
@@ -89,6 +89,7 @@ internal static class Filters {
             transpose: static (target, _) => target.Scope.Encode(new MPSImageTranspose(target.Scope.Device), target.Source, target.Destination),
             distanceTransform: static (target, _) => Distances(target),
             cumulativeSum: static (target, sum) => Sorting.Accumulate(target.Scope, sum, target.Extent, target.Source, target.Destination),
+            rowMinimum: static (target, _) => target.Scope.Encode(new MPSImageReduceRowMin(target.Scope.Device), target.Source, target.Destination),
             normalScores: static (target, scores) => Sorting.Score(target.Scope, scores, target.Extent, target.Source, target.Destination),
             bloom: Bloom,
             ghosts: Ghosts,
@@ -103,8 +104,7 @@ internal static class Filters {
 
     // --- [CONVOLUTION]
 
-    private static IO<Unit> Blur(Target target, double sigma, WrapMode border) =>
-        sigma > 0d ? Bordered(target, new MPSImageGaussianBlur(target.Scope.Device, (float)sigma), border) : target.Scope.Copy(target.Source, target.Destination, target.Extent);
+    private static IO<Unit> Blur(Target target, double sigma, WrapMode border) => IO.lift(Gaussian.Kernel(sigma)).Bind(taps => Separate(target, new ImageFilter.Separable(taps, taps, border)));
 
     private static IO<Unit> Separate(Target target, ImageFilter.Separable separable) =>
         Seq((Width: separable.Row.Length, Height: 1, Taps: separable.Row), (Width: 1, Height: separable.Column.Length, Taps: separable.Column))
@@ -207,21 +207,19 @@ internal static class Filters {
     private static IO<Unit> Bloom(Target target, ImageFilter.Bloom bloom) =>
         bloom.Levels < 1
             ? target.Scope.Copy(target.Source, target.Destination, target.Extent)
-            : (from weighted in target.Scratch
-               from lit in target.Scope.Dispatch(new BloomWeights(), weighted, [target.Source])
-               from levels in toSeq(Range(0, bloom.Levels)).Fold(
-                   IO.pure((Extent: target.Extent, Finest: (MPSImage)weighted, Levels: Seq<(PixelExtent Extent, MPSImage Image)>())),
+            : (from levels in toSeq(Range(0, bloom.Levels)).Fold(
+                   IO.pure((Extent: target.Extent, Coarse: target.Source, Levels: Seq<(PixelExtent Extent, MPSImage Image)>())),
                    (held, level) => held.Bind(state => Downsample(target.Scope, state, level)))
                from merged in toSeq(Range(0, bloom.Levels)).Fold(
-                   IO.pure(levels.Finest),
+                   IO.pure(levels.Coarse),
                    (held, step) => held.Bind(coarse => Merge(target, levels.Levels, bloom.Levels - 1 - step, coarse)))
                select unit).Bracket();
 
-    private static IO<(PixelExtent Extent, MPSImage Finest, Seq<(PixelExtent Extent, MPSImage Image)> Levels)> Downsample(
-        CommandScope scope, (PixelExtent Extent, MPSImage Finest, Seq<(PixelExtent Extent, MPSImage Image)> Levels) state, int level) =>
+    private static IO<(PixelExtent Extent, MPSImage Coarse, Seq<(PixelExtent Extent, MPSImage Image)> Levels)> Downsample(
+        CommandScope scope, (PixelExtent Extent, MPSImage Coarse, Seq<(PixelExtent Extent, MPSImage Image)> Levels) state, int level) =>
         from half in IO.lift(PixelExtent.Validated((state.Extent.Width + 1) / 2, (state.Extent.Height + 1) / 2))
         from coarse in scope.Scratch(half)
-        from reduced in scope.Dispatch(new BloomDownsample { Weighted = (level is 0).Flag }, coarse, [state.Finest])
+        from reduced in scope.Dispatch(new BloomDownsample { Weighted = (level is 0).Flag }, coarse, [state.Coarse])
         select (half, (MPSImage)coarse, state.Levels.Add((half, coarse)));
 
     private static IO<MPSImage> Merge(Target target, Seq<(PixelExtent Extent, MPSImage Image)> levels, int level, MPSImage coarse) {
@@ -397,7 +395,13 @@ internal static class Filters {
     private static IO<MPSImage> Paper(Target target, SignalLight paper) =>
         from light in target.Scope.Image(Calls.Lit(paper))
         from sheet in target.Scratch
-        from filled in Run(target with { Source = light, Destination = sheet }, new MPSImageBilinearScale(target.Scope.Device), MPSImageEdgeMode.Clamp)
+        from filled in IO.lift(() => {
+            MPSImageAdd covered = new(target.Scope.Device) {
+                PrimaryScale = paper.Linear.W, SecondaryScale = 0f, PrimaryStrideInPixels = new MTLSize(0, 0, 0), SecondaryStrideInPixels = new MTLSize(0, 0, 0),
+            };
+            covered.EncodeToCommandBuffer(target.Scope.Buffer, light, light, sheet);
+            return unit;
+        })
         select (MPSImage)sheet;
 
     private static IO<(Option<MPSTemporaryImage> Claims, Option<MPSTemporaryImage> Layer)> Draw(
