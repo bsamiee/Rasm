@@ -5,7 +5,7 @@ description: "Use when work reads or drives the owner's paired iPhone from this 
 
 # [TOOL_PHONE]
 
-Mac reads the phone over CoreDevice on the same Wi-Fi or a cable, with nothing installed on the phone. `devicectl` runs every job it has a command for, `pymobiledevice3` adds element captions, Media files, live logs, and metrics, and Rasad drives taps and typing through the phone's mirror in Xcode's Device Hub. Phone settings already on: Developer Mode, Developer > Enable UI Automation, Safari > Advanced > Web Inspector and Remote Automation.
+Mac reads the phone over CoreDevice on the same Wi-Fi or a cable, with nothing installed on the phone. `devicectl` runs every job it has a command for, `pymobiledevice3` adds element captions, Media files, live logs, and metrics, and Rasad drives taps and typing through the phone's mirror in Xcode's Device Hub. Jobs need phone settings Developer Mode, Developer > Enable UI Automation, and Safari > Advanced > Web Inspector and Remote Automation on.
 
 ## [01]-[TARGET]
 
@@ -19,10 +19,10 @@ devicectl device info displays -d <udid> -q -j - | jq -c '.result.displays[0] | 
 
 - `-q -j -` prints the versioned JSON result alone on stdout, `-j <f>` writes it to a file, human output is unstable across releases
 - `passcodeRequired: true` means locked: taps, typing, app launches, and URL opens wait for the owner to unlock, asked once with the reason
-- Auto-Lock locks the phone again after 5 idle minutes
+- Auto-Lock locks the phone again after its set idle time
 - Locked phones still answer state reads, screenshots, lock screen captions, pasteboard, files, logs, and metrics
 - `-d` takes the UDID, CoreDevice id, ECID, serial, or name, and never a tailnet DNS name, as CoreDevice discovery stays on the local network
-- `pymobiledevice3` picks the one paired phone itself, as `PYMOBILEDEVICE3_NATIVE=1` in every shell routes it through Apple's `remoted` tunnel
+- `PYMOBILEDEVICE3_NATIVE=1` routes `pymobiledevice3` through Apple's `remoted` tunnel, where it picks the one paired phone itself
 - Face ID, passkeys, Apple Account passwords, camera, and unlock stay the owner's
 
 ## [02]-[JOBS]
@@ -63,7 +63,7 @@ Taps, typing, and buttons run through Device Hub's mirror in [03], and this tabl
 
 ## [03]-[TOUCH]
 
-Taps, typing, and buttons run through Device Hub's mirror, driven by Rasad (`DeviceHub` in `applications`), by the owner's ruling, its focus change for the length of each act included. A press on the mirror lands on the phone at the same point, and Device Hub passes input only while its window is in front and the Mac's screen is unlocked.
+Taps, typing, and buttons run through Device Hub's mirror, driven by Rasad (`DeviceHub` in `applications`), its focus change for the length of each act included. A press on the mirror lands on the phone at the same point, and Device Hub passes input only while its window is in front and the Mac's screen is unlocked.
 
 [STEPS]:
 1. Open: `applications` open `DeviceHub` (it opens behind), then press `View Screen` when the window shows no mirror
@@ -110,7 +110,7 @@ Writes to the owner's phone restore what they changed:
 `devicectl` errors carry a `CoreDeviceError` code in the JSON `error` object:
 - `4000` "disconnected immediately after connecting", `21005` -> rerun once, the first call over Wi-Fi wakes the tunnel
 - `1001` "capability ... is not supported by this device" -> the phone lacks it, `.result.devices[].capabilities[].featureIdentifier` of `list devices` names every capability it has
-- `1000` device not found -> phone off the home Wi-Fi or asleep with no tunnel, `tunnelState` reads other than `connected`
+- `1000` device not found -> phone off the Mac's network or asleep with no tunnel, `tunnelState` reads other than `connected`
 - Unsupported on this phone: `capture screen-record`, `simulate statusBar`, `info audio`, `settings audio`, `settings standby`
 - Screen video has no CoreDevice route, and a `capture screenshot` loop records state changes alone, as each screenshot takes seconds over Wi-Fi
 - `pymobiledevice3 developer core-device get-lockstate` answers "not implemented", `devicectl device info lockState` reads it
@@ -121,6 +121,5 @@ Writes to the owner's phone restore what they changed:
 Xcode 27.2's MCP server (`xcrun mcpbridge`) lists DeviceInteraction tools with element frames, hit points, and Unicode typing, and serves simulators alone:
 - `DeviceInteractionStartSession` on the phone answers "None of the available devices are supported for Device Interaction"
 - Device pool adds physical-device rules only under an internal Xcode state flag (`DVTToolsInfo.runtimeInternalState`)
-- No simulator runtime is installed and Rasm builds no iOS target, so no `.mcp.json` row carries `mcpbridge`
 - Each new Xcode build reopens the question: one `DeviceInteractionStartSession` on the phone over a stdio `xcrun mcpbridge` after `sudo xcrun mcp-server enable --unsafe-always-allow-all-agents`, then `sudo xcrun mcp-server disable`
 - `xcrun mcpbridge run-agent` launches Xcode's own agent download and leaves a hidden Xcode running, never the session's harness

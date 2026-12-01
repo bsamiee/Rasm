@@ -28,10 +28,11 @@ description: "Use when reading, annotating, or emulating a binary through Ghidra
 - Run: Postscripts take the output path as their first argument after the script name
 - Run: Runs exit 0 after a script error, `REPORT SCRIPT ERROR` in output and a missing `<out>` mark failure
 - Run: Decompilers that cannot open the program fail `Decompile.java` and `CallSites.java` with their message, one function's failure stays a row
-- Install: The Ghidra row in `.config/mise.toml` builds the decompiler a release lacks for its platform
-- Install: `mise install --force github:NationalSecurityAgency/ghidra` reruns `postinstall`, imports abort on a missing project folder
+- Install: Releases ship no decompiler for some platforms, `<decompiler>` being `$GHIDRA_INSTALL_DIR/Ghidra/Features/Decompiler`
+- Install: `make -C <decompiler>/src/decompile/cpp ARCH_TYPE= ghidra_opt` builds one, moved to `<decompiler>/os/<os>_<arch>/decompile`
 - Help: `$GHIDRA_INSTALL_DIR/support/analyzeHeadlessREADME.md` lists every headless flag
-- Project: `.config/mise.<os>.toml` names `$GHIDRA_PROJECT_DIR` in the per-user cache of each platform, Ghidra rejects a project path with a dot-prefixed component
+- Project: `$GHIDRA_PROJECT_DIR` names a folder in the per-user cache of the platform, as Ghidra rejects a project path with a dot-prefixed component
+- Project: Imports abort on a missing project folder
 - Project: `<name>/<folder>` as the project argument places an import under `/<folder>`, one folder per slice or release
 - Project: `-deleteProject` on an `-import` deletes the project that run created with its analysis
 - Program: Repeated imports into one folder add `<file>.<n>`, `-process <file>` keeps reading the first
@@ -54,10 +55,9 @@ description: "Use when reading, annotating, or emulating a binary through Ghidra
 - Parallel: Ghidra serializes bundle builds and loads across processes under `osgi/parallel.lock`
 - Parallel: Each process pays a JVM start, bundle load, and project open, a worker runs one process over its whole share of inputs
 - Files: `<out>`, `<stubs>`, `<catalog>`, and `<report>` go under `<subject>/decompiled/<program>/` of the folder the caller names alone
-- Files: `<macros>`, `<plan>`, and `<rows>` go under `<main>/.artifacts/ghidra/<name>/`
-- Files: `<main>` is the repository root
+- Files: `<macros>`, `<plan>`, and `<rows>` go under `<work>/<name>/`, `<work>` and `<logs>` being ignored folders of the working repository
 - Files: Scripts and `-log` create their file's folder, `lipo` and redirects need `mkdir -p`
-- Logs: `<main>/.artifacts/logs/ghidra.log` appends each run's messages and printed lines, `ghidra-script.log` the printed lines alone
+- Logs: `<logs>/ghidra.log` appends each run's messages and printed lines, `<logs>/ghidra-script.log` the printed lines alone
 - Logs: Log4j size rollover is unreliable with concurrent runs appending to one file
 - Use `search:code` for a Ghidra API signature
 
@@ -74,7 +74,7 @@ Projects saved under `$GHIDRA_PROJECT_DIR`, a listed project takes no second imp
 `<headless>` opens project `<name>` with the scripts bundle:
 
 ```bash
-analyzeHeadless "$GHIDRA_PROJECT_DIR" <name> -scriptPath scripts -log <main>/.artifacts/logs/ghidra.log -scriptlog <main>/.artifacts/logs/ghidra-script.log
+analyzeHeadless "$GHIDRA_PROJECT_DIR" <name> -scriptPath scripts -log <logs>/ghidra.log -scriptlog <logs>/ghidra-script.log
 ```
 
 Program paths of project `<name>`, index files under `<name>.rep` belong to Ghidra alone:
@@ -90,7 +90,7 @@ Imports:
 
 ```bash
 <headless> -import <binary> -preScript Analyzers.java 'Objective-C Message Analyzer' -postScript Stubs.java <stubs> -postScript Catalog.java <catalog>
-lipo -thin <arch> <binary> -output <main>/.artifacts/ghidra/<name>/<file>.<arch>
+lipo -thin <arch> <binary> -output <work>/<name>/<file>.<arch>
 <headless> -import <file> -loader BinaryLoader -loader-baseAddr <hex> -processor <languageID> -postScript Catalog.java <catalog>
 ```
 
@@ -252,7 +252,7 @@ Types removed by path:
 
 ## [06]-[CLEANUP]
 
-Work ends deleting `<main>/.artifacts/ghidra/<name>/` and each `<out>` no finding cites, the saved project keeps imports, analysis, and edits
+Work ends deleting `<work>/<name>/` and each `<out>` no finding cites, the saved project keeps imports, analysis, and edits
 
 ## [07]-[FORMAT]
 
@@ -289,5 +289,5 @@ Every file opens with `// --- [INDEX]` over `// <program> <language> <counts>`, 
 ## [08]-[EXTEND]
 
 Each new postscript is one `GhidraScript` file in the bundle, arguments through `Arguments.Usage` or `Arguments.parse`, lines through `Report.write`:
-- Checks: `hk check <script paths>` passes on every script, its `javac`, `pmd`, `google-java-format`, and `ast-grep` steps included
+- Checks: Every script compiles under `javac` against the jars under `$GHIDRA_INSTALL_DIR/Ghidra` and passes the project's Java checkers
 - Source: `lib/<module>-src.zip` beside each module jar under `$GHIDRA_INSTALL_DIR/Ghidra` holds the installed source

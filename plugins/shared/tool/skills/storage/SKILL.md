@@ -10,7 +10,7 @@ Arguments `$ARGUMENTS` name a mode (`analyze` by default, or `clean`), targets, 
 - Targets: paths by [01] and [02], rclone `<remote>:<path>`, `mega:<path>`, or `drive` by `references/cloud.md`, machines by `references/machines.md`, else the Mac
 - Threshold: a size (`2G`) cutting folder rows of cloud and machine listings, 1 GiB when absent
 
-Targets naming a cloud drive send your next call to Read `references/cloud.md`, and targets naming a VPS machine or its rclone sftp remote, a Docker engine, a Colima VM, CI runners, or the Nx remote cache to Read `references/machines.md` before any `ssh` or `docker` call, its steps replacing [STEPS]; Read each again after a compaction.
+Targets naming a cloud drive send your next call to Read `references/cloud.md`, and targets naming a VPS machine or its rclone sftp remote, a Docker engine, a Colima VM, CI runners, or a cache store to Read `references/machines.md` before any `ssh` or `docker` call, its steps replacing [STEPS]; Read each again after a compaction.
 
 [REFERENCES]:
 - [01]-[CLOUD](references/cloud.md): Cloud drives and rclone remotes with their versions, trash, and duplicates
@@ -83,7 +83,7 @@ Mode `clean` frees what [01] and [02] found, each item in this order:
 2. Holders: `lsof -nP -t -- <lock file>`, `pgrep -fl <tool>`, and `lsof -nP -- <file>...` over the log and temporary files a deletion names, a held item staying with holder pid and command, never forced
 
 Cases:
-- Rasm outputs and caches -> `nx clean`, and `nx clean -c cache` removing them with every cache, the Colima VM and Nx's own data included, from the Rasm root after peer sessions and `docker --context colima-rasm ps -q` rows there finish
+- Project outputs and caches -> the project's clean from its root, once peer sessions and rows of `docker --context colima-<profile> ps -q` for its VM finish
 - `uv` -> `UV_CACHE_DIR=<root> uv cache prune` per root (`~/.cache/uv`, and the `uv cache dir` a project's mise env sets) when `<root>/.lock` has no holder, as `uvx` servers hold it for life
 - Tool caches -> `pnpm store prune`, `npm cache verify`, `uvx --from huggingface_hub hf cache prune --dry-run`, `mise prune -n`, `cargo clean -n`, `cargo -Zgc clean gc -n --max-download-age=<age>`
 - Data kept off the Mac -> `rsync -aHAXNS -n -i <src>/ <dst>/` to an APFS disk or `-aHXS` to a VPS, the real run, `rsync -c -n -i` printing nothing, deletion

@@ -5,40 +5,40 @@ description: "Use when work reads or writes any Google account or service (Gmail
 
 # [TOOL_GOOGLE]
 
-Google work runs through `gog` for every account and service, GAM for Workspace administration `gog` lacks, and Drive for desktop mounts for file reads. Every account holds every scope, so commands need no consent, guard, or read-only flag.
+Google work runs through `gog` for every account and service, GAM for Workspace administration `gog` lacks, and Drive for desktop mounts for file reads. Accounts holding every scope (`--services all-user`, delegation of each scope) take commands with no consent, guard, or read-only flag.
 
 [REFERENCES]:
 - [01]-[CHROME](references/chrome.md): Connection, pages, settings, flags, and extensions of the owner's signed-in Chrome
 
 ## [01]-[ACCOUNTS]
 
-Accounts route by flag:
-- No `-a` -> `b.samiee93@gmail.com`, OAuth with every user service
-- `-a work` -> `b.samiee@mzn-group.com`, `-a work-info` -> `info@mzn-group.com`, service accounts with domain-wide delegation and no OAuth
-- Chat, Keep, Groups, Admin, directory, Drive labels, and Gmail delegates answer under `-a work` alone, the personal account refuses them
-- Google connectors of claude.ai reach the personal account alone, a work file through them returns `Permission denied`
+Accounts route by flag, `gog auth list` naming each account and alias:
+- No `-a` -> default personal account, OAuth with every user service
+- `-a <workspace>` -> Workspace account alias, a service account with domain-wide delegation and no OAuth
+- Chat, Keep, Groups, Admin, directory, Drive labels, and Gmail delegates answer under a Workspace alias alone, a personal account refuses them
+- Google connectors of claude.ai reach the account they signed in with alone, a file of another account through them returns `Permission denied`
 - `~/Library/CloudStorage/GoogleDrive-<email>/` holds `My Drive` and `Shared drives` of each account as plain files, native Docs files as stubs
 
 Errors naming a missing token or `gog auth add` have causes other than an expired token:
 - `GOG_KEYRING_PASSWORD` absent from the process -> `gog auth doctor --check --json --no-input` names it in row `keyring.password`, the fix is the variable
-- `api call` under `-a work` without `--scope` -> asks for the narrowest Discovery scope delegation lacks, pass the scope the method needs
+- `api call` under a Workspace alias without `--scope` -> asks for the narrowest Discovery scope delegation lacks, pass the scope the method needs
 - Expired or revoked personal token -> browser reauth in [06]-[REAUTH]
 
 ## [02]-[ROUTING]
 
-| [INDEX] | [JOB]                                                         | [TOOL]                     | [REASON]                                |
-| :-----: | :------------------------------------------------------------ | :------------------------- | :-------------------------------------- |
-|  [01]   | Gmail, Calendar, Drive, Docs, Sheets, Slides, Contacts, Tasks | `gog`                      | Typed commands for every account        |
-|  [02]   | Chat, Keep, Groups, users, org units                          | `gog -a work`              | Workspace services under delegation     |
-|  [03]   | Aliases, licenses, domains, devices, reports, tokens          | GAM                        | `gog admin` holds none of them          |
-|  [04]   | Other users' mail settings, calendar ACLs, bulk CSV changes   | GAM                        | Admin-side and bulk across users        |
-|  [05]   | Policy writes                                                 | `gog -a work api call`     | GAM OAuth holds read-only policy scope  |
-|  [06]   | Any Google API without a command                              | `gog api call`             | Discovery methods with `cloud-platform` |
-|  [07]   | Reading a Drive file's bytes                                  | CloudStorage mount         | No API call                             |
-|  [08]   | Visual check of a slide                                       | Slides connector thumbnail | Personal account files alone            |
-|  [09]   | YouTube download, transcript                                  | `yt-dlp`, NotebookLM       | `gog youtube` holds no media            |
-|  [10]   | Read status, Split Inbox, snippets, reminders, shared threads | `superhuman-mail` MCP      | Superhuman state Gmail lacks            |
-|  [11]   | Chrome pages, settings, flags, extensions                     | `chrome-devtools`          | Owner's profile and `chrome://` pages   |
+| [INDEX] | [JOB]                                                         | [TOOL]                        | [REASON]                                |
+| :-----: | :------------------------------------------------------------ | :---------------------------- | :-------------------------------------- |
+|  [01]   | Gmail, Calendar, Drive, Docs, Sheets, Slides, Contacts, Tasks | `gog`                         | Typed commands for every account        |
+|  [02]   | Chat, Keep, Groups, users, org units                          | `gog -a <workspace>`          | Workspace services under delegation     |
+|  [03]   | Aliases, licenses, domains, devices, reports, tokens          | GAM                           | `gog admin` holds none of them          |
+|  [04]   | Other users' mail settings, calendar ACLs, bulk CSV changes   | GAM                           | Admin-side and bulk across users        |
+|  [05]   | Policy writes                                                 | `gog -a <workspace> api call` | GAM OAuth holds read-only policy scope  |
+|  [06]   | Any Google API without a command                              | `gog api call`                | Discovery methods with `cloud-platform` |
+|  [07]   | Reading a Drive file's bytes                                  | CloudStorage mount            | No API call                             |
+|  [08]   | Visual check of a slide                                       | Slides connector thumbnail    | Personal account files alone            |
+|  [09]   | YouTube download, transcript                                  | `yt-dlp`, NotebookLM          | `gog youtube` holds no media            |
+|  [10]   | Read status, Split Inbox, snippets, reminders, shared threads | `superhuman-mail` MCP         | Superhuman state Gmail lacks            |
+|  [11]   | Chrome pages, settings, flags, extensions                     | `chrome-devtools`             | Owner's profile and `chrome://` pages   |
 
 ## [03]-[DISCOVERY]
 
@@ -75,9 +75,9 @@ Personal OAuth reauth keeps every service, consent completing in the signed-in C
 
 ```bash
 tmux -L gog-auth new-session -d -s auth -x 200 -y 50
-tmux -L gog-auth send-keys -t auth "gog auth add b.samiee93@gmail.com --services all-user --force-consent --timeout 15m" Enter
+tmux -L gog-auth send-keys -t auth "gog auth add <account> --services all-user --force-consent --timeout 15m" Enter
 tmux -L gog-auth capture-pane -t auth -p -J -S - | rg -o 'https://accounts\.google\.com[^ ]+' | tail -n 1 > "$url_file"
-open -g "$(cat "$url_file")&login_hint=b.samiee93@gmail.com"
+open -g "$(cat "$url_file")&login_hint=<account>"
 ```
 
 - `capture-pane` without `-J` wraps the URL at pane width, and Google answers a URL missing `response_type` with `Invalid OAuth Request`
