@@ -30,7 +30,10 @@ public sealed partial class FrameQuad {
 
     // --- [MAPPING]
 
-    public Matrix<double> Homography {
+    public Matrix4x4 Homography => Planar(Solved);
+    public Matrix4x4 Inverse => Planar(Solved.Inverse());
+
+    private Matrix<double> Solved {
         get {
             Seq<(Vector2 Unit, Vector2 Corner)> pairs = [(Vector2.Zero, TopLeft), (Vector2.UnitX, TopRight), (Vector2.One, BottomRight), (Vector2.UnitY, BottomLeft)];
             Matrix<double> system = Matrix<double>.Build.DenseOfRowArrays(pairs.Bind(static pair => Seq<double[]>(
@@ -41,21 +44,12 @@ public sealed partial class FrameQuad {
         }
     }
 
-    public Func<Vector2, Option<Vector2>> Mapping() {
-        Matrix<double> map = Homography;
-        Matrix4x4 rows = new(
-            (float)map[0, 0], (float)map[1, 0], (float)map[2, 0], 0f,
-            (float)map[0, 1], (float)map[1, 1], (float)map[2, 1], 0f,
-            (float)map[0, 2], (float)map[1, 2], (float)map[2, 2], 0f,
-            0f, 0f, 0f, 1f);
-        return point =>
-            from input in Vector2.AllWhereAllBitsSet(Vector2.IsFinite(point)) ? Some(point) : None
-            let mapped = Vector3.Transform(new Vector3(input, 1f), rows)
-            from w in mapped.Z > 0f ? Some(mapped.Z) : None
-            let located = new Vector2(mapped.X, mapped.Y) / w
-            where Vector2.AllWhereAllBitsSet(Vector2.IsFinite(located))
-            select located;
-    }
+    private static Matrix4x4 Planar(Matrix<double> map) =>
+        new(
+            (float)map[0, 0], (float)map[1, 0], 0f, (float)map[2, 0],
+            (float)map[0, 1], (float)map[1, 1], 0f, (float)map[2, 1],
+            0f, 0f, 1f, 0f,
+            (float)map[0, 2], (float)map[1, 2], 0f, (float)map[2, 2]);
 }
 
 public sealed record PanoramaView(Angle Heading, Angle Elevation, Angle Roll) {
