@@ -29,7 +29,7 @@ public abstract partial record ContourMarks {
 public sealed record ContourWidth(double Pixels, Option<(double Meters, Camera Camera)> World, Option<(double Near, PixelPass Taper)> Taper) {
     public static Fin<ContourWidth> Of(double pixels, Option<double> world, Option<Camera> camera, Option<(double Near, PixelPass Taper)> taper) =>
         pixels is 0d || world.Exists(static meters => meters is 0d)
-            ? new ContourWidth(0d, None, taper)
+            ? new ContourWidth(0d, None, None)
             : world.Traverse(meters => camera.Map(view => (Meters: meters, Camera: view)).ToFin(Fault.Of(ImagingReason.Missing, camera))).As()
                 .Map(placed => new ContourWidth(pixels, placed, taper));
 }
@@ -38,51 +38,50 @@ public sealed record ContourLine(Seq<(ContourMarks Marks, PixelPass Guide)> Sour
 
 [SmartEnum<string>]
 public sealed partial class EdgeOperator {
-    public static readonly EdgeOperator Sobel = new("sobel", Taps([KnownEdgeDetectorKernels.Sobel.KernelX, KnownEdgeDetectorKernels.Sobel.KernelY]), strongest: false);
-    public static readonly EdgeOperator Scharr = new("scharr", Taps([KnownEdgeDetectorKernels.Scharr.KernelX, KnownEdgeDetectorKernels.Scharr.KernelY]), strongest: false);
-    public static readonly EdgeOperator Prewitt = new("prewitt", Taps([KnownEdgeDetectorKernels.Prewitt.KernelX, KnownEdgeDetectorKernels.Prewitt.KernelY]), strongest: false);
-    public static readonly EdgeOperator RobertsCross = new("roberts-cross", Taps([KnownEdgeDetectorKernels.RobertsCross.KernelX, KnownEdgeDetectorKernels.RobertsCross.KernelY]), strongest: false);
-    public static readonly EdgeOperator Kayyali = new("kayyali", Taps([KnownEdgeDetectorKernels.Kayyali.KernelX, KnownEdgeDetectorKernels.Kayyali.KernelY]), strongest: false);
-    public static readonly EdgeOperator Kirsch = new("kirsch", Taps(Compass(KnownEdgeDetectorKernels.Kirsch)), strongest: true);
-    public static readonly EdgeOperator Robinson = new("robinson", Taps(Compass(KnownEdgeDetectorKernels.Robinson)), strongest: true);
-    public static readonly EdgeOperator Laplacian3 = new("laplacian-3", Taps([KnownEdgeDetectorKernels.Laplacian3x3.KernelXY]), strongest: false);
-    public static readonly EdgeOperator Laplacian5 = new("laplacian-5", Taps([KnownEdgeDetectorKernels.Laplacian5x5.KernelXY]), strongest: false);
-    public static readonly EdgeOperator LaplacianOfGaussian = new("laplacian-of-gaussian", Taps([KnownEdgeDetectorKernels.LaplacianOfGaussian.KernelXY]), strongest: false);
-    public static readonly EdgeOperator Emboss = new("emboss", Taps([Relief(KnownEdgeDetectorKernels.Sobel.KernelY)]), strongest: true);
+
+    // --- [OPERATORS]
+
+    public static readonly EdgeOperator Sobel = new("sobel", KnownEdgeDetectorKernels.Sobel);
+    public static readonly EdgeOperator Scharr = new("scharr", KnownEdgeDetectorKernels.Scharr);
+    public static readonly EdgeOperator Prewitt = new("prewitt", KnownEdgeDetectorKernels.Prewitt);
+    public static readonly EdgeOperator RobertsCross = new("roberts-cross", KnownEdgeDetectorKernels.RobertsCross);
+    public static readonly EdgeOperator Kayyali = new("kayyali", KnownEdgeDetectorKernels.Kayyali);
+    public static readonly EdgeOperator Kirsch = new("kirsch", KnownEdgeDetectorKernels.Kirsch);
+    public static readonly EdgeOperator Robinson = new("robinson", KnownEdgeDetectorKernels.Robinson);
+    public static readonly EdgeOperator Laplacian3 = new("laplacian-3", KnownEdgeDetectorKernels.Laplacian3x3);
+    public static readonly EdgeOperator Laplacian5 = new("laplacian-5", KnownEdgeDetectorKernels.Laplacian5x5);
+    public static readonly EdgeOperator LaplacianOfGaussian = new("laplacian-of-gaussian", KnownEdgeDetectorKernels.LaplacianOfGaussian);
+    public static readonly EdgeOperator Emboss = new("emboss", Sobel.Kernels.Tail.Map(static slope => slope with { Weights = slope.Weights.SetItem(slope.Weights.Length / 2, 1f) }).Strict(), strongest: true);
+
+    // --- [KERNELS]
+
+    private EdgeOperator(string key, EdgeDetectorKernel kernel) : this(key, [kernel.KernelXY], strongest: false) { }
+
+    private EdgeOperator(string key, EdgeDetector2DKernel kernel) : this(key, [kernel.KernelX, kernel.KernelY], strongest: false) { }
+
+    private EdgeOperator(string key, EdgeDetectorCompassKernel kernel)
+        : this(key, [kernel.North, kernel.NorthWest, kernel.West, kernel.SouthWest, kernel.South, kernel.SouthEast, kernel.East, kernel.NorthEast], strongest: true) { }
+
+    private EdgeOperator(string key, Seq<DenseMatrix<float>> kernels, bool strongest)
+        : this(key, kernels.Map(static kernel => new ImageFilter.Convolution(kernel.Columns, kernel.Rows, [.. kernel.Span], WrapMode.Clamp)).Strict(), strongest) { }
 
     public Seq<ImageFilter.Convolution> Kernels { get; }
     public bool Strongest { get; }
 
-    public float Gain => 1f / Kernels.Fold(0f, static (gain, kernel) => float.Max(gain, kernel.Weights.Sum(static weight => float.Max(weight, 0f))));
+    public float Gain => 1f / Kernels.Map(static kernel => kernel.Weights.Sum(static weight => float.Max(weight, 0f))).Max(0f);
 
-    private static readonly ColorTransform HueLength = ColorTransform.Of([
+    // --- [DETECTION]
+
+    private static readonly ColorTransform HueMagnitude = ColorTransform.Of([
         new ColorTransform.Exponent(ExponentStyle.BasicFwd, new Vector3(2f), Vector3.Zero),
-        new ColorTransform.Affine(new Matrix4x4(1f, 1f, 1f, 0f, 1f, 1f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f)),
+        new ColorTransform.Affine(Matrix4x4.Create(new Vector4(Vector3.One, 0f), new Vector4(Vector3.One, 0f), Vector4.Zero, Vector4.UnitW)),
         new ColorTransform.Exponent(ExponentStyle.BasicRev, new Vector3(2f), Vector3.Zero),
     ]);
 
     public PixelPass Detected(PixelPass input, EdgeSource source, double sigma) {
         PixelPass plane = new PixelPass.Positional(new PixelPass.Positional(input, new PositionalOperation.Unpremultiply()), new PositionalOperation.EdgeSource(source)).Opaque;
         PixelPass response = new PixelPass.Filtered(sigma > 0d ? new PixelPass.Filtered(plane, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : plane, new ImageFilter.EdgeResponse(this));
-        return source.Switch<PixelPass, PixelPass>(response,
-            color: static (edges, _) => edges,
-            hue: static (edges, _) => new PixelPass.Point(edges, HueLength),
-            saturation: static (edges, _) => edges,
-            value: static (edges, _) => edges,
-            alpha: static (edges, _) => edges,
-            luma: static (edges, _) => edges);
-    }
-
-    private static Seq<ImageFilter.Convolution> Taps(Seq<DenseMatrix<float>> kernels) =>
-        kernels.Map(static kernel => new ImageFilter.Convolution(kernel.Columns, kernel.Rows, [.. kernel.Span], WrapMode.Clamp));
-
-    private static Seq<DenseMatrix<float>> Compass(EdgeDetectorCompassKernel kernel) =>
-        [kernel.North, kernel.NorthWest, kernel.West, kernel.SouthWest, kernel.South, kernel.SouthEast, kernel.East, kernel.NorthEast];
-
-    private static DenseMatrix<float> Relief(DenseMatrix<float> gradient) {
-        DenseMatrix<float> kernel = new(gradient.Columns, gradient.Rows, gradient.Span);
-        kernel[gradient.Rows / 2, gradient.Columns / 2]++;
-        return kernel;
+        return source is EdgeSource.Hue ? new PixelPass.Point(response, HueMagnitude) : response;
     }
 }
 
