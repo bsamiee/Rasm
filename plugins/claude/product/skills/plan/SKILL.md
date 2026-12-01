@@ -80,7 +80,7 @@ Owner questions carry intent or preference alone; facts are found by reading, ru
 
 ## [04]-[AGENTS]
 
-Conductor work follows these rules:
+Conductor rules:
 - Parts: one focused agent per part (a route, a reader, a panel, a file), never one agent for a whole stage
 - Briefs: a `codex exec` or `agy` brief carries the memory rules binding its work, as neither reads Claude Code memory or its triggers
 - Compiles: agents compile nothing; the conductor, or the workflow's one compile agent per layer, runs builds
