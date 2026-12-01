@@ -12,7 +12,8 @@ Root `CMakeLists.txt` adds every package and suite to one tree:
 - Header file sets take base directory `libs/cpp`, so an include names its file's path there, in the tree and installed alike (`"rhino/runtime/runtime.h"`)
 - Include folder `libs/cpp` also serves packages a target links no library of, which the link refuses
 - `CMAKE_COMPILE_WARNING_AS_ERROR` fails each build on any warning, and `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` refuses a link item naming no target
-- `tests` joins `VCPKG_MANIFEST_FEATURES` before `project()` wherever `Catch2` stays enabled
+- Root reads each `find_package` call under `libs/cpp` and `tests/libs/cpp` before `project()` and selects the `vcpkg.json` feature of its package
+- List files naming a disabled package in a `REQUIRED` call select no feature, as their member returns before `project()`
 - Root configure depends on `.config/cmake/triplets/llvm.cmake`, which the `xcode` and `unreal` triplets include
 - Rules reach C++ through compiler warnings and clang-tidy alone, as ast-grep fails on C++26 forms and on Objective-C++
 
@@ -33,7 +34,11 @@ tests/libs/cpp/
 
 `vcpkg.json` is the one manifest of every package:
 - `builtin-baseline` pins each port's version, and target `upgrade--vcpkg` moves it with `vcpkg x-update-baseline`
-- Ports a package calls join `dependencies`, and a feature holds ports some presets leave out, as `tests` holds `catch2`
+- Features are catalog rows named by a `find_package` call's lowercased package (`hwy`), holding its port (`highway`) and a description of its role
+- Features install their port once a configure selects them, so a row costs no build in a family where no member calls its package
+- Presets refuse a row for their family through `CMAKE_DISABLE_FIND_PACKAGE_<Package>`, as `xcode` and `unreal` refuse `Catch2`
+- `dependencies` stays empty, as vcpkg builds a port there on every configure of every family
+- `HWY_DYNAMIC_DISPATCH` indexes its target table in the calling unit, so a dispatch call sits inside its package's `unsafe_buffer_usage` region
 - `vcpkg-configuration` names `.config/cmake/triplets` as the overlay triplets, and hk step `vcpkg` formats the file through `vcpkg format-manifest`
 
 ## [02]-[FAMILIES]
