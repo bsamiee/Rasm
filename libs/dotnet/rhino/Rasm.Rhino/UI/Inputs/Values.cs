@@ -310,7 +310,7 @@ public static class Values {
                 static (held, handler) => held.TextChanged -= handler)),
             IO.pure(value), edited) {
             Previewing = static box => box.HasFocus,
-            Committing = Some<Func<Eto.Forms.TextBox, HostEvent<Unit>>>(static box => Entries.Committing(box, Eto.Forms.Keys.Enter)),
+            Committing = Some<Func<Eto.Forms.TextBox, HostEvent<Unit>>>(Entries.Committing),
             Shaped = static (box, current, _) => IO.lift(() => { box.PlaceholderText = current.IsNone ? LocalText.Of("Varies").Local : ""; }),
         };
 }
