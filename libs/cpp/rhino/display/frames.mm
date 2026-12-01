@@ -115,16 +115,6 @@ auto replace_lights(CRhinoDisplayEngine& engine, std::span<const ON_Light> light
     }
 }
 
-auto prior_of(const CRhinoDisplayEngine& engine, const CDisplayPipelineAttributes& attributes, bool projected, std::optional<std::span<const ON_Light>> lights, bool clears_depth)
-    -> std::unique_ptr<RasmRhinoPriorFrame> {
-    return std::make_unique<RasmRhinoPriorFrame>(RasmRhinoPriorFrame{
-        .attributes = attributes,
-        .lights = lights.transform([&engine](std::span<const ON_Light>) { return lights_of(engine); }),
-        .projection = projected,
-        .depth = clears_depth,
-    });
-}
-
 auto reset(CRhinoDisplayPipeline& pipeline, CRhinoDisplayEngine& engine, CDisplayPipelineAttributes& attributes, const RasmRhinoPriorFrame& prior) -> void {
     if (prior.lights) {
         replace_lights(engine, *prior.lights);
@@ -133,18 +123,6 @@ auto reset(CRhinoDisplayPipeline& pipeline, CRhinoDisplayEngine& engine, CDispla
         pipeline.PopProjection();
     }
     attributes = prior.attributes;
-}
-
-auto enter(CRhinoDisplayPipeline& pipeline, CRhinoDisplayEngine& engine, std::optional<const ON_Viewport&> projection, std::optional<std::span<const ON_Light>> lights, bool clears_depth) -> void {
-    if (projection) {
-        pipeline.PushProjection(*projection);
-    }
-    if (lights) {
-        replace_lights(engine, *lights);
-    }
-    if (clears_depth) {
-        engine.ClearDepthBuffer();
-    }
 }
 
 }
@@ -180,28 +158,40 @@ auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> RasmRhinoFra
 
 auto push(CRhinoDisplayPipeline& pipeline, std::optional<const ON_Viewport&> projection, std::optional<std::span<const ON_Light>> lights, bool clears_depth)
     -> std::expected<std::unique_ptr<RasmRhinoPriorFrame>, Refusal> {
-    return present(pipeline.Engine(), Refusal::Declined).and_then([&](CRhinoDisplayEngine& engine) {
-        return present(pipeline.m_pDisplayAttrs, Refusal::Declined)
-            .and_then([&](const CDisplayPipelineAttributes& attributes) {
-                return require(!clears_depth || (pipeline.CanSaveDepthBuffer() && pipeline.SaveDepthBuffer()), Refusal::Unsupported).transform([&] {
-                    return prior_of(engine, attributes, projection.has_value(), lights, clears_depth);
+    return build_from(
+        [&](CRhinoDisplayEngine& engine, const CDisplayPipelineAttributes& attributes) {
+            return require(!clears_depth || (pipeline.CanSaveDepthBuffer() && pipeline.SaveDepthBuffer()), Refusal::Unsupported).transform([&] {
+                auto prior = std::make_unique<RasmRhinoPriorFrame>(RasmRhinoPriorFrame{
+                    .attributes = attributes,
+                    .lights = lights.transform([&engine](std::span<const ON_Light>) { return lights_of(engine); }),
+                    .projection = projection.has_value(),
+                    .depth = clears_depth,
                 });
-            })
-            .transform([&](std::unique_ptr<RasmRhinoPriorFrame> prior) {
-                enter(pipeline, engine, projection, lights, clears_depth);
+                if (projection) {
+                    pipeline.PushProjection(*projection);
+                }
+                if (lights) {
+                    replace_lights(engine, *lights);
+                }
+                if (clears_depth) {
+                    engine.ClearDepthBuffer();
+                }
                 return prior;
             });
-    });
+        },
+        present(pipeline.Engine(), Refusal::Declined),
+        present(pipeline.m_pDisplayAttrs, Refusal::Declined));
 }
 
 auto pop(CRhinoDisplayPipeline& pipeline, std::unique_ptr<RasmRhinoPriorFrame> prior) -> std::expected<void, Refusal> {
-    return present(pipeline.Engine(), Refusal::Declined).and_then([&](CRhinoDisplayEngine& engine) {
-        return present(pipeline.m_pDisplayAttrs, Refusal::Declined).and_then([&](CDisplayPipelineAttributes& attributes) {
+    return build_from(
+        [&pipeline, &prior](CRhinoDisplayEngine& engine, CDisplayPipelineAttributes& attributes) {
             const bool restored = !prior->depth || pipeline.RestoreDepthBuffer();
             reset(pipeline, engine, attributes, *prior);
             return require(restored, Refusal::Declined);
-        });
-    });
+        },
+        present(pipeline.Engine(), Refusal::Declined),
+        present(pipeline.m_pDisplayAttrs, Refusal::Declined));
 }
 
 auto restore(CRhinoDisplayPipeline& pipeline, std::unique_ptr<RasmRhinoPriorFrame> prior) -> void {
