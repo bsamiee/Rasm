@@ -117,6 +117,7 @@ Package `rasm-rhino` builds `librasm-rhino.dylib` in namespace `rasm::rhino`, an
 - `runtime/status.hpp` holds `Refusal` and the `status_of` overloads an entry answers through
 - `runtime/handles.hpp` holds `Pool`
 - `runtime/callbacks.hpp` holds `Registration`, `ask`, and `notify`, which call through the copy `registration_of` takes from a pool
+- `runtime/retirement.hpp` holds `ProtectedRegion`, which ends an object retired during a call out on a main loop turn after that call
 - `runtime/decoding.hpp` holds the forms of elements, aggregates, enumerations, flag sets, and scalars, `build_from` refusing with the first refused part
 - `runtime/interop.hpp` holds the document and object lookups, `identity_of` (a document object's `RasmRhinoObject`), and the geometry decoders
 - `runtime/retirement.hpp` holds `ProtectedRegion`, and an object retired through it ends on the main queue once no region is in progress
@@ -138,11 +139,12 @@ Faces of the package take one form per decision:
 |  [05]   | Flags                       | `uint32_t` mask beside a `<Kind>FlagBits` enumeration                                 |
 |  [06]   | Documents, document objects | Runtime serial, `RasmRhinoObject` of serial and object id                             |
 |  [07]   | Engines                     | Index with generation, one aggregate per kind, in a `Pool` of the session             |
-|  [08]   | SDK objects C# holds        | Pointer lent for the call, taken from RhinoCommon's `Interop`                         |
-|  [09]   | Geometry leaving            | Heap object `Interop.CreateFromNativePointer` adopts                                  |
-|  [10]   | Callbacks                   | `on(context, event)` beside `released(context)`, removal by the engine's handle       |
-|  [11]   | Threads                     | Rhino's main thread, where C# runs each call                                          |
-|  [12]   | Version                     | Digest of every face header, compared by `rasm_rhino_open`                            |
+|  [08]   | Objects their creator ends  | Opaque pointer a creating entry writes and an ending entry adopts                     |
+|  [09]   | SDK objects C# holds        | Pointer lent for the call, taken from RhinoCommon's `Interop`                         |
+|  [10]   | Geometry leaving            | Heap object `Interop.CreateFromNativePointer` adopts                                  |
+|  [11]   | Callbacks                   | `on(context, event)` beside `released(context)`, removal by the engine's handle       |
+|  [12]   | Threads                     | Rhino's main thread, where C# runs each call                                          |
+|  [13]   | Version                     | Digest of every face header, compared by `rasm_rhino_open`                            |
 
 - `RasmRhinoStatus` holds `Done`, `Declined`, `Missing`, `Invalid`, `Outside`, `Mismatched`, and `Unsupported`, and `Refusal` and C#'s `RhinoReason` hold every one but `Done` by its name
 - `Declined` states that Rhino refused the operation, or that a handler leaves its event to Rhino's own handling

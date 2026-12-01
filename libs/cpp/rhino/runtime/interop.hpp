@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -64,9 +65,8 @@ inline auto identity_of(const CRhinoObject& object) -> RasmRhinoObject { return 
 
 // --- [ELEMENTS]
 
-template <typename Element, std::ranges::sized_range Range, typename Projection = std::identity>
-    requires std::ranges::input_range<const Range> && std::regular_invocable<Projection&, std::ranges::range_reference_t<const Range>>
-             && std::convertible_to<std::invoke_result_t<Projection&, std::ranges::range_reference_t<const Range>>, Element>
+template <typename Element, std::ranges::sized_range Range, std::indirectly_regular_unary_invocable<std::ranges::iterator_t<const Range>> Projection = std::identity>
+    requires std::convertible_to<std::indirect_result_t<Projection&, std::ranges::iterator_t<const Range>>, Element>
 auto assign_range(ON_SimpleArray<Element>& array, const Range& range, Projection projection = {}) -> void {
     array.Empty();
     array.Reserve(static_cast<std::size_t>(std::ranges::size(range)));
@@ -75,10 +75,9 @@ auto assign_range(ON_SimpleArray<Element>& array, const Range& range, Projection
     }
 }
 
-template <std::ranges::sized_range Range, typename Projection = std::identity>
-    requires std::ranges::input_range<const Range> && std::regular_invocable<Projection&, std::ranges::range_reference_t<const Range>>
+template <std::ranges::sized_range Range, std::indirectly_regular_unary_invocable<std::ranges::iterator_t<const Range>> Projection = std::identity>
 auto simple_array_of(const Range& range, Projection projection = {}) {
-    ON_SimpleArray<std::remove_cvref_t<std::invoke_result_t<Projection&, std::ranges::range_reference_t<const Range>>>> array;
+    ON_SimpleArray<std::remove_cvref_t<std::indirect_result_t<Projection&, std::ranges::iterator_t<const Range>>>> array;
     assign_range(array, range, projection);
     return array;
 }
