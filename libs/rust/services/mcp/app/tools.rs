@@ -56,18 +56,18 @@ const HANDLE: &str = "handle";
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Declared {
-    #[serde(default, skip_serializing_if = "JsonObject::is_empty")]
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Node {
+    #[serde(skip_serializing_if = "JsonObject::is_empty")]
     properties: JsonObject,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    required: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    required: BTreeSet<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     one_of: Vec<Self>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     any_of: Vec<Self>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     all_of: Vec<Self>,
     #[serde(rename = "$ref", skip_serializing_if = "Option::is_none")]
     reference: Option<String>,
@@ -81,7 +81,7 @@ struct Declared {
     rest: JsonObject,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 struct Described {
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
@@ -91,34 +91,22 @@ struct Described {
     rest: JsonObject,
 }
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Tagged {
-    #[serde(rename = "type")]
-    kind: &'static str,
+struct Flat {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     one_of: Vec<Described>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Alternatives {
-    any_of: Vec<Value>,
-}
-
-#[derive(Clone)]
-enum Role {
-    Member,
-    Tag,
-    Alternative(Vec<String>),
-}
-
-struct Field {
-    name: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    any_of: Vec<Described>,
+    #[serde(flatten)]
     schema: Described,
-    role: Role,
-    tags: Vec<(String, String)>,
-    required: bool,
-    lead: Option<String>,
+}
+
+#[derive(Clone, Default)]
+struct Branch {
+    properties: BTreeMap<String, Described>,
+    required: BTreeSet<String>,
+    tags: BTreeMap<String, Described>,
 }
 
 #[derive(Deserialize)]
@@ -242,68 +230,68 @@ where A: Send + Sync + 'static {
             _ => vec![(error.instance_path().clone(), Broken::Invalid(error))],
         }
     }
-    fn gathered(node: &Declared, root: &Value) -> Result<(Vec<Field>, BTreeSet<String>), Undecoded> {
-        let united = |branches: &[Declared]| {
-            let read = branches.iter().map(|branch| gathered(branch, root).map(|held| (branch, held))).collect::<Result<Vec<_>, _>>()?;
-            let alternatives = read.iter().map(|(_, (fields, _))| match fields {
-                [only] => Some(only.name.clone()),
-                [] | [_, _, ..] => None,
-            });
-            let alternatives = alternatives.collect::<Option<Vec<_>>>();
-            let required = read.iter().map(|(_, (_, required))| required.clone()).reduce(|held, more| &held & &more).unwrap_or_default();
-            let fields = read.into_iter().flat_map(|(branch, (fields, _))| {
-                let tag = fields.iter().find_map(|field| Some((field.name.clone(), field.schema.constant.clone()?)));
-                let alternatives = alternatives.clone();
-                fields.into_iter().map(move |field| match (&tag, &alternatives) {
-                    (Some((key, _)), _) if *key == field.name => Field { role: Role::Tag, lead: branch.description.clone(), ..field },
-                    (Some(tag), _) => Field { tags: iter::chain(field.tags, [tag.clone()]).collect(), ..field },
-                    (None, Some(names)) => Field { role: Role::Alternative(names.clone()), lead: branch.description.clone(), ..field },
-                    (None, None) => field,
-                })
-            });
-            Ok::<_, Undecoded>((fields.collect::<Vec<_>>(), required))
-        };
-        let own = node.properties.iter().map(|(name, schema)| {
-            let required = node.required.contains(name);
-            Ok(Field { name: name.clone(), schema: serde_path_to_error::deserialize(schema)?, role: Role::Member, tags: Vec::new(), required, lead: None })
+    fn branches(node: &Node, root: &Value) -> Result<Vec<Branch>, Undecoded> {
+        let lone = node.properties.len() == 1;
+        let described = node.properties.iter().map(|(name, schema)| {
+            let schema = serde_path_to_error::deserialize::<_, Described>(schema)?;
+            Ok((name.clone(), Described { description: schema.description.clone().or_else(|| node.description.clone().filter(|_| lone)), ..schema }))
         });
-        let own = own.collect::<Result<Vec<_>, Undecoded>>()?;
-        let referenced = node.reference.as_deref().and_then(|reference| root.pointer(reference.strip_prefix('#')?)).map(serde_path_to_error::deserialize::<_, Declared>).transpose()?;
-        let parts = iter::chain(referenced.as_ref(), &node.all_of).map(|part| gathered(part, root));
-        let unions = [&node.one_of, &node.any_of].into_iter().filter(|branches| !branches.is_empty()).map(|branches| united(branches));
-        let (fields, required) = parts.chain(unions).collect::<Result<Vec<_>, _>>()?.into_iter().unzip::<_, _, Vec<_>, Vec<_>>();
-        let required = required.into_iter().fold(node.required.iter().cloned().collect(), |held: BTreeSet<_>, more| &held | &more);
-        Ok((own.into_iter().chain(fields.into_iter().flatten()).collect(), required))
+        let properties = described.collect::<Result<BTreeMap<_, _>, Undecoded>>()?;
+        let tags =
+            properties.iter().filter_map(|(name, schema)| Some((name.clone(), Described { description: node.description.clone(), constant: Some(schema.constant.clone()?), rest: JsonObject::new() })));
+        let tags = tags.collect();
+        let own = Branch { properties, required: node.required.clone(), tags };
+        let referenced = node.reference.as_deref().and_then(|reference| root.pointer(reference.strip_prefix('#')?)).map(serde_path_to_error::deserialize::<_, Node>).transpose()?;
+        let parts = iter::chain(&referenced, &node.all_of).map(|part| branches(part, root));
+        let unions = [&node.one_of, &node.any_of].into_iter().filter(|union| !union.is_empty()).map(|union| union.iter().map(|branch| branches(branch, root)).flatten_ok().collect());
+        let factors = iter::once(Ok(vec![own])).chain(parts).chain(unions).collect::<Result<Vec<Vec<_>>, Undecoded>>()?;
+        let merged = |held: Branch, part: Branch| Branch {
+            properties: iter::chain(held.properties, part.properties).collect(),
+            required: &held.required | &part.required,
+            tags: iter::chain(held.tags, part.tags).collect(),
+        };
+        Ok(factors.into_iter().multi_cartesian_product().map(|chosen| chosen.into_iter().fold(Branch::default(), merged)).collect())
+    }
+    fn flattened(branches: &[Branch]) -> Result<JsonObject, Undecoded> {
+        let valued = |key: &String, chosen: &[&Branch]| chosen.iter().filter_map(|branch| branch.tags.get(key)?.constant.clone()).unique().collect_vec();
+        let every = branches.iter().collect_vec();
+        let named = branches.iter().flat_map(|branch| branch.properties.keys()).unique().map(|name| {
+            let holding = branches.iter().filter(|branch| branch.properties.contains_key(name)).collect_vec();
+            let schemas = holding.iter().filter_map(|branch| branch.properties.get(name)).unique();
+            let flat = if holding.iter().all(|branch| branch.tags.contains_key(name)) {
+                let tags = holding.iter().filter_map(|branch| branch.tags.get(name)).unique().cloned().collect();
+                Flat { one_of: tags, schema: schemas.map(|schema| Described { description: None, constant: None, ..schema.clone() }).next().unwrap_or_default(), ..Flat::default() }
+            } else {
+                let scope =
+                    holding.iter().flat_map(|branch| branch.tags.keys()).unique().map(|key| (key, valued(key, &holding))).filter(|(key, held)| held.len() < valued(key, &every).len()).collect_vec();
+                let scoped = every.iter().filter(|branch| scope.iter().all(|(key, held)| branch.tags.get(*key).and_then(|tag| tag.constant.as_ref()).is_some_and(|value| held.contains(value))));
+                let required = (!scope.is_empty() && scoped.into_iter().all(|branch| branch.required.contains(name))).then_some("required");
+                let stated = scope.iter().map(|(key, held)| format!("{key} {}", held.iter().join(", "))).chain(required.map(str::to_owned)).join("; ");
+                let lead = Some(stated).filter(|text| !text.is_empty());
+                let described = schemas.map(|schema| Described { description: iter::chain(lead.clone(), schema.description.clone()).reduce(|lead, text| format!("{lead}: {text}")), ..schema.clone() });
+                match &described.unique().collect_vec() {
+                    [only] => Flat { schema: only.clone(), ..Flat::default() },
+                    any_of => Flat { any_of: any_of.clone(), ..Flat::default() },
+                }
+            };
+            Ok((name.clone(), serde_path_to_error::serialize(&flat, serde_json::value::Serializer)?))
+        });
+        named.collect()
     }
     let ToolRoute { call, mut attr, .. } = route;
     let handle = Value::from(SchemaGenerator::default().subschema_for::<Handle>());
     let root = Value::Object(JsonObject::clone(&attr.input_schema));
-    let declared = serde_path_to_error::deserialize::<_, Declared>(&root)
-        .and_then(|declared| {
-            let (fields, required) = gathered(&declared, &root)?;
-            let properties = iter::chain(merged(&fields)?, [(HANDLE.to_owned(), handle.clone())]).collect::<JsonObject>();
-            let parameters = properties.keys().cloned().collect_vec();
-            let exact = Declared {
-                properties: iter::chain(declared.properties.clone(), [(HANDLE.to_owned(), handle)]).collect(),
-                additional_properties: None,
-                unevaluated_properties: Some(false.into()),
-                ..declared.clone()
-            };
-            let advertised = Declared {
-                properties,
-                required: required.into_iter().collect(),
-                one_of: Vec::new(),
-                any_of: Vec::new(),
-                all_of: Vec::new(),
-                reference: None,
-                additional_properties: Some(false.into()),
-                unevaluated_properties: None,
-                ..declared
-            };
-            attr.input_schema = Arc::new(serde_path_to_error::deserialize(serde_path_to_error::serialize(&advertised, serde_json::value::Serializer)?)?);
-            Ok((parameters, serde_path_to_error::serialize(&exact, serde_json::value::Serializer)?))
-        })
-        .map_err(|source| McpError::Properties { tool: attr.name.clone(), source });
+    let declared = serde_path_to_error::deserialize::<_, Node>(&root).and_then(|node| {
+        let branches = branches(&node, &root)?;
+        let properties = iter::chain(flattened(&branches)?, [(HANDLE.to_owned(), handle.clone())]).collect::<JsonObject>();
+        let required = properties.keys().filter(|name| branches.iter().all(|branch| branch.required.contains(*name))).cloned().collect();
+        let parameters = properties.keys().cloned().collect_vec();
+        let advertised = Node { properties, required, additional_properties: Some(false.into()), rest: node.rest.clone(), ..Node::default() };
+        let exact = Node { properties: iter::chain(node.properties.clone(), [(HANDLE.to_owned(), handle)]).collect(), additional_properties: None, unevaluated_properties: Some(false.into()), ..node };
+        attr.input_schema = Arc::new(serde_path_to_error::deserialize(serde_path_to_error::serialize(&advertised, serde_json::value::Serializer)?)?);
+        Ok((parameters, serde_path_to_error::serialize(&exact, serde_json::value::Serializer)?))
+    });
+    let declared = declared.map_err(|source| McpError::Properties { tool: attr.name.clone(), source });
     let compiled = declared.and_then(|(parameters, exact)| validator_for(&exact).map(|validator| (parameters, validator)).map_err(|source| McpError::Schema { tool: attr.name.clone(), source }));
     let named = validate_and_warn_tool_name(&attr.name).ok_or_else(|| McpError::ToolName { tool: attr.name.clone() });
     Validated::from(compiled).map2(Validated::from(named), |(parameters, validator), ()| {
@@ -326,41 +314,6 @@ where A: Send + Sync + 'static {
         });
         (routed.attr.name.clone(), routed)
     })
-}
-
-fn merged(fields: &[Field]) -> Result<JsonObject, Undecoded> {
-    let tagged = fields.iter().filter(|field| matches!(field.role, Role::Tag)).filter_map(|field| Some((field.name.as_str(), field.schema.constant.clone()?)));
-    let tagged = tagged.into_grouping_map().collect::<BTreeSet<_>>();
-    let merged = fields.iter().map(|field| &field.name).unique().map(|name| {
-        let held = fields.iter().filter(|field| &field.name == name).collect_vec();
-        let schema = if held.iter().all(|field| matches!(field.role, Role::Tag)) {
-            let one_of = held.iter().map(|field| Described { description: field.lead.clone(), constant: field.schema.constant.clone(), rest: JsonObject::new() }).collect();
-            serde_path_to_error::serialize(&Tagged { kind: "string", one_of }, serde_json::value::Serializer)?
-        } else {
-            let narrowed = held.iter().flat_map(|field| &field.tags).into_grouping_map_by(|(key, _)| key.as_str()).fold(BTreeSet::new(), |mut values, _, (_, value)| {
-                values.insert(value.clone());
-                values
-            });
-            let narrowed = narrowed.into_iter().filter(|(key, values)| tagged.get(key) != Some(values)).map(|(key, values)| format!("{key} {}", values.iter().join(", ")));
-            let required = held.iter().all(|field| field.required && matches!(field.role, Role::Member)) && held.iter().any(|field| !field.tags.is_empty());
-            let required = required.then(|| "required".to_owned());
-            let alternatives = held.iter().find_map(|field| match &field.role {
-                Role::Alternative(names) => Some(format!("one of {}", names.join(", "))),
-                Role::Member | Role::Tag => None,
-            });
-            let stated = narrowed.chain(required).chain(alternatives).collect_vec();
-            let schemas = held.iter().map(|field| {
-                let description = iter::chain((!stated.is_empty()).then(|| stated.join("; ")), field.schema.description.clone().or_else(|| field.lead.clone())).join(": ");
-                serde_path_to_error::serialize(&Described { description: (!description.is_empty()).then_some(description), ..field.schema.clone() }, serde_json::value::Serializer)
-            });
-            match <[Value; 1]>::try_from(schemas.process_results(|schemas| schemas.unique().collect_vec())?) {
-                Ok([only]) => only,
-                Err(any_of) => serde_path_to_error::serialize(&Alternatives { any_of }, serde_json::value::Serializer)?,
-            }
-        };
-        Ok((name.clone(), schema))
-    });
-    merged.collect()
 }
 
 pub(super) async fn call<A>(server: &Router<A>, mut request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData>

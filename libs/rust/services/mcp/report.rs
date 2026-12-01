@@ -4,24 +4,21 @@ use std::borrow::Cow;
 use itertools::Itertools as _;
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
-use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock, JsonObject};
+use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock};
 use serde::Serialize;
 use serde_json::Value;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, derive_more::Display)]
-#[display("{tool} {}", Value::Object(given.clone()))]
+#[display("{tool} {given}")]
 pub struct Call {
     pub tool: Cow<'static, str>,
-    pub given: JsonObject,
+    pub given: Value,
 }
 
 impl Call {
-    pub fn new(tool: impl Into<Cow<'static, str>>, given: &impl Serialize) -> Result<Self, serde_path_to_error::Error<serde_json::Error>> {
-        let encoded = serde_path_to_error::serialize(given, serde_json::value::Serializer)?;
-        serde_path_to_error::deserialize(encoded).map(|object| Self { tool: tool.into(), given: object })
-    }
+    pub fn new(tool: impl Into<Cow<'static, str>>, given: &impl Serialize) -> Result<Self, serde_json::Error> { serde_json::to_value(given).map(|given| Self { tool: tool.into(), given }) }
 }
 
 #[derive(Debug, Default)]
