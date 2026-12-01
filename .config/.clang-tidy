@@ -192,11 +192,14 @@ CustomChecks:
       Diagnostic:
           - BindName: function
             Message: 'Leading return type on a C++ function, declare `auto <name>(<parameters>) -> <type>`'
+    # A pointer directly followed by an integer count is a C span its function turns into one view
     - Name: nullable-pointer
       Query: |
           let pointer qualType(hasCanonicalType(pointerType()), unless(qualType(typedefType(hasDeclaration(typedefNameDecl(anyOf(isImplicit(), isExpansionInSystemHeader())))))))
           let signature functionDecl(unless(isExternC()), unless(isMain()), unless(isImplicit()), unless(isDeleted()), unless(isTemplateInstantiation()), unless(cxxMethodDecl(isOverride())))
-          match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda())))))).bind("parameter")
+          let count qualType(isInteger(), unless(qualType(booleanType())), unless(isAnyCharacter()))
+          let counted parmVarDecl(anyOf(allOf(isAtPosition(0), hasDeclContext(functionDecl(hasParameter(1, hasType(count))))), allOf(isAtPosition(1), hasDeclContext(functionDecl(hasParameter(2, hasType(count))))), allOf(isAtPosition(2), hasDeclContext(functionDecl(hasParameter(3, hasType(count))))), allOf(isAtPosition(3), hasDeclContext(functionDecl(hasParameter(4, hasType(count))))), allOf(isAtPosition(4), hasDeclContext(functionDecl(hasParameter(5, hasType(count))))), allOf(isAtPosition(5), hasDeclContext(functionDecl(hasParameter(6, hasType(count))))), allOf(isAtPosition(6), hasDeclContext(functionDecl(hasParameter(7, hasType(count))))), allOf(isAtPosition(7), hasDeclContext(functionDecl(hasParameter(8, hasType(count))))), allOf(isAtPosition(8), hasDeclContext(functionDecl(hasParameter(9, hasType(count))))), allOf(isAtPosition(9), hasDeclContext(functionDecl(hasParameter(10, hasType(count))))), allOf(isAtPosition(10), hasDeclContext(functionDecl(hasParameter(11, hasType(count))))), allOf(isAtPosition(11), hasDeclContext(functionDecl(hasParameter(12, hasType(count))))), allOf(isAtPosition(12), hasDeclContext(functionDecl(hasParameter(13, hasType(count))))), allOf(isAtPosition(13), hasDeclContext(functionDecl(hasParameter(14, hasType(count))))), allOf(isAtPosition(14), hasDeclContext(functionDecl(hasParameter(15, hasType(count))))), allOf(isAtPosition(15), hasDeclContext(functionDecl(hasParameter(16, hasType(count)))))))
+          match parmVarDecl(hasType(qualType(anyOf(pointer, references(pointer)))), hasDeclContext(functionDecl(signature, unless(cxxMethodDecl(ofClass(isLambda()))))), unless(counted)).bind("parameter")
           match functionDecl(signature, returns(pointer)).bind("return")
       Diagnostic:
           - BindName: parameter
