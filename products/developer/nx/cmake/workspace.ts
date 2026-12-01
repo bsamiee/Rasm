@@ -139,13 +139,13 @@ const evaluate = (macros: (text: string) => string) => {
             (held) => held.search(MACRO) === -1,
             () => text,
         );
-    const evaluated = (condition: Condition): Result.Result<boolean, string> =>
+    const decide = (condition: Condition): Result.Result<boolean, string> =>
         Match.value(condition).pipe(
             Match.when(Match.boolean, (value) => Result.succeed(value)),
             Match.discriminatorsExhaustive('type')({
                 const: ({ value }) => Result.succeed(value),
                 equals: ({ lhs, rhs }) => Result.map(Result.all([expandOrFail(lhs), expandOrFail(rhs)]), ([left, right]) => left === right),
-                notEquals: ({ lhs, rhs }) => Result.map(evaluated({ type: 'equals', lhs, rhs }), Boolean.not),
+                notEquals: ({ lhs, rhs }) => Result.map(decide({ type: 'equals', lhs, rhs }), Boolean.not),
                 inList: ({ string, list }) =>
                     Result.flatMap(expandOrFail(string), (wanted) =>
                         shortCircuit(
@@ -153,7 +153,7 @@ const evaluate = (macros: (text: string) => string) => {
                             list.values().map((item) => Result.map(expandOrFail(item), Equal.equals(wanted))),
                         ),
                     ),
-                notInList: ({ string, list }) => Result.map(evaluated({ type: 'inList', string, list }), Boolean.not),
+                notInList: ({ string, list }) => Result.map(decide({ type: 'inList', string, list }), Boolean.not),
                 matches: ({ string, regex }) =>
                     Result.flatMap(Result.all([expandOrFail(string), expandOrFail(regex)]), ([searched, pattern]) =>
                         compile(pattern).pipe(
@@ -161,20 +161,20 @@ const evaluate = (macros: (text: string) => string) => {
                             Result.map((compiled) => compiled.test(searched)),
                         ),
                     ),
-                notMatches: ({ string, regex }) => Result.map(evaluated({ type: 'matches', string, regex }), Boolean.not),
-                anyOf: ({ conditions }) => shortCircuit(true, conditions.values().map(evaluated)),
-                allOf: ({ conditions }) => shortCircuit(false, conditions.values().map(evaluated)),
-                not: ({ condition: inverted }) => Result.map(evaluated(inverted), Boolean.not),
+                notMatches: ({ string, regex }) => Result.map(decide({ type: 'matches', string, regex }), Boolean.not),
+                anyOf: ({ conditions }) => shortCircuit(true, conditions.values().map(decide)),
+                allOf: ({ conditions }) => shortCircuit(false, conditions.values().map(decide)),
+                not: ({ condition: inverted }) => Result.map(decide(inverted), Boolean.not),
             }),
         );
-    return evaluated;
+    return decide;
 };
 
 const step = (steps: Presets['workflowPresets'][number]['steps'], kind: string) => steps.find((each) => each.type === kind)?.name;
 
-const rooted = (at: string) => isAbsolute(at) || at.search(MACRO) === 0;
+const isRooted = (at: string) => isAbsolute(at) || at.search(MACRO) === 0;
 
-const contained = (at: string) => at.search(MACRO) === -1 && !isAbsolute(at) && inside('.')(at);
+const isContained = (at: string) => at.search(MACRO) === -1 && !isAbsolute(at) && inside('.')(at);
 
 const graph = <N>(nodes: readonly N[], key: (node: N) => string, successors: (node: N) => readonly string[]) => {
     const indexes = new Map(nodes.map((node, index) => [key(node), index] as const));
@@ -185,7 +185,7 @@ const graph = <N>(nodes: readonly N[], key: (node: N) => string, successors: (no
     });
 };
 
-const appended = ({ name, args }: ReturnType<typeof parse>[number]) =>
+const readHashed = ({ name, args }: ReturnType<typeof parse>[number]) =>
     Match.value({ name, first: args[0]?.value, second: args[1]?.value }).pipe(
         Match.when({ name: 'set', first: HASHED }, () => args.slice(1)),
         Match.when({ name: 'list', first: 'APPEND', second: HASHED }, () => args.slice(2)),
@@ -193,10 +193,10 @@ const appended = ({ name, args }: ReturnType<typeof parse>[number]) =>
     );
 
 const readScript = (file: string) => {
-    const expanded = expand({ CMAKE_CURRENT_LIST_DIR: posix.dirname(file) }, {});
+    const expandHere = expand({ CMAKE_CURRENT_LIST_DIR: posix.dirname(file) }, {});
     const resolve = ({ value }: { readonly value: string }) => {
-        const at = expanded(value).replaceAll(ENVIRONMENT, '$$env{$<name>}');
-        return REFERENCE.test(at) ? [] : [rooted(at) ? at : posix.normalize(at)];
+        const at = expandHere(value).replaceAll(ENVIRONMENT, '$$env{$<name>}');
+        return REFERENCE.test(at) ? [] : [isRooted(at) ? at : posix.normalize(at)];
     };
     return (text: string) => {
         const commands = parse(text);
@@ -206,12 +206,12 @@ const readScript = (file: string) => {
                 .filter(({ name }) => name === 'include')
                 .flatMap(({ args }) => Array.take(args, 1))
                 .flatMap(resolve),
-            hashed: commands.flatMap(appended).flatMap(resolve),
+            hashed: commands.flatMap(readHashed).flatMap(resolve),
         };
     };
 };
 
-const readsFrom = (scripts: readonly ReturnType<ReturnType<typeof readScript>>[]) => {
+const followIncludes = (scripts: readonly ReturnType<ReturnType<typeof readScript>>[]) => {
     const indexes = new Map(scripts.map(({ file }, at) => [file, at] as const));
     const including = graph(
         scripts,
@@ -224,11 +224,11 @@ const readsFrom = (scripts: readonly ReturnType<ReturnType<typeof readScript>>[]
     };
 };
 
-const overlayFolders =
+const resolveOverlays =
     (file: string) =>
     ({ 'overlay-triplets': stated = [], 'vcpkg-configuration': embedded }: typeof Registry.Type) => ({
         folder: posix.dirname(file),
-        folders: [...stated, ...(embedded?.['overlay-triplets'] ?? [])].map((at) => (rooted(at) ? at : posix.normalize(posix.join(posix.dirname(file), at)))),
+        folders: [...stated, ...(embedded?.['overlay-triplets'] ?? [])].map((at) => (isRooted(at) ? at : posix.normalize(posix.join(posix.dirname(file), at)))),
     });
 
 const findTriplet = (searched: readonly string[], matched: ReadonlySet<string>) => (triplet: string) => Array.findFirst(searched, (folder) => Option.liftPredicate(posix.join(folder, `${triplet}.cmake`), (at) => matched.has(at)));
@@ -238,12 +238,12 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
     const root = posix.dirname(presets);
     const source = join(workspaceRoot, root);
     const { vendor, configurePresets, packagePresets: packages, workflowPresets } = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, presets)), Schema.decodeEffect(Presets));
-    const sourced = (at: string, system: typeof HOST = HOST) => ({ sourceDir: at, sourceParentDir: `${at}/..`, sourceDirName: basename(source), fileDir: at, dollar: '$', ...system });
-    const located = (macros: (at: string) => (text: string) => string) => (stated: string) => {
+    const defineMacros = (at: string, system: typeof HOST = HOST) => ({ sourceDir: at, sourceParentDir: `${at}/..`, sourceDirName: basename(source), fileDir: at, dollar: '$', ...system });
+    const locateWith = (macros: (at: string) => (text: string) => string) => (stated: string) => {
         const at = macros('.')(stated);
-        return rooted(at) ? at : posix.join(root, normalizePath(at));
+        return isRooted(at) ? at : posix.join(root, normalizePath(at));
     };
-    const vendored = Record.map(vendor?.[VENDOR]?.inputs ?? {}, (stated) => stated.map(located((at) => expand(sourced(at), {}))));
+    const vendored = Record.map(vendor?.[VENDOR]?.inputs ?? {}, (stated) => stated.map(locateWith((at) => expand(defineMacros(at), {}))));
     const byName = new Map(configurePresets.map((preset) => [preset.name, preset] as const));
     const orphaned = Array.findFirst(configurePresets, ({ name, inherits = [] }) =>
         Option.map(
@@ -265,7 +265,7 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
     const overlays = Map.groupBy(
         yield* Effect.forEach(
             inputs.filter((file) => REGISTRIES.has(posix.basename(file))),
-            (file) => Effect.map(Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), Schema.decodeEffect(Registry)), overlayFolders(file)),
+            (file) => Effect.map(Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), Schema.decodeEffect(Registry)), resolveOverlays(file)),
             { concurrency: 'unbounded' },
         ),
         ({ folder }) => folder,
@@ -275,7 +275,7 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
         (file) => Effect.map(fs.readFileString(join(workspaceRoot, file)), readScript(file)),
         { concurrency: 'unbounded' },
     );
-    const reads = readsFrom(scripts);
+    const follow = followIncludes(scripts);
     const workflows = yield* Effect.filterMapEffect(
         workflowPresets,
         Effect.fnUntraced(function* ({ name, steps }) {
@@ -283,8 +283,8 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
             const chain = yield* Effect.mapError(Effect.fromNullishOr(chains.get(configure)), () => new Cause.UnknownError(configure, `${presets} lists workflow preset ${name} configuring through ${configure}, a configure preset it does not define, which cmake refuses`));
             const environment = Record.filter(INHERITED.combineAll(chain.map((preset) => preset.environment ?? {})), Predicate.isString);
             const variables = INHERITED.combineAll(chain.map(({ cacheVariables = {} }) => cacheVariables));
-            const macros = (at: string, system: typeof HOST = HOST) => expand({ ...sourced(at, system), presetName: configure, configurePresetName: configure, ...Record.getSomes({ generator: Array.findFirst(chain, (preset) => Option.fromUndefinedOr(preset.generator)) }) }, environment);
-            const locate = located(macros);
+            const macros = (at: string, system: typeof HOST = HOST) => expand({ ...defineMacros(at, system), presetName: configure, configurePresetName: configure, ...Record.getSomes({ generator: Array.findFirst(chain, (preset) => Option.fromUndefinedOr(preset.generator)) }) }, environment);
+            const locate = locateWith(macros);
             const tree = locate(
                 Option.getOrElse(
                     Array.findFirst(chain, ({ binaryDir }) => Option.fromUndefinedOr(binaryDir)),
@@ -314,7 +314,7 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
                         after: Option.getOrUndefined(Array.findFirst(steps, (each, at) => (each.type === 'test' ? Option.fromUndefinedOr(step(steps.slice(at + 1), 'build')) : Option.none()))),
                         tree,
                         toolchain: Option.getOrUndefined(toolchain),
-                        reads: reads([...Option.toArray(toolchain), ...triplets]),
+                        reads: follow([...Option.toArray(toolchain), ...triplets]),
                         tidy: Record.collect(
                             Record.filterMap(variables, (stated, variable) => (TIDY.test(variable) && stated !== null && stated !== '' ? Result.succeed(stated) : Result.failVoid)),
                             (variable, launcher) => ({ variable, launcher: macros(WORKING)(launcher) }),
@@ -360,9 +360,9 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
     );
     const read = Map.groupBy(
         attributed.flatMap(({ file, folder, args, from }) => {
-            const expanded = expand({ CMAKE_SOURCE_DIR: root, CMAKE_CURRENT_SOURCE_DIR: folder, CMAKE_CURRENT_LIST_DIR: folder, PROJECT_SOURCE_DIR: owner(folder) }, {});
+            const expandHere = expand({ CMAKE_SOURCE_DIR: root, CMAKE_CURRENT_SOURCE_DIR: folder, CMAKE_CURRENT_LIST_DIR: folder, PROJECT_SOURCE_DIR: owner(folder) }, {});
             return args
-                .flatMap(({ value }) => Option.toArray(Option.liftPredicate(expanded(value), (at) => at !== value && at.search(MACRO) === -1)))
+                .flatMap(({ value }) => Option.toArray(Option.liftPredicate(expandHere(value), (at) => at !== value && at.search(MACRO) === -1)))
                 .map((at) => owner(posix.normalize(at)))
                 .filter((to) => to !== from && to !== root)
                 .map((to) => ({ from, root: to, file }));
@@ -406,4 +406,4 @@ const readTree = Effect.fnUntraced(function* (workspaceRoot: string, presets: st
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { contained, findVersion, MACRO, MANIFEST, PRESETS, readTree, REGISTRY, rooted, type Tree, WORKING, type Workflow, writeVersion };
+export { findVersion, isContained, isRooted, MACRO, MANIFEST, PRESETS, readTree, REGISTRY, type Tree, WORKING, type Workflow, writeVersion };
