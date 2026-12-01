@@ -33,11 +33,12 @@ public sealed record DefinitionGraph {
 
     // --- [ORDER]
 
-    public Seq<Guid> Removable(HashSet<Guid> stale) =>
+    public Seq<Guid> Removable(HashSet<Guid> stale, HashSet<Guid> rewritten) =>
         Components switch {
             var components => toSeq(components.SourceFirstBidirectionalTopologicalSort(TopologicalSortDirection.Backward)).Fold(
                 (Components: HashSet<AdjacencyGraph<Guid, SEquatableEdge<Guid>>>(), Vertices: Seq<Guid>()), (removable, component) =>
-                    component.Vertices.All(id => stale.Contains(id) && !Placements.ContainsKey(id)) && components.OutEdges(component).All(edge => removable.Components.Contains(edge.Target))
+                    component.Vertices.All(id => stale.Contains(id) && !Placements.ContainsKey(id))
+                    && components.OutEdges(component).All(edge => removable.Components.Contains(edge.Target) || edge.Target.Vertices.All(rewritten.Contains))
                         ? (removable.Components.Add(component), removable.Vertices + toSeq(component.Vertices))
                         : removable).Vertices,
         };

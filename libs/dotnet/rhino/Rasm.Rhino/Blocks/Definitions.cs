@@ -4,7 +4,6 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
 using Rhino.FileIO;
-using PreviewKey = (uint Document, int Definition, System.Guid Mode, Rhino.Display.DefinedViewportProjection Projection, Rhino.Display.IsometricCamera Camera, bool Decorations, System.Drawing.Size Pixels);
 
 namespace Rasm.Rhino.Blocks;
 
@@ -46,7 +45,9 @@ public static class Definitions {
 
     private static readonly Ref<bool> Watching = Ref(value: false);
 
-    private static readonly Ref<HashMap<PreviewKey, Bitmap>> Previews = Ref(HashMap<PreviewKey, Bitmap>());
+    private static readonly Ref<HashMap<PreviewKey, Owned<Bitmap>>> Previews = Ref(HashMap<PreviewKey, Owned<Bitmap>>());
+
+    private sealed record PreviewKey(uint Document, int Definition, Guid Mode, DefinedViewportProjection Projection, IsometricCamera Camera, bool Decorations, Size Pixels);
 
     // --- [FACTS]
 
@@ -89,46 +90,27 @@ public static class Definitions {
         // --- [PREVIEW]
 
         public IO<Bitmap> Preview(RhinoDoc doc, Guid displayMode, DefinedViewportProjection projection, IsometricCamera camera, bool decorations, Size pixels) =>
-            (doc.RuntimeSerialNumber, definition.Index, displayMode, projection, camera, decorations, pixels) switch {
+            new PreviewKey(doc.RuntimeSerialNumber, definition.Index, displayMode, projection, camera, decorations, pixels) switch {
                 var key =>
                     from watched in Watched
                     from cached in IO.lift(() => Previews.Value.Find(key))
-                    from bitmap in cached.Match(
-                        Some: IO.pure,
-                        None:
-                            from fresh in IO.lift(() => Conversions.Required(definition.CreatePreviewBitmap(displayMode, projection, camera, decorations, pixels, applyDpiScaling: true)))
-                            from stored in atomicIO(() => Previews.Value.Find(key).Match(
-                                Some: held => (Kept: held, Spare: Some(fresh)),
-                                None: () => {
-                                    Previews.Value = Previews.Value.Add(key, fresh);
-                                    return (Kept: fresh, Spare: Option<Bitmap>.None);
-                                }))
-                            from spared in IO.lift(() => stored.Spare.Iter(static spare => spare.Dispose()))
-                            select stored.Kept)
-                    select bitmap,
+                    from held in cached.Match(
+                        Some: static owned => IO.pure(owned.Value),
+                        None: () => Products.Replace(Previews, key, use(Products.Of(() => definition.CreatePreviewBitmap(displayMode, projection, camera, decorations, pixels, applyDpiScaling: true)))).Scoped())
+                    from copy in Products.Of(() => held.Clone() as Bitmap)
+                    select copy,
             };
     }
 
     private static IO<Unit> Watched =>
-        atomicIO(static () => {
-            bool watching = Watching.Value;
-            Watching.Value = true;
-            return watching;
-        }).Bind(static watching => unless(watching,
-            (Products.Released(static () => {
-                atomic(static () => Watching.Value = false);
-                Evicted(static _ => true);
-            })
+        Watching.Exchange(static _ => true).Bind(static watching => unless(watching,
+            (Products.Released(Watching.Exchange(static _ => false).Bind(static _ => Evicted(static _ => true)))
              >> Subscriptions.Inline<DocumentEventArgs>(static h => RhinoDoc.CloseDocument += h, static h => RhinoDoc.CloseDocument -= h)
-                 .Attach(static args => IO.lift(() => Evicted(key => key.Document == args.DocumentSerialNumber)))
+                 .Attach(static args => Evicted(key => key.Document == args.DocumentSerialNumber))
              >> Subscriptions.Inline<InstanceDefinitionTableEventArgs>(static h => RhinoDoc.InstanceDefinitionTableEvent += h, static h => RhinoDoc.InstanceDefinitionTableEvent -= h)
-                 .Attach(static args => IO.lift(() => Evicted(key => key.Document == args.Document.RuntimeSerialNumber && key.Definition == args.InstanceDefinitionIndex))))
+                 .Attach(static args => Evicted(key => key.Document == args.Document.RuntimeSerialNumber && key.Definition == args.InstanceDefinitionIndex)))
             .Scoped()).As());
 
-    private static Unit Evicted(Func<PreviewKey, bool> stale) =>
-        atomic(() => {
-            HashMap<PreviewKey, Bitmap> removed = Previews.Value.Filter((key, _) => stale(key));
-            Previews.Value = Previews.Value.RemoveRange(removed.Keys);
-            return removed;
-        }).Values.Iter(static bitmap => bitmap.Dispose());
+    private static IO<Unit> Evicted(Func<PreviewKey, bool> stale) =>
+        IO.lift(() => toSeq(Previews.Value.Keys).Filter(stale).Strict()).Bind(static keys => Products.Each(keys.Map(static key => Products.Clear(Previews, key)))).Map(unit);
 }

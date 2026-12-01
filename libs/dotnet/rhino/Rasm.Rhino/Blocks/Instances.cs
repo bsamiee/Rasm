@@ -16,6 +16,8 @@ public abstract partial record PieceVisibility {
     public sealed record InViewport(ViewportTarget Viewport) : PieceVisibility;
 }
 
+public sealed record ExplodedPiece(RhinoObject Piece, ObjectAttributes Attributes, Transform Xform);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Instances {
@@ -33,21 +35,22 @@ public static class Instances {
 
         // --- [EXPLODING]
 
-        public IO<TValue> Explode<TValue>(RhinoDoc doc, bool explodeNested, PieceVisibility visibility, Func<Seq<(RhinoObject Piece, ObjectAttributes Attributes, Transform Xform)>, IO<TValue>> body) =>
+        public IO<TValue> Explode<TValue>(RhinoDoc doc, bool explodeNested, PieceVisibility visibility, Func<Seq<ExplodedPiece>, IO<TValue>> body) =>
             from shown in visibility.Switch(
                 doc,
                 every: static (_, _) => IO.pure((SkipHidden: false, Viewport: Guid.Empty)),
                 shown: static (_, _) => IO.pure((SkipHidden: true, Viewport: Guid.Empty)),
                 inViewport: static (document, inViewport) => Viewports.With(document, inViewport.Viewport, static row => IO.pure((SkipHidden: true, Viewport: row.Viewport.Id))))
-            from value in (from answer in IO.lift(() => {
-                instance.Explode(shown.SkipHidden, shown.Viewport, explodeNested, out RhinoObject?[] objects, out ObjectAttributes[] attributes, out Transform[] xforms);
-                return (Objects: objects, Attributes: attributes, Xforms: xforms);
-            })
-                           from owned in Products.Many(() => answer.Attributes, required: false)
-                           from pieces in IO.lift(Products.Each(toSeq(answer.Objects.Zip(answer.Attributes, answer.Xforms)), static (row, index) =>
-                               Conversions.Required(row.First, index).Map(held => (Piece: held, Attributes: row.Second, Xform: row.Third))))
-                           from result in body(pieces)
-                           select result).Bracket()
+            from value in (
+                from answer in IO.lift(() => {
+                    instance.Explode(shown.SkipHidden, shown.Viewport, explodeNested, out RhinoObject?[] objects, out ObjectAttributes[] attributes, out Transform[] xforms);
+                    return (Objects: objects, Attributes: attributes, Xforms: xforms);
+                })
+                from owned in Products.Acquired(Products.Many(() => answer.Attributes, required: false))
+                from pieces in IO.lift(Products.Each(toSeq(answer.Objects.Zip(answer.Attributes, answer.Xforms)), static (row, index) =>
+                    Conversions.Required(row.First, index).Map(held => new ExplodedPiece(held, row.Second, row.Third))))
+                from result in body(pieces)
+                select result).Bracket()
             select value;
 
         public IO<Seq<Guid>> AddExplodedPieces(RhinoDoc doc, bool explodeNested, PieceVisibility visibility, bool deleteInstance) =>
@@ -70,7 +73,7 @@ public static class Instances {
         IO.lift(() => Products.Each(xforms, (xform, index) =>
             Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition.Index, xform, attributes.ValueUnsafe(), history.ValueUnsafe(), reference)), index)));
 
-    private static IO<Guid> Added(RhinoDoc doc, (RhinoObject Piece, ObjectAttributes Attributes, Transform Xform) piece, int index) =>
+    private static IO<Guid> Added(RhinoDoc doc, ExplodedPiece piece, int index) =>
         piece.Piece is InstanceObject nested
             ? IO.lift(() =>
                 from definition in Conversions.Required(nested.InstanceDefinition, index)
