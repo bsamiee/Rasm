@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
+using Rasm.Imaging.Metal.Encoding;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
@@ -15,11 +16,11 @@ namespace Darkroom.Catalog;
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct FogLayer(
-    Matrix4x4 Frame, Vector4 Window, NoiseTerms Density, float Start, float Attenuation, float Cutoff, float Variation, uint Parallel, int Seed, uint Period, uint Stream);
+    Matrix4x4 Frame, Vector4 Window, NoiseTerms Density, float Start, float Attenuation, float Cutoff, float Variation, uint Parallel, HashSeed Seed);
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct StarfieldLayer(
-    Matrix4x4 Frame, NoiseTerms Stars, NoiseTerms Twinkle, NoiseTerms Nebula, Vector4 Star, Vector2 Cloud, int Seed, uint Period, uint Stream);
+    Matrix4x4 Frame, NoiseTerms Stars, NoiseTerms Twinkle, NoiseTerms Nebula, Vector4 Star, Vector2 Cloud, HashSeed Seed);
 
 internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, float Amount, Seq<RampStop> Colors, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<Fog> {
     private const uint Stream = 13u;
@@ -60,7 +61,7 @@ internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, flo
         select (PixelPass)new PixelPass.Kernel(
             new PixelKernel<FogLayer>(new FogLayer(
                 new Matrix4x4(FieldPlacement.Default.Frame(context.Extent)), window, density, (float)state.Start.Meters, (float)attenuation.Meters,
-                state.Cutoff.Map(static cutoff => (float)cutoff.Meters).IfNone(float.PositiveInfinity), state.Variation, parallel, state.Seed, 0u, Stream)),
+                state.Cutoff.Map(static cutoff => (float)cutoff.Meters).IfNone(float.PositiveInfinity), state.Variation, parallel, new HashSeed(state.Seed, 0u, Stream))),
             [table, depth], context.Extent);
 
     private static Fin<PixelPass> Veil(ColorRamp colors, PassContext context) =>
@@ -95,6 +96,6 @@ internal sealed record Starfield(
             new PixelKernel<StarfieldLayer>(new StarfieldLayer(
                 new Matrix4x4(state.Placement.Frame(context.Extent)), field, glint, nebula,
                 new Vector4(float.Exp2(state.StarExposure), state.StarScale / (float)state.StarRadius, state.Twinkle, state.TwinkleRate * time),
-                new Vector2(float.Exp2(state.NebulaExposure), state.NebulaDensity), state.Seed, 0u, Stream)),
+                new Vector2(float.Exp2(state.NebulaExposure), state.NebulaDensity), new HashSeed(state.Seed, 0u, Stream))),
             [table], context.Extent)));
 }

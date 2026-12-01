@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -60,49 +59,6 @@ internal sealed record GeneratedLayer(BlendingMode Mode, float Exposure) {
 
     public PixelPass Over(PixelPass input, PixelPass layer, float opacity = 1f) =>
         Mode.Composite(input, Exposure is 0f ? layer : new PixelPass.Point(layer, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(float.Exp2(Exposure))))), opacity, []);
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal readonly record struct NoiseTerms(Vector4 Source, Vector4 Octaves, Vector4 Shape, uint Basis, int Dimensions, uint Variant, uint Profile) {
-    public static NoiseTerms Of(NoiseSource source, float time) =>
-        Of(source.Basis, new Vector4(source.ScaleX, source.ScaleY, source.DriftX * time, source.DriftY * time), source.Evolution * time);
-
-    public static NoiseTerms Of(NoiseBasis basis) => Of(basis, new Vector4(1f, 1f, 0f, 0f), 0f);
-
-    private static NoiseTerms Of(NoiseBasis basis, Vector4 source, float lift) =>
-        basis.Switch(
-            new NoiseTerms(source, Vector4.Zero, new Vector4(0f, 0f, 0f, lift), KernelCodes.Code(basis), 0, 0u, 0u),
-            perlin: static (terms, perlin) => terms with {
-                Octaves = Spread(perlin.Octaves, perlin.Distortion),
-                Shape = new Vector4(perlin.Offset, perlin.Gain, 0f, terms.Shape.W),
-                Dimensions = perlin.Dimensions.Key,
-                Variant = KernelCodes.Ordinal(Fractal.Items, perlin.Fractal),
-            },
-            voronoi: static (terms, voronoi) => terms with {
-                Octaves = Spread(voronoi.Noise.Octaves, 0f),
-                Shape = new Vector4(voronoi.Noise.Exponent, voronoi.Noise.Randomness, voronoi.Noise.Smoothness, terms.Shape.W),
-                Dimensions = voronoi.Noise.Dimensions.Key,
-                Variant = KernelCodes.Ordinal(VoronoiFeature.Items, voronoi.Noise.Feature),
-            },
-            gabor: static (terms, gabor) => terms with {
-                Shape = new Vector4(gabor.Frequency, gabor.Anisotropy, (float)gabor.Orientation.Radians, terms.Shape.W),
-                Dimensions = gabor.Dimensions.Key,
-            },
-            magic: static (terms, magic) => terms with {
-                Shape = new Vector4(magic.Noise.Distortion, 0f, 0f, terms.Shape.W),
-                Dimensions = NoiseDimensions.Three.Key,
-                Variant = (uint)magic.Noise.Depth,
-            },
-            wave: static (terms, wave) => terms with {
-                Octaves = Spread(wave.Octaves, wave.Distortion),
-                Shape = new Vector4((float)wave.Phase.Radians, wave.DetailScale, 0f, terms.Shape.W),
-                Dimensions = wave.Dimensions.Key,
-                Variant = KernelCodes.Ordinal(WaveForm.Items, wave.Form),
-                Profile = KernelCodes.Ordinal(WaveProfile.Items, wave.Profile),
-            },
-            white: static (terms, white) => terms with { Dimensions = white.Dimensions.Key });
-
-    private static Vector4 Spread(Octaves octaves, float distortion) => new(octaves.Detail, octaves.Roughness, octaves.Lacunarity, distortion);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

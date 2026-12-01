@@ -14,7 +14,7 @@ namespace Darkroom.Catalog;
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct VideoSync(
-    float Interlace, float Jitter, float Wrinkle, float WrinkleBand, float Switching, float SwitchBand, float Crest, float Bounce, int Lines, int Seed, uint Period, uint Stream);
+    float Interlace, float Jitter, float Wrinkle, float WrinkleBand, float Switching, float SwitchBand, float Crest, float Bounce, int Lines, HashSeed Seed);
 
 [SmartEnum<string>]
 internal sealed partial class VideoStandard {
@@ -152,7 +152,7 @@ internal sealed record AnalogVideo(
         let sync = new PixelPass.Kernel(
             new PixelKernel<VideoSync>(new VideoSync(
                 Interlace * side, (float)Jitter.Pixels(context.Extent), Wrinkle * side, (float)WrinkleHeight.Pixels(context.Extent), HeadSwitch * side,
-                (float)HeadSwitchHeight.Pixels(context.Extent), (float)((1d - Fraction((double)WrinkleRate * Now(context))) * height), (float)Bounce.Pixels(context.Extent), Lines, Seed, Shot(context), Stream)),
+                (float)HeadSwitchHeight.Pixels(context.Extent), (float)((1d - Fraction((double)WrinkleRate * Now(context))) * height), (float)Bounce.Pixels(context.Extent), Lines, new HashSeed(Seed, Shot(context), Stream))),
             [table], context.Extent)
         select input.Through(new CoordinateMap.Composed(
             new CoordinateMap.Composed(

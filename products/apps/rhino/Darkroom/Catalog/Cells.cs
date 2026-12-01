@@ -18,7 +18,7 @@ internal readonly record struct CellMeans(int Columns, int Rows);
 internal readonly record struct MosaicCells(int Columns, int Rows);
 
 [StructLayout(LayoutKind.Sequential)]
-internal readonly record struct MosaicSites(float Pitch, float Exponent, float Randomness, int Seed, uint Period, uint Stream);
+internal readonly record struct MosaicSites(float Pitch, float Exponent, float Randomness, HashSeed Seed);
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct HalftonePlates(
@@ -28,7 +28,7 @@ internal readonly record struct HalftonePlates(
 internal readonly record struct GlyphRanks(int Glyphs);
 
 [StructLayout(LayoutKind.Sequential)]
-internal readonly record struct GlyphTiles(Vector4 Luminance, int Columns, int Rows, int Glyphs, uint Coloring, float Saturation, float Jitter, int Seed, uint Period, uint Stream);
+internal readonly record struct GlyphTiles(Vector4 Luminance, int Columns, int Rows, int Glyphs, uint Coloring, float Saturation, float Jitter, HashSeed Seed);
 
 [SmartEnum<string>]
 internal sealed partial class Separation {
@@ -46,7 +46,7 @@ internal sealed partial class MosaicCell {
     });
     public static readonly MosaicCell Cellular = new("cellular", static (state, input, context) => new PixelPass.Kernel(
         new PixelKernel<MosaicSites>(new MosaicSites(
-            (float)state.Size.Pixels(context.Extent), state.Exponent, state.Randomness, state.Seed, state.Hold.Period(state.Timing.At(context)), 4u)),
+            (float)state.Size.Pixels(context.Extent), state.Exponent, state.Randomness, new HashSeed(state.Seed, state.Hold.Period(state.Timing.At(context)), 4u))),
         [input], context.Extent));
 
     [UseDelegateFromConstructor]
@@ -134,8 +134,8 @@ internal sealed record GlyphCells(
             input,
             new PixelPass.Kernel(
                 new PixelKernel<GlyphTiles>(new GlyphTiles(
-                    new Vector4(context.Working.Luminance, 0f), (int)grid.Columns, (int)grid.Rows, count, KernelCodes.Ordinal(GlyphColoring.Items, state.Coloring), state.Saturation, state.Jitter, state.Seed,
-                    state.Hold.Period(state.Timing.At(context)), 5u)),
+                    new Vector4(context.Working.Luminance, 0f), (int)grid.Columns, (int)grid.Rows, count, KernelCodes.Ordinal(GlyphColoring.Items, state.Coloring), state.Saturation, state.Jitter,
+                    new HashSeed(state.Seed, state.Hold.Period(state.Timing.At(context)), 5u))),
                 [input, atlas, means, ranks, colors], context.Extent),
             1f, []);
 }

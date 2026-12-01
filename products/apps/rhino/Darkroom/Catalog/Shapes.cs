@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Darkroom.Chain;
+using Rasm.Imaging.Metal.Encoding;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using UnitsNet;
@@ -11,14 +12,15 @@ namespace Darkroom.Catalog;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [StructLayout(LayoutKind.Sequential)]
-internal readonly record struct ShapeShading(NoiseTerms Gate, Vector4 Bounds, uint Filled, uint Inverted, int Seed, uint Stream);
+internal readonly record struct ShapeShading(
+    NoiseTerms Gate, float Band, float OutlineOffset, float OutlineWidth, float Roughness, uint Filled, uint Inverted, HashSeed Seed);
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct ShapeLayer(Matrix4x4 Frame, ShapeShading Shading);
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct BoltPath(
-    float Length, float Thickness, float Displacement, float Reach, float Spread, float Taper, float Clock, int Depth, int Levels, int Forks, int Seed, uint Period, uint Stream);
+    float Length, float Thickness, float Displacement, float Reach, float Spread, float Taper, float Clock, int Depth, int Levels, int Forks, HashSeed Seed);
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct BoltLayer(Matrix4x4 Frame, ShapeShading Shading, int Levels, int Forks);
@@ -83,16 +85,16 @@ internal sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
 
     public static ShapeStyle Default { get; } = new(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d), Inverted: false) { Fill = new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d) };
 
-    public Fin<(ShapeShading Terms, PixelPass Colors)> Shading(PassContext context, int seed, uint stream) =>
+    public Fin<(ShapeShading Terms, PixelPass Colors)> Shading(PassContext context, HashSeed seed) =>
         from colors in RampLight.Table(RampLight.Lights(Outline.Cons(Fill.ToSeq()), context.Working), context)
         let gate = NoiseTerms.Of(Gate)
         let band = Feather.Map(feather => DistanceField.Band(feather, context.Extent)).IfNone(1f) / context.Extent.ShortSide
         select (new ShapeShading(
-            gate, new Vector4(band, OutlineOffset.Share, OutlineWidth.Share, Roughness.Share), Convert.ToUInt32(Fill.IsSome), Convert.ToUInt32(Inverted), seed, stream), colors);
+            gate, band, OutlineOffset.Share, OutlineWidth.Share, Roughness.Share, Convert.ToUInt32(Fill.IsSome), Convert.ToUInt32(Inverted), seed), colors);
 
     public Fin<PixelPass> Layer(DistanceField field, PassContext context, int seed) =>
         FieldPlacement.Default.Frame(context.Extent) switch {
-            var frame => Shading(context, seed, Shapes.Stream).Map(PixelPass (shading) => new PixelPass.Kernel(
+            var frame => Shading(context, new HashSeed(seed, 0u, Shapes.Stream)).Map(PixelPass (shading) => new PixelPass.Kernel(
                 new PixelKernel<ShapeLayer>(new ShapeLayer(new Matrix4x4(frame), shading.Terms)),
                 [new PixelPass.Generated(context.Extent, new ProceduralField.Distance(field, frame)), shading.Colors], context.Extent)),
         };
@@ -127,11 +129,12 @@ internal sealed record Lightning(
 
     public static Fin<Option<PixelPass>> Pass(Lightning state, PixelPass input, PassContext context) =>
         from extent in PixelExtent.Validated((1 << Levels) + 1, 1 + state.Branches)
-        from shading in state.Style.Shading(context, state.Seed, Stream)
+        let seed = new HashSeed(state.Seed, 0u, Stream)
+        from shading in state.Style.Shading(context, seed)
         let path = new PixelPass.Kernel(
             new PixelKernel<BoltPath>(new BoltPath(
                 state.Length, state.Thickness, state.Displacement, state.Reach, (float)state.Spread.Radians, state.Taper,
-                2f * state.Speed * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds, state.Depth, Levels, Forks, state.Seed, 0u, Stream)),
+                2f * state.Speed * (float)state.Hold.Held(state.Timing.At(context)).TotalSeconds, state.Depth, Levels, Forks, seed)),
             [], extent)
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
             new PixelKernel<BoltLayer>(new BoltLayer(new Matrix4x4(state.Placement.Frame(context.Extent)), shading.Terms, Levels, Forks)), [path, shading.Colors], context.Extent)));

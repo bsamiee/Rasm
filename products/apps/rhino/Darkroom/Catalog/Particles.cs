@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Metal.Encoding;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using UnitsNet;
@@ -15,8 +16,8 @@ internal readonly record struct CellTerms(float Spacing, float Density, float Si
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct ParticleTerms(
-    NoiseTerms Wind, NoiseTerms Glint, Vector4 Motion, Vector4 Depths, Vector4 Optics, Vector4 Sway, Vector4 Iris, CellTerms Cells, float Circumradius, float TwinkleRate, int Blades, int Layers, int Band,
-    uint Covering, int Seed, uint Period, uint Stream);
+    NoiseTerms Wind, NoiseTerms Glint, Vector4 Motion, Vector4 Depths, Vector4 Optics, Vector4 Sway, CellTerms Cells, IrisTerms Iris, float TwinkleRate, int Layers, int Band,
+    uint Covering, HashSeed Seed);
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct MoteField(ParticleTerms Terms);
@@ -129,8 +130,7 @@ internal sealed record ParticleField(
     private ParticleTerms Terms(PassContext context) =>
         new(NoiseTerms.Of(Basis), NoiseTerms.Of(NoiseBasis.Perlin.Plain with { Dimensions = NoiseDimensions.Four }), new Vector4(Velocity, (float)Timing.At(context).TotalSeconds, (float)Shutter.TotalSeconds), new Vector4(Depth, DepthVariation, (float)Focal, Incandescence),
             new Vector4(Defocus.Share, Radiance.Map(static exposure => float.Exp2(exposure)).IfNone(0f), Fade, Fringe), new Vector4(Turbulence.Share, Eddy, Evolution, Twinkle),
-            new Vector4((float)Aperture.Rotation, (float)Aperture.Roundness, (float)Aperture.Obstruction, (float)Aperture.Squeeze), Cells.Terms, (float)Aperture.Circumradius, TwinkleRate,
-            Aperture.Blades, Layers, Band, Convert.ToUInt32(Covering), Seed, 0u, Stream);
+            Cells.Terms, IrisTerms.Of(Aperture), TwinkleRate, Layers, Band, Convert.ToUInt32(Covering), new HashSeed(Seed, 0u, Stream));
 
     private (Vector4 Cells, Vector4 Rise) Lattice(int layer, PassContext context) {
         (double side, double time, double spread) = (context.Extent.ShortSide, (float)Timing.At(context).TotalSeconds, DepthVariation / 2d / Layers);

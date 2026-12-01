@@ -10,7 +10,7 @@ namespace Darkroom.Catalog;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [StructLayout(LayoutKind.Sequential)]
-internal readonly record struct MarkTerms(float Likelihood, float White, uint Period);
+internal readonly record struct MarkTerms(float Likelihood, float White, HashSeed Seed);
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct SpotTerms(MarkTerms Mark, CellTerms Cells);
@@ -18,21 +18,21 @@ internal readonly record struct SpotTerms(MarkTerms Mark, CellTerms Cells);
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct DamageMarks(
     SpotTerms Specks, SpotTerms Dirt, SpotTerms Blotches, MarkTerms Scratches, float ScratchCount, float ScratchWidth, float ScratchDrift, MarkTerms Hairs, float HairShare, float HairWidth,
-    float HairLength, float HairCurl, float HairDrift, float Detail, float Roughness, float Lacunarity, float Exponent, float Randomness, int Seed, uint Stream);
+    float HairLength, float HairCurl, float HairDrift, Octaves Octaves, float Exponent, float Randomness);
 
 [StructLayout(LayoutKind.Sequential)]
-internal readonly record struct FlickerGain(float Depth, float Position, float Detail, float Roughness, float Lacunarity, int Seed, uint Period, uint Stream);
+internal readonly record struct FlickerGain(float Depth, float Position, Octaves Octaves, HashSeed Seed);
 
 internal sealed record DamageMark(float Likelihood, Hold Hold, float White) {
     public static DamageMark Default { get; } = new(0f, Hold.Create(Duration.FromSeconds(6d / 24d)), 0f);
 
-    public MarkTerms Terms(Duration time) => new(Likelihood, White, Hold.Period(time));
+    public MarkTerms Terms(Duration time, int seed) => new(Likelihood, White, new HashSeed(seed, Hold.Period(time), 6u));
 }
 
 internal sealed record FilmSpots(DamageMark Mark, PointCells Cells) {
     public static FilmSpots Default { get; } = new(DamageMark.Default, new(ShortSideLength.Create(0.02f * ReferenceFrame.GreaterSide), 0.02f, 2f * 0.2f, 1f, 0f, 0.3f));
 
-    public SpotTerms Terms(Duration time) => new(Mark.Terms(time), Cells.Terms);
+    public SpotTerms Terms(Duration time, int seed) => new(Mark.Terms(time, seed), Cells.Terms);
 }
 
 internal sealed record FilmDamage(
@@ -56,13 +56,13 @@ internal sealed record FilmDamage(
     }
 
     private PixelPass Marked(PixelPass input, Duration time, PixelExtent extent) {
-        (float clock, float length, Octaves octaves, VoronoiNoise sites) =
-            ((float)time.TotalSeconds, (float)HairLength.Pixels(extent), NoiseBasis.Perlin.Default.Octaves, NoiseBasis.Voronoi.Default.Noise);
+        (float clock, float length, VoronoiNoise sites) = ((float)time.TotalSeconds, (float)HairLength.Pixels(extent), NoiseBasis.Voronoi.Default.Noise);
         return new PixelPass.Kernel(
             new PixelKernel<DamageMarks>(new DamageMarks(
-                Specks.Terms(time), Dirt.Terms(time), Blotches.Terms(time), Scratches.Terms(time), ScratchCount, (float)ScratchWidth.Pixels(extent), clock * ScratchRate, Hairs.Terms(time),
-                HairCount * length * length / ((float)extent.Width * extent.Height), (float)HairWidth.Pixels(extent), length, HairCurl, clock * HairRate, octaves.Detail, octaves.Roughness,
-                octaves.Lacunarity, sites.Exponent, sites.Randomness, Seed, 6u)),
+                Specks.Terms(time, Seed), Dirt.Terms(time, Seed), Blotches.Terms(time, Seed), Scratches.Terms(time, Seed), ScratchCount, (float)ScratchWidth.Pixels(extent), clock * ScratchRate,
+                Hairs.Terms(time, Seed),
+                HairCount * length * length / ((float)extent.Width * extent.Height), (float)HairWidth.Pixels(extent), length, HairCurl, clock * HairRate,
+                NoiseBasis.Perlin.Default.Octaves, sites.Exponent, sites.Randomness)),
             [input], extent);
     }
 
@@ -80,7 +80,6 @@ internal sealed record FilmFlicker(float Depth, float Rate, int Seed, Timing Tim
         state.Depth is 0f ? None
             : Some<PixelPass>(new PixelPass.Kernel(
                 new PixelKernel<FlickerGain>(new FlickerGain(
-                    state.Depth, (float)state.Timing.At(context).TotalSeconds * state.Rate, NoiseBasis.Perlin.Default.Octaves.Detail, NoiseBasis.Perlin.Default.Octaves.Roughness,
-                    NoiseBasis.Perlin.Default.Octaves.Lacunarity, state.Seed, 0u, 7u)),
+                    state.Depth, (float)state.Timing.At(context).TotalSeconds * state.Rate, NoiseBasis.Perlin.Default.Octaves, new HashSeed(state.Seed, 0u, 7u))),
                 [input], context.Extent));
 }

@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Metal.Encoding;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using UnitsNet;
@@ -23,8 +24,8 @@ internal readonly record struct AnchorTerms(Matrix4x4 WorldToView, Vector4 Windo
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct FlareTerms(
-    AnchorTerms Anchor, NoiseTerms Streaks, Matrix4x4 Frame, Vector4 Gains, Vector4 Starburst, Vector4 Ring, Vector4 Ghosts, Vector4 Iris, float HotspotSize, float HotspotBand, float BarLength,
-    float BarThickness, float BarAngle, float GhostGain, float GhostSoftness, float Circumradius, float Fringe, int Blades, int GhostCount, int Seed, uint Stream);
+    AnchorTerms Anchor, NoiseTerms Streaks, Matrix4x4 Frame, Vector4 Gains, Vector4 Starburst, Vector4 Ring, Vector4 Ghosts, IrisTerms Iris, float HotspotSize, float HotspotBand, float BarLength,
+    float BarThickness, float BarAngle, float GhostGain, float GhostSoftness, float Fringe, int GhostCount, HashSeed Draws, HashSeed Field);
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct FlareOcclusion(AnchorTerms Anchor, float Radius);
@@ -33,7 +34,7 @@ internal readonly record struct FlareOcclusion(AnchorTerms Anchor, float Radius)
 internal readonly record struct RayOcclusion(AnchorTerms Anchor);
 
 [StructLayout(LayoutKind.Sequential)]
-internal readonly record struct RayMarch(AnchorTerms Anchor, float Reach, float Jitter, float Gain, int Seed, uint Period, uint Stream);
+internal readonly record struct RayMarch(AnchorTerms Anchor, float Reach, float Jitter, float Gain, HashSeed Seed);
 
 [SmartEnum<string>]
 internal sealed partial class FlareAnchor {
@@ -126,8 +127,9 @@ internal sealed record LensFlare(
                 anchor, streaks, new Matrix4x4(FieldPlacement.Default.Frame(extent)), new Vector4(Gain(Hotspot), Gain(Starburst), Gain(Bar), Gain(Ring)),
                 new Vector4(StarburstLength, StarburstDensity / float.Tau, StarburstSharpness, shimmer), new Vector4(RingRadius, RingWidth, DistanceField.Band(RingSoftness, extent), RingMagnification),
                 new Vector4((float)GhostSize.Pixels(extent), GhostFirst, GhostLast, GhostVariation),
-                new Vector4((float)Aperture.Rotation, (float)Aperture.Roundness, (float)Aperture.Obstruction, (float)Aperture.Squeeze), HotspotSize, DistanceField.Band(HotspotSoftness, extent),
-                BarLength, (float)BarThickness.Pixels(extent), (float)BarAngle.Radians, Gain(Ghosts), GhostSoftness, (float)Aperture.Circumradius, Fringe, Aperture.Blades, GhostCount, Seed, Stream),
+                IrisTerms.Of(Aperture), HotspotSize, DistanceField.Band(HotspotSoftness, extent),
+                BarLength, (float)BarThickness.Pixels(extent), (float)BarAngle.Radians, Gain(Ghosts), GhostSoftness, Fringe, GhostCount,
+                new HashSeed(Seed, 1u, Stream), new HashSeed(Seed, 0u, Stream)),
         };
 
     private static float Gain(Option<float> exposure) => exposure.Map(static held => float.Exp2(held)).IfNone(0f);
@@ -153,7 +155,8 @@ internal sealed record LightRays(
     private PixelPass Marched(PixelPass light, PixelPass tint, AnchorTerms anchor, Option<PixelPass> depth, PassContext context) =>
         new PixelPass.Kernel(
             new PixelKernel<RayMarch>(new RayMarch(
-                anchor, float.Truncate(Size * context.Extent.ShortSide), Jitter, float.Exp2(Layer.Exposure), Seed, BitConverter.SingleToUInt32Bits((float)Timing.At(context).TotalSeconds), Stream)),
+                anchor, float.Truncate(Size * context.Extent.ShortSide), Jitter, float.Exp2(Layer.Exposure),
+                new HashSeed(Seed, BitConverter.SingleToUInt32Bits((float)Timing.At(context).TotalSeconds), Stream))),
             [depth.Match(
                 Some: guide => new PixelPass.Kernel(new PixelKernel<RayOcclusion>(new RayOcclusion(anchor)), [light, guide], context.Extent),
                 None: () => light), tint],

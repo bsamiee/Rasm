@@ -15,10 +15,10 @@ namespace Darkroom.Catalog;
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct GlitchOffsets(
-    Vector2 Block, Vector2 Shift, float Jitter, float Density, float Tear, float TearPeriod, uint Blocked, int Seed, uint Period, uint Stream);
+    Vector2 Block, Vector2 Shift, float Jitter, float Density, float Tear, float TearPeriod, uint Blocked, HashSeed Seed);
 
 [StructLayout(LayoutKind.Sequential)]
-internal readonly record struct GlitchCorruption(Vector2 Block, float Density, float Luma, float Chroma, int Seed, uint Period, uint Stream);
+internal readonly record struct GlitchCorruption(Vector2 Block, float Density, float Luma, float Chroma, HashSeed Seed);
 
 internal sealed record PixelSort(SortMetric Key, float Low, float High, SortDirection Direction) : IPixelStage<PixelSort> {
     public static PixelSort Default { get; } = new(SortMetric.Luma, 0f, 0.3f, SortDirection.Right);
@@ -102,7 +102,7 @@ internal sealed record Glitch(
     private PixelPass.Kernel Offsets(PassContext context) =>
         new(new PixelKernel<GlitchOffsets>(new GlitchOffsets(
                 Block(context.Extent), new Vector2((float)BlockShift.Pixels(context.Extent), (float)BlockLift.Pixels(context.Extent)), SplitJitter, BlockDensity, (float)Tear.Pixels(context.Extent),
-                (float)TearPeriod.Pixels(context.Extent), Convert.ToUInt32(Blocks), Seed, Hold.Period(Timing.At(context)), Stream)),
+                (float)TearPeriod.Pixels(context.Extent), Convert.ToUInt32(Blocks), new HashSeed(Seed, Hold.Period(Timing.At(context)), Stream))),
             [], context.Extent);
 
     private WarpSample Sample(PixelPass.Kernel plane, double share, Vector4 gains) =>
@@ -117,7 +117,7 @@ internal sealed record Glitch(
 
     private PixelPass.Kernel Corrupted(PixelPass signal, PassContext context) =>
         new(new PixelKernel<GlitchCorruption>(new GlitchCorruption(
-                Block(context.Extent), BlockDensity, LumaCorruption, ChromaCorruption, Seed, Hold.Period(Timing.At(context)), Stream)),
+                Block(context.Extent), BlockDensity, LumaCorruption, ChromaCorruption, new HashSeed(Seed, Hold.Period(Timing.At(context)), Stream))),
             [signal], context.Extent);
 
     private Vector2 Block(PixelExtent extent) => new((float)BlockWidth.Pixels(extent), (float)BlockHeight.Pixels(extent));

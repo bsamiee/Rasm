@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -10,9 +11,12 @@ namespace Rasm.Imaging.Procedural;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record HashSeed(int Seed, uint Period, uint Stream);
+[StructLayout(LayoutKind.Sequential)]
+public readonly record struct HashSeed(int Seed, uint Period, uint Stream);
 
-public sealed record Octaves(float Detail, float Roughness, float Lacunarity);
+[StructLayout(LayoutKind.Sequential)]
+[method: JsonConstructor]
+public readonly record struct Octaves(float Detail, float Roughness, float Lacunarity);
 
 [SmartEnum<int>]
 public sealed partial class NoiseDimensions {

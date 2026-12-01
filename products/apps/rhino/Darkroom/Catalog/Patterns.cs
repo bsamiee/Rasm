@@ -19,7 +19,7 @@ internal readonly record struct CornerColors(Vector2 Extent);
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct GridLayer(
-    Matrix4x4 Frame, float RowHeight, float BrickWidth, float Offset, int OffsetFrequency, float Squash, int SquashFrequency, float MortarSize, float Band, uint Pattern, int Seed, uint Period, uint Stream);
+    Matrix4x4 Frame, float RowHeight, float BrickWidth, float Offset, int OffsetFrequency, float Squash, int SquashFrequency, float MortarSize, float Band, uint Pattern, HashSeed Seed);
 
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct StripeBins(uint Profile);
@@ -88,7 +88,7 @@ internal sealed record Grid(
         select Some(state.Layer.Over(input, new PixelPass.Kernel(
             new PixelKernel<GridLayer>(new GridLayer(
                 new Matrix4x4(state.Placement.Frame(context.Extent)), lattice.RowHeight, lattice.BrickWidth, lattice.Offset, lattice.OffsetFrequency, lattice.Squash, lattice.SquashFrequency,
-                lattice.MortarSize, lattice.Band, KernelCodes.Ordinal(GridPattern.Items, state.Pattern), state.Seed, 0u, Stream)),
+                lattice.MortarSize, lattice.Band, KernelCodes.Ordinal(GridPattern.Items, state.Pattern), new HashSeed(state.Seed, 0u, Stream))),
             [colors], context.Extent)));
 }
 

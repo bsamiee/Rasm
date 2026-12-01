@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Darkroom.Chain;
 using MathNet.Numerics;
+using Rasm.Imaging.Metal.Encoding;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using UnitsNet;
@@ -13,7 +14,7 @@ namespace Darkroom.Catalog;
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct NoiseLayer(
     Matrix4x4 Frame, NoiseTerms Noise, NoiseTerms Warp, Vector4 Vortex, Vector2 Envelope, float WarpGain, float Extinction, int Arms, uint Swirled, uint Enveloped, uint Incandescent, uint Absorbing,
-    int Seed, uint Period, uint Stream);
+    HashSeed Seed);
 
 internal sealed record VortexField(int Arms, Angle Twist, ShortSideLength Radius, float Tunnel, float Spin) {
     public static VortexField Default { get; } = new(1, Angle.FromRadians(2.8d), ShortSideLength.Create(0.5f), 0.6f, 1f / float.Tau);
@@ -152,7 +153,7 @@ internal sealed record NoiseTexture(
             new PixelKernel<NoiseLayer>(new NoiseLayer(
                 new Matrix4x4(state.Placement.Frame(context.Extent)), noise, warp, new Vector4((float)vortex.Twist.Radians, vortex.Radius, vortex.Tunnel, vortex.Spin * time),
                 new Vector2(envelope.Width, envelope.Height), 2f * state.Warp, state.Extinction.IfNone(0f), vortex.Arms, Convert.ToUInt32(state.VortexShape.IsSome), Convert.ToUInt32(state.Envelope.IsSome),
-                Convert.ToUInt32(glow.IsSome), Convert.ToUInt32(state.Extinction.IsSome), state.Seed, 0u, Stream)),
+                Convert.ToUInt32(glow.IsSome), Convert.ToUInt32(state.Extinction.IsSome), new HashSeed(state.Seed, 0u, Stream))),
             [table], context.Extent)));
 
     private static NoiseBasis.Voronoi Cellular(Octaves octaves, VoronoiFeature feature, float exponent, float randomness, float smoothness) =>
