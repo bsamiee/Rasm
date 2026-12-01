@@ -49,19 +49,22 @@ Members of RhinoCommon and Grasshopper 2 read from their assemblies:
 
 Rhino runs plug-ins on its bundled .NET under the hardened runtime, and each route takes Rhino's `pid`:
 
-| [INDEX] | [READS]                                | [ROUTE]                                                                             |
-| :-----: | :------------------------------------- | :---------------------------------------------------------------------------------- |
-|  [01]   | Plug-in state                          | `run_csharp` reading its statics and RhinoCommon members                            |
-|  [02]   | Stack of each managed thread           | `dotnet-stack report -p <pid>`                                                      |
-|  [03]   | Stops, locals, expressions in plug-ins | `debugger` server, attached before the plug-in loads                                |
-|  [04]   | Stops, locals, steps in scripts        | RhinoCode script debugger below                                                     |
-|  [05]   | Runtime events                         | `dotnet-trace collect -p <pid> --duration <dd:hh:mm:ss> -o <file>`                  |
-|  [06]   | Heap, GC, and thread counts            | `dotnet-counters collect -p <pid> --format json --duration <dd:hh:mm:ss> -o <file>` |
-|  [07]   | Commands run and lines printed         | Command log below                                                                   |
+| [INDEX] | [READS]                                  | [ROUTE]                                                                             |
+| :-----: | :--------------------------------------- | :---------------------------------------------------------------------------------- |
+|  [01]   | Plug-in state                            | `run_csharp` reading its statics and RhinoCommon members                            |
+|  [02]   | Stack of each managed thread             | `dotnet-stack report -p <pid>`                                                      |
+|  [03]   | Stops, locals, expressions in plug-ins   | `debugger` server, `language` `dotnet`, attached before the plug-in loads           |
+|  [04]   | Stops, locals in a plug-in's native code | `debugger` server, `language` `cpp`, attached to a debuggable Rhino                 |
+|  [05]   | Stops, locals, steps in scripts          | RhinoCode script debugger below                                                     |
+|  [06]   | Runtime events                           | `dotnet-trace collect -p <pid> --duration <dd:hh:mm:ss> -o <file>`                  |
+|  [07]   | Heap, GC, and thread counts              | `dotnet-counters collect -p <pid> --format json --duration <dd:hh:mm:ss> -o <file>` |
+|  [08]   | Commands run and lines printed           | Command log below                                                                   |
 
 - Rhino holds no `get-task-allow`, so `lldb -p <pid>` and `dotnet-dump collect` fail `task_for_pid`, and netcoredbg attaches over debugger pipes
-- Rhino command `TestKeepDebuggable` sets `MRKeepDebuggableAfterUpdate`, and Rhino re-signs itself ad hoc with `get-task-allow` once per build
-- Ad hoc signatures drop Rhino's TCC grants, so `defaults delete com.mcneel.rhinoceros.9 MRKeepDebuggableAfterUpdate` follows the session
+- Rhino command `TestKeepDebuggable` sets `MRKeepDebuggableAfterUpdate`, and Rhino's next launch asks "Make This Rhino Debuggable?", where `Re-sign and Restart` quits Rhino and signs it ad hoc with `get-task-allow`
+- Rhino then reopens through `open -a <app> <launch arguments>`, which refuses arguments it reads as files ("The file /YES does not exist."), so a launch of its own follows
+- Ad hoc signatures fail the code requirement of Rhino's TCC grants (Accessibility, Screen Recording, Full Disk Access) and hold until a Rhino update
+- `defaults delete com.mcneel.rhinoceros.9 MRKeepDebuggableAfterUpdate` follows the session
 
 `debugger` tools load through ToolSearch as `mcp__plugin_tool_debugger__<tool>`, and a plug-in session runs in order:
 1. `nx install <project> -c debug` installs an unoptimized build where Rhino loads it, before the launch
@@ -83,7 +86,25 @@ Plug-in sessions follow runtime rules:
 - Stops pause every thread, so Rhino's interface and `rhino-mcp-platform` calls wait until `continue_execution`
 - Work started on Rhino's main thread (a `run_command` trigger) holds its call until the stop continues
 - Rhino unloads no plug-in and its runtime configuration turns `MetadataUpdater` off, so a rebuilt plug-in takes a quit, a launch, and a new attach
+- `netcoredbg --interpreter=cli` writes `.netcoredbg_hist` into its working directory with no option to move it, so it runs in a folder under `.cache/`, and a run ended before `detach` leaves Rhino stopped
 - `netcoredbg --interpreter=cli --attach <pid>` stops every thread at attach until `continue`, and reads `set just-my-code 0`, `break <file>:<line>`, `backtrace`, `print <expression>`, `detach`, and `quit` from stdin
+
+Native sessions run in order, on a Rhino whose `codesign -d --entitlements -` lists `get-task-allow`:
+1. `nx install <project> -c debug` installs the plug-in with each native library's `<library>.dSYM` beside it in `lib/`, before the launch
+2. Rhino launches with environment `PAL_MachExceptionMode=2`, which Rasad's `applications` takes as `environment`
+3. `create_debug_session` takes `language` `cpp`, then `attach_to_process` takes `processId` `<pid>`, `stopOnEntry` false, and `adapterConfig` `postRunCommands` with `process handle SIGUSR1 --pass true --stop false --notify false`
+4. `set_breakpoint` takes `file` as the source's absolute path in the checkout and `line`, or `function` as an exported entry name
+5. `run_csharp` loads the plug-in on a timer that calls `PlugIn.LoadPlugIn(<guid>)` through `InvokeOnUiThread`, and `wait_for_stop` returns the native frames and the top frame's locals
+6. `continue_execution`, `detach_from_process`, and `close_debug_session` leave Rhino running
+
+Native sessions follow lldb and .NET runtime rules:
+- Without `PAL_MachExceptionMode=2`, .NET takes lldb's own stop at a library load on a managed thread, and Rhino hangs in `dlopen`
+- Mode `2` leaves breakpoint exceptions to lldb and makes the managed debugger unusable, so each session kind takes a launch of its own
+- .NET suspends threads with `SIGUSR1` on macOS, and lldb stops Rhino on each one until `process handle` passes it through
+- Debug info comes from `<library>.dSYM` beside the loaded copy, of the copy's UUID
+- Copies without a dSYM read their build's object files, which lldb refuses once one changes after the link
+- Source paths are relative to the source tree, so lldb binds an absolute checkout path and maps the tree itself, with no `sourceMap`
+- Optimized builds show an inlined callee as a frame of its own, which can hold no locals, and a `function` breakpoint can stop in one
 
 RhinoCode traces C# and Python 3 scripts itself and pauses on a `Select Action` command-line prompt, with one `run_csharp` call starting a debug run:
 
