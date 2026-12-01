@@ -253,9 +253,7 @@ DefinedDrag::DefinedDrag(Subject& subject, const Settings& settings)
     AcceptNumber(true);
     ConstrainDistanceFromBasePoint(0.0);
     apply(settings, *this);
-    if (const ON_wString caption = subject.prompt(); !caption.IsEmpty()) {
-        SetCommandPrompt(caption);
-    }
+    SetCommandPrompt(subject.prompt());
 }
 
 auto DefinedDrag::CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint&, ON_Xform& xform) -> BOOL32 {
