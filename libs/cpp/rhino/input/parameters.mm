@@ -1,0 +1,1287 @@
+#include "rhino/input/parameters.hpp"
+
+#import <AppKit/NSEvent.h>
+#import <AppKit/NSHapticFeedback.h>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <memory>
+#include <numbers>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "rhino/display/drawing.h"
+#include "rhino/display/drawing.hpp"
+#include "rhino/runtime/decoding.hpp"
+#include "rhino/runtime/interop.hpp"
+#include "rhino/runtime/status.hpp"
+
+namespace rasm::rhino::input {
+
+namespace {
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr std::size_t coordinates = 3U;
+
+constexpr std::size_t frame_values = coordinates * coordinates;
+
+constexpr std::uint32_t axis_masks = 1U << coordinates;
+
+constexpr std::array<std::array<GUMBALL_MODE, axis_masks>, 3> gumball_modes{{
+    {gb_mode_nothing, gb_mode_translatex, gb_mode_translatey, gb_mode_translatexy, gb_mode_translatez, gb_mode_translatezx, gb_mode_translateyz, gb_mode_translatefree},
+    {gb_mode_nothing, gb_mode_rotatex, gb_mode_rotatey, gb_mode_nothing, gb_mode_rotatez, gb_mode_nothing, gb_mode_nothing, gb_mode_nothing},
+    {gb_mode_nothing, gb_mode_scalex, gb_mode_scaley, gb_mode_scalexy, gb_mode_scalez, gb_mode_scalezx, gb_mode_scaleyz, gb_mode_nothing},
+}};
+
+static_assert(gumball_modes[RasmRhinoMotionKindTurn][4] == gb_mode_rotatez && gumball_modes[RasmRhinoMotionKindScale][3] == gb_mode_scalexy);
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Sample {
+    ON_3dPoint pointer;
+    ON_3dPoint start;
+    std::optional<ON_3dPoint> base;
+    ON_Line ray;
+    std::optional<std::array<ON_3dVector, 2>> trackball;
+};
+
+struct Carry {
+    ON_Xform pointer;
+    ON_Xform start;
+};
+
+struct Freedom {
+    std::vector<ON_3dVector> normals;
+    std::vector<ON_3dVector> directions;
+    bool open;
+};
+
+struct Magnet {
+    double value;
+    ON_wString name;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ROWS]
+
+template <typename Face>
+auto identical(const Face& left, const Face& right) -> bool {
+    using Bytes = std::array<std::byte, sizeof(Face)>;
+    return std::bit_cast<Bytes>(left) == std::bit_cast<Bytes>(right);
+}
+
+auto same(const display::Rows& rows, const RasmRhinoScalar& left, const RasmRhinoScalar& right) -> bool {
+    return identical(left.constant, right.constant)
+           && std::ranges::equal(display::slice(rows.operations, left.program), display::slice(rows.operations, right.program), [](const RasmRhinoOperation& from, const RasmRhinoOperation& to) {
+                  return from.kind == to.kind && from.component == to.component && from.axis == to.axis && identical(from.constant, to.constant);
+              });
+}
+
+auto same(const display::Rows& rows, const RasmRhinoMotion& left, const RasmRhinoMotion& right) -> bool {
+    return left.kind == right.kind && left.axes == right.axes && left.flags == right.flags && left.rail == right.rail && identical(left.components, right.components)
+           && identical(left.plane, right.plane)
+           && std::ranges::equal(
+               display::slice(rows.scalars, left.spans), display::slice(rows.scalars, right.spans), [&rows](const RasmRhinoScalar& from, const RasmRhinoScalar& to) { return same(rows, from, to); });
+}
+
+auto drag_of(const display::Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part) -> std::optional<const RasmRhinoDrag&> {
+    return part.and_then([&rows](std::uint32_t index) {
+        const RasmRhinoInput& input = rows.parts[index].input;
+        return input.kind == RasmRhinoInputKindHold ? std::optional<const RasmRhinoDrag&>{rows.drags[input.drag]} : std::nullopt;
+    });
+}
+
+auto motions_of(const display::Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part) -> std::span<const RasmRhinoMotion> {
+    return drag_of(rows, part).transform([&rows](const RasmRhinoDrag& drag) { return display::slice(rows.motions, drag.motions); }).value_or(std::span<const RasmRhinoMotion>{});
+}
+
+auto order_of(const display::Rows& rows, std::optional<std::uint32_t> part) -> std::vector<std::uint32_t> {
+    return motions_of(rows, part) | std::views::transform([](const RasmRhinoMotion& motion) { return display::indices_of(motion.components); }) | std::views::join | std::ranges::to<std::vector>();
+}
+
+auto locked(const display::Rows& rows, std::uint32_t component) -> bool { return has_flag(rows.components[component].flags, RasmRhinoComponentFlagBitsLocked); }
+
+auto values_of(const display::List& list, double display::Value::* field) -> std::vector<double> { return list.values | std::views::transform(field) | std::ranges::to<std::vector>(); }
+
+auto run_of(std::span<const double> values, const RasmRhinoMotion& motion) -> std::span<const double> { return values.subspan(motion.components.first, motion.components.count); }
+
+auto points_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places, const ON_Xform& outer) -> std::vector<ON_3dPoint> {
+    const ON_3dPointArray placed = display::places_of(list, evaluation, part, places, display::Source::Current);
+    return elements_of(placed.Array(), static_cast<std::size_t>(std::max(placed.Count(), 0)))
+        .transform([&outer](std::span<const ON_3dPoint> held) { return held | std::views::transform([&outer](const ON_3dPoint& point) { return outer * point; }) | std::ranges::to<std::vector>(); })
+        .value_or(std::vector<ON_3dPoint>{});
+}
+
+// --- [MAPS]
+
+auto directions_of(const ON_Plane& plane) -> std::array<ON_3dVector, coordinates> { return {plane.xaxis, plane.yaxis, plane.zaxis}; }
+
+auto masked(std::uint32_t mask) -> std::vector<std::size_t> {
+    return std::views::iota(0UZ, coordinates) | std::views::filter([mask](std::size_t axis) { return (mask & (1U << axis)) != 0U; }) | std::ranges::to<std::vector>();
+}
+
+auto plane_from(std::span<const double> values) -> ON_Plane {
+    return ON_Plane{ON_3dPoint{values[0], values[1], values[2]}, ON_3dVector{values[3], values[4], values[5]}, ON_3dVector{values[6], values[7], values[8]}};
+}
+
+auto range_of(const RasmRhinoComponent& component) -> ON_Interval { return ON_Interval{component.range.t0, component.range.t1}; }
+
+auto logarithmic(const RasmRhinoComponent& component) -> bool { return has_flag(component.flags, RasmRhinoComponentFlagBitsLogarithmic); }
+
+auto scaled_of(const RasmRhinoComponent& component) -> ON_Interval {
+    const ON_Interval range = range_of(component);
+    return logarithmic(component) ? ON_Interval{std::log(range[0]), std::log(range[1])} : range;
+}
+
+auto value_at(const RasmRhinoComponent& component, double fraction) -> double {
+    const double scaled = scaled_of(component).ParameterAt(fraction);
+    return logarithmic(component) ? std::exp(scaled) : scaled;
+}
+
+auto bounded(ON_Interval interval) -> ON_Interval { return ON_Interval{interval.Min(), interval.Max()}; }
+
+auto mapped(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::size_t index, double value) -> double {
+    const std::span<const RasmRhinoScalar> spans = display::slice(list.rows.scalars, motion.spans);
+    const RasmRhinoComponent& component = list.rows.components[motion.components.first + index];
+    return spans.size() >= (2U * index) + 2U ? std::lerp(display::evaluate(list, evaluation, part, spans[2U * index]),
+                                                         display::evaluate(list, evaluation, part, spans[(2U * index) + 1U]),
+                                                         display::fraction_of(range_of(component), logarithmic(component), value))
+                                             : value;
+}
+
+auto unmapped(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::size_t index, double placed, double current) -> double {
+    const std::span<const RasmRhinoScalar> spans = display::slice(list.rows.scalars, motion.spans);
+    if (spans.size() < (2U * index) + 2U) {
+        return placed;
+    }
+    const RasmRhinoComponent& component = list.rows.components[motion.components.first + index];
+    const ON_Interval reach{display::evaluate(list, evaluation, part, spans[2U * index]), display::evaluate(list, evaluation, part, spans[(2U * index) + 1U])};
+    return std::isnormal(reach.Length()) && std::isnormal(scaled_of(component).Length()) ? value_at(component, reach.NormalizedParameterAt(placed)) : current;
+}
+
+auto along(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, const ON_Plane& plane, double value) -> ON_Xform {
+    const std::array<double, 1> values{value};
+    std::array<ON_3dPoint, 1> points{};
+    std::array<ON_3dVector, 1> tangents{};
+    display::sample(list, evaluation, part, list.rows.rails[motion.rail], values, points, tangents);
+    const ON_Xform turned = [&] {
+        ON_Xform rotation = ON_Xform::IdentityTransformation;
+        if (has_flag(motion.flags, RasmRhinoMotionFlagBitsTurns) && tangents[0].IsNotZero()) {
+            rotation.Rotation(plane.xaxis, tangents[0], plane.origin);
+        }
+        return rotation;
+    }();
+    return ON_Xform::TranslationTransformation(points[0] - plane.origin) * turned;
+}
+
+auto placement_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, std::span<const double> values) -> ON_Xform {
+    return std::ranges::fold_left(display::slice(list.rows.motions, list.rows.parts[part].motions), ON_Xform::IdentityTransformation, [&](const ON_Xform& product, const RasmRhinoMotion& motion) {
+        return ON_Xform{product * transform_of(list, evaluation, part, motion, run_of(values, motion))};
+    });
+}
+
+auto outer_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, std::span<const double> values) -> ON_Xform {
+    const display::Rows& rows = list.rows;
+    const std::span<const RasmRhinoMotion> listed = motions_of(rows, part);
+    const std::span<const std::uint32_t> written = rows.writes[part];
+    const auto outside = [&](const RasmRhinoMotion& motion) {
+        return std::ranges::none_of(listed, [&](const RasmRhinoMotion& held) { return same(rows, motion, held); })
+               && std::ranges::none_of(display::indices_of(motion.components), [written](std::uint32_t component) { return std::ranges::contains(written, component); });
+    };
+    return std::ranges::fold_left(display::slice(rows.motions, rows.parts[part].motions) | std::views::filter(outside),
+                                  ON_Xform::IdentityTransformation,
+                                  [&](const ON_Xform& product, const RasmRhinoMotion& motion) { return ON_Xform{product * transform_of(list, evaluation, part, motion, run_of(values, motion))}; });
+}
+
+auto framing_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part) -> ON_Xform {
+    const RasmRhinoPart& row = list.rows.parts[part];
+    const ON_Plane axes = display::frame_of(row.frame);
+    return ON_Xform::RotationTransformation(ON_Plane::World_xy, ON_Plane{display::place_of(list, evaluation, part, row.origin, display::Source::Current), axes.xaxis, axes.yaxis});
+}
+
+// --- [CONSTRAINTS]
+
+template <typename Shape>
+auto moved(Shape shape, const ON_Xform& outer) -> std::expected<Constraint, Refusal> {
+    return shape.Transform(outer) ? std::expected<Constraint, Refusal>{std::move(shape)} : std::unexpected{Refusal::Invalid};
+}
+
+auto carried(Constraint constraint, const ON_Xform& outer) -> std::expected<Constraint, Refusal> {
+    return outer.IsIdentity() ? std::expected<Constraint, Refusal>{std::move(constraint)}
+                              : std::move(constraint)
+                                    .visit<std::expected<Constraint, Refusal>>(Overloaded{
+                                        [](std::monostate held) { return Constraint{held}; },
+                                        [&outer](ON_Line line) { return moved(line, outer); },
+                                        [&outer](ON_Arc arc) { return moved(arc, outer); },
+                                        [&outer](ON_Circle circle) { return moved(circle, outer); },
+                                        [&outer](ON_Plane plane) { return moved(plane, outer); },
+                                        [&outer](ON_Sphere sphere) { return moved(sphere, outer); },
+                                        [&outer](ON_Cylinder cylinder) -> std::expected<Constraint, Refusal> {
+                                            const double stretch = (outer * cylinder.circle.plane.zaxis).Length();
+                                            cylinder.height[0] *= stretch;
+                                            cylinder.height[1] *= stretch;
+                                            return cylinder.circle.Transform(outer) ? std::expected<Constraint, Refusal>{cylinder} : std::unexpected{Refusal::Invalid};
+                                        },
+                                        [&outer](Geometric geometric) -> std::expected<Constraint, Refusal> {
+                                            std::unique_ptr<ON_Geometry> duplicate{geometric.geometry->Duplicate()};
+                                            return duplicate && duplicate->Transform(outer)
+                                                       ? std::expected<Constraint, Refusal>{Geometric{
+                                                             .geometry = std::move(duplicate), .offset = geometric.offset, .wire_density = geometric.wire_density, .face = geometric.face}}
+                                                       : std::unexpected{Refusal::Invalid};
+                                        },
+                                        [](ConstructionPlane held) { return Constraint{held}; },
+                                        [](TargetPlane held) { return Constraint{held}; },
+                                        [&outer](VirtualPlane held) -> std::expected<Constraint, Refusal> {
+                                            return held.plane.Transform(outer) ? std::expected<Constraint, Refusal>{held} : std::unexpected{Refusal::Invalid};
+                                        },
+                                    });
+}
+
+auto rail_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoRail& rail, display::Source source) -> std::shared_ptr<const ON_Geometry> {
+    return rail.places.count != 0U ? std::shared_ptr<const ON_Geometry>{display::curve_of(list, evaluation, part, rail.places, rail.degree, 0U, source)} : list.rows.geometries[rail.geometry];
+}
+
+auto freedom_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, const ON_3dPoint& handle) -> Freedom {
+    const ON_Plane plane = display::frame_of(motion.plane);
+    const std::array<ON_3dVector, coordinates> directions = directions_of(plane);
+    const std::vector<std::size_t> axes = masked(motion.axes);
+    const auto picked = axes | std::views::transform([&directions](std::size_t axis) { return directions[axis]; }) | std::ranges::to<std::vector>();
+    const auto spanned = [&picked]() -> Freedom {
+        return picked.size() == 1U   ? Freedom{.normals = {}, .directions = picked, .open = false}
+               : picked.size() == 2U ? Freedom{.normals = {ON_CrossProduct(picked[0], picked[1])}, .directions = {}, .open = false}
+                                     : Freedom{.normals = {}, .directions = {}, .open = true};
+    };
+    if (motion.kind != RasmRhinoMotionKindAlong && motion.components.count >= frame_values) {
+        return Freedom{.normals = {}, .directions = {}, .open = true};
+    }
+    switch (motion.kind) {
+    case RasmRhinoMotionKindTranslate:
+        return spanned();
+    case RasmRhinoMotionKindTurn:
+        return picked.size() == 1U ? Freedom{.normals = picked, .directions = {}, .open = false} : Freedom{.normals = {}, .directions = {}, .open = true};
+    case RasmRhinoMotionKindScale:
+        return motion.components.count == 1U && picked.size() > 1U ? Freedom{.normals = {}, .directions = {handle - plane.origin}, .open = handle.DistanceTo(plane.origin) <= ON_ZERO_TOLERANCE}
+                                                                   : spanned();
+    case RasmRhinoMotionKindAlong: {
+        const std::shared_ptr<const ON_Geometry> rail = rail_of(list, evaluation, part, list.rows.rails[motion.rail], display::Source::Current);
+        const ON_Curve* const curve = ON_Curve::Cast(rail.get());
+        ON_Plane flat;
+        return curve != nullptr && curve->IsPlanar(&flat) ? Freedom{.normals = {flat.zaxis}, .directions = {}, .open = false} : Freedom{.normals = {}, .directions = {}, .open = true};
+    }
+    }
+    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a drag switch");
+}
+
+auto shared_of(std::span<const Freedom> freedoms, const ON_3dPoint& handle) -> Constraint {
+    const auto normals = freedoms | std::views::transform(&Freedom::normals) | std::views::join | std::ranges::to<std::vector>();
+    const auto directions = freedoms | std::views::transform(&Freedom::directions) | std::views::join | std::ranges::to<std::vector>();
+    const auto crossing = std::ranges::find_if(directions, [&directions](const ON_3dVector& direction) { return directions.front().IsParallelTo(direction) == 0; });
+    const std::optional<ON_3dVector> normal = !normals.empty()               ? std::optional{normals.front()}
+                                              : directions.empty()           ? std::nullopt
+                                              : crossing == directions.end() ? std::nullopt
+                                                                             : std::optional{ON_CrossProduct(directions.front(), *crossing)};
+    const bool open = std::ranges::any_of(freedoms, &Freedom::open);
+    return open || (directions.empty() && normals.empty()) ? Constraint{std::monostate{}}
+           : !normal                                       ? Constraint{ON_Line{handle, handle + directions.front()}}
+           : std::ranges::all_of(normals, [&normal](const ON_3dVector& held) { return held.IsParallelTo(*normal) != 0; })
+                   && std::ranges::all_of(directions, [&normal](const ON_3dVector& held) { return held.IsPerpendicularTo(*normal); })
+               ? Constraint{ON_Plane{handle, *normal}}
+               : Constraint{std::monostate{}};
+}
+
+auto own_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, const ON_3dPoint& handle) -> Constraint {
+    const ON_Plane plane = display::frame_of(motion.plane);
+    const std::array<ON_3dVector, coordinates> directions = directions_of(plane);
+    const std::vector<std::size_t> axes = masked(motion.axes);
+    if (motion.kind != RasmRhinoMotionKindAlong && motion.components.count >= frame_values) {
+        return std::monostate{};
+    }
+    switch (motion.kind) {
+    case RasmRhinoMotionKindTranslate:
+        return axes.size() == 1U   ? Constraint{ON_Line{handle, handle + directions[axes[0]]}}
+               : axes.size() == 2U ? Constraint{ON_Plane{handle, directions[axes[0]], directions[axes[1]]}}
+                                   : Constraint{std::monostate{}};
+    case RasmRhinoMotionKindTurn: {
+        if (axes.size() != 1U) {
+            return std::monostate{};
+        }
+        const ON_3dVector axis = directions[axes[0]];
+        const ON_3dPoint center = ON_Line{plane.origin, plane.origin + axis}.ClosestPointTo(handle);
+        const double radius = center.DistanceTo(handle);
+        return radius > ON_ZERO_TOLERANCE ? Constraint{ON_Circle{ON_Plane{center, axis}, radius}} : Constraint{ON_Plane{plane.origin, axis}};
+    }
+    case RasmRhinoMotionKindScale:
+        return motion.components.count == 1U && axes.size() > 1U ? (handle.DistanceTo(plane.origin) > ON_ZERO_TOLERANCE ? Constraint{ON_Line{plane.origin, handle}} : Constraint{std::monostate{}})
+               : axes.size() == 1U                               ? Constraint{ON_Line{plane.origin, plane.origin + directions[axes[0]]}}
+               : axes.size() == 2U                               ? Constraint{ON_Plane{plane.origin, directions[axes[0]], directions[axes[1]]}}
+                                                                 : Constraint{std::monostate{}};
+    case RasmRhinoMotionKindAlong: {
+        std::shared_ptr<const ON_Geometry> rail = rail_of(list, evaluation, part, list.rows.rails[motion.rail], display::Source::Current);
+        return rail ? Constraint{Geometric{.geometry = std::move(rail), .offset = 0.0, .wire_density = -1, .face = -1}} : Constraint{std::monostate{}};
+    }
+    }
+    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a drag switch");
+}
+
+auto shape_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, std::span<const RasmRhinoMotion> motions, const ON_3dPoint& handle) -> Constraint {
+    return motions.size() == 1U
+               ? own_of(list, evaluation, part, motions.front(), handle)
+               : shared_of(motions | std::views::transform([&](const RasmRhinoMotion& motion) { return freedom_of(list, evaluation, part, motion, handle); }) | std::ranges::to<std::vector>(), handle);
+}
+
+auto stated_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoDrag& drag, const ON_Xform& outer, const ON_Xform& motions, const ON_3dPoint& start)
+    -> std::expected<Constraint, Refusal> {
+    const RasmRhinoConstraint& stated = drag.constraint;
+    const RasmRhinoConstraintData& data = stated.data;
+    const auto as = []<typename Shape>(Shape shape) { return Constraint{std::move(shape)}; };
+    const auto framed = [&outer](Constraint shape) { return carried(std::move(shape), outer); };
+    switch (stated.kind) {
+    case RasmRhinoConstraintKindNone:
+        return carried(shape_of(list, evaluation, part, display::slice(list.rows.motions, drag.motions), motions.Inverse() * start), motions);
+    case RasmRhinoConstraintKindLine:
+        return line_of(data.line).transform(as).and_then(framed);
+    case RasmRhinoConstraintKindArc:
+        return arc_of(data.arc).transform(as).and_then(framed);
+    case RasmRhinoConstraintKindCircle:
+        return circle_of(data.circle).transform(as).and_then(framed);
+    case RasmRhinoConstraintKindPlane:
+        return plane_of(data.plane).transform(as).and_then(framed);
+    case RasmRhinoConstraintKindSphere:
+        return sphere_of(data.sphere).transform(as).and_then(framed);
+    case RasmRhinoConstraintKindCylinder:
+        return cylinder_of(data.cylinder).transform(as).and_then(framed);
+    case RasmRhinoConstraintKindGeometry:
+        return framed(Geometric{.geometry = list.rows.geometries[data.geometry], .offset = stated.offset, .wire_density = stated.wire_density, .face = stated.face});
+    case RasmRhinoConstraintKindConstructionPlane:
+        return ConstructionPlane{};
+    case RasmRhinoConstraintKindTargetPlane:
+        return TargetPlane{};
+    case RasmRhinoConstraintKindVirtualPlane:
+        return plane_of(data.plane).transform([](const ON_Plane& plane) { return Constraint{VirtualPlane{.plane = plane}}; }).and_then(framed);
+    }
+    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a drag switch");
+}
+
+auto base_object_of(const RasmRhinoObject& object) -> std::expected<std::optional<CRhinoObjRef>, Refusal> {
+    return object.document == CRhinoDoc::NullRuntimeSerialNumber ? std::expected<std::optional<CRhinoObjRef>, Refusal>{std::nullopt}
+                                                                 : object_of(object).transform([](const CRhinoObject& held) { return std::optional{CRhinoObjRef{&held}}; });
+}
+
+auto previews_of(const display::Rows& rows, const RasmRhinoDrag& drag, std::uint32_t document) -> std::vector<CRhinoObjRef> {
+    return display::slice(rows.objects, drag.previews) | std::views::transform([document](const ON_UUID& id) { return CRhinoObject::FromId(document, id); })
+           | std::views::filter([](const CRhinoObject* object) { return object != nullptr; }) | std::views::transform([](const CRhinoObject* object) { return CRhinoObjRef{object}; })
+           | std::ranges::to<std::vector>();
+}
+
+auto settings_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const ON_Xform& outer, const ON_Xform& motions, const ON_3dPoint& start, std::uint32_t document)
+    -> std::expected<Settings, Refusal> {
+    const display::Rows& rows = list.rows;
+    return drag_of(rows, part)
+        .transform([&](const RasmRhinoDrag& drag) {
+            return build_from(
+                [&](Constraint constraint, std::optional<CRhinoObjRef> base_object) {
+                    const std::vector<ON_3dPoint> base = points_of(list, evaluation, part, drag.base, outer);
+                    return Settings{
+                        .constraint = std::move(constraint),
+                        .base = base.empty() ? std::nullopt : std::optional{base.front()},
+                        .base_object = std::move(base_object),
+                        .distance = drag.distance.count == 0U ? std::nullopt : std::optional{display::evaluate(list, evaluation, part, rows.scalars[drag.distance.first])},
+                        .snap_points = points_of(list, evaluation, part, drag.snap_points, outer),
+                        .construction_points = points_of(list, evaluation, part, drag.construction_points, outer),
+                        .previews = previews_of(rows, drag, document),
+                        .flags = drag.flags,
+                        .elevator = drag.elevator,
+                    };
+                },
+                stated_of(list, evaluation, part, drag, outer, motions, start),
+                base_object_of(drag.base_object));
+        })
+        .value_or(std::expected<Settings, Refusal>{Settings{
+            .constraint = std::monostate{},
+            .base = std::nullopt,
+            .base_object = std::nullopt,
+            .distance = std::nullopt,
+            .snap_points = {},
+            .construction_points = {},
+            .previews = {},
+            .flags = 0U,
+            .elevator = 0,
+        }});
+}
+
+// --- [PROJECTIONS]
+
+auto offset_of(const ON_3dPoint& point, ON_3dVector normal, double offset) -> ON_3dPoint { return normal.Unitize() ? point + (offset * normal) : point; }
+
+auto nearest_on(const ON_Curve& curve, const ON_3dPoint& point, const Geometric&) -> std::optional<ON_3dPoint> {
+    double t = 0.0;
+    return curve.GetClosestPoint(point, &t) ? std::optional{curve.PointAt(t)} : std::nullopt;
+}
+
+auto nearest_on(const ON_Surface& surface, const ON_3dPoint& point, const Geometric&) -> std::optional<ON_3dPoint> {
+    double s = 0.0;
+    double t = 0.0;
+    return surface.GetClosestPoint(point, &s, &t) ? std::optional{surface.PointAt(s, t)} : std::nullopt;
+}
+
+auto nearest_on(const ON_Brep& brep, const ON_3dPoint& point, const Geometric& geometric) -> std::optional<ON_3dPoint> {
+    double s = 0.0;
+    double t = 0.0;
+    ON_COMPONENT_INDEX component;
+    ON_3dPoint found;
+    return geometric.face >= 0 && geometric.face < brep.m_F.Count()
+               ? (RhinoBrepFaceClosestPoint(brep.m_F[geometric.face], point, &s, &t) ? std::optional{brep.m_F[geometric.face].PointAt(s, t)} : std::nullopt)
+               : (RhinoBrepClosestPoint(brep, point, &component, &s, &t, &found) ? std::optional{found} : std::nullopt);
+}
+
+auto nearest_on(const ON_Mesh& mesh, const ON_3dPoint& point, const Geometric& geometric) -> std::optional<ON_3dPoint> {
+    ON_MESH_POINT found;
+    ON_3dVector normal = ON_3dVector::ZeroVector;
+    return mesh.GetClosestPoint(point, &found)
+               ? std::optional{offset_of(
+                     found.m_P, found.m_face_index >= 0 && mesh.m_F[found.m_face_index].ComputeFaceNormal(ON_3dPointListRef{&mesh}, normal) ? normal : ON_3dVector::ZeroVector, geometric.offset)}
+               : std::nullopt;
+}
+
+auto nearest_on(const ON_SubD& subd, const ON_3dPoint& point, const Geometric& geometric) -> std::optional<ON_3dPoint> {
+    ON_SubDComponentParameter at;
+    ON_3dPoint found;
+    ON_SurfaceValues values;
+    return subd.GetClosestPoint(point, at, found)
+               ? std::optional{offset_of(
+                     found, subd.EvaluateSurface(at, 1U, values) ? ON_CrossProduct(values.Derivative(1U, 0U), values.Derivative(0U, 1U)) : ON_3dVector::ZeroVector, geometric.offset)}
+               : std::nullopt;
+}
+
+template <typename Shape, typename... Rest>
+auto projected(const Geometric& geometric, const ON_3dPoint& point) -> std::optional<ON_3dPoint> {
+    const Shape* const shape = Shape::Cast(geometric.geometry.get());
+    if constexpr (sizeof...(Rest) == 0U) {
+        return shape == nullptr ? std::nullopt : nearest_on(*shape, point, geometric);
+    } else {
+        return shape == nullptr ? projected<Rest...>(geometric, point) : nearest_on(*shape, point, geometric);
+    }
+}
+
+auto closest(const Settings& settings, const ON_3dPoint& point, const CRhinoViewport& viewport) -> ON_3dPoint {
+    return settings.constraint.visit(Overloaded{
+        [&point](std::monostate) { return point; },
+        [&point](const ON_Line& line) { return line.ClosestPointTo(point); },
+        [&point](const ON_Arc& arc) { return arc.ClosestPointTo(point); },
+        [&point](const ON_Circle& circle) { return circle.ClosestPointTo(point); },
+        [&point](const ON_Plane& plane) { return plane.ClosestPointTo(point); },
+        [&point](const ON_Sphere& sphere) { return sphere.ClosestPointTo(point); },
+        [&point](const ON_Cylinder& cylinder) { return cylinder.ClosestPointTo(point); },
+        [&point](const Geometric& geometric) { return projected<ON_Curve, ON_Surface, ON_Brep, ON_Mesh, ON_SubD>(geometric, point).value_or(point); },
+        [&](ConstructionPlane) {
+            ON_Plane plane = viewport.ConstructionPlane().m_plane;
+            if (has_flag(settings.flags, RasmRhinoDragFlagBitsThroughBase) && settings.base) {
+                plane.SetOrigin(*settings.base);
+            }
+            return plane.ClosestPointTo(point);
+        },
+        [&](TargetPlane) { return ON_Plane{viewport.VP().TargetPoint(), viewport.VP().CameraZ()}.ClosestPointTo(point); },
+        [&point](const VirtualPlane& plane) { return plane.plane.ClosestPointTo(point); },
+    });
+}
+
+// --- [VIEWS]
+
+auto evaluated(display::List& list, const CRhinoViewport& viewport) -> std::expected<std::reference_wrapper<display::Evaluation>, Refusal> {
+    return require(std::ranges::contains(list.evaluations, viewport.RuntimeSerialNumber(), &display::Evaluation::viewport), Refusal::Declined)
+        .and_then([&viewport] { return present(viewport.DisplayPipeline(), Refusal::Declined); })
+        .transform([&list](CRhinoDisplayPipeline& pipeline) { return std::ref(display::evaluation_of(list, pipeline, display::Clock::now())); });
+}
+
+auto gauge_of(const CRhinoViewport& viewport, const RasmRhinoPart& part, double dpi) -> std::optional<ON_Xform> {
+    ON_Xform screen;
+    return part.frame_kind == RasmRhinoFrameKindScreen                   ? std::optional{ON_Xform::IdentityTransformation}
+           : viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? std::optional{ON_Xform::DiagonalTransformation(1.0 / dpi, 1.0 / dpi, 1.0) * screen}
+                                                                         : std::nullopt;
+}
+
+auto pixel_of(const ON_Xform& gauge, const ON_3dPoint& point) -> ON_2dPoint {
+    const ON_3dPoint seen = gauge * point;
+    return ON_2dPoint{seen.x, seen.y};
+}
+
+auto trackball_of(const CRhinoViewport& viewport, const ON_3dPoint& from, const ON_3dPoint& to) -> std::optional<std::array<ON_3dVector, 2>> {
+    ON_Xform screen;
+    const auto vector = [&](const ON_3dPoint& point) {
+        const ON_3dPoint seen = screen * point;
+        return viewport.MouseTrackballVector(static_cast<int>(std::lround(seen.x)), static_cast<int>(std::lround(seen.y)));
+    };
+    return viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? std::optional{std::array{vector(from), vector(to)}} : std::nullopt;
+}
+
+auto part_of(const display::Rows& rows, std::uint32_t primitive) -> std::uint32_t {
+    return static_cast<std::uint32_t>(
+        std::ranges::distance(rows.parts.begin(), std::ranges::find_if(rows.parts, [primitive](const RasmRhinoPart& part) { return display::contains(part.primitives, primitive); })));
+}
+
+auto rulers_on(const display::Rows& rows, std::uint32_t rail) {
+    return std::views::indices(static_cast<std::uint32_t>(rows.primitives.size())) | std::views::filter([&rows, rail](std::uint32_t primitive) {
+               return rows.primitives[primitive].kind == RasmRhinoPrimitiveKindRuler && rows.primitives[primitive].data.ruler.rail == rail;
+           });
+}
+
+auto rails_of(const display::Rows& rows, std::optional<std::uint32_t> part, std::uint32_t component) -> std::vector<std::uint32_t> {
+    return motions_of(rows, part)
+           | std::views::filter([component](const RasmRhinoMotion& motion) { return motion.kind == RasmRhinoMotionKindAlong && display::contains(motion.components, component); })
+           | std::views::transform(&RasmRhinoMotion::rail) | std::ranges::to<std::vector>();
+}
+
+// --- [INCREMENTS]
+
+auto adaptive_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, std::uint32_t component, const ON_Xform& gauge) -> std::optional<double> {
+    const display::Rows& rows = list.rows;
+    const double value = list.values[component].current;
+    for (const std::uint32_t rail : rails_of(rows, part, component)) {
+        for (const std::uint32_t primitive : rulers_on(rows, rail)) {
+            const std::uint32_t owner = part_of(rows, primitive);
+            const ON_Xform sized = evaluation.placements[owner].sized;
+            for (const RasmRhinoGraduation& graduation : display::slice(rows.graduations, rows.primitives[primitive].data.ruler.graduations)) {
+                const double tick = graduation.step / static_cast<double>(std::max(graduation.divisions, 1U));
+                const std::array<double, 2> values{value, value + tick};
+                std::array<ON_3dPoint, 2> points{};
+                std::array<ON_3dVector, 2> tangents{};
+                display::sample(list, evaluation, owner, rows.rails[rail], values, points, tangents);
+                if (graduation.marks.count == 0U && tick > 0.0 && points[0].IsValid() && points[1].IsValid()
+                    && pixel_of(gauge, sized * points[0]).DistanceTo(pixel_of(gauge, sized * points[1])) >= 1.0) {
+                    return tick;
+                }
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+auto increment_of(const display::List& list, display::Evaluation& evaluation, std::optional<std::uint32_t> part, std::uint32_t component, std::optional<ON_Xform> gauge) -> double {
+    const RasmRhinoComponent& row = list.rows.components[component];
+    return has_flag(row.flags, RasmRhinoComponentFlagBitsAdaptive) && part && gauge ? adaptive_of(list, evaluation, *part, component, *gauge).value_or(row.increment) : row.increment;
+}
+
+auto increments_of(const display::List& list, display::Evaluation& evaluation, std::optional<std::uint32_t> part, std::span<const std::uint32_t> components, std::optional<ON_Xform> gauge)
+    -> std::vector<double> {
+    return components | std::views::transform([&](std::uint32_t component) { return increment_of(list, evaluation, part, component, gauge); }) | std::ranges::to<std::vector>();
+}
+
+auto gears_of() -> std::array<double, 2> {
+    const CRhinoAppModelAidSettings& aids = RhinoApp().AppSettings().ModelAidSettings();
+    const auto ratio = [&aids](double step) { return std::isnormal(aids.m_nudge_key_step) && std::isnormal(step) ? step / aids.m_nudge_key_step : 1.0; };
+    return {ratio(aids.m_shift_nudge_key_step), ratio(aids.m_ctrl_nudge_key_step)};
+}
+
+auto gear_of(const Held& held, std::uint32_t modifiers) -> double {
+    const auto holds = [modifiers](NSEventModifierFlags flag) { return (static_cast<NSEventModifierFlags>(modifiers) & flag) != 0U; };
+    return (holds(NSEventModifierFlagShift) ? held.gears[0] : 1.0) * (holds(NSEventModifierFlagCommand) ? held.gears[1] : 1.0);
+}
+
+// --- [INVERSES]
+
+auto turned_between(const ON_3dVector& from, const ON_3dVector& to, const ON_3dVector& axis) -> std::optional<double> {
+    const ON_3dVector start = from - ((from * axis) * axis);
+    const ON_3dVector end = to - ((to * axis) * axis);
+    return start.IsTiny() || end.IsTiny() ? std::nullopt : std::optional{std::atan2(ON_CrossProduct(start, end) * axis, start * end)};
+}
+
+auto nearest_turn(double angle, double reference) -> double { return angle + (2.0 * std::numbers::pi * std::round((reference - angle) / (2.0 * std::numbers::pi))); }
+
+auto framed(const RasmRhinoMotion& motion, std::span<const double> initial, const ON_3dPoint& start, const ON_3dPoint& pointer, const ON_Line& ray) -> std::optional<std::vector<double>> {
+    const GUMBALL_MODE mode = gumball_modes[std::to_underlying(motion.kind)][motion.axes % axis_masks];
+    const ON_Plane before = plane_from(initial);
+    CRhinoGumballFrame frame;
+    if (mode == gb_mode_nothing || !frame.SetFromPlane(before)) {
+        return std::nullopt;
+    }
+    const ON_3dPoint target = [&] {
+        ON_3dPoint to = pointer;
+        return frame.GetDragToPoint(mode, pointer, ray, to) ? to : pointer;
+    }();
+    CRhinoGumballFrame dragged;
+    ON_Line line;
+    ON_Xform xform;
+    ON_Plane after = before;
+    return frame.DragTo(mode, CRhinoGumballDragSettings{}, start, target, dragged, line) && CRhinoGumballFrame::GetXform(frame, dragged, 0, xform) && after.Transform(xform)
+               ? std::optional{std::vector{after.origin.x, after.origin.y, after.origin.z, after.xaxis.x, after.xaxis.y, after.xaxis.z, after.yaxis.x, after.yaxis.y, after.yaxis.z}}
+               : std::nullopt;
+}
+
+auto along_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, const ON_3dPoint& point, double current) -> std::optional<double> {
+    const RasmRhinoRail& rail = list.rows.rails[motion.rail];
+    const std::shared_ptr<const ON_Geometry> held = rail_of(list, evaluation, part, rail, display::Source::Current);
+    const ON_Curve* const curve = ON_Curve::Cast(held.get());
+    double t = 0.0;
+    if (curve == nullptr || !curve->GetClosestPoint(point, &t)) {
+        return std::nullopt;
+    }
+    const ON_Interval domain = curve->Domain();
+    const std::optional<double> fraction = has_flag(rail.flags, RasmRhinoRailFlagBitsByLength) ? [&]() -> std::optional<double> {
+        const ON_Interval head{domain.Min(), t};
+        double whole = 0.0;
+        double reached = 0.0;
+        return !curve->GetLength(&whole) || !std::isnormal(whole) ? std::nullopt
+               : head.Length() <= 0.0                             ? std::optional{0.0}
+               : curve->GetLength(&reached, 1.0e-8, &head)        ? std::optional{reached / whole}
+                                                                  : std::nullopt;
+    }()
+        : std::optional{domain.NormalizedParameterAt(t)};
+    const bool logarithmic = has_flag(rail.flags, RasmRhinoRailFlagBitsLogarithmic);
+    const auto scaled = [logarithmic](double value) { return logarithmic ? std::log(value) : value; };
+    const ON_Interval scale{scaled(display::evaluate(list, evaluation, part, rail.from)), scaled(display::evaluate(list, evaluation, part, rail.to))};
+    return fraction.transform([&](double reached) {
+        const double turned = curve->IsClosed() ? reached + std::round(scale.NormalizedParameterAt(scaled(current)) - reached) : reached;
+        const double position = scale.ParameterAt(turned);
+        return logarithmic ? std::exp(position) : position;
+    });
+}
+
+auto solved(const display::List& list,
+            display::Evaluation& evaluation,
+            std::uint32_t part,
+            const RasmRhinoMotion& motion,
+            std::span<const double> initial,
+            std::span<const double> current,
+            const Sample& sample,
+            const Carry& carry) -> std::vector<double> {
+    const ON_Plane plane = display::frame_of(motion.plane);
+    const std::array<ON_3dVector, coordinates> directions = directions_of(plane);
+    const std::vector<std::size_t> axes = masked(motion.axes);
+    const ON_3dPoint pointer = carry.pointer * sample.pointer;
+    const ON_3dPoint start = carry.start * sample.start;
+    const std::vector<double> kept = current | std::ranges::to<std::vector>();
+    const auto placed = [&](std::size_t index, double value) { return mapped(list, evaluation, part, motion, index, value); };
+    const auto valued = [&](std::size_t index, double value) { return unmapped(list, evaluation, part, motion, index, value, current[index]); };
+    const auto each = [&](auto solve) {
+        std::vector<double> next = kept;
+        for (const auto [index, axis] : std::views::zip(std::views::iota(0UZ), axes)) {
+            next[index] = solve(index, axis);
+        }
+        return next;
+    };
+    if (motion.kind != RasmRhinoMotionKindAlong && current.size() >= frame_values) {
+        ON_Line ray = sample.ray;
+        return ray.Transform(carry.pointer) ? framed(motion, initial, start, pointer, ray).value_or(kept) : kept;
+    }
+    switch (motion.kind) {
+    case RasmRhinoMotionKindTranslate: {
+        const std::optional<ON_3dPoint> base = sample.base.transform([&carry](const ON_3dPoint& point) { return carry.start * point; });
+        return each(
+            [&](std::size_t index, std::size_t axis) { return valued(index, base ? (pointer - *base) * directions[axis] : placed(index, initial[index]) + ((pointer - start) * directions[axis])); });
+    }
+    case RasmRhinoMotionKindTurn: {
+        if (axes.size() == 1U) {
+            const ON_Xform moved = transform_of(list, evaluation, part, motion, current) * transform_of(list, evaluation, part, motion, initial).Inverse();
+            return each([&](std::size_t index, std::size_t axis) {
+                return turned_between((moved * start) - plane.origin, pointer - plane.origin, directions[axis])
+                    .transform([&](double delta) { return valued(index, placed(index, current[index]) + delta); })
+                    .value_or(current[index]);
+            });
+        }
+        if (!sample.trackball) {
+            return kept;
+        }
+        ON_Xform rolled;
+        rolled.Rotation(carry.pointer * (*sample.trackball)[0], carry.pointer * (*sample.trackball)[1], plane.origin);
+        const ON_Xform basis = ON_Xform::RotationTransformation(ON_Plane::World_xy, plane);
+        const ON_Xform local = basis.Inverse() * rolled * transform_of(list, evaluation, part, motion, current) * basis;
+        ON_3dVector translation;
+        ON_Xform rotation;
+        double yaw = 0.0;
+        double pitch = 0.0;
+        double roll = 0.0;
+        if (local.Inverse().DecomposeRigid(translation, rotation) == 0 || !rotation.GetYawPitchRoll(yaw, pitch, roll)) {
+            return kept;
+        }
+        const std::array<double, coordinates> angles{-roll, -pitch, -yaw};
+        return each([&](std::size_t index, std::size_t axis) { return valued(index, nearest_turn(angles[axis], placed(index, current[index]))); });
+    }
+    case RasmRhinoMotionKindScale: {
+        const auto ratio = [&](const ON_Line& line) -> std::optional<double> {
+            double at_pointer = 0.0;
+            double at_start = 0.0;
+            return line.ClosestPointTo(pointer, &at_pointer) && line.ClosestPointTo(start, &at_start) && std::fabs(at_start) > ON_ZERO_TOLERANCE ? std::optional{at_pointer / at_start} : std::nullopt;
+        };
+        const auto scaled = [&](std::size_t index, const ON_Line& line) {
+            return ratio(line).transform([&](double by) { return valued(index, placed(index, initial[index]) * by); }).value_or(current[index]);
+        };
+        if (current.size() == 1U && axes.size() > 1U) {
+            std::vector<double> next = kept;
+            next[0] = start.DistanceTo(plane.origin) > ON_ZERO_TOLERANCE ? scaled(0U, ON_Line{plane.origin, start}) : current[0];
+            return next;
+        }
+        return each([&](std::size_t index, std::size_t axis) { return scaled(index, ON_Line{plane.origin, plane.origin + directions[axis]}); });
+    }
+    case RasmRhinoMotionKindAlong: {
+        std::vector<double> next = kept;
+        next[0] = along_of(list, evaluation, part, motion, pointer, current[0]).value_or(current[0]);
+        return next;
+    }
+    }
+    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a drag switch");
+}
+
+auto inverted(const display::List& list, display::Evaluation& evaluation, const Held& held, const Sample& sample, std::span<const double> initials, std::span<const double> currents)
+    -> std::vector<double> {
+    const std::uint32_t part = *held.part;
+    std::vector<double> requested = currents | std::ranges::to<std::vector>();
+    const ON_Xform into = outer_of(list, evaluation, part, currents).Inverse();
+    Carry carry{.pointer = into, .start = into};
+    for (const RasmRhinoMotion& motion : motions_of(list.rows, held.part)) {
+        const std::vector<double> next = solved(list, evaluation, part, motion, run_of(initials, motion), run_of(currents, motion), sample, carry);
+        std::ranges::copy(next, std::ranges::next(requested.begin(), static_cast<std::ptrdiff_t>(motion.components.first)));
+        carry = Carry{
+            .pointer = transform_of(list, evaluation, part, motion, next).Inverse() * carry.pointer,
+            .start = transform_of(list, evaluation, part, motion, run_of(initials, motion)).Inverse() * carry.start,
+        };
+    }
+    return requested;
+}
+
+// --- [LIMITS]
+
+auto limit_of(const display::List& list, display::Evaluation& evaluation, std::optional<std::uint32_t> part, std::uint32_t component) -> ON_Interval {
+    const display::Rows& rows = list.rows;
+    const std::vector<std::uint32_t> order = order_of(rows, part);
+    const std::size_t pair = static_cast<std::size_t>(std::ranges::distance(order.begin(), std::ranges::find(order, component)));
+    const std::span<const RasmRhinoScalar> limits =
+        drag_of(rows, part).transform([&rows](const RasmRhinoDrag& drag) { return display::slice(rows.scalars, drag.limits); }).value_or(std::span<const RasmRhinoScalar>{});
+    return pair < order.size() && limits.size() >= (2U * pair) + 2U
+               ? bounded(ON_Interval{display::evaluate(list, evaluation, *part, limits[2U * pair]), display::evaluate(list, evaluation, *part, limits[(2U * pair) + 1U])})
+               : bounded(range_of(rows.components[component]));
+}
+
+auto rounded(const RasmRhinoComponent& component, double increment, double value) -> double {
+    const double ratio = (component.range.t0 + increment) / component.range.t0;
+    return !(increment > 0.0) || !std::isfinite(increment) ? value
+           : logarithmic(component)
+               ? (std::isnormal(std::log(ratio)) && component.origin > 0.0 && value > 0.0 ? component.origin * std::pow(ratio, std::round(std::log(value / component.origin) / std::log(ratio)))
+                                                                                          : value)
+               : component.origin + (std::round((value - component.origin) / increment) * increment);
+}
+
+auto stepwise(const display::Rows& rows, std::uint32_t component) -> bool {
+    const RasmRhinoFormat& format = rows.formats[rows.components[component].format];
+    return format.kind == RasmRhinoFormatKindItem || (format.kind == RasmRhinoFormatKindNumber && format.digits == 0);
+}
+
+auto step_of(const display::Rows& rows, std::uint32_t component, double value) -> long {
+    const RasmRhinoComponent& row = rows.components[component];
+    return row.increment > 0.0 ? std::lround((value - row.origin) / row.increment) : std::lround(value);
+}
+
+// --- [MAGNETS]
+
+auto ruler_label(const display::List& list, display::Evaluation& evaluation, std::uint32_t owner, const RasmRhinoRuler& ruler, double value, std::optional<const CRhinoDoc&> document)
+    -> std::optional<ON_wString> {
+    const display::Rows& rows = list.rows;
+    const double start = display::evaluate(list, evaluation, owner, rows.rails[ruler.rail].from);
+    for (const RasmRhinoGraduation& graduation : display::slice(rows.graduations, ruler.graduations) | std::views::reverse) {
+        const RasmRhinoFormat& format = rows.formats[graduation.format];
+        const double items = static_cast<double>(format.items.count);
+        const std::span<const RasmRhinoScalar> marks = display::slice(rows.scalars, graduation.marks);
+        const auto marked = std::ranges::find_if(marks, [&](const RasmRhinoScalar& mark) { return display::equal(display::evaluate(list, evaluation, owner, mark), value); });
+        if (graduation.marks.count != 0U && marked != marks.end()) {
+            return display::format(list, format, format.kind == RasmRhinoFormatKindItem ? static_cast<double>(std::ranges::distance(marks.begin(), marked)) : value, document);
+        }
+        if (graduation.marks.count == 0U && graduation.step > 0.0 && display::equal(std::remainder(value, graduation.step), 0.0)) {
+            const double ordinal = std::round((value - start) / graduation.step);
+            return display::format(list, format, format.kind == RasmRhinoFormatKindItem && items > 0.0 ? std::fmod(std::fmod(ordinal, items) + items, items) : value, document);
+        }
+    }
+    return std::nullopt;
+}
+
+auto over_ticks(const display::Marks& marks, const ON_Xform& sized, const ON_Xform& gauge, ON_2dPoint pointer, double reach) -> bool {
+    return std::ranges::any_of(marks.lines, [&](const ON_Line& line) {
+        const ON_2dPoint from = pixel_of(gauge, sized * line.from);
+        const ON_2dPoint to = pixel_of(gauge, sized * line.to);
+        return ON_Line{ON_3dPoint{from.x, from.y, 0.0}, ON_3dPoint{to.x, to.y, 0.0}}.MinimumDistanceTo(ON_3dPoint{pointer.x, pointer.y, 0.0}) <= reach;
+    });
+}
+
+auto candidates_of(const display::List& list,
+                   display::Evaluation& evaluation,
+                   std::uint32_t part,
+                   std::uint32_t component,
+                   const ON_Xform& gauge,
+                   ON_2dPoint pointer,
+                   double reach,
+                   std::optional<const CRhinoDoc&> document) -> std::vector<Magnet> {
+    const display::Rows& rows = list.rows;
+    const RasmRhinoFormat& format = rows.formats[rows.components[component].format];
+    const auto named = [&](double value) { return Magnet{.value = value, .name = display::format(list, format, value, document)}; };
+    std::vector<Magnet> found = drag_of(rows, part)
+                                    .transform([&](const RasmRhinoDrag& drag) {
+                                        return display::slice(rows.scalars, drag.snaps)
+                                               | std::views::transform([&](const RasmRhinoScalar& snap) { return named(display::evaluate(list, evaluation, part, snap)); })
+                                               | std::ranges::to<std::vector>();
+                                    })
+                                    .value_or(std::vector<Magnet>{});
+    if (const std::optional<double> rest = rest_of(list, component)) {
+        found.push_back(named(*rest));
+    }
+    const auto snapping = [&rows](std::uint32_t primitive) { return has_flag(rows.primitives[primitive].data.ruler.flags, RasmRhinoRulerFlagBitsSnaps); };
+    for (const std::uint32_t rail : rails_of(rows, part, component)) {
+        for (const std::uint32_t primitive : rulers_on(rows, rail) | std::views::filter(snapping)) {
+            const std::uint32_t owner = part_of(rows, primitive);
+            const display::Marks& marks = evaluation.marks[primitive];
+            if (over_ticks(marks, evaluation.placements[owner].sized, gauge, pointer, reach)) {
+                found.append_range(marks.values | std::views::transform([&](double value) {
+                                       return Magnet{
+                                           .value = value,
+                                           .name =
+                                               ruler_label(list, evaluation, owner, rows.primitives[primitive].data.ruler, value, document).value_or(display::format(list, format, value, document)),
+                                       };
+                                   }));
+            }
+        }
+    }
+    return found;
+}
+
+auto grabbed_of(const display::List& list, display::Evaluation& evaluation, const Held& held, std::span<const double> values) -> ON_3dPoint {
+    const std::uint32_t part = *held.part;
+    return placement_of(list, evaluation, part, values) * placement_of(list, evaluation, part, values_of(list, &display::Value::initial)).Inverse() * held.start;
+}
+
+auto attracted(const display::List& list,
+               display::Evaluation& evaluation,
+               const Held& held,
+               std::uint32_t component,
+               std::span<const double> values,
+               const ON_Interval& limit,
+               const ON_Xform& gauge,
+               const ON_2dPoint& pointer,
+               std::optional<const CRhinoDoc&> document) -> std::optional<Magnet> {
+    const double reach = static_cast<double>(display::style_of(list, evaluation, list.rows.parts[*held.part].style).reach);
+    const auto seen = [&](double value) {
+        std::vector<double> trial = values | std::ranges::to<std::vector>();
+        trial[component] = value;
+        return pixel_of(gauge, grabbed_of(list, evaluation, held, trial));
+    };
+    const ON_2dPoint asked = seen(values[component]);
+    std::vector<Magnet> found = candidates_of(list, evaluation, *held.part, component, gauge, pointer, reach, document);
+    std::erase_if(found, [&](const Magnet& magnet) { return !limit.Includes(magnet.value) || seen(magnet.value).DistanceTo(asked) > reach; });
+    const auto best = std::ranges::min_element(found, {}, [&](const Magnet& magnet) { return seen(magnet.value).DistanceTo(asked); });
+    return best == found.end() ? std::nullopt : std::optional{*best};
+}
+
+// --- [HAPTICS]
+
+auto perform(NSHapticFeedbackPattern pattern) -> void { [NSHapticFeedbackManager.defaultPerformer performFeedbackPattern:pattern performanceTime:NSHapticFeedbackPerformanceTimeDefault]; }
+
+// --- [SETTLING]
+
+auto document_of_held(const Held& held) -> std::optional<const CRhinoDoc&> {
+    const CRhinoDoc* const document = CRhinoDoc::FromRuntimeSerialNumber(held.document);
+    return document == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*document};
+}
+
+auto joined(display::List& list, display::Evaluation& evaluation, const Held& held, std::uint32_t primary, std::span<const double> initials, std::vector<double> settled) -> std::vector<double> {
+    const display::Rows& rows = list.rows;
+    const std::vector<std::uint32_t> order = order_of(rows, held.part);
+    const std::vector<std::uint32_t> members = drag_of(rows, held.part)
+                                                   .transform([&](const RasmRhinoDrag& drag) {
+                                                       return display::slice(rows.joins, drag.joins) | std::views::filter([&](const RasmRhinoJoin& join) {
+                                                                  return display::equal(display::evaluate(list, evaluation, *held.part, join.when), 1.0)
+                                                                         && !std::ranges::contains(order, join.component) && !std::ranges::contains(held.carried, join.component)
+                                                                         && !locked(rows, join.component);
+                                                              })
+                                                              | std::views::transform(&RasmRhinoJoin::component) | std::ranges::to<std::vector>();
+                                                   })
+                                                   .value_or(std::vector<std::uint32_t>{});
+    if (members.empty()) {
+        return settled;
+    }
+    const ON_Interval own = limit_of(list, evaluation, held.part, primary);
+    const std::optional<ON_Interval> window =
+        std::ranges::fold_left(members, std::optional{ON_Interval{own.Min() - initials[primary], own.Max() - initials[primary]}}, [&](std::optional<ON_Interval> shared, std::uint32_t component) {
+            const ON_Interval range = bounded(range_of(rows.components[component]));
+            return shared.and_then(
+                [&](ON_Interval open) { return open.Intersection(ON_Interval{range.Min() - initials[component], range.Max() - initials[component]}) ? std::optional{open} : std::nullopt; });
+        });
+    const double asked = settled[primary] - initials[primary];
+    const double delta = window ? std::clamp(asked, window->Min(), window->Max()) : 0.0;
+    if (!window || !window->Includes(asked)) {
+        settled[primary] = initials[primary] + delta;
+    }
+    for (const std::uint32_t component : members) {
+        settled[component] = initials[component] + delta;
+    }
+    return settled;
+}
+
+auto settle(
+    display::List& list, display::Evaluation& evaluation, Held& held, std::uint32_t primary, std::vector<double> requested, std::vector<double> settled, std::optional<Capture> capture, bool clamped)
+    -> ON_Xform {
+    const display::Rows& rows = list.rows;
+    const std::vector<double> initials = values_of(list, &display::Value::initial);
+    const std::vector<double> before = values_of(list, &display::Value::current);
+    const std::vector<double> joint = joined(list, evaluation, held, primary, initials, std::move(settled));
+    const std::vector<std::uint32_t> order = order_of(rows, held.part);
+    for (const std::uint32_t component : held.components | std::views::filter([&rows](std::uint32_t written) { return !locked(rows, written); })) {
+        display::track(list, component, joint[component], std::ranges::contains(order, component) || component == primary ? requested[component] : joint[component]);
+    }
+    const bool engaged = capture && (!held.capture || held.capture->name != capture->name);
+    const bool leveled = (clamped && !held.clamped) || std::ranges::any_of(held.components, [&](std::uint32_t component) {
+                             return stepwise(rows, component) && step_of(rows, component, before[component]) != step_of(rows, component, joint[component]);
+                         });
+    if (engaged) {
+        perform(NSHapticFeedbackPatternAlignment);
+    }
+    if (leveled) {
+        perform(NSHapticFeedbackPatternLevelChange);
+    }
+    held.capture = std::move(capture);
+    held.clamped = clamped;
+    held.lowering.mark();
+    return held.part
+        .transform(
+            [&](std::uint32_t part) { return ON_Xform{placement_of(list, evaluation, part, values_of(list, &display::Value::current)) * placement_of(list, evaluation, part, initials).Inverse()}; })
+        .value_or(ON_Xform::IdentityTransformation);
+}
+
+auto pointed(display::List& list, display::Evaluation& evaluation, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> ON_Xform {
+    const display::Rows& rows = list.rows;
+    const std::uint32_t part = *held.part;
+    const RasmRhinoPart& row = rows.parts[part];
+    const std::optional<const CRhinoDoc&> document = document_of_held(held);
+    const ON_3dPoint point = pointer.snap.transform([&](const CRhinoSnapEvent& event) { return closest(held.settings, event.m_snap___point, viewport); }).value_or(pointer.point);
+    const std::optional<std::array<ON_3dVector, 2>> trackball = row.frame_kind == RasmRhinoFrameKindScreen ? std::nullopt : trackball_of(viewport, held.sampled, point);
+    const bool geared = row.frame_kind == RasmRhinoFrameKindScreen || row.frame_kind == RasmRhinoFrameKindFacing;
+    held.geared = geared ? held.geared + ((point - held.sampled) * gear_of(held, pointer.modifiers)) : point;
+    held.sampled = point;
+    held.modifiers = pointer.modifiers;
+    const std::vector<double> initials = values_of(list, &display::Value::initial);
+    const std::vector<double> currents = values_of(list, &display::Value::current);
+    const std::vector<std::uint32_t> order = order_of(rows, held.part);
+    const std::uint32_t primary = row.step.count != 0U ? row.step.first : order.empty() ? held.components.front() : order.front();
+    const std::vector<double> requested = pointer.typed ? [&] {
+        std::vector<double> held_values = currents;
+        held_values[primary] = *pointer.typed;
+        return held_values;
+    }()
+                                                        : inverted(list, evaluation, held, Sample{
+                                                                                               .pointer = held.geared,
+                                                                                               .start = held.start,
+                                                                                               .base = held.settings.base,
+                                                                                               .ray = pointer.ray,
+                                                                                               .trackball = trackball,
+                                                                                           },
+                                                                   initials,
+                                                                   currents);
+    const std::optional<ON_Xform> gauge = gauge_of(viewport, row, evaluation.dpi);
+    const std::optional<ON_2dPoint> seen = gauge.transform([&point](const ON_Xform& held_gauge) { return pixel_of(held_gauge, point); });
+    std::vector<double> settled = currents;
+    std::optional<Capture> capture = pointer.snap.transform([&](const CRhinoSnapEvent& event) { return Capture{.at = point, .name = ON_wString{RhinoApp().OsnapName(event.m_snap_mode)}}; });
+    bool clamped = false;
+    for (const std::uint32_t component : order | std::views::filter([&](std::uint32_t written) { return !pointer.typed || written == primary; })) {
+        const ON_Interval limit = limit_of(list, evaluation, held.part, component);
+        const double asked = requested[component];
+        const double inside = std::clamp(asked, limit.Min(), limit.Max());
+        clamped = clamped || !limit.Includes(asked);
+        settled[component] = inside;
+        if (pointer.typed || pointer.snap || !gauge || !seen) {
+            continue;
+        }
+        const std::optional<Magnet> pulled = attracted(list, evaluation, held, component, settled, limit, *gauge, *seen, document);
+        const std::size_t at = static_cast<std::size_t>(std::ranges::distance(held.components.begin(), std::ranges::lower_bound(held.components, component)));
+        settled[component] = pulled ? pulled->value : std::clamp(rounded(rows.components[component], held.increments[at], inside), limit.Min(), limit.Max());
+        capture = pulled.transform([&](const Magnet& magnet) { return Capture{.at = grabbed_of(list, evaluation, held, settled), .name = magnet.name}; }).or_else([&] { return capture; });
+    }
+    std::vector<double> asked = requested;
+    if (const RasmRhinoRange pressure = drag_of(rows, held.part)->pressure; pressure.count != 0U && pointer.pressure) {
+        settled[pressure.first] = value_at(rows.components[pressure.first], std::clamp(*pointer.pressure, 0.0, 1.0));
+        asked[pressure.first] = settled[pressure.first];
+    }
+    return settle(list, evaluation, held, primary, std::move(asked), std::move(settled), std::move(capture), clamped);
+}
+
+// --- [TEXT]
+
+auto angle_unit_of(const RasmRhinoFormat& format) -> ON::AngleUnitSystem {
+    switch (ON_DimStyle::AngleFormatFromUnsigned(format.angle)) {
+    case ON_DimStyle::angle_format::DecimalDegrees:
+    case ON_DimStyle::angle_format::DegMinSec:
+        return ON::AngleUnitSystem::Degrees;
+    case ON_DimStyle::angle_format::Radians:
+        return ON::AngleUnitSystem::Radians;
+    case ON_DimStyle::angle_format::Grads:
+        return ON::AngleUnitSystem::Gradians;
+    }
+    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a parse switch");
+}
+
+template <std::invocable<const wchar_t*, int, ON_ParseSettings*, double*> Parser>
+auto parsed(const ON_wString& text, Parser parser) -> std::expected<double, Unparsed> {
+    ON_ParseSettings results = ON_ParseSettings::FalseSettings;
+    double value = ON_UNSET_VALUE;
+    const int length = text.Length();
+    const int count = length == 0 ? 0 : std::invoke(parser, text.Array(), length, &results, &value);
+    return results.ParseDivideByZeroError()                      ? std::unexpected{Unparsed::DivideByZero}
+           : results.ParseOverflowError()                        ? std::unexpected{Unparsed::Overflow}
+           : count <= 0 || count != length || !ON_IsValid(value) ? std::unexpected{Unparsed::Invalid}
+                                                                 : std::expected<double, Unparsed>{value};
+}
+
+auto number_of(const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, Unparsed> {
+    return parsed(text, [&settings](const wchar_t* characters, int count, ON_ParseSettings* results, double* value) { return ON_ParseNumberExpression(characters, count, settings, results, value); });
+}
+
+auto split_of(const display::List& list, const RasmRhinoFormat& format, const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, Unparsed> {
+    const std::span<const RasmRhinoPiece> pieces = display::slice(list.rows.pieces, format.pieces);
+    const auto separated = [&]() -> std::optional<std::vector<ON_wString>> {
+        std::vector<ON_wString> segments;
+        int position = 0;
+        for (const RasmRhinoPiece& piece : pieces) {
+            const ON_wString& separator = display::text_of(list.rows, piece.separator);
+            const int found = separator.IsEmpty() ? -1 : text.Find(separator.Array(), static_cast<std::size_t>(position));
+            if (found < 0) {
+                return std::nullopt;
+            }
+            segments.push_back(text.SubString(position, found - position));
+            position = found + separator.Length();
+        }
+        segments.push_back(text.SubString(position));
+        return segments;
+    }();
+    if (!separated) {
+        return number_of(text, settings);
+    }
+    return std::ranges::fold_left(*separated,
+                                  std::expected<std::vector<double>, Unparsed>{std::vector<double>{}},
+                                  [&settings](std::expected<std::vector<double>, Unparsed> numbers, const ON_wString& segment) {
+                                      return std::move(numbers).and_then([&](std::vector<double> held) {
+                                          return number_of(segment, settings).transform([&held](double part) {
+                                              held.push_back(part);
+                                              return std::move(held);
+                                          });
+                                      });
+                                  })
+        .and_then([&pieces, &text](std::vector<double> numbers) -> std::expected<double, Unparsed> {
+            const bool negative = text[0] == static_cast<wchar_t>(ON_UnicodeCodePoint::ON_HyphenMinus);
+            const double magnitude = std::ranges::fold_left(std::views::zip(pieces, numbers | std::views::drop(1)), std::fabs(numbers.front()), [](double held, const auto& pair) {
+                const auto& [piece, part] = pair;
+                return (held * piece.radix) + part;
+            });
+            return std::ranges::all_of(numbers | std::views::drop(1), [](double part) { return part >= 0.0; }) ? std::expected<double, Unparsed>{negative ? -magnitude : magnitude}
+                                                                                                               : std::unexpected{Unparsed::Invalid};
+        });
+}
+
+auto item_of(const display::List& list, const RasmRhinoFormat& format, const ON_wString& text) -> std::expected<double, Unparsed> {
+    const std::span<const RasmRhinoRange> items = display::slice(list.rows.texts, format.items);
+    const auto found = std::ranges::find_if(items, [&](RasmRhinoRange item) { return ON_wString::EqualOrdinal(display::text_of(list.rows, item), text, true); });
+    return found == items.end() ? std::unexpected{Unparsed::Invalid} : std::expected<double, Unparsed>{static_cast<double>(std::ranges::distance(items.begin(), found))};
+}
+
+}
+
+// --- [MOTIONS]
+
+auto transform_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::span<const double> values) -> ON_Xform {
+    const ON_Plane plane = display::frame_of(motion.plane);
+    const std::array<ON_3dVector, coordinates> directions = directions_of(plane);
+    const auto placed = [&](std::size_t index) { return mapped(list, evaluation, part, motion, index, values[index]); };
+    const auto axes = std::views::zip(std::views::iota(0UZ), masked(motion.axes));
+    switch (motion.kind) {
+    case RasmRhinoMotionKindTranslate:
+        return values.size() >= frame_values ? ON_Xform::RotationTransformation(plane, plane_from(values))
+                                             : ON_Xform::TranslationTransformation(std::ranges::fold_left(axes, ON_3dVector::ZeroVector, [&](const ON_3dVector& sum, const auto& pair) {
+                                                   const auto [index, axis] = pair;
+                                                   return sum + (placed(index) * directions[axis]);
+                                               }));
+    case RasmRhinoMotionKindTurn:
+        return std::ranges::fold_left(axes, ON_Xform::IdentityTransformation, [&](const ON_Xform& product, const auto& pair) {
+            const auto [index, axis] = pair;
+            return ON_Xform{product * ON_Xform::RotationTransformationFromAngleRadians(placed(index), directions[axis], plane.origin)};
+        });
+    case RasmRhinoMotionKindScale: {
+        const std::array<double, coordinates> factors = std::ranges::fold_left(axes, std::array{1.0, 1.0, 1.0}, [&](std::array<double, coordinates> held, const auto& pair) {
+            const auto [index, axis] = pair;
+            held[axis] = placed(values.size() == 1U ? 0U : index);
+            return held;
+        });
+        return ON_Xform::ScaleTransformation(plane, factors[0], factors[1], factors[2]);
+    }
+    case RasmRhinoMotionKindAlong:
+        return along(list, evaluation, part, motion, plane, values[0]);
+    }
+    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a drag switch");
+}
+
+// --- [VALUES]
+
+auto press(const std::shared_ptr<display::List>& list, std::uint32_t part, const CRhinoViewport& viewport, const Pointer& pointer, std::uint32_t document) -> std::expected<Held, Refusal> {
+    display::List& held = *list;
+    const display::Rows& rows = held.rows;
+    const RasmRhinoPart& row = rows.parts[part];
+    const std::span<const std::uint32_t> written = rows.writes[part];
+    return require(!has_flag(row.flags, RasmRhinoPartFlagBitsDisabled) && !has_flag(rows.presence, RasmRhinoPresenceFlagBitsDisabled)
+                       && std::ranges::any_of(written, [&rows](std::uint32_t component) { return !locked(rows, component); }),
+                   Refusal::Declined)
+        .and_then([&] { return evaluated(held, viewport); })
+        .and_then([&](display::Evaluation& evaluation) {
+            const std::vector<double> currents = values_of(held, &display::Value::current);
+            const ON_Xform motions = outer_of(held, evaluation, part, currents);
+            const ON_Xform outer = motions * framing_of(held, evaluation, part);
+            return settings_of(held, evaluation, part, outer, motions, pointer.point, document).transform([&](Settings settings) {
+                const std::vector<std::uint32_t> components = written | std::ranges::to<std::vector>();
+                std::vector<double> increments = increments_of(held, evaluation, part, components, gauge_of(viewport, row, evaluation.dpi));
+                display::hold(held);
+                display::enter(held,
+                               display::Interaction{
+                                   .hovered = held.interaction.hovered, .pressed = display::Press{.part = part, .faulted = false}, .focused = held.interaction.focused, .modifiers = pointer.modifiers},
+                               display::Clock::now());
+                return Held{
+                    .settings = std::move(settings),
+                    .lowering = Lowering{list},
+                    .outer = outer,
+                    .components = components,
+                    .carried = {},
+                    .increments = std::move(increments),
+                    .capture = std::nullopt,
+                    .start = pointer.point,
+                    .sampled = pointer.point,
+                    .geared = pointer.point,
+                    .gears = gears_of(),
+                    .part = part,
+                    .document = document,
+                    .modifiers = pointer.modifiers,
+                    .clamped = false,
+                };
+            });
+        });
+}
+
+auto press(const std::shared_ptr<display::List>& list, std::span<const std::uint32_t> components, std::uint32_t document) -> std::expected<Held, Refusal> {
+    display::List& held = *list;
+    const display::Rows& rows = held.rows;
+    return require(std::ranges::all_of(components, [&rows](std::uint32_t component) { return component < rows.components.size(); }), Refusal::Outside)
+        .and_then([&] { return require(std::ranges::any_of(components, [&rows](std::uint32_t component) { return !locked(rows, component); }), Refusal::Declined); })
+        .transform([&] {
+            std::vector<std::uint32_t> sorted = components | std::ranges::to<std::vector>();
+            std::ranges::sort(sorted);
+            const auto [repeated, tail] = std::ranges::unique(sorted);
+            sorted.erase(repeated, tail);
+            std::vector<double> increments = sorted | std::views::transform([&rows](std::uint32_t component) { return rows.components[component].increment; }) | std::ranges::to<std::vector>();
+            display::hold(held);
+            return Held{
+                .settings = Settings{.constraint = std::monostate{},
+                                     .base = std::nullopt,
+                                     .base_object = std::nullopt,
+                                     .distance = std::nullopt,
+                                     .snap_points = {},
+                                     .construction_points = {},
+                                     .previews = {},
+                                     .flags = 0U,
+                                     .elevator = 0},
+                .lowering = Lowering{list},
+                .outer = ON_Xform::IdentityTransformation,
+                .components = std::move(sorted),
+                .carried = {},
+                .increments = std::move(increments),
+                .capture = std::nullopt,
+                .start = ON_3dPoint::Origin,
+                .sampled = ON_3dPoint::Origin,
+                .geared = ON_3dPoint::Origin,
+                .gears = gears_of(),
+                .part = std::nullopt,
+                .document = document,
+                .modifiers = 0U,
+                .clamped = false,
+            };
+        });
+}
+
+auto move(display::List& list, Held& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal> {
+    return require(drag_of(list.rows, held.part).has_value(), Refusal::Declined).and_then([&] {
+        return evaluated(list, viewport).transform([&](display::Evaluation& evaluation) { return pointed(list, evaluation, held, viewport, pointer); });
+    });
+}
+
+auto move(display::List& list, Held& held, std::uint32_t component, double value) -> std::expected<ON_Xform, Refusal> {
+    return require(std::ranges::binary_search(held.components, component) && !locked(list.rows, component), Refusal::Declined).transform([&] {
+        display::Evaluation& evaluation = display::viewless(list, display::Clock::now());
+        const ON_Interval limit = limit_of(list, evaluation, held.part, component);
+        std::vector<double> requested = values_of(list, &display::Value::current);
+        std::vector<double> settled = requested;
+        requested[component] = value;
+        settled[component] = std::clamp(value, limit.Min(), limit.Max());
+        return settle(list, evaluation, held, component, std::move(requested), std::move(settled), std::nullopt, !limit.Includes(value));
+    });
+}
+
+auto stepped(const display::List& list, std::uint32_t component, double value, double steps) -> double {
+    const RasmRhinoComponent& row = list.rows.components[component];
+    const ON_Interval range = bounded(range_of(row));
+    const double moved = logarithmic(row) ? value * std::pow((row.range.t0 + row.increment) / row.range.t0, steps) : value + (steps * row.increment);
+    return std::clamp(rounded(row, row.increment, moved), range.Min(), range.Max());
+}
+
+auto rest_of(const display::List& list, std::uint32_t component) -> std::optional<double> {
+    const std::span<const RasmRhinoScalar> rest = display::slice(list.rows.scalars, list.rows.components[component].rest);
+    return rest.empty() ? std::nullopt : std::optional{rest.front().constant};
+}
+
+// --- [TEXT]
+
+auto parse(const display::List& list, const RasmRhinoFormat& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, Unparsed> {
+    const ON_UnitSystem& units = document ? document->Properties().ModelUnitsAndTolerances().m_unit_system : ON_3dmUnitsAndTolerances::Millimeters.m_unit_system;
+    const ON_ParseSettings settings{units, angle_unit_of(format), RhinoApp().AppSettings().AppearanceSettings().m_language_identifier};
+    ON_wString trimmed{text};
+    trimmed.TrimLeftAndRight();
+    switch (format.kind) {
+    case RasmRhinoFormatKindLength:
+        return format.dimension > 1 ? number_of(trimmed, settings) : parsed(trimmed, [&](const wchar_t* characters, int count, ON_ParseSettings* results, double* value) {
+            return ON_ParseLengthExpression(characters, count, settings, units, value, results, nullptr);
+        });
+    case RasmRhinoFormatKindAngle:
+        return parsed(trimmed, [&settings](const wchar_t* characters, int count, ON_ParseSettings* results, double* value) {
+            return ON_ParseAngleExpression(characters, count, settings, ON::AngleUnitSystem::Radians, value, results, nullptr);
+        });
+    case RasmRhinoFormatKindNumber: {
+        const ON_wString& suffix = display::text_of(list.rows, format.suffix);
+        ON_wString bare{trimmed};
+        if (!suffix.IsEmpty() && bare.Length() >= suffix.Length() && ON_wString::EqualOrdinal(bare.Right(suffix.Length()), suffix, false)) {
+            bare = bare.Left(bare.Length() - suffix.Length());
+            bare.TrimRight();
+        }
+        return number_of(bare, settings).transform([&format](double number) { return number / format.factor; });
+    }
+    case RasmRhinoFormatKindSplit:
+        return split_of(list, format, trimmed, settings);
+    case RasmRhinoFormatKindItem:
+        return item_of(list, format, trimmed);
+    }
+    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a parse switch");
+}
+
+auto typed(const RasmRhinoFormat& format, double number) -> double {
+    switch (format.kind) {
+    case RasmRhinoFormatKindAngle:
+        return number * ON::AngleUnitScale(angle_unit_of(format), ON::AngleUnitSystem::Radians);
+    case RasmRhinoFormatKindNumber:
+        return number / format.factor;
+    case RasmRhinoFormatKindLength:
+    case RasmRhinoFormatKindSplit:
+    case RasmRhinoFormatKindItem:
+        return number;
+    }
+    __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a parse switch");
+}
+
+}
