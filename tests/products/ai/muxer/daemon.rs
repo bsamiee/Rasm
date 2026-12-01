@@ -3,7 +3,7 @@ use core::{assert_matches, iter};
 
 use camino::Utf8Path;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
-use mcp_muxer_tests::{Agent, Cause, Echo, FIXTURE, HarnessError, Isolated, Refused, Slow, call, exited, reached, refusal, session};
+use mcp_muxer_tests::{Agent, Cause, Echo, FIXTURE, HarnessError, Isolated, Refusal, Refused, Slow, call, exited, reached, refusal, session};
 use rasm_testing::Failure;
 use rmcp::model::{CallToolRequest, ClientRequest, ErrorCode, ProtocolVersion};
 use rmcp::service::{ClientLifecycleMode, PeerRequestOptions};
@@ -44,7 +44,7 @@ async fn failed_start_reports_its_cause_and_backs_off() -> Result<(), Failure> {
         let failed = |cause: &Cause| matches!(cause, Cause::Exited { status, stderr } if status == "exit status: 7" && stderr.iter().any(|line| line.contains("fixture refuses to start")));
         assert_matches!(
             &first,
-            (ErrorCode::INTERNAL_ERROR, Refused::Down { cause, sent: false, next }) if next == "retry" && cause.iter().any(failed),
+            Refusal { code: ErrorCode::INTERNAL_ERROR, refused: Refused::Down { cause, sent: false, next } } if next == "retry" && cause.iter().any(failed),
             "the refusal states the exit status and stderr of the failed start"
         );
         let again = refusal(Agent::default(), server, ClientLifecycleMode::Initialize).await?;
@@ -68,7 +68,7 @@ async fn program_missing_from_path_is_named_to_the_client_and_starts_once_found(
         let refused = refusal(Agent::default(), searched(&isolated.root.join("empty"))?, lifecycle.clone()).await?;
         assert_matches!(
             &refused,
-            (ErrorCode::INTERNAL_ERROR, Refused::Down { cause, sent: false, next })
+            Refusal { code: ErrorCode::INTERNAL_ERROR, refused: Refused::Down { cause, sent: false, next } }
                 if next == "retry" && matches!(cause.as_slice(), [Cause::Exited { status, stderr }] if stderr.is_empty() && status.starts_with(&missing)),
             "the client's request is answered with the missing program"
         );

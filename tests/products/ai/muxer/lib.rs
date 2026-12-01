@@ -34,8 +34,6 @@ use url::Url;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 pub const FIXTURE: &str = "mcp-fixture";
-const MUXER: &str = "mcp-muxer";
-const DIRECTORY: HeaderName = HeaderName::from_static("mcp-muxer-directory");
 const POLL: Duration = Duration::from_millis(50);
 const POLLS: usize = 200;
 
@@ -99,6 +97,13 @@ pub enum Refused {
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("daemon refused with code {}", code.0)]
+pub struct Refusal {
+    pub code: ErrorCode,
+    pub refused: Refused,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum HarnessError {
@@ -213,6 +218,7 @@ pub struct Isolated {
 
 impl Isolated {
     pub fn new(root: &Path, muxer: &str, fixture: &str) -> Result<Self, HarnessError> {
+        const MUXER: &str = "mcp-muxer";
         let root = Utf8Path::from_path(root).ok_or_else(|| HarnessError::Unnamed { path: root.to_owned() })?.to_owned();
         let held = |binary: &str, built: &str| {
             let held = root.join(binary);
@@ -278,6 +284,7 @@ async fn state(client: &reqwest::Client, origin: &Url) -> Result<Vec<Served>, Ha
 }
 
 pub fn placed(server: StreamableHttpClientTransportConfig, directory: &Utf8Path) -> Result<StreamableHttpClientTransportConfig, HarnessError> {
+    const DIRECTORY: HeaderName = HeaderName::from_static("mcp-muxer-directory");
     let stated = HeaderValue::try_from(directory.as_str()).map_err(|source| HarnessError::Directory { directory: directory.to_owned(), source })?;
     Ok(server.custom_headers(HashMap::from([(DIRECTORY, stated)])))
 }
@@ -287,7 +294,7 @@ pub async fn session(agent: Agent, server: StreamableHttpClientTransportConfig, 
     agent.serve_with_lifecycle(StreamableHttpClientTransport::from_config(server), lifecycle).await.map_err(|source| HarnessError::Connected { uri, source: Box::new(source) })
 }
 
-pub async fn refusal(agent: Agent, server: StreamableHttpClientTransportConfig, lifecycle: ClientLifecycleMode) -> Result<(ErrorCode, Refused), HarnessError> {
+pub async fn refusal(agent: Agent, server: StreamableHttpClientTransportConfig, lifecycle: ClientLifecycleMode) -> Result<Refusal, HarnessError> {
     fn answered(refused: ClientInitializeError) -> Result<ErrorData, Box<ClientInitializeError>> {
         match refused {
             ClientInitializeError::JsonRpcError(answer) => Ok(answer),
@@ -315,7 +322,7 @@ pub async fn called(running: &RunningService<RoleClient, Agent>, params: CallToo
     running.call_tool(params).await.map_err(|source| HarnessError::Called { tool, source: Box::new(source) })
 }
 
-pub async fn outcome(running: &RunningService<RoleClient, Agent>, params: CallToolRequestParams) -> Result<Result<String, (ErrorCode, Refused)>, HarnessError> {
+pub async fn outcome(running: &RunningService<RoleClient, Agent>, params: CallToolRequestParams) -> Result<Result<String, Refusal>, HarnessError> {
     let tool = params.name.to_string();
     match running.call_tool(params).await {
         Ok(answered) => Ok(Ok(text(&answered))),
@@ -324,10 +331,10 @@ pub async fn outcome(running: &RunningService<RoleClient, Agent>, params: CallTo
     }
 }
 
-fn typed(answer: ErrorData) -> Result<(ErrorCode, Refused), HarnessError> {
+fn typed(answer: ErrorData) -> Result<Refusal, HarnessError> {
     let ErrorData { code, message, data } = answer;
     let data = data.ok_or_else(|| HarnessError::Untyped { message: message.into_owned() })?;
-    Ok((code, serde_path_to_error::deserialize(data)?))
+    Ok(Refusal { code, refused: serde_path_to_error::deserialize(data)? })
 }
 
 pub async fn reached(count: &watch::Sender<usize>, expected: usize) -> Result<usize, HarnessError> {

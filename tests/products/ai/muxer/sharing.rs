@@ -8,7 +8,7 @@ use std::io;
 use std::path::PathBuf;
 
 use futures::{StreamExt as _, TryStreamExt as _, future, stream};
-use mcp_muxer_tests::{Agent, Ask, HarnessError, Isolated, Refused, Slow, call, called, modern, outcome, reached, session, text};
+use mcp_muxer_tests::{Agent, Ask, HarnessError, Isolated, Refusal, Refused, Slow, call, called, modern, outcome, reached, session, text};
 #[cfg(unix)]
 use mcp_muxer_tests::{Cause, placed, refusal};
 #[cfg(unix)]
@@ -88,7 +88,7 @@ async fn server_whose_login_shell_cannot_start_in_its_directory_is_refused_with_
         let refused = refusal(Agent::default(), placed(daemon.fixture(&[], &[])?, &isolated.root.join("missing"))?, ClientLifecycleMode::Initialize).await?;
         assert_matches!(
             &refused,
-            (ErrorCode::INTERNAL_ERROR, Refused::Down { cause, sent: false, next })
+            Refusal { code: ErrorCode::INTERNAL_ERROR, refused: Refused::Down { cause, sent: false, next } }
                 if next == "retry" && matches!(cause.as_slice(), [Cause::Exited { status, stderr }] if stderr.is_empty() && status.starts_with(&shell)),
             "a server whose directory the login shell cannot start in is refused with the shell and its failure"
         );
@@ -105,7 +105,7 @@ async fn sessions_of_either_lifecycle_reach_servers_of_either_lifecycle() -> Res
         let daemon = isolated.daemon(&[], &[]).await?;
         let agent = |marker: &str| Agent { marker: marker.to_owned(), ..Agent::default() };
         let asked = || call("ask", &Ask { question: "who".to_owned() });
-        let unrouted = (ErrorCode::METHOD_NOT_FOUND, Refused::Unrouted { method: ElicitationCreateRequestMethod::VALUE.to_owned(), reason: "input-required".to_owned() });
+        let unrouted = Refusal { code: ErrorCode::METHOD_NOT_FOUND, refused: Refused::Unrouted { method: ElicitationCreateRequestMethod::VALUE.to_owned(), reason: "input-required".to_owned() } };
         let rows = [([].as_slice(), ProtocolVersion::LATEST, Ok("new".to_owned())), (["--speaks", "legacy"].as_slice(), ProtocolVersion::LATEST_WITH_INITIALIZE, Err(unrouted))];
         for (arguments, protocol, discovered) in rows {
             let (old, new, server) = (agent("old"), agent("new"), daemon.fixture(arguments, &[])?);

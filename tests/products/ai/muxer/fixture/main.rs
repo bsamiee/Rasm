@@ -14,7 +14,9 @@ use rasm_cli::{CommandError, Invocation};
 use rasm_telemetry::process::Program;
 use rmcp::ServiceExt as _;
 use tokio::runtime::Builder;
+use tokio::sync::watch;
 use tokio::time;
+use tokio_util::io::{ReaderStream, StreamReader};
 use tracing_subscriber::layer::Identity;
 
 use self::tools::{Fixture, Speaks};
@@ -49,8 +51,19 @@ fn main() -> ExitCode {
                 tracing::error!("fixture refuses to start");
                 return Ok::<_, NEVec<CommandError>>(ExitCode::from(7));
             }
-            let fixture = Fixture::new(speaks);
-            let running = match fixture.serve(rmcp::transport::stdio()).await {
+            let (reading, open) = watch::channel(true);
+            let (stdin, stdout) = rmcp::transport::stdio();
+            let gated = ReaderStream::new(stdin).then(move |chunk| {
+                let mut open = open.clone();
+                async move {
+                    match open.wait_for(|held| *held).await {
+                        Ok(_) => chunk,
+                        Err(watch::error::RecvError { .. }) => Err(io::ErrorKind::BrokenPipe.into()),
+                    }
+                }
+            });
+            let fixture = Fixture::new(speaks, reading);
+            let running = match fixture.serve((StreamReader::new(gated.boxed()), stdout)).await {
                 Ok(running) => running,
                 Err(error) => {
                     tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "fixture handshake failed");

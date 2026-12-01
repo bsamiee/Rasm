@@ -2,7 +2,7 @@ use core::future::ready;
 use core::time::Duration;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::thread;
+use std::sync::Arc;
 
 use clap::ValueEnum;
 use mcp_muxer_tests::{Answer, Ask, Echo, Slow};
@@ -14,6 +14,7 @@ use rmcp::model::{
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceError, tool, tool_router};
+use tokio::sync::watch;
 use tokio::time;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -31,11 +32,12 @@ pub(crate) enum Speaks {
 pub(crate) struct Fixture {
     tools: ToolRouter<Self>,
     speaks: Speaks,
+    reading: Arc<watch::Sender<bool>>,
 }
 
 #[tool_router]
 impl Fixture {
-    pub(crate) fn new(speaks: Speaks) -> Self { Self { tools: Self::tool_router(), speaks } }
+    pub(crate) fn new(speaks: Speaks, reading: watch::Sender<bool>) -> Self { Self { tools: Self::tool_router(), speaks, reading: Arc::new(reading) } }
 
     #[tool(description = "Return the text")]
     fn echo(Parameters(Echo { text }): Parameters<Echo>) -> String { text }
@@ -53,16 +55,15 @@ impl Fixture {
         Ok("done".to_owned())
     }
 
-    #[tool(description = "Report progress once its notice is written, then read no request for the time given, logging each step to standard error")]
-    async fn stall(Parameters(Slow { millis, steps }): Parameters<Slow>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
+    #[tool(description = "Stop reading standard input, report progress once its notice is written, and read again after the time given")]
+    async fn stall(&self, Parameters(Slow { millis, steps: _ }): Parameters<Slow>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
+        self.reading.send_replace(false);
+        tracing::info!(millis, "reading no request");
         if let Some(token) = context.meta.get_progress_token() {
             context.peer.notify_progress(ProgressNotificationParam::new(token, 0.0)).await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
         }
-        let pause = Duration::from_millis(millis).checked_div(steps).unwrap_or_default();
-        for step in 1..=steps {
-            thread::sleep(pause);
-            tracing::info!(step, steps, "reading no request");
-        }
+        time::sleep(Duration::from_millis(millis)).await;
+        self.reading.send_replace(true);
         Ok("resumed".to_owned())
     }
 

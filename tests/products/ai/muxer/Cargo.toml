@@ -28,6 +28,7 @@ test = false
 
 [dependencies]
 tokio                              = { workspace = true, features = ["io-std"] }
+tokio-util                         = { workspace = true, features = ["io"] }
 futures                            = { workspace = true }
 backon                             = { workspace = true }
 sysinfo                            = { workspace = true }
