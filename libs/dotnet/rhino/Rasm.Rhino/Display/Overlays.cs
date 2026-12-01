@@ -34,7 +34,7 @@ public abstract partial record DisplayImage {
 
     [SupportedOSPlatform("macos27.0")]
     internal unsafe IO<RasmRhinoHandle> Acquire() =>
-        Native.Acquire(this, Switch<Entry<RasmRhinoHandle>>(
+        Native.Acquire(Switch<object>(svg: static _ => nameof(Svg), pixels: static pixels => pixels.Size), Switch<Entry<RasmRhinoHandle>>(
             svg: static svg => (session, image) => {
                 using StringWrapper text = new(svg.Text);
                 return NativeMethods.rasm_rhino_display_svg_image_define(session, (void*)text.ConstPointer, image);
@@ -46,7 +46,7 @@ public abstract partial record DisplayImage {
 
     [SupportedOSPlatform("macos27.0")]
     internal static unsafe IO<Unit> Draw(DisplayPipeline pipeline, RasmRhinoHandle image, Rectangle destination) =>
-        Native.Call<Unit>(pipeline, (session, _) => NativeMethods.rasm_rhino_display_image_draw(session, (void*)Interop.NativeNonConstPointer(pipeline), image, destination));
+        Native.Call<Unit>(pipeline.Viewport.Id, (session, _) => NativeMethods.rasm_rhino_display_image_draw(session, (void*)Interop.NativeNonConstPointer(pipeline), image, destination));
 }
 
 [SupportedOSPlatform("macos27.0")]
@@ -69,7 +69,7 @@ public sealed record Frame {
     // --- [READING]
 
     public static unsafe IO<Frame> Read(DisplayPipeline pipeline, double tolerance) =>
-        from facts in Native.Call<RasmRhinoFrame>(pipeline, (_, frame) => NativeMethods.rasm_rhino_display_frame_read((void*)Interop.NativeNonConstPointer(pipeline), tolerance, frame))
+        from facts in Native.Call<RasmRhinoFrame>(pipeline.Viewport.Id, (_, frame) => NativeMethods.rasm_rhino_display_frame_read((void*)Interop.NativeNonConstPointer(pipeline), tolerance, frame))
         from print in Products.Acquired(IO.lift(() => Optional(Interop.ViewCaptureFromPointer((nint)facts.print_info))))
         select new Frame { Facts = facts, Print = print };
 
@@ -163,7 +163,7 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
         Ref(value: false) switch {
             var reported => new((pipeline, draw) => {
                 pipeline.Flush();
-                Option<nint> prior = Overlays.Drawn(reported, Native.Call<nint>(pipeline, (_, held) => {
+                Option<nint> prior = Overlays.Drawn(reported, Native.Call<nint>(pipeline.Viewport.Id, (_, held) => {
                     using SimpleArrayGeometryPointer? listed = lights.Map(static list => new SimpleArrayGeometryPointer(list)).ValueUnsafe();
                     return NativeMethods.rasm_rhino_display_frame_push(
                         (void*)Interop.NativeNonConstPointer(pipeline),
@@ -176,7 +176,7 @@ public sealed record RenderState(Action<DisplayPipeline, Action<DisplayPipeline>
                     draw(pipeline);
                 } finally {
                     pipeline.Flush();
-                    prior.Iter(held => Overlays.Drawn(reported, Native.Call<Unit>(pipeline, (_, _) => NativeMethods.rasm_rhino_display_frame_pop((void*)Interop.NativeNonConstPointer(pipeline), (RasmRhinoPriorFrame*)held)), unit, member));
+                    prior.Iter(held => Overlays.Drawn(reported, Native.Call<Unit>(pipeline.Viewport.Id, (_, _) => NativeMethods.rasm_rhino_display_frame_pop((void*)Interop.NativeNonConstPointer(pipeline), (RasmRhinoPriorFrame*)held)), unit, member));
                 }
             }),
         };

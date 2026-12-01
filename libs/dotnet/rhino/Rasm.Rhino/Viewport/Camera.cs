@@ -101,7 +101,7 @@ public static class Cameras {
     [SupportedOSPlatform("macos27.0")]
     public static unsafe IO<CameraPose> Matched(RhinoView view, Seq<(Point3d World, System.Drawing.Point Screen)> pairs) =>
         use(static () => new ViewportInfo()).Bind(matched =>
-            from written in Native.Call<Unit>(view, (_, _) => {
+            from written in Native.Call<Unit>(view.ActiveViewportID, (_, _) => {
                 Point3d[] world = [.. pairs.Map(static pair => pair.World)];
                 System.Drawing.Point[] screen = [.. pairs.Map(static pair => pair.Screen)];
                 fixed (Point3d* points = world)
