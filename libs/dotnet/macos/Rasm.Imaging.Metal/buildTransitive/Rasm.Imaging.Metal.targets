@@ -24,6 +24,8 @@
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="ListMetalHeaders" Condition="'@(Metal)' != ''">
+        <Error Condition="!$([MSBuild]::IsOSPlatform('OSX'))" Text="$(MSBuildProjectName) compiles @(Metal->Count()) Metal sources with xcrun, which a $(NETCoreSdkRuntimeIdentifier) host lacks" />
+        <Error Condition="'$(_MacosMinimum)' == ''" Text="$(MSBuildProjectName) lacks MACOSX_DEPLOYMENT_TARGET, which the file XCODE_XCCONFIG_FILE names states" />
         <WriteLinesToFile File="$(IntermediateOutputPath)metal.inputs" Lines="@(MetalHeader->Distinct());$(_MacosMinimum)" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <PropertyGroup>
             <_MetalHeaderStamp>$(IntermediateOutputPath)metal.inputs;$(MSBuildThisFileFullPath);@(MetalHeader->Distinct())</_MetalHeaderStamp>
