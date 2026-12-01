@@ -62,11 +62,15 @@ public:
     }
 
     auto take(RasmRhinoHandle handle) noexcept -> std::expected<Value, Refusal> {
-        return find(handle).transform([this, handle](const Value&) noexcept { return *vacate(handle.index); });
+        return find(handle).transform([this, handle](Value& found) noexcept {
+            Value taken = std::move(found);
+            vacate(handle.index);
+            return taken;
+        });
     }
 
     auto remove(RasmRhinoHandle handle) noexcept -> std::expected<void, Refusal> {
-        return take(handle).transform([](Value&&) noexcept {});
+        return take(handle).transform([](Value) noexcept {});
     }
 
     auto entries() const noexcept [[clang::lifetimebound]] {
@@ -118,14 +122,13 @@ private:
         return static_cast<std::uint32_t>(slots_.size() - 1);
     }
 
-    auto vacate(std::uint32_t index) noexcept -> std::optional<Value> {
+    auto vacate(std::uint32_t index) noexcept -> void {
         Slot& slot = slots_[index];
-        std::optional<Value> taken = std::exchange(slot.value, std::nullopt);
+        slot.value.reset();
         slot.generation += 1U;
         if (slot.generation != std::numeric_limits<std::uint32_t>::max()) {
             vacant_.push_back(index);
         }
-        return taken;
     }
 
     std::uint32_t serial_;
