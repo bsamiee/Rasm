@@ -233,18 +233,6 @@ auto perform(display::State& state, const std::shared_ptr<display::List>& list, 
     });
 }
 
-auto forget(CRhinoDoc& document, const display::List& list) -> void {
-    const unsigned int record = document.CurrentUndoRecordSerialNumber();
-    const unsigned int serial = document.RuntimeSerialNumber();
-    if (!has_flag(list.rows.presence, RasmRhinoPresenceFlagBitsKeepsUndo) && record != 0U) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (CRhinoDoc* const held = CRhinoDoc::FromRuntimeSerialNumber(serial); held != nullptr) {
-                held->ClearUndoRecords(record, false);
-            }
-        });
-    }
-}
-
 // --- [BINDINGS]
 
 auto binding_of(const RasmRhinoOverlay& face) -> std::expected<Binding, Refusal> {
@@ -632,9 +620,6 @@ auto DefinedUserInterfaceObject<Base>::OnRunCommand(const CRhinoCommandContext& 
     const CRhinoCommand::result result = list == nullptr ? CRhinoCommand::nothing : perform(*state, list, *document, mouse, std::move(waiting.action));
     if (std::holds_alternative<Running>(overlay->gesture)) {
         overlay->gesture = std::monostate{};
-    }
-    if (list != nullptr) {
-        forget(*document, *list);
     }
     return result;
 }

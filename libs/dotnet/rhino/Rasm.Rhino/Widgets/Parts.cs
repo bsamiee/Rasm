@@ -264,7 +264,7 @@ public abstract partial record Primitive {
         public int Priority { get; init; }
     }
 
-    public sealed record Image(DisplayImage Of, Place At, SizeF Size) : Primitive;
+    public sealed record Image(DisplayImage Of, Place At, Scalar Width, Scalar Height) : Primitive;
 
     public sealed record Object(Guid Id) : Primitive;
 }

@@ -194,7 +194,7 @@ auto digest_of(const List& list, Evaluation& evaluation, std::uint32_t part, std
         case RasmRhinoPrimitiveKindObject:
             return filled;
         case RasmRhinoPrimitiveKindSector:
-            return read(read(read(read(filled, row.data.sector.inner), row.data.sector.outer), row.data.sector.from), row.data.sector.to);
+            return place(read(read(read(read(filled, row.data.sector.inner), row.data.sector.outer), row.data.sector.from), row.data.sector.to), row.data.sector.origin);
         case RasmRhinoPrimitiveKindPath:
             return run(run(run(filled, row.data.path.places), row.data.path.samples), row.data.path.spans);
         case RasmRhinoPrimitiveKindRuler: {
@@ -650,7 +650,7 @@ auto build_sector(const List& list, Evaluation& evaluation, std::uint32_t part, 
     const double outer = scalar_of(list, evaluation, part, sector.outer, source);
     const double from = scalar_of(list, evaluation, part, sector.from, source);
     const double to = scalar_of(list, evaluation, part, sector.to, source);
-    const ON_Plane plane = frame_of(sector.plane);
+    const ON_Plane plane = frame_at(list, evaluation, part, sector.plane, sector.origin, source);
     const double sweep = std::abs(to - from);
     const bool full = sweep >= ON_2PI || equal(sweep, ON_2PI);
     const ON_Interval angles{std::min(from, to), full ? std::min(from, to) + ON_2PI : std::max(from, to)};
@@ -971,8 +971,8 @@ auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primit
     case RasmRhinoPrimitiveKindImage:
         return present(pipeline.Engine(), Refusal::Declined).and_then([&](const CRhinoDisplayEngine& engine) {
             const ON_3dPoint at = engine.WorldToScreen(true) * place_of(list, evaluation, part, row.data.image.at, Source::Current);
-            const double half_width = 0.5 * static_cast<double>(row.data.image.size.width) * look.dpi;
-            const double half_height = 0.5 * static_cast<double>(row.data.image.size.height) * look.dpi;
+            const double half_width = 0.5 * evaluate(list, evaluation, part, row.data.image.width) * look.dpi;
+            const double half_height = 0.5 * evaluate(list, evaluation, part, row.data.image.height) * look.dpi;
             return blit(list,
                         state,
                         primitive,
@@ -1083,8 +1083,8 @@ auto distance_of(const List& list, Evaluation& evaluation, std::uint32_t primiti
         ON_Xform screen;
         const ON_3dPoint at =
             viewport.VP().GetXform(ON::world_cs, ON::screen_cs, screen) ? screen * (placement.sized * place_of(list, evaluation, part, row.data.image.at, Source::Current)) : ON_3dPoint::UnsetPoint;
-        const double half_width = 0.5 * static_cast<double>(row.data.image.size.width) * evaluation.dpi;
-        const double half_height = 0.5 * static_cast<double>(row.data.image.size.height) * evaluation.dpi;
+        const double half_width = 0.5 * evaluate(list, evaluation, part, row.data.image.width) * evaluation.dpi;
+        const double half_height = 0.5 * evaluate(list, evaluation, part, row.data.image.height) * evaluation.dpi;
         return at.IsValid() ? reached(ON_2dPoint{at.x - half_width, at.y - half_height}, ON_2dPoint{at.x + half_width, at.y + half_height}) : std::nullopt;
     }
     case RasmRhinoPrimitiveKindObject:

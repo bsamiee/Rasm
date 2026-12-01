@@ -124,14 +124,19 @@ auto write(CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at, doubl
     const ON_Color ink = faded(look.ink, look.opacity);
     const float height = static_cast<float>(run.height);
     return !visible(ink) ? std::expected<void, Refusal>{} : present(pipeline.Engine(), Refusal::Declined).transform([&](CRhinoDisplayEngine& engine) {
-        if (run.positions.empty()) {
-            engine.DrawString(run.text.Array(), ink, at, angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), true);
-        }
-        for (const auto [character, position] : std::views::zip(std::wstring_view{run.text.Array(), static_cast<std::size_t>(run.text.Length())}, run.positions)) {
-            const std::array<wchar_t, 2> glyph{character, L'\0'};
-            ON_2dVector offset{position};
-            offset.Rotate(-angle);
-            engine.DrawString(glyph.data(), ink, at + offset, angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), false);
+        const auto placed = [at, angle](ON_2dVector offset) {
+            ON_2dVector screen{offset.x, -offset.y};
+            screen.Rotate(-angle);
+            return at + screen;
+        };
+        for (const Line& line : run.lines) {
+            if (line.positions.empty()) {
+                engine.DrawString(line.text.Array(), ink, placed(line.origin), angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), true);
+            }
+            for (const auto [character, position] : std::views::zip(std::wstring_view{line.text.Array(), static_cast<std::size_t>(line.text.Length())}, line.positions)) {
+                const std::array<wchar_t, 2> glyph{character, L'\0'};
+                engine.DrawString(glyph.data(), ink, placed(line.origin + ON_2dVector{position}), angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, height, &run.font.get(), false);
+            }
         }
     });
 }

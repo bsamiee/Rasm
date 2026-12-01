@@ -301,9 +301,7 @@ internal sealed unsafe class Shown<T>(
          from lowered in candidate.Lowered(widget, presence, host, Stated(fresh), refresh)
          select fresh).Scoped(scope);
 
-    private RasmRhinoPresenceFlagBits Stated(Declarations<T> fresh) =>
-        (binding.Follows || fresh.Reads ? RasmRhinoPresenceFlagBits.Follows : 0)
-        | (host.Switch(overlay: static held => held.Document.IsSome, resident: static _ => true, phantom: static _ => true) ? RasmRhinoPresenceFlagBits.KeepsUndo : 0);
+    private RasmRhinoPresenceFlagBits Stated(Declarations<T> fresh) => binding.Follows || fresh.Reads ? RasmRhinoPresenceFlagBits.Follows : 0;
 
     private Unit Swapped(T next, Declarations<T> fresh, Option<Error> refusal) {
         (accepted, candidate) = (candidate, accepted);

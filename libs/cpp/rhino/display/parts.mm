@@ -494,6 +494,12 @@ auto device_of(const ON_Viewport& projection, const ON_Xform& prefix) -> std::op
     return projection.GetXform(ON::world_cs, ON::screen_cs, screen) ? std::optional{screen * prefix} : std::nullopt;
 }
 
+auto cell_device_of(const List& list, const Evaluation& evaluation, const CRhinoViewport& viewport, const RasmRhinoPart& part, std::optional<ON_4iRect> cell) -> std::optional<ON_Xform> {
+    ON_4iRect port{0, 0, 0, 0};
+    return cell && viewport.VP().GetScreenPort(&port.left, &port.right, &port.bottom, &port.top) ? device_of(projection_of(list, part, port, *cell), prefix_of(part, *cell, evaluation.dpi))
+                                                                                                   : std::nullopt;
+}
+
 // --- [PLACEMENTS]
 
 auto along(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, const ON_Plane& plane, double value) -> ON_Xform {
@@ -513,22 +519,13 @@ auto along(const List& list, Evaluation& evaluation, std::uint32_t part, const R
 
 template <std::invocable<std::size_t> Values>
 auto motion_at(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, Values value_at, Source source) -> ON_Xform {
-    const ON_Plane plane = frame_of(motion.plane);
-    const std::span<const RasmRhinoComponent> components = slice(list.rows.components, motion.components);
-    const std::span<const RasmRhinoScalar> spans = slice(list.rows.scalars, motion.spans);
+    const ON_Plane plane = frame_at(list, evaluation, part, motion.plane, motion.origin, source);
     const std::array<ON_3dVector, 3> directions{plane.xaxis, plane.yaxis, plane.zaxis};
-    const auto mapped = [&](std::size_t index) {
-        const double value = value_at(index);
-        return spans.size() >= (2U * index) + 2U
-                   ? std::lerp(scalar_of(list, evaluation, part, spans[2U * index], source),
-                               scalar_of(list, evaluation, part, spans[(2U * index) + 1U], source),
-                               fraction_of(ON_Interval{components[index].range.t0, components[index].range.t1}, has_flag(components[index].flags, RasmRhinoComponentFlagBitsLogarithmic), value))
-                   : value;
-    };
+    const auto mapped = [&](std::size_t index) { return mapped_of(list, evaluation, part, motion, index, value_at(index), source); };
     auto axes = std::views::zip(std::views::iota(0UZ), std::views::iota(0UZ, directions.size()) | std::views::filter([mask = motion.axes](std::size_t axis) { return (mask & (1U << axis)) != 0U; }));
     switch (motion.kind) {
     case RasmRhinoMotionKindTranslate:
-        return motion.components.count >= 9U
+        return motion.components.count >= plane_components
                    ? ON_Xform::RotationTransformation(
                          plane,
                          ON_Plane{ON_3dPoint{value_at(0U), value_at(1U), value_at(2U)}, ON_3dVector{value_at(3U), value_at(4U), value_at(5U)}, ON_3dVector{value_at(6U), value_at(7U), value_at(8U)}})
@@ -910,7 +907,7 @@ auto bisector_of(const List& list, Evaluation& evaluation, std::uint32_t index, 
         return std::nullopt;
     }
     const RasmRhinoSector& held = sector->data.sector;
-    const ON_Plane plane = frame_of(held.plane);
+    const ON_Plane plane = frame_at(list, evaluation, index, held.plane, held.origin, Source::Current);
     const double middle = 0.5 * (evaluate(list, evaluation, index, held.from) + evaluate(list, evaluation, index, held.to));
     const double outer = evaluate(list, evaluation, index, held.outer);
     const ON_Xform placed = device * evaluation.placements[index].sized;
@@ -1308,11 +1305,7 @@ auto hit_of(const List& list, Evaluation& evaluation, const CRhinoViewport& view
             .transform([&](double distance) { return Hit{.distance = distance, .depth = -(camera * placement.origin).z, .part = index}; });
     }
     const double reach = static_cast<double>(style_of(list, evaluation, part.style).reach);
-    ON_4iRect port{0, 0, 0, 0};
-    const std::optional<ON_Xform> device = selection.port && viewport.VP().GetScreenPort(&port.left, &port.right, &port.bottom, &port.top)
-                                               ? device_of(projection_of(list, part, port, *selection.port), prefix_of(part, *selection.port, evaluation.dpi))
-                                               : std::nullopt;
-    return device.and_then([&](const ON_Xform& transform) -> std::optional<Hit> {
+    return cell_device_of(list, evaluation, viewport, part, selection.port).and_then([&](const ON_Xform& transform) -> std::optional<Hit> {
         const ON_BoundingBox box = screen_box_of(list, evaluation, index, transform);
         const double distance =
             box.IsValid()
@@ -1433,14 +1426,28 @@ auto place_of(const List& list, Evaluation& evaluation, std::uint32_t part, cons
     return ON_3dPoint{scalar_of(list, evaluation, part, place.x, source), scalar_of(list, evaluation, part, place.y, source), scalar_of(list, evaluation, part, place.z, source)};
 }
 
+auto frame_at(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoPlane& axes, const RasmRhinoPlace& origin, Source source) -> ON_Plane {
+    const ON_Plane plane = frame_of(axes);
+    return ON_Plane{place_of(list, evaluation, part, origin, source), plane.xaxis, plane.yaxis};
+}
+
+auto mapped_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::size_t index, double value, Source source) -> double {
+    const std::span<const RasmRhinoScalar> spans = slice(list.rows.scalars, motion.spans);
+    const RasmRhinoComponent& component = list.rows.components[motion.components.first + index];
+    return spans.size() >= (2U * index) + 2U
+               ? std::lerp(scalar_of(list, evaluation, part, spans[2U * index], source),
+                           scalar_of(list, evaluation, part, spans[(2U * index) + 1U], source),
+                           fraction_of(ON_Interval{component.range.t0, component.range.t1}, has_flag(component.flags, RasmRhinoComponentFlagBitsLogarithmic), value))
+               : value;
+}
+
 auto motion_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::span<const double> values) -> ON_Xform {
     return motion_at(list, evaluation, part, motion, [values](std::size_t index) { return values[index]; }, Source::Current);
 }
 
 auto framing_of(const List& list, Evaluation& evaluation, std::uint32_t part, Source source) -> ON_Xform {
     const RasmRhinoPart& row = list.rows.parts[part];
-    const ON_Plane axes = frame_of(row.frame);
-    return ON_Xform::RotationTransformation(ON_Plane::World_xy, ON_Plane{place_of(list, evaluation, part, row.origin, source), axes.xaxis, axes.yaxis});
+    return ON_Xform::RotationTransformation(ON_Plane::World_xy, frame_at(list, evaluation, part, row.frame, row.origin, source));
 }
 
 auto color_at(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange components, RasmRhinoColor color) -> ON_Color {
@@ -1600,6 +1607,22 @@ auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport) -> ON_
                                       static_cast<void>(box.Union(part_bounds(list, evaluation, index, viewport, now)));
                                       return box;
                                   });
+}
+
+auto span_of(List& list, const CRhinoViewport& viewport, std::optional<ON_4iRect> port, std::uint32_t part) -> std::optional<double> {
+    const auto found = std::ranges::find(list.evaluations, viewport.RuntimeSerialNumber(), &Evaluation::viewport);
+    if (found == list.evaluations.end() || part >= list.rows.parts.size()) {
+        return std::nullopt;
+    }
+    Evaluation& evaluation = *found;
+    const RasmRhinoPart& row = list.rows.parts[part];
+    const ON_Xform logical = ON_Xform::DiagonalTransformation(1.0 / evaluation.dpi, 1.0 / evaluation.dpi, 1.0);
+    const std::optional<ON_Xform> device = row.frame_kind == RasmRhinoFrameKindScreen
+                                               ? cell_device_of(list, evaluation, viewport, row, port).transform([&logical](const ON_Xform& cell) { return logical * cell; })
+                                               : std::optional{evaluation.screen};
+    const ON_BoundingBox box = device ? screen_box_of(list, evaluation, part, *device) : ON_BoundingBox::EmptyBoundingBox;
+    const double extent = box.IsValid() ? std::max(box.m_max.x - box.m_min.x, box.m_max.y - box.m_min.y) : 0.0;
+    return extent > 0.0 ? std::optional{extent} : std::nullopt;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

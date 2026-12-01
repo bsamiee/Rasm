@@ -357,8 +357,8 @@ auto check(const Rows& rows, const RasmRhinoPanel& panel) -> std::expected<void,
 auto check(const Rows& rows) -> std::expected<void, Refusal> {
     return all(require(rows.values.size() == rows.components.size() && std::ranges::all_of(rows.values, [](double value) { return std::isfinite(value); }), Refusal::Invalid),
                require(rows.alternate == 0U || rows.styles.size() == pair * std::size_t{rows.alternate}, Refusal::Invalid),
-               flag_set_of<RasmRhinoPresenceFlagBitsHidden, RasmRhinoPresenceFlagBitsDisabled, RasmRhinoPresenceFlagBitsFollows, RasmRhinoPresenceFlagBitsKeepsUndo, RasmRhinoPresenceFlagBitsDark>(
-                   rows.presence),
+               flag_set_of<RasmRhinoPresenceFlagBitsHidden, RasmRhinoPresenceFlagBitsDisabled, RasmRhinoPresenceFlagBitsFollows, RasmRhinoPresenceFlagBitsDark>(rows.presence),
+               either(rows.components.size(), rows.frame, plane_components),
                require(std::isfinite(rows.refresh) && rows.refresh >= 0.0, Refusal::Invalid),
                positive(rows.scale));
 }
@@ -429,6 +429,7 @@ auto copy_pools(const RasmRhinoDisplayList& face) -> std::expected<Rows, Refusal
             rows.scale = face.scale;
             rows.singular = face.singular;
             rows.plural = face.plural;
+            rows.frame = face.frame;
             rows.presence = face.presence;
             rows.alternate = face.alternate;
             return std::move(rows);
@@ -633,6 +634,8 @@ auto scalars_of(const RasmRhinoRail& rail) { return std::array{rail.from, rail.t
 
 auto scalars_of(const RasmRhinoJoin& join) { return std::array{join.when}; }
 
+auto scalars_of(const RasmRhinoMotion& motion) { return scalars_of(motion.origin); }
+
 auto scalars_of(const RasmRhinoPrimitive& primitive) -> std::vector<RasmRhinoScalar> {
     const RasmRhinoPrimitiveData& data = primitive.data;
     switch (primitive.kind) {
@@ -644,13 +647,13 @@ auto scalars_of(const RasmRhinoPrimitive& primitive) -> std::vector<RasmRhinoSca
     case RasmRhinoPrimitiveKindPoint:
         return {std::from_range, scalars_of(data.point)};
     case RasmRhinoPrimitiveKindSector:
-        return {data.sector.inner, data.sector.outer, data.sector.from, data.sector.to};
+        return {data.sector.origin.x, data.sector.origin.y, data.sector.origin.z, data.sector.inner, data.sector.outer, data.sector.from, data.sector.to};
     case RasmRhinoPrimitiveKindRuler:
         return {data.ruler.drawn_from, data.ruler.drawn_to};
     case RasmRhinoPrimitiveKindLabel:
         return {std::from_range, scalars_of(data.label.at)};
     case RasmRhinoPrimitiveKindImage:
-        return {std::from_range, scalars_of(data.image.at)};
+        return {data.image.at.x, data.image.at.y, data.image.at.z, data.image.width, data.image.height};
     }
     __builtin_verbose_trap("rasm-rhino", "an enumeration value past its cases reached a display list switch");
 }
@@ -677,7 +680,7 @@ auto relative_of(const Rows& rows, std::span<const RasmRhinoScalar> scalars) -> 
 }
 
 auto measure_programs(Rows rows) -> std::expected<Rows, Refusal> {
-    const std::vector<RasmRhinoScalar> every = every_scalar(rows.scalars, rows.stops, rows.gradients, rows.styles, rows.readings, rows.rails, rows.joins, rows.primitives, rows.parts, rows.cells);
+    const std::vector<RasmRhinoScalar> every = every_scalar(rows.scalars, rows.stops, rows.gradients, rows.styles, rows.readings, rows.rails, rows.motions, rows.joins, rows.primitives, rows.parts, rows.cells);
     return std::ranges::fold_left(every,
                                   std::expected<std::size_t, Refusal>{0U},
                                   [&rows](std::expected<std::size_t, Refusal> deepest, const RasmRhinoScalar& scalar) {
@@ -732,7 +735,8 @@ auto reach(const Rows& rows, const RasmRhinoRail& rail) -> std::vector<RasmRhino
 }
 
 auto reach(const Rows& rows, const RasmRhinoMotion& motion) -> std::vector<RasmRhinoScalar> {
-    std::vector<RasmRhinoScalar> held{std::from_range, slice(rows.scalars, motion.spans)};
+    std::vector<RasmRhinoScalar> held{std::from_range, scalars_of(motion)};
+    held.append_range(slice(rows.scalars, motion.spans));
     held.append_range(motion.kind == RasmRhinoMotionKindAlong ? reach(rows, rows.rails[motion.rail]) : std::vector<RasmRhinoScalar>{});
     return held;
 }
@@ -1004,16 +1008,15 @@ auto same(const Rows& left_rows, const RasmRhinoScalar& left, const Rows& right_
 }
 
 auto same(const Rows& left_rows, const RasmRhinoMotion& left, const Rows& right_rows, const RasmRhinoMotion& right) -> bool {
-    const auto scalars = [&](RasmRhinoRange from, RasmRhinoRange to) {
-        return std::ranges::equal(
-            slice(left_rows.scalars, from), slice(right_rows.scalars, to), [&](const RasmRhinoScalar& held, const RasmRhinoScalar& other) { return same(left_rows, held, right_rows, other); });
-    };
+    const auto scalar = [&](const RasmRhinoScalar& held, const RasmRhinoScalar& other) { return same(left_rows, held, right_rows, other); };
+    const auto scalars = [&](RasmRhinoRange from, RasmRhinoRange to) { return std::ranges::equal(slice(left_rows.scalars, from), slice(right_rows.scalars, to), scalar); };
     const auto rail = [&](const RasmRhinoRail& from, const RasmRhinoRail& to) {
         return from.degree == to.degree && from.flags == to.flags && same(left_rows, from.from, right_rows, to.from) && same(left_rows, from.to, right_rows, to.to) && scalars(from.places, to.places)
                && (from.places.count != 0U || left_rows.geometries[from.geometry] == right_rows.geometries[to.geometry]);
     };
     return left.kind == right.kind && left.axes == right.axes && left.flags == right.flags && identical(left.components, right.components) && identical(left.plane, right.plane)
-           && scalars(left.spans, right.spans) && (left.kind != RasmRhinoMotionKindAlong || rail(left_rows.rails[left.rail], right_rows.rails[right.rail]));
+           && std::ranges::equal(scalars_of(left), scalars_of(right), scalar) && scalars(left.spans, right.spans)
+           && (left.kind != RasmRhinoMotionKindAlong || rail(left_rows.rails[left.rail], right_rows.rails[right.rail]));
 }
 
 auto decode(const RasmRhinoDisplayList& face, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {

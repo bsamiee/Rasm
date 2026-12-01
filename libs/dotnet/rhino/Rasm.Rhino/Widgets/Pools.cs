@@ -467,8 +467,9 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
                 components = Run(held.By),
                 rail = pools.Lowered(held.Rail),
                 flags = held.Turns ? RasmRhinoMotionFlagBits.Turns : 0,
-            })
-        with { spans = Lowered(motion.Spans.Bind(static span => Seq(span.From, span.To))) };
+            }) switch {
+            var row => row with { origin = Lowered((Place)row.plane.Origin), spans = Lowered(motion.Spans.Bind(static span => Seq(span.From, span.To))) },
+        };
 
     private static RasmRhinoMotion Moved(RasmRhinoMotionKind kind, Parameter by, Plane plane, Axes axes) =>
         new() { kind = kind, plane = plane, axes = axes.Mask, components = Run(by) };
@@ -557,6 +558,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
                 data = new() {
                     sector = new() {
                         plane = held.Plane,
+                        origin = state.Pools.Lowered((Place)held.Plane.Origin),
                         inner = state.Pools.Lowered(held.Inner),
                         outer = state.Pools.Lowered(held.Outer),
                         from = state.Pools.Lowered(held.From),
@@ -649,7 +651,7 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
                             state.Pools,
                             svg: static (pools, svg) => new RasmRhinoImage { svg = pools.Lowered(svg.Text) },
                             pixels: static (pools, pixels) => new RasmRhinoImage { image = pools.images[pixels] })
-                        with { at = state.Pools.Lowered(held.At), size = held.Size },
+                        with { at = state.Pools.Lowered(held.At), width = state.Pools.Lowered(held.Width), height = state.Pools.Lowered(held.Height) },
                 },
             },
             @object: static (_, held) => new RasmRhinoPrimitive { kind = RasmRhinoPrimitiveKind.Object, data = new() { @object = held.Id } });

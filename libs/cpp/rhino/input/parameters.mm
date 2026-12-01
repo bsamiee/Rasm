@@ -33,8 +33,6 @@ namespace {
 
 constexpr std::size_t coordinates = 3U;
 
-constexpr std::size_t frame_values = coordinates * coordinates;
-
 constexpr std::uint32_t axis_masks = 1U << coordinates;
 
 constexpr std::array<std::array<GUMBALL_MODE, axis_masks>, 3> gumball_modes{{
@@ -138,15 +136,6 @@ auto value_at(const RasmRhinoComponent& component, double fraction) -> double {
 
 auto bounded(ON_Interval interval) -> ON_Interval { return ON_Interval{interval.Min(), interval.Max()}; }
 
-auto mapped(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::size_t index, double value) -> double {
-    const std::span<const RasmRhinoScalar> spans = display::slice(list.rows.scalars, motion.spans);
-    const RasmRhinoComponent& component = list.rows.components[motion.components.first + index];
-    return spans.size() >= (2U * index) + 2U ? std::lerp(display::evaluate(list, evaluation, part, spans[2U * index]),
-                                                         display::evaluate(list, evaluation, part, spans[(2U * index) + 1U]),
-                                                         display::fraction_of(range_of(component), logarithmic(component), value))
-                                             : value;
-}
-
 auto unmapped(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, std::size_t index, double placed, double current) -> double {
     const std::span<const RasmRhinoScalar> spans = display::slice(list.rows.scalars, motion.spans);
     if (spans.size() < (2U * index) + 2U) {
@@ -222,7 +211,7 @@ auto rail_of(const display::List& list, display::Evaluation& evaluation, std::ui
 }
 
 auto freedom_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, const ON_3dPoint& handle) -> Freedom {
-    const ON_Plane plane = display::frame_of(motion.plane);
+    const ON_Plane plane = display::frame_at(list, evaluation, part, motion.plane, motion.origin, display::Source::Current);
     const std::array<ON_3dVector, coordinates> directions = directions_of(plane);
     const std::vector<std::size_t> axes = masked(motion.axes);
     const auto picked = axes | std::views::transform([&directions](std::size_t axis) { return directions[axis]; }) | std::ranges::to<std::vector>();
@@ -231,7 +220,7 @@ auto freedom_of(const display::List& list, display::Evaluation& evaluation, std:
                : picked.size() == 2U ? Freedom{.normals = {ON_CrossProduct(picked[0], picked[1])}, .directions = {}, .open = false}
                                      : Freedom{.normals = {}, .directions = {}, .open = true};
     };
-    if (motion.kind != RasmRhinoMotionKindAlong && motion.components.count >= frame_values) {
+    if (motion.kind != RasmRhinoMotionKindAlong && motion.components.count >= display::plane_components) {
         return Freedom{.normals = {}, .directions = {}, .open = true};
     }
     switch (motion.kind) {
@@ -270,10 +259,10 @@ auto shared_of(std::span<const Freedom> freedoms, const ON_3dPoint& handle) -> C
 }
 
 auto own_of(const display::List& list, display::Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, const ON_3dPoint& handle) -> Constraint {
-    const ON_Plane plane = display::frame_of(motion.plane);
+    const ON_Plane plane = display::frame_at(list, evaluation, part, motion.plane, motion.origin, display::Source::Current);
     const std::array<ON_3dVector, coordinates> directions = directions_of(plane);
     const std::vector<std::size_t> axes = masked(motion.axes);
-    if (motion.kind != RasmRhinoMotionKindAlong && motion.components.count >= frame_values) {
+    if (motion.kind != RasmRhinoMotionKindAlong && motion.components.count >= display::plane_components) {
         return std::monostate{};
     }
     switch (motion.kind) {
@@ -624,13 +613,13 @@ auto solved(const display::List& list,
             std::span<const double> current,
             const Sample& sample,
             const Carry& carry) -> std::vector<double> {
-    const ON_Plane plane = display::frame_of(motion.plane);
+    const ON_Plane plane = display::frame_at(list, evaluation, part, motion.plane, motion.origin, display::Source::Current);
     const std::array<ON_3dVector, coordinates> directions = directions_of(plane);
     const std::vector<std::size_t> axes = masked(motion.axes);
     const ON_3dPoint pointer = carry.pointer * sample.pointer;
     const ON_3dPoint start = carry.start * sample.start;
     const std::vector<double> kept = current | std::ranges::to<std::vector>();
-    const auto placed = [&](std::size_t index, double value) { return mapped(list, evaluation, part, motion, index, value); };
+    const auto placed = [&](std::size_t index, double value) { return display::mapped_of(list, evaluation, part, motion, index, value, display::Source::Current); };
     const auto valued = [&](std::size_t index, double value) { return unmapped(list, evaluation, part, motion, index, value, current[index]); };
     const auto each = [&](auto solve) {
         std::vector<double> next = kept;
@@ -639,7 +628,7 @@ auto solved(const display::List& list,
         }
         return next;
     };
-    if (motion.kind != RasmRhinoMotionKindAlong && current.size() >= frame_values) {
+    if (motion.kind != RasmRhinoMotionKindAlong && current.size() >= display::plane_components) {
         ON_Line ray = sample.ray;
         return ray.Transform(carry.pointer) ? framed(motion, initial, start, pointer, ray).value_or(kept) : kept;
     }
