@@ -501,7 +501,7 @@ auto curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, Rasm
 
 auto build(const List& list, Evaluation& evaluation, std::uint32_t primitive, Source source, Built& built) -> void;
 
-auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, const Look& look, CRhinoDisplayPipeline& pipeline) -> std::expected<void, Refusal>;
+auto draw(List& list, State& state, Evaluation& evaluation, std::uint32_t primitive, Source source, const Look& look, CRhinoDisplayPipeline& pipeline) -> std::expected<void, Refusal>;
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void;
 

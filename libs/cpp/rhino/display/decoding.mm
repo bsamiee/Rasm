@@ -1033,7 +1033,6 @@ auto define(List& list, Rows rows) -> void {
     list.values = values_of(list.values, rows.values, held.transform([&list](std::uint32_t part) { return std::span<const std::uint32_t>{list.rows.writes[part]}; }));
     list.changes.resize(rows.parts.size(), Change{.at = {}, .from = RasmRhinoStyleStateIdle, .to = RasmRhinoStyleStateIdle});
     list.marked.resize(rows.parts.size(), Marked{.selected = false, .locked = false});
-    list.built.resize(rows.primitives.size());
     std::erase_if(list.images, [&rows](const auto& entry) {
         const auto& [key, image] = entry;
         const auto text = rows.strings.find(key);
@@ -1044,6 +1043,7 @@ auto define(List& list, Rows rows) -> void {
     list.rows = std::move(rows);
     list.pending.reset();
     list.revision += 1U;
+    list.defined += 1U;
 }
 
 auto release(State& state, RasmRhinoHandle handle) -> std::expected<void, Refusal> {

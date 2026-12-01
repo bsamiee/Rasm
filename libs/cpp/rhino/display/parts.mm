@@ -664,7 +664,13 @@ auto resolve(List& list, Evaluation& evaluation, const View& view, Clock::time_p
         evaluation.readouts[part] = readout_of(list, evaluation, view, part, now);
     }
     for (const std::uint32_t primitive : every(list.rows.primitives.size())) {
-        build(list, evaluation, primitive, list.built[primitive]);
+        build(list, evaluation, primitive, Source::Current, evaluation.built[primitive]);
+    }
+    const std::optional<std::uint32_t> held = list.interaction.pressed.transform([](const Press& press) { return press.part; });
+    if (held && style_of(list, evaluation, list.rows.parts[*held].style).ghost > 0.0F) {
+        for (const std::uint32_t primitive : indices_of(list.rows.parts[*held].primitives)) {
+            build(list, evaluation, primitive, Source::Initial, evaluation.ghost[primitive]);
+        }
     }
 }
 
@@ -696,6 +702,9 @@ auto fresh(const Rows& rows, unsigned int viewport) -> Evaluation {
         .stamps = std::vector<std::uint64_t>(rows.operations.size()),
         .stack = std::vector<double>(std::max(rows.stack, std::size_t{1})),
         .placements = std::vector<Placement>(rows.parts.size(), rest),
+        .cell_inverses = std::vector<ON_Xform>(rows.parts.size(), ON_Xform::IdentityTransformation),
+        .built = std::vector<Built>(rows.primitives.size()),
+        .ghost = std::vector<Built>(rows.primitives.size()),
         .marks = std::vector<Marks>(rows.primitives.size()),
         .readouts = std::vector<std::optional<Run>>(rows.parts.size()),
         .candidates = reserved<Candidate>(rows.primitives.size() + rows.parts.size()),
@@ -716,7 +725,7 @@ auto held(List& list, unsigned int viewport) -> Evaluation& {
     const auto found = std::ranges::find(list.evaluations, viewport, &Evaluation::viewport);
     Evaluation& evaluation = found == list.evaluations.end() ? list.evaluations.emplace_back(fresh(list.rows, viewport)) : *found;
     const bool sized = evaluation.placements.size() == list.rows.parts.size() && evaluation.results.size() == list.rows.operations.size() && evaluation.marks.size() == list.rows.primitives.size()
-                       && evaluation.stack.size() >= list.rows.stack;
+                       && evaluation.built.size() == list.rows.primitives.size() && evaluation.stack.size() >= list.rows.stack;
     return sized ? evaluation : (evaluation = fresh(list.rows, viewport));
 }
 
@@ -837,7 +846,7 @@ auto label_of(List& list, Evaluation& evaluation, std::uint32_t index, std::uint
     const RasmRhinoStyle& row = style_of(list, evaluation, list.rows.parts[index].style);
     const ON_3dPoint anchor = device * evaluation.placements[index].sized * place_of(list, evaluation, index, label.at, Source::Current);
     const double dpi = evaluation.dpi;
-    for (const auto [run, lettered] : std::views::zip(std::views::iota(0U), list.built[primitive].runs)) {
+    for (const auto [run, lettered] : std::views::zip(std::views::iota(0U), evaluation.built[primitive].runs)) {
         const ON_2dVector aligned = aligned_of(lettered, label);
         const ON_2dPoint at{anchor.x + (static_cast<double>(label.offset.width) * dpi) + aligned.x, anchor.y - (static_cast<double>(label.offset.height) * dpi) - aligned.y};
         const ON_BoundingBox box = turned_of(lettered, at, 0.0, static_cast<double>(row.inset_x) * dpi, static_cast<double>(row.inset_y) * dpi);
@@ -1125,7 +1134,7 @@ auto draw_primitives(
         };
         const PushedTransform pushed{pipeline, transform};
         for (const std::uint32_t primitive : indices_of(list.rows.parts[index].primitives) | std::views::filter(drawn)) {
-            static_cast<void>(draw(list, state, evaluation, primitive, look, pipeline));
+            static_cast<void>(draw(list, state, evaluation, primitive, source, look, pipeline));
         }
     }
 }

@@ -326,15 +326,15 @@ auto dash_strokes(const List& list, const Evaluation& evaluation, std::uint32_t 
         return;
     }
     ON_SHA1 sha1;
-    sha1.AccumulateUnsigned64(list.revision);
-    sha1.AccumulateUnsigned64(list.built[primitive].digest);
+    sha1.AccumulateUnsigned64(list.defined);
+    sha1.AccumulateUnsigned64(evaluation.built[primitive].digest);
     accumulate(sha1, evaluation, view);
     sha1.AccumulateDouble(on);
     sha1.AccumulateDouble(off);
     if (const std::uint64_t digest = digest_of(sha1); digest != marks.dashed) {
         marks.dashes.clear();
         marks.dashed = digest;
-        for (const Stroke& stroke : list.built[primitive].strokes) {
+        for (const Stroke& stroke : evaluation.built[primitive].strokes) {
             dash(view, pipeline, *stroke.curve, on, off, marks.dashes);
         }
     }
@@ -561,7 +561,7 @@ auto rule(const List& list, Evaluation& evaluation, std::uint32_t primitive, con
         value(rail.from), value(rail.to), drawn_from, drawn_to, value(std::span{lettering.states}[static_cast<std::size_t>(evaluation.placements[part].state)].font_size) * view.dpi};
     const CRhinoDoc* const source = pipeline.GeometrySource();
     ON_SHA1 sha1;
-    sha1.AccumulateUnsigned64(list.revision);
+    sha1.AccumulateUnsigned64(list.defined);
     accumulate(sha1, evaluation, view);
     sha1.AccumulateDoubleArray(read.size(), read.data());
     for (const RasmRhinoScalar& scalar : scalars(rail.places)) {
@@ -753,6 +753,33 @@ auto sample(const List& list, Evaluation& evaluation, std::uint32_t part, const 
         point = evaluated ? point : ON_3dPoint::UnsetPoint;
         tangent = evaluated ? tangent : ON_3dVector::ZeroVector;
     }
+}
+
+auto drawn_of(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoRuler& ruler) -> std::unique_ptr<ON_Curve> {
+    std::optional<Track> track = track_of(list, evaluation, part, list.rows.rails[ruler.rail]);
+    if (!track) {
+        return nullptr;
+    }
+    const auto fraction = [&track](double value) { return fraction_of(track->range, track->logarithmic, value); };
+    const double from = evaluate(list, evaluation, part, ruler.drawn_from);
+    const double to = evaluate(list, evaluation, part, ruler.drawn_to);
+    const std::array<double, 2> ends = fraction(from) <= fraction(to) ? std::array{from, to} : std::array{to, from};
+    const std::vector<double> parameters = parameters_of(*track, ends);
+    const bool whole = track->closed && fraction(ends[1]) - fraction(ends[0]) >= 1.0 - ON_SQRT_EPSILON;
+    std::unique_ptr<ON_Curve> curve = track->built ? std::move(track->built) : std::unique_ptr<ON_Curve>{track->curve.get().DuplicateCurve()};
+    if (whole || !std::ranges::all_of(parameters, [](double parameter) { return std::isfinite(parameter); })) {
+        return curve;
+    }
+    const bool wraps = track->closed && parameters[1] < parameters[0];
+    const double length = curve->Domain().Length();
+    if (wraps && !curve->ChangeClosedCurveSeam(parameters[0])) {
+        return curve;
+    }
+    const ON_Interval kept = wraps ? ON_Interval{parameters[0], parameters[1] + length} : ON_Interval{parameters[0], parameters[1]};
+    if (kept.IsIncreasing()) {
+        static_cast<void>(curve->Trim(kept));
+    }
+    return curve;
 }
 
 auto marks_of(const List& list, Evaluation& evaluation, std::uint32_t primitive, const Look& look, CRhinoDisplayPipeline& pipeline) -> const Marks& {
