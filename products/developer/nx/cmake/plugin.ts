@@ -5,7 +5,7 @@ import { type Anchor, anchored, inferring, linking, manifested } from '@rasm/nx/
 import { run } from '@rasm/nx/runtime';
 import { Array, Cause, Effect, Function, Record, Schema } from 'effect';
 import { memberProject } from '#/targets';
-import { MANIFEST, PRESETS, REGISTRY, resolved, type Tree } from '#/workspace';
+import { MANIFEST, PRESETS, REGISTRY, readTree, type Tree } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ class Options extends Schema.Opaque<Options>()(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const inferred = Effect.fnUntraced(function* (context: CreateNodesContext, anchor: Anchor, settings: Options, matched: ReadonlySet<string>, linked: Tree['members'], file: string) {
-    const tree = yield* resolved(context.workspaceRoot, file, matched);
+    const tree = yield* readTree(context.workspaceRoot, file, matched);
     linked.push(...tree.members);
     const projects = yield* Effect.forEach(
         tree.members.filter((member) => Array.isReadonlyArrayNonEmpty(tree.workflows) && (member.compiled || member.registries.length > 0)),

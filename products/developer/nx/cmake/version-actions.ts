@@ -1,10 +1,10 @@
 import { versionActions } from '@rasm/nx/release';
 import { Effect, Struct } from 'effect';
-import { MANIFEST, restated, versioned } from '#/workspace';
+import { findVersion, MANIFEST, writeVersion } from '#/workspace';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-class CmakeVersionActions extends versionActions({ manifest: MANIFEST, read: (text, at) => Effect.map(versioned(text, at), Struct.get('value')), write: restated }) {}
+class CmakeVersionActions extends versionActions({ manifest: MANIFEST, read: (text, at) => Effect.map(findVersion(text, at), Struct.get('value')), write: writeVersion }) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

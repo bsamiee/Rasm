@@ -4,16 +4,15 @@ import { getNamedInputs, quoteShellArg } from '@nx/devkit/internal';
 import { above, type Anchor, aggregated, EXECUTORS, inside, PLATFORM, type Stated, tagged, templated, type Verbs } from '@rasm/nx/inference';
 import { Array, Option, Record, UndefinedOr } from 'effect';
 import plugin from '#/package.json' with { type: 'json' };
-import { configured, PACKAGING, REGISTRY, type Tree, WORKING, type Workflow } from '#/workspace';
+import { configured, MACRO, PACKAGING, REGISTRY, type Tree, WORKING, type Workflow } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SHELL = /\$env\{(?<name>\w+)\}|[\\"`$]/gu;
-const ENVIRONMENT = '$env{';
+const SHELL = new RegExp(`${MACRO.source}|[\\\\"\`$]`, 'gu');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const shelled = (word: string) => (word.includes(ENVIRONMENT) ? `"${word.replaceAll(SHELL, (held: string, name: string | undefined) => (name === undefined ? `\\${held}` : `\${${name}}`))}"` : quoteShellArg(word));
+const shelled = (word: string) => (word.search(MACRO) === -1 ? quoteShellArg(word) : `"${word.replaceAll(SHELL, (held: string, space: string | undefined, name: string | undefined) => (space === undefined ? `\\${held}` : `\${${name}}`))}"`);
 
 const line = (argv: readonly string[]) => argv.map(shelled).join(' ');
 
@@ -140,7 +139,8 @@ const memberProject = (tree: Tree, member: Tree['members'][number], { outputPath
                 default: [
                     ...(getNamedInputs(member.root, context)['default'] ?? ['{projectRoot}/**/*']),
                     ...tree.inputs.filter((file) => !tree.members.some(({ root }) => root !== tree.root && root !== member.root && inside(root)(file))).map(templated('.')),
-                    ...Array.dedupe(cached.flatMap(({ inputs }) => inputs)).map((file) => (file.includes(ENVIRONMENT) ? { runtime: line(['cmake', '-E', 'cat', file]) } : templated('.')(file))),
+                    ...Array.dedupe(cached.flatMap(({ inputs }) => inputs.files)).map(templated('.')),
+                    ...Array.dedupe(cached.flatMap(({ inputs }) => inputs.outside)).map((file) => ({ runtime: line(['cmake', '-E', 'cat', file]) })),
                     { runtime: 'cmake --version' },
                     ...Array.dedupe(cached.flatMap(({ toolchain }) => Array.fromNullishOr(toolchain))).map((file) => ({ runtime: line(['cmake', `-DTOOLCHAIN=${file}`, '-P', tree.identifier]) })),
                     ...(tree.inputs.some((file) => posix.basename(file) === REGISTRY.manifest) ? [{ runtime: 'vcpkg version' }] : []),
