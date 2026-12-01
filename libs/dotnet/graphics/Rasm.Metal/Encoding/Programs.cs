@@ -65,15 +65,21 @@ public sealed record Terms(ImmutableArray<byte> Bytes, Seq<Binding> Bindings) {
         (Bytes.Length % alignment) switch { 0 => this, var over => this with { Bytes = Bytes.AddRange(new byte[alignment - over]) } };
 
     private static class Slots<T> where T : unmanaged {
-        internal static readonly Seq<int> Offsets = Within(typeof(T), 0).Strict();
+        internal static readonly Seq<int> Offsets = Within(typeof(T)).Map(static slot => slot.Shift + (slot.Path.IsEmpty ? 0 : Offset([.. slot.Path]))).Strict();
+
+        private static int Offset(FieldInfo[] path) {
+            object boxed = default(T);
+            TypedReference slot = TypedReference.MakeTypedReference(boxed, path);
+            return (int)Unsafe.ByteOffset(ref Unsafe.As<T, byte>(ref Unsafe.Unbox<T>(boxed)), ref Unsafe.As<TableTexture, byte>(ref __refvalue(slot, TableTexture)));
+        }
     }
 
-    private static Seq<int> Within(Type type, int start) =>
+    private static Seq<(Seq<FieldInfo> Path, int Shift)> Within(Type type) =>
         type switch {
-            _ when type == typeof(TableTexture) => [start], { IsPrimitive: true } or { IsEnum: true } => [],
+            _ when type == typeof(TableTexture) => [([], 0)], { IsPrimitive: true } or { IsEnum: true } => [],
             _ when type.GetCustomAttribute<InlineArrayAttribute>() is { Length: var length } && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) is [var element] =>
-                toSeq(Range(0, length)).Bind(index => Within(element.FieldType, start + index * Marshal.SizeOf(element.FieldType))),
-            _ => toSeq(type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)).Bind(field => Within(field.FieldType, start + (int)Marshal.OffsetOf(type, field.Name))),
+                toSeq(Range(0, length)).Bind(index => Within(element.FieldType).Map(slot => (element.Cons(slot.Path), slot.Shift + (index * RuntimeHelpers.SizeOf(element.FieldType.TypeHandle))))),
+            _ => toSeq(type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)).Bind(static field => Within(field.FieldType).Map(slot => (field.Cons(slot.Path), slot.Shift))),
         };
 }
 
