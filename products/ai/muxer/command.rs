@@ -37,11 +37,6 @@ use crate::Routes;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 pub(crate) const DIRECTORY: HeaderName = HeaderName::from_static("mcp-muxer-directory");
-const LOGIN: Duration = Duration::from_secs(10);
-const GRACE: Duration = Duration::from_millis(500);
-const BUFFER: usize = 256 << 10;
-const TAIL: usize = 8;
-const LINE: u64 = 4 << 10;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -142,6 +137,11 @@ pub(crate) async fn locate(program: PathBuf, search: Option<OsString>, directory
 }
 
 pub(crate) async fn start(command: Command, launch: Arc<Mutex<Launch>>, stop: CancellationToken) -> Result<Link<Output, Input, Pin<Box<impl Future<Output = Exit> + Send>>>, Exit> {
+    const LOGIN: Duration = Duration::from_secs(10);
+    const GRACE: Duration = Duration::from_millis(500);
+    const BUFFER: usize = 256 << 10;
+    const TAIL: usize = 8;
+    const LINE: u64 = 4 << 10;
     let report = |error: &dyn Error| Exit { status: Report::new(error).to_string().into(), stderr: Vec::new() };
     let Command { program, arguments, directory, environment } = command;
     let login = rasm_process::login(&directory, Instant::now().checked_add(LOGIN), GRACE, &stop).await.map_err(|error| report(&error))?;

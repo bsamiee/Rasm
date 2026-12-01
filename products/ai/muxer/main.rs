@@ -13,7 +13,7 @@ use std::{io, panic};
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::response::{IntoResponse as _, Json, Response};
+use axum::response::{IntoResponse as _, Json};
 use axum::routing::get;
 use backon::ExponentialBuilder;
 use clap::Parser;
@@ -49,9 +49,6 @@ use self::command::{Binary, Command, DIRECTORY, Launch};
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PORT: u16 = 7492;
-const BACKLOG: u32 = 1024;
-const GRACE: Duration = Duration::from_secs(10);
-const CHECK: Duration = Duration::from_secs(5);
 const IDLE: IdleTimeout = IdleTimeout { ratio: 300, floor: Duration::from_mins(1), ceiling: Duration::from_hours(2) };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -166,6 +163,7 @@ impl Daemon {
     }
 
     fn check(self: &Arc<Self>) {
+        const CHECK: Duration = Duration::from_secs(5);
         let due = self.checked.with_mut(|checked| {
             let due = checked.elapsed() >= CHECK;
             if due {
@@ -207,7 +205,32 @@ impl Daemon {
 impl rasm_http::Service for Daemon {
     type Error = io::Error;
 
-    fn router(self: Arc<Self>, stopping: CancellationToken) -> Router { Router::new().route("/", get(snapshot)).fallback(forward).with_state(Routes { daemon: self, stopping }) }
+    fn router(self: Arc<Self>, stopping: CancellationToken) -> Router {
+        let snapshot = async |State(Routes { daemon, stopping: _ }): State<Routes>| {
+            let mut instances = Vec::from_iter(daemon.instances.iter());
+            instances.sort_by(|(left, _), (right, _)| left.cmp(right));
+            let readings = daemon.memory.as_ref().map_or_default(|read| read());
+            let memory = |pid: Option<u32>| pid.and_then(|pid| readings.get(&pid).copied());
+            let servers = instances.iter().map(|(command, instance)| {
+                let launch = instance.launch.get_cloned();
+                let resident = memory(launch.pid);
+                Server { command, status: instance.proxy.status(), launch, memory: resident }
+            });
+            let own = process::id();
+            Json(Snapshot { pid: own, started: daemon.started, memory: memory(Some(own)), servers: servers.collect() }).into_response()
+        };
+        let forward = async |State(Routes { daemon, stopping: closing }): State<Routes>, command: Command, request: Request| {
+            let instance = daemon.instance(&command).await;
+            daemon.check();
+            let method = request.method().clone();
+            let response = instance.http.handle(request).await.map(Body::new);
+            match method {
+                Method::GET => response.map(|stream| Body::from_stream(stream.into_data_stream().take_until(closing.cancelled_owned()))),
+                _ => response,
+            }
+        };
+        Router::new().route("/", get(snapshot)).fallback(forward).with_state(Routes { daemon: self, stopping })
+    }
 
     async fn lifetime(&self, stopping: CancellationToken) -> io::Result<()> {
         tokio::select! {
@@ -234,33 +257,10 @@ struct Routes {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn snapshot(State(Routes { daemon, stopping: _ }): State<Routes>) -> Response {
-    let mut instances = Vec::from_iter(daemon.instances.iter());
-    instances.sort_by(|(left, _), (right, _)| left.cmp(right));
-    let readings = daemon.memory.as_ref().map_or_default(|read| read());
-    let memory = |pid: Option<u32>| pid.and_then(|pid| readings.get(&pid).copied());
-    let servers = instances.iter().map(|(command, instance)| {
-        let launch = instance.launch.get_cloned();
-        let resident = memory(launch.pid);
-        Server { command, status: instance.proxy.status(), launch, memory: resident }
-    });
-    let own = process::id();
-    Json(Snapshot { pid: own, started: daemon.started, memory: memory(Some(own)), servers: servers.collect() }).into_response()
-}
-
-async fn forward(State(Routes { daemon, stopping }): State<Routes>, command: Command, request: Request) -> Response {
-    let instance = daemon.instance(&command).await;
-    daemon.check();
-    let method = request.method().clone();
-    let response = instance.http.handle(request).await.map(Body::new);
-    match method {
-        Method::GET => response.map(|stream| Body::from_stream(stream.into_data_stream().take_until(stopping.cancelled_owned()))),
-        _ => response,
-    }
-}
-
 async fn run(invocation: Invocation<Cli>) -> Result<(), NEVec<MuxerError>> {
-    let Invocation { args: Cli { listen, idle }, executable, .. } = invocation;
+    const BACKLOG: u32 = 1024;
+    const GRACE: Duration = Duration::from_secs(10);
+    let Invocation { args: Cli { listen, idle }, executable, styles: _, folders: _, filter: _, parent: _, settings: _, export: _ } = invocation;
     let build = Binary::read(executable).map_err(|source| MuxerError::Entry(CommandError::Io { operation: CommandOperation::Executable, source }))?;
     let home = dirs::home_dir().ok_or(MuxerError::Home)?;
     let signals = rasm_cli::signals().map_err(MuxerError::Entry)?;
@@ -272,7 +272,13 @@ async fn run(invocation: Invocation<Cli>) -> Result<(), NEVec<MuxerError>> {
         let instances = instances.clone();
         move || Vec::from_iter(instances.iter().filter_map(|(_, instance)| instance.launch.lock().pid).chain([process::id()]))
     };
-    let memory = metrics::process(&*global::meter_provider(), pids).inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "process metrics unavailable"));
+    let memory = match metrics::process(&*global::meter_provider(), pids) {
+        Ok(read) => Some(Box::new(read) as Box<dyn Fn() -> BTreeMap<u32, u64> + Send + Sync>),
+        Err(error) => {
+            tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "process metrics unavailable");
+            None
+        }
+    };
     let daemon = Arc::new(Daemon {
         bound: listeners.first().0,
         policy: Policy {
@@ -286,7 +292,7 @@ async fn run(invocation: Invocation<Cli>) -> Result<(), NEVec<MuxerError>> {
         build,
         started: Timestamp::now(),
         instances,
-        memory: memory.ok().map(|read| Box::new(read) as Box<_>),
+        memory,
         checked: Mutex::new(Instant::now()),
         superseded: CancellationToken::new(),
         tasks: TaskTracker::new(),
