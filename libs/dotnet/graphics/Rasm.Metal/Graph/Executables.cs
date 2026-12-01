@@ -57,13 +57,15 @@ internal static class Executables {
 
     extension(CommandScope scope) {
         internal IO<Unit> Execute(GraphOperation operation, Seq<MPSImage> feeds, Seq<MPSImage> targets) =>
-            from counted in IO.lift(Fault.Unless(
-                (operation.Feeds.Count, operation.Targets.Count) == (feeds.Count, targets.Count), MetalReason.Mismatch, (operation.Feeds.Count, feeds.Count, operation.Targets.Count, targets.Count)))
-            from _ in IO.lift((operation.Feeds.Zip(feeds) + operation.Targets.Zip(targets))
-                .Traverse(static entry => Fault.Unless(entry.First.Holds(entry.Second), MetalReason.Mismatch, (entry.First, entry.Second.PixelFormat, entry.Second.Width, entry.Second.Height))).As())
-            from executable in IO.lift(() => Cached(scope.Device, operation))
-            from encoded in IO.lift(() => Encode(scope.Buffer, executable, feeds, targets))
-            select encoded;
+            (from counted in IO.lift(Fault.Unless(
+                 (operation.Feeds.Count, operation.Targets.Count) == (feeds.Count, targets.Count), MetalReason.Mismatch, (operation.Feeds.Count, feeds.Count, operation.Targets.Count, targets.Count)))
+             from _ in IO.lift((operation.Feeds.Zip(feeds) + operation.Targets.Zip(targets))
+                 .Traverse(static entry => Fault.Unless(entry.First.Holds(entry.Second), MetalReason.Mismatch, (entry.First, entry.Second.PixelFormat, entry.Second.Width, entry.Second.Height))).As())
+             from executable in IO.lift(() => Cached(scope.Device, operation))
+             from inputs in Data(executable.Feeds.Map(at => feeds[at]))
+             from outputs in Data(executable.Targets.Map(at => targets[at]))
+             from results in use(() => executable.Compiled.Encode(scope.Buffer, [.. inputs], [.. outputs], executionDescriptor: null), static results => toSeq(results).Iter(static result => result.Dispose()))
+             select unit).Bracket();
     }
 
     private static Fin<Executable> Cached(IMTLDevice device, GraphOperation operation) {
@@ -79,12 +81,12 @@ internal static class Executables {
         }
     }
 
-    private static Unit Encode(MPSCommandBuffer buffer, Executable executable, Seq<MPSImage> feeds, Seq<MPSImage> targets) {
-        executable.Compiled.Encode(buffer, [.. executable.Feeds.Map(at => Data(feeds[at]))], [.. executable.Targets.Map(at => Data(targets[at]))], executionDescriptor: null);
-        return unit;
-    }
-
-    private static MPSGraphTensorData Data(MPSImage image) => MPSGraphTensorData.Create(new MPSImage(image.Texture, image.FeatureChannels));
+    private static IO<Seq<MPSGraphTensorData>> Data(Seq<MPSImage> images) =>
+        images.TraverseM(static image =>
+            from view in use(() => new MPSImage(image.Texture, image.FeatureChannels))
+            from batch in use(() => NSArray<MPSImage>.FromNSObjects(view))
+            from data in use(() => new MPSGraphTensorData(batch))
+            select data).As();
 
     // --- [COMPILATION]
 

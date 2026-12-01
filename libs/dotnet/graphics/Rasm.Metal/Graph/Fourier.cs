@@ -35,7 +35,7 @@ internal sealed record PointSpreadProduct(PixelExtent Input, PixelExtent Spread,
         MPSGraphTensor taps = graph.DivisionNoNaN(kept, graph.ReductionSum(whole, [1, 2], name: null), name: null);
         MPSGraphTensor light = graph.Spectrum(graph.Filled(bordered, rows, columns, height, width));
         MPSGraphTensor spread = graph.Spectrum(graph.Filled(taps, int.Min(Spread.Height, height), int.Min(Spread.Width, width), height, width));
-        MPSGraphTensor product = graph.Inverse(graph.Product(light, spread), width);
+        MPSGraphTensor product = graph.Inverse(graph.Multiplication(light, spread, name: null), width);
         return [graph.Slice(graph.Slice(product, 1, top, Input.Height, name: null), 2, left, Input.Width, name: null)];
     }
 }
@@ -47,9 +47,7 @@ internal sealed record SpectralNoise(PixelExtent Extent, PixelExtent Grid) : Gra
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         int count = Extent.Width * Extent.Height;
         MPSGraphTensor spectrum = graph.Spectrum(graph.Channel(feeds[0], 0));
-        MPSGraphTensor gain = graph.Channel(feeds[1], 0);
-        MPSGraphTensor shaped = graph.ComplexTensor(
-            graph.Multiplication(graph.RealPart(spectrum, name: null), gain, name: null), graph.Multiplication(graph.ImaginaryPart(spectrum, name: null), gain, name: null), name: null);
+        MPSGraphTensor shaped = graph.Multiplication(spectrum, graph.Cast(graph.Channel(feeds[1], 0), MPSDataType.ComplexFloat32, name: null), name: null);
         MPSGraphTensor level = graph.Slice(graph.Slice(graph.Inverse(shaped, Grid.Width), 1, 0, Extent.Height, name: null), 2, 0, Extent.Width, name: null);
         MPSGraphTensor sorted = graph.Sort(graph.Reshape(level, [count], name: null), 0, descending: false, name: null);
         MPSGraphTensor coverage = graph.Reshape(graph.Slice(graph.Slice(graph.Slice(feeds[1], 1, 0, 1, name: null), 2, 0, 1, name: null), 3, 1, 1, name: null), [1], name: null);
@@ -70,10 +68,7 @@ internal sealed record PupilEnergy(int Grid) : GraphOperation {
     internal override Seq<TensorImage> Feeds => [new TensorImage(PixelExtent.Validated(Grid, Grid).ThrowIfFail(), 1)];
     internal override Seq<TensorImage> Targets => [new TensorImage(PixelExtent.Validated((Grid / 2) + 1, Grid).ThrowIfFail(), 1)];
 
-    internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
-        MPSGraphTensor spectrum = graph.Spectrum(feeds[0]);
-        return [graph.Addition(graph.Square(graph.RealPart(spectrum, name: null), name: null), graph.Square(graph.ImaginaryPart(spectrum, name: null), name: null), name: null)];
-    }
+    internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) => [graph.RealPart(graph.AbsoluteSquare(graph.Spectrum(feeds[0]), name: null), name: null)];
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -199,14 +194,6 @@ internal static class Fourier {
 
         internal MPSGraphTensor Inverse(MPSGraphTensor spectrum, int width) =>
             graph.HermiteanToRealFft(spectrum, [1, 2], new MPSGraphFftDescriptor { Inverse = true, ScalingMode = MPSGraphFftScalingMode.Size, RoundToOddHermitean = int.IsOddInteger(width) }, name: null);
-
-        internal MPSGraphTensor Product(MPSGraphTensor first, MPSGraphTensor second) {
-            (MPSGraphTensor a, MPSGraphTensor b) = (graph.RealPart(first, name: null), graph.ImaginaryPart(first, name: null));
-            (MPSGraphTensor c, MPSGraphTensor d) = (graph.RealPart(second, name: null), graph.ImaginaryPart(second, name: null));
-            return graph.ComplexTensor(
-                graph.Subtraction(graph.Multiplication(a, c, name: null), graph.Multiplication(b, d, name: null), name: null),
-                graph.Addition(graph.Multiplication(a, d, name: null), graph.Multiplication(b, c, name: null), name: null), name: null);
-        }
 
         internal MPSGraphTensor Filled(MPSGraphTensor image, int rows, int columns, int height, int width) =>
             graph.Pad(image, MPSGraphPaddingMode.Constant, [0, 0, 0, 0], [0, height - rows, width - columns, 0], 0d, name: null);
