@@ -86,6 +86,11 @@ GHIDRA_INSTALL_DIR = { tools = true, value = '{{ tools["github:NationalSecurityA
 JAVAC_PLUGINS      = { tools = true, value = '{% for jar in ["checker-qual", "dataflow-errorprone", "dataflow-nullaway", "error-prone", "jspecify", "nullaway"] %}{% set tool = tools["http:" ~ jar]?.path %}{% if tool %}{{ tool }}/{{ jar }}.jar{% if not loop.last %}:{% endif %}{% endif %}{% endfor %}' }
 VCPKG_ROOT         = { tools = true, value = '{{ tools["github:microsoft/vcpkg-tool"]?.path or "" }}' }
 
+# --- [CMAKE]
+
+CMAKE_SYSTEM_ENVIRONMENT_ACTION = "REFRESH"
+CMAKE_SYSTEM_ENVIRONMENT_ID     = { tools = true, value = '{% set held = env.SDKROOT | default(value="") %}{% for tool in ["cmake", "ninja", "conda:clangxx", "github:llvm/llvm-project", "github:microsoft/vcpkg-tool", "http:rhino-sdk-cpp"] %}{% set_global held = held ~ ";" ~ (tools[tool]?.version or "") %}{% endfor %}{{ held | hash }}' }
+
 # --- [SERVICES]
 
 DOPPLER_CONFIG                           = "dev"

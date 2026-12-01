@@ -1,6 +1,5 @@
 {
     "version": 13,
-    "vendor": { "rasm.dev/nx-cmake": { "inputs": { "rhino_sdk_cpp": ["$env{RHINO_SDK_CPP_ROOT}/Version.h"] } } },
     "configurePresets": [
         {
             "name": "tree",
@@ -16,7 +15,7 @@
                 "CMAKE_CXX_SCAN_FOR_MODULES": false,
                 "CMAKE_DISABLE_FIND_PACKAGE_rhino_sdk_cpp": true,
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
-                "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=${sourceDir}/.cache/vcpkg/buildtrees;--x-packages-root=${sourceDir}/.cache/vcpkg/packages"
+                "VCPKG_INSTALL_OPTIONS": "--x-buildtrees-root=${sourceDir}/.cache/vcpkg/${presetName}/buildtrees;--x-packages-root=${sourceDir}/.cache/vcpkg/${presetName}/packages"
             }
         },
         {
