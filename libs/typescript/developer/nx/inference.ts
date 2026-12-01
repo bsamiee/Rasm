@@ -306,7 +306,7 @@ const aggregated = (verbs: Verbs, stated: Stated, technology: string, anchor: An
         })),
     ).flat();
     const inferred = new Set(rows.map(Struct.get('name')));
-    const declared = Array.filterMap(Record.toEntries(stated), ([name, { inputs = [] }]) => {
+    const declared = Array.filterMap(Record.toEntries(stated), ([name, { inputs = unstated }]) => {
         const [verb = '', ...tool] = name.split(SEPARATOR);
         return Array.isReadonlyArrayNonEmpty(tool) && !inferred.has(name) ? Result.succeed({ verb, inputs }) : Result.failVoid;
     });
