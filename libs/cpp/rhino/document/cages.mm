@@ -132,9 +132,8 @@ auto add_localizer(ON_MorphControl& control, const RasmRhinoLocalizer& localizer
 
 auto add_localizers(ON_MorphControl& control, std::span<const RasmRhinoLocalizer> localizers) -> std::expected<void, Refusal> {
     for (const RasmRhinoLocalizer& localizer : localizers) {
-        const std::expected<bool, Refusal> added = add_localizer(control, localizer);
-        if (!added.value_or(false)) {
-            return std::unexpected{added.error_or(Refusal::Invalid)};
+        if (const std::expected<void, Refusal> added = add_localizer(control, localizer).and_then(std::bind_back(require, Refusal::Invalid)); !added) {
+            return added;
         }
     }
     return {};
@@ -209,12 +208,11 @@ extern "C" RasmRhinoStatus rasm_rhino_document_cage_control_create(RasmRhinoCage
     return status_of(elements_of(localizers, count).and_then([&cage](std::span<const RasmRhinoLocalizer> rows) { return create_control(cage, rows); }), *control);
 }
 
-extern "C" RasmRhinoStatus rasm_rhino_document_captive_exchange(RasmRhinoObject object, void* _Nonnull captives, RasmRhinoUuid* _Nonnull control) noexcept {
-    ON_SimpleArray<ON_UUID>& held = *static_cast<ON_SimpleArray<ON_UUID>*>(captives);
-    return status_of(exchange(object, held).transform([&held](const CRhinoMorphControl& found) {
+extern "C" RasmRhinoStatus rasm_rhino_document_captive_exchange(RasmRhinoObject object, const void* _Nonnull joining, void* _Nonnull captives, RasmRhinoUuid* _Nonnull control) noexcept {
+    return status_of(exchange(object, *static_cast<const ON_SimpleArray<ON_UUID>*>(joining)).transform([captives](const CRhinoMorphControl& found) {
         ON_SimpleArray<const CRhinoObject*> relation;
         RhinoGetCaptiveObjects(&found, relation);
-        assign_range(held, relation, &CRhinoObject::ModelObjectId);
+        assign_range(*static_cast<ON_SimpleArray<ON_UUID>*>(captives), relation, &CRhinoObject::ModelObjectId);
         return std::bit_cast<RasmRhinoUuid>(found.ModelObjectId());
     }),
                      *control);

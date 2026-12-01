@@ -55,7 +55,7 @@ __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_read(const voi
 
 __attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_cage_control_create(RasmRhinoCage cage, const RasmRhinoLocalizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control);
 
-__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_captive_exchange(RasmRhinoObject object, void* _Nonnull captives, RasmRhinoUuid* _Nonnull control);
+__attribute__((nothrow)) RasmRhinoStatus rasm_rhino_document_captive_exchange(RasmRhinoObject object, const void* _Nonnull joining, void* _Nonnull captives, RasmRhinoUuid* _Nonnull control);
 
 #ifdef __cplusplus
 }
