@@ -48,12 +48,14 @@ jobs:
             deliver: ${{ steps.released.outputs.deliver }}
             browser: ${{ steps.released.outputs.browser }}
             unreal: ${{ steps.released.outputs.unreal }}
+            cmake: ${{ steps.released.outputs.cmake }}
             engines: ${{ steps.images.outputs.engines }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   fetch-depth: 0
             - &xcode
+              if: ${{ runner.os == 'macOS' }}
               uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
               with:
                   xcode-version: latest-stable
@@ -78,9 +80,9 @@ jobs:
                       .graph.nodes as $nodes | .tasks as {tasks: $tasks, dependencies: $edges} | INDEX($tasks[] | select(.target.target == "attach"); .target.project) as $attach
                       | ($tags | split("\n") | map(select(. != "") | sub("@[^@]*$"; ""))) as $tagged
                       | def reach: (. + [.[] | $edges[.][].id] | unique) as $next | if $next == . then . else $next | reach end;
-                      reduce ($tagged[] | select($attach[.] or IN("host:unreal"; $nodes[.].data.tags[]?))) as $project ({projects: $tagged, deliver: [], browser: [], unreal: []};
+                      reduce ($tagged[] | select($attach[.] or IN("host:unreal"; $nodes[.].data.tags[]?))) as $project ({projects: $tagged, deliver: [], browser: [], unreal: [], cmake: []};
                           [$nodes[$project].data.tags[]?, ([$attach[$project].id // empty] | reach[] | $nodes[$tasks[.].target.project].data.tags[]?)] as $reached
-                          | .[if IN("host:unreal"; $reached[]) then "unreal" elif IN("host:browser"; $reached[]) then "browser" else "deliver" end] += [$project])
+                          | .[if IN("host:unreal"; $reached[]) then "unreal" elif IN("host:browser"; $reached[]) then "browser" elif IN("technology:cmake"; $nodes[$project].data.tags[]?) then "cmake" else "deliver" end] += [$project])
                       | map_values(join(",")) + {commit: $commit, publishers: ([$tagged[] | $nodes[.].data.targets["nx-release-publish"].metadata.technologies[]?] | unique | tojson)}
                       | to_entries[] | "\(.key)=\(.value)"' >> "${GITHUB_OUTPUT}"
             - id: images
@@ -176,6 +178,41 @@ jobs:
               with:
                   mise-env: ci-linux,ci-no-uv
             - *attach
+
+    cmake:
+        name: C++ ${{ matrix.name }}
+        needs: version
+        if: ${{ needs.version.outputs.cmake != '' }}
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - name: Linux
+                      runner: ubuntu-26.04
+                      mise: ci-linux,ci-llvm
+                      platform: linux
+                    - name: macOS
+                      runner: xcode-27
+                      mise: ci
+                      platform: darwin
+                    - name: Windows
+                      runner: windows-2025
+                      mise: ci,ci-llvm
+                      platform: win32
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 120
+        permissions:
+            contents: write
+        steps:
+            - *released
+            - *xcode
+            - uses: $/.github/actions/tools
+              with:
+                  mise-env: ${{ matrix.mise }}
+            - run: nx run-many --targets=attach --configuration=release --projects="${PROJECTS}" --exclude="tag:os:*,!tag:os:${PLATFORM}"
+              env:
+                  PROJECTS: ${{ needs.version.outputs.cmake }}
+                  PLATFORM: ${{ matrix.platform }}
 
     unreal:
         name: Unreal Engine ${{ matrix.engine }}
