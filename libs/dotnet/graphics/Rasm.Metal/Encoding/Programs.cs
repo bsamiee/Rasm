@@ -460,6 +460,7 @@ public static class Calls {
             dilate: static _ => [],
             scale: static _ => [],
             transpose: static _ => [],
+            rowMinimum: static _ => [],
             distanceTransform: static _ => [],
             cumulativeSum: static _ => [],
             normalScores: static _ => [],
