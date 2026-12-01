@@ -44,7 +44,8 @@ auto derived_object_of(const RasmRhinoObject& object) -> std::expected<std::refe
 
 template <std::derived_from<CRhinoObject> Object>
 auto in_active_document(const Object& object) -> std::expected<std::reference_wrapper<const Object>, Refusal> {
-    return object.Document() == RhinoApp().ActiveDoc() ? std::expected<std::reference_wrapper<const Object>, Refusal>{object} : std::unexpected{Refusal::Unsupported};
+    return object.DocumentRuntimeSerialNumber() == CRhinoDoc::ModelessUserInterfaceDocSerialNumber() ? std::expected<std::reference_wrapper<const Object>, Refusal>{object}
+                                                                                                     : std::unexpected{Refusal::Unsupported};
 }
 
 // --- [CAGES]

@@ -294,11 +294,11 @@ public:
     void OnModifyObjectTextureMapping(const CRhRdkDocument&, const CRhinoObject& object) override { emit(RasmRhinoEventKindModifyObjectTextureMapping, {.object = identity_of(object)}); }
 
     void OnDecalAdded(const CRhinoObject& object, const IRhRdkDecal& decal) override {
-        emit(RasmRhinoEventKindDecalAdded, {.decal = {.object = identity_of(object), .decal_crc = decal.CRC(), .old_decal_crc = RDK_NIL_DECAL_CRC}});
+        emit(RasmRhinoEventKindDecalAdded, {.decal = {.object = identity_of(object), .decal_crc = decal.CRC(), .old_decal_crc = ON_NIL_DECAL_CRC}});
     }
 
     void OnDecalDeleted(const CRhinoObject& object, RDK_DECAL_CRC old_decal_crc) override {
-        emit(RasmRhinoEventKindDecalDeleted, {.decal = {.object = identity_of(object), .decal_crc = RDK_NIL_DECAL_CRC, .old_decal_crc = old_decal_crc}});
+        emit(RasmRhinoEventKindDecalDeleted, {.decal = {.object = identity_of(object), .decal_crc = ON_NIL_DECAL_CRC, .old_decal_crc = old_decal_crc}});
     }
 
     void OnDecalModified(const CRhinoObject& object, const IRhRdkDecal& decal, RDK_DECAL_CRC old_decal_crc) override {

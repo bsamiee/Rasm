@@ -46,6 +46,8 @@ auto DefinedWidgetGrip::CopyFrom(const ON_Object* source) -> bool {
 
 auto DefinedWidgetGrip::Internal_DeepCopy() const -> ON_Object* { return std::make_unique<DefinedWidgetGrip>(*this).release(); }
 
+auto DefinedWidgetGrip::index() const noexcept -> int { return index_; }
+
 // --- [DRAGGING]
 
 namespace {
@@ -56,13 +58,10 @@ struct Placement {
 };
 
 auto placement_of(const CRhinoWidget& widget) -> std::optional<Placement> {
-    ON_Xform local = ON_Xform::IdentityTransformation;
-    ON_Xform trans = ON_Xform::IdentityTransformation;
-    widget.GetXformLocal(local);
-    if (!widget.GetXformTrans(trans)) {
+    ON_Xform xform = ON_Xform::IdentityTransformation;
+    if (!widget.GetXformTrans(xform)) {
         return std::nullopt;
     }
-    const ON_Xform xform = local * trans;
     ON_Xform inverse = xform;
     return inverse.Invert() ? std::optional{Placement{.xform = xform, .inverse = inverse}} : std::nullopt;
 }

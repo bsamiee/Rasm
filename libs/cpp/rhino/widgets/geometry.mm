@@ -15,8 +15,8 @@ namespace rasm::rhino::widgets {
 
 // --- [LIFETIME]
 
-DefinedWidgetGeometry::DefinedWidgetGeometry(std::shared_ptr<WidgetEngine> engine, const ON_Xform& frame, std::optional<const CRhinoDoc&> document)
-    : engine_{std::move(engine)}, frame_{frame} {
+DefinedWidgetGeometry::DefinedWidgetGeometry(std::shared_ptr<WidgetEngine> engine, const ON_Xform& frame, int moved_grip, std::optional<const CRhinoDoc&> document)
+    : engine_{std::move(engine)}, frame_{frame}, moved_grip_{moved_grip} {
     SetTextureTransparency(engine_->definition().transparency);
     if (document) {
         SetDocument(*document);
@@ -24,7 +24,7 @@ DefinedWidgetGeometry::DefinedWidgetGeometry(std::shared_ptr<WidgetEngine> engin
 }
 
 DefinedWidgetGeometry::DefinedWidgetGeometry(const DefinedWidgetGeometry& other)
-    : CRhinoWidgetGeometry{other}, engine_{other.engine_}, frame_{other.frame_} {
+    : CRhinoWidgetGeometry{other}, engine_{other.engine_}, frame_{other.frame_}, moved_grip_{other.moved_grip_} {
     CRhinoWidgetGeometry::operator=(other);
 }
 
@@ -42,6 +42,7 @@ auto DefinedWidgetGeometry::CopyFrom(const ON_Object* source) -> bool {
     CRhinoWidgetGeometry::operator=(*other);
     engine_ = other->engine_;
     frame_ = other->frame_;
+    moved_grip_ = other->moved_grip_;
     return true;
 }
 
@@ -244,5 +245,7 @@ auto DefinedWidgetGeometry::AddToDrawCache(IRhWidgetDrawCache& cache, const ON_X
 auto DefinedWidgetGeometry::frame() const noexcept [[clang::lifetimebound]] -> const ON_Xform& { return frame_; }
 
 auto DefinedWidgetGeometry::place(const ON_Xform& frame) noexcept -> void { frame_ = frame; }
+
+auto DefinedWidgetGeometry::moved_grip() const noexcept -> int { return moved_grip_; }
 
 }

@@ -293,7 +293,7 @@ auto Engine<Definition, Callbacks, Object>::notify(const Event& event) const -> 
 
 class DefinedWidgetGeometry final : public CRhinoWidgetGeometry {
 public:
-    DefinedWidgetGeometry(std::shared_ptr<WidgetEngine> engine, const ON_Xform& frame, std::optional<const CRhinoDoc&> document);
+    DefinedWidgetGeometry(std::shared_ptr<WidgetEngine> engine, const ON_Xform& frame, int moved_grip, std::optional<const CRhinoDoc&> document);
     DefinedWidgetGeometry(const DefinedWidgetGeometry& other);
 
     DefinedWidgetGeometry(DefinedWidgetGeometry&&) = delete("Rhino duplicates widget geometry through Internal_DeepCopy alone");
@@ -316,12 +316,14 @@ public:
 
     auto frame() const noexcept [[clang::lifetimebound]] -> const ON_Xform&;
     auto place(const ON_Xform& frame) noexcept -> void;
+    auto moved_grip() const noexcept -> int;
 
 private:
     auto Internal_DeepCopy() const -> ON_Object* override;
 
     std::shared_ptr<WidgetEngine> engine_;
     ON_Xform frame_;
+    int moved_grip_;
 };
 
 class DefinedWidgetGrip final : public CRhinoWidgetGrip {
@@ -339,6 +341,7 @@ public:
 
     auto ClassId() const -> const ON_ClassId* override;
     auto CopyFrom(const ON_Object* source) -> bool override;
+    auto index() const noexcept -> int;
 
     // --- [DRAGGING]
 
@@ -413,7 +416,7 @@ protected:
 
 private:
     auto Internal_DeepCopy() const -> ON_Object* override;
-    auto geometry_at(const ON_Xform& frame) const -> std::unique_ptr<DefinedWidgetGeometry>;
+    auto geometry_at(const ON_Xform& frame, int moved_grip) const -> std::unique_ptr<DefinedWidgetGeometry>;
     auto adopt(const ON_Xform& frame) -> void;
     auto document_serial() const -> std::optional<unsigned int>;
     auto event_of(RasmRhinoWidgetEventKind kind, RasmRhinoWidgetInput input, RasmRhinoXform& answer) const -> RasmRhinoWidgetEvent;

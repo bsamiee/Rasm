@@ -121,21 +121,13 @@ struct SnapShapes {
     static auto operator()(const Axes& axes) -> std::optional<SnapShape> { return SnapShape{.geometry = sng_axes, .xform = axes.xform}; }
 };
 
-auto local_of(const CRhinoWidget& widget) -> ON_Xform {
-    ON_Xform local = ON_Xform::IdentityTransformation;
-    widget.GetXformLocal(local);
-    return local;
-}
-
 }
 
 auto DefinedWidget::SnapTo(const CRhinoSnapContext& context, CRhinoSnapEvent& event) const -> bool {
-    const ON_Xform local = local_of(*this);
-    const ON_Xform placement = local * frame_;
-    bool snapped = DrawCache().SnapTo(context, event, local);
+    bool snapped = DrawCache().SnapTo(context, event, ON_Xform::IdentityTransformation);
     for (const Primitive& primitive : engine_->definition().primitives) {
         if (primitive.shape.visit(SnapShapes{})
-                .transform([&context, &event, &placement](const SnapShape& shape) { return RhCheckObjectSnapPoints(shape.geometry, context, event, placement * shape.xform); })
+                .transform([this, &context, &event](const SnapShape& shape) { return RhCheckObjectSnapPoints(shape.geometry, context, event, frame_ * shape.xform); })
                 .value_or(false)) {
             snapped = true;
         }
@@ -165,7 +157,7 @@ auto DefinedWidget::SetGeometryWhenGripDropped(CRhinoWidgetGeometry& geometry, b
         return;
     }
     adopt(dropped->frame());
-    if (const std::optional<ON_Xform> answered = ask(RasmRhinoWidgetEventKindDropped, {.dropped = {.grip = MovedGripIndex(), .frame = std::bit_cast<RasmRhinoXform>(frame_)}})) {
+    if (const std::optional<ON_Xform> answered = ask(RasmRhinoWidgetEventKindDropped, {.dropped = {.grip = dropped->moved_grip(), .frame = std::bit_cast<RasmRhinoXform>(frame_)}})) {
         adopt(*answered);
     }
 }
@@ -195,9 +187,9 @@ auto DefinedWidget::GetXformTrans(ON_Xform& frame) const -> bool {
     return true;
 }
 
-auto DefinedWidget::AddToDrawCache(CRhinoWidgetGeometry& geometry) -> void { geometry.AddToDrawCache(DrawCache(), local_of(*this), ModelObjectId()); }
+auto DefinedWidget::AddToDrawCache(CRhinoWidgetGeometry& geometry) -> void { geometry.AddToDrawCache(DrawCache(), ON_Xform::IdentityTransformation, ModelObjectId()); }
 
-auto DefinedWidget::NewGeometry() const -> CRhinoWidgetGeometry* { return geometry_at(frame_).release(); }
+auto DefinedWidget::NewGeometry() const -> CRhinoWidgetGeometry* { return geometry_at(frame_, ON_UNSET_INT_INDEX).release(); }
 
 auto DefinedWidget::NewGeometryForMovedGrip(const CRhinoWidgetGrip& grip) const -> CRhinoWidgetGeometry* {
     const ON_Xform moved = [this, &grip] {
@@ -205,12 +197,12 @@ auto DefinedWidget::NewGeometryForMovedGrip(const CRhinoWidgetGrip& grip) const 
         CalculateXformForMovedGrip(grip, xform);
         return xform;
     }();
-    return geometry_at(moved * frame_).release();
+    return geometry_at(moved * frame_, kind_of<const DefinedWidgetGrip>(grip, engine_->classes().grip).transform(&DefinedWidgetGrip::index).value_or(ON_UNSET_INT_INDEX)).release();
 }
 
-auto DefinedWidget::geometry_at(const ON_Xform& frame) const -> std::unique_ptr<DefinedWidgetGeometry> {
+auto DefinedWidget::geometry_at(const ON_Xform& frame, int moved_grip) const -> std::unique_ptr<DefinedWidgetGeometry> {
     const CRhinoDoc* const document = Document();
-    return std::make_unique<DefinedWidgetGeometry>(engine_, frame, document == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*document});
+    return std::make_unique<DefinedWidgetGeometry>(engine_, frame, moved_grip, document == nullptr ? std::nullopt : std::optional<const CRhinoDoc&>{*document});
 }
 
 auto DefinedWidget::adopt(const ON_Xform& frame) -> void {
@@ -233,7 +225,7 @@ auto DefinedWidget::UpdateFeedbackManager(const CRhinoWidgetGeometry&, const ON_
 
 auto DefinedWidget::redefine() -> void {
     if (m_geometry != nullptr) {
-        SetTextureTransparency(engine_->definition().transparency);
+        Geometry().SetTextureTransparency(engine_->definition().transparency);
     }
     UpdateBoundingBox();
     RefreshGrips();
