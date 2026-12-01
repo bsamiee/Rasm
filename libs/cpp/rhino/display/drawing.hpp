@@ -373,6 +373,8 @@ auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const 
 
 auto bounds_of(List& list, std::optional<const CRhinoViewport&> viewport) -> ON_BoundingBox;
 
+auto redraw(const List& list) -> void;
+
 // --- [PRIMITIVES]
 
 auto curve_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange places, int degree, RasmRhinoPathFlags flags) -> std::unique_ptr<ON_Curve>;

@@ -52,7 +52,7 @@ constexpr std::uint16_t behind_pattern = 0xCCCCU;
 
 constexpr float behind_on = static_cast<float>(std::countl_one(behind_pattern));
 
-constexpr float behind_off = static_cast<float>(std::countl_zero(static_cast<std::uint16_t>(behind_pattern << std::countl_one(behind_pattern))));
+constexpr float behind_off = static_cast<float>(std::countr_zero(behind_pattern));
 
 constexpr double readout_clearance = 12.0;
 
@@ -184,21 +184,21 @@ auto held_by_cell(const Rows& rows, std::uint32_t part) noexcept -> bool {
 
 // --- [SCALARS]
 
-auto coordinate(const ON_Xform& xform, std::span<const double, 3> point, std::size_t axis) noexcept [[clang::nonallocating]] -> double {
+auto applied(const ON_Xform& xform, std::array<double, 3> point) noexcept [[clang::nonallocating]] -> std::array<double, 3> {
     const std::span<const double[4], 4> rows{xform.m_xform};
     const auto row = [rows, point](std::size_t index) noexcept {
         const std::span<const double, 4> entries{rows[index]};
         return (entries[0] * point[0]) + (entries[1] * point[1]) + (entries[2] * point[2]) + entries[3];
     };
-    return row(axis) / row(3U);
+    const double weight = row(3U);
+    return {row(0U) / weight, row(1U) / weight, row(2U) / weight};
 }
 
 auto placed(const List& list, const Evaluation& evaluation, std::uint32_t reader, const RasmRhinoOperation& operation) noexcept [[clang::nonallocating]] -> double {
     const ON_3dPoint& origin = evaluation.placements[operation.component].origin;
     const std::array<double, 3> point{origin.x, origin.y, origin.z};
     const bool crosses = list.rows.parts[reader].frame_kind == RasmRhinoFrameKindScreen && list.rows.parts[operation.component].frame_kind != RasmRhinoFrameKindScreen;
-    const std::array<double, 3> host = crosses ? std::array{coordinate(evaluation.screen, point, 0U), coordinate(evaluation.screen, point, 1U), coordinate(evaluation.screen, point, 2U)} : point;
-    return coordinate(evaluation.placements[reader].inverse, host, operation.axis);
+    return applied(evaluation.placements[reader].inverse, crosses ? applied(evaluation.screen, point) : point)[operation.axis];
 }
 
 auto next(const List& list, const Evaluation& evaluation, std::uint32_t part, Source source, std::span<double> stack, std::size_t top, const RasmRhinoOperation& operation) noexcept
@@ -339,15 +339,10 @@ auto eased(const RasmRhinoTransition& transition, double time) -> double {
         ON_SolveCubicEquation(1.0 + (3.0 * transition.x1) - (3.0 * transition.x2), (3.0 * transition.x2) - (6.0 * transition.x1), 3.0 * transition.x1, -time, &roots[0], &roots[1], &roots[2]);
     const std::span<const double> real = std::span{roots}.first(static_cast<std::size_t>(std::clamp(count, 0, 3)));
     const auto inside = std::ranges::find_if(real, [](double root) { return root >= 0.0 && root <= 1.0; });
-    const ON_BezierCurve curve{[&transition] {
-        ON_3dPointArray points(4);
-        points.Append(ON_3dPoint::Origin);
-        points.Append(ON_3dPoint{transition.x1, transition.y1, 0.0});
-        points.Append(ON_3dPoint{transition.x2, transition.y2, 0.0});
-        points.Append(ON_3dPoint{1.0, 1.0, 0.0});
-        return points;
-    }()};
-    return curve.PointAt(inside == real.end() ? time : *inside).y;
+    const std::array<double, 4> heights{0.0, transition.y1, transition.y2, 1.0};
+    double height = time;
+    static_cast<void>(ON_EvaluateBezier(1, false, 4, 1, heights.data(), 0.0, 1.0, 0, inside == real.end() ? time : *inside, 1, &height));
+    return height;
 }
 
 auto progress(const RasmRhinoTransition& transition, Clock::time_point since, Clock::time_point now) -> std::optional<double> {
@@ -601,10 +596,8 @@ auto place_of(const List& list, Evaluation& evaluation, std::uint32_t part, cons
 }
 
 auto fraction_of(const RasmRhinoComponent& component, double value) -> double {
-    const bool logarithmic = has_flag(component.flags, RasmRhinoComponentFlagBitsLogarithmic);
-    const double span = logarithmic ? std::log(component.range.t1 / component.range.t0) : component.range.t1 - component.range.t0;
-    const double offset = logarithmic ? std::log(value / component.range.t0) : value - component.range.t0;
-    return std::isnormal(span) ? offset / span : 0.0;
+    const auto scaled = [logarithmic = has_flag(component.flags, RasmRhinoComponentFlagBitsLogarithmic)](double held) { return logarithmic ? std::log(held) : held; };
+    return ON_Interval{scaled(component.range.t0), scaled(component.range.t1)}.NormalizedParameterAt(scaled(value));
 }
 
 auto along(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoMotion& motion, const ON_Plane& plane, double value) -> ON_Xform {
@@ -649,7 +642,7 @@ auto motion_of(const List& list, Evaluation& evaluation, std::uint32_t part, con
     case RasmRhinoMotionKindTurn:
         return std::ranges::fold_left(axes, ON_Xform::IdentityTransformation, [&](const ON_Xform& product, const auto& pair) {
             const auto [index, axis] = pair;
-            return ON_Xform{product * ON_Xform::RotationTransformationFromAngleRadians(mapped(index), directions[axis], plane.origin)};
+            return product * ON_Xform::RotationTransformationFromAngleRadians(mapped(index), directions[axis], plane.origin);
         });
     case RasmRhinoMotionKindScale: {
         const std::array<double, 3> factors = std::ranges::fold_left(axes, std::array{1.0, 1.0, 1.0}, [&](std::array<double, 3> held, const auto& pair) {
@@ -667,7 +660,7 @@ auto motion_of(const List& list, Evaluation& evaluation, std::uint32_t part, con
 
 auto motions_of(const List& list, Evaluation& evaluation, std::uint32_t part, RasmRhinoRange motions, Source source) -> ON_Xform {
     return std::ranges::fold_left(slice(list.rows.motions, motions), ON_Xform::IdentityTransformation, [&](const ON_Xform& product, const RasmRhinoMotion& motion) {
-        return ON_Xform{product * motion_of(list, evaluation, part, motion, source)};
+        return product * motion_of(list, evaluation, part, motion, source);
     });
 }
 
@@ -691,9 +684,7 @@ auto framed_of(const List& list, Evaluation& evaluation, const View& view, std::
         return Framed{
             .xform = xform,
             .sized = view.viewport
-                         .transform([&placed](const ON_Viewport& viewport) {
-                             return ON_Xform{ON_Xform::RotationTransformation(ON_Plane::World_xy, ON_Plane{placed, viewport.CameraX(), viewport.CameraY()})};
-                         })
+                         .transform([&placed](const ON_Viewport& viewport) { return ON_Xform::RotationTransformation(ON_Plane::World_xy, ON_Plane{placed, viewport.CameraX(), viewport.CameraY()}); })
                          .value_or(ON_Xform::TranslationTransformation(placed - ON_3dPoint::Origin))
                      * scaled,
             .origin = placed,
@@ -1366,15 +1357,6 @@ auto draw_labels(List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipe
     }
 }
 
-auto redraw(const List& list) -> void {
-    for (const Evaluation& evaluation : list.evaluations) {
-        const CRhinoViewport* const viewport = CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport);
-        if (CRhinoView* const view = viewport == nullptr ? nullptr : viewport->ParentView(); view != nullptr) {
-            view->Redraw();
-        }
-    }
-}
-
 // --- [PICKING]
 
 auto nearer(const Hit& left, const Hit& right) noexcept -> bool { return left.distance < right.distance || (!(right.distance < left.distance) && left.depth < right.depth); }
@@ -1439,7 +1421,16 @@ auto part_bounds(List& list, Evaluation& evaluation, std::uint32_t index, std::o
 
 }
 
-// --- [KERNELS]
+// --- [PARTS]
+
+auto redraw(const List& list) -> void {
+    for (const Evaluation& evaluation : list.evaluations) {
+        const CRhinoViewport* const viewport = CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport);
+        if (CRhinoView* const view = viewport == nullptr ? nullptr : viewport->ParentView(); view != nullptr) {
+            view->Redraw();
+        }
+    }
+}
 
 auto evaluate(const List& list, Evaluation& evaluation, std::uint32_t part, const RasmRhinoScalar& scalar) noexcept [[clang::nonallocating]] -> double {
     if (scalar.program.count == 0U) {
