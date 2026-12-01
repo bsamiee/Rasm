@@ -89,6 +89,7 @@ Composite actions and the mise environments jobs load:
 - Second LLVM row takes its values from the base row and its version from `mise.lock`, so `mise lock --check` fails once their versions differ
 - Row `Windows` loads LLVM for the resource directory Rasm.Rhino's binding generation reads
 - Environment `ci-no-uv` disables mise's uv dependency provider on rows whose tasks read no root Python environment
+- Environment `ci` states row `http:lldb`, the `lldb-dap` of LLVM's macOS archive, as a Mac with Nix takes an LLDB built with Python from it
 - Environments state a `[tools]` row only with a lock of their own file, as a locked install fails on a row its lock lacks
 
 ## [05]-[CACHE]

@@ -1333,18 +1333,6 @@ url = "https://maven-central.storage-download.googleapis.com/maven2/org/jspecify
 checksum = "sha256:070d75f261fe4c5b8202508366715f7f2d4660f88c8ef7e6d3575e48c9683b66"
 url = "https://maven-central.storage-download.googleapis.com/maven2/org/jspecify/jspecify/1.0.1/jspecify-1.0.1.jar"
 
-[[tools."http:lldb"]]
-version = "23.1.5"
-backend = "http:lldb"
-specifiers = ["latest"]
-
-[tools."http:lldb".options]
-strip_components = "1"
-
-[tools."http:lldb"."platforms.macos-arm64"]
-checksum = "blake3:6fc240f2592a4f191131f6f742d4ebed1cd0523370e04f3b3f9bcfcafb0b911e"
-url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/LLVM-23.1.5-macOS-ARM64.tar.zst"
-
 [[tools."http:nullaway"]]
 version = "0.14.4"
 backend = "http:nullaway"
