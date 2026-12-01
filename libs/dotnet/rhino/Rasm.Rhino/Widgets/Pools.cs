@@ -343,7 +343,10 @@ internal sealed unsafe class DisplayPools(AtomHashMap<DisplayImage.Pixels, RasmR
             Parts.Add(Lowered(laid, Ground(first, laid.Panel), first));
         foreach (LaidPanel laid in lowering.Panels)
             Lowered(laid);
-        (string singular, string plural) = host.Switch(overlay: static _ => (string.Empty, string.Empty), resident: static held => (held.Singular, held.Plural));
+        (string singular, string plural) = host.Switch(
+            overlay: static _ => (string.Empty, string.Empty),
+            resident: static held => (held.Singular, held.Plural),
+            phantom: static held => (held.Singular, held.Plural));
         header = new RasmRhinoDisplayList {
             refresh = refresh,
             scale = double.Max(presence.Scale, 0.25d),
