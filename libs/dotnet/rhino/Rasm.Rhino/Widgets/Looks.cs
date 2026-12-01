@@ -391,13 +391,13 @@ internal sealed record Backdrop(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[SupportedOSPlatform("macos27.0")]
 internal static class Looks {
 
     // --- [BACKDROPS]
 
     private static readonly Atom<HashMap<(float Blur, float Alpha, float Corner), RasmRhinoHandle>> Shadows = Atom(HashMap<(float, float, float), RasmRhinoHandle>());
 
-    [SupportedOSPlatform("macos27.0")]
     internal static IO<(Backdrop First, Backdrop Alternate)> Backdrops(Seq<WidgetLook> looks) =>
         from palette in RhinoTheme.HostPalette
         from view in IO.lift(palette.Find(WidgetSheet.ViewportBackground).ToFin(Fault.Of(RhinoReason.Missing, WidgetSheet.ViewportBackground)))
@@ -416,7 +416,6 @@ internal static class Looks {
             var first => (first, first with { View = other }),
         };
 
-    [SupportedOSPlatform("macos27.0")]
     private static IO<((float Blur, float Alpha, float Corner) Key, RasmRhinoHandle Image)> Shadowed((float Blur, float Alpha, float Corner) key) =>
         Shadows.Value.Find(key).Match(
             Some: image => IO.pure((key, image)),
@@ -426,7 +425,6 @@ internal static class Looks {
                          from forgotten in Products.Released(IO.lift(() => ignore(Shadows.Swap(known => known.Remove(key)))))
                          select (key, image)).Scoped());
 
-    [SupportedOSPlatform("macos27.0")]
     private static IO<DisplayImage> Blurred(float blur, float alpha, float corner) =>
         IO.lift(() => {
             float scale = (float)NSScreen.Screens.Max(static screen => screen.BackingScaleFactor);
@@ -453,7 +451,6 @@ internal static class Looks {
             return (DisplayImage)new DisplayImage.Pixels(pixels, new(side, side));
         });
 
-    [SupportedOSPlatform("macos27.0")]
     private static (double X1, double Y1, double X2, double Y2) Eased() {
         using CAMediaTimingFunction curve = CAMediaTimingFunction.FromName(CAMediaTimingFunction.EaseOut);
         return (curve.GetControlPoint(1), curve.GetControlPoint(2)) switch {
